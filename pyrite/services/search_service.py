@@ -1114,6 +1114,21 @@ class SearchService:
         svc = self._embedder()
         return any(svc.body_cut_by_window(row) for row in results)
 
+    def narrow_body_truncated_to(
+        self, response: dict[str, Any], results: list[dict[str, Any]]
+    ) -> None:
+        """Narrow ``body_truncated_by_model`` in ``response`` to ``results``.
+
+        ``search_response`` derives the flag from every row it fetched. A
+        caller that returns only some of those rows (REST ``group_by_kb``
+        fetches five pages and keeps one) must narrow the flag to the rows
+        it actually returns: the flag is a fact about the entries returned,
+        not about the query, so a cut in a row the caller dropped must not
+        mark the response. A cut in a row the caller keeps keeps the flag.
+        """
+        if "body_truncated_by_model" in response and not self._a_returned_hit_was_cut(results):
+            del response["body_truncated_by_model"]
+
     def _searched(
         self, query: str, kwargs: dict[str, Any], legs_run: list[str], signal: dict[str, Any]
     ) -> tuple[list[str], int | None]:
