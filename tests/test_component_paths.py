@@ -25,9 +25,7 @@ def _component_entries() -> list[Path]:
     return sorted(COMPONENTS_DIR.glob("*.md"))
 
 
-@pytest.mark.parametrize(
-    "entry", _component_entries(), ids=lambda p: p.name
-)
+@pytest.mark.parametrize("entry", _component_entries(), ids=lambda p: p.name)
 def test_component_entry_path_exists(entry: Path) -> None:
     match = _PATH_RE.search(entry.read_text(encoding="utf-8"))
     assert match is not None, f"{entry.name} has no path: frontmatter field"
