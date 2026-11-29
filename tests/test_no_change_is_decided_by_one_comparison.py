@@ -30,7 +30,11 @@ file's bytes untouched. An echo of a read likewise lists every field
 it did not change under ``unchanged``, whatever the number's spelling.
 Where the value on disk is not already that number, nothing here
 changes: an accepted importance that actually changes a value is
-still stored as its int (#1588).
+still stored as its int (#1588). The file also keeps its own wording
+when the reading is a word: a file holding ``importance: high`` reads
+back as ``5``, and echoing that reading respelled as ``5.0`` over
+REST ``PUT`` lists ``importance`` under ``unchanged`` and leaves the
+file saying ``high``, instead of rewriting it to ``importance: 5``.
 
 ``values_identical`` keeps the type-strict rule the doubly spelled
 field merge needs; it is not an update judgement and no update path
@@ -90,6 +94,7 @@ types:
 """
 
 NOTE = "---\nid: n1\ntitle: N1\ntype: note\nimportance: 5.0\n---\n\nbody\n"
+NOTE_HIGH = "---\nid: n3\ntitle: N3\ntype: note\nimportance: high\n---\n\nbody\n"
 EVENT = "---\nid: e1\ntitle: E1\ntype: event\ndate: 2026-01-02\n---\n\nbody\n"
 NAN_NOTE = "---\nid: n2\ntitle: N2\ntype: note\nratio: .nan\n---\n\nbody\n"
 
@@ -101,6 +106,7 @@ def env(tmp_path):
     (kb_path / "events").mkdir(parents=True)
     (kb_path / "kb.yaml").write_text(KB_YAML)
     (kb_path / "notes" / "n1.md").write_text(NOTE)
+    (kb_path / "notes" / "n3.md").write_text(NOTE_HIGH)
     (kb_path / "notes" / "n2.md").write_text(NAN_NOTE)
     (kb_path / "events" / "e1.md").write_text(EVENT)
     db_path = tmp_path / "index.db"
@@ -210,6 +216,19 @@ def test_rest_put_reports_a_respelled_number_unchanged_whichever_spelling(env, s
     assert "importance" in res.get("unchanged", []), res
     assert res.get("changed") is False, res
     assert _file(env, "n1").read_text() == NOTE
+
+
+def test_rest_put_keeps_the_files_own_wording_for_a_respelled_number(env):
+    """A file holding ``importance: high`` reads back as ``5`` (the
+    legacy reading of a refused value). Echoing that reading respelled
+    as ``5.0`` over REST PUT is the same value under the one
+    comparison: ``importance`` is listed under ``unchanged`` and the
+    file keeps its own word ``high`` byte for byte, instead of being
+    rewritten to ``importance: 5``."""
+    res = _send(env, "rest-put", "n3", {"importance": 5.0})
+    assert "importance" in res.get("unchanged", []), res
+    assert res.get("changed") is False, res
+    assert _file(env, "n3").read_text() == NOTE_HIGH
 
 
 @pytest.mark.parametrize("sent", [5, 5.0])
