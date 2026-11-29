@@ -2072,11 +2072,9 @@ class PyriteMCPServer:
         if not source_kb or not target_kb:
             return _error("MISSING_PARAMETER", "source_kb and target_kb are required")
 
-        include_empty = _boolean_arg(args, "include_empty")
-        if include_empty is None:
-            # Returns the refusal instead of raising: this handler is also
-            # called directly, where no dispatcher would render a raise.
-            return _refusal(InvalidParameterError("include_empty must be true or false"))
+        # The dispatcher normalises declared booleans before the handler runs
+        # (#1788), so this is a real bool here, or absent (default False).
+        include_empty = args.get("include_empty", False)
 
         svc = self.link_svc
         pairs = svc.batch_suggest(
@@ -2105,11 +2103,9 @@ class PyriteMCPServer:
         if not entry_id or not kb_name:
             return _error("MISSING_PARAMETER", "entry_id and kb_name are required")
 
-        include_empty = _boolean_arg(args, "include_empty")
-        if include_empty is None:
-            # Returns the refusal instead of raising: this handler is also
-            # called directly, where no dispatcher would render a raise.
-            return _refusal(InvalidParameterError("include_empty must be true or false"))
+        # The dispatcher normalises declared booleans before the handler runs
+        # (#1788), so this is a real bool here, or absent (default False).
+        include_empty = args.get("include_empty", False)
 
         svc = self.link_svc
         candidates = svc.discover_neighbors(
