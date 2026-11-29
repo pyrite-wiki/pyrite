@@ -46,7 +46,8 @@ pyrite orient -k notes
 
 A **core type** (`note`, `person`, `organization`, `event`, ...) carries a
 `fields` dict: a fallback (undeclared) type keeps its legacy spellings
-(`str`, `int`, `EventStatus`, `list[str]`, ...), while an explicitly
+(`str`, `int`, `EventStatus`, `list[str]`, ...) with no plugin fields
+added, while an explicitly
 declared type publishes every field as `{type, options?}` (plus any
 plugin or `kb.yaml` addition or override), plus `field_descriptions`.
 
@@ -69,6 +70,8 @@ field (type, options and default); fields the KB does not mention stay.
 `kb.yaml` has only rubric prose, as this repo's `kb/` does. Those fields
 stay on `backlog_item`: a `note` does not gain them. A plugin's fields
 apply by type name in every KB, the same way type metadata does.
+`pyrite kb schema show` prints the KB's `kb.yaml` as written, not this
+merge.
 
 ## 2. Write
 

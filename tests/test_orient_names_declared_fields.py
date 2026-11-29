@@ -206,7 +206,9 @@ def test_a_plugin_override_of_a_core_field_does_not_reach_another_core_type(fiel
     org = _published(untouched)["organization"]["fields"]
     assert "badge" not in org
     assert "role" not in org
-    assert _published(untouched)["person"]["fields"]["badge"] == {"type": "text"}
+    # A core type the KB does not declare is published unchanged (#232 shapes
+    # table): no plugin field is mixed into its CORE_TYPES spellings.
+    assert _published(untouched)["person"]["fields"] == CORE_TYPES["person"]["fields"]
 
 
 def test_a_bare_kb_yaml_name_is_a_text_field():
@@ -228,6 +230,21 @@ def test_a_raising_plugin_keeps_the_kb_yaml_field(field_plugins, caplog):
         fields = _published(schema)["widget"]["fields"]
     assert fields["hue"] == {"type": "text"}
     assert any("get_field_schemas failed" in record.message for record in caplog.records)
+
+
+def test_a_failing_registry_still_publishes_the_kb_yaml_fields(monkeypatch, caplog):
+
+    def fail(self):
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr("pyrite.plugins.registry.PluginRegistry.get_all_field_schemas", fail)
+    schema = KBSchema.from_dict(
+        {"name": "kept", "types": {"widget": {"fields": {"hue": {"type": "text"}}}}}
+    )
+    with caplog.at_level(logging.WARNING, logger="pyrite.schema.kb_schema"):
+        types = _published(schema)
+    assert types["widget"]["fields"]["hue"] == {"type": "text"}
+    assert any("plugin field schemas" in record.message for record in caplog.records)
 
 
 def test_two_plugins_one_type_warns_and_does_not_mix_types(field_plugins, caplog):

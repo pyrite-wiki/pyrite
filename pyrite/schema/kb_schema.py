@@ -47,34 +47,34 @@ def _agent_fields(
 ) -> dict[str, Any]:
     """The fields ``to_agent_schema`` publishes for ``entry_type`` (#232).
 
-    Reads the canonical ``KBSchema.type_fields`` merge (core < plugin
-    ``get_field_schemas()`` < kb.yaml). Explicitly declared core types publish
-    every merged field as ``FieldSchema.to_dict()``; undeclared (fallback) core
-    types keep their ``CORE_TYPES`` spellings for compatibility, applying
-    ``FieldSchema.to_dict()`` only to fields added or redeclared by a plugin.
-    ``core_fields`` is retained for call-site compatibility.
+    Explicitly declared types publish the canonical ``KBSchema.type_fields``
+    merge (core < plugin ``get_field_schemas()`` < kb.yaml) as
+    ``FieldSchema.to_dict()``. An undeclared (fallback) core type, passed with
+    its ``core_fields``, is published unchanged: its ``CORE_TYPES`` spellings,
+    with no plugin fields mixed in (the #232 shapes table).
     """
+    if core_fields is not None and entry_type not in getattr(schema, "types", {}):
+        return dict(core_fields)
     if plugin_fields is None:
+        plugin_fields = _plugin_field_schemas()
+    merged = schema.type_fields(entry_type, _plugin_fields=plugin_fields)
+    return {name: fs.to_dict() for name, fs in merged.items()}
+
+
+def _plugin_field_schemas() -> dict[str, dict[str, Any]]:
+    """Every plugin's ``get_field_schemas()``, or ``{}`` when the registry fails.
+
+    The same guard ``KBSchema.type_fields`` puts around its own registry call:
+    a failing registry leaves ``kb.yaml``'s fields, and the schema block still
+    answers (#232).
+    """
+    try:
         from ..plugins import get_registry
 
-        plugin_fields = get_registry().get_all_field_schemas()
-    merged = schema.type_fields(entry_type, _plugin_fields=plugin_fields)
-    # Fallback (undeclared) core types keep their CORE_TYPES spellings for
-    # compatibility (#232 acceptance table); explicitly declared types publish
-    # the canonical type_fields (FieldSchema.to_dict()) for every field.
-    if core_fields is not None and entry_type not in getattr(schema, "types", {}):
-        published: dict[str, Any] = dict(core_fields)
-        type_plugin_fields = plugin_fields.get(entry_type, {})
-        plugin_declared = (
-            {name for name, spec in type_plugin_fields.items() if isinstance(spec, dict)}
-            if isinstance(type_plugin_fields, dict)
-            else set()
-        )
-        for name, field_schema in merged.items():
-            if name not in core_fields or name in plugin_declared:
-                published[name] = field_schema.to_dict()
-        return published
-    return {name: fs.to_dict() for name, fs in merged.items()}
+        return get_registry().get_all_field_schemas() or {}
+    except Exception:
+        logger.warning("Failed to load plugin field schemas", exc_info=True)
+        return {}
 
 
 @dataclass
@@ -388,11 +388,9 @@ class KBSchema:
         and is the KB's registered type (``KBConfig.kb_type``), the one the
         write path reads -- never this file's ``kb_type``, which can differ.
         """
-        from ..plugins import get_registry
-
         types_dict = {}
         declared = self.declared_types()
-        all_plugin_fields = get_registry().get_all_field_schemas() or {}
+        all_plugin_fields = _plugin_field_schemas()
 
         # Include core types -- all of them when the KB declares no
         # vocabulary, otherwise only the ones it names.

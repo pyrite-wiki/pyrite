@@ -166,6 +166,7 @@ broad_except | pyrite/schema/field_aliases.py | field_aliases | swallow-to-defau
 broad_except | pyrite/schema/field_aliases.py | field_aliases_findings | swallow-to-default | 1 |
 broad_except | pyrite/schema/kb_schema.py | KBSchema.type_fields | swallow-to-default | 1 |
 broad_except | pyrite/schema/kb_schema.py | KBSchema.validate_entry | swallow-to-default | 1 |
+broad_except | pyrite/schema/kb_schema.py | _plugin_field_schemas | swallow-to-default | 1 | a failing plugin registry leaves kb.yaml's fields, so the schema block still answers (#232)
 broad_except | pyrite/schema/provenance.py | get_all_relationship_types | swallow-to-default | 1 |
 broad_except | pyrite/server/api.py | create_app | swallow-to-default | 1 |
 broad_except | pyrite/server/auth_endpoints.py | github_connection_status | swallow-to-default | 1 |

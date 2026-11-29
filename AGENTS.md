@@ -26,7 +26,8 @@ The [documentation index](docs/README.md) groups guides and contracts by reader 
    replaces the plugin's declaration of that field. A plugin's fields
    apply by type name, and do not appear on any other type. This repo's
    `backlog_item` lists `kind`, `status`, `priority` and `effort` with
-   their options.
+   their options. `pyrite kb schema show` prints `kb.yaml` as written, not
+   this merge.
 4. If integrating over MCP: connect with `pyrite mcp --tier <tier>`
    and call the `kb_orient` tool first for the same reason.
 
