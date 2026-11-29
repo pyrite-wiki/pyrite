@@ -1,1 +1,1 @@
-- `kb_batch_suggest` and `kb_discover_neighbors` no longer read `include_empty` themselves: the dispatcher normalises the declared-boolean argument once (#1788), so the string `"false"` no longer reads as true on those tools. No change to argument names, schemas or error codes (#1960).
+- `kb_batch_suggest` and `kb_discover_neighbors` read `include_empty` only through the dispatcher's boolean normaliser (#1788); no change to argument names, schemas, error codes or answers (#1960).
