@@ -30,6 +30,7 @@ from pyrite.exceptions import OUTSIDE_TEXT_WITHHELD
 from tests.test_unloadable_file_is_never_written import (  # noqa: F401 - the autouse fixture
     REL,
     SHAPES,
+    Shape,
     _loaders_that_refuse,
     _text,
 )
@@ -133,13 +134,89 @@ def test_a_refused_field_is_absent_from_every_read_and_named(
     assert problem["rule"] == "load"
     # The loader's own text for the local process; a network read gets it only
     # when the loader raised a PyriteError, else Pyrite's withheld text (0.26.2).
-    # `pyrite-read` is local too, but binds no local process yet (#1460).
-    if surface == "cli":
+    # `pyrite-read` is local too, and binds local_process (#1460).
+    if surface in ("cli", "pyrite-read"):
         assert spec.loader in problem["message"]
     else:
         assert spec.loader in problem["message"] or OUTSIDE_TEXT_WITHHELD in problem["message"], (
             problem
         )
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize(
+    ("shape", "nested", "kept", "refused"),
+    [
+        pytest.param(
+            "start: first\nend: last\nrank: .inf\n",
+            False,
+            {"start": "first", "end": "last"},
+            ["rank"],
+            id="top-level",
+        ),
+        pytest.param(
+            "metadata:\n  start: first\n  end: last\n  rank: .inf\n",
+            True,
+            {"start": "first", "end": "last"},
+            ["metadata.rank"],
+            id="metadata",
+        ),
+        pytest.param(
+            "complete: final\nend: last\nstart: first\nrank: .inf\n",
+            False,
+            {"start": "first", "end": "last", "complete": "final"},
+            ["rank"],
+            id="dependent-before-restored-partner",
+        ),
+        pytest.param(
+            "rank: .inf\nstatus: weird\n",
+            False,
+            {},
+            ["rank", "status"],
+            marks=pytest.mark.control(reason="both independent refusals remain named"),
+            id="independent-refusals",
+        ),
+    ],
+)
+def test_partial_reads_keep_fields_the_loader_accepts_in_context(
+    make_world, monkeypatch, shape, nested, kept, refused, surface
+):
+    from pyrite_software_kb.entry_types import BacklogItemEntry
+
+    original = BacklogItemEntry.from_frontmatter
+
+    def from_frontmatter(cls, meta, body):
+        fields = meta.get("metadata", {}) if nested else meta
+        if "end" in fields and "start" not in fields:
+            raise ValueError("end requires start")
+        if "complete" in fields and "end" not in fields:
+            raise ValueError("complete requires end")
+        entry = original(meta, body)
+        # Expose the test plugin's custom fields as entry metadata on reads.
+        if not nested:
+            entry.metadata = {
+                **entry.metadata,
+                **{key: fields[key] for key in ("start", "end", "complete") if key in fields},
+            }
+        return entry
+
+    monkeypatch.setattr(BacklogItemEntry, "from_frontmatter", classmethod(from_frontmatter))
+    world = make_world(_text("backlog_item", Shape(shape)))
+
+    status, text = SURFACES[surface](world)
+
+    assert status == OK[surface], text
+    data = _entry(surface, text)
+    assert [problem["field"] for problem in data["load_problems"]] == refused
+    for key, value in kept.items():
+        assert data["metadata"][key] == value
+    for key in refused:
+        field = key.removeprefix("metadata.")
+        if surface == "rest":
+            assert data.get(field) is None
+        else:
+            assert field not in data
+        assert field not in data["metadata"]
 
 
 @pytest.mark.parametrize("surface", SURFACES)
@@ -201,6 +278,52 @@ def test_a_rest_read_omits_a_refused_list_column_rather_than_nulling_it(make_wor
     assert [p["field"] for p in data["load_problems"]] == [column]
     for other in {"tags", "participants", "sources", "outlinks", "backlinks"} - {column}:
         assert isinstance(data[other], list), (other, data[other])
+
+
+def test_openapi_documents_partial_entry_reads(make_world):
+    from tests.test_unloadable_file_is_never_written import Shape
+
+    world = make_world(_text("backlog_item", Shape()))
+    openapi = world.app.openapi()
+    schemas = openapi["components"]["schemas"]
+
+    def response_schema(path, method):
+        return openapi["paths"][path][method]["responses"]["200"]["content"]["application/json"][
+            "schema"
+        ]
+
+    entry_read = response_schema("/api/entries/{entry_id}", "get")
+    assert response_schema("/api/daily/{date_str}", "get") == entry_read
+    assert response_schema("/api/daily/{date_str}", "post") == entry_read
+    schema = schemas[entry_read["$ref"].rsplit("/", 1)[-1]]
+    properties = schema["properties"]
+
+    problems = properties["load_problems"]
+    assert problems["type"] == "array"
+    assert "only when" in problems["description"]
+    assert "could not load every field" in problems["description"]
+    item = problems["items"]
+    assert item["type"] == "object"
+    fields = {"field", "rule", "severity", "message"}
+    assert set(item["required"]) == fields
+    assert item["properties"] == {field: {"type": "string"} for field in fields}
+    required = schema["required"]
+    assert "load_problems" not in required
+    for column in ("tags", "participants", "sources", "metadata"):
+        assert column not in required
+        assert "Absent when load_problems names this column" in properties[column]["description"]
+
+    for path, method in (
+        ("/api/entries", "get"),
+        ("/api/collections/{collection_id}/entries", "get"),
+        ("/api/collections/query-preview", "post"),
+    ):
+        envelope = schemas[response_schema(path, method)["$ref"].rsplit("/", 1)[-1]]
+        item = envelope["properties"]["entries"]["items"]
+        shared_properties = schemas[item["$ref"].rsplit("/", 1)[-1]]["properties"]
+        assert "load_problems" not in shared_properties, path
+        for column in ("tags", "participants", "sources", "metadata"):
+            assert "load_problems" not in shared_properties[column].get("description", ""), path
 
 
 def _daily_note_text(column: str) -> str:

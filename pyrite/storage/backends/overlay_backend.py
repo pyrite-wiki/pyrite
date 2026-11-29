@@ -10,6 +10,7 @@ own pending edits overlaid on the shared main index.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -886,7 +887,7 @@ def _refusal(name: str, why: str) -> Exception:
     )
 
 
-def _refuse(name: str, why: str):
+def _refuse(name: str, why: str) -> Callable[..., Any]:
     def refused(*args: Any, **kwargs: Any) -> Any:
         from pyrite.exceptions import ChangeSetRecordRefusedError
 
@@ -906,8 +907,8 @@ _READS_FROM_MAIN = frozenset(
         "_VALID_SQL_TYPE", "_repo_to_dict", "_review_to_dict", "_user_to_dict",
         "_validate_identifier", "_version_to_dict", "count_entries_in_folder",
         "entry_version_exists", "find_by_assignee", "find_by_location",
-        "find_by_status", "find_overdue", "get_all_backlinks_for_kb", "get_all_outlinks_for_kb",
-        "get_all_settings", "get_all_sources_for_kb", "get_contributors", "get_distinct_types",
+        "find_by_status", "find_overdue",
+        "get_all_settings", "get_contributors", "get_distinct_types",
         "get_entries_for_indexing", "get_entry_version_file_path", "get_entry_versions",
         "get_global_counts", "get_graph_data", "get_kb_stats", "get_kbs_for_repo",
         "get_latest_review", "get_migration_status", "get_most_linked",
