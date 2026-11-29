@@ -37,9 +37,7 @@ def _frontmatter(entry: Path) -> dict:
 
 def _component_path(entry: Path) -> str:
     target = _frontmatter(entry).get("path")
-    assert isinstance(target, str) and target, (
-        f"{entry.name} has no path: frontmatter field"
-    )
+    assert isinstance(target, str) and target, f"{entry.name} has no path: frontmatter field"
     return target
 
 
@@ -47,9 +45,7 @@ def _assert_component_path(root: Path, entry: Path) -> None:
     target = _component_path(entry)
     candidate = root / target
     if target.endswith("/"):
-        assert candidate.is_dir(), (
-            f"{entry.name} points at {target}, which is not a directory"
-        )
+        assert candidate.is_dir(), f"{entry.name} points at {target}, which is not a directory"
     else:
         assert candidate.exists(), (
             f"{entry.name} points at {target}, which does not exist in the repository"
