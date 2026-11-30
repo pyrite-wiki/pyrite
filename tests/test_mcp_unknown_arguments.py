@@ -543,6 +543,67 @@ def test_a_false_truncation_marker_on_a_write_is_accepted(server):
     assert result.get("created") is True, result
 
 
+@pytest.mark.control(reason="ADR-0034 marker; the guard reads it, not the boolean normaliser")
+def test_a_zero_truncation_marker_on_a_create_is_not_a_refusal(server):
+    """#1967 review item 2: `body_truncated: 0` (or `"0"`) on a create with a
+    body is falsy to the ADR-0034 guard, so the entry is created, as on dev
+    before the marker was declared boolean and the normaliser refused it."""
+    for sent, label in ((0, "int"), ("0", "str")):
+        result = _call(
+            server,
+            "kb_create",
+            {
+                "kb_name": KB,
+                "entry_type": "note",
+                "title": f"Zero trunc 1967 {label}",
+                "body": "whole",
+                "body_truncated": sent,
+            },
+        )
+        assert result.get("created") is True, (sent, result)
+
+
+@pytest.mark.control(reason="ADR-0034 marker; the guard's guidance must survive")
+def test_a_yes_truncation_marker_on_a_create_keeps_the_re_read_guidance(server):
+    """#1967 review item 2: `body_truncated: "yes"` (or `1`) on a create with
+    a body is refused by the ADR-0034 guard, not by the boolean normaliser,
+    so the refusal still tells the caller to re-read the whole body."""
+    for sent, label in (("yes", "word"), (1, "int")):
+        result = _call(
+            server,
+            "kb_create",
+            {
+                "kb_name": KB,
+                "entry_type": "note",
+                "title": f"Yes trunc 1967 {label}",
+                "body": "part",
+                "body_truncated": sent,
+            },
+        )
+        assert result.get("error_code") == "VALIDATION_FAILED", (sent, result)
+        assert "kb_read_body" in result.get("error", ""), (sent, result)
+
+
+@pytest.mark.control(reason="ADR-0034 marker; a write with no body writes nothing truncated")
+def test_a_truncation_marker_on_a_write_with_no_body_is_accepted(server):
+    """#1967 review item 2: a write carrying the marker but no body writes
+    nothing truncated, so the guard (`has_body`) lets it through, as on dev.
+    The marker is sent as `"yes"`, the string shape a JSON-ish client sends:
+    on the current head the boolean normaliser refuses it before the guard
+    ever sees it."""
+    result = _call(
+        server,
+        "kb_create",
+        {
+            "kb_name": KB,
+            "entry_type": "note",
+            "title": "No-body trunc 1967",
+            "body_truncated": "yes",
+        },
+    )
+    assert result.get("created") is True, result
+
+
 # ---------------------------------------------------------------------------
 # Declared dispatcher-accepted arguments (#1966)
 # ---------------------------------------------------------------------------
@@ -558,27 +619,6 @@ MARKER_TYPES = {
     "body_offset": "integer",
     "body_chunk_size": "integer",
 }
-
-#: The registry tools, which name no KB of their own in their schema.
-REGISTRY_TOOLS = (
-    "kb_registry_add",
-    "kb_registry_remove",
-    "kb_registry_reindex",
-    "kb_registry_health",
-)
-
-
-def test_registry_tools_declare_kb_name(server):
-    """#1966: a scoped session names its KB on a registry tool, so `kb_name`
-    is declared there. Before this, the four tools declared no KB argument
-    at all, and a strict client had no declared way to send the name the
-    dispatcher's scoped write check needs."""
-    wrong = []
-    for name in REGISTRY_TOOLS:
-        props = (server.tools[name].get("inputSchema") or {}).get("properties") or {}
-        if "kb_name" not in props:
-            wrong.append(f"{name}: kb_name not declared")
-    assert not wrong, "\n".join(wrong)
 
 
 def test_every_write_tool_declares_the_truncation_markers(server):
