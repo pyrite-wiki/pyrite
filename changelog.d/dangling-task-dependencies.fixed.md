@@ -1,0 +1,1 @@
+- **Task dependency tools report missing blockers (#1714).** `task_blocked_by` and `task_critical_path` now include unresolved references as `{"id": "...", "dangling": true}` instead of silently omitting them, consistent with `task list --dispatchable`.
