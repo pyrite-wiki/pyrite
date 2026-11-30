@@ -84,7 +84,7 @@ Answers "what can I delete and rebuild?", "where does this row come from?",
 ## Where the code starts
 
 Components [[storage-layer]], [[index-manager]], [[schema-migrations]],
-[[search-backend-protocol]], [[sqlite-backend]], [[postgres-backend]]. Paths:
+[[search-backend-protocol]], [[sqlite-backend]], [[postgres-backend]], [[index-health]]. Paths:
 `pyrite/storage/index.py`, `pyrite/storage/backends/protocol.py`,
 `pyrite/storage/migrations.py`.
 
