@@ -338,8 +338,10 @@ class SearchBackend(Protocol):
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
-        """Get tags with counts as dicts."""
+        """Get tag counts, using literal matching or SQL LIKE for the prefix."""
         ...
 
     # ── timeline ─────────────────────────────────────────────────────

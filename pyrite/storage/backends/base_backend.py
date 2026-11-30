@@ -1517,6 +1517,8 @@ class BaseBackend(ABC):
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
         conditions: list[str] = []
         params: dict[str, Any] = {"limit": limit, "offset": offset}
@@ -1526,7 +1528,16 @@ class BaseBackend(ABC):
         scope = kb_names_clause("et.kb_name", kb_names, params)
         if scope:
             conditions.append(scope)
-        if prefix:
+        if prefix and literal_prefix:
+            if self._session.get_bind().dialect.name == "postgresql":
+                # PostgreSQL text cannot contain NUL, so no tag can match it.
+                if "\x00" in prefix:
+                    return []
+                conditions.append('starts_with(t.name COLLATE "C", :prefix)')
+            else:
+                conditions.append("instr(t.name, :prefix) = 1")
+            params["prefix"] = prefix
+        elif prefix:
             conditions.append("t.name LIKE :prefix")
             params["prefix"] = f"{prefix}%"
         where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
