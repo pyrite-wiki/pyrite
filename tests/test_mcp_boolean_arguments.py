@@ -18,6 +18,10 @@ Guards, widest first:
   every plugin's `get_mcp_tools()`) declares 26 booleans today, 21 on
   core tools and 5 on the journalism-investigation plugin's tools. The
   count is pinned: a new declared boolean must update it on purpose.
+  `body_truncated` is not counted here: it is declared boolean in every
+  write tool's schema, but the ADR-0034 guard reads it, not this
+  normaliser (#1966), so the shapes and sweep below do not apply to it;
+  its readings are pinned in tests/test_mcp_unknown_arguments.py.
 - structural: `_dispatch_tool_checked` calls the one normaliser, and the two
   link handlers do not read booleans themselves (#1960).
 - shapes: the normaliser itself, over every declared (tool, argument)
@@ -42,6 +46,7 @@ import pytest
 import pyrite.server.mcp_server as mcp_server_module
 from pyrite.exceptions import InvalidParameterError
 from pyrite.server.mcp_server import _normalise_boolean_arguments
+from pyrite.services.body_bounds import TRUNCATION_MARKER
 from tests._world import mcp_server as _make_mcp_server
 from tests.mcp_seed import STANDARD_KB_DEFS
 
@@ -74,12 +79,16 @@ def server(env):
 def _declared_booleans(server) -> dict[str, set[str]]:
     """tool name -> its declared-boolean argument names, from the live
     tool table (core plus plugins), enumerated here, not by the code
-    under test."""
+    under test. ADR-0034's `body_truncated` is left out: it is declared
+    boolean in the schema, but the truncation guard reads it, not the
+    normaliser (#1966)."""
     out: dict[str, set[str]] = {}
     for tool, meta in server.tools.items():
         props = (meta.get("inputSchema") or {}).get("properties", {})
         names = set()
         for n, spec in props.items():
+            if n == TRUNCATION_MARKER:
+                continue
             declared = (spec or {}).get("type")
             if declared == "boolean" or (isinstance(declared, list) and "boolean" in declared):
                 names.add(n)
