@@ -1120,10 +1120,6 @@
             "description": "Optional description",
             "type": "string"
           },
-          "kb_name": {
-            "description": "KB name",
-            "type": "string"
-          },
           "kb_type": {
             "description": "KB type (default: generic)",
             "type": "string"
@@ -1167,10 +1163,6 @@
             "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
             "type": "boolean"
           },
-          "kb_name": {
-            "description": "KB name",
-            "type": "string"
-          },
           "name": {
             "description": "Name of the KB to check",
             "type": "string"
@@ -1205,10 +1197,6 @@
             "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
             "type": "boolean"
           },
-          "kb_name": {
-            "description": "KB name",
-            "type": "string"
-          },
           "name": {
             "description": "Name of the KB to reindex",
             "type": "string"
@@ -1242,10 +1230,6 @@
           "body_truncated": {
             "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
             "type": "boolean"
-          },
-          "kb_name": {
-            "description": "KB name",
-            "type": "string"
           },
           "name": {
             "description": "Name of the KB to remove",
