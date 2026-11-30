@@ -57,9 +57,11 @@ def test_empty_query_yaml_prints_empty_envelope(query_world):
 
 
 def test_page_past_end_keeps_total(query_world):
-    assert json.loads(
-        _run(query_world, "type:note offset:10", "-k", KB, "--format", "json")
-    ) == {"entries": [], "total": 3, "query": "type:note offset:10"}
+    assert json.loads(_run(query_world, "type:note offset:10", "-k", KB, "--format", "json")) == {
+        "entries": [],
+        "total": 3,
+        "query": "type:note offset:10",
+    }
 
 
 def test_empty_query_rich_keeps_sentence(query_world):
