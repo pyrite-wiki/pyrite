@@ -167,6 +167,21 @@ the dispatcher reads itself, listed below. Only top-level keys are checked. A
 nested map such as `kb_create`'s `metadata` or an investigation tool's
 `fields` takes any key, as before.
 
+The published schemas say which tools are checked (#1779): every tool this
+section's check covers publishes `"additionalProperties": false` in its
+`inputSchema` in `tools/list`, and the free-form tools below publish `true`,
+so what `tools/list` says matches what the dispatcher does. One set of names
+is dispatcher-owned and need not be declared anywhere: the KB argument names
+(`kb_name`, `kb`, `source_kb`, `target_kb`, `center_kb`, `kb_names`, `kb_a`,
+`kb_b`). The dispatcher reads those itself on every call, so a tool that does
+not declare one still accepts it; the structural test in
+`tests/test_mcp_schemas_say_closed.py` pins that every other key the
+dispatcher accepts is declared in the tool's own `properties` (#1966). The
+ADR-0034 markers are declared, with their types, in every write tool's
+`properties` for the same reason: a client that validates against the schema
+sends typed values. None of the dispatcher-owned names is ever a required
+argument.
+
 - **Write tool** (any tool above the read tier, core or plugin): every argument
   the caller sent either decides the call or is refused. A refusal comes before
   any lookup or write, with `VALIDATION_FAILED`, `retryable: false`. `error`
@@ -178,15 +193,19 @@ nested map such as `kb_create`'s `metadata` or an investigation tool's
   tool's `fields`). `suggestion` lists the declared keys. Besides its declared
   keys, a write tool accepts:
   - the ADR-0034 markers (`body_truncated`, `body_length`, `body_offset`,
-    `body_chunk_size`), which the truncation guard reads;
+    `body_chunk_size`), which the truncation guard reads; they are declared
+    in every write tool's `properties`, with their types (#1966), so this
+    bullet states what the schema already says;
   - `kb_name` on a tool that locates an entry by id or is a plugin write tool,
     where the dispatcher makes it the handler's KB;
   - any KB argument name (`kb_name`, `kb`, `source_kb`, `target_kb`,
     `center_kb`, `kb_names`, `kb_a`, `kb_b`), but only on a tool that declares
-    no KB argument of its own: the `kb_registry_*` tools, whose write check
-    for a scoped caller needs one named. On every other write tool a KB
-    argument it does not declare is refused: it would be access-checked and
-    then dropped, because the write goes to the tool's own KB argument.
+    no KB argument of its own. Since #1966 every shipped write tool declares
+    one (`kb_name` on the `kb_registry_*` tools, whose write check for a
+    scoped caller needs one named), so this case holds only for a tool
+    registered without one. On every other write tool a KB argument it does
+    not declare is refused: it would be access-checked and then dropped,
+    because the write goes to the tool's own KB argument.
 - **Read tool**: the call runs with its arguments as sent, and the result
   (success or refusal) carries `"ignored_arguments": ["<key>", ...]`, sorted:
   the keys the schema does not declare. The key is absent when there are none.
@@ -1585,7 +1604,8 @@ so they are the same keys, with the same values, in the same words.
 | `match_basis` | top level, always | the reason, in words; for a person or a log, not for parsing |
 | `legs_run` | top level, always | the legs that ran: `["keyword"]`, `["semantic"]`, both, or `[]`. A `hybrid` search with `["keyword"]` here was a keyword search. Not the per-result `legs` |
 | `searched` | top level, always | the entry parts the legs that ran read; a miss on anything not listed is not an absence. `[]` when no leg ran (`legs_run` is `[]`). With a keyword leg (`keyword`, `hybrid`): what the backend's keyword index reads for this query, the whole body included: on SQLite every `entry_fts` column, `["id", "kb_name", "entry_type", "title", "body", "summary", "location"]`, narrowed when the query carries an FTS5 column filter (`title:`, `"title":`, `{a b}:`, `- title:`) that reaches MATCH: a filter binds to the one phrase, group or `NEAR(...)` that follows it, filters nest by intersection, and the list is the union, over every term, of the columns that term is read in (`title: hawk OR falcon` reads `falcon` in every column, so lists all; `title: (hawk OR falcon)` gives `["title"]`; `{title body}: ({body summary}: hawk)` gives `["body"]`). A query whose filter structure is not understood lists `[]`, never more than was read. A bare `title: hawk` is quoted by sanitizing and is no filter; on Postgres `["title", "summary", "body"]`. With only the vector leg (`semantic`): `["title", "summary", "body_prefix"]`, because the vectors are built from a cut-down body and a word past the cut is not searched. Declared field values and tags are in no index, so they are never listed: a keyword search does not find a word that appears only in one yet (#1776) |
-| `body_prefix_chars` | top level, only when `searched` holds `body_prefix` | the character cut applied to each body before it is embedded (500 for the default model). It is a character count: the embedding model's token window can cut sooner (a long title and summary push the body past it), so it is an upper bound on what the vectors saw. A limit of 0 embeds no body: `searched` is then `["title", "summary"]` and this key is absent |
+| `body_prefix_chars` | top level, only when `searched` holds `body_prefix` | the character cut applied to each body before it is embedded (500 for the default model). It is a character count: the embedding model's token window can cut sooner (a long title and summary push the body past it), so it is an upper bound on what the vectors saw. When the window cut a returned entry's body before the cut, `body_truncated_by_model` says so (below); the flag was chosen over reporting the characters the model read because that number differs per entry (title and summary take a different share of the window for each), while the flag is exact as stated. A limit of 0 embeds no body: `searched` is then `["title", "summary"]` and this key is absent |
+| `body_truncated_by_model` | top level, only with `body_prefix_chars`, and only when true | the embedding model's token window cut the body of an entry this response returns before `body_prefix_chars` was reached, so that number is an upper bound on what the vectors saw. Derived at response time from each returned entry as it reads now (a vector can be older than its row), so it is true only of the entries returned, never of another KB's. Absent when no returned entry was cut: that claims nothing either way, never that the window cannot cut |
 | `keyword_match` | top level, when a keyword leg ran (`keyword` and `hybrid` modes) | `all_terms`, `some_terms` or `none` |
 | `warnings` | top level, only when there are any | a leg that was skipped or dropped. Now in the CLI's JSON too; it was on stderr only |
 | `similarity` | each result the vector leg returned | cosine similarity to the query, 3 decimal places, the same number on SQLite and Postgres |
@@ -1696,6 +1716,10 @@ Don't assume either key exists; check for it.
 The result array's key also differs by transport for the same logical
 call: CLI `backlinks` → `entries`, MCP `kb_backlinks` → `backlinks`; CLI
 `tags` → `count` + `tags`, MCP `kb_tags` → `tag_count` + `tags`.
+
+Both `pyrite tags` and `pyrite-read tags` apply `--prefix` before `--limit`.
+If there are no matching tags, JSON and YAML return an empty `tags` list
+and a `count` of 0. CSV returns an empty stream.
 
 Source of truth: `pyrite/server/mcp_server.py` (`_kb_search`,
 `_kb_list_entries`, `_kb_recent`, `_kb_backlinks`, `_kb_tags`);
