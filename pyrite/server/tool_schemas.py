@@ -1459,7 +1459,6 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "kb_name": {"type": "string", "description": "KB name"},
                 **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name for the new KB"},
                 "path": {"type": "string", "description": "Filesystem path to the KB directory"},
@@ -1474,7 +1473,6 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "kb_name": {"type": "string", "description": "KB name"},
                 **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to remove"},
             },
@@ -1486,7 +1484,6 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "kb_name": {"type": "string", "description": "KB name"},
                 **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to reindex"},
             },
@@ -1498,7 +1495,6 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "kb_name": {"type": "string", "description": "KB name"},
                 **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to check"},
             },
