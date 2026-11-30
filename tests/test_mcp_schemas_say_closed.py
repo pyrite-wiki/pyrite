@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+from pyrite.server.mcp_server import KB_ARGUMENT_NAMES
 from pyrite.services.body_bounds import MARKER_KEYS
 from tests._world import mcp_server as _make_mcp_server
 from tests.mcp_seed import STANDARD_KB_DEFS
@@ -61,6 +62,17 @@ def test_the_surface_is_the_full_one(server):
     assert {"task_create", "task_claim", "kb_search", "sw_claim"} <= set(server.tools)
 
 
+def test_the_doc_lists_every_kb_argument_name_the_dispatcher_knows():
+    """#1966 review item 3: the documented dispatcher-owned list must name
+    every KB argument name the dispatcher accepts. The probe above only
+    sends names it knows about, so a name added to `KB_ARGUMENT_NAMES`
+    without adding it to the doc would otherwise pass silently."""
+    assert set(KB_ARGUMENT_NAMES) <= _dispatcher_owned_arguments(), (
+        "KB argument names the dispatcher knows but the doc omits: "
+        f"{sorted(set(KB_ARGUMENT_NAMES) - _dispatcher_owned_arguments())}"
+    )
+
+
 def test_every_published_schema_says_whether_the_tool_is_closed(server):
     published = {tool["name"]: tool["inputSchema"] for tool in server.get_tools_list()}
     assert set(published) == set(server.tools)
@@ -82,10 +94,17 @@ def test_every_published_schema_says_whether_the_tool_is_closed(server):
     # documented dispatcher-owned list. The probe carries every
     # dispatcher-owned name, every ADR-0034 marker and one bogus key; a
     # bogus key accepted anywhere fails the test, so a vacuous
-    # `_unknown_arguments` cannot pass it. Free-form tools take any key by
-    # design and are covered by the check above, not this one.
+    # `_unknown_arguments` cannot pass it. `KB_ARGUMENT_NAMES` joins the
+    # probe (not the owned list, which stays read from the doc): a name
+    # the dispatcher knows but the doc omits is actually sent, so it fails
+    # here as accepted-but-unowned instead of passing silently. Free-form
+    # tools take any key by design and are covered by the check above, not
+    # this one.
     owned = _dispatcher_owned_arguments()
-    probe = dict.fromkeys(sorted(owned | frozenset(MARKER_KEYS)), "probe-1966")
+    probe = dict.fromkeys(
+        sorted(owned | frozenset(MARKER_KEYS) | frozenset(KB_ARGUMENT_NAMES)),
+        "probe-1966",
+    )
     probe["zz_not_an_argument_1966"] = "probe-1966"
     wrong = []
     for name in sorted(server.tools):
