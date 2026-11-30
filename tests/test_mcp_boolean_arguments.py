@@ -18,7 +18,8 @@ Guards, widest first:
   every plugin's `get_mcp_tools()`) declares 26 booleans today, 21 on
   core tools and 5 on the journalism-investigation plugin's tools. The
   count is pinned: a new declared boolean must update it on purpose.
-- structural: `_dispatch_tool_checked` calls the one normaliser.
+- structural: `_dispatch_tool_checked` calls the one normaliser, and the two
+  link handlers do not read booleans themselves (#1960).
 - shapes: the normaliser itself, over every declared (tool, argument)
   pair and every shape the groom lists.
 - sweep: through the real dispatcher, every declared boolean of every
@@ -127,6 +128,23 @@ def test_the_dispatcher_calls_the_one_normaliser():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     assert "_normalise_boolean_arguments" in calls
+
+
+def test_the_link_handlers_do_not_read_booleans_themselves():
+    """#1960: `_kb_batch_suggest` and `_kb_discover_neighbors` read
+    `include_empty` through the dispatcher now; neither handler calls
+    `_boolean_arg`."""
+    for name in ("_kb_batch_suggest", "_kb_discover_neighbors"):
+        source = textwrap.dedent(
+            inspect.getsource(getattr(mcp_server_module.PyriteMCPServer, name))
+        )
+        tree = ast.parse(source)
+        calls = {
+            node.func.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        assert "_boolean_arg" not in calls, name
 
 
 # ---------------------------------------------------------------------------

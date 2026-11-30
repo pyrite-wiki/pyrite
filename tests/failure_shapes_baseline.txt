@@ -168,6 +168,7 @@ broad_except | pyrite/schema/field_aliases.py | field_aliases | swallow-to-defau
 broad_except | pyrite/schema/field_aliases.py | field_aliases_findings | swallow-to-default | 1 |
 broad_except | pyrite/schema/kb_schema.py | KBSchema.type_fields | swallow-to-default | 1 |
 broad_except | pyrite/schema/kb_schema.py | KBSchema.validate_entry | swallow-to-default | 1 |
+broad_except | pyrite/schema/kb_schema.py | _plugin_field_schemas | swallow-to-default | 1 | a failing plugin registry leaves kb.yaml's fields, so the schema block still answers (#232)
 broad_except | pyrite/schema/provenance.py | get_all_relationship_types | swallow-to-default | 1 |
 broad_except | pyrite/server/api.py | create_app | swallow-to-default | 1 |
 broad_except | pyrite/server/auth_endpoints.py | github_connection_status | swallow-to-default | 1 |
@@ -191,6 +192,7 @@ broad_except | pyrite/services/auth_service.py | AuthService.get_github_token_fo
 broad_except | pyrite/services/auth_service.py | AuthService.get_user_api_key | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_service.py | EmbeddingService.embed_all | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | pyrite/services/embedding_service.py | EmbeddingService.prewarm | swallow-to-default | 1 |
+broad_except | pyrite/services/embedding_service.py | EmbeddingService.body_cut_by_window | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker._entry_is_gone | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker._get_embedding_svc | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker.has_pending | swallow-to-default | 1 |
