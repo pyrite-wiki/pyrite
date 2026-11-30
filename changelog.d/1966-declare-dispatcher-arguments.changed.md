@@ -1,2 +1,1 @@
-- The `kb_registry_*` MCP tools declare `kb_name`, so a scoped session can name its KB in the schema (#1966).
 - Every write MCP tool declares the ADR-0034 transport markers (`body_truncated`, `body_length`, `body_offset`, `body_chunk_size`) with their types, so a client echoing a truncated read back sends typed values instead of strings (#1966).
