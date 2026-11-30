@@ -80,7 +80,7 @@ database the registry), ADR-0043 (accepted; which plane config belongs to),
 ## Where the code starts
 
 Components [[config-system]], [[kb-registry-service]], [[ephemeral-service]],
-[[settings-service]], [[repo-service]]. Paths: `pyrite/config.py`
+[[settings-service]], [[repo-service]], [[kb-resolver]]. Paths: `pyrite/config.py`
 (`_db_kb_cache`, `save_config`), `pyrite/services/kb_registry_service.py`,
 `pyrite/services/ephemeral_service.py`.
 
