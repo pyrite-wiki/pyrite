@@ -173,8 +173,10 @@ section's check covers publishes `"additionalProperties": false` in its
 so what `tools/list` says matches what the dispatcher does. One set of names
 is dispatcher-owned and need not be declared anywhere: the KB argument names
 (`kb_name`, `kb`, `source_kb`, `target_kb`, `center_kb`, `kb_names`, `kb_a`,
-`kb_b`). The dispatcher reads those itself on every call, so a tool that does
-not declare one still accepts it; the structural test in
+`kb_b`). The dispatcher reads those itself on every call, so a read tool that
+does not declare one still accepts it; on a write tool, a KB argument name it
+does not declare is accepted only where the tool declares no KB argument at
+all (the write-tool bullet below). The structural test in
 `tests/test_mcp_schemas_say_closed.py` pins that every other key the
 dispatcher accepts is declared in the tool's own `properties` (#1966). The
 ADR-0034 markers are declared, with their types, in every write tool's
@@ -200,12 +202,10 @@ argument.
     where the dispatcher makes it the handler's KB;
   - any KB argument name (`kb_name`, `kb`, `source_kb`, `target_kb`,
     `center_kb`, `kb_names`, `kb_a`, `kb_b`), but only on a tool that declares
-    no KB argument of its own. Since #1966 every shipped write tool declares
-    one (`kb_name` on the `kb_registry_*` tools, whose write check for a
-    scoped caller needs one named), so this case holds only for a tool
-    registered without one. On every other write tool a KB argument it does
-    not declare is refused: it would be access-checked and then dropped,
-    because the write goes to the tool's own KB argument.
+    no KB argument of its own: the `kb_registry_*` tools, whose write check
+    for a scoped caller needs one named. On every other write tool a KB
+    argument it does not declare is refused: it would be access-checked and
+    then dropped, because the write goes to the tool's own KB argument.
 - **Read tool**: the call runs with its arguments as sent, and the result
   (success or refusal) carries `"ignored_arguments": ["<key>", ...]`, sorted:
   the keys the schema does not declare. The key is absent when there are none.
