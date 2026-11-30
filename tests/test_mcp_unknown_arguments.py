@@ -386,11 +386,22 @@ def test_a_kb_argument_is_the_dispatchers_on_every_tool(server, key):
     """Every KB argument name is read by the dispatcher on every call (the
     resolver, the read and write checks, the read-only check, the landing
     rule), so it is never an unknown key: on a write tool that does not list
-    it (`kb_registry_health`, admin) it is not refused as one, and on a read
-    tool that does not list it (`kb_list`) it is not reported."""
+    it it is not refused as one, and on a read tool that does not list it
+    (`kb_list`) it is not reported. Since #1966 every real write tool
+    declares a KB argument of its own, so the write side is driven by a
+    probe registered here with none."""
     value = [KB] if key == "kb_names" else KB
-    write = _call(server, "kb_registry_health", {"name": KB, key: value})
-    assert not any(r.get("rule") == "unknown_field" for r in write.get("errors", [])), write
+    name = "probe_no_kb_argument_1758"
+    _register(server, name, "write", {"title": {"type": "string"}})
+    try:
+        # The call may still be refused for another reason (a write tool
+        # with no KB of its own needs `kb_name` to know where it writes);
+        # the point is the key itself is never an unknown one.
+        write = _call(server, name, {"title": "t", key: value})
+        assert not any(r.get("rule") == "unknown_field" for r in write.get("errors", [])), write
+    finally:
+        server.tools.pop(name)
+        server._tool_tiers.pop(name)
     read = _call(server, "kb_list", {key: value})
     assert "ignored_arguments" not in read, read
 
@@ -530,6 +541,63 @@ def test_a_false_truncation_marker_on_a_write_is_accepted(server):
         {"kb_name": KB, "title": "Whole 1758", "body": "all", "body_truncated": False},
     )
     assert result.get("created") is True, result
+
+
+# ---------------------------------------------------------------------------
+# Declared dispatcher-accepted arguments (#1966)
+# ---------------------------------------------------------------------------
+
+#: The ADR-0034 transport markers and the type each is declared with on a
+#: write tool (#1966). A client that echoes a truncated read back into a
+#: write sends them as typed values, not as strings the schema never gave
+#: a type: `body_truncated` decides the refusal, the other three describe
+#: the slice it came from.
+MARKER_TYPES = {
+    "body_truncated": "boolean",
+    "body_length": "integer",
+    "body_offset": "integer",
+    "body_chunk_size": "integer",
+}
+
+#: The registry tools, which name no KB of their own in their schema.
+REGISTRY_TOOLS = (
+    "kb_registry_add",
+    "kb_registry_remove",
+    "kb_registry_reindex",
+    "kb_registry_health",
+)
+
+
+def test_registry_tools_declare_kb_name(server):
+    """#1966: a scoped session names its KB on a registry tool, so `kb_name`
+    is declared there. Before this, the four tools declared no KB argument
+    at all, and a strict client had no declared way to send the name the
+    dispatcher's scoped write check needs."""
+    wrong = []
+    for name in REGISTRY_TOOLS:
+        props = (server.tools[name].get("inputSchema") or {}).get("properties") or {}
+        if "kb_name" not in props:
+            wrong.append(f"{name}: kb_name not declared")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_every_write_tool_declares_the_truncation_markers(server):
+    """#1966: the dispatcher accepts the ADR-0034 markers on every write
+    tool, so every one declares them with their types. A tool that takes no
+    body still declares them: the guard reads them before any handler runs,
+    and a client that validates against the schema sends typed values."""
+    wrong = []
+    for name, meta in sorted(server.tools.items()):
+        if not _is_write(server, name):
+            continue
+        props = (meta.get("inputSchema") or {}).get("properties") or {}
+        for key, kind in sorted(MARKER_TYPES.items()):
+            spec = props.get(key)
+            if spec is None:
+                wrong.append(f"{name}: {key} not declared")
+            elif spec.get("type") != kind:
+                wrong.append(f"{name}: {key} has type {spec.get('type')!r}, expected {kind!r}")
+    assert not wrong, "\n".join(wrong)
 
 
 def test_the_server_instructions_state_the_rule():
