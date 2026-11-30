@@ -33,9 +33,9 @@ def get_tags(
     into the query rather than filtered out of the rows afterwards, which
     would also make ``limit`` and ``count`` wrong.
     """
-    tags = svc.get_tags(kb_name=kb, limit=limit, kb_names=None if kb else scope.as_set())
-    if prefix:
-        tags = [t for t in tags if t["name"].startswith(prefix)]
+    tags = svc.get_tags(
+        kb_name=kb, limit=limit, prefix=prefix, kb_names=None if kb else scope.as_set()
+    )
 
     tag_models = [TagCount(name=t["name"], count=t["count"]) for t in tags]
     resp_data = {

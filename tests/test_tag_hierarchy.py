@@ -173,3 +173,48 @@ class TestTagTreeAPI:
         data = resp.json()
         for tag in data["tags"]:
             assert tag["name"].startswith("lang")
+
+    def test_get_tags_filters_prefix_before_limit(self):
+        """GET /tags?prefix=...&limit=1 must apply prefix before limit (#1972)."""
+        fastapi = pytest.importorskip("fastapi")  # noqa: F841
+        from fastapi.testclient import TestClient
+
+        from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+        from pyrite.server.api import create_app, get_config, get_db
+        from pyrite.storage.database import PyriteDB
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir = Path(tmpdir)
+            db_path = tmpdir / "index.db"
+            kb_path = tmpdir / "notes"
+            kb_path.mkdir()
+
+            kb = KBConfig(name="repro", path=kb_path, kb_type=KBType.GENERIC)
+            config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=db_path))
+
+            db = PyriteDB(db_path)
+            db.register_kb("repro", "generic", str(kb_path), "")
+
+            for i, tag in enumerate(["common", "common", "zebra"]):
+                db.upsert_entry(
+                    {
+                        "id": f"note-{i}",
+                        "kb_name": "repro",
+                        "entry_type": "note",
+                        "title": f"Note {i}",
+                        "body": "",
+                        "tags": [tag],
+                        "sources": [],
+                        "links": [],
+                    }
+                )
+
+            app = create_app(config)
+            app.dependency_overrides[get_config] = lambda: config
+            app.dependency_overrides[get_db] = lambda: db
+            client = TestClient(app)
+
+            resp = client.get("/api/tags?kb=repro&prefix=ze&limit=1")
+            assert resp.status_code == 200
+            assert resp.json() == {"count": 1, "tags": [{"name": "zebra", "count": 1}]}
+            db.close()
