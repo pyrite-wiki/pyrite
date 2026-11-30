@@ -62,6 +62,7 @@ from ..services.acting import (
 )
 from ..services.body_bounds import (
     MARKER_KEYS,
+    TRUNCATION_MARKER,
     BodyBounds,
     ensure_not_truncated,
     load_body_bounds,
@@ -190,8 +191,15 @@ def _normalise_boolean_arguments(
     ``task_list``'s ``parked`` working); an absent key stays absent.
     Anything else (an integer, ``"yes"``, a list) raises
     ``InvalidParameterError`` naming the argument.
+
+    One declared boolean is not read here: ADR-0034's ``body_truncated``
+    (#1966). It is declared boolean so a client sends a typed value, but
+    the truncation guard reads it with ``_is_truthy_marker`` instead: a
+    ``"yes"`` or ``1`` must reach the guard and keep its re-read guidance,
+    a ``0`` or ``"0"`` on a create must not refuse the entry, and a write
+    carrying it with no body must not be refused for the marker alone.
     """
-    keys = [k for k in _declared_boolean_keys(schema) if k in arguments]
+    keys = [k for k in _declared_boolean_keys(schema) if k in arguments and k != TRUNCATION_MARKER]
     if not keys:
         return arguments
     normalised = dict(arguments)
