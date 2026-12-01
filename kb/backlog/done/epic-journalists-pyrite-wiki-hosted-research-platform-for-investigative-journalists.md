@@ -58,20 +58,20 @@ Value proposition: not selling software (it's open source). Selling a research h
 - Users configure Anthropic/OpenAI key in profile settings
 - AI features activate: summarize, auto-tag, suggest links, RAG chat
 - **Blocks**: BYOK per-user API key storage + routing
-- **Cross-ref**: relates to [[byok-api-key-management-for-multi-user-deployments]]
+- **Cross-ref**: relates to [[byok-per-user-encrypted-api-key-storage-and-routing]]
 
 ### Phase 2: Connect Your Tools (Medium-high effort)
 - Authenticated MCP endpoint (SSE or Streamable HTTP transport)
 - Bearer token auth mapped to user accounts with per-KB permissions
 - Claude Desktop / Claude Code connects directly
 - **Blocks**: MCP transport + auth wiring
-- **Cross-ref**: relates to [[authenticated-mcp-endpoint-for-remote-access]]
+- **Cross-ref**: relates to [[authenticated-mcp-endpoint-sse-http-transport-with-bearer-auth]]
 
 ### Phase 3: Collaborate (Future)
 - Per-user git worktrees for edits (V1 model: user branches + admin merge)
 - Annotation/commenting on entries
 - Research workflow templates
-- **Cross-ref**: depends on [[epic-per-user-fork-system-for-multi-user-editing]] (V1 worktree system is already built: WorktreeService, merge queue, write routing all done per ADR-0024)
+- **Cross-ref**: depends on [[per-user-fork-directories]] (V1 worktree system is already built: WorktreeService, merge queue, write routing all done per ADR-0024)
 
 ## Multi-User Git Architecture (Cross-Reference)
 

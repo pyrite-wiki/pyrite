@@ -8,7 +8,7 @@ tags:
 - pre-commit
 importance: 5
 status: done
-priority: 2
+priority: low
 effort: S
 rank: 0
 ---

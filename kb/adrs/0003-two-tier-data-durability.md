@@ -11,6 +11,7 @@ links:
 - target: adr-0029
   relation: superseded_by
   kb: pyrite
+superseded_by: adr-0029
 ---
 
 > **Superseded by [[adr-0029]]** (2026-07-03) — absorbed, not
