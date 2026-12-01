@@ -878,9 +878,9 @@ def _url_prefixes(item: dict, host: str, transport: str, where: str) -> tuple[st
             path = ""  # not a URL: the host rule below names it
         if "%" in path:
             raise ValueError(
-                f"{where}.url_prefixes: {prefix!r} has '%' in its path; a prefix's path "
-                "must be plain ASCII: printable, with no '%', backslash, ';' or './..' "
-                "segment"
+                f"{where}.url_prefixes: {prefix!r} has a percent-encoded character ('%') "
+                "in its path; a prefix's path must be plain ASCII: printable, with no "
+                "'%', backslash, ';' or './..' segment"
             )
         bad = _unplain_url_path_char(path)
         if bad is not None:
