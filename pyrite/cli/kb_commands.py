@@ -23,7 +23,7 @@ from .context import (
     open_index_for_validation,
     require_kb,
 )
-from .output import cli_console, path_line, validate_output_format
+from .output import cli_console, output_format_choice, path_line, validate_output_format
 
 kb_app = typer.Typer(help="Knowledge base management")
 console = cli_console()
@@ -638,11 +638,20 @@ def kb_commit(
         None, "--path", "-p", help="Specific file paths to commit"
     ),
     sign_off: bool = typer.Option(False, "--signoff", "-s", help="Add Signed-off-by line"),
+    output_format: str = typer.Option(
+        "json",
+        "--format",
+        callback=output_format_choice("text", "json"),
+        help="Output format: json (default) or text",
+    ),
 ):
     """Commit changes in a KB's git repository."""
     from ..utils.errors import cli_error
 
-    with cli_context(kbs=(kb_name,), output_format="rich") as (config, db, svc):
+    # "text" is the pre-0.27 output, rendered through Rich exactly as before;
+    # every other format the command accepts is a machine format (#1983).
+    fmt = "rich" if output_format == "text" else output_format
+    with cli_context(kbs=(kb_name,), output_format=fmt) as (config, db, svc):
         from ..services.export_service import ExportService
 
         export_svc = ExportService(config, db)
@@ -651,12 +660,39 @@ def kb_commit(
                 kb_name, message=message, paths=paths, sign_off=sign_off, run_hooks=True
             )
             if result["success"]:
+                if output_format == "json":
+                    typer.echo(
+                        _format_output(
+                            {
+                                "committed": True,
+                                "commit_hash": result["commit_hash"],
+                                "files_changed": result["files_changed"],
+                                "files": result.get("files", []),
+                                "outcome": "done",
+                            },
+                            "json",
+                        )
+                    )
+                    return
                 console.print(f"[green]Committed:[/green] {result['commit_hash'][:8]}")
                 console.print(f"  {result['files_changed']} file(s) changed")
                 if result.get("files"):
                     for f in result["files"]:
                         console.print(path_line("  ", f, style="dim"))
             elif result.get("error") == "No changes to commit":
+                if output_format == "json":
+                    # Nothing to do is the asked-for end state, not a failure.
+                    typer.echo(
+                        _format_output(
+                            {
+                                "committed": False,
+                                "outcome": "nothing",
+                                "message": "No changes to commit",
+                            },
+                            "json",
+                        )
+                    )
+                    return
                 # Nothing to do is the asked-for end state, not a failure.
                 console.print("[yellow]No commit:[/yellow] No changes to commit")
             else:
@@ -664,12 +700,13 @@ def kb_commit(
                 # and did not happen (#526).
                 cli_error(
                     result.get("error", "Unknown error"),
+                    fmt,
                     error_code="COMMIT_FAILED",
                 )
         except typer.Exit:
             raise
         except Exception as e:
-            _kb_error(e)
+            _kb_error(e, fmt)
 
 
 @kb_app.command("push")
