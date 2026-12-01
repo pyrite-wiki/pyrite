@@ -53,7 +53,7 @@ from ..models.base import _timestamp_instant
 from ..models.core_types import as_stored_text, id_text, read_entry_id
 from ..models.factory import build_entry
 from ..plugins.context import PluginContext
-from ..schema import Link, Source
+from ..schema import Link, Source, non_slug_id_warning
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..storage import entry_paths
@@ -98,6 +98,17 @@ from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
 
 logger = logging.getLogger(__name__)
+
+
+def _with_non_slug_id_warning(
+    entry_id: str, warnings: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Prepend NON_SLUG_ID when ``entry_id`` is not a slug of itself (#1271)."""
+    warning = non_slug_id_warning(entry_id)
+    if warning is None:
+        return warnings
+    return [warning, *warnings]
+
 
 #: The most files a lookup of an id the index lacks will read (see
 #: ``KBService._files_the_index_may_miss``).
@@ -1757,7 +1768,9 @@ class KBService:
                     errors=getattr(e, "errors", None),
                     suggestion=getattr(e, "suggestion", None),
                 ) from None
-        warnings = self._validate_write(entry, kb_name, kb_config)
+        warnings = _with_non_slug_id_warning(
+            entry.id, self._validate_write(entry, kb_name, kb_config)
+        )
 
         # Create never replaces. Ids are derived from titles, so two entries
         # sharing a title is ordinary -- and used to destroy the first one while
@@ -1996,8 +2009,12 @@ class KBService:
                 "Use update to change it, or choose a different title/id."
             )
         # Hooks return the entry that will be persisted, so validate their
-        # changes before the file is written.
-        warnings = self._validate_write(entry, kb_name, kb_config)
+        # changes before the file is written. Re-apply NON_SLUG_ID against the
+        # final id: prepare's warnings were discarded so hooks' changes are
+        # judged again (#1271).
+        warnings = _with_non_slug_id_warning(
+            entry.id, self._validate_write(entry, kb_name, kb_config)
+        )
         try:
             self._doc_mgr.save_entry(
                 entry,
