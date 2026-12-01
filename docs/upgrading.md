@@ -15,7 +15,14 @@ repeat.
   no update (`unset`, `metadata`, `pyrite update`, `kb_update`, or `PATCH`) can
   remove or change that key because it is refused as managed—delete the line
   from the file by hand.
+- **An update that carries a stale `content_hash` is refused with `CONFLICT`**
+  (CLI `pyrite update --content-hash`, MCP `kb_update`, REST `PUT`/`PATCH`),
+  and the file is left as it is; read the entry again and resend. A
+  `content_hash` that is not 64 lowercase hex characters is refused with
+  `VALIDATION_FAILED` (#1900).
 - **`pyrite search --mode <unknown>` answers in the standard error shape (#1969):** `pyrite search --mode <unknown>` now answers in the standard error shape on every format (`error_code: VALIDATION_FAILED`, `retryable: false`, exit 1); the error object no longer carries `error_type`, `query`, `count` or `results`, and `--format yaml` prints the shape as YAML instead of JSON. Match on `error_code`, as [json-contracts.md](json-contracts.md) advises.
+- **`pyrite social top --period`** other than `week`, `month` or `all` is now a
+  usage error (exit 2), where it printed the all-time list (#1978).
 - **Markdown links to entry files are links now**: an ordinary Markdown link
   to another entry's `.md` file (see
   [links](links.md#markdown-links-to-entry-files)). Run `pyrite index sync`

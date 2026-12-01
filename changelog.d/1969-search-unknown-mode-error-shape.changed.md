@@ -1,1 +1,0 @@
-- `pyrite search --mode <unknown>` now refuses in the standard error shape on every format (#1969): `error_code: VALIDATION_FAILED`, `retryable: false`, exit 1, and `--format yaml` prints the shape as YAML instead of JSON. The error no longer carries the ad-hoc keys `error_type`, `query`, `count` or `results`. `--format rich` is unchanged.

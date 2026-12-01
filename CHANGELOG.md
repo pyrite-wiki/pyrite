@@ -29,6 +29,10 @@ A security release, with the public fixes of the last two weeks. A network calle
 - Creating a workflow-typed entry (such as a `task`) in a status other than its initial one is refused.
 - REST git operations on a read-only KB answer `403` `KB_READ_ONLY`.
 
+- An update carrying a stale `content_hash` is refused with `CONFLICT` and the file is left as it is; a `content_hash` that is not 64 lowercase hex characters is refused with `VALIDATION_FAILED`. `content_hash` is never written into frontmatter: a `content_hash:` key an older release wrote there is refused as managed by every update, so delete that line by hand (#1900).
+- `pyrite search --mode <unknown>` answers in the standard error shape (`VALIDATION_FAILED`, exit 1) on every format, without the old `error_type`, `query`, `count` and `results` keys; match on `error_code` (#1969).
+- `pyrite social top --period` other than `week`, `month` or `all` is a usage error (exit 2) (#1978).
+
 Every step, in order, is in [Upgrade Pyrite](docs/upgrading.md#upgrading-from-0264-to-0265).
 
 ### Added
@@ -183,6 +187,8 @@ The Postgres backend no longer builds the HNSW index on `entry.embedding`. Since
 
 - Every write MCP tool declares the ADR-0034 transport markers (`body_truncated`, `body_length`, `body_offset`, `body_chunk_size`) with their types, so a client echoing a truncated read back sends typed values instead of strings (#1966).
 
+- `pyrite search --mode <unknown>` now refuses in the standard error shape on every format (#1969): `error_code: VALIDATION_FAILED`, `retryable: false`, exit 1, and `--format yaml` prints the shape as YAML instead of JSON. The error no longer carries the ad-hoc keys `error_type`, `query`, `count` or `results`. `--format rich` is unchanged.
+
 - A commit Pyrite makes (`pyrite kb commit`, MCP `kb_commit`, REST commit and publish, a worktree submission) holds only the KB's own content: changes under the KB's folder that are regular files, deletions or in-KB links with a relative target. The repository's index outside the KB stays as you left it, staged or not, and the answer's `files` are KB-relative. Links out of the KB, links with an absolute target and hard-linked files stay uncommitted and are listed in a new `skipped` field, which the CLI prints with each reason. Commit `paths` are KB-relative names, not patterns: a glob such as `*.md` commits nothing and is listed as `no_change`, an absolute path is refused with `OUTSIDE_KB_ROOT` (pass it relative to the KB), and so is a path that leaves the KB; `.` and `./` name the whole KB. A worktree submission is not recorded while the KB holds a change that cannot be committed, and the refusal names each one; a repository mid-merge or mid-rebase is not committed into. In a KB that is a folder of a larger repository, commit the rest with `git` (see docs/upgrading.md).
 
 - A commit's outcome reads as data from `pyrite kb commit`, REST and MCP commit, and a worktree submission (publish does not yet report the changes it leaves out). `pyrite kb commit` is on the outcome contract: with `--format json` (or `PYRITE_FORMAT=json`) it prints the same commit answer REST and MCP give (`success`, `files`, `skipped`) plus `outcome`, and its exit code follows what happened: `0` when every change was committed or there was nothing to commit, `3` when a commit was made and a change was left out, `1` when changes were left out and nothing could be committed, and `1` with the error shape (`OUTSIDE_KB_ROOT`, `COMMIT_FAILED`) when the commit was refused or failed. Before, it exited `0` whenever changes were left out. A path given with `-p` that names no change counts as left out (`no_change`), so `pyrite kb commit -p <unchanged file>` alone exits `1`.
@@ -192,6 +198,8 @@ The Postgres backend no longer builds the HNSW index on `entry.embedding`. Since
 - `pyrite kb commit`, REST and MCP commit and a worktree submission never answer done while a change they judged part of the KB stays uncommitted. A tracked folder replaced by a file or a link that is itself not committed (git ignores it, it is left out, or it is not named in `paths`) leaves the deletion of each tracked name under it uncommitted; each such name is now reported in `skipped` with reason `folder_replaced` from `pyrite kb commit`, REST and MCP commit, and a worktree submission is refused with nothing written. A nested repository is reported by its own name with reason `nested_repository`, once, also when `paths` names a path inside it. A worktree submission refused for changes left out carries them as data, `skipped` (`[{path, reason}]`), beside its message. REST and MCP answer a commit that failed (git could not list, stage or commit the changes) with `error_code` `COMMIT_FAILED`, so it is told apart from nothing to commit, which carries no `error_code`.
 
 CONTRIBUTING now says how to refresh the MCP input-schema snapshots, which the characterization regenerate command does not cover, and lists what a public-interface change updates in the same PR (tool description and schema, the other surfaces, json-contracts, goldens, changelog).
+
+CONTRIBUTING's test-stage table names the Python each CI stage runs: 3.12 on a pull request (all three when test infrastructure changes), 3.13 in the merge queue, and 3.11 and 3.12 at the push to `dev` after a verified queue run (all three without one); ADR-0032 says the same (#1811).
 
 AGENTS.md now has a short "Before you change a public surface" list (full suite before pushing, no one-step removals, removals and design choices are the maintainer's, stop at protected tests, update every place an interface is described), and CONTRIBUTING documents how a public option is removed: a release that warns, then a release that removes.
 
@@ -341,6 +349,10 @@ Refused `importance` warnings (`entry_warnings`) now appear on every remaining e
   tests) or conftest fixtures.
 
 - **New YAML nesting depth limit (`MAX_YAML_DEPTH = 200`) and deterministic `RecursionError` cleanup (#1899).** `pyrite.utils.yaml` now refuses YAML documents nested past `200` mapping/sequence levels iteratively during pre-load event inspection with a shallow `RecursionError` before parser recursion begins (a new file-format limit: deeper files that previously fit on the Python call stack are now refused), and `read_kb_yaml` clears any caught `RecursionError` traceback and `__context__` so no deep parser frame chain survives the read.
+
+- **Entry updates carrying a stale `content_hash` are refused with `CONFLICT` instead of overwriting concurrent hand edits (#1900).** `KBService.update`, MCP `kb_update`, REST `PUT`/`PATCH /api/entries/{id}`, and CLI `pyrite update --content-hash` (or `-f content_hash=<sha256>`) now compare a supplied `content_hash` against the file's current bytes on disk before applying changes, leaving the file untouched when the digest no longer matches the read it came from. A non-echo `content_hash: null` or a `content_hash` value that is not 64 lowercase hex characters is refused with `VALIDATION_FAILED`, and `pyrite update -f content_hash=...`, REST `PATCH` on `field: "content_hash"`, and `metadata.content_hash` are refused or consumed as the precondition rather than writing a `content_hash:` key into frontmatter.
+
+- `pyrite social top` now refuses a `--period` outside `week`, `month`, `all` with a usage error (exit 2); an unknown value used to print the all-time list with the bad value in the table title (#1978).
 
 - **`pyrite collections query` prints an empty envelope instead of a sentence (#1968).** When a query page was empty, the command printed `No entries matched the query.` in every format, so a script parsing the default JSON output failed. Machine formats now print the same `{"entries": [], "total": N, "query": ...}` envelope as a non-empty answer; only `--format rich` still prints the sentence.
 
