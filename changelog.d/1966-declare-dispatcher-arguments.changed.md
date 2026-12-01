@@ -1,1 +1,0 @@
-- Every write MCP tool declares the ADR-0034 transport markers (`body_truncated`, `body_length`, `body_offset`, `body_chunk_size`) with their types, so a client echoing a truncated read back sends typed values instead of strings (#1966).

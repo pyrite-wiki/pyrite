@@ -1,1 +1,0 @@
-- A QA report reused from the server's short-lived cache (`/api/qa/validate`, `/api/qa/status`, and the MCP QA tools) is now keyed by the caller's read grant as well as its readable set, so a report that quotes a KB file's parser error is only ever reused for a caller who may see that quote; an anonymous visitor gets Pyrite's own message instead.

@@ -24,6 +24,8 @@ repeat.
 
 ## Upgrading from 0.26.4 to 0.26.5
 
+- **The removals listed under [Upgrading from 0.26.x to 0.27](#upgrading-from-026x-to-027)
+  ship in 0.26.5** (#1901): make those changes first.
 - **`content_hash` in frontmatter is now refused as a managed field (#1900):**
   if an older bug wrote a `content_hash:` key into an entry's frontmatter,
   no update (`unset`, `metadata`, `pyrite update`, `kb_update`, or `PATCH`) can
