@@ -4040,15 +4040,23 @@ class KBService:
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
         """Get tags with counts as dicts.
 
         ``kb_names`` restricts the result to the caller's readable KBs, so
         that neither a tag name nor its count comes from a KB they cannot
-        read.
+        read. With ``literal_prefix``, prefix matching is case-sensitive
+        and treats wildcards as ordinary characters.
         """
         return self.db.get_tags_as_dicts(
-            kb_name=kb_name, limit=limit, offset=offset, prefix=prefix, kb_names=kb_names
+            kb_name=kb_name,
+            limit=limit,
+            offset=offset,
+            prefix=prefix,
+            kb_names=kb_names,
+            literal_prefix=literal_prefix,
         )
 
     def get_most_linked(self, kb_name: str | None = None, limit: int = 20) -> list[dict[str, Any]]:

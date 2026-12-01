@@ -1711,6 +1711,10 @@ Both `pyrite tags` and `pyrite-read tags` apply `--prefix` before `--limit`.
 If there are no matching tags, JSON and YAML return an empty `tags` list
 and a `count` of 0. CSV returns an empty stream.
 
+`GET /api/tags` applies `prefix` before `limit` and matches the prefix
+literally, with case sensitivity. Its `count` is the number of tags
+returned.
+
 Source of truth: `pyrite/server/mcp_server.py` (`_kb_search`,
 `_kb_list_entries`, `_kb_recent`, `_kb_backlinks`, `_kb_tags`);
 `pyrite/services/search_service.py` (`search_response`, `match_verdict`, and

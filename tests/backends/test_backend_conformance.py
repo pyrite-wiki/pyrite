@@ -220,6 +220,14 @@ class TestTags:
         tags = backend.get_tags_as_dicts(kb_name="test", prefix="topic")
         assert len(tags) == 2
 
+    def test_get_tags_as_dicts_with_literal_prefix(self, backend):
+        backend.upsert_entry(_make_entry("e1", tags=["%_Match", "%_match", "%xMatch"]))
+        backend.upsert_entry(_make_entry("e2", tags=["%_match", "%xMatch"]))
+
+        tags = backend.get_tags_as_dicts(kb_name="test", prefix="%_M", limit=1, literal_prefix=True)
+        assert tags == [{"name": "%_Match", "count": 1}]
+        assert backend.get_tags_as_dicts(prefix="\x00", literal_prefix=True) == []
+
     def test_search_by_tag(self, backend):
         backend.upsert_entry(_make_entry("e1", tags=["alpha"]))
         backend.upsert_entry(_make_entry("e2", tags=["beta"]))
