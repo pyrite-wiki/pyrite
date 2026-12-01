@@ -476,6 +476,7 @@ class JournalismInvestigationPlugin:
                         },
                         "direction": {
                             "type": "string",
+                            "enum": ["outbound", "inbound", "both"],
                             "description": "Flow direction: outbound, inbound, or both (default both)",
                         },
                         "max_hops": {
