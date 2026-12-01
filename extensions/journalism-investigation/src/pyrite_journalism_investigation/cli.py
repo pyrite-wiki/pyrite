@@ -10,6 +10,10 @@ from rich.table import Table
 
 from pyrite.cli.context import require_kb
 from pyrite.cli.output import cli_console, output_format_choice, path_line
+from pyrite.config import load_config
+from pyrite.exceptions import QueryTooLongError
+
+from .plugin import _EXPERIMENTAL_NOTICE, JournalismInvestigationPlugin
 
 _MONEY_FLOW_DIRECTIONS = ("outbound", "inbound", "both")
 
@@ -20,10 +24,6 @@ def _validate_direction(value: str) -> str:
     raise typer.BadParameter(
         f"unknown direction {value!r}; choose one of: {', '.join(_MONEY_FLOW_DIRECTIONS)}"
     )
-from pyrite.config import load_config
-from pyrite.exceptions import QueryTooLongError
-
-from .plugin import _EXPERIMENTAL_NOTICE, JournalismInvestigationPlugin
 
 if TYPE_CHECKING:
     from pyrite.storage.database import PyriteDB

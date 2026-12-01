@@ -1,5 +1,6 @@
 """Tests verifying choice validation for investigation money-flow and export options."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,11 @@ from pyrite_journalism_investigation.plugin import JournalismInvestigationPlugin
 from typer.testing import CliRunner
 
 runner = CliRunner()
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(text: str) -> str:
+    return _ANSI_RE.sub("", text)
 
 
 @pytest.mark.parametrize(
@@ -21,10 +27,11 @@ runner = CliRunner()
 )
 def test_money_flow_rejects_unknown_direction(args: list[str]) -> None:
     result = runner.invoke(investigation_app, args)
+    output = _plain(result.output)
     assert result.exit_code == 2
-    assert "--direction" in result.output
+    assert "--direction" in output
     for allowed in ("outbound", "inbound", "both"):
-        assert allowed in result.output
+        assert allowed in output
 
 
 @pytest.mark.parametrize(
@@ -35,13 +42,16 @@ def test_money_flow_rejects_unknown_direction(args: list[str]) -> None:
         ["export", "-k", "inv", "--format", "JSON"],
     ],
 )
-def test_export_rejects_unknown_format_without_writing(args: list[str], tmp_path: Path) -> None:
-    out_file = tmp_path / ("pack" + ".json")
+def test_export_rejects_unknown_format_without_writing(
+    args: list[str], tmp_path: Path
+) -> None:
+    out_file = tmp_path / "pack.json"
     result = runner.invoke(investigation_app, [*args, "--output", str(out_file)])
+    output = _plain(result.output)
     assert result.exit_code == 2
-    assert "--format" in result.output
-    assert "json" in result.output
-    assert "markdown" in result.output
+    assert "--format" in output
+    assert "json" in output
+    assert "markdown" in output
     assert not out_file.exists()
 
 
