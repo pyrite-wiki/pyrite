@@ -2590,7 +2590,9 @@ checked against each command's Typer signature by
 nothing (no `--format`, no `PYRITE_FORMAT`), it answers as it did before it
 joined the contract: its result as text, a refusal as one `ERROR [CODE]` line,
 and a storage fault (`STORAGE_ERROR`) as the JSON error shape. An asked-for
-format applies to the whole answer.
+format applies to the whole answer. `kb commit` takes the shared option the
+same way in 0.26.x, and when no format is asked for it also prints a
+deprecation warning on stderr: 0.27 makes JSON its default.
 
 A command with no `--format` prints its refusals as Rich text too, so branch
 on the exit code, not on JSON, until its module takes the shared option.
