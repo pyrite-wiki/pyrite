@@ -7,6 +7,7 @@ keyword, and never echoed back as the mode that ran.
 """
 
 import contextlib
+import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -88,7 +89,9 @@ class TestUnknownModeRefused:
                 ["search", "hello", "-k", "rs", "--mode", "zzz", "--format", "json"],
             )
         assert result.exit_code == 1
-        assert "ValidationError" in result.output
+        payload = json.loads(result.output)
+        assert payload["error_code"] == "VALIDATION_FAILED"
+        assert "ValidationError" not in result.output
         for mode in VALID_MODES:
             assert mode in result.output
         # the unknown mode is never echoed back as the mode that ran
