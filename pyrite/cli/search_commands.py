@@ -454,6 +454,25 @@ def register_search_command(app: typer.Typer):
             # corrupt index from a bad query from a locked DB — the one-line
             # messages below are not enough to troubleshoot from.
             logger.debug("Index search failed for query %r", query, exc_info=True)
+            if isinstance(e, ValidationError):
+                # A refused request (an unknown --mode) is not an index
+                # failure: falling back to file search answered a question
+                # the caller did not ask, with exit 0 (#1006). Refuse on
+                # every format in the standard error shape (#1969): the
+                # ad-hoc object below is off-contract for a classified
+                # error. cli_error carries the shape for the other formats;
+                # YAML goes through the format's own serializer, as this
+                # command's results do, because cli_error prints JSON
+                # under --format yaml.
+                from ..utils.errors import build_error, cli_error
+
+                if output_format == "yaml":
+                    from ..formats import format_response
+
+                    payload = build_error(str(e), "VALIDATION_FAILED", retryable=False)
+                    typer.echo(format_response(payload, output_format)[0])
+                    raise typer.Exit(1)
+                cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             if output_format != "rich":
                 import json
 
@@ -469,14 +488,6 @@ def register_search_command(app: typer.Typer):
                     )
                 )
                 raise typer.Exit(1)
-            if isinstance(e, ValidationError):
-                # A refused request (an unknown --mode) is not an index
-                # failure: falling back to file search answered a question the
-                # caller did not ask, with exit 0 (#1006). Refuse on every
-                # format, as the machine formats already did.
-                from ..utils.errors import cli_error
-
-                cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             console.print(f"[red]Search error ({type(e).__name__}):[/red] {e}")
             console.print("[dim]Falling back to file search...[/dim]")
             _warn_fields_not_applied(fields)
