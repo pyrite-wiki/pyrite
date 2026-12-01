@@ -10,7 +10,7 @@ repeat.
 
 ## Upgrading from 0.26.x to 0.27
 
-- **`pyrite kb commit` defaults to JSON output (#1983):** with no `--format`, the output parses as JSON in the success envelope (`committed`, `commit_hash`, `files_changed`, `files`, `outcome`); scripts parsing the text output must pass `--format text`. A commit with nothing to commit answers `{"committed": false, "outcome": "nothing"}` and still exits 0; a rejected commit answers `COMMIT_FAILED` and exits 1.
+- **`pyrite kb commit` defaults to JSON output (#1983):** with no `--format`, the output parses as JSON in the success envelope (`committed`, `commit_hash`, `files_changed`, `files`, `outcome`); scripts parsing the text output must pass `--format text`. A commit with nothing to commit answers `{"committed": false, "outcome": "done", "message": "No changes to commit"}` and still exits 0; a rejected commit answers `COMMIT_FAILED` and exits 1.
 - **Search unknown-mode error keys removed (#1969):** `pyrite search --mode <unknown>` now answers in the standard error shape on every format (`error_code: VALIDATION_FAILED`, `retryable: false`, exit 1); the error object no longer carries `error_type`, `query`, `count` or `results`, and `--format yaml` prints the shape as YAML instead of JSON. Match on `error_code`, as [json-contracts.md](json-contracts.md) advises.
 - **CLI flags and commands removed (#1901):**
   - `pyrite export --format` and `-f`: calls now exit 2 with `USAGE_ERROR` (`pyrite export --format` and `-f` previously aliased `--target`; passing `--format` / `-f` on `export` renders the usage error in JSON because `export` does not accept an output format flag). Pass `--target` (e.g. `notebooklm`) instead.
