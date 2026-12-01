@@ -56,6 +56,33 @@ pyrite task create "Write outro" -k test-kb --priority 8
 pyrite task list -k test-kb --dispatchable --fields id,priority
 ```
 
+### Assignees, parents, and direct claims
+
+Dispatch is deliberately stricter than a direct claim. With an otherwise open,
+unparked task, resolved dependencies and a readable file, these are the outcomes
+for the local operator (`pyrite task claim`):
+
+| Assignee or parent shape | Dispatchable list | Direct claim |
+|---|---|---|
+| Assignee absent, empty or only whitespace; no children | Listed | Accepted |
+| Plain-name assignee, such as `mark`; no children | Held back: `assigned` | Accepted |
+| Agent assignee, such as `agent:x`; no children | Held back: `assigned` | Accepted |
+| Account assignee, such as `user:holder`; no children | Held back: `assigned` | Accepted by the local operator |
+| All children resolved (`done` or `cancelled`) | Not open: derived completion | Refused: nothing left to claim |
+| Some children still open | Held back: `has_children` | Accepted |
+
+`assigned` keeps an existing assignment out of the automatic queue; `has_children`
+sends workers to the children instead of their parent. These are queue exclusions,
+not claim refusals. Each held-back open task appears in `excluded` with that
+reason. A parent whose children are all resolved counts as `not_open` in `counts`
+and does not appear in `excluded`, which contains only open tasks.
+
+For an account-held task, the holder rule still applies outside the local
+operator's CLI: a different account or an unidentified caller cannot replace a
+`user:` assignee; the holder can. Dispatch excludes the assignment regardless of
+who asks. The table assumes no other exclusion applies; when several do, the
+listing reports its first reason, not every reason.
+
 ## Park a task until a date
 
 A task often waits on something outside the queue: a reply, a ruling, a
