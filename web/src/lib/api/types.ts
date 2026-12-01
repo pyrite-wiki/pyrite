@@ -236,6 +236,8 @@ export interface TimelineEvent {
 	date: string;
 	title: string;
 	importance: number;
+	entry_type: string;
+	status: string | null;
 	tags: string[];
 }
 

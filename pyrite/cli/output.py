@@ -274,3 +274,27 @@ def backlinks_table(entry_id: str, links: list[dict]):
             "\n".join(escape(r.get("forward_relation") or "") for r in rows),
         )
     return table
+
+
+def timeline_table(entries: list[dict]):
+    """Render dated entries in both CLI variants."""
+    from rich.table import Table
+
+    table = Table(title="Timeline Events")
+    table.add_column("Date", style="cyan")
+    table.add_column("Title")
+    table.add_column("Type", style="dim")
+    table.add_column("Status")
+    table.add_column("Imp", justify="right", style="dim")
+    table.add_column("KB", style="dim")
+
+    for entry in entries:
+        table.add_row(
+            entry.get("date", ""),
+            entry.get("title", ""),
+            Text(entry["entry_type"]),
+            Text(entry["status"] or ""),
+            str(entry.get("importance", "")),
+            entry.get("kb_name", ""),
+        )
+    return table

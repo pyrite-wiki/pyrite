@@ -155,7 +155,10 @@ READ_TOOLS = {
         },
     },
     "kb_timeline": {
-        "description": "Get timeline events within a date range, optionally filtered by importance.",
+        "description": (
+            "Get dated timeline entries, optionally filtered by date range and importance. "
+            "Each row includes its entry_type and effective status."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {

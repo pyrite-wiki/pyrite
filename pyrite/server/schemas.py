@@ -277,13 +277,15 @@ class SingleEntryResponse(EntryResponse):
 
 
 class TimelineEvent(BaseModel):
-    """Timeline event."""
+    """A dated timeline entry."""
 
     id: str
     kb_name: str = ""
     date: str
     title: str
     importance: int
+    entry_type: str
+    status: str | None
     participants: list[str] = []
     tags: list[str] = []
 
