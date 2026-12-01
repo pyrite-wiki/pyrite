@@ -210,22 +210,30 @@ def dependency_ids(value: Any) -> list[str]:
     return []
 
 
-def _dependency_resolved(
+def dependency_target(
     dep: str, own_kb: str, derived: dict[str, dict[str, dict[str, Any]]]
-) -> bool:
+) -> tuple[str, str, dict[str, Any] | None]:
     """A dependency is resolved when it names a task this listing reads and
     that task's effective status resolves it. An id in the task's own KB
     first; then ``kb:id`` in a KB the listing reads. Anything else -- no such
     task, a KB the listing does not read -- is not resolved.
 
-    This differs from ``TaskService.get_blocked_by``, which skips a
-    dependency it cannot find (so ``task_blocked_by`` reports it as blocking
-    nothing). That method's output is an existing contract, left as it is;
-    #1714 asks for one rule."""
+    Return the KB, id and derived task (or None for a dangling reference)."""
     target = derived.get(own_kb, {}).get(dep)
-    if target is None and ":" in dep:
+    if target is not None:
+        return own_kb, dep, target
+    if ":" in dep:
         kb, _, tid = dep.partition(":")
         target = derived.get(kb, {}).get(tid)
+        return kb, tid, target
+    return own_kb, dep, None
+
+
+def dependency_resolved(
+    dep: str, own_kb: str, derived: dict[str, dict[str, dict[str, Any]]]
+) -> bool:
+    """Only a readable task with completed work resolves a dependency."""
+    _, _, target = dependency_target(dep, own_kb, derived)
     return target is not None and target["effective_status"] in TASK_RESOLVED_STATUSES
 
 
@@ -258,7 +266,7 @@ def classify_task(
         return "parked"
     kb = row["kb_name"]
     if not all(
-        _dependency_resolved(d, kb, derived) for d in dependency_ids(row.get("dependencies"))
+        dependency_resolved(d, kb, derived) for d in dependency_ids(row.get("dependencies"))
     ):
         return "blocked"
     if not row.get("file_loads", True):

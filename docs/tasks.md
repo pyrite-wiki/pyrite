@@ -246,5 +246,7 @@ task's dependency IDs. Use full KB names for tool arguments.
 | Blocking dependencies | get result | task_blocked_by | read |
 | Critical path | get result | task_critical_path | read |
 
+Dependency tools include an unresolved reference as `{"id": "<reference>", "dangling": true}` in `blocked_by` or `critical_path`. A task is unblocked only when every referenced task can be read and is done or cancelled. A reference of the form `kb:id` can resolve in another configured KB; an id matching a task in the current KB takes precedence.
+
 For the model behind these operations, see
 [work coordination](../kb/maps/work-coordination-and-agent-teams.md).

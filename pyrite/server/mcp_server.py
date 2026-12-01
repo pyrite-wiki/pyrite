@@ -2052,7 +2052,7 @@ class PyriteMCPServer:
         )
         if err:
             return err
-        result = self.task_svc.get_blocked_by(task_id, kb_name)
+        result = self.task_svc.get_blocked_by(task_id, kb_name, readable_kbs=readable_kbs)
         return {"task_id": task_id, "count": len(result), "blocked_by": result}
 
     def _task_critical_path(
@@ -2067,7 +2067,7 @@ class PyriteMCPServer:
         )
         if err:
             return err
-        result = self.task_svc.critical_path(task_id, kb_name)
+        result = self.task_svc.critical_path(task_id, kb_name, readable_kbs=readable_kbs)
         return {"task_id": task_id, "chain_length": len(result), "critical_path": result}
 
     def _task_status(

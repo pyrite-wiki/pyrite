@@ -29,6 +29,11 @@ def task_tool_server(tmp_path_factory):
     kb_path = tmp_path / TASK_KB
     tasks_dir = kb_path / "tasks"
     tasks_dir.mkdir(parents=True)
+    other_path = tmp_path / "other"
+    other_tasks = other_path / "tasks"
+    other_tasks.mkdir(parents=True)
+    _write_task(other_tasks, "open-foreign")
+    _write_task(other_tasks, "done-foreign", status="done")
 
     for index in range(CHAIN_LENGTH + 1):
         dependencies = [f"chain-{index + 1:04d}"] if index < CHAIN_LENGTH else []
@@ -54,10 +59,19 @@ def task_tool_server(tmp_path_factory):
     _write_task(tasks_dir, "shared-leaf")
     _write_task(tasks_dir, "shared-long", dependencies=["shared-bridge"])
     _write_task(tasks_dir, "shared-bridge", dependencies=["shared-middle"])
+    _write_task(tasks_dir, "missing-root", dependencies=["gone-task"])
+    _write_task(tasks_dir, "mixed-root", dependencies=["done-task", "gone-task"])
+    _write_task(tasks_dir, "done-task", status="done")
+    _write_task(
+        tasks_dir,
+        "foreign-root",
+        dependencies=["other:done-foreign", "other:open-foreign", "other:missing"],
+    )
 
     config = PyriteConfig(
         knowledge_bases=[
-            KBConfig(name=TASK_KB, path=kb_path, kb_type="task", description="Task test KB")
+            KBConfig(name=TASK_KB, path=kb_path, kb_type="task", description="Task test KB"),
+            KBConfig(name="other", path=other_path, kb_type="task", description="Other task KB"),
         ],
         settings=Settings(index_path=tmp_path / "index.db"),
     )
@@ -110,3 +124,39 @@ def test_critical_path_uses_the_longer_branch_through_a_shared_dependency(task_t
         "shared-middle",
         "shared-leaf",
     ]
+
+
+@pytest.mark.parametrize("root", ["missing-root", "mixed-root"])
+def test_dangling_dependency_blocks_both_dependency_tools(task_tool_server, root):
+    blocked = _call_task_tool(task_tool_server, "task_blocked_by", root)
+    path = _call_task_tool(task_tool_server, "task_critical_path", root)
+
+    assert blocked["blocked_by"] == [{"id": "gone-task", "dangling": True}]
+    assert path["critical_path"] == [{"id": "gone-task", "dangling": True}]
+
+
+def test_cross_kb_dependencies_share_resolution_rule(task_tool_server):
+    blocked = _call_task_tool(task_tool_server, "task_blocked_by", "foreign-root")
+    path = _call_task_tool(task_tool_server, "task_critical_path", "foreign-root")
+
+    assert [row["id"] for row in blocked["blocked_by"]] == ["open-foreign", "other:missing"]
+    assert blocked["blocked_by"][-1]["dangling"] is True
+    assert [row["id"] for row in path["critical_path"]] == ["open-foreign"]
+
+
+def test_dependency_tools_do_not_read_other_kb_without_access(task_tool_server):
+    for tool, result_key, expected_ids in (
+        (
+            "task_blocked_by",
+            "blocked_by",
+            ["other:done-foreign", "other:open-foreign", "other:missing"],
+        ),
+        ("task_critical_path", "critical_path", ["other:done-foreign"]),
+    ):
+        result = task_tool_server._dispatch_tool(
+            tool,
+            {"task_id": "foreign-root", "kb_name": TASK_KB},
+            readable_kbs={TASK_KB},
+        )
+        assert [row["id"] for row in result[result_key]] == expected_ids
+        assert all(row["dangling"] for row in result[result_key])
