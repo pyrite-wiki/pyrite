@@ -171,3 +171,52 @@ def test_tables_still_follow_terminal_width(narrow_terminal):
     with shared.capture() as actual:
         shared.print(table)
     assert actual.get() == expected.get()
+
+
+class _FakeTTY:
+    """A stream Rich can size a console from, without a real terminal."""
+
+    def isatty(self):
+        return True
+
+
+def _no_terminal_anywhere(monkeypatch):
+    import io
+
+    for name in ("stdin", "stdout", "stderr"):
+        monkeypatch.setattr(f"sys.{name}", io.StringIO())
+    monkeypatch.delenv("COLUMNS", raising=False)
+
+
+def test_cli_console_leaves_width_to_rich_when_any_stream_is_a_terminal(monkeypatch):
+    """stdin, stdout or stderr being a terminal (``| less`` from an interactive
+    shell leaves stdin and stderr as the terminal while stdout is piped) must
+    keep passing through to Rich's own sizing, unchanged from before -- not
+    just land on some width other than the fallback (#1866)."""
+    from rich.console import Console
+
+    from pyrite.cli.output import cli_console
+
+    for which in ("stdin", "stdout", "stderr"):
+        _no_terminal_anywhere(monkeypatch)
+        monkeypatch.setattr(f"sys.{which}", _FakeTTY())
+        assert cli_console().width == Console().width, which
+
+
+def test_cli_console_still_respects_columns_with_no_terminal_reachable(monkeypatch):
+    """`COLUMNS` still overrides, even when no standard stream is a terminal:
+    that case must not be mistaken for the one this fixes (#1866)."""
+    from pyrite.cli.output import cli_console
+
+    _no_terminal_anywhere(monkeypatch)
+    monkeypatch.setenv("COLUMNS", "120")
+    assert cli_console().width == 120
+
+
+def test_cli_console_is_unbounded_with_no_terminal_and_no_columns(monkeypatch):
+    """Only the no-terminal, no-`COLUMNS` case -- Rich's own 80-column
+    fallback -- is widened, so a table sizes to its content (#1866)."""
+    from pyrite.cli.output import _UNBOUNDED_WIDTH, cli_console
+
+    _no_terminal_anywhere(monkeypatch)
+    assert cli_console().width == _UNBOUNDED_WIDTH
