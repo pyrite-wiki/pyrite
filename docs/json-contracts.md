@@ -2701,9 +2701,12 @@ line `# Search: q (0 results)`; under a projection it is an empty string. Withou
 
 Rich renders field names and values literally, without interpreting markup. It
 is for people: its width is the console's. Rich takes it from the terminal even
-when stdout is piped (stdin or stderr being a terminal is enough), uses 80 when no
-standard stream is a terminal, and lets `COLUMNS` override both. Scripts should
-use `json`, `yaml` or `csv`. At that width
+when stdout is piped (stdin or stderr being a terminal is enough), and lets
+`COLUMNS` override that. Only when neither applies -- no standard stream is a
+terminal and `COLUMNS` is unset -- does Pyrite widen Rich's own 80-column
+fallback, to well past any real table's width, so a captured run with nothing
+to measure against does not stack on a fallback width nobody chose (#1866).
+Scripts should use `json`, `yaml` or `csv`. At that width
 it prints a table when the `id` column at its widest id, every header, and the
 widest character of each column fit whole (measured in terminal cells, so a
 wide character counts 2); long values fold onto further lines. When they do not
