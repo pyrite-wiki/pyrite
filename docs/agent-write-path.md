@@ -274,6 +274,7 @@ Two things this page adds:
   database (`retryable: true`): for `CONFLICT`, re-read the entry, then repeat
   the update. For every other code, retrying the same request unchanged fails
   the same way. Change the request.
+- Send the `content_hash` from your read with the update (`PUT`/`PATCH` `content_hash`, CLI `--content-hash`, MCP `kb_update` `content_hash`): the write is refused with `CONFLICT` when the file changed since your read, so a hand edit is never overwritten. See [Update conflict guard](json-contracts.md#update-conflict-guard).
 - A CLI write command prints a refusal as JSON by default
   (`{"error", "error_code", ...}`), or as `ERROR [CODE]: message` under
   `--format rich`; branch on exit code `1` and read `error_code`. (`delete`,
