@@ -1,0 +1,1 @@
+- `kb_batch_suggest` and `kb_discover_neighbors` read `include_empty` only through the dispatcher's boolean normaliser (#1788); no change to argument names, schemas, error codes or answers (#1960).

@@ -20,13 +20,14 @@ The [documentation index](docs/README.md) groups guides and contracts by reader 
    base — it returns entry types, tags, recent changes, schema, and
    the operational contracts (indexing, error shape, search quoting,
    task-claim semantics) in one call. Don't relearn these from trial
-   and error. Caveat: for a plugin-declared type (e.g. this repo's own
-   `backlog_item`, `adr`, `component`, `standard`), the schema block is
-   rubric prose with no field list — `pyrite kb schema show <kb>` and
-   `pyrite schema diff` don't fill the gap either (both verified to
-   return the same prose, no fields); today the required fields exist
-   only in that type's MCP create-tool schema (e.g. `sw_create_backlog_item`
-   requires `title`, `kind`, `kb_name`) — see #232.
+   and error. For every type the KB declares, that schema names the fields
+   from the same merge create writes: core, then a plugin's
+   `get_field_schemas()`, then `kb.yaml` (#232). A `kb.yaml` field
+   replaces the plugin's declaration of that field. A plugin's fields
+   apply by type name, and do not appear on any other type. This repo's
+   `backlog_item` lists `kind`, `status`, `priority` and `effort` with
+   their options. `pyrite kb schema show` prints `kb.yaml` as written, not
+   this merge.
 4. If integrating over MCP: connect with `pyrite mcp --tier <tier>`
    and call the `kb_orient` tool first for the same reason.
 
@@ -43,6 +44,30 @@ The [documentation index](docs/README.md) groups guides and contracts by reader 
   `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 4 -q`,
   or just `scripts/test-affected --run`.
 
+## Before you change a public surface
+
+A public surface is a CLI command or flag, an MCP tool or argument, a REST
+field, an error code, or a file format. Agents new to this repo get these
+wrong most often:
+
+- **Run the full suite before you push**, not only the affected tests:
+  `PYRITE_PUSH_FULL=1 git push`, or the heavy-lock command above. Tests
+  across the repo pin flags, keys and messages by name, and the affected
+  selection does not find them all.
+- **Never remove or rename a public option in one step.** It needs a release
+  that warned first: a runtime warning naming the replacement and the
+  release that removes it. A help-text label is not a warning. See
+  CONTRIBUTING, "Removing or renaming a public option".
+- **Removals and design choices are the maintainer's call.** If an issue asks
+  you to remove a public option, or two designs both look right, write the
+  choice and your recommendation on the issue or PR and wait. Do not decide
+  it in the code.
+- **Stop at a test you are told not to edit.** Some guard tests are protected
+  because they catch exactly the change you are making. If one blocks you,
+  say so on the PR and ask; never weaken it to pass.
+- **Update every place an interface is described.** CONTRIBUTING,
+  "Regenerating goldens", lists them.
+
 ## Using the KB for project context
 
 This project has a knowledge base in `kb/`, indexed by Pyrite's own tools.
@@ -55,7 +80,8 @@ The CLI is faster and cheaper than reading files by hand.
 .venv/bin/pyrite sw components    # core modules and services
 .venv/bin/pyrite sw adrs          # architecture decision records
 .venv/bin/pyrite sw backlog       # top 50 backlog items (--limit/--offset, --limit 0 for all)
-.venv/bin/pyrite sw standards     # coding standards and conventions
+.venv/bin/pyrite sw validations   # coding validations
+.venv/bin/pyrite sw conventions   # coding conventions
 .venv/bin/pyrite backlinks <entry-id> -k pyrite              # what links here
 .venv/bin/pyrite tags -k pyrite
 ```

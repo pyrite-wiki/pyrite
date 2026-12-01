@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 
 from pyrite.exceptions import public_text
 from pyrite.plugins.capabilities import Capability
+from pyrite.services.body_bounds import MARKER_SCHEMAS
 
 from .entry_types import (
     AccountEntry,
@@ -657,6 +658,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entity_type": {
                             "type": "string",
                             "description": "Type: person, organization, asset, account",
@@ -691,6 +693,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "event_type": {
                             "type": "string",
                             "description": "Type: investigation_event, transaction, legal_action",
@@ -726,6 +729,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "title": {"type": "string", "description": "Claim title"},
                         "assertion": {
                             "type": "string",
@@ -761,6 +765,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "title": {"type": "string", "description": "Investigation title"},
                         "scope": {
                             "type": "string",
@@ -800,6 +805,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "claim_id": {
                             "type": "string",
                             "description": "ID of the claim entry to promote",
@@ -853,6 +859,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "title": {"type": "string", "description": "Source document title"},
                         "url": {"type": "string", "description": "Source URL"},
                         "reliability": {
@@ -892,6 +899,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "edges": {
                             "type": "array",
                             "items": {
@@ -933,6 +941,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entities": {
                             "type": "array",
                             "items": {"type": "object"},

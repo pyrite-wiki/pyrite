@@ -1250,66 +1250,6 @@ class BaseBackend(ABC):
             hits[str(hit["id"])].append(str(hit["kb_name"]))
         return hits
 
-    def get_all_backlinks_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL backlinks targeting entries in a KB in one query."""
-        rows = self._exec(
-            """
-            SELECT l.target_id, e.id, e.kb_name, e.title, e.entry_type,
-                   l.inverse_relation as relation, l.relation as forward_relation,
-                   l.target_prefix as prefix, l.note
-            FROM link l
-            JOIN entry e ON l.source_id = e.id AND l.source_kb = e.kb_name
-            WHERE l.target_kb = :kb_name AND COALESCE(l.target_resolved, 1) = 1
-            """,
-            {"kb_name": kb_name},
-        )
-        result: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row in rows:
-            d = dict(row)
-            target_id = d.pop("target_id")
-            result[target_id].append(_with_inverse_relation([d])[0])
-        return result
-
-    def get_all_outlinks_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL outlinks from entries in a KB in one query."""
-        rows = self._exec(
-            """
-            SELECT l.source_id,
-                   l.target_id as id, l.target_kb as kb_name,
-                   e.title, e.entry_type, l.relation, l.target_prefix as prefix, l.note
-            FROM link l
-            LEFT JOIN entry e ON l.target_id = e.id AND l.target_kb = e.kb_name
-                AND COALESCE(l.target_resolved, 1) = 1
-            WHERE l.source_kb = :kb_name
-            """,
-            {"kb_name": kb_name},
-        )
-        result: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row in rows:
-            d = dict(row)
-            source_id = d.pop("source_id")
-            result[source_id].append(d)
-        return result
-
-    def get_all_sources_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL sources for entries in a KB in one query."""
-        rows = self._exec(
-            """
-            SELECT s.entry_id, s.id, s.title, s.url, s.outlet, s.date, s.verified
-            FROM source s
-            WHERE s.kb_name = :kb_name
-            """,
-            {"kb_name": kb_name},
-        )
-        result: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row in rows:
-            d = dict(row)
-            entry_id = d.pop("entry_id")
-            d["entry_id"] = entry_id
-            d["kb_name"] = kb_name
-            result[entry_id].append(d)
-        return result
-
     def get_graph_data(
         self,
         center: str | None = None,
@@ -1577,6 +1517,8 @@ class BaseBackend(ABC):
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
         conditions: list[str] = []
         params: dict[str, Any] = {"limit": limit, "offset": offset}
@@ -1586,7 +1528,16 @@ class BaseBackend(ABC):
         scope = kb_names_clause("et.kb_name", kb_names, params)
         if scope:
             conditions.append(scope)
-        if prefix:
+        if prefix and literal_prefix:
+            if self._session.get_bind().dialect.name == "postgresql":
+                # PostgreSQL text cannot contain NUL, so no tag can match it.
+                if "\x00" in prefix:
+                    return []
+                conditions.append('starts_with(t.name COLLATE "C", :prefix)')
+            else:
+                conditions.append("instr(t.name, :prefix) = 1")
+            params["prefix"] = prefix
+        elif prefix:
             conditions.append("t.name LIKE :prefix")
             params["prefix"] = f"{prefix}%"
         where = (" WHERE " + " AND ".join(conditions)) if conditions else ""

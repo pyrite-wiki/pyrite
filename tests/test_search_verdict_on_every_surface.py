@@ -30,7 +30,7 @@ from pyrite.services.search_service import SearchService
 from pyrite.storage.database import PyriteDB
 from tests.auth_seed import seed_and_sign_in
 from tests.cli_help import plain
-from tests.search_verdict_seed import install_fake_model, vector_at
+from tests.search_verdict_seed import FakeModel, install_fake_model, vector_at
 
 OPEN, SECRET = "open", "secret"
 SECRET_SCORES = (0.87, 0.86)  # the similarities seeded into `secret` below
@@ -266,6 +266,29 @@ class TestEverySearchSaysWhatItSearched:
         for surface, payload in walk(env, "falcon", mode).items():
             assert payload["searched"] == want, surface
             assert payload.get("body_prefix_chars") == service.get("body_prefix_chars"), surface
+            assert payload.get("body_truncated_by_model") == service.get(
+                "body_truncated_by_model"
+            ), surface
+
+    def test_a_model_window_cut_is_named_on_every_surface(self, env, monkeypatch):
+        """#1785: when the model's token window cut a returned entry's
+        body, every surface carries the flag, in the same words."""
+
+        class _WordTokenizer:
+            def __call__(self, text):
+                return {"input_ids": text.split()}
+
+        class _WindowedModel(FakeModel):
+            max_seq_length = 3
+            tokenizer = _WordTokenizer()
+
+        install_fake_model(monkeypatch, _WindowedModel())
+        service = SearchService(env["db"], settings=env["config"].settings).search_response(
+            "falcon", kb_name=OPEN, mode="semantic"
+        )
+        assert service["body_truncated_by_model"] is True
+        for surface, payload in walk(env, "falcon", "semantic").items():
+            assert payload.get("body_truncated_by_model") is True, surface
 
     def test_present_on_a_miss_and_under_projection(self, env):
         payloads = walk(env, ABSENT, "keyword")
@@ -387,6 +410,71 @@ class TestTheVerdictSurvivesRowShaping:
         grouped = rest(env["admin"], q=ABSENT, mode="hybrid", group_by_kb="true")
         assert verdict(grouped) == verdict(plain_resp)
         assert grouped["match"] == "strong"
+
+
+class TestRestGroupByKbNarrowsTheTruncationFlag:
+    """#1785, REST only: `group_by_kb` fetches `limit * 5` rows and keeps
+    `grouped[:limit]`. The flag is a fact about the entries returned, so a
+    cut in a row grouping dropped must not mark the response, and a cut in
+    a row it keeps must. CLI and MCP never cut after `search_response`, so
+    they cannot drift this way."""
+
+    LONG_BODY = " ".join(f"word{i}" for i in range(40))
+
+    @pytest.fixture
+    def windowed(self, env, monkeypatch):
+        class _WordTokenizer:
+            def __call__(self, text):
+                return {"input_ids": text.split()}
+
+        class _WindowedModel(FakeModel):
+            max_seq_length = 10
+            tokenizer = _WordTokenizer()
+
+        install_fake_model(monkeypatch, _WindowedModel())
+        return env
+
+    def _seed_pair(self, env, first, second):
+        """Two entries in two KBs; `first` ranks above `second`."""
+        from pyrite.storage.index import IndexManager
+
+        for kb, entry_id, title, body, _cosine, _axis in (first, second):
+            root = env["config"].get_kb(kb).path
+            (root / f"{entry_id}.md").write_text(
+                f"---\nid: {entry_id}\ntype: note\ntitle: {title}\n---\n\n{body}\n"
+            )
+        for kb in (OPEN, SECRET):
+            IndexManager(env["db"], env["config"]).index_kb(kb)
+        for kb, entry_id, _title, _body, cosine, axis in (first, second):
+            assert env["db"].backend.upsert_embedding(entry_id, kb, vector_at(cosine, axis))
+
+    def test_a_cut_in_a_row_grouping_dropped_does_not_mark_the_response(self, windowed):
+        env = windowed
+        self._seed_pair(
+            env,
+            (OPEN, "kept", "Kept", "short body", 0.90, 10),
+            (SECRET, "dropped", "Dropped", self.LONG_BODY, 0.80, 11),
+        )
+        payload = rest(env["admin"], q="falcon", mode="semantic", group_by_kb="true", limit=1)
+        assert [r["id"] for r in payload["results"]] == ["kept"]
+        assert payload["body_prefix_chars"] == 500
+        assert "body_truncated_by_model" not in payload
+        # The same grouped search, keeping every row, still carries the
+        # flag: the narrowing is the cut's doing, not grouping's.
+        whole = rest(env["admin"], q="falcon", mode="semantic", group_by_kb="true", limit=10)
+        assert "dropped" in [r["id"] for r in whole["results"]]
+        assert whole["body_truncated_by_model"] is True
+
+    def test_a_cut_in_a_row_grouping_kept_marks_the_response(self, windowed):
+        env = windowed
+        self._seed_pair(
+            env,
+            (OPEN, "cutkept", "Cutkept", self.LONG_BODY, 0.90, 12),
+            (SECRET, "plain", "Plain", "short body", 0.80, 13),
+        )
+        payload = rest(env["admin"], q="falcon", mode="semantic", group_by_kb="true", limit=1)
+        assert [r["id"] for r in payload["results"]] == ["cutkept"]
+        assert payload["body_truncated_by_model"] is True
 
 
 class TestAScopedCallerOnTheSurfaces:

@@ -8,6 +8,7 @@ from pyrite.exceptions import PyriteError, public_text, refusal_fields
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
 from pyrite.plugins.scoping import kb_scope_clause
+from pyrite.services.body_bounds import MARKER_SCHEMAS
 
 from .entry_types import UserProfileEntry, WriteupEntry
 from .hooks import (
@@ -115,6 +116,7 @@ class SocialPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entry_id": {"type": "string", "description": "Entry ID to vote on"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "user_id": {
@@ -138,6 +140,7 @@ class SocialPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "Target KB"},
                         "title": {"type": "string", "description": "Writeup title"},
                         "body": {"type": "string", "description": "Writeup body (markdown)"},
