@@ -13,7 +13,7 @@ import pytest
 
 from pyrite.models.core_types import NoteEntry
 from pyrite.storage.repository import new_entry_text
-from pyrite.schema import generate_entry_id
+from pyrite.schema import generate_entry_id, non_slug_id_warning
 
 SAFE = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
 
@@ -99,3 +99,30 @@ def test_markdown_ends_with_exactly_one_newline():
     for body in ("body", "body\n", "body\n\n\n", ""):
         text = new_entry_text(NoteEntry(id="n", title="N", body=body))
         assert text.endswith("\n") and not text.endswith("\n\n"), repr(text[-6:])
+
+
+@pytest.mark.parametrize(
+    ("entry_id", "slug"),
+    [
+        ("Note On Skimming", "note-on-skimming"),
+        ("note_on_skimming", "note-on-skimming"),
+        ("Café", "cafe"),
+        ("Hello", "hello"),
+        ("note--on", "note-on"),
+        ("x" * 81, "x" * 80),
+    ],
+)
+def test_non_slug_caller_ids_warn_with_the_slug(entry_id, slug):
+    # #1271 Theme 2: a caller-supplied id that is not a slug of itself is
+    # reported, not rewritten.
+    assert non_slug_id_warning(entry_id) == {
+        "code": "NON_SLUG_ID",
+        "id": entry_id,
+        "slug": slug,
+    }
+
+
+@pytest.mark.parametrize("entry_id", ["note-on-skimming", "hello", "a", "entry-da39a3ee"])
+def test_slug_ids_do_not_warn(entry_id):
+    assert non_slug_id_warning(entry_id) is None
+    assert generate_entry_id(entry_id) == entry_id
