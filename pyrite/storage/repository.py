@@ -37,6 +37,7 @@ from ..models.core_types import (
 )
 from ..schema import CORE_TYPES, expand_subdirectory_template
 from ..utils.atomic_write import HardLinked
+from ..utils.file_lock import LOCK_TIMEOUT
 from ..utils.frontmatter import Frontmatter, describe, split_frontmatter
 from ..utils.kb_files import KBFileReadOutsideRootError, KBFiles, KBPresenceUnknownError
 from ..utils.yaml import load_yaml
@@ -44,9 +45,10 @@ from . import entry_paths
 from .entry_writer import (
     FileChanged,
     create_entry_text,
+    entry_file_state,
     publish_entry_text,
     raw_scalar,
-    remove_entry_file,
+    remove_entry_files,
     updated_at_stamp,
 )
 
@@ -1469,11 +1471,22 @@ class KBRepository:
         *,
         indexed_path: Path | None = None,
         holders: list[Path] | None = None,
+        judge: Callable[[Entry], None] | None = None,
+        lock_timeout: float = LOCK_TIMEOUT,
     ) -> bool:
         """Delete the files that are certainly ``entry_id`` (``files_to_delete``;
         refuses when that is not certain). Returns True if any was deleted.
         ``indexed_path`` is the index row's file, a candidate checked first;
-        ``holders`` the files the reconcile found holding the id."""
+        ``holders`` the files the reconcile found holding the id. ``judge``
+        is called with each file's entry, loaded from its bytes, before any
+        file is removed; whatever it raises refuses the delete with every
+        file in place (the service passes the holder rule for a removal).
+        The files are then removed only if each still holds the bytes it was
+        judged on, compared and removed as one write under the momentary lock
+        (``remove_entry_files``), waited for at most ``lock_timeout`` seconds
+        (``LockTimeout`` after that; a lock directory that cannot be used is
+        ``LockDirError``); one that changed is ``ConflictError``. Nothing is
+        removed in any of these."""
         self.config.refuse_writes()
 
         files = self.files_to_delete(entry_id, indexed_path, holders)
@@ -1483,18 +1496,41 @@ class KBRepository:
             KBFiles(self.path).require_removable(file_path)
         # Removing a file is a write to it (ADR-0042 decision 8a): the service
         # loaded one holder of the id, and this removes every holder, so each
-        # is judged here, before the first goes. A file that cannot be parsed
-        # at all is not this rule's cause (#777) and is removed as before.
+        # is read once (``entry_file_state``), loaded from those bytes and
+        # handed to ``judge`` here, before the first goes; a refusal leaves
+        # every file. A file its declared type cannot load refuses the delete
+        # (EntryLoadError). A file that cannot be parsed at all names nothing a
+        # judge reads (no assignee) and is not judged (#777); a name that is
+        # not a one-name regular file (a link, a hard-linked file) is judged
+        # as a load reads it, which never reads past the KB.
+        judged = []
         for file_path in files:
-            if file_path.suffix == ".md":
-                try:
-                    self._load_entry(file_path)
-                except EntryLoadError:
-                    raise
-                except Exception:  # noqa: BLE001 - not this rule's cause
-                    pass
-        for file_path in files:
-            remove_entry_file(file_path, root=self.path)
+            state = entry_file_state(file_path, root=self.path)
+            judged.append((file_path, state))
+            if file_path.suffix != ".md":
+                continue
+            try:
+                if state is not None and state[0] == "bytes":
+                    entry = self._load_entry(file_path, text=_text_of(state[1]))
+                else:
+                    entry = self._load_entry(file_path)
+            except EntryLoadError:
+                raise
+            except Exception:  # noqa: BLE001 - names nothing a judge reads
+                continue
+            if judge is not None:
+                judge(entry)
+        # The bytes removed are the bytes judged: every file is compared with
+        # the state read above and removed in one write under the momentary
+        # lock of all of them; a write that landed on any of them since makes
+        # the delete refuse with every file in place.
+        try:
+            remove_entry_files(judged, root=self.path, lock_timeout=lock_timeout)
+        except FileChanged as e:
+            raise ConflictError(
+                f"'{entry_id}' in KB '{self.name}' changed while the delete ran; "
+                "nothing was removed. Read it again and retry."
+            ) from e
         return bool(files)
 
     # ---------------------------------------------------------------

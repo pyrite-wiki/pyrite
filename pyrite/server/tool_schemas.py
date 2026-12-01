@@ -1425,7 +1425,7 @@ ADMIN_TOOLS = {
                 "paths": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Specific file paths to commit (commits all changes if omitted)",
+                    "description": "KB-relative names to commit, each with everything under it (every change of the KB if omitted). Names are literal, not patterns: '*.md' names a file called '*.md'. An absolute name, or one that leaves the KB, refuses the call (OUTSIDE_KB_ROOT). A change left out comes back in 'skipped' with its reason.",
                 },
                 "sign_off": {
                     "type": "boolean",

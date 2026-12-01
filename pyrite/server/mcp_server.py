@@ -75,7 +75,13 @@ from ..services.read_shaping import project_fields
 from ..services.write_target import binding, current_target, session_for_call
 from ..storage.database import PyriteDB
 from ..storage.index import IndexManager
-from ..utils.kb_files import KB_YAML_REFUSALS
+from ..utils.kb_files import (
+    KB_YAML_REFUSALS,
+    config_roots,
+    kb_path_for_caller,
+    location_for_caller,
+    placed,
+)
 from .mcp_rate_limiter import MCPRateLimiter
 from .tool_schemas import CORE_TOOL_NAMES
 
@@ -412,6 +418,12 @@ NON_KB_CONTENT_TOOLS = frozenset(
     {
         "kb_index_job_status",  # background job state, keyed by job id
         "kb_registry_remove",  # admin: registration, not content
+        # Admin tier only, unscoped callers only. These two read the KB they
+        # name (reindex its files, health parses every one) through `name`,
+        # which the per-KB check does not read, so "reads nothing from any
+        # KB" is true only because no per-KB principal is ever served the
+        # admin tier: pinned by test_no_per_kb_principal_is_bound_to_the_admin_tier
+        # in tests/test_mcp_tool_registry_is_scoped.py.
         "kb_registry_reindex",
         "kb_registry_health",
         "kb_registry_add",
@@ -913,15 +925,21 @@ class PyriteMCPServer:
         if readable_kbs is not None:
             kbs_data = [k for k in kbs_data if k.get("name") in readable_kbs]
         kbs = [
-            {
-                "name": kb["name"],
-                "type": kb["type"],
-                "path": kb["path"],
-                "description": kb.get("description", ""),
-                "entry_count": kb["entries"],
-                "read_only": kb.get("read_only", False),
-                "source": kb.get("source", "user"),
-            }
+            placed(
+                {
+                    "name": kb["name"],
+                    "type": kb["type"],
+                    # The registry already placed the root for this caller:
+                    # absent for a network caller.
+                    "path": kb.get("path"),
+                    "description": kb.get("description", ""),
+                    "entry_count": kb["entries"],
+                    "read_only": kb.get("read_only", False),
+                    "source": kb.get("source", "user"),
+                },
+                "path",
+                kb.get("path"),
+            )
             for kb in kbs_data
         ]
         return {"knowledge_bases": kbs}
@@ -1722,6 +1740,13 @@ class PyriteMCPServer:
     # Write handlers
     # =========================================================================
 
+    def _entry_location(self, kb_name: str | None, file_path: Any) -> str | None:
+        """A written entry's location as the caller may see it
+        (``kb_files.location_for_caller``): "" for no file, as before."""
+        if not file_path:
+            return ""
+        return location_for_caller(config_roots(self.config)(kb_name), file_path)
+
     def _kb_create(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
     ) -> dict[str, Any]:
@@ -1752,8 +1777,9 @@ class PyriteMCPServer:
         result = {
             "created": True,
             "entry_id": entry.id,
-            "file_path": str(entry.file_path) if entry.file_path else "",
+            "file_path": None,  # placed below
         }
+        placed(result, "file_path", self._entry_location(kb_name, entry.file_path))
         if written.warnings:
             result["warnings"] = written.warnings
         qa_issues = self._maybe_validate(entry.id, kb_name, args, readable_kbs=readable_kbs)
@@ -1856,8 +1882,9 @@ class PyriteMCPServer:
         result: dict[str, Any] = {
             "updated": True,
             "entry_id": entry.id,
-            "file_path": str(entry.file_path) if entry.file_path else "",
+            "file_path": None,  # placed below
         }
+        placed(result, "file_path", self._entry_location(kb_name, entry.file_path))
         # ADR-0042 (#955): said only when not the usual: a request that
         # changed nothing wrote nothing; a KB outside git was written with
         # no lock; a templated-folder field did not move an unpinned file.
@@ -1891,6 +1918,16 @@ class PyriteMCPServer:
             return _refusal(e)  # ENTRY_UNREADABLE: nothing deleted (ADR-0042 8a)
         except KBUnreadableError as e:
             return _refusal(e)  # KB_UNREADABLE, never retryable: nothing deleted (#1542)
+        except AccessDenied as e:
+            return _refusal(e)  # FORBIDDEN (the holder rule): nothing deleted
+        except ConflictError as e:
+            return _refusal(e)  # CONFLICT, retryable: a file changed; nothing deleted
+        except StorageError as e:
+            # A storage fault on the removal (the lock held too long, the lock
+            # directory, the filesystem): the class's own code and
+            # `retryable`, as kb_update answers it; nothing deleted.
+            logger.error("Tool kb_delete failed: %s", e, exc_info=e)
+            return _refusal(e, already_logged=True)
         except PyriteError as e:
             return _error("DELETE_FAILED", _safe_message(e), retryable=True)
 
@@ -1980,7 +2017,9 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
         listing: dict[str, Any] = self.task_svc.task_listing(
             kb_name=kb_name,
-            kb_names=None if kb_name else readable_kbs,
+            # The caller's read scope, whether or not a KB is named: it
+            # bounds the listing and every `kb:id` dependency it resolves.
+            readable_kbs=readable_kbs,
             status=args.get("status"),
             assignee=args.get("assignee"),
             parent=args.get("parent"),
@@ -2326,13 +2365,14 @@ class PyriteMCPServer:
             results["confirm"] = confirm_entries(self.index_mgr, resolved, confirm, results)
         # What a network caller gets of the result (#1546, #1552), the confirm
         # block included: one place decides it.
-        shaped = network_shape(results)
+        shaped = network_shape(results, [kb.path for kb in self.config.all_kbs()])
         answer = {
             "synced": True,
             "added": results["added"],
             "updated": results["updated"],
             "removed": results["removed"],
-            "skipped": results["skipped"],
+            # Each skipped file named inside its KB (``network_shape``).
+            "skipped": shaped["skipped"],
             # Not synced, rows kept (#1542); a sync of one named KB that
             # cannot be read is a KB_UNREADABLE refusal instead.
             "unreadable_kbs": results.get("unreadable_kbs", []),
@@ -2392,9 +2432,15 @@ class PyriteMCPServer:
             else:
                 roots = list(self.config.settings.kb_roots)
                 discovered = auto_discover_kbs(roots) if roots else []
+            # A found KB's folder is a server path: the local operator gets
+            # it; a network caller gets the KB's name only. A network
+            # admin registers under kb_roots by a path the operator gave it.
             return {
                 "discovered": len(discovered),
-                "kbs": [{"name": kb.name, "path": str(kb.path)} for kb in discovered],
+                "kbs": [
+                    placed({"name": kb.name, "path": None}, "path", kb_path_for_caller(kb.path))
+                    for kb in discovered
+                ],
             }
         elif action == "validate":
             kb_name = args.get("kb_name")
@@ -2537,7 +2583,9 @@ class PyriteMCPServer:
             from ..services.index_health import network_shape
 
             # Unreadable folders and files are reported as counts.
-            return {"reindexed": True, "name": name, **network_shape(result)}
+            kb = self.registry.get_kb_config(name)
+            roots = [kb.path] if kb is not None else []
+            return {"reindexed": True, "name": name, **network_shape(result, roots)}
         except KBNotFoundError as e:
             return _error("NOT_FOUND", str(e))
 

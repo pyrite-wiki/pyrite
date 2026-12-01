@@ -358,10 +358,12 @@ class AmbiguousEntryError(PyriteError):
 #: that adds one (#777's unreadable candidates) is mapped on REST, MCP and the
 #: CLI by naming it here. ``errors`` (#1284) is the structured half of a
 #: validation refusal -- one row per refused field -- and reaches the same
-#: three surfaces by being named here. Not every extra goes through it yet:
+#: three surfaces by being named here. ``skipped`` is a refused worktree
+#: submission's changes left out (``[{path, reason}]``, KB-relative). Not every
+#: extra goes through it yet:
 #: ``UndeclaredTypeError.declared_types`` is still copied by MCP's ``_refusal``
 #: and REST's write-refusal path themselves, with their own suggestion text.
-REFUSAL_FIELDS: tuple[str, ...] = ("candidate_kbs", "did_you_mean", "errors")
+REFUSAL_FIELDS: tuple[str, ...] = ("candidate_kbs", "did_you_mean", "errors", "skipped")
 
 
 def refusal_fields(exc: BaseException) -> dict:
@@ -1142,8 +1144,9 @@ class KBPathNotAllowedError(Forbidden):
     """A network caller asked to register a KB at a path outside the
     configured ``settings.kb_roots`` (``KBRegistryService.add_kb``). The local
     operator registers any path; over the network (REST, MCP with a
-    principal) only a folder under a root. The message names the roots, so
-    the caller knows where a KB may go; it names nothing else on the server.
+    principal) only a folder under a root. The message is fixed text naming
+    no root and no other server path: it is only ever raised to a network
+    caller, and no network caller receives a server path.
     """
 
     error_code = "KB_PATH_NOT_ALLOWED"

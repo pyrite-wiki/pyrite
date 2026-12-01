@@ -135,9 +135,13 @@ class KBConfig:
         The one check every writer of a KB's files asks before it writes:
         `KBService` (every entry write), `SchemaService`, `ExportService`'s
         commit and push, `pyrite ids pin`, `sw migrate-standards`, `pyrite
-        readme --write`, the admin merge of a change set, and the MCP
-        dispatcher for a tool above the read tier.
-        `tests/test_read_only_kb_refuses_every_writer.py` drives each.
+        readme --write`, the MCP dispatcher for a tool above the read tier,
+        and, since a read-only KB takes no change set, the making of a
+        user's change set (`WorktreeService.ensure_worktree`, which every
+        review-landing write reaches), its submission and its admin merge.
+        `tests/test_read_only_kb_refuses_every_writer.py` drives each;
+        `tests/test_kb_repository_writes_pass_the_read_only_guard.py` keeps
+        every GitService commit, push, merge and worktree-add behind it.
         """
         if self.read_only:
             from pyrite.exceptions import KBReadOnlyError
@@ -600,6 +604,16 @@ _GIT_HOST_ENTRY_RE = re.compile(
 )
 
 
+#: The one accepted spelling of a host, said in every refusal of one: a host
+#: compares in one form, so an internationalised name is accepted only as its
+#: punycode A-label, never mapped from Unicode (no table that could disagree
+#: with git's, curl's or ssh's own).
+_ASCII_HOST_FORM = (
+    "hosts are written in ASCII; an internationalised name is written in its "
+    "punycode xn-- form, for example xn--bcher-kva.example"
+)
+
+
 def _kind_of(value: Any) -> str:
     """A YAML reader's word for a value's shape (ruamel's own type names,
     such as CommentedMap, mean nothing to the person editing the file)."""
@@ -641,6 +655,28 @@ def normalize_kb_roots(value: Any, source: str = "settings.kb_roots") -> list[Pa
     return roots
 
 
+def _host_entry_fault(entry: str) -> str | None:
+    """Why a stripped `git_allowed_hosts` / `host` entry is not a host name or
+    host:port, or None. The ASCII form (punycode) is named only when the entry
+    has no other fault, and the ASCII check runs before any lower-casing,
+    which folds some non-ASCII letters into ASCII ("\u212a" to "k")."""
+    not_host = "is not a host name or host:port"
+    if "/" in entry or "@" in entry:
+        return f"{not_host} (write the host alone, without a scheme, user or path: github.com)"
+    if "*" in entry:
+        return f"{not_host} (wildcards are not supported: list each host)"
+    if any(c.isspace() for c in entry):
+        return f"{not_host} (one host per entry; no spaces)"
+    _name, colon, port = entry.rpartition(":")
+    if colon and port.isascii() and port.isdigit() and not 0 < int(port) < 65536:
+        return f"{not_host} (the port must be a number from 1 to 65535)"
+    if not entry.isascii():
+        return f"is not an ASCII host name ({_ASCII_HOST_FORM})"
+    if not _GIT_HOST_ENTRY_RE.fullmatch(entry.lower()):
+        return f"{not_host} ({_ASCII_HOST_FORM})"
+    return None
+
+
 def normalize_git_allowed_hosts(
     value: Any, source: str = "settings.git_allowed_hosts"
 ) -> list[str]:
@@ -665,21 +701,15 @@ def normalize_git_allowed_hosts(
     for item in items:
         if not isinstance(item, str):
             raise ValueError(f"{source} entries must be host names, got {_kind_of(item)}")
-        entry = item.strip().lower()
+        # ASCII whitespace only: str.strip() would also drop Unicode spaces,
+        # letting a non-ASCII spelling of the entry load as the ASCII one.
+        entry = item.strip(" \t\r\n\f\v")
         if not entry and isinstance(value, str):
             continue  # "a.example, b.example," from the environment
-        match = _GIT_HOST_ENTRY_RE.fullmatch(entry)
-        port = match.group(1) if match else None
-        if not match or (port is not None and not 0 < int(port) < 65536):
-            if "/" in entry or "@" in entry:
-                hint = " (write the host alone, without a scheme, user or path: github.com)"
-            elif "*" in entry:
-                hint = " (wildcards are not supported: list each host)"
-            elif any(c.isspace() for c in entry):
-                hint = " (one host per entry; no spaces)"
-            else:
-                hint = ""
-            raise ValueError(f"{source} entry {item!r} is not a host name or host:port{hint}")
+        fault = _host_entry_fault(entry)
+        if fault is not None:
+            raise ValueError(f"{source} entry {item!r} {fault}")
+        entry = entry.lower()
         if entry not in hosts:
             hosts.append(entry)
     return hosts
@@ -771,12 +801,29 @@ def _credential_path(item: dict, key: str, where: str) -> Path | None:
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
+def _url_authority(prefix: str) -> str:
+    """The ``user@host:port`` part of a URL prefix (scp-style: before the
+    first ":"), split on plain characters, never decoded or lower-cased."""
+    if "://" in prefix:
+        return prefix.partition("://")[2].partition("/")[0]
+    return prefix.partition(":")[0]
+
+
 def _url_prefix_host(prefix: str, transport: str) -> str | None:
     """The ``host``/``host:port`` a `git_credentials` URL prefix names over
     `transport`, or None when it is not a plain URL of that transport."""
     if any(c.isspace() or ord(c) < 32 or c in "\\?#" for c in prefix):
         return None
-    if transport == "https" or prefix.startswith("ssh://"):
+    # Any prefix with "://" is a URL and takes the URL branch, which refuses
+    # a scheme other than `transport` before reading a host; only a prefix
+    # without one is read scp-style. So the host is always read from the
+    # text `_url_authority` returns, and the ASCII check covers exactly it.
+    is_url = "://" in prefix
+    if not _url_authority(prefix).isascii():
+        # Before any lower-casing (urlsplit's hostname included), which folds
+        # some non-ASCII letters into ASCII: a host has one spelling.
+        return None
+    if is_url or transport == "https":  # https has no scp-style form
         try:
             parts = urlsplit(prefix)
             port = parts.port
@@ -797,6 +844,30 @@ def _url_prefix_host(prefix: str, transport: str) -> str | None:
     return host or None
 
 
+#: Printable ASCII a server may still read as another path: "%" (decoded once,
+#: twice, or as overlong UTF-8), a backslash (read as "/"), and ";" (a
+#: path-parameter separator some server stacks strip, so "..;" is read as ".."
+#: and "team;x" as "team").
+_URL_PATH_REREAD = "%\\;"
+
+
+def _unplain_url_path_char(path: str) -> str | None:
+    """The first character of `path` that is not plain ASCII meaning itself
+    (`url_path_is_plain`), or None."""
+    return next((c for c in path if not " " <= c <= "~" or c in _URL_PATH_REREAD), None)
+
+
+def url_path_is_plain(path: str) -> bool:
+    """Whether a remote URL's path means, byte for byte, what it says to every
+    git server: only printable ASCII, with no "%", backslash or ";". A server
+    may also fold a non-ASCII look-alike (U+2215, U+FF0F, U+2044, a fullwidth
+    dot) into "/" or ".", so such a path matched against a credential's
+    url_prefixes is not plainly the path served. Used at config load
+    (`_url_prefixes`) and when a credential is matched
+    (`GitService._under_prefix`)."""
+    return _unplain_url_path_char(path) is None
+
+
 def _url_prefixes(item: dict, host: str, transport: str, where: str) -> tuple[str, ...]:
     raw = item.get("url_prefixes")
     if raw is None:
@@ -804,17 +875,44 @@ def _url_prefixes(item: dict, host: str, transport: str, where: str) -> tuple[st
     if not isinstance(raw, (list, tuple)) or not all(isinstance(p, str) for p in raw):
         raise ValueError(f"{where}.url_prefixes must be a list of repository URLs")
     for prefix in raw:
-        if _url_prefix_host(prefix, transport) != host:
-            raise ValueError(
-                f"{where}.url_prefixes: {prefix!r} is not an {transport} URL on {host} "
-                "(an entry's prefixes name its own host and transport)"
-            )
-        path = urlsplit(prefix).path if "://" in prefix else prefix.partition(":")[2]
+        try:
+            path = urlsplit(prefix).path if "://" in prefix else prefix.partition(":")[2]
+        except ValueError:
+            path = ""  # not a URL: the host rule below names it
         if "%" in path:
             raise ValueError(
                 f"{where}.url_prefixes: {prefix!r} has a percent-encoded character ('%') "
                 "in its path; write the path plainly (a server may decode it into "
                 "another path)"
+            )
+        bad = _unplain_url_path_char(path)
+        if bad is not None:
+            raise ValueError(
+                f"{where}.url_prefixes: {prefix!r} has {bad!r} in its path, which a server "
+                "may read as another path (a non-ASCII letter or look-alike separator, a "
+                "backslash, ';', or a control character); write the path in plain ASCII "
+                "without them"
+            )
+        # After the path checks: the path is plain ASCII. Say whether a
+        # non-ASCII character is in the host or the user before it; one
+        # anywhere else (the scheme) gets the host rule's message below.
+        user, _at, authority_host = _url_authority(prefix).rpartition("@")
+        if not authority_host.isascii():
+            raise ValueError(
+                f"{where}.url_prefixes: {prefix!r} has a non-ASCII character in its host; "
+                f"{_ASCII_HOST_FORM}"
+            )
+        if not user.isascii():
+            raise ValueError(
+                f"{where}.url_prefixes: {prefix!r} has a non-ASCII character in its user "
+                "part (before the '@'); write the user name in ASCII"
+            )
+        # The host rule also refuses a backslash, and the operator is told
+        # which character to change.
+        if _url_prefix_host(prefix, transport) != host:
+            raise ValueError(
+                f"{where}.url_prefixes: {prefix!r} is not an {transport} URL on {host} "
+                "(an entry's prefixes name its own host and transport)"
             )
         segments = [s for s in path.split("/") if s]
         if any(s in (".", "..") for s in segments):

@@ -18,7 +18,9 @@ class KBInfo(BaseModel):
 
     name: str
     type: str
-    path: str
+    #: The KB's root: the local process's to see. Left out of the answer
+    #: (absent, not null) for every network caller.
+    path: str | None = Field(default=None, exclude_if=lambda v: v is None)
     entries: int
     indexed: bool
     source: str = "user"
@@ -60,8 +62,10 @@ class KBHealthResponse(BaseModel):
 
     name: str
     healthy: bool
+    #: Whether the root the operator configured exists; names no path.
     path_exists: bool
-    path: str
+    #: The KB's root: absent for every network caller, as in ``KBInfo``.
+    path: str | None = Field(default=None, exclude_if=lambda v: v is None)
     file_count: int
     entry_count: int
     last_indexed: str | None = None
@@ -256,7 +260,9 @@ class EntryResponse(BaseModel):
     sources: list[dict] = []
     outlinks: list[dict] = []
     backlinks: list[dict] = []
-    file_path: str | None = None
+    #: The entry's location: its KB-relative path for a network caller (the
+    #: only caller REST has), absent when it lies outside its KB root.
+    file_path: str | None = Field(default=None, exclude_if=lambda v: v is None)
     metadata: dict = {}
     created_at: str | None = None
     updated_at: str | None = None

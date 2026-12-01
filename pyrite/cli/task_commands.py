@@ -447,6 +447,9 @@ def task_list(
             assignee=assignee,
             parent=parent,
             priority=priority,
+            # The local operator reads every registered KB, so a `kb:id`
+            # dependency resolves in any of them.
+            readable_kbs=UNSCOPED,
             dispatchable=dispatchable,
             parked=parked,
             fields=fields_list,

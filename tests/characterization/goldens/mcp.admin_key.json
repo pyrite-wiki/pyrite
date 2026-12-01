@@ -667,7 +667,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+        "file_path": "notes/no-default-role-note.md",
         "id": "no-default-role-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -704,7 +704,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+        "file_path": "notes/private-note.md",
         "id": "private-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -741,7 +741,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+        "file_path": "notes/readable-note.md",
         "id": "readable-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -885,17 +885,17 @@
   "kb_create | admin_key | no-default-role-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-no-default-role-kb",
-    "file_path": "<TMPDIR>/no-default-role-kb/characterization-title-kb-create-admin-key-no-default-role-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-no-default-role-kb.md"
   },
   "kb_create | admin_key | private-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-private-kb",
-    "file_path": "<TMPDIR>/private-kb/characterization-title-kb-create-admin-key-private-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-private-kb.md"
   },
   "kb_create | admin_key | readable-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-readable-kb",
-    "file_path": "<TMPDIR>/readable-kb/characterization-title-kb-create-admin-key-readable-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-readable-kb.md"
   },
   "kb_delete | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -1060,7 +1060,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+      "file_path": "notes/no-default-role-note.md",
       "id": "no-default-role-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1096,7 +1096,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+      "file_path": "notes/private-note.md",
       "id": "private-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1132,7 +1132,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -3521,19 +3521,19 @@
   "kb_update | admin_key | no-default-role-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/no-default-role-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "kb_update | admin_key | private-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/private-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "kb_update | admin_key | readable-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/readable-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "list_edge_types | admin_key | missing-kb": {
@@ -3584,17 +3584,17 @@
   "social_post | admin_key | no-default-role-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-no-default-role-kb",
-    "file_path": "<TMPDIR>/no-default-role-kb/writeups/characterization-title-social-post-admin-key-no-default-role-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-no-default-role-kb.md"
   },
   "social_post | admin_key | private-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-private-kb",
-    "file_path": "<TMPDIR>/private-kb/writeups/characterization-title-social-post-admin-key-private-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-private-kb.md"
   },
   "social_post | admin_key | readable-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-readable-kb",
-    "file_path": "<TMPDIR>/readable-kb/writeups/characterization-title-social-post-admin-key-readable-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-readable-kb.md"
   },
   "social_reputation | admin_key | missing-kb": {
     "from_adjustments": 0,

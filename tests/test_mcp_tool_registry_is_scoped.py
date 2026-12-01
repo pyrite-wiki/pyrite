@@ -33,6 +33,7 @@ set instead of refusing. Each entry carries a reason, exactly like
 review.
 """
 
+import re
 import tempfile
 from pathlib import Path
 
@@ -107,8 +108,18 @@ CROSS_KB_TOOLS: dict[str, str] = {
     "kb_index_job_status": "serves no KB content: background index job state, keyed by job id.",
     "kb_registry_add": "serves no KB content: admin-tier KB registration.",
     "kb_registry_remove": "serves no KB content: admin-tier KB registration.",
-    "kb_registry_reindex": "serves no KB content: admin-tier reindex trigger.",
-    "kb_registry_health": "serves no KB content: admin-tier registry health.",
+    # These two read the KB they name (`name`): reindex rebuilds its index from
+    # its files, health parses every one. The per-KB check cannot see
+    # `name`, so "serves no KB content" holds only for callers it judges: none
+    # reaches the admin tier (`test_no_per_kb_principal_is_bound_to_the_admin_tier`).
+    "kb_registry_reindex": (
+        "serves no KB content to any caller the per-KB check judges: admin tier only, "
+        "unscoped callers only. Rebuilds the index of the KB named in `name`."
+    ),
+    "kb_registry_health": (
+        "serves no KB content to any caller the per-KB check judges: admin tier only, "
+        "unscoped callers only. Parses every file of the KB named in `name`."
+    ),
 }
 
 # Tools whose KB parameter is **optional**: they name a KB when given one
@@ -268,7 +279,7 @@ def test_no_tool_names_a_kb_by_a_parameter_the_chokepoint_ignores(servers):
         for param in _declared_parameters(meta):
             if param in KB_BEARING_PARAMETERS or param in NOT_KB_NAMES:
                 continue
-            if "kb" in param.lower().split("_") or param.lower().endswith("_kb"):
+            if _kb_looking(param):
                 unknown.setdefault(param, []).append(f"{tier}:{name}")
     assert not unknown, (
         "tools declare KB-bearing parameters that _dispatch_tool does not "
@@ -502,3 +513,826 @@ def test_an_unscoped_caller_is_unaffected(servers):
         "kb_search", {"query": "x", "kb_name": "gate-kb"}, client_id="test"
     )
     assert result.get("error_code") not in ("NOT_FOUND", "KB_NOT_FOUND")
+
+
+# ---------------------------------------------------------------------------
+# The KB a tool acts on is the KB the dispatcher checks.
+#
+# Property: for every MCP tool above the read tier, the KB the tool acts on is
+# a KB the dispatcher's per-KB check sees. A tool that names its KB through an
+# argument the dispatcher does not check is reachable only by callers who are
+# not per-KB scoped, and a test pins that.
+# ---------------------------------------------------------------------------
+
+# Tools above the read tier that act on a KB through an argument outside
+# KB_ARGUMENT_NAMES. Each must be admin tier, with the argument and a reason.
+# The dispatcher's per-KB write check cannot see these arguments, so the only
+# thing keeping a per-KB principal away is that none is ever served the admin
+# tier (`test_no_per_kb_principal_is_bound_to_the_admin_tier`).
+ADMIN_TOOLS_NAMING_KB_OUTSIDE_THE_CHECK: dict[str, tuple[str, str]] = {
+    "kb_registry_add": ("name", "admin tier only, unscoped callers only: registers the KB `name`"),
+    "kb_registry_remove": (
+        "name",
+        "admin tier only, unscoped callers only: unregisters the KB `name`",
+    ),
+    "kb_registry_reindex": (
+        "name",
+        "admin tier only, unscoped callers only: rebuilds the index of the KB `name`",
+    ),
+    "kb_registry_health": (
+        "name",
+        "admin tier only, unscoped callers only: parses every file of the KB `name`",
+    ),
+}
+
+# Read-tier tools that name a KB below the top level, where the dispatcher does
+# not look. Each is a cross-KB tool that *filters* by the readable set in its
+# handler (`CROSS_KB_TOOLS`, claim "filters", held to it by
+# `test_the_cross_kb_filtering_handlers_actually_accept_the_readable_set`).
+# Never a tool above the read tier: a write would act on a KB no check saw.
+NESTED_KB_PATHS_FILTERED_BY_THE_HANDLER: dict[str, dict[str, str]] = {
+    "kb_batch_read": {
+        "entries[].kb_name": "filters: unreadable pairs are dropped into the not_found list"
+    },
+}
+
+# Tools above the read tier that name no KB at all (content-free). None today:
+# an entry here must say why the tool touches no KB.
+NO_KB_ABOVE_READ: dict[str, str] = {}
+
+
+def _kb_words(key: str) -> list[str]:
+    """`key` split into lower-case words at ``_``, ``-`` and camelCase
+    boundaries (``targetKb`` -> target, kb; ``kb-name`` -> kb, name;
+    ``KBName`` -> kb, name)."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", key)
+    return [w for w in re.split(r"[_\-]+", spaced.lower()) if w]
+
+
+def _kb_looking(key: str) -> bool:
+    """Does this argument name look like it names a KB (or several), in any
+    spelling?"""
+    words = _kb_words(key)
+    joined = "_".join(words)
+    return (
+        key in KB_BEARING_PARAMETERS
+        or "kb" in words
+        or "kbs" in words
+        or "knowledge_base" in joined
+        or "knowledgebase" in joined
+    )
+
+
+# JSON-schema keywords whose values are never subschemas, so a KB-naming key
+# cannot hide under them. Every other keyword the walk below does not descend
+# into is reported as an unwalked path, and the gate fails on it.
+_LEAF_KEYWORDS = frozenset(
+    {
+        "type",
+        "title",
+        "description",
+        "default",
+        "examples",
+        "enum",
+        "const",
+        "format",
+        "required",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+        "minLength",
+        "maxLength",
+        "pattern",
+        "minItems",
+        "maxItems",
+        "uniqueItems",
+        "minProperties",
+        "maxProperties",
+        "readOnly",
+        "writeOnly",
+        "deprecated",
+        "nullable",
+        "$comment",
+        "$schema",
+        "$id",
+        "contentMediaType",
+        "contentEncoding",
+    }
+)
+
+# The only keywords a tool schema's root may carry. The dispatcher reads the
+# root's `properties`; a combinator, a `$ref` or `patternProperties` there
+# could add a parameter no top-level check sees, so any other root keyword is
+# reported unwalked (`$defs`/`definitions` hold no parameter: they are read
+# only through a `$ref` below the root).
+_ROOT_KEYWORDS = frozenset(
+    {
+        "type",
+        "properties",
+        "required",
+        "additionalProperties",
+        "description",
+        "$defs",
+        "definitions",
+    }
+)
+
+# Descended into by the walk (`$defs`/`definitions` only through a `$ref`).
+_WALKED_KEYWORDS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "additionalProperties",
+        "items",
+        "prefixItems",
+        "anyOf",
+        "oneOf",
+        "allOf",
+        "if",
+        "then",
+        "else",
+        "$ref",
+        "$defs",
+        "definitions",
+    }
+)
+
+UNWALKED = "<unwalked:"
+
+
+def _nested_kb_paths(schema: dict) -> list[str]:
+    """Every KB-naming key below the top level of a tool's input schema, as a
+    path (`links[].target_kb`, `options.kb`, `by_key.*.kb`).
+
+    Walks object `properties`, `patternProperties` and a schema-valued
+    `additionalProperties`; array `items` (one schema or a list) and
+    `prefixItems`; `anyOf`/`oneOf`/`allOf` and `if`/`then`/`else` branches; and
+    local `$ref`s into `$defs`/`definitions`, the shape pydantic generates.
+
+    Fails closed: a keyword it does not descend into and that is not a known
+    leaf keyword (`not`, `dependentSchemas`, a non-local `$ref`, anything new)
+    is returned as `<path><unwalked:keyword>`, which no dispatcher reads; so
+    is any root keyword outside `_ROOT_KEYWORDS` (a root `allOf`, `if`/`then`,
+    `patternProperties` or `$ref`), as `<unwalked:keyword>`."""
+    root = schema or {}
+    found: list[str] = []
+
+    def unwalked(path, what):
+        found.append(f"{path}{UNWALKED}{what}>")
+
+    def resolve(ref):
+        for prefix in ("#/$defs/", "#/definitions/"):
+            if isinstance(ref, str) and ref.startswith(prefix):
+                target = root.get(prefix[2:-1], {}).get(ref[len(prefix) :])
+                return target if isinstance(target, dict) else None
+        return None
+
+    def walk(node, path, depth, refs):
+        if isinstance(node, bool):
+            return
+        if not isinstance(node, dict):
+            unwalked(path, type(node).__name__)
+            return
+        if node is root:
+            for keyword in node:
+                if keyword not in _ROOT_KEYWORDS:
+                    unwalked(path, keyword)
+            node = {k: v for k, v in node.items() if k in _ROOT_KEYWORDS}
+        for keyword in node:
+            if keyword not in _LEAF_KEYWORDS and keyword not in _WALKED_KEYWORDS:
+                unwalked(path, keyword)
+        for container, sep in (("properties", "."), ("patternProperties", ".~")):
+            for key, sub in (node.get(container) or {}).items():
+                here = f"{path}{sep}{key}" if path else key
+                if depth > 0 and _kb_looking(key):
+                    found.append(here)
+                walk(sub, here, depth + 1, refs)
+        extra = node.get("additionalProperties")
+        if extra is not None:
+            walk(extra, f"{path}.*", depth + 1, refs)
+        items = node.get("items")
+        for sub in [items] if isinstance(items, dict | bool) else items or []:
+            walk(sub, f"{path}[]", depth, refs)
+        for sub in node.get("prefixItems") or []:
+            walk(sub, f"{path}[]", depth, refs)
+        for branch in ("anyOf", "oneOf", "allOf"):
+            for sub in node.get(branch) or []:
+                walk(sub, path, depth, refs)
+        for branch in ("if", "then", "else"):
+            if branch in node:
+                walk(node[branch], path, depth, refs)
+        if "$ref" in node:
+            ref = node["$ref"]
+            target = resolve(ref)
+            if target is None:
+                unwalked(path, f"$ref {ref}")
+            elif ref not in refs:  # a recursive model is walked once per path
+                walk(target, path, depth, refs | {ref})
+
+    walk(root, "", 0, frozenset())
+    return found
+
+
+def _probe(path: str, value: str) -> dict:
+    """The arguments dict that holds `value` at `path` (`a[].b` -> {a: [{b: v}]})."""
+    head, *rest = path.replace("[]", ".[]").split(".")
+    node: object = value
+    for part in reversed([head, *rest]):
+        node = [node] if part == "[]" else {part: node} if part != head else {part: node}
+    return node  # type: ignore[return-value]
+
+
+def _paths_the_dispatcher_does_not_read(tools: dict) -> dict[str, list[str]]:
+    """tool -> nested KB-naming paths the dispatcher's `_kbs_named_in` cannot
+    see, found by planting a probe value at the path and asking it -- not by
+    restating which paths it reads."""
+    from pyrite.server.mcp_server import _kbs_named_in
+
+    unread: dict[str, list[str]] = {}
+    for name, meta in tools.items():
+        for path in _nested_kb_paths(meta.get("inputSchema") or {}):
+            if UNWALKED in path or "probe-kb" not in _kbs_named_in(_probe(path, "probe-kb")):
+                unread.setdefault(name, []).append(path)
+    return unread
+
+
+def _classify_above_read(server) -> dict[str, str]:
+    """tool -> "checked" | "unchecked-admin" | "no-kb" for each tool above the
+    read tier, by the arguments that name the KB it acts on.
+
+    "unchecked-admin": takes **any** argument that may name a KB outside the
+    ones the dispatcher reads -- a top-level `name`, or a KB-looking name not
+    in KB_ARGUMENT_NAMES -- or is a `kb_registry_*` tool, whatever checked
+    names it declares beside it: a checked `kb_name` does not make an
+    unchecked `name` safe.
+    "checked": otherwise declares a top-level argument the dispatcher reads (a
+    plugin tool with `default_kb` must declare `kb_name`, which the dispatcher
+    fills). "no-kb": names none at all.
+
+    Only the registry tools declare a top-level `name` above the read tier, so
+    treating every such `name` as naming a KB has no false positives."""
+    out: dict[str, str] = {}
+    for name, meta in server.tools.items():
+        if server._tool_tiers.get(name, "read") == "read":
+            continue
+        params = _declared_parameters(meta)
+        outside = {
+            p
+            for p in params
+            if p == "name"
+            or (_kb_looking(p) and p not in KB_BEARING_PARAMETERS and p not in NOT_KB_NAMES)
+        }
+        if outside or name.startswith("kb_registry_"):
+            out[name] = "unchecked-admin"
+        elif params & KB_BEARING_PARAMETERS:
+            out[name] = "checked"
+        else:
+            out[name] = "no-kb"
+    return out
+
+
+def test_every_tool_above_read_is_classified_by_the_arguments_that_name_its_kb(servers):
+    server = servers["admin"]
+    got = _classify_above_read(server)
+    above = {n for n in server.tools if server._tool_tiers.get(n, "read") != "read"}
+    assert set(got) == above
+    unchecked = {n for n, c in got.items() if c == "unchecked-admin"}
+    no_kb = {n for n, c in got.items() if c == "no-kb"}
+    assert unchecked == set(ADMIN_TOOLS_NAMING_KB_OUTSIDE_THE_CHECK), (
+        f"tools above the read tier that name their KB outside KB_ARGUMENT_NAMES: {sorted(unchecked)}; "
+        "each must be admin tier and listed with a reason"
+    )
+    assert no_kb == set(NO_KB_ABOVE_READ)
+    for name in unchecked:
+        assert server._tool_tiers[name] == "admin", f"{name} must be admin tier"
+        param, reason = ADMIN_TOOLS_NAMING_KB_OUTSIDE_THE_CHECK[name]
+        assert param in _declared_parameters(server.tools[name]), f"{name} no longer takes {param}"
+        assert reason.startswith("admin tier only, unscoped callers only")
+
+
+def test_the_classification_covers_each_shape(servers):
+    """top-level checked name; another name; a no-KB tool; a plugin default_kb tool."""
+    server = servers["admin"]
+    got = _classify_above_read(server)
+    assert got["kb_create"] == "checked"  # kb_name, top level
+    assert got["kb_link"] == "checked"  # source_kb and target_kb
+    assert got["kb_commit"] == "checked"  # `kb`
+    assert got["kb_registry_health"] == "unchecked-admin"  # `name`
+    # a plugin tool whose KB may be omitted: default_kb fills `kb_name`, which
+    # the dispatcher then reads like a named one
+    plugin = server.tools["investigation_create_event"]
+    assert plugin.get("default_kb")
+    assert got["investigation_create_event"] == "checked"
+    # a content-free tool above the read tier is classified, not skipped
+    planted = {"inputSchema": {"type": "object", "properties": {"limit": {"type": "integer"}}}}
+    server.tools["__planted_no_kb"] = planted
+    server._tool_tiers["__planted_no_kb"] = "write"
+    try:
+        assert _classify_above_read(server)["__planted_no_kb"] == "no-kb"
+    finally:
+        del server.tools["__planted_no_kb"], server._tool_tiers["__planted_no_kb"]
+
+
+def test_the_two_registry_reads_of_a_kb_stay_content_free_only_by_the_admin_pin():
+    """`kb_registry_health` and `kb_registry_reindex` read the KB they
+    name, through `name`. They stay in the content-free set with the reason
+    "admin tier only, unscoped callers only", which is true only while
+    `test_no_per_kb_principal_is_bound_to_the_admin_tier` holds."""
+    from pyrite.server.mcp_server import NON_KB_CONTENT_TOOLS
+
+    for name in ("kb_registry_health", "kb_registry_reindex"):
+        assert name in NON_KB_CONTENT_TOOLS
+        assert "admin tier only, unscoped callers only" in CROSS_KB_TOOLS[name]
+        assert ADMIN_TOOLS_NAMING_KB_OUTSIDE_THE_CHECK[name][0] == "name"
+
+
+def _nested_gate_failures(servers) -> dict[str, list[str]]:
+    """`tier:tool` -> nested KB paths the dispatcher does not read and no
+    read-tier handler filter covers: what the gate below fails on."""
+    unread = {}
+    for tier in TIERS:
+        server = servers[tier]
+        for name, paths in _paths_the_dispatcher_does_not_read(server.tools).items():
+            exempt = NESTED_KB_PATHS_FILTERED_BY_THE_HANDLER.get(name, {})
+            if server._tool_tiers.get(name, "read") != "read":
+                exempt = {}  # a tool above the read tier is never exempt
+            left = [p for p in paths if p not in exempt]
+            if left:
+                unread[f"{tier}:{name}"] = left
+    return unread
+
+
+def test_no_tool_schema_names_a_kb_below_the_top_level_unless_the_dispatcher_reads_it(servers):
+    unread = _nested_gate_failures(servers)
+    assert not unread, (
+        f"tool schemas name a KB below the top level where the dispatcher does not look: {unread}. "
+        "Name it at the top level under KB_ARGUMENT_NAMES, or teach the dispatcher the path."
+    )
+
+
+def test_nested_kb_exemptions_are_live_read_tier_filters(servers):
+    server = servers["admin"]
+    for name, paths in NESTED_KB_PATHS_FILTERED_BY_THE_HANDLER.items():
+        assert server._tool_tiers.get(name, "read") == "read"
+        assert CROSS_KB_TOOLS[name].startswith("filters")
+        assert set(paths) == set(_nested_kb_paths(server.tools[name]["inputSchema"]))
+        assert all(r.startswith("filters") for r in paths.values())
+
+
+@pytest.mark.parametrize(
+    ("schema", "path"),
+    [
+        (
+            {
+                "type": "object",
+                "properties": {
+                    "links": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"target_kb": {"type": "string"}, "target": {}},
+                        },
+                    }
+                },
+            },
+            "links[].target_kb",
+        ),
+        (
+            {
+                "type": "object",
+                "properties": {
+                    "options": {"type": "object", "properties": {"target_kb": {"type": "string"}}}
+                },
+            },
+            "options.target_kb",
+        ),
+    ],
+    ids=["array-item", "object"],
+)
+def test_the_gate_fails_on_a_planted_nested_target_kb(servers, schema, path):
+    assert _nested_kb_paths(schema) == [path]
+    planted = {**servers["write"].tools, "__planted": {"inputSchema": schema}}
+    unread = _paths_the_dispatcher_does_not_read(planted)
+    assert unread.pop("__planted") == [path]
+    assert unread == {"kb_batch_read": ["entries[].kb_name"]}  # the one listed filter
+
+
+def _obj(**props):
+    return {"type": "object", "properties": props}
+
+
+_STR = {"type": "string"}
+
+# Each schema shape a KB-naming key can hide in, and the path the walk reports.
+# Paths containing UNWALKED are keywords the walk does not descend into: it
+# fails closed on them rather than reading past.
+PLANTED_NESTED_SHAPES = {
+    "ref-into-defs": (
+        {
+            "type": "object",
+            "properties": {"options": {"$ref": "#/$defs/Options"}},
+            "$defs": {"Options": _obj(target_kb=_STR)},
+        },
+        ["options.target_kb"],
+    ),
+    "ref-into-definitions-via-anyof": (
+        {
+            "type": "object",
+            "properties": {"options": {"anyOf": [{"$ref": "#/definitions/Opt"}, {"type": "null"}]}},
+            "definitions": {"Opt": _obj(kb=_STR)},
+        },
+        ["options.kb"],
+    ),
+    "recursive-ref": (
+        {
+            "type": "object",
+            "properties": {"tree": {"$ref": "#/$defs/Node"}},
+            "$defs": {
+                "Node": _obj(
+                    kb_name=_STR, children={"type": "array", "items": {"$ref": "#/$defs/Node"}}
+                )
+            },
+        },
+        ["tree.kb_name"],
+    ),
+    "pattern-properties": (
+        _obj(by_key={"type": "object", "patternProperties": {"^x": _obj(target_kb=_STR)}}),
+        ["by_key.~^x.target_kb"],
+    ),
+    "pattern-property-named-like-a-kb": (
+        _obj(by_key={"type": "object", "patternProperties": {"kb": _STR}}),
+        ["by_key.~kb"],
+    ),
+    "additional-properties": (
+        _obj(by_key={"type": "object", "additionalProperties": _obj(source_kb=_STR)}),
+        ["by_key.*.source_kb"],
+    ),
+    "nested-kbs": (_obj(options=_obj(kbs={"type": "array", "items": _STR})), ["options.kbs"]),
+    "nested-star-kbs": (
+        _obj(options=_obj(extra_kbs={"type": "array", "items": _STR})),
+        ["options.extra_kbs"],
+    ),
+    "tuple-items": (
+        _obj(pair={"type": "array", "prefixItems": [_STR, _obj(kb=_STR)]}),
+        ["pair[].kb"],
+    ),
+    "list-valued-items": (
+        _obj(pair={"type": "array", "items": [_STR, _obj(kb=_STR)]}),
+        ["pair[].kb"],
+    ),
+    "if-then-else": (
+        _obj(options={"type": "object", "if": _obj(mode=_STR), "then": _obj(target_kb=_STR)}),
+        ["options.target_kb"],
+    ),
+    "unwalked-not": (
+        _obj(options={"type": "object", "not": _obj(target_kb=_STR)}),
+        [f"options{UNWALKED}not>"],
+    ),
+    "unwalked-dependent-schemas": (
+        _obj(options={"type": "object", "dependentSchemas": {"a": _obj(kb=_STR)}}),
+        [f"options{UNWALKED}dependentSchemas>"],
+    ),
+    "unwalked-remote-ref": (
+        _obj(options={"$ref": "https://example.invalid/options.json"}),
+        [f"options{UNWALKED}$ref https://example.invalid/options.json>"],
+    ),
+    "unwalked-dangling-ref": (
+        _obj(options={"$ref": "#/$defs/Missing"}),
+        [f"options{UNWALKED}$ref #/$defs/Missing>"],
+    ),
+    # At the root, where the dispatcher reads `properties` only: a combinator
+    # or another keyword there can add a parameter no top-level check sees.
+    "root-allof-beside-properties": (
+        {"type": "object", "properties": {"kb_name": _STR}, "allOf": [_obj(target_kb=_STR)]},
+        [f"{UNWALKED}allOf>"],
+    ),
+    "root-anyof": (
+        {"type": "object", "properties": {"kb_name": _STR}, "anyOf": [_obj(target_kb=_STR)]},
+        [f"{UNWALKED}anyOf>"],
+    ),
+    "root-oneof": (
+        {"type": "object", "oneOf": [_obj(target_kb=_STR), _obj(kb=_STR)]},
+        [f"{UNWALKED}oneOf>"],
+    ),
+    "root-if-then": (
+        {"type": "object", "if": _obj(mode=_STR), "then": _obj(target_kb=_STR)},
+        [f"{UNWALKED}if>", f"{UNWALKED}then>"],
+    ),
+    "root-pattern-properties": (
+        {"type": "object", "patternProperties": {"^target_kb$": _STR}},
+        [f"{UNWALKED}patternProperties>"],
+    ),
+    "root-ref": (
+        {"$ref": "#/$defs/Args", "$defs": {"Args": _obj(target_kb=_STR)}},
+        [f"{UNWALKED}$ref>"],
+    ),
+}
+
+# Every spelling of a KB-naming key, below the top level.
+for _key in ("kb_name", "target_kb", "targetKb", "kb-name", "KB"):
+    PLANTED_NESTED_SHAPES[f"nested-spelling-{_key}"] = (
+        _obj(options=_obj(**{_key: _STR})),
+        [f"options.{_key}"],
+    )
+
+
+@pytest.mark.control(
+    reason="exercises the key test on planted names; the registry gates are the guard"
+)
+@pytest.mark.parametrize(
+    "key", ["kb_name", "target_kb", "targetKb", "kb-name", "KB", "sourceKbs", "knowledgeBase"]
+)
+def test_every_spelling_of_a_kb_key_looks_like_a_kb(key):
+    assert _kb_looking(key)
+
+
+@pytest.mark.control(
+    reason="exercises the key test on planted names; the registry gates are the guard"
+)
+@pytest.mark.parametrize("key", ["title", "limit", "name", "backend", "okay"])
+def test_a_key_that_names_no_kb_does_not_look_like_one(key):
+    assert not _kb_looking(key)
+
+
+@pytest.mark.control(
+    reason="exercises the gate on planted schemas; the live-registry gate is the guard"
+)
+@pytest.mark.parametrize("tier", ["write", "admin"])
+@pytest.mark.parametrize("shape", sorted(PLANTED_NESTED_SHAPES))
+def test_the_gate_fails_on_a_kb_key_in_every_schema_shape(servers, shape, tier):
+    """The gate itself, not only the walk: a tool above the read tier whose
+    schema hides a KB-naming key in this shape fails it, and an exemption in
+    NESTED_KB_PATHS_FILTERED_BY_THE_HANDLER cannot save it."""
+    schema, paths = PLANTED_NESTED_SHAPES[shape]
+    assert _nested_kb_paths(schema) == paths
+    server = servers[tier]
+    server.tools["__planted"] = {"inputSchema": schema}
+    server._tool_tiers["__planted"] = tier
+    NESTED_KB_PATHS_FILTERED_BY_THE_HANDLER["__planted"] = dict.fromkeys(paths, "filters: planted")
+    try:
+        assert _nested_gate_failures(servers) == {f"{tier}:__planted": paths}
+    finally:
+        del server.tools["__planted"], server._tool_tiers["__planted"]
+        del NESTED_KB_PATHS_FILTERED_BY_THE_HANDLER["__planted"]
+
+
+@pytest.mark.parametrize(
+    "param", ["kbs", "extra_kbs", "knowledge_base", "kb_id", "targetKb", "kb-name"]
+)
+@pytest.mark.control(reason="exercises the parameter gate on a planted tool")
+def test_a_top_level_kb_name_the_dispatcher_does_not_check_fails_the_gate(servers, param):
+    """At the top level too: a tool naming its KB as `kbs`, `*_kbs` or
+    `knowledge_base` fails the parameter gate until the dispatcher checks it."""
+    server = servers["read"]
+    server.tools["__planted"] = {"inputSchema": _obj(**{param: _STR})}
+    try:
+        with pytest.raises(AssertionError, match=param):
+            test_no_tool_names_a_kb_by_a_parameter_the_chokepoint_ignores(servers)
+    finally:
+        del server.tools["__planted"]
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"kb_name", "name"}, "unchecked-admin"),
+        ({"kb", "name", "body"}, "unchecked-admin"),
+        ({"kb_name", "extra_kbs"}, "unchecked-admin"),
+        ({"name"}, "unchecked-admin"),
+        ({"kb_name", "title"}, "checked"),
+        ({"kb_name", "kb_type"}, "checked"),
+    ],
+    ids=["kb_name+name", "kb+name", "kb_name+extra_kbs", "name", "kb_name", "kb_name+kb_type"],
+)
+def test_a_checked_name_does_not_cover_an_unchecked_one(servers, params, expected):
+    """Classification does not stop at the first checked name: a tool above
+    the read tier that also takes `name` (or another unchecked KB-looking
+    argument) needs the admin-only listing, and fails the gate without it."""
+    server = servers["admin"]
+    server.tools["__planted"] = {"inputSchema": _obj(**dict.fromkeys(params, _STR))}
+    server._tool_tiers["__planted"] = "admin"
+    try:
+        assert _classify_above_read(server)["__planted"] == expected
+        if expected == "unchecked-admin":
+            with pytest.raises(AssertionError, match="__planted"):
+                test_every_tool_above_read_is_classified_by_the_arguments_that_name_its_kb(servers)
+    finally:
+        del server.tools["__planted"], server._tool_tiers["__planted"]
+
+
+class _BoundHereError(Exception):
+    """Raised by the recording `build_sdk_server` once it has seen what a
+    binding passes it, so no live stream is needed."""
+
+
+def _record_bindings(monkeypatch) -> list[dict]:
+    """Patch `PyriteMCPServer.build_sdk_server` to record the tier of the server
+    it is called on and the scope it is handed, then raise `_BoundHereError`."""
+    calls: list[dict] = []
+
+    def recording(self, **kwargs):
+        calls.append(
+            {
+                "tier": self.tier,
+                "readable_kbs": kwargs.get("readable_kbs"),
+                "writable_kbs": kwargs.get("writable_kbs"),
+                "principal": kwargs.get("principal"),
+            }
+        )
+        raise _BoundHereError
+
+    monkeypatch.setattr(PyriteMCPServer, "build_sdk_server", recording)
+    return calls
+
+
+def _credentials():
+    """Every credential shape the /mcp mount resolves, as the credential half
+    (`_resolve_credential`) returns it: a session user and an operator key of
+    each role, plus a role the mount does not know."""
+    from pyrite.services.access_policy import ROLES
+
+    for role in (*ROLES, "an-unknown-role"):
+        yield (
+            f"user:{role}",
+            {
+                "role": role,
+                "username": "u",
+                "user_id": 7,
+                "principal_kind": "user",
+                "principal_id": "7",
+            },
+        )
+        yield (
+            f"key:{role}",
+            {
+                "role": role,
+                "username": "api-key",
+                "user_id": None,
+                "principal_kind": "api_key",
+                "principal_id": "key-hash",
+            },
+        )
+
+
+#: The per-KB grants of the scoped user the pin binds (`_granted_world`): one
+#: KB granted read, one granted write, one closed to them. Each KB's default
+#: role is "none", so only the grant decides.
+_GRANTED_READ, _GRANTED_WRITE, _CLOSED = "granted-read-kb", "granted-write-kb", "closed-kb"
+
+
+def _granted_world(tmp_path, request):
+    """A world with `gate-kb` and the three KBs above, and a write-role user
+    granted read on one and write on another. Returns (world, the user's
+    credential as `_resolve_credential` returns it)."""
+    from pyrite.services.access_policy import AccessPolicy
+    from tests._world import build_world
+
+    closed = {"kb_type": "generic", "default_role": "none"}
+    world = build_world(
+        tmp_path,
+        kbs=[
+            KBConfig(name="gate-kb", path=tmp_path / "kb", kb_type="generic"),
+            *(
+                KBConfig(name=n, path=tmp_path / n, **closed)
+                for n in (_GRANTED_READ, _GRANTED_WRITE, _CLOSED)
+            ),
+        ],
+    )
+    request.addfinalizer(world.close)
+    auth = AccessPolicy(world.config, world.db).auth_service
+    user = auth.create_user("granted", "password123", role="write")
+    auth.grant_kb_permission(user["id"], _GRANTED_READ, "read", granted_by=user["id"])
+    auth.grant_kb_permission(user["id"], _GRANTED_WRITE, "write", granted_by=user["id"])
+    cred = {
+        "role": "write",
+        "username": "granted",
+        "user_id": user["id"],
+        "principal_kind": "user",
+        "principal_id": str(user["id"]),
+    }
+    return world, cred
+
+
+def _check_the_bindings(world, granted, monkeypatch):
+    """Bind every credential shape through `GET /mcp/sse` and check the tier
+    and the scope it is handed; the assertions of the pin below."""
+    from pyrite.server import mcp_routes
+    from pyrite.services.access_policy import AccessPolicy
+
+    calls = _record_bindings(monkeypatch)
+    policy = AccessPolicy(world.config, world.db)
+
+    seen = {}
+    for label, cred in [*_credentials(), ("user:granted", granted)]:
+        monkeypatch.setattr(mcp_routes, "_resolve_credential", lambda *a, _c=cred, **k: dict(_c))
+        before = len(calls)
+        with pytest.raises(_BoundHereError):
+            world.client.get("/mcp/sse")
+        assert len(calls) == before + 1, f"{label}: /mcp/sse did not reach build_sdk_server"
+        bound = calls[-1]
+        per_kb = bound["principal"].per_kb
+        seen[label] = (per_kb, bound["tier"], bound["readable_kbs"] is None)
+        if bound["tier"] == "admin":
+            assert bound["readable_kbs"] is None and bound["writable_kbs"] is None, (
+                f"{label}: the admin-tier server is bound to a scoped caller: {bound}"
+            )
+        assert not (per_kb and bound["tier"] == "admin"), (
+            f"{label}: a per-KB principal is served the admin tier"
+        )
+        # the principal handed over is the one the scope was resolved for
+        assert per_kb == (bound["readable_kbs"] is not None), (label, bound)
+        # and the scope bound is the policy's for that principal, in content
+        principal = mcp_routes._principal_of(cred)
+        assert bound["readable_kbs"] == policy.read_scope(principal).as_set(), (label, bound)
+        assert bound["writable_kbs"] == policy.write_scope(principal).as_set(), (label, bound)
+
+        info_tier = world.client.get("/mcp/info").json()["tier"]
+        assert info_tier == bound["tier"], (
+            f"{label}: /mcp/info reports tier {info_tier!r}, /mcp/sse serves {bound['tier']!r}"
+        )
+    granted_bound = calls[-1]
+
+    # not vacuous: scoped and unscoped callers, and the admin tier, were all bound
+    assert seen["user:write"] == (True, "write", False)
+    assert seen["user:an-unknown-role"] == (True, "read", False)
+    assert seen["user:admin"] == (False, "admin", True)
+    assert seen["key:admin"] == (False, "admin", True)
+    # the grants, by hand: read on one KB, write on another, nothing on the third
+    assert seen["user:granted"] == (True, "write", False)
+    readable, writable = granted_bound["readable_kbs"], granted_bound["writable_kbs"]
+    assert {_GRANTED_READ, _GRANTED_WRITE} <= readable and _CLOSED not in readable, readable
+    assert _GRANTED_WRITE in writable, writable
+    assert _GRANTED_READ not in writable and _CLOSED not in writable, writable
+
+
+@pytest.mark.control(reason="pins the /mcp/sse binding's scope; no production change here")
+def test_no_per_kb_principal_is_bound_to_the_admin_tier(tmp_path, monkeypatch, request):
+    """The pin under the admin exemption above, on the binding that serves
+    tools: `GET /mcp/sse` (`mcp_routes.handle_sse`), which picks the tier-cached
+    server and calls its `build_sdk_server` with the caller's scope.
+
+    Only the credential half (`_resolve_credential`) is patched; the scope comes
+    from the real access policy in `_resolve_bearer_auth`. The recording
+    `build_sdk_server` sees what the dispatcher keys on: a server of tier admin
+    must be handed `readable_kbs is None` (an unscoped caller), and a per-KB
+    principal must never reach it. Every caller's bound `readable_kbs` and
+    `writable_kbs` equal the policy's read and write scope for it, and a user
+    with per-KB grants is bound exactly those grants.
+
+    `/mcp/info` (`handle_info`) carries its own copy of the role-to-tier line,
+    for reporting only; it is pinned below too so the two cannot drift apart.
+    The stdio binding is pinned by
+    `test_the_stdio_binding_is_unscoped_at_every_tier`."""
+    pytest.importorskip("fastapi")
+    world, granted = _granted_world(tmp_path, request)
+    _check_the_bindings(world, granted, monkeypatch)
+
+
+def _every_kb_readable(ctx, world):
+    if ctx["readable_kbs"] is not None:
+        ctx["readable_kbs"] = {kb.name for kb in world.config.all_kbs()}
+
+
+def _writable_is_readable(ctx, world):
+    ctx["writable_kbs"] = ctx["readable_kbs"]
+
+
+@pytest.mark.control(reason="exercises the pin on a mutated binding; the pin is the guard")
+@pytest.mark.parametrize(
+    "mutate",
+    [_every_kb_readable, _writable_is_readable],
+    ids=["scoped caller gets every KB as readable", "writable = readable"],
+)
+def test_the_pin_fails_on_a_binding_whose_scope_is_wrong(tmp_path, monkeypatch, request, mutate):
+    pytest.importorskip("fastapi")
+    from pyrite.server import mcp_routes
+
+    world, granted = _granted_world(tmp_path, request)
+    real = mcp_routes._resolve_bearer_auth
+
+    def mutated(*args, **kwargs):
+        ctx = real(*args, **kwargs)
+        mutate(ctx, world)
+        return ctx
+
+    monkeypatch.setattr(mcp_routes, "_resolve_bearer_auth", mutated)
+    with pytest.raises(AssertionError):
+        _check_the_bindings(world, granted, monkeypatch)
+
+
+@pytest.mark.parametrize("tier", TIERS)
+def test_the_stdio_binding_is_unscoped_at_every_tier(servers, monkeypatch, tier):
+    """The other binding: `run_stdio`, behind `pyrite mcp`, `pyrite-admin mcp` and
+    `pyrite-server`. Its tier is the operator's own flag on their own machine,
+    and it must bind as the local principal, unscoped, so the per-KB check is
+    never the thing keeping it off a KB."""
+    calls = _record_bindings(monkeypatch)
+    with pytest.raises(_BoundHereError):
+        servers[tier].run_stdio()
+    (bound,) = calls
+    assert bound["tier"] == tier
+    assert bound["readable_kbs"] is None and bound["writable_kbs"] is None
+    assert bound["principal"].kind == "local"
+    assert not bound["principal"].per_kb

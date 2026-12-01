@@ -55,6 +55,8 @@ from ..utils.kb_files import (
     KBFiles,
     KBFilesUnreadableError,
     KBPresenceUnknownError,
+    kb_path_for_caller,
+    placed,
 )
 from ..utils.metadata import parse_metadata
 from . import entry_paths
@@ -1811,6 +1813,9 @@ class IndexManager:
                 continue
             kb_stats = self.db.get_kb_stats(kb.name)
             if kb_stats:
+                if "path" in kb_stats:
+                    # The KB record's root: the local process's to see.
+                    kb_stats = placed(dict(kb_stats), "path", kb_path_for_caller(kb_stats["path"]))
                 stats["kbs"][kb.name] = kb_stats
                 stats["total_entries"] += kb_stats.get("actual_count", 0)
 

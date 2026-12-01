@@ -58,7 +58,9 @@ def test_kb_commit_file_path_stays_literal(cli_world, narrow_terminal):
     content = "---\nid: note\ntitle: Note\ntype: note\n---\nBody\n"
     world.add_entry("test-kb", content, filename=filename)
 
-    result = world.cli("kb", "commit", "-k", "test-kb", "-m", "Synthetic path test")
+    result = world.cli(
+        "kb", "commit", "-k", "test-kb", "-m", "Synthetic path test", "--format", "rich"
+    )
 
     assert result.exit_code == 0, result.output
     assert f"  {filename}" in result.output.splitlines()

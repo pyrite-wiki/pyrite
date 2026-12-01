@@ -16,7 +16,7 @@
 # Counts are dev's at the commit this file was written; the commands are in the test's docstring.
 
 http_exception | 8 | pyrite/server/api.py
-http_exception | 25 | pyrite/server/auth_endpoints.py
+http_exception | 19 | pyrite/server/auth_endpoints.py
 http_exception | 1 | pyrite/server/auth_rate_limit.py
 http_exception | 2 | pyrite/server/authz.py
 http_exception | 1 | pyrite/server/branding_endpoints.py
@@ -56,11 +56,11 @@ error_dict | 1 | pyrite/server/api.py
 error_dict | 2 | pyrite/server/endpoints/repos.py
 error_dict | 1 | pyrite/server/endpoints/worktree.py
 error_dict | 1 | pyrite/server/mcp_server.py
-error_dict | 4 | pyrite/services/export_service.py
-error_dict | 13 | pyrite/services/git_service.py
+error_dict | 2 | pyrite/services/export_service.py
+error_dict | 6 | pyrite/services/git_service.py
 error_dict | 9 | pyrite/services/kb_service.py
 error_dict | 1 | pyrite/services/qa_analytics_service.py
-error_dict | 17 | pyrite/services/repo_service.py
+error_dict | 16 | pyrite/services/repo_service.py
 error_dict | 3 | pyrite/services/schema_service.py
 error_dict | 2 | pyrite/services/task_service.py
 error_dict | 1 | pyrite/services/url_checker.py
@@ -76,7 +76,7 @@ unknown_code | 3 | pyrite/cli/extension_commands.py
 unknown_code | 1 | pyrite/cli/ids_commands.py
 unknown_code | 4 | pyrite/cli/index_commands.py
 unknown_code | 1 | pyrite/cli/init_command.py
-unknown_code | 3 | pyrite/cli/kb_commands.py
+unknown_code | 2 | pyrite/cli/kb_commands.py
 unknown_code | 5 | pyrite/cli/repo_commands.py
 unknown_code | 1 | pyrite/read_cli.py
 unknown_code | 52 | pyrite/server/mcp_server.py
@@ -114,7 +114,6 @@ broad_except | pyrite/cli/index_commands.py | index_sync | swallow-to-default | 
 broad_except | pyrite/cli/init_command.py | available_templates | swallow-to-default | 1 |
 broad_except | pyrite/cli/init_command.py | init_kb | swallow-to-default | 1 |
 broad_except | pyrite/cli/init_command.py | resolve_template | swallow-to-default | 1 |
-broad_except | pyrite/cli/kb_commands.py | kb_commit | boundary-backstop | 1 | reports through the CLI error path
 broad_except | pyrite/cli/kb_commands.py | kb_push | boundary-backstop | 1 | reports through the CLI error path
 broad_except | pyrite/cli/link_commands.py | links_bulk_create | logs-and-re-raises | 1 | re-raises as a ValidationError
 broad_except | pyrite/cli/mcp_setup_command.py | _setup_claude_code | boundary-backstop | 1 | returns a failure value the caller reports
@@ -242,7 +241,6 @@ broad_except | pyrite/services/starred_service.py | StarredService._resolve_titl
 broad_except | pyrite/services/task_service.py | TaskService.list_tasks | swallow-to-default | 1 |
 broad_except | pyrite/services/url_checker.py | URLChecker.check_url | boundary-backstop | 1 | returns a failure value the caller reports
 broad_except | pyrite/services/user_service.py | UserService.get_current_user | swallow-to-default | 1 |
-broad_except | pyrite/services/version_service.py | VersionService.get_entry_at_version | swallow-to-default | 1 |
 broad_except | pyrite/storage/backends/base_backend.py | DeclaredFieldTypes._kb_path | swallow-to-default | 1 |
 broad_except | pyrite/storage/backends/base_backend.py | DeclaredFieldTypes._schema | swallow-to-default | 2 |
 broad_except | pyrite/storage/backends/postgres_backend.py | _announce_experimental | swallow-to-default | 4 |

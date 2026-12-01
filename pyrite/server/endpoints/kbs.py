@@ -41,7 +41,7 @@ def _kb_to_info(kb: dict) -> KBInfo:
     return KBInfo(
         name=kb["name"],
         type=kb["type"],
-        path=kb["path"],
+        path=kb.get("path"),
         entries=kb["entries"],
         indexed=kb["indexed"],
         source=kb.get("source", "user"),

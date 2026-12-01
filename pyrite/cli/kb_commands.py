@@ -15,7 +15,7 @@ from ..config import (
     auto_discover_kbs,
     load_config,
 )
-from ..exceptions import PyriteError
+from ..exceptions import PyriteError, ValidationError
 from .context import (
     cli_context,
     cli_registry_context,
@@ -23,7 +23,8 @@ from .context import (
     open_index_for_validation,
     require_kb,
 )
-from .output import cli_console, path_line, validate_output_format
+from .outcome import Outcome
+from .output import OUTPUT_FORMAT, cli_console, path_line, validate_output_format
 
 kb_app = typer.Typer(help="Knowledge base management")
 console = cli_console()
@@ -630,46 +631,93 @@ def kb_health(
             )
 
 
+def _print_left_out(console, skipped: list[dict] | None) -> None:
+    """The changes a commit left uncommitted, each as ``path (reason)``
+    (docs/json-contracts.md, "KB commit answer")."""
+    if not skipped:
+        return
+    console.print(f"[yellow]Left uncommitted:[/yellow] {len(skipped)}")
+    for entry in skipped:
+        console.print(path_line("  ", entry["path"], f" ({entry['reason']})", style="dim"))
+
+
+class _CommitFailedError(PyriteError):
+    """The commit was asked for and git did not make it: a hook rejected it,
+    another commit held the index, staging failed, or a merge is in progress.
+    The message is the commit's own fixed text (git's is in the log)."""
+
+    error_code = "COMMIT_FAILED"
+
+
+class _CommitPathRefusedError(ValidationError):
+    """A caller's commit path was refused before anything was staged (absolute,
+    empty, a NUL byte, or leaving the KB); the message says which."""
+
+    error_code = "OUTSIDE_KB_ROOT"
+
+
 @kb_app.command("commit")
 def kb_commit(
     kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
     message: str = typer.Option(..., "--message", "-m", help="Commit message"),
     paths: list[str] | None = typer.Option(
-        None, "--path", "-p", help="Specific file paths to commit"
+        None,
+        "--path",
+        "-p",
+        help="A KB-relative name to commit, with everything under it (repeatable; "
+        "every change of the KB if omitted). Literal, not a pattern",
     ),
     sign_off: bool = typer.Option(False, "--signoff", "-s", help="Add Signed-off-by line"),
-):
-    """Commit changes in a KB's git repository."""
-    from ..utils.errors import cli_error
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
+    """Commit changes in a KB's git repository.
 
-    with cli_context(kbs=(kb_name,), output_format="rich") as (config, db, svc):
+    The answer is the commit answer REST and MCP give (docs/json-contracts.md,
+    "KB commit answer"): files committed and skipped (each change left
+    out, with its reason). The exit code follows what happened (ADR-0046):
+    0 when every change was committed or there was nothing to commit, 3 when
+    a commit was made and a change was left out, 1 when changes were left out
+    and nothing could be committed, and 1 with the error shape when the
+    commit was refused or failed. A --path that names no change is left
+    out (no_change), so kb commit -p <unchanged file> alone exits 1.
+    """
+    with cli_context(kbs=(kb_name,)) as (config, db, svc):
         from ..services.export_service import ExportService
 
-        export_svc = ExportService(config, db)
-        try:
-            result = export_svc.commit_kb(
-                kb_name, message=message, paths=paths, sign_off=sign_off, run_hooks=True
-            )
-            if result["success"]:
-                console.print(f"[green]Committed:[/green] {result['commit_hash'][:8]}")
-                console.print(f"  {result['files_changed']} file(s) changed")
-                if result.get("files"):
-                    for f in result["files"]:
-                        console.print(path_line("  ", f, style="dim"))
-            elif result.get("error") == "No changes to commit":
-                # Nothing to do is the asked-for end state, not a failure.
-                console.print("[yellow]No commit:[/yellow] No changes to commit")
-            else:
-                # A hook rejected it, staging failed, ...: the commit was asked for
-                # and did not happen (#526).
-                cli_error(
-                    result.get("error", "Unknown error"),
-                    error_code="COMMIT_FAILED",
-                )
-        except typer.Exit:
-            raise
-        except Exception as e:
-            _kb_error(e)
+        result = ExportService(config, db).commit_kb(
+            kb_name, message=message, paths=paths, sign_off=sign_off, run_hooks=True
+        )
+
+    skipped = result.get("skipped") or []
+    if result["success"]:
+
+        def rich(console, data: dict) -> None:
+            console.print(f"[green]Committed:[/green] {data['commit_hash'][:8]}")
+            console.print(f"  {data['files_changed']} file(s) changed")
+            for f in data.get("files") or []:
+                console.print(path_line("  ", f, style="dim"))
+            _print_left_out(console, data.get("skipped"))
+
+        # A commit with a change left out did part of what was asked.
+        return Outcome.from_counts(1, len(skipped), result, rich=rich)
+
+    if result.get("error") == "No changes to commit" and "error_code" not in result:
+
+        def rich_none(console, data: dict) -> None:
+            console.print("[yellow]No commit:[/yellow] No changes to commit")
+            _print_left_out(console, data.get("skipped"))
+
+        # Nothing to commit is the asked-for end state (done); changes left
+        # out with nothing committed is none of what was asked (nothing).
+        return Outcome.from_counts(0, len(skipped), result, rich=rich_none)
+
+    # A path was refused (its code kept), a hook rejected the commit, the index
+    # was locked: the commit was asked for and did not happen (#526). The
+    # cause is the commit's error, whatever was also left out.
+    error = result.get("error", "Unknown error")
+    if result.get("error_code") == "OUTSIDE_KB_ROOT":
+        raise _CommitPathRefusedError(error)
+    raise _CommitFailedError(error)
 
 
 @kb_app.command("push")

@@ -25,6 +25,7 @@ from ...services.kb_registry_service import KBRegistryService
 from ...services.llm_service import LLMService
 from ...services.llm_usage_service import LLMUsageService
 from ...storage.index import IndexManager
+from ...utils.kb_files import kb_path_for_caller, placed
 from ..api import (
     get_access_policy,
     get_auth_service,
@@ -142,13 +143,14 @@ def sync_index(
             result["confirm"] = confirm_entries(index_mgr, resolved, confirm, result)
         # What a network caller gets of the result (#1546, #1552), the confirm
         # block included: one place decides it.
-        shaped = network_shape(result)
+        shaped = network_shape(result, [k.path for k in index_mgr.config.all_kbs()])
         response = SyncResponse(
             synced=True,
             added=result.get("added", 0),
             updated=result.get("updated", 0),
             removed=result.get("removed", 0),
-            skipped=result.get("skipped", []),
+            # Each skipped file named inside its KB (``network_shape``).
+            skipped=shaped.get("skipped", []),
             unreadable_kbs=result.get("unreadable_kbs", []),
             # Unreadable folders and files are reported as counts.
             unreadable_folders=shaped["unreadable_folders"],
@@ -254,7 +256,12 @@ def create_kb(
             raise HTTPException(
                 status_code=400, detail={"code": "INVALID_KB_NAME", "message": public_text(e)}
             ) from None
-        return {"created": True, "name": kb.name, "path": str(kb.path), "ephemeral": True}
+        # The root is the local process's to see; REST is never local.
+        return placed(
+            {"created": True, "name": kb.name, "path": None, "ephemeral": True},
+            "path",
+            kb_path_for_caller(kb.path),
+        )
 
     try:
         result = registry.add_kb(name=name, path=path, kb_type=kb_type, description=description)
@@ -352,7 +359,9 @@ def reindex_kb(
         raise HTTPException(
             status_code=404, detail={"code": "NOT_FOUND", "message": f"KB '{name}' not found"}
         )
-    return KBReindexResponse(name=name, **network_shape(result))
+    kb_config = registry.get_kb_config(name)
+    roots = [kb_config.path] if kb_config is not None else []
+    return KBReindexResponse(name=name, **network_shape(result, roots))
 
 
 @router.post("/kbs/gc", dependencies=[Depends(requires_tier("admin"))])

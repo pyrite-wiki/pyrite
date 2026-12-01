@@ -1,0 +1,1 @@
+A recorded version whose path holds a folder at that commit is refused, as one holding a link or a gitlink is: the versions route answers 404, re-attribution deletes the version row, and neither the rename check nor pending changes read text at that path.

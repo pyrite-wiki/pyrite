@@ -141,7 +141,14 @@ A write leaves a file in your working tree; it does not make a git commit. Commi
 pyrite kb commit -k my-kb -m "Add first entries"
 ```
 
-(`git add` and `git commit` in the KB directory do the same.)
+The commit holds only the KB's own files: in a KB that is a folder of a
+larger repository, nothing outside the KB's folder is staged or committed,
+and a symbolic link out of the KB or a file with a second hard link is left
+uncommitted and listed in the answer's `skipped`, each with its reason
+(`--format rich` prints them under "Left uncommitted"); the exit code is `3`
+when a commit was made and something was left out
+([KB commit answer](json-contracts.md#kb-commit-answer)).
+Use `git add` and `git commit` yourself to commit anything else.
 
 ## Share or publish a KB
 

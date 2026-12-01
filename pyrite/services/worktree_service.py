@@ -23,7 +23,6 @@ from pyrite.exceptions import (
     ValidationError,
 )
 from pyrite.storage.database import PyriteDB
-from pyrite.utils.git_hardening import git_env
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +48,51 @@ class WorktreeInfo:
 
     def to_dict(self) -> dict[str, Any]:
         return dataclasses.asdict(self)
+
+
+#: What a user can do about each reason a change is left out of a commit
+#: (docs/json-contracts.md, "KB commit answer"). Each is true for its reason:
+#: a nested repository or a device is not a link.
+_LEFT_OUT_ADVICE = {
+    "link_out": "replace each link that leads out of the KB with the file it points to",
+    "link_absolute": "make each link with an absolute target relative",
+    "hard_link": "give each hard-linked file a single name (copy it, then remove the original)",
+    "not_a_file": "move each submodule or special file (a device, a socket) out of the KB",
+    "nested_repository": "move each nested repository out of the KB",
+    "folder_replaced": "commit what took each replaced folder's place along with it "
+    "(stop ignoring it) or restore the folder",
+}
+
+
+def _left_out_refusal(skipped: list[dict[str, str]]) -> str:
+    """The refusal of a submission that would leave changes out: each
+    KB-relative ``path (reason)``, what to do for each reason present, and
+    that nothing was committed."""
+    left_out = ", ".join(f"{s['path']} ({s['reason']})" for s in skipped)
+    reasons = dict.fromkeys(s["reason"] for s in skipped)
+    advice = "; ".join(_LEFT_OUT_ADVICE[r] for r in reasons if r in _LEFT_OUT_ADVICE)
+    return (
+        "The submission was not recorded and nothing was committed: these changes of "
+        f"the KB cannot be committed: {left_out}. "
+        + (
+            f"To submit, {advice} (or remove it), then submit again"
+            if advice
+            else "Resolve each, then submit again"
+        )
+    )
+
+
+class SubmissionLeftOutError(ValidationError):
+    """A submission refused because changes of the KB would be left out of
+    its commit: the message names each ``path (reason)``, and ``skipped``
+    (``[{path, reason}]``, KB-relative) carries the same as data on every
+    transport (``REFUSAL_FIELDS``). Nothing was committed or recorded."""
+
+    def __init__(self, skipped: list[dict[str, str]]):
+        # The commit's own skipped list, as it gave it ({path, reason},
+        # KB-relative): a copy, so the error does not share it.
+        self.skipped = [dict(s) for s in skipped]
+        super().__init__(_left_out_refusal(self.skipped))
 
 
 class WorktreeService:
@@ -91,17 +135,11 @@ class WorktreeService:
         # Check if the KB path itself is in a git repo
         if GitService.is_git_repo(kb_config.path):
             # Use rev-parse to find the root
-            import subprocess
+            from pyrite.services.git_service import GitService
 
-            result = subprocess.run(
-                ["git", "rev-parse", "--show-toplevel"],
-                cwd=str(kb_config.path),
-                capture_output=True,
-                text=True,
-                env=git_env(),
-            )
-            if result.returncode == 0:
-                return Path(result.stdout.strip())
+            top = GitService.repository_top_level(kb_config.path)
+            if top is not None:
+                return top
         return None
 
     def _compute_paths(self, repo_root: Path, username: str) -> tuple[Path, Path]:
@@ -153,8 +191,14 @@ class WorktreeService:
             WorktreeInfo with paths and status.
 
         Raises:
-            ValueError: If KB not found or not in a git repo.
+            KBReadOnlyError: The KB is marked ``read_only``: it takes no change
+                set, so none is made, handed out or reopened.
+            KBNotFoundError: The KB is not configured.
+            ValidationError: The KB is not in a git repository.
         """
+        # A read-only KB takes no change set: refused before any row changes
+        # and before git adds a branch or worktree to the KB's repository.
+        self.config.require_kb(kb_name, db=self.db).refuse_writes()
         # Check if already exists and still active
         row = self._get_worktree_row(kb_name, user_id)
         if row and row["status"] in ("active", "submitted"):
@@ -191,9 +235,9 @@ class WorktreeService:
         # Create git worktree
         from pyrite.services.git_service import GitService
 
-        success, msg = GitService.worktree_add(repo_root, worktree_path, branch)
-        if not success:
-            raise StorageError(f"Failed to create worktree: {msg}")
+        created = GitService.worktree_add(repo_root, worktree_path, branch)
+        if not created.ok:
+            raise StorageError(f"Failed to create worktree: {created.shown()}")
 
         # Ensure diff DB directory exists and initialize the diff index
         diff_db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -272,30 +316,60 @@ class WorktreeService:
     def submit(self, kb_name: str, user_id: int) -> WorktreeInfo:
         """Submit a user's worktree changes for admin review.
 
-        Auto-commits any pending changes in the worktree, then
-        marks the worktree as submitted.
+        Commits the pending changes of the user's KB in the worktree (only the
+        KB's content, as every commit), then marks the worktree as submitted.
+        The submission holds all of the user's KB changes or nothing: it is
+        refused, with nothing recorded and nothing written, when the user's KB
+        cannot be resolved (``KBNotFoundError``: the KB is no longer
+        configured), and when any change of the KB cannot be committed
+        (``SubmissionLeftOutError``, a ``ValidationError`` naming each
+        KB-relative path and its reason, with ``skipped`` as data). The
+        commit judges the changes before it stages any (``all_or_nothing``),
+        so a refused submission leaves the user's branch HEAD, its index and
+        its work tree exactly as they were. A KB marked ``read_only`` takes no
+        submission (``KBReadOnlyError``), refused before anything is staged,
+        committed or recorded, as the merge is.
         """
+        self.config.require_kb(kb_name, db=self.db).refuse_writes()
         row = self._get_worktree_row(kb_name, user_id)
         if not row:
             raise EntryNotFoundError(f"No worktree for user {user_id} in KB '{kb_name}'")
 
         wt = self._row_to_info(row)
-        worktree_path = Path(wt.worktree_path)
+        # The user's KB inside the worktree (its repo_subpath, or the KB's
+        # place in the repository), never the worktree root.
+        user_kb = self.get_user_kb_config(kb_name, user_id)
+        if user_kb is None:
+            raise KBNotFoundError(
+                f"KB '{kb_name}' is not configured; the worktree's changes were not submitted"
+            )
+        kb_path = user_kb.path
 
-        # Auto-commit any pending changes
+        # The commit's own judgement of the KB's changes decides, and nothing
+        # else: no separate "is the tree clean" read, which could miss a change
+        # (a name git quotes) or read a failed listing as clean. Every change of
+        # the KB is committed or reported as left out (a tracked folder replaced
+        # by a name git ignores included: folder_replaced). Nothing to commit
+        # with nothing left out is the one answer that records an empty
+        # submission.
         from pyrite.services.git_service import GitService
 
-        status = GitService.get_status(worktree_path)
-        if not status.get("clean", True):
-            committed, result = GitService.commit(
-                worktree_path,
-                message=f"Submit changes from {wt.username}",
-                paths=None,
-                identity=self.config.settings.git_identity,
-            )
-            if not committed:
-                logger.error("Worktree submit commit failed: %s", result.get("error"))
-                raise StorageError("Could not commit worktree changes; submission was not recorded")
+        committed, result = GitService.commit(
+            kb_path,
+            message=f"Submit changes from {wt.username}",
+            paths=None,
+            identity=self.config.settings.git_identity,
+            all_or_nothing=True,
+        )
+        # What was left out is the cause whenever there is any: with
+        # all_or_nothing the commit stops at the judgement, before git is
+        # asked to write, so no other failure can stand behind it.
+        skipped = result.get("skipped") or []
+        if skipped:
+            raise SubmissionLeftOutError(skipped)
+        if not committed and result.get("error") != GitService.NOTHING_TO_COMMIT:
+            logger.error("Worktree submit commit failed: %s", result.get("error"))
+            raise StorageError("Could not commit worktree changes; submission was not recorded")
 
         # Update status
         now = datetime.now(UTC).isoformat()
@@ -337,11 +411,11 @@ class WorktreeService:
             return False, "No committed worktree changes to merge; reject this empty submission"
 
         # Merge user branch into main
-        success, msg = GitService.merge_branch(
+        merged = GitService.merge_branch(
             repo_path, wt.branch, into="main", identity=self.config.settings.git_identity
         )
-        if not success:
-            return False, msg
+        if not merged.ok:
+            return False, merged.shown()
 
         # Update status
         now = datetime.now(UTC).isoformat()
@@ -390,15 +464,9 @@ class WorktreeService:
         worktree_path = Path(wt.worktree_path)
 
         # Reset branch to main
-        import subprocess
+        from pyrite.services.git_service import GitService
 
-        subprocess.run(
-            ["git", "reset", "--hard", "main"],
-            cwd=str(worktree_path),
-            capture_output=True,
-            text=True,
-            env=git_env(),
-        )
+        GitService.reset_to_main(worktree_path)
 
         # Clear diff index
         diff_db_path = Path(wt.diff_db_path)

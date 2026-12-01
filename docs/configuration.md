@@ -290,9 +290,10 @@ the requested path is resolved too (symbolic links and `..` followed), so
 neither a link nor `..` leads outside a root. `PYRITE_KB_ROOTS` separates
 roots with the platform's path separator (`:` on Linux and macOS, `;` on
 Windows), as `PATH` does. A path outside every root is refused with
-`KB_PATH_NOT_ALLOWED` (HTTP 403), naming the configured roots, and nothing is
-created. An operator API key used over the network is held to the roots too:
-the rule is about where the request comes from, not its role.
+`KB_PATH_NOT_ALLOWED` (HTTP 403), whose message names no folder (the operator
+tells an admin where KBs may go), and nothing is created. An operator API key
+used over the network is held to the roots too: the rule is about where the
+request comes from, not its role.
 
 ### Git hosts Pyrite may clone from and push to
 
@@ -314,10 +315,14 @@ settings:
 ```
 
 An entry is a bare hostname, or `host:port` for a URL that names a port;
-case and surrounding spaces are normalised. The setting is checked when the
+case and surrounding ASCII spaces are normalised. Hosts are written in ASCII, here,
+in `git_credentials` and in a remote's URL: an internationalised name uses its
+punycode `xn--` form (`xn--bcher-kva.example`), and a host with any non-ASCII
+character is refused. The setting is checked when the
 configuration loads: a value that is not a list, or an entry that could never
-match a host (a scheme or path, a wildcard, a space, an empty value), is one
-error naming the setting and the entry. `[]` allows no host, and a refusal
+match a host (a scheme or path, a wildcard, a space, a port outside 1 to
+65535, an empty value), is one error naming the setting, the entry and that
+fault; the `xn--` form is named only when nothing else is wrong with the entry. `[]` allows no host, and a refusal
 then says the setting is empty.
 
 Subscribe and fork work with GitHub repositories only (`https://github.com/<owner>/<repo>`,
@@ -408,10 +413,17 @@ A prefix without the trailing `/` (`https://github.com/our-team/notes`) also
 covers that one repository. A prefix must name a path: `https://github.com/`
 covers nothing and is refused when the configuration loads (omit
 `url_prefixes` for an entry that serves only KB remotes), as is a prefix with
-a `.`/`..` segment or any `%` in its path. A remote whose path holds any `%`
-is never under a prefix: a server could decode it (once, twice, or as
-overlong UTF-8) into a different path than the one compared, so Pyrite does
-not decode it and does not match it. Write repository paths plainly.
+a `.`/`..` segment, any `%`, a backslash, a `;`, a control character or any
+non-ASCII character (a letter, or a look-alike of `/` or `.` such as `∕`,
+`／`, `⁄` or `．`) in its path; the error names the setting. A remote whose
+path holds any of these is never under a prefix: a server could decode or
+fold it (once, twice, as overlong UTF-8, a look-alike into `/` or `.`, or a
+`;` path parameter stripped, so `..;` reads as `..`) into a different path
+than the one compared, so Pyrite does not normalise it
+and does not match it. Write repository paths in plain ASCII. A prefix's
+host and user name are ASCII too: a non-ASCII character there is refused at
+load with an error saying which part holds it (the host, written in its
+`xn--` form, or the user name before the `@`).
 
 ```yaml
 settings:
@@ -681,8 +693,14 @@ caller, the local operator included. Refused, with `KB_READ_ONLY`:
 - `pyrite ids pin` (a `--dry-run` still plans), `pyrite sw migrate-standards
   --apply` (each entry of a read-only KB is skipped and said so) and
   `pyrite readme --write`;
-- the admin merge of a user's change set into the KB
-  (`POST /api/admin/merge-queue/{user}/merge`).
+- a change set for the KB: a user's worktree is neither made nor reopened
+  for it (so a granted user's write to a read-only `landing: review` KB is
+  refused before any branch, worktree or record exists), a worktree
+  submission (`POST /api/worktree/submit`) is refused before anything is
+  staged or recorded, and so is the admin merge of a change set into the KB
+  (`POST /api/admin/merge-queue/{user}/merge`). A worktree made before the KB
+  was marked read-only can still be reset, deleted, or its submission
+  rejected: each only discards the user's own unmerged work.
 
 Reading, searching, indexing and exporting a read-only KB are unchanged. A
 link stored in a writable KB may point into a read-only one. To change a
