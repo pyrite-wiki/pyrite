@@ -100,6 +100,7 @@ the net for them):
 from __future__ import annotations
 
 import ast
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cache
@@ -1315,10 +1316,24 @@ SCOPE_REPORTED = {
 }
 
 
+def _skip_if_newer_syntax(source: str) -> None:
+    """Skip a planted source that uses syntax this Python can't parse (PEP 695
+    type parameters and ``type`` aliases need 3.12). Such code can't exist in
+    the scanned tree on an older interpreter, so the guard loses nothing; the
+    3.12+ CI legs run every case."""
+    if sys.version_info >= (3, 12):
+        return
+    try:
+        ast.parse(source)
+    except SyntaxError:
+        pytest.skip("planted source needs Python 3.12 syntax (PEP 695)")
+
+
 @pytest.mark.parametrize(
     ("source", "expected"), list(SCOPE_REPORTED.values()), ids=list(SCOPE_REPORTED)
 )
 def test_a_listed_name_bound_elsewhere_in_the_call_scope_is_reported(source, expected) -> None:
+    _skip_if_newer_syntax(source)
     assert _functions(source) == expected, source
 
 
@@ -1388,6 +1403,7 @@ SCOPE_EXEMPT = {
 @pytest.mark.control(reason="calls bound to the listed module stay exempt, before and after")
 @pytest.mark.parametrize("source", list(SCOPE_EXEMPT.values()), ids=list(SCOPE_EXEMPT))
 def test_a_listed_name_bound_to_its_module_in_the_call_scope_is_exempt(source) -> None:
+    _skip_if_newer_syntax(source)
     assert _functions(source) == set(), source
 
 
@@ -1398,6 +1414,7 @@ def test_an_annotation_scope_sees_its_class_listed_import() -> None:
     source = (
         "class Edits:\n    " + _LISTED + "    def answer[T](self) -> Set(str(KB.path), 1): ...\n"
     )
+    _skip_if_newer_syntax(source)
     assert _functions(source) == set(), source
 
 
