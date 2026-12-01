@@ -77,7 +77,7 @@ import logging
 import os
 import secrets
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 from ..exceptions import KBUnreadableError, ValidationError
@@ -265,6 +265,137 @@ def _parts_below(real_root: str, real: str) -> tuple[str, ...] | None:
             cur = up
     except OSError:
         return None
+
+
+def location_for_caller(root: Path | str | None, path: Path | str | None) -> str | None:
+    """Where ``path`` is, as the current caller may be told: the one
+    constructor of every server location placed in an answer
+    (ADR-0052 decisions 3 and 5).
+
+    The local process (the CLI, stdio MCP under it; ``is_local_process``)
+    is the operator and gets ``path`` as given. A network caller -- REST, MCP
+    over HTTP, at any tier or role, an operator key included -- gets the
+    KB-relative POSIX path of a file inside ``root`` (``Folder.label``'s
+    form), and None for the KB root itself, for a path that resolves outside
+    the root (``..``, a link out), and when there is no root to measure
+    against. A relative ``path`` is taken as KB-relative. The root may be
+    registered through a link: both its spelling and its resolved folder
+    count as the root.
+
+    None means "leave it out": a caller drops the key rather than send an
+    absolute path or a guess. No path (None or "") is no location: None,
+    except that the local process keeps "" as it was.
+    """
+    from ..services.acting import is_local_process
+
+    if path is None:
+        return None
+    if is_local_process():
+        return str(path)
+    if root is None or str(path) == "":
+        return None
+    given = Path(path) if Path(path).is_absolute() else Path(root) / path
+    real_root = os.path.realpath(root)
+    if not _parts_below(real_root, os.path.realpath(given)):
+        return None  # the root itself, or a path that resolves outside it
+    lexical = os.path.normpath(given)
+    for base in (os.path.normpath(root), real_root):
+        try:
+            if os.path.commonpath([base, lexical]) == base and lexical != base:
+                return os.path.relpath(lexical, base).replace(os.sep, "/")
+        except ValueError:
+            continue
+    parts = _parts_below(real_root, os.path.realpath(given))
+    return "/".join(parts) if parts else None
+
+
+def kb_path_for_caller(root: Path | str | None) -> str | None:
+    """A KB's own path as the caller may be told it: as configured for the
+    local process, None (leave it out) for every network caller."""
+    return location_for_caller(root, root)
+
+
+def placed(row: dict, key: str, location: str | None) -> dict:
+    """``row`` with ``key`` set to ``location`` where a ``location_for_caller``
+    result is placed, and without it when that is None: left out, never
+    null or a stand-in. Keeps the key's place in the row."""
+    if location is None:
+        row.pop(key, None)
+    else:
+        row[key] = location
+    return row
+
+
+def entry_for_caller(row: dict | None, root_of: Callable[[str | None], Path | None]) -> dict | None:
+    """An entry row (a read's answer) with its ``file_path`` -- the entry's
+    location, a column every read carries -- made by ``location_for_caller``
+    against its KB's root (``root_of(kb_name)``). A location the caller may
+    not be told is left out (the key is absent). Only that column is
+    touched: an entry's own fields, a plugin type's ``path:`` included, are
+    entry data. A copy; the local process gets the row itself."""
+    from ..services.acting import is_local_process
+
+    if not isinstance(row, dict) or "file_path" not in row or is_local_process():
+        return row
+    shaped = dict(row)
+    location = location_for_caller(root_of(row.get("kb_name")), row["file_path"])
+    if location is None:
+        del shaped["file_path"]
+    else:
+        shaped["file_path"] = location
+    return shaped
+
+
+def entries_for_caller(
+    rows: list[dict], root_of: Callable[[str | None], Path | None]
+) -> list[dict]:
+    """``entry_for_caller`` for each row of a list."""
+    from ..services.acting import is_local_process
+
+    if is_local_process():
+        return rows
+    return [entry_for_caller(row, root_of) for row in rows]  # type: ignore[misc]
+
+
+def config_roots(config) -> Callable[[str | None], Path | None]:
+    """``root_of`` for ``entry_for_caller``: a KB's configured root, None for
+    a KB the configuration does not hold."""
+
+    roots: dict[str, Path] | None = None
+
+    def root_of(kb_name: str | None) -> Path | None:
+        nonlocal roots
+        if roots is None:  # once per call, on the first row
+            roots = {kb.name: kb.path for kb in config.all_kbs()}
+        return roots.get(kb_name) if kb_name else None
+
+    return root_of
+
+
+#: What a removal of one name would remove, as it stood when read
+#: (:meth:`KBFiles.removal_state`): ``("bytes", data)`` for a regular file
+#: with one name, else ``("name", ...)`` the name's identity (a link, a file
+#: with more than one hard link, anything that is not a regular file); None
+#: for no name.
+RemovalState = tuple[object, ...] | None
+
+
+def _removal_state(d: Folder, name: str) -> RemovalState:
+    st = d.lstat(name)
+    if st is None:
+        return None
+    if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+        return ("bytes", d.read(name, one_name=True))
+    return (
+        "name",
+        st.st_dev,
+        st.st_ino,
+        stat.S_IFMT(st.st_mode),
+        st.st_nlink,
+        st.st_size,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+    )
 
 
 class Folder:
@@ -1016,6 +1147,69 @@ class KBFiles:
             except BaseException:
                 t.unlink(tname)  # one name, not two
                 raise
+
+    def removal_state(self, path: str | os.PathLike[str]) -> RemovalState:
+        """What removing the name ``path`` would remove, read now: the bytes
+        of a regular file with one name (the bytes a load reads), else the
+        name's identity, never what a link points at. The state
+        :meth:`unlink_unchanged` compares."""
+        self.require_removable(path)
+        with self.folder(path, named=True) as (d, name):
+            return _removal_state(d, name)
+
+    def unlink_unchanged(
+        self,
+        expected: Sequence[tuple[str | os.PathLike[str], RemovalState]],
+        *,
+        lock_timeout: float = LOCK_TIMEOUT,
+    ) -> bool:
+        """Remove every name in ``expected`` as one write under the momentary
+        lock of all of them, only if each still is the state given
+        (:meth:`removal_state`); return whether it ran locked. One that
+        changed is ``FileChanged`` and nothing is removed. A name expected
+        absent (None) must still be absent. Each comparison and unlink goes
+        through the folder opened beneath the root; outside git, without the
+        lock, as every write there. A link name is compared but not locked:
+        the lock is its target's, whose bytes a removal of the link keeps."""
+        check_timeout(lock_timeout)
+        for path, _state in expected:
+            self.require_removable(path)
+        if not expected:
+            return False  # nothing to remove, nothing to lock
+        with contextlib.ExitStack() as stack:
+            opened = [
+                (*stack.enter_context(self.folder(path, named=True)), state)
+                for path, state in expected
+            ]
+
+            def step() -> None:
+                for d, name, state in opened:
+                    if _removal_state(d, name) != state:
+                        raise FileChanged(d.real / name, None)
+                for d, name, state in opened:
+                    if state is not None:
+                        # Two names in ``expected`` can reach one file (a
+                        # folder link inside the KB): the second finds it gone.
+                        d.remove(name)
+
+            # The lock is a file's (``lock_key`` follows a link to its
+            # target), and a link is removed as a name, never the bytes it
+            # points at: a link name is compared, not locked.
+            held = [
+                (d, name)
+                for d, name, state in opened
+                if not (state is not None and state[0] == "name" and stat.S_ISLNK(state[3]))
+            ]
+            if held:
+                locked = self._locked(
+                    [d.real / name for d, name in held], [d for d, _ in held], lock_timeout, step
+                )
+            else:
+                step()
+                locked = False
+            for d, _, _ in opened:
+                d.fsync()
+            return locked
 
     def unlink(self, path: str | os.PathLike[str], *, missing_ok: bool = True) -> None:
         """Remove the name ``path`` (a link as a link), inside the root."""

@@ -44,9 +44,12 @@ err_console = cli_console(stderr=True)
 @app.callback()
 def _root(ctx: typer.Context) -> None:
     """Every pyrite-read command is the operator's own process
-    (``services.acting``): bound here for the command, as ``pyrite``'s root
-    binds it, so an in-process invocation is the operator too, not only one
-    that went through ``main``."""
+    (``services.acting``) and the local process
+    (``services.acting.is_local_process``), as ``pyrite``'s and
+    ``pyrite-admin``'s roots bind them: it sees the server's own paths (an
+    entry's absolute file path, a KB's path). Bound here so an in-process
+    invocation is the operator and the local process too, not only one that
+    went through ``main``. Unbound, a caller is treated as a network caller."""
     from .services.acting import OPERATOR, acting_as, local_process
 
     ctx.with_resource(acting_as(OPERATOR))

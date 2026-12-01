@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pyrite.services.git_service import GitOutcome
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.services.export_service import ExportService
 from pyrite.storage.database import PyriteDB
@@ -70,7 +71,7 @@ class TestExportKBToRepo:
     @patch("pyrite.services.git_service.GitService.clone")
     def test_export_clone_failure(self, mock_clone, mock_commit, mock_push, export_env):
         """Export should return error if clone fails."""
-        mock_clone.return_value = (False, "Clone failed: auth error")
+        mock_clone.return_value = GitOutcome(False, "AUTH_REQUIRED", "auth error")
         service, _, _, _ = export_env
         result = service.export_kb_to_repo("test-kb", "https://github.com/test/repo")
         assert result["success"] is False
@@ -94,7 +95,7 @@ class TestExportKBToRepo:
             path.mkdir(parents=True, exist_ok=True)
             # Fake a git repo
             (path / ".git").mkdir()
-            return True, "Cloned"
+            return GitOutcome(True, "OK", "Cloned")
 
         mock_clone.side_effect = fake_clone
         mock_is_git.return_value = True
@@ -102,7 +103,7 @@ class TestExportKBToRepo:
             True,
             {"commit_hash": "abc", "files_changed": 1, "files": [], "message": "test"},
         )
-        mock_push.return_value = (True, "Pushed")
+        mock_push.return_value = GitOutcome(True, "PUSHED", "Pushed")
 
         result = service.export_kb_to_repo("test-kb", "https://github.com/test/repo")
 

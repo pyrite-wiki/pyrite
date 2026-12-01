@@ -485,11 +485,11 @@ class TestSemanticRegimes:
         embed_crowd(db, 0.42, [0.38] * 11)
         assert response(svc, mode="semantic")["match"] == "none"
 
-    def test_every_row_carries_similarity_and_no_distance(self, db, svc):
+    def test_every_row_carries_similarity_and_still_carries_distance(self, db, svc):
         embed_crowd(db, 0.62, [0.4, 0.2])
         rows = response(svc, mode="semantic")["results"]
         assert [r["similarity"] for r in rows] == [0.62, 0.4, 0.2]
-        assert all("distance" not in r for r in rows), "`distance` left in 0.27 (#1901)"
+        assert all("distance" in r for r in rows), "`distance` stays for one release"
 
     def test_the_cutoff_is_a_similarity_floor(self, db, svc):
         embed_crowd(db, 0.62, [0.16, 0.1])
@@ -792,10 +792,15 @@ class TestTheAssemblerIsTheSearch:
     def test_its_rows_are_search_s_rows(self, db, svc):
         add_entry(db, "both", cosine=0.62, axis=1, body="kestrel falcon")
         add_entry(db, "vec", cosine=0.4, axis=2, body="unrelated words")
-        for mode in ("keyword", "semantic", "hybrid"):
-            assert response(svc, "kestrel falcon", mode=mode)["results"] == svc.search(
-                "kestrel falcon", mode=mode
-            )
+        from pyrite.services.acting import local_process
+
+        # The local process's rows are search's rows; a network caller's are
+        # the same rows with each location placed.
+        with local_process(True):
+            for mode in ("keyword", "semantic", "hybrid"):
+                assert response(svc, "kestrel falcon", mode=mode)["results"] == svc.search(
+                    "kestrel falcon", mode=mode
+                )
 
     def test_warnings_are_absent_when_there_are_none(self, db, svc):
         add_entry(db, "a", body="kestrel")

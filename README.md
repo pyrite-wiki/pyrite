@@ -357,7 +357,7 @@ Building the web UI needs Node.js 22.17 or later.
 Or straight from a release tag, no clone:
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
 ```
 
 That gives you the CLI, the REST API and the MCP server, but **not the web
@@ -386,11 +386,11 @@ No clone (you installed from a release tag)? Install the extension from the same
 tag, with the same version as Pyrite itself:
 
 ```bash
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/software-kb"
-pip install "pyrite-zettelkasten @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/zettelkasten"
-pip install "pyrite-encyclopedia @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/encyclopedia"
-pip install "pyrite-social @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/social"
-pip install "pyrite-journalism-investigation @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/journalism-investigation"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+pip install "pyrite-zettelkasten @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/zettelkasten"
+pip install "pyrite-encyclopedia @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/encyclopedia"
+pip install "pyrite-social @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/social"
+pip install "pyrite-journalism-investigation @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/journalism-investigation"
 ```
 
 (`zettelkasten`, `encyclopedia` and `social` are example plugins — see

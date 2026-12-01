@@ -812,7 +812,7 @@ _LOADERS = {
     "load_entry_from_disk",
     "load_for_read",
 }
-_BYTE_WRITERS = {"publish_entry_text", "create_entry_text", "remove_entry_file", "move_entry_text"}
+_BYTE_WRITERS = {"publish_entry_text", "create_entry_text", "move_entry_text"}
 
 
 def _is_repository(node: ast.expr) -> bool:

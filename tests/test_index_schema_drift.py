@@ -1433,6 +1433,12 @@ NOT_THE_CLASSIFIERS_JOB = {
         "a hard-linked entry file is a filesystem fault (ADR-0042 A2) reported by "
         "_storage_error, not a database fault"
     ),
+    "pyrite.services.kb_service:KBService.delete_entry:LockTimeout": (
+        "the entry files' removal lock (utils.file_lock): StorageBusyError, retryable"
+    ),
+    "pyrite.services.kb_service:KBService.delete_entry:OSError": (
+        "the markdown files' removal (the lock directory, the disk)"
+    ),
     "pyrite.services.kb_service:KBService.rename_entry:LockTimeout": (
         "the entry file's rename lock (utils.file_lock): StorageBusyError, retryable"
     ),
