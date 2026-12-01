@@ -1,0 +1,1 @@
+- `pyrite social top` now refuses a `--period` outside `week`, `month`, `all` with a usage error (exit 2); an unknown value used to print the all-time list with the bad value in the table title (#1978).
