@@ -548,3 +548,55 @@ def test_a_file_parked_after_the_index_is_excluded_and_a_stale_index_park_stays(
     assert reasons["fresh"] == "parked"
     assert "stale-park" not in listed
     assert reasons["stale-park"] == "parked"
+
+
+HELD_BACK = {
+    "plain-name": "assigned",
+    "agent-name": "assigned",
+    "account-name": "assigned",
+    "some-children-open": "has_children",
+}
+
+
+@pytest.mark.parametrize(
+    ("shape", "assignee", "children", "listed", "claimable", "reason"),
+    [
+        ("absent", None, (), True, True, None),
+        ("empty", "", (), True, True, None),
+        ("whitespace", "   ", (), True, True, None),
+        ("plain-name", "mark", (), False, True, "assigned"),
+        ("agent-name", "agent:x", (), False, True, "assigned"),
+        ("account-name", "user:holder", (), False, True, "assigned"),
+        ("all-children-resolved", None, ("done", "cancelled"), False, False, "not_open"),
+        ("some-children-open", None, ("done", "open"), False, True, "has_children"),
+    ],
+)
+def test_assignee_and_parent_shapes_tie_dispatch_to_claim(
+    tmp_path, shape, assignee, children, listed, claimable, reason
+):
+    """The local operator can claim held-back shapes; dispatch still names why it excludes them."""
+    path = tmp_path / WORK
+    path.mkdir()
+    extra = "" if assignee is None else f"assignee: {json.dumps(assignee)}\n"
+    (path / "target.md").write_text(_task("target", extra=extra), encoding="utf-8")
+    for i, status in enumerate(children):
+        (path / f"child-{i}.md").write_text(
+            _task(f"child-{i}", status=status, extra="parent: target\n"), encoding="utf-8"
+        )
+    w = build_world(tmp_path, kbs=[KBConfig(name=WORK, path=path)], rest=False)
+    try:
+        report = cli(w, "--dispatchable", "-k", WORK)
+        assert ("target" in {row["id"] for row in report["tasks"]}) is listed
+        excluded = {row["id"]: row["reason"] for row in report["excluded"]}
+        if reason == "not_open":
+            assert "target" not in excluded
+            assert report["counts"]["not_open"] == 3
+        elif not listed:
+            assert excluded["target"] == reason
+        code, result = claim(w, "target", WORK)
+        assert result.get("claimed") is claimable, result
+        assert (code == 0) is claimable, result
+        if not listed and claimable:
+            assert reason == HELD_BACK[shape]
+    finally:
+        w.close()
