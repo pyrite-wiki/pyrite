@@ -152,9 +152,26 @@ def social_newest(
         db.close()
 
 
+def _validate_period(value: str) -> str:
+    """Refuse a --period outside week, month, all before the query runs (#1978).
+
+    Any other value used to fall through to the all-time list while the table
+    title printed it as given, so a typo looked like a real answer.
+    """
+    if value in ("week", "month", "all"):
+        return value
+    raise typer.BadParameter(f"unknown period {value!r}; choose one of: week, month, all")
+
+
 @social_app.command("top")
 def social_top(
-    period: str = typer.Option("all", "--period", "-p", help="Time period: week, month, all"),
+    period: str = typer.Option(
+        "all",
+        "--period",
+        "-p",
+        callback=_validate_period,
+        help="Time period: week, month, all",
+    ),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
     limit: int = typer.Option(
         10, "--limit", "-n", min=1, max=ROW_COUNT_MAX, help="Number of results"
