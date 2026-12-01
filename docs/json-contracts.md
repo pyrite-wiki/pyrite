@@ -1198,6 +1198,12 @@ may set, and which it refuses or sets aside, is the **Update fields**
 paragraph above; how it writes, and the `changed`, `locked` and
 `not_moved` fields of the result, is **How an update writes**.
 
+### `kb commit`
+
+| Surface | Call | Success shape |
+|---|---|---|
+| CLI | `pyrite kb commit -k <kb> -m <message>` | **`--format` defaults to `json`:** `{"committed": true, "commit_hash": "<sha>", "files_changed": N, "files": [...], "outcome": "done"}`; with nothing to commit: `{"committed": false, "outcome": "done", "message": "No changes to commit"}`, exit 0. A rejected commit answers `COMMIT_FAILED` and exits 1. With `--format text`: `Committed: <hash8>` / `N file(s) changed`, or `No commit: No changes to commit`. |
+
 ### `bulk_create` / import
 
 | Surface | Call | Success shape |
