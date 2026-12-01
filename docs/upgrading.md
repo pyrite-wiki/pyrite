@@ -10,6 +10,7 @@ repeat.
 
 ## Upgrading from 0.26.x to 0.27
 
+- **Search unknown-mode error keys removed (#1969):** `pyrite search --mode <unknown>` now answers in the standard error shape on every format (`error_code: VALIDATION_FAILED`, `retryable: false`, exit 1); the error object no longer carries `error_type`, `query`, `count` or `results`, and `--format yaml` prints the shape as YAML instead of JSON. Match on `error_code`, as [json-contracts.md](json-contracts.md) advises.
 - **CLI flags and commands removed (#1901):**
   - `pyrite export --format` and `-f`: calls now exit 2 with `USAGE_ERROR` (`pyrite export --format` and `-f` previously aliased `--target`; passing `--format` / `-f` on `export` renders the usage error in JSON because `export` does not accept an output format flag). Pass `--target` (e.g. `notebooklm`) instead.
   - `-f` on `pyrite task` commands: calls passing `-f json|yaml|rich` now exit 2 with `USAGE_ERROR`. Pass `--format` or set `PYRITE_FORMAT` instead.
