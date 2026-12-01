@@ -681,12 +681,14 @@ def kb_commit(
                         console.print(path_line("  ", f, style="dim"))
             elif result.get("error") == "No changes to commit":
                 if output_format == "json":
-                    # Nothing to do is the asked-for end state, not a failure.
+                    # Nothing to do is the asked-for end state, not a failure:
+                    # the outcome contract says `nothing` means exit 1, so a
+                    # no-change commit answers `done` with exit 0 (#1983).
                     typer.echo(
                         _format_output(
                             {
                                 "committed": False,
-                                "outcome": "nothing",
+                                "outcome": "done",
                                 "message": "No changes to commit",
                             },
                             "json",
