@@ -2375,6 +2375,10 @@
             "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
             "type": "boolean"
           },
+          "content_hash": {
+            "description": "Refuse if the file changed since this hash was read",
+            "type": "string"
+          },
           "date": {
             "description": "Date (YYYY-MM-DD)",
             "type": "string"
@@ -8453,6 +8457,10 @@
           "body_truncated": {
             "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
             "type": "boolean"
+          },
+          "content_hash": {
+            "description": "Refuse if the file changed since this hash was read",
+            "type": "string"
           },
           "date": {
             "description": "Date (YYYY-MM-DD)",
