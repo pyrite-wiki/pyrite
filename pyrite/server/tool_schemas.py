@@ -17,6 +17,7 @@ import copy
 from typing import Any
 
 from ..models.task import TASK_STATUSES
+from ..services.body_bounds import MARKER_SCHEMAS
 from ..services.search_service import HOW_TO_READ_MATCH
 
 
@@ -806,6 +807,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {"type": "string", "description": "Target KB name"},
                 "entry_type": {
                     "type": "string",
@@ -866,6 +868,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {"type": "string", "description": "Target KB name"},
                 "entries": {
                     "type": "array",
@@ -913,6 +916,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "entry_id": {"type": "string", "description": "Entry ID to update"},
                 "kb_name": {"type": "string", "description": "KB containing the entry"},
                 "title": {"type": "string", "description": "New title"},
@@ -970,6 +974,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "entry_id": {"type": "string", "description": "Entry ID to delete"},
                 "kb_name": {"type": "string", "description": "KB name"},
             },
@@ -981,6 +986,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "source_id": {
                     "type": "string",
                     "description": "Source entry ID",
@@ -1019,6 +1025,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {"type": "string", "description": "KB name"},
                 "title": {"type": "string", "description": "Task title"},
                 "parent": {"type": "string", "description": "Parent task entry ID"},
@@ -1081,6 +1088,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "status": {
@@ -1107,6 +1115,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "assignee": {
@@ -1128,6 +1137,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "assignee": {
@@ -1150,6 +1160,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "reason": {"type": "string", "description": "What the task waits on"},
@@ -1186,6 +1197,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "by": {
@@ -1211,6 +1223,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "walk": {
@@ -1238,6 +1251,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "parent_id": {"type": "string", "description": "Parent task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "children": {
@@ -1266,6 +1280,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "message": {"type": "string", "description": "Checkpoint message"},
@@ -1289,6 +1304,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {
                     "type": "string",
                     "description": "KB to assess",
@@ -1327,6 +1343,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {
                     "type": "string",
                     "description": "Sync specific KB (optional - syncs all if not provided)",
@@ -1357,6 +1374,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "action": {
                     "type": "string",
                     "enum": [
@@ -1391,6 +1409,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb": {
                     "type": "string",
                     "description": "Knowledge base name",
@@ -1417,6 +1436,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb": {
                     "type": "string",
                     "description": "Knowledge base name",
@@ -1439,6 +1459,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name for the new KB"},
                 "path": {"type": "string", "description": "Filesystem path to the KB directory"},
                 "kb_type": {"type": "string", "description": "KB type (default: generic)"},
@@ -1452,6 +1473,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to remove"},
             },
             "required": ["name"],
@@ -1462,6 +1484,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to reindex"},
             },
             "required": ["name"],
@@ -1472,6 +1495,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to check"},
             },
             "required": ["name"],

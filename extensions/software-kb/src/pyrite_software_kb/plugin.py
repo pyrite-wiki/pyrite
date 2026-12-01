@@ -9,6 +9,7 @@ from pyrite.exceptions import PyriteError, SchemaViolationError, public_text, re
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
 from pyrite.plugins.scoping import kb_scope_clause
+from pyrite.services.body_bounds import MARKER_SCHEMAS
 
 from .adr_listing import adr_relations, adr_sort_key
 from .entry_types import (
@@ -488,6 +489,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "item_ids": {
                             "type": "array",
@@ -520,6 +522,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "title": {"type": "string", "description": "ADR title"},
                         "tags": {
@@ -555,6 +558,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "assignee": {
@@ -573,6 +577,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "outcome": {
@@ -597,6 +602,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                     },
@@ -610,6 +616,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "title": {"type": "string", "description": "Item title"},
                         "kind": {
@@ -643,6 +650,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "to_status": {"type": "string", "description": "Target status"},
@@ -661,6 +669,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {
                             "type": "string",
                             "description": "Backlog item ID this session is for",

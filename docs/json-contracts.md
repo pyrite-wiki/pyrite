@@ -170,11 +170,19 @@ nested map such as `kb_create`'s `metadata` or an investigation tool's
 The published schemas say which tools are checked (#1779): every tool this
 section's check covers publishes `"additionalProperties": false` in its
 `inputSchema` in `tools/list`, and the free-form tools below publish `true`,
-so what `tools/list` says matches what the dispatcher does. The keys the
-dispatcher reads itself (the KB argument names, the ADR-0034 markers) are
-not tool arguments and are not added to `properties` for this: none of them
-is ever a required argument, and a client that validates against the schema
-simply does not send them.
+so what `tools/list` says matches what the dispatcher does. One set of names
+is dispatcher-owned and need not be declared anywhere: the KB argument names
+(`kb_name`, `kb`, `source_kb`, `target_kb`, `center_kb`, `kb_names`, `kb_a`,
+`kb_b`). The dispatcher reads those itself on every call, so a read tool that
+does not declare one still accepts it; on a write tool, a KB argument name it
+does not declare is accepted only where the tool declares no KB argument at
+all (the write-tool bullet below). The structural test in
+`tests/test_mcp_schemas_say_closed.py` pins that every other key the
+dispatcher accepts is declared in the tool's own `properties` (#1966). The
+ADR-0034 markers are declared, with their types, in every write tool's
+`properties` for the same reason: a client that validates against the schema
+sends typed values. None of the dispatcher-owned names is ever a required
+argument.
 
 - **Write tool** (any tool above the read tier, core or plugin): every argument
   the caller sent either decides the call or is refused. A refusal comes before
@@ -187,7 +195,9 @@ simply does not send them.
   tool's `fields`). `suggestion` lists the declared keys. Besides its declared
   keys, a write tool accepts:
   - the ADR-0034 markers (`body_truncated`, `body_length`, `body_offset`,
-    `body_chunk_size`), which the truncation guard reads;
+    `body_chunk_size`), which the truncation guard reads; they are declared
+    in every write tool's `properties`, with their types (#1966), so this
+    bullet states what the schema already says;
   - `kb_name` on a tool that locates an entry by id or is a plugin write tool,
     where the dispatcher makes it the handler's KB;
   - any KB argument name (`kb_name`, `kb`, `source_kb`, `target_kb`,

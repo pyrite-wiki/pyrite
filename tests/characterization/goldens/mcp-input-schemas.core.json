@@ -140,6 +140,22 @@
             "description": "Allow an entry_type the KB does not declare. Only a KB whose kb.yaml declares types refuses others (core types included); `pyrite index health` then lists the entry. A KB that declares no types accepts any type.",
             "type": "boolean"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "entries": {
             "description": "Array of entry specs (max 50)",
             "items": {
@@ -201,6 +217,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "kb": {
             "description": "Knowledge base name",
             "type": "string"
@@ -244,6 +276,22 @@
           "body": {
             "description": "Entry body content (markdown)",
             "type": "string"
+          },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
           },
           "date": {
             "description": "Date (YYYY-MM-DD) - required for events",
@@ -308,6 +356,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "entry_id": {
             "description": "Entry ID to delete",
             "type": "string"
@@ -558,6 +622,22 @@
             "description": "Run in background (returns job_id for polling). Default: false",
             "type": "boolean"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "confirm": {
             "description": "After the sync, say for each entry id or KB-relative path whether it is indexed and searchable: a `confirm` block with one row per name (status indexed, not_indexed, not_found, malformed, duplicate or skipped; schema findings; embedding embedded, queued or unavailable) and `outcome` done or partial. An empty list confirms every entry the sync added or changed. Needs kb_name; refused with background.",
             "items": {
@@ -586,6 +666,22 @@
           "allow_dangling": {
             "default": false,
             "description": "If true, permit linking to a target that doesn't exist yet (forward reference). Default false.",
+            "type": "boolean"
+          },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
             "type": "boolean"
           },
           "note": {
@@ -704,6 +800,22 @@
             ],
             "type": "string"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "kb_name": {
             "description": "KB name (for validate)",
             "type": "string"
@@ -778,6 +890,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "branch": {
             "description": "Branch name to push (default: current branch)",
             "type": "string"
@@ -804,6 +932,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "create_tasks": {
             "description": "Create tasks for failed assessments (default false)",
             "type": "boolean"
@@ -956,6 +1100,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "description": {
             "description": "Optional description",
             "type": "string"
@@ -987,6 +1147,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Name of the KB to check",
             "type": "string"
@@ -1005,6 +1181,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Name of the KB to reindex",
             "type": "string"
@@ -1023,6 +1215,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "name": {
             "description": "Name of the KB to remove",
             "type": "string"
@@ -1242,6 +1450,22 @@
             "description": "New body content (markdown)",
             "type": "string"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "date": {
             "description": "Date (YYYY-MM-DD)",
             "type": "string"
@@ -1382,6 +1606,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "confidence": {
             "description": "Confidence 0.0-1.0",
             "maximum": 1,
@@ -1429,6 +1669,22 @@
             "description": "Who claims the task: over a signed-in session it must be you (leave it out; any other value is refused); required with no signed-in user (e.g. agent:claude-code-7a3f)",
             "type": "string"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "kb_name": {
             "description": "KB name",
             "type": "string"
@@ -1460,6 +1716,22 @@
           "body": {
             "description": "Task description",
             "type": "string"
+          },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
           },
           "dependencies": {
             "description": "Dependency entry IDs",
@@ -1557,6 +1829,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "children": {
             "description": "Child task specs",
             "items": {
@@ -1609,6 +1897,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "by": {
             "description": "Who is finishing it; finish requires the caller to hold the task (be its assignee). Over a signed-in session it must be you (leave it out: you are the caller); with no signed-in user, name the holder",
             "type": "string"
@@ -1701,6 +2005,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "by": {
             "description": "Who is acting: over a signed-in session it must be you (leave it out); with no signed-in user, the task's holder. A task another caller holds is refused (the holder rule task_finish follows); a task no one holds may be acted on by anyone",
             "type": "string"
@@ -1754,6 +2074,22 @@
           "assignee": {
             "description": "Who starts the task: over a signed-in session it must be you (leave it out; any other value is refused); required with no signed-in user (e.g. agent:claude-code-7a3f)",
             "type": "string"
+          },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
           },
           "kb_name": {
             "description": "KB name",
@@ -1823,6 +2159,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "by": {
             "description": "Who is acting: over a signed-in session it must be you (leave it out); with no signed-in user, the task's holder. A task another caller holds is refused (the holder rule task_finish follows); a task no one holds may be acted on by anyone",
             "type": "string"
@@ -1858,6 +2210,22 @@
           "assignee": {
             "description": "New assignee; over a signed-in session it must be you (leave it out; any other value is refused); empty clears it",
             "type": "string"
+          },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
           },
           "kb_name": {
             "description": "KB name",
@@ -2981,6 +3349,22 @@
             "description": "Allow an entry_type the KB does not declare. Only a KB whose kb.yaml declares types refuses others (core types included); `pyrite index health` then lists the entry. A KB that declares no types accepts any type.",
             "type": "boolean"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "entries": {
             "description": "Array of entry specs (max 50)",
             "items": {
@@ -3051,6 +3435,22 @@
             "description": "Entry body content (markdown)",
             "type": "string"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "date": {
             "description": "Date (YYYY-MM-DD) - required for events",
             "type": "string"
@@ -3114,6 +3514,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "entry_id": {
             "description": "Entry ID to delete",
             "type": "string"
@@ -3368,6 +3784,22 @@
             "description": "If true, permit linking to a target that doesn't exist yet (forward reference). Default false.",
             "type": "boolean"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "note": {
             "description": "Optional note about the link",
             "type": "string"
@@ -3516,6 +3948,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "create_tasks": {
             "description": "Create tasks for failed assessments (default false)",
             "type": "boolean"
@@ -3868,6 +4316,22 @@
             "description": "New body content (markdown)",
             "type": "string"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "date": {
             "description": "Date (YYYY-MM-DD)",
             "type": "string"
@@ -4008,6 +4472,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "confidence": {
             "description": "Confidence 0.0-1.0",
             "maximum": 1,
@@ -4055,6 +4535,22 @@
             "description": "Who claims the task: over a signed-in session it must be you (leave it out; any other value is refused); required with no signed-in user (e.g. agent:claude-code-7a3f)",
             "type": "string"
           },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "kb_name": {
             "description": "KB name",
             "type": "string"
@@ -4086,6 +4582,22 @@
           "body": {
             "description": "Task description",
             "type": "string"
+          },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
           },
           "dependencies": {
             "description": "Dependency entry IDs",
@@ -4183,6 +4695,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "children": {
             "description": "Child task specs",
             "items": {
@@ -4235,6 +4763,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "by": {
             "description": "Who is finishing it; finish requires the caller to hold the task (be its assignee). Over a signed-in session it must be you (leave it out: you are the caller); with no signed-in user, name the holder",
             "type": "string"
@@ -4327,6 +4871,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "by": {
             "description": "Who is acting: over a signed-in session it must be you (leave it out); with no signed-in user, the task's holder. A task another caller holds is refused (the holder rule task_finish follows); a task no one holds may be acted on by anyone",
             "type": "string"
@@ -4380,6 +4940,22 @@
           "assignee": {
             "description": "Who starts the task: over a signed-in session it must be you (leave it out; any other value is refused); required with no signed-in user (e.g. agent:claude-code-7a3f)",
             "type": "string"
+          },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
           },
           "kb_name": {
             "description": "KB name",
@@ -4449,6 +5025,22 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
+          },
           "by": {
             "description": "Who is acting: over a signed-in session it must be you (leave it out); with no signed-in user, the task's holder. A task another caller holds is refused (the holder rule task_finish follows); a task no one holds may be acted on by anyone",
             "type": "string"
@@ -4484,6 +5076,22 @@
           "assignee": {
             "description": "New assignee; over a signed-in session it must be you (leave it out; any other value is refused); empty clears it",
             "type": "string"
+          },
+          "body_chunk_size": {
+            "description": "Size in characters of the chunk the sent slice came from.",
+            "type": "integer"
+          },
+          "body_length": {
+            "description": "True length in characters of the body the sent slice came from.",
+            "type": "integer"
+          },
+          "body_offset": {
+            "description": "Character offset of the sent slice within the whole body.",
+            "type": "integer"
+          },
+          "body_truncated": {
+            "description": "True when the body sent here came from a truncated read: only the start of the stored body. A write carrying a body with body_truncated true is refused; re-read the whole body first.",
+            "type": "boolean"
           },
           "kb_name": {
             "description": "KB name",

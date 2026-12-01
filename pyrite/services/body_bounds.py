@@ -71,6 +71,37 @@ MARKER_KEYS: tuple[str, ...] = (
     "body_chunk_size",
 )
 
+#: The JSON-schema declaration of each marker, for a write tool's
+#: ``inputSchema.properties`` (#1966). The dispatcher accepts these keys on
+#: every write tool, so every write tool declares them: a client that
+#: echoes a truncated read back into a write sends typed values, not
+#: strings the schema never gave a type. One dict, next to ``MARKER_KEYS``,
+#: so the spelling and the type cannot drift apart from what the guard
+#: reads. The markers are transport, never entry content: the write side
+#: strips all four before storing.
+MARKER_SCHEMAS: dict[str, dict[str, str]] = {
+    "body_truncated": {
+        "type": "boolean",
+        "description": (
+            "True when the body sent here came from a truncated read: only the start "
+            "of the stored body. A write carrying a body with body_truncated true is "
+            "refused; re-read the whole body first."
+        ),
+    },
+    "body_length": {
+        "type": "integer",
+        "description": "True length in characters of the body the sent slice came from.",
+    },
+    "body_offset": {
+        "type": "integer",
+        "description": "Character offset of the sent slice within the whole body.",
+    },
+    "body_chunk_size": {
+        "type": "integer",
+        "description": "Size in characters of the chunk the sent slice came from.",
+    },
+}
+
 
 def _read_positive_int(name: str, default: int) -> int:
     """Read ``name`` from the environment as a positive integer.
