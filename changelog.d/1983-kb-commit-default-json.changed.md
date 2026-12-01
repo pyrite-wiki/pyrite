@@ -1,0 +1,1 @@
+- **`pyrite kb commit` now defaults to `--format json` (#1983).** With no `--format`, the output parses as JSON (`{"committed": true, "commit_hash": "...", "files_changed": N, "files": [...], "outcome": "done"}`); a commit with nothing to commit answers `{"committed": false, "outcome": "nothing"}` and still exits 0. Pass `--format text` for the previous text output.
