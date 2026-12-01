@@ -566,14 +566,15 @@ class TestCLICommitFormat:
         assert len(data["commit_hash"]) == 40
         assert data["files_changed"] >= 1
 
-    def test_no_changes_is_json_nothing(self, git_world):
+    def test_no_changes_is_json_done(self, git_world):
         self._stage_note(git_world)
         assert self._commit(git_world).exit_code == 0
         result = self._commit(git_world)
         assert result.exit_code == 0, result.output
         data = json.loads(result.output)
         assert data["committed"] is False
-        assert data["outcome"] == "nothing"
+        assert data["outcome"] == "done"
+        assert data["message"] == "No changes to commit"
 
     def test_format_text_is_unchanged(self, git_world):
         self._stage_note(git_world)
