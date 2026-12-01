@@ -157,7 +157,7 @@ def test_a_chain_whose_second_step_refuses_leaves_the_file_as_it_was(tmp_path, m
     assert out["migrated"] == 0, out
 
 
-def test_a_file_that_did_not_load_before_the_migration_is_reported_as_before(tmp_path, migrations):
+def test_a_file_that_did_not_load_before_the_migration_is_refused_not_stamped(tmp_path, migrations):
     migrations("task", (0, 2, _stamp_only))
     broken = _entry("task", "broken", "metadata: abc\n")
     config, kb_path = _world(tmp_path, "task", {"items/broken.md": broken})

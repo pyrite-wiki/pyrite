@@ -1,6 +1,7 @@
 """Schema provisioning service — programmatic management of kb.yaml type
 schemas, and the schema migration of a KB's entry files."""
 
+from pathlib import Path
 from typing import Any
 
 from pyrite.config import KBConfig, PyriteConfig
@@ -25,7 +26,7 @@ def migration_operations(before: dict[str, Any], after: dict[str, Any]) -> list[
     return ops
 
 
-def _kb_relative(file_path: Any, root: Any) -> str:
+def _kb_relative(file_path: Path, root: Path) -> str:
     """``file_path`` relative to the KB's root, as the report names a file
     (never the machine's absolute path); the path itself if it is outside."""
     try:
