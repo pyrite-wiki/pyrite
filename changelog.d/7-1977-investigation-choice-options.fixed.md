@@ -1,0 +1,1 @@
+- `pyrite investigation money-flow --direction` and `export --format` refuse unknown values with exit 2, and the `investigation_money_flow` MCP schema declares the direction enum (#1977).
