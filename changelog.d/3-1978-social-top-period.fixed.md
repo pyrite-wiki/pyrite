@@ -1,0 +1,1 @@
+- `pyrite social top --period` refuses a value other than week, month or all with exit 2, instead of silently listing all-time writeups (#1978).
