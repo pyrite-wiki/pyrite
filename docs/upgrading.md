@@ -40,15 +40,13 @@ repeat.
   as `no_change`; name the files or their folder instead. An absolute path is
   refused with `OUTSIDE_KB_ROOT` even when it points inside the KB: pass the
   path relative to the KB. `.` and `./` name the whole KB.
-- **A `git_credentials` `url_prefixes` entry whose path is not plain ASCII**
-  (a non-ASCII letter, a look-alike of `/` or `.`, a backslash, a `;`, a
-  control character) now stops the configuration from loading, with an error naming
-  the setting; such a prefix never matched a remote safely. Rewrite the path
-  in plain ASCII, or remove the prefix.
+- **A `git_credentials` `url_prefixes` entry's path must be plain printable
+  ASCII with no `%`, `\`, `;` or `.`/`..` segment**; any other prefix now
+  stops the configuration from loading, with an error naming the setting.
+  Rewrite the path in plain ASCII, or remove the prefix.
 - **The version route answers only the entry's recorded versions.** `GET
   /api/entries/{id}/versions/{hash}` answers 404 `NOT_FOUND` for any id that
-  is not a recorded version of the entry (a tag id, a tree or blob id, an
-  unrecorded commit) and for a prefix matching more than one recorded
+  is not a recorded version of the entry and for a prefix matching more than one recorded
   version; `INVALID_REF` (400) now means only "not a hex id". Take ids from
   the entry's version list.
 - **A worktree submission is not recorded while the KB holds a change that
@@ -62,9 +60,11 @@ repeat.
   committed nothing (see the outcome table in
   [KB commit answer](json-contracts.md#kb-commit-answer)). A script that
   treated any commit as success checks the exit code, or reads `outcome` and
-  `skipped` from `--format json`. `kb commit` now prints JSON by default, like
-  the other commands on the outcome contract; pass `--format rich` (or set
-  `PYRITE_FORMAT=rich`) for the old text.
+  `skipped` from `--format json`. With no format asked for, `kb commit`
+  still prints text in 0.26.5 and warns on stderr that 0.27 makes JSON its
+  default, like the other commands on the outcome contract; pass
+  `--format json` (or set `PYRITE_FORMAT`) for the commit answer, or
+  `--format rich` to keep text.
 - **Two new `skipped` reasons** in the commit answer (CLI, REST, MCP) and in a
   refused worktree submission. `folder_replaced`: a tracked file whose folder
   was replaced by a file or a link that is not committed with it (git ignores

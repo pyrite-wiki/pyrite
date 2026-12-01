@@ -175,8 +175,8 @@ and requires every placement of a KB the caller does read to be reported.
   carry no canary.
 
 **Known findings.** A cell that fails is a finding. The signed-in user's
-findings belong to L5 (private issues on derived data scoped by the reader's
-grants) and are pinned in ``KNOWN_SIGNED_IN``: a new row fails, and so does a
+findings belong to the work on derived data scoped by the reader's
+grants and are pinned in ``KNOWN_SIGNED_IN``: a new row fails, and so does a
 row that no longer leaks. An anonymous finding is never pinned.
 """
 
@@ -1331,8 +1331,8 @@ REFUSALS: frozenset[tuple[int, str]] = frozenset(
     }
 )
 
-#: Signed-in-without-a-grant findings, for L5 (derived data scoped by the
-#: reader's grants): (tier, route, channel, target, entry, "kb:placement").
+#: Signed-in-without-a-grant findings, for the work on derived data scoped by
+#: the reader's grants: (tier, route, channel, target, entry, "kb:placement").
 #: A new row fails; so does a row that no longer leaks.
 KNOWN_SIGNED_IN: frozenset[tuple[str, ...]] = frozenset()
 
@@ -1459,7 +1459,7 @@ def test_no_answer_carries_text_of_a_kb_the_caller_does_not_read(tmp_path, tier,
         found = {(tier, *row) for row in result.leaks}
         known = {row for row in KNOWN_SIGNED_IN if row[0] == tier}
         assert found == known, (
-            "new signed-in findings (route them to L5; never add a row without a report "
+            "new signed-in findings (report each to the maintainer; never add a row without a report "
             "line):\n"
             + "\n".join(f"    {row!r}," for row in sorted(found - known))
             + "\nrows that no longer leak (delete them):\n"

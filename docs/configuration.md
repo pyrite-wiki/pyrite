@@ -412,15 +412,12 @@ whole path segments: `https://github.com/our-team/` covers
 A prefix without the trailing `/` (`https://github.com/our-team/notes`) also
 covers that one repository. A prefix must name a path: `https://github.com/`
 covers nothing and is refused when the configuration loads (omit
-`url_prefixes` for an entry that serves only KB remotes), as is a prefix with
-a `.`/`..` segment, any `%`, a backslash, a `;`, a control character or any
-non-ASCII character (a letter, or a look-alike of `/` or `.` such as `∕`,
-`／`, `⁄` or `．`) in its path; the error names the setting. A remote whose
-path holds any of these is never under a prefix: a server could decode or
-fold it (once, twice, as overlong UTF-8, a look-alike into `/` or `.`, or a
-`;` path parameter stripped, so `..;` reads as `..`) into a different path
-than the one compared, so Pyrite does not normalise it
-and does not match it. Write repository paths in plain ASCII. A prefix's
+`url_prefixes` for an entry that serves only KB remotes). A prefix's path,
+and the path of a remote matched against it, must be plain printable ASCII
+with no `%`, `\`, `;` or `.`/`..` segment: a prefix that is not is refused
+when the configuration loads, with an error naming the setting, and a remote
+whose path is not is never under a prefix. Pyrite compares the path exactly as
+written and does not normalise it. Write repository paths in plain ASCII. A prefix's
 host and user name are ASCII too: a non-ASCII character there is refused at
 load with an error saying which part holds it (the host, written in its
 `xn--` form, or the user name before the `@`).

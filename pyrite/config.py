@@ -858,11 +858,9 @@ def _unplain_url_path_char(path: str) -> str | None:
 
 
 def url_path_is_plain(path: str) -> bool:
-    """Whether a remote URL's path means, byte for byte, what it says to every
-    git server: only printable ASCII, with no "%", backslash or ";". A server
-    may also fold a non-ASCII look-alike (U+2215, U+FF0F, U+2044, a fullwidth
-    dot) into "/" or ".", so such a path matched against a credential's
-    url_prefixes is not plainly the path served. Used at config load
+    """Whether a remote URL's path is plain: only printable ASCII, with no
+    "%", backslash or ";". Only a plain path is compared against a
+    credential's url_prefixes, exactly as written. Used at config load
     (`_url_prefixes`) and when a credential is matched
     (`GitService._under_prefix`)."""
     return _unplain_url_path_char(path) is None
