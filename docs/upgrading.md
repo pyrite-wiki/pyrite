@@ -587,6 +587,9 @@ a warning once per class.
 - **MCP `legacy_error_code`** leaves in 0.27. Match `error_code` instead.
 - **Search `distance`** leaves in 0.27. Read `similarity` instead.
 - **`task status`** leaves in 0.27. Use `task get` instead.
+- **Text as the default output of `pyrite kb commit`** ends in 0.27, which
+  makes JSON the default; with no `--format` and no `PYRITE_FORMAT` it warns
+  on stderr. Pass `--format rich` to keep text, or `--format json`.
 - **`db.conn`** leaves in 0.28 (re-dated from 0.27). Use `db.session` for writes or
   `db.execute_sql()` for read-only queries.
 - **`FRONTMATTER_ALIASES`** leaves in 0.28 (re-dated from 0.27). Declare `field_aliases` in the

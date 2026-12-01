@@ -139,6 +139,7 @@ blank means no name. These details apply equally to CLI and REST resolution.
 - `-f` as `--format`: spell `--format` explicitly. Leaves in 0.27.
 - `export --format`: use `export --target`. Leaves in 0.27.
 - `task status`: use `task get`. Leaves in 0.27.
+- Text as the default output of `pyrite kb commit`: pass `--format rich` to keep text, or `--format json`; with neither (and no `PYRITE_FORMAT`) it warns on stderr. JSON becomes the default in 0.27.
 - `db.conn`: use `db.session` for writes or `db.execute_sql()` for reads. Leaves in 0.28.
 - `FRONTMATTER_ALIASES`: declare `field_aliases` in the type's schema. Leaves in 0.28.
 - `pyrite sw standards`: emit a deprecation warning on stderr naming `0.28.0`. Use `pyrite sw validations` or `pyrite sw conventions` instead. Leaves in 0.28.0.
