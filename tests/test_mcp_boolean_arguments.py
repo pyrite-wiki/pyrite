@@ -46,6 +46,7 @@ import pytest
 import pyrite.server.mcp_server as mcp_server_module
 from pyrite.exceptions import InvalidParameterError
 from pyrite.server.mcp_server import _normalise_boolean_arguments
+from pyrite.services.access_policy import Principal
 from pyrite.services.body_bounds import TRUNCATION_MARKER
 from tests._world import mcp_server as _make_mcp_server
 from tests.mcp_seed import STANDARD_KB_DEFS
@@ -296,8 +297,10 @@ def test_operator_override_string_true_is_read_as_true(server):
         {"kb_name": KB, "task_id": made["entry_id"], "assignee": "me"},
     )
     assert "error_code" not in claimed, claimed
-    parked = _call(
-        server,
+    # The local (stdio) session, the operator the override is for: the
+    # write's holder recheck judges the bound account, never the `by` label,
+    # so a call with no principal is judged as no one and refused.
+    parked = server._dispatch_tool(
         "task_park",
         {
             "kb_name": KB,
@@ -306,6 +309,9 @@ def test_operator_override_string_true_is_read_as_true(server):
             "reason": "waiting on a person",
             "operator_override": "true",
         },
+        client_id="stdio",
+        client_kind="local",
+        principal=Principal.local(),
     )
     assert parked.get("error_code") != "INVALID_PARAMETER", parked
     assert "error_code" not in parked, parked

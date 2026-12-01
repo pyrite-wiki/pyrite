@@ -779,9 +779,10 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         SAFE,
         "a classified byte writer: moves only a source that still holds expect=",
     ),
-    "pyrite/storage/entry_writer.py::remove_entry_file": (
+    "pyrite/storage/entry_writer.py::remove_entry_files": (
         SAFE,
-        "a classified byte writer: its callers (delete, rename) load strictly first",
+        "a classified byte writer: its callers (delete, rename) load strictly first; "
+        "removes only names that still hold the judged state (unlink_unchanged)",
     ),
     "pyrite/services/id_pin_service.py::_write_pin": (
         SAFE,
@@ -859,9 +860,9 @@ _LOADERS = {
     "load_entry_from_disk",
     "load_for_read",
 }
-_BYTE_WRITERS = {"publish_entry_text", "create_entry_text", "remove_entry_file", "move_entry_text"}
+_BYTE_WRITERS = {"publish_entry_text", "create_entry_text", "move_entry_text"}
 # What KBFiles itself offers to write, move or delete a file by name.
-_KBFILES_WRITERS = {"write_bytes", "move", "move_bytes", "unlink"}
+_KBFILES_WRITERS = {"write_bytes", "move", "move_bytes", "unlink", "unlink_unchanged"}
 
 
 def _is_repository(node: ast.expr) -> bool:
@@ -971,8 +972,8 @@ def test_every_loader_and_writer_call_site_is_classified():
 
 
 def test_a_new_kbfiles_writer_is_found_by_the_call_site_scan(tmp_path):
-    """The scan sees `write_bytes`, `move` and `unlink` on a KBFiles, in each
-    shape the code uses, and nothing that is not one."""
+    """The scan sees `write_bytes`, `move`, `unlink` and `unlink_unchanged` on a
+    KBFiles, in each shape the code uses, and nothing that is not one."""
     src = tmp_path / "scratch_writer.py"
     src.write_text(
         "import shutil\n"
@@ -983,6 +984,8 @@ def test_a_new_kbfiles_writer_is_found_by_the_call_site_scan(tmp_path):
         "def named(files, p, data):\n    files.write_bytes(p, data)\n"
         "class C:\n    def attr(self, p):\n        self._files.unlink(p)\n"
         "    def moved_bytes(self, root, a, b):\n        KBFiles(root).move_bytes(a, b, b, b)\n"
+        "    def judged(self, root, expected):\n"
+        "        KBFiles(root).unlink_unchanged(expected)\n"
         "def not_one(p, a, b):\n    shutil.move(a, b)\n    Path(p).unlink()\n    p.write_bytes(b'')\n"
     )
     assert _call_sites([src]) == {
@@ -991,6 +994,7 @@ def test_a_new_kbfiles_writer_is_found_by_the_call_site_scan(tmp_path):
         "scratch_writer.py::named",
         "scratch_writer.py::C.attr",
         "scratch_writer.py::C.moved_bytes",
+        "scratch_writer.py::C.judged",
     }
 
 

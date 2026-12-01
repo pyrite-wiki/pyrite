@@ -463,8 +463,10 @@ def _os_unlock(fd: int) -> None:
 
 @contextlib.contextmanager
 def file_lock(*paths: str | os.PathLike[str], timeout: float = LOCK_TIMEOUT) -> Iterator[list[str]]:
-    """Hold the momentary lock for one path, or for two when a write moves a
-    file. The lock is where ``lock_dir_for`` says, and only there; the stripe
+    """Hold the momentary lock for one path, for two when a write moves a
+    file, or for every file a removal deletes. All the paths are in one
+    repository's work tree; their stripes are taken in sorted order, so two
+    callers locking overlapping sets cannot wait on each other. The lock is where ``lock_dir_for`` says, and only there; the stripe
     is ``stripe_of`` the entry. ``timeout`` must be finite (``check_timeout``).
 
     Yields the keys held (``lock_key`` of each path, in order): the folder
@@ -473,14 +475,15 @@ def file_lock(*paths: str | os.PathLike[str], timeout: float = LOCK_TIMEOUT) -> 
     timeout = check_timeout(timeout)
     if fcntl is None:
         raise LockDirError("file locking is not supported on Windows")
-    if not 1 <= len(paths) <= 2:
-        raise ValueError("file_lock takes one path, or two for a move")
+    if not paths:
+        raise ValueError("file_lock takes at least one path")
     lock_dirs = [lock_dir_for(p) for p in paths]
-    if len(lock_dirs) == 2 and not os.path.samefile(*(d.parent.parent for d in lock_dirs)):
-        raise LockDirError(
-            f"a move between two git repositories ({lock_dirs[0].parent.parent} and "
-            f"{lock_dirs[1].parent.parent}) cannot be locked as one write"
-        )
+    for other in lock_dirs[1:]:
+        if not os.path.samefile(lock_dirs[0].parent.parent, other.parent.parent):
+            raise LockDirError(
+                f"a write across two git repositories ({lock_dirs[0].parent.parent} and "
+                f"{other.parent.parent}) cannot be locked as one write"
+            )
     lock_dir = lock_dirs[0]
     deadline = time.monotonic() + timeout
     wait = _POLL_SECONDS

@@ -148,8 +148,11 @@ class TestCommitHashValidation:
         assert content is not None
         assert "Version 1" in content
 
-    def test_git_show_ends_options_before_the_object(self, version_setup, monkeypatch):
+    def test_git_reads_the_recorded_full_hash_after_end_of_options(
+        self, version_setup, monkeypatch
+    ):
         svc, db, commit1 = version_setup
+        blob = _git(svc.config.get_kb("test-kb").path, "rev-parse", f"{commit1}:entry-1.md")
         real_run = subprocess.run
         seen = []
 
@@ -158,22 +161,22 @@ class TestCommitHashValidation:
             return real_run(argv, *args, **kwargs)
 
         monkeypatch.setattr(subprocess, "run", _spy)
-        # An abbreviated id: the read must use the peeled full commit id.
+        # An abbreviated id: matched against the recorded versions, and git is
+        # handed the recorded full hash, never asked to resolve the caller's.
         assert svc.get_entry_at_version("entry-1", "test-kb", commit1[:7]) is not None
-        from pyrite.services.git_service import READ_BLOB_ARGV
+        from pyrite.services.git_service import LIST_TREE_ENTRY_ARGV, READ_BLOB_ARGV
 
-        show = [a for a in seen if tuple(a[: len(READ_BLOB_ARGV)]) == READ_BLOB_ARGV]
-        assert len(show) == 1, seen
-        argv = show[0]
-        assert argv.index("--end-of-options") == len(argv) - 2
+        lists = [a for a in seen if tuple(a[: len(LIST_TREE_ENTRY_ARGV)]) == LIST_TREE_ENTRY_ARGV]
+        assert len(lists) == 1, seen
         # `./` anchors the path to cwd (the KB dir) rather than the repo
         # root, so a KB that is a subdirectory of its repo still resolves
         # (#415).
-        assert argv[-1] == f"{commit1}:./entry-1.md"
-        peels = [a for a in seen if a[:2] == ["git", "rev-parse"] and commit1[:7] in a[-1]]
-        assert peels, seen
-        for a in peels:
-            assert a.index("--end-of-options") == len(a) - 2, a
+        assert lists[0][len(LIST_TREE_ENTRY_ARGV) :] == [commit1, "--", "./entry-1.md"]
+        reads = [a for a in seen if tuple(a[: len(READ_BLOB_ARGV)]) == READ_BLOB_ARGV]
+        assert len(reads) == 1, seen
+        assert reads[0].index("--end-of-options") == len(reads[0]) - 2
+        assert reads[0][-1] == blob
+        assert not [a for a in seen if "rev-parse" in a and any(commit1[:7] in x for x in a)]
 
 
 def _git(kb_path, *args):
@@ -187,28 +190,25 @@ def _git(kb_path, *args):
     ).stdout.strip()
 
 
-class TestCommitObjectsOnly:
-    """A hex id must name a commit: a tree or blob id is refused (#333 cold read)."""
+class TestRecordedVersionsOnly:
+    """A hex id must match one of the entry's recorded versions: a tree, a
+    blob or a tag id is not one, and answers as a missing id does."""
 
-    @pytest.mark.parametrize("kind", ["tree", "blob"])
-    def test_non_commit_object_refused(self, version_setup, kind):
+    @pytest.mark.parametrize("kind", ["tree", "blob", "tag"])
+    def test_an_object_that_is_not_a_recorded_version_is_not_found(self, version_setup, kind):
         svc, db, commit1 = version_setup
         kb_path = svc.config.get_kb("test-kb").path
-        obj = _git(kb_path, "rev-parse", f"{commit1}^{{tree}}")
-        if kind == "blob":
+        if kind == "tree":
+            obj = _git(kb_path, "rev-parse", f"{commit1}^{{tree}}")
+        elif kind == "blob":
             obj = _git(kb_path, "rev-parse", f"{commit1}:entry-1.md")
-        with pytest.raises(InvalidGitRefError):
-            svc.get_entry_at_version("entry-1", "test-kb", obj)
+        else:
+            _git(kb_path, "tag", "-a", "v1", "-m", "v1", commit1)
+            obj = _git(kb_path, "rev-parse", "v1")
+            assert obj != commit1
+        assert svc.get_entry_at_version("entry-1", "test-kb", obj) is None
 
-    def test_annotated_tag_peels_to_its_commit(self, version_setup):
-        svc, db, commit1 = version_setup
-        kb_path = svc.config.get_kb("test-kb").path
-        _git(kb_path, "tag", "-a", "v1", "-m", "v1", commit1)
-        tag = _git(kb_path, "rev-parse", "v1")
-        assert tag != commit1
-        content = svc.get_entry_at_version("entry-1", "test-kb", tag)
-        assert content is not None and "Version 1" in content
-
+    @pytest.mark.control(reason="a missing id answered None before the rule too")
     def test_unknown_object_is_not_found_not_refused(self, version_setup):
         svc, db, commit1 = version_setup
         assert svc.get_entry_at_version("entry-1", "test-kb", "0" * 40) is None
@@ -241,12 +241,12 @@ class TestVersionEndpointHash:
         assert r.status_code == 400, r.text
         assert r.json()["detail"]["code"] == "INVALID_REF"
 
-    def test_tree_id_refused_with_400(self, client):
+    def test_tree_id_is_404_like_a_missing_id(self, client):
         c, kb_path, commit1 = client
         tree = _git(kb_path, "rev-parse", f"{commit1}^{{tree}}")
         r = c.get(f"/api/entries/entry-1/versions/{tree}", params={"kb": "test-kb"})
-        assert r.status_code == 400, r.text
-        assert r.json()["detail"]["code"] == "INVALID_REF"
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "NOT_FOUND"
 
     def test_real_hash_still_served(self, client):
         c, _, commit1 = client

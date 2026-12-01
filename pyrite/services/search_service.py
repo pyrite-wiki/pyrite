@@ -24,6 +24,7 @@ from ..exceptions import (
 )
 from ..storage.errors import storage_error_from
 from ..storage.virtual_tables import EMBEDDED_PARTS, KEYWORD_SEARCHED_PARTS
+from ..utils.kb_files import entries_for_caller
 from .importance_reading import attach_importance_warnings
 
 if TYPE_CHECKING:
@@ -794,9 +795,10 @@ class SearchService:
            appears only in one yet (#1776).
         7. Every row the vector leg returned carries ``similarity``: cosine
            similarity, 3 places, the same number on every backend. A hybrid
-           row carries ``legs``, the legs that returned it. ``rank`` (raw BM25)
-           and ``rrf_score`` (rank arithmetic) order results and are not
-           scores; use ``similarity`` for vector similarity.
+           row carries ``legs``, the legs that returned it. ``distance`` (the
+           backend's own measure), ``rank`` (raw BM25) and ``rrf_score`` (rank
+           arithmetic) order results and are not scores; ``distance`` leaves
+           the response in 0.27; use ``similarity`` instead.
         8. The thresholds behind ``match`` belong to an embedding model. With a
            model that has no row in ``_MODEL_MATCH_THRESHOLDS`` the vector leg
            is not judged: ``match_basis`` says ``uncalibrated model <name>``,
@@ -1014,7 +1016,9 @@ class SearchService:
             tr["relaxed"],
         )
 
-        return results
+        # Each row's location as the caller may see it (KB-relative for a
+        # network caller): the rows leave this service placed, whoever reads them.
+        return entries_for_caller(results, self._kb_roots())
 
     def _keyword_signal(
         self, query: str, ran_query: str, sanitize: bool, hits: Any
@@ -1081,7 +1085,9 @@ class SearchService:
         # A refused importance keeps its legacy reading in the row; say so (#1761, #1805).
         attach_importance_warnings(self.db, results)
         response: dict[str, Any] = {
-            "results": results,
+            # Each row's location as the caller may see it: measured
+            # against the KB root the index records, as the reading above is.
+            "results": entries_for_caller(results, self._kb_roots()),
             "match": match,
             "match_basis": basis,
             # Not `legs`: that is the per-row key (which legs returned the row).
@@ -1098,6 +1104,23 @@ class SearchService:
         if warnings:
             response["warnings"] = warnings
         return response
+
+    def _kb_roots(self):
+        """``root_of`` for ``entries_for_caller``: the root the index records
+        for a KB (None when it has none), looked up once per KB."""
+        seen: dict[str, Any] = {}
+
+        def root_of(kb_name: str | None) -> Any:
+            if not kb_name:
+                return None
+            if kb_name not in seen:
+                rows = self.db.execute_sql(
+                    "SELECT path FROM kb WHERE name = :name", {"name": kb_name}
+                )
+                seen[kb_name] = rows[0]["path"] if rows else None
+            return seen[kb_name]
+
+        return root_of
 
     def _a_returned_hit_was_cut(self, results: list[dict[str, Any]]) -> bool:
         """Whether the model's token window cut any returned hit's body (#1785).
@@ -1563,6 +1586,7 @@ class SearchService:
                 kept = entries[key]
                 kept["legs"] = ["keyword", "semantic"]
                 kept["similarity"] = result["similarity"]
+                kept["distance"] = result.get("distance")
 
         # Sort by RRF score descending
         sorted_keys = sorted(scores.keys(), key=lambda k: scores[k], reverse=True)
@@ -1581,4 +1605,4 @@ class SearchService:
         """Search entries by tag."""
         if kb_name == "All KBs":
             kb_name = None
-        return self.db.search_by_tag(tag, kb_name, limit)
+        return entries_for_caller(self.db.search_by_tag(tag, kb_name, limit), self._kb_roots())

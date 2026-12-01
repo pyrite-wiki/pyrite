@@ -165,6 +165,7 @@
     "mcp": {
       "error": "characterization message for ClipperTooLargeError",
       "error_code": "CLIP_TOO_LARGE",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": false
     },
     "rest": {
@@ -188,6 +189,7 @@
     "mcp": {
       "error": "The configuration is invalid. An administrator needs to check the server log for the file and the problem.",
       "error_code": "CONFIG_CONFLICT",
+      "legacy_error_code": "CONFIG_ERROR",
       "retryable": false
     },
     "rest": {
@@ -211,6 +213,7 @@
     "mcp": {
       "error": "The configuration was not saved: the config file on the server could not be read. An administrator needs to fix or move config.yaml; the server log names the file and the problem.",
       "error_code": "CONFIG_SAVE_REFUSED",
+      "legacy_error_code": "CONFIG_ERROR",
       "retryable": false
     },
     "rest": {
@@ -234,6 +237,7 @@
     "mcp": {
       "error": "The configuration was not saved: the config file changed since the server loaded it. Restart the server so it reads the current file, then re-run the request; the server log names the file and the knowledge bases.",
       "error_code": "CONFIG_SAVE_REFUSED",
+      "legacy_error_code": "CONFIG_ERROR",
       "retryable": false
     },
     "rest": {
@@ -257,6 +261,7 @@
     "mcp": {
       "error": "characterization message for ConflictError",
       "error_code": "CONFLICT",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": true
     },
     "rest": {
@@ -280,6 +285,7 @@
     "mcp": {
       "error": "characterization message for DroppedHookRefusedError",
       "error_code": "PLUGIN_ERROR",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": false
     },
     "rest": {
@@ -326,6 +332,7 @@
     "mcp": {
       "error": "characterization message for EntryLoadError",
       "error_code": "ENTRY_UNREADABLE",
+      "legacy_error_code": "VALIDATION_FAILED",
       "retryable": false
     },
     "rest": {
@@ -349,6 +356,7 @@
     "mcp": {
       "error": "characterization message for EntryNotFoundError",
       "error_code": "ENTRY_NOT_FOUND",
+      "legacy_error_code": "NOT_FOUND",
       "retryable": false
     },
     "rest": {
@@ -464,6 +472,7 @@
     "mcp": {
       "error": "characterization message for FrontmatterError",
       "error_code": "INVALID_FRONTMATTER",
+      "legacy_error_code": "VALIDATION_FAILED",
       "retryable": false
     },
     "rest": {
@@ -487,6 +496,7 @@
     "mcp": {
       "error": "characterization message for IndexSchemaRefusedError",
       "error_code": "STORAGE_ERROR",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": false
     },
     "rest": {
@@ -510,6 +520,7 @@
     "mcp": {
       "error": "characterization message for IndexSyncRecoveryHintError",
       "error_code": "STORAGE_ERROR",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": false
     },
     "rest": {
@@ -556,6 +567,7 @@
     "mcp": {
       "error": "characterization message for InvalidParameterError",
       "error_code": "INVALID_PARAMETER",
+      "legacy_error_code": "VALIDATION_FAILED",
       "retryable": false
     },
     "rest": {
@@ -602,6 +614,7 @@
     "mcp": {
       "error": "characterization message for KBAlreadyExistsError",
       "error_code": "CONFLICT",
+      "legacy_error_code": "CONFIG_ERROR",
       "retryable": false
     },
     "rest": {
@@ -648,6 +661,7 @@
     "mcp": {
       "error": "characterization message for KBDefinedInConfigError",
       "error_code": "KB_DEFINED_IN_CONFIG",
+      "legacy_error_code": "CONFIG_ERROR",
       "retryable": false
     },
     "rest": {
@@ -671,6 +685,7 @@
     "mcp": {
       "error": "characterization message for KBNameReservedError",
       "error_code": "CONFIG_CONFLICT",
+      "legacy_error_code": "CONFIG_ERROR",
       "retryable": false
     },
     "rest": {
@@ -694,6 +709,7 @@
     "mcp": {
       "error": "characterization message for KBNotFoundError",
       "error_code": "KB_NOT_FOUND",
+      "legacy_error_code": "NOT_FOUND",
       "retryable": false
     },
     "rest": {
@@ -717,6 +733,7 @@
     "mcp": {
       "error": "characterization message for KBNotInConfigError",
       "error_code": "KB_NOT_FOUND",
+      "legacy_error_code": "NOT_FOUND",
       "retryable": false
     },
     "rest": {
@@ -786,6 +803,7 @@
     "mcp": {
       "error": "characterization message for KBReadOnlyError",
       "error_code": "KB_READ_ONLY",
+      "legacy_error_code": "READ_ONLY",
       "retryable": false
     },
     "rest": {
@@ -878,6 +896,7 @@
     "mcp": {
       "error": "characterization message for MissingOptionalDependencyError",
       "error_code": "PLUGIN_ERROR",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": false
     },
     "rest": {
@@ -924,6 +943,7 @@
     "mcp": {
       "error": "A plugin operation failed. An administrator needs to check the server log for which plugin and why.",
       "error_code": "PLUGIN_ERROR",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": false
     },
     "rest": {
@@ -947,6 +967,7 @@
     "mcp": {
       "error": "characterization message for PostgresSchemaShadowedError",
       "error_code": "POSTGRES_SCHEMA_SHADOWED",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": false
     },
     "rest": {
@@ -1039,6 +1060,7 @@
     "mcp": {
       "error": "characterization message for RemoteNotAllowedError",
       "error_code": "REMOTE_NOT_ALLOWED",
+      "legacy_error_code": "VALIDATION_FAILED",
       "retryable": false
     },
     "rest": {
@@ -1103,6 +1125,7 @@
     "mcp": {
       "error": "A storage operation failed. An administrator needs to check the server log for the underlying error.",
       "error_code": "STORAGE_ERROR",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": true
     },
     "rest": {
@@ -1126,6 +1149,7 @@
     "mcp": {
       "error": "A storage operation failed. An administrator needs to check the server log for the underlying error.",
       "error_code": "STORAGE_ERROR",
+      "legacy_error_code": "REQUEST_REFUSED",
       "retryable": false
     },
     "rest": {
@@ -1204,6 +1228,7 @@
     "mcp": {
       "error": "characterization message for UnsafeDestinationError",
       "error_code": "UNSAFE_DESTINATION",
+      "legacy_error_code": "VALIDATION_FAILED",
       "retryable": false
     },
     "rest": {
@@ -1294,6 +1319,7 @@
     "mcp": {
       "error": "characterization message for YamlLimitError",
       "error_code": "INVALID_FRONTMATTER",
+      "legacy_error_code": "VALIDATION_FAILED",
       "retryable": false
     },
     "rest": {

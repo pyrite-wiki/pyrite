@@ -159,3 +159,20 @@ is not").
 The repository's own `.git/config` is still read by a network git command
 (filters, merge drivers), though no credential helper or askpass program from
 any config runs.
+
+**D-N4 (decided (a), 2026-11-21).** A commit Pyrite makes holds only the KB's
+own content (`GitService.commit`), but its parent is the repository's `HEAD`,
+which a commit changing only files outside the KB moves. So a new commit's id,
+publish's `commit_hash` and a repository's `head_commit` depend on history
+outside the KB. That is git's model of a repository, not a read of outside
+bytes, and it is kept: the walk lists these answers in `KNOWN_LIMITS`
+(tests/test_network_calls_borrow_nothing.py), each naming this item, and a row
+that stops differing fails.
+
+**A commit's check and git's read are two steps.** The commit judges each KB
+path by the `KBFiles` rule (a regular file with one name, or an in-KB link
+with a relative target that resolves inside), then git stages and commits the
+accepted names, reading the work tree again. A file swapped for a link or a
+hard link between the two is committed as git then finds it. The swap needs
+write access to the KB's folder on the server, not a network call; a check of
+the new commit's modes against what was accepted logs it (`_commit_tripwire`).

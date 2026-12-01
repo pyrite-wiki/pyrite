@@ -43,7 +43,11 @@ is due, not parked. An index row that still says parked keeps the task out
 until that sync, even if the file no longer parks it. The most
 important come first, then the oldest. For a caller who may claim, every
 listed task is one `task claim` accepts now. `counts` says how many tasks were left out for each reason, and
-`excluded` names each open one with its reason. `--fields` keeps only the
+`excluded` names each open one with its reason. A dependency written
+`kb:id` (the KB's full name or its shortname, as in a link) is resolved in
+that KB when you may read it; a KB you may not read counts as one that does
+not exist, so the task stays `blocked`. A shortname comes from `config.yaml`:
+a KB added with `pyrite kb add` has none, so name it in full. `--fields` keeps only the
 keys you name, plus `id` and `kb_name`. MCP `task_list` takes `dispatchable`
 and `fields`; REST takes `?dispatchable=true&fields=...`.
 
@@ -51,6 +55,33 @@ and `fields`; REST takes `?dispatchable=true&fields=...`.
 pyrite task create "Write outro" -k test-kb --priority 8
 pyrite task list -k test-kb --dispatchable --fields id,priority
 ```
+
+### Assignees, parents, and direct claims
+
+Dispatch is deliberately stricter than a direct claim. With an otherwise open,
+unparked task, resolved dependencies and a readable file, these are the outcomes
+for the local operator (`pyrite task claim`):
+
+| Assignee or parent shape | Dispatchable list | Direct claim |
+|---|---|---|
+| Assignee absent, empty or only whitespace; no children | Listed | Accepted |
+| Plain-name assignee, such as `mark`; no children | Held back: `assigned` | Accepted |
+| Agent assignee, such as `agent:x`; no children | Held back: `assigned` | Accepted |
+| Account assignee, such as `user:holder`; no children | Held back: `assigned` | Accepted by the local operator |
+| All children resolved (`done` or `cancelled`) | Not open: derived completion | Refused: nothing left to claim |
+| Some children still open | Held back: `has_children` | Accepted |
+
+`assigned` keeps an existing assignment out of the automatic queue; `has_children`
+sends workers to the children instead of their parent. These are queue exclusions,
+not claim refusals. Each held-back open task appears in `excluded` with that
+reason. A parent whose children are all resolved counts as `not_open` in `counts`
+and does not appear in `excluded`, which contains only open tasks.
+
+For an account-held task, the holder rule still applies outside the local
+operator's CLI: a different account or an unidentified caller cannot replace a
+`user:` assignee; the holder can. Dispatch excludes the assignment regardless of
+who asks. The table assumes no other exclusion applies; when several do, the
+listing reports its first reason, not every reason.
 
 ## Park a task until a date
 
@@ -132,6 +163,56 @@ KB's own `state_machine` where its `kb.yaml` declares one for tasks, else the
 core table. `--walk` follows that same workflow, so a declared table's
 intermediate states are walked and recorded too.
 
+### The holder rule holds on every write path
+
+The rule finish, park and unpark follow is not theirs alone: every write to a
+task file meets it, whichever surface makes it (CLI `update -f` and `task
+update`, MCP `kb_update` and `task_update`, REST `PATCH` and `PUT
+/api/entries/{id}`, the task commands). A held task's holder-governed fields
+change only through its holder, or through the operator:
+
+- a status moving into a completed status. `done`, and any state the KB's
+  declared `state_machine` makes terminal (a declared state no transition
+  leaves), follows finish: holder only, and a task nothing holds is not
+  completed this way. `cancelled` follows park: holder only while the task is
+  held, open to anyone when nothing holds it (that is how an unheld task is
+  retired);
+- any park key (`parked_awaiting`, `park_kind`, `retest_after`) set or
+  cleared, at the top level or under `metadata:`: holder only while held;
+- the assignee of a held task, whoever it names (an account or a label).
+
+A done or cancelled task takes no new park value; a stale one can be
+cleared. A refusal is `FORBIDDEN` (403 over REST) and the file keeps its bytes.
+
+Removing a task file follows the rule `cancelled` follows, on CLI `delete`, MCP
+`kb_delete`, REST `DELETE /api/entries/{id}` and a delete in a change set:
+while the file being removed names an assignee (a `done` or `cancelled` task
+that still names one included), only its holder or the operator removes it,
+and a task nothing holds can be removed by any caller who may write the KB.
+The rule is judged on every file the delete would remove before the first
+goes, and the files removed are the bytes judged: if any of them changes
+before the removal, the delete is refused as `CONFLICT` (retry it). A refusal
+before the first file is removed leaves every file and the entry's index row in
+place; an OS error on the unlink of a later file can leave a multi-file delete
+partial, answered as `STORAGE_ERROR` (not retryable) with the index row kept.
+
+The operator is the local process (the CLI, the admin CLI, stdio MCP), a
+caller on an instance with auth off, and every operator API key. A signed-in
+account is never the operator, whatever its role: an admin signed in to the
+web app is held to the rule like any other account. The operator passes the
+generic updates without a flag; the task commands ask it for
+`--operator-override`. Over the network a task whose assignee is a label (such
+as `agent:worker`) is held by no account, so only the operator completes,
+parks or reassigns it.
+
+In a KB whose writes land in a change set (`landing: review`), the holder is
+read from the caller's own copy of the task. That copy can be stale; a stale
+holder is caught by an admin's review in the merge queue. Merging or rejecting
+a change set takes the admin role (a signed-in admin, who is not the operator,
+or an operator API key at that role), and the merge does not judge the task
+changes again by the holder rule: the admin reading the change set is the
+check.
+
 ```bash
 pyrite task create "Fix typo" -k test-kb
 pyrite task start fix-typo -k test-kb --assignee alice
@@ -197,7 +278,8 @@ record each one.
 A parent's completion is derived from its children. Completing the children
 makes the derived result complete without rewriting the parent's stored
 status. Read both the stored status and `derived`; do not infer parent
-completion from a stored status alone. Use `task get` to inspect a single task.
+completion from a stored status alone. `task status` is a deprecated alias;
+new workflows use `task get`.
 
 A cancelled child does not count toward its parent's completion. A parent is
 complete by its children only when at least one child is `done` and every

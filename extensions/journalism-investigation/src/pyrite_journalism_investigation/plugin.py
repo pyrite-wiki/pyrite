@@ -1367,6 +1367,8 @@ class JournalismInvestigationPlugin:
         ones among them that are readable. `None` still means every KB for an
         unscoped caller (global admin, operator API key, local stdio).
         """
+        from pyrite.utils.kb_files import config_roots, entries_for_caller
+
         from .cross_kb_search import correlate_results, cross_kb_search
 
         kb_names = self._scoped_kb_names(args.get("kb_names"), readable_kbs)
@@ -1382,6 +1384,11 @@ class JournalismInvestigationPlugin:
                 entry_type=args.get("entry_type"),
                 limit=args.get("limit", 50),
             )
+            # Each row's location as the caller may see it: inside its KB for
+            # a network caller (``kb_files.entries_for_caller``).
+            roots = config_roots(self._get_config())
+            for group in result.get("groups", []):
+                group["results"] = entries_for_caller(group.get("results", []), roots)
 
             if args.get("correlate"):
                 flat = [r for g in result["groups"] for r in g["results"]]

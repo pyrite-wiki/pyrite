@@ -651,8 +651,11 @@ def init_kb(
     and runs initial indexing. Zero interactive prompts.
     """
     from ..config import KBConfig, load_config, save_config
+    from ..exceptions import UnsafeDestinationError
     from ..services.kb_service import KBService
-    from ..utils.yaml import dump_yaml_file, load_yaml_file
+    from ..utils.errors import cli_error_from
+    from ..utils.no_follow import NoFollowWriter, no_link
+    from ..utils.yaml import dump_yaml_text, load_yaml_file
     from .context import open_index_db
 
     path = path.expanduser().resolve()
@@ -672,8 +675,15 @@ def init_kb(
 
         input_file_or_exit(schema_file, "Schema file", output_format)
 
-    # Idempotency: if kb.yaml exists, warn and return
+    # A link at kb.yaml (dangling or not) is refused, never followed or
+    # taken for an existing KB: the one file init writes stays inside `path`.
     kb_yaml_path = path / "kb.yaml"
+    try:
+        no_link(kb_yaml_path)  # `path` is resolved: only a link at kb.yaml differs
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, output_format)
+
+    # Idempotency: if kb.yaml exists, warn and return
     if kb_yaml_path.exists():
         result = {
             "status": "exists",
@@ -721,7 +731,10 @@ def init_kb(
         "policies": preset.get("policies", {}),
         "validation": preset.get("validation", {}),
     }
-    dump_yaml_file(kb_yaml_data, kb_yaml_path)
+    try:
+        NoFollowWriter(path).put_text("kb.yaml", dump_yaml_text(kb_yaml_data))
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, output_format)
 
     # Register KB in config
     config = load_config()

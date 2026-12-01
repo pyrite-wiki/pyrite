@@ -72,6 +72,20 @@ presented decides, in the order `Authorization: Bearer`, `X-API-Key`,
 `?api_key` (REST and socket only), `pyrite_session` cookie; nothing weaker is
 consulted. A REST 401 caused by the cookie clears it (it is `httponly`).
 
+The `/auth` routes that need a signed-in user (`/auth/me`, GitHub connect,
+status and disconnect, the connect leg of the OAuth callback, `/auth/api-keys`,
+`/auth/invite-codes`) ask the same resolver through `credentials.resolve_session`
+(`auth_endpoints.session_user` raises its refusal): *failed* is
+401 (clearing a failing cookie), and a verified operator key or *none* gets the
+route's no-session answer, never the user of a cookie behind the key. `/auth`
+does not read `?api_key`. Register, login, config and the OAuth start read no
+credential; logout reads the cookie only to end that session.
+`tests/test_auth_routes_decide_through_the_one_resolver.py` pins this, and its
+structural scan fails on a direct hand read of a cookie or of the `Authorization` /
+`X-API-Key` headers in `pyrite/server` and `extensions/*/src` outside `credentials.py`,
+but the reviewed few (the Origin rule, the OAuth binding cookie, logout); the forms it
+does not see are listed in the scan's comment.
+
 ## REST Endpoints
 
 Mounted at `/auth` (outside `/api` prefix) via `auth_endpoints.py`:

@@ -3,7 +3,8 @@
 export interface KBInfo {
 	name: string;
 	type: string;
-	path: string;
+	/** The KB's root: absent for every network caller, so the web UI never has it. */
+	path?: string;
 	entries: number;
 	indexed: boolean;
 	source: string;
@@ -25,7 +26,8 @@ export interface KBHealthResponse {
 	name: string;
 	healthy: boolean;
 	path_exists: boolean;
-	path: string;
+	/** Absent for every network caller. */
+	path?: string;
 	file_count: number;
 	entry_count: number;
 	last_indexed: string | null;
@@ -126,7 +128,8 @@ export interface EntryResponse {
 	sources: Record<string, unknown>[];
 	outlinks: Record<string, unknown>[];
 	backlinks: Record<string, unknown>[];
-	file_path: string;
+	/** The entry's path inside its KB; absent when it lies outside the KB root. */
+	file_path?: string;
 	created_at?: string;
 	updated_at?: string;
 }
