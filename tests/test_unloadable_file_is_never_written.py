@@ -754,8 +754,9 @@ CALL_SITES: dict[str, tuple[str, object]] = {
     "pyrite/storage/repository.py::KBRepository.save": (SAFE, "a create: the target is absent"),
     "pyrite/services/schema_service.py::SchemaService.migrate_entries": (
         SAFE,
-        "an explicit repair command on raw values (ADR-0042 decisions 7, 8a point 4); no model, "
-        "validator or hook",
+        "an explicit repair command on raw values (ADR-0042 decisions 7, 8a point 4); it loads "
+        "strictly (load_entry_from_bytes) before it writes, so a file that does not load is "
+        "refused, and it runs no hook",
     ),
     "extensions/software-kb/src/pyrite_software_kb/cli.py::sw_migrate_standards": (
         SAFE,
