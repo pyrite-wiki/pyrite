@@ -18,7 +18,7 @@ asserts that `[Unreleased]` stays empty.
 A security release, with the public fixes of the last two weeks. A network caller (REST, MCP over HTTP) is told no server filesystem path and gets Pyrite's own classification of a git outcome, never git's output. A commit Pyrite makes holds only the KB's own content and says what it left out. Every write and removal of a task file meets the holder rule. Export writes stay inside the folder you chose, the entry version route answers only recorded versions, git hosts are compared in one ASCII form, and the `/auth` routes decide who the caller is through the same resolver as `/api`, `/mcp` and `/ws`. Also new: `pyrite task start`, `task park`, `task list --dispatchable`, `pyrite search --batch` and REST task finish.
 
 **Upgrade notes.**
-- The deprecations scheduled for 0.27 are removed in this release (#1901): `pyrite export --format`/`-f` (use `--target`), `-f` as `--format` on the `task` commands, `pyrite task status` (use `task get`), the search `distance` key (read `similarity`), MCP `legacy_error_code` (match `error_code`) and the old mixed guidance keys in `orient`. `pyrite sw standards`, `db.conn`, `FRONTMATTER_ALIASES` and the global `git_identity` fallback for network commits now leave in 0.28.
+- The deprecations scheduled for 0.27 still work in 0.26.5 and still warn: `pyrite export --format`/`-f` (use `--target`), `-f` as `--format` on the `task` commands, `pyrite task status` (use `task get`), the search `distance` key (read `similarity`), MCP `legacy_error_code` (match `error_code`) and the old mixed guidance keys in `orient`. They leave in 0.27. `pyrite sw standards`, `db.conn`, `FRONTMATTER_ALIASES` and the global `git_identity` fallback for network commits now leave in 0.28.
 - `pyrite kb commit` (and MCP `kb_commit`, REST commit and publish, a worktree submission) commits only the KB; links out of the KB, absolute-target links and hard-linked files are left uncommitted and listed in `skipped`. Commit `paths` are KB-relative literal names, not patterns.
 - `pyrite kb commit` prints JSON by default (`--format rich` for text) and may exit `3` (committed, a change left out) or `1` (changes left out, nothing committed) where it exited `0`. A worktree submission that would leave a change out is refused and commits nothing.
 - A network caller gets an entry's `file_path` as its KB-relative path, and no KB `path`. Python code that embeds Pyrite and binds nothing is treated as a network caller; bind `pyrite.services.acting.local_process(True)` for absolute paths.
@@ -220,14 +220,6 @@ The pyrite-dev skill now carries the public-surface rules (no one-step removals,
 - Removed the unused backend and `PyriteDB` methods `get_all_backlinks_for_kb`, `get_all_outlinks_for_kb` and `get_all_sources_for_kb` (#1434). The bulk link rows no longer matched the documented per-entry results. Callers should use the existing per-entry readers (`get_backlinks`, `get_outlinks`, or entry reads with sources) instead; link reads retain their explicit `readable_kbs` scope.
 
 - Remove dead `TaskService` writers `unblock_dependents` and `aggregate_evidence_to_parent`, which have no callers on any surface and wrote entries other than the target entry (#1847).
-
-- **Removed deprecations scheduled for 0.27 (#1901):**
-  - `pyrite export --format` and `-f` alias for `--target` (now exit 2 as usage errors; calls passing `--format` / `-f` on `export` still emit the usage error as JSON; use `--target`).
-  - `-f` as a short form of `--format` on `pyrite task` commands (now exits 2 as a usage error; use `--format` or `PYRITE_FORMAT`).
-  - `pyrite task status` (now exits 2 as a usage error; use `pyrite task get`).
-  - Vector search `distance` key on semantic and hybrid result rows (read `similarity` instead; passing `distance` in `fields` now reports it as unmatched).
-  - `orient`'s deprecated `schema.guidelines`, `schema.goals`, `schema.evaluation_rubric`, per-type `ai_instructions`, `guidelines`, `goals` and `evaluation_rubric` under `schema.types`, and top-level `guidelines` (read `kb_authored` for the KB's text and `pyrite_guidance` for Pyrite's defaults, or `kb_schema` for a type's merged schema and default instructions; `kb_authored.notice` and `detail=brief`'s `detail_note` no longer mention those keys).
-  - MCP `legacy_error_code` on refusal responses (match `error_code` instead).
 
 The root `.env.example` and the example YAML config at the repository root are gone: no setting read them (they held upstream variable names and a stale model id). `docs/configuration.md` is the reference for `PYRITE_*` settings and the config file.
 
