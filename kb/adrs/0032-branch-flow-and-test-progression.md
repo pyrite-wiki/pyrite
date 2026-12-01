@@ -141,7 +141,7 @@ layer repeats work a cheaper layer already did.
 
 **Superseded 2026-11-19 (#362).** The pre-push hook now selects the core plus
 affected tests; the full suite is an explicit `PYRITE_PUSH_FULL=1` request.
-[CONTRIBUTING: Git hooks](../../../CONTRIBUTING.md#branches-hooks-and-pull-requests)
+[CONTRIBUTING: Branches, hooks and pull requests](../../CONTRIBUTING.md#branches-hooks-and-pull-requests)
 is the current statement of the commit and push stages.
 
 ### 3a. The value chain (amended 2026-09-18)
@@ -166,7 +166,7 @@ is waste; a step that could tell us something new and does not is a gap.
 on the commit about to land; the push after that verified queue run checks
 Python 3.11 and 3.12. Other pushes check all three supported interpreters.
 The current event matrix and verification contract live in
-[CONTRIBUTING: Running the tests](../../../CONTRIBUTING.md#running-the-tests),
+[CONTRIBUTING: Running the tests](../../CONTRIBUTING.md#running-the-tests),
 under "When to test what" and "A verified commit is not tested again at the push".
 
 Consequences: the Python matrix runs one interpreter on pull requests and all
