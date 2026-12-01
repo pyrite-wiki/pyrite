@@ -844,10 +844,9 @@ def _url_prefix_host(prefix: str, transport: str) -> str | None:
     return host or None
 
 
-#: Printable ASCII a server may still read as another path: "%" (decoded once,
-#: twice, or as overlong UTF-8), a backslash (read as "/"), and ";" (a
-#: path-parameter separator some server stacks strip, so "..;" is read as ".."
-#: and "team;x" as "team").
+#: The printable ASCII characters a plain URL path may not hold: "%", a
+#: backslash and ";" (`url_path_is_plain`). A plain path is compared exactly
+#: as written.
 _URL_PATH_REREAD = "%\\;"
 
 
@@ -879,17 +878,16 @@ def _url_prefixes(item: dict, host: str, transport: str, where: str) -> tuple[st
             path = ""  # not a URL: the host rule below names it
         if "%" in path:
             raise ValueError(
-                f"{where}.url_prefixes: {prefix!r} has a percent-encoded character ('%') "
-                "in its path; write the path plainly (a server may decode it into "
-                "another path)"
+                f"{where}.url_prefixes: {prefix!r} has '%' in its path; a prefix's path "
+                "must be plain ASCII: printable, with no '%', backslash, ';' or './..' "
+                "segment"
             )
         bad = _unplain_url_path_char(path)
         if bad is not None:
             raise ValueError(
-                f"{where}.url_prefixes: {prefix!r} has {bad!r} in its path, which a server "
-                "may read as another path (a non-ASCII letter or look-alike separator, a "
-                "backslash, ';', or a control character); write the path in plain ASCII "
-                "without them"
+                f"{where}.url_prefixes: {prefix!r} has {bad!r} in its path; a prefix's "
+                "path must be plain ASCII: printable, with no '%', backslash, ';' or "
+                "'./..' segment"
             )
         # After the path checks: the path is plain ASCII. Say whether a
         # non-ASCII character is in the host or the user before it; one

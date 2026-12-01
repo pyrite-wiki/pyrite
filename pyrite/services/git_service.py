@@ -2494,10 +2494,9 @@ class GitService:
         here, there = GitService._endpoint(url, True), GitService._endpoint(prefix, True)
         if here is None or there is None or here != there:
             return False
-        # Either path not plain ASCII ("%", a non-ASCII look-alike of "/" or
-        # ".", a backslash, ";"): a server may decode, fold or strip it into a
-        # separator or a dot segment, so the path compared here would not be
-        # the path served. Not normalised, refused (`url_path_is_plain`).
+        # Both paths must be plain (`url_path_is_plain`): printable ASCII with
+        # no "%", backslash or ";". Only a plain path is compared, exactly as
+        # written and never normalised; any other path is under no prefix.
         if not (
             url_path_is_plain(GitService._remote_path(url))
             and url_path_is_plain(GitService._remote_path(prefix))
