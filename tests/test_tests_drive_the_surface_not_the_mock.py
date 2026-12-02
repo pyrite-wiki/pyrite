@@ -202,10 +202,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         2,
         "behind CliRunner: url_checker.URLChecker.check_url, url_checker.URLChecker.collect_urls",
     ),
-    "tests/test_kb_bulk_create_description.py": (
-        1,
-        "behind PyriteMCPServer, _dispatch_tool: kb_service.build_entry",
-    ),
     "tests/test_kb_export_read_scoping.py": (
         3,
         "behind TestClient: export_service.ExportService.export_kb_to_repo; and, through "
@@ -345,7 +341,7 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
 # 53: tests/test_network_calls_borrow_nothing.py (T0's canary walk, re-landed on
 # dev after this count was set) requests the shared fault-injection fixture,
 # whose loop patch is already listed in its own file above. Not a new patch.
-ALLOWLIST_SIZE = 53  # lower it with every file removed; never raise it
+ALLOWLIST_SIZE = 52  # lower it with every file removed; never raise it
 
 
 def _is_service_path(dotted: str) -> bool:
