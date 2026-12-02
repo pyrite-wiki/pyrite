@@ -2,45 +2,19 @@
 Tests for starred/pinned entries feature (backlog item #9).
 """
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
-fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-from fastapi.testclient import TestClient
-
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBType
 from pyrite.models import EventEntry
-from pyrite.server.api import create_app, get_config, get_db, get_index_mgr
-from pyrite.storage.database import PyriteDB
-from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def starred_env():
+def starred_env(make_client):
     """Create test environment for starred entries tests."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
 
-        events_path = tmpdir / "events"
-        events_path.mkdir()
-
-        events_kb = KBConfig(
-            name="test-events",
-            path=events_path,
-            kb_type=KBType.EVENTS,
-        )
-
-        config = PyriteConfig(
-            knowledge_bases=[events_kb],
-            settings=Settings(index_path=db_path),
-        )
-
-        # Create sample entries
-        events_repo = KBRepository(events_kb)
+    def seed(config):
+        events_repo = KBRepository(config.get_kb("test-events"))
         for i in range(3):
             event = EventEntry.create(
                 date=f"2025-01-{10 + i:02d}",
@@ -51,24 +25,8 @@ def starred_env():
             event.tags = ["test"]
             events_repo.save(event)
 
-        db = PyriteDB(db_path)
-        index_mgr = IndexManager(db, config)
-        index_mgr.index_all()
-
-        app = create_app(config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-        app.dependency_overrides[get_index_mgr] = lambda: index_mgr
-
-        client = TestClient(app)
-
-        yield {
-            "client": client,
-            "config": config,
-            "db": db,
-        }
-
-        db.close()
+    client, config, db = make_client(kb_name="test-events", kb_type=KBType.EVENTS, seed=seed)
+    return {"client": client, "config": config, "db": db}
 
 
 class TestStarEntry:
