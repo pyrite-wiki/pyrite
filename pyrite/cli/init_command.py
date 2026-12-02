@@ -677,7 +677,6 @@ def init_kb(
         from ..utils.errors import cli_error_from
 
         exc = KBAlreadyExistsError(f"KB '{kb_name}' already exists")
-        exc.suggestion = "Choose another name, or run `pyrite kb list` to see the registered path."
         cli_error_from(exc, output_format)
 
     if schema_file is not None:
