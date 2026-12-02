@@ -77,22 +77,29 @@ pyrite kb list
 ```
 
 `kb list` gives each KB's `path`: those are `<kb-dir>` and `<queue-dir>`.
-Commit only inside a git work tree:
+Find the repository each one is in:
 
 ```bash
-git -C <kb-dir> rev-parse --is-inside-work-tree
+git -C <kb-dir> rev-parse --show-toplevel
+git -C <queue-dir> rev-parse --show-toplevel
 ```
 
-If that fails, skip the commit and say so in the report. Otherwise stage the
-two KB directories by name, and commit only them, naming the tickets closed:
+Commit only when both print the same path: that path is `<repo>`. If either
+fails, or they differ, skip the commit and say so in the report. Otherwise
+write the message to `<message-file>` (the file `loop.sh` names, or one from
+`mktemp`), for example `research tick 2: closed who-coined-x, what-is-y`, and
+stage and commit the two directories by name, in that repository:
 
 ```bash
-git add <kb-dir> <queue-dir>
-git commit -m "<message>" -- <kb-dir> <queue-dir>
+git -C <repo> add -- <kb-dir> <queue-dir>
+git -C <repo> commit -F <message-file> -- <kb-dir> <queue-dir>
 ```
 
-A message such as `research tick 2: closed who-coined-x, what-is-y`. Nothing
-else is staged or committed, and the conductor never pushes.
+Every git step names `<repo>`, so it acts on the KB's repository wherever
+the agent stands. Nothing else is staged or committed, changes the person
+staged themselves stay staged, and the conductor never pushes. Under
+`loop.sh`, these four commands, with the paths filled in, are the only git
+commands the agent is allowed to run.
 
 > **Design.** Pyrite does not replace git: each tick is one reviewable commit
 > of exactly the files the workers changed (P3).
@@ -130,7 +137,11 @@ tick should run.
 ```
 
 `loop.sh` calls `${AGENT_CMD:-claude -p}` once per tick with this skill's
-prompt, `--max-budget-usd` and an `--allowedTools` list (override with
-`ALLOWED_TOOLS`, comma-separated). For another agent, set `AGENT_CMD` to a
-wrapper that accepts those flags. It never skips permission prompts: a tool
-not on the list is refused.
+prompt, `--max-budget-usd` and an `--allowedTools` list. It never skips
+permission prompts: a tool not on the list is refused. Its default list allows
+`pyrite`, file reads and writes, web fetch and search, and sub-agents. For git
+it allows only the four commands of step 4, each as an exact string with the
+paths it resolved, and none at all when the two directories are not in one
+work tree (or a path has a space). So the agent cannot push, reset, clean,
+`add -A` or `commit -a`. Set `ALLOWED_TOOLS` (comma-separated) to replace the
+list. For another agent, set `AGENT_CMD` to a wrapper that accepts those flags.

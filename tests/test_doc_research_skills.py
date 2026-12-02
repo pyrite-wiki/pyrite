@@ -300,18 +300,94 @@ def test_the_worker_never_runs_git():
         assert verb in never
 
 
+def _conductor_git_lines():
+    """The git command lines in the conductor's fenced blocks."""
+    lines = []
+    for block in re.findall(r"```bash\n(.*?)```", _text(CONDUCTOR), re.S):
+        lines += [ln.strip() for ln in block.splitlines() if ln.strip().startswith("git ")]
+    return lines
+
+
 def test_the_conductor_stages_explicit_paths_only():
-    # loop.sh grants the agent `Bash(git add:*)` as a permission rule; that is
-    # not a command, so it is left out of the scan.
-    loop = _text(LOOP).replace("Bash(git add:*)", "")
-    adds = re.findall(r"git add[^`\n]*", _text(CONDUCTOR) + loop)
+    adds = re.findall(r"git(?: -C \S+)? add\b[^`\n]*", _text(CONDUCTOR))
     assert adds, "the conductor must show its git add"
     for add in adds:
-        args = add.split()[2:]
+        args = add.split("add", 1)[1].split()
         assert args, add
         assert not {"-A", "-u", ".", "--all", "--update"} & set(args), add
-        assert all(a.startswith("<") for a in args), f"stage named paths only: {add}"
-    assert "git add" not in loop, "loop.sh never stages: the conductor agent does"
+        assert all(a.startswith("<") or a == "--" for a in args), f"stage named paths only: {add}"
+    loop = _text(LOOP)
+    assert not re.search(r"^\s*git\b.*\b(add|commit|push)\b", loop, re.M), (
+        "loop.sh never stages or commits: the conductor agent does"
+    )
+
+
+def test_every_conductor_git_step_names_its_repository():
+    # A step run in the cwd would act on whatever repository the agent stands in,
+    # not the one the KB lives in.
+    lines = _conductor_git_lines()
+    assert len(lines) == 4, lines
+    for line in lines:
+        assert line.startswith("git -C <"), f"git step without -C: {line}"
+    assert [ln.split()[3] for ln in lines] == ["rev-parse", "rev-parse", "add", "commit"]
+
+
+def test_the_conductor_commit_steps_touch_only_the_two_dirs_of_their_repo(tmp_path):
+    repo, elsewhere = tmp_path / "repo", tmp_path / "elsewhere"
+    for path in (repo, elsewhere):
+        path.mkdir()
+        _git(path, "init", "-q")
+        (path / "seed.txt").write_text("seed\n")
+        _git(path, "add", "seed.txt")
+        _git(path, "commit", "-q", "-m", "seed")
+    for name in ("kb", "q"):
+        (repo / name).mkdir()
+        (repo / name / "entry.md").write_text(f"{name}\n")
+    (repo / "seed.txt").write_text("staged by the reader\n")
+    _git(repo, "add", "seed.txt")
+    message = tmp_path / "message.txt"
+    message.write_text("research tick 1: closed who-coined-x\n")
+    top = _git(repo / "kb", "rev-parse", "--show-toplevel").strip()
+    values = {
+        "<repo>": top,
+        "<kb-dir>": str(repo / "kb"),
+        "<queue-dir>": str(repo / "q"),
+        "<message-file>": str(message),
+    }
+    for line in _conductor_git_lines():
+        for old, new in values.items():
+            line = line.replace(old, new)
+        assert "<" not in line, line
+        # Run from another repository: the steps must not depend on the cwd.
+        out = subprocess.run(
+            shlex.split(line), cwd=elsewhere, capture_output=True, text=True, timeout=60
+        )
+        assert out.returncode == 0, (line, out.stderr)
+        if "rev-parse" in line:
+            assert out.stdout.strip() == top
+    committed = _git(repo, "show", "--name-only", "--format=%s", "HEAD").split()
+    assert committed[:4] == ["research", "tick", "1:", "closed"]
+    assert sorted(committed[5:]) == ["kb/entry.md", "q/entry.md"]
+    assert _git(repo, "diff", "--cached", "--name-only").split() == ["seed.txt"]
+    assert _git(elsewhere, "rev-list", "--count", "HEAD").strip() == "1"
+
+
+def _git(cwd, *args):
+    return subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+        env={
+            **os.environ,
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.org",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.org",
+        },
+    ).stdout
 
 
 # --- loop.sh: bounds enforced before any agent starts -----------------------
@@ -345,8 +421,9 @@ def _run_loop(tmp_path, *args, closes=False):
         'pyrite task start "$id" -k q -a agent:stub >/dev/null\n'
         'pyrite task finish "$id" -k q --by agent:stub >/dev/null\n'
     )
+    # One line per call; arguments separated by \x1f so spaces inside one survive.
     stub.write_text(
-        '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> '
+        "#!/usr/bin/env bash\n{ printf '%s\\037' \"$@\"; printf '\\n'; } >> "
         + shlex.quote(str(calls))
         + "\n"
         + (close if closes else "")
@@ -366,7 +443,7 @@ def _run_loop(tmp_path, *args, closes=False):
         timeout=300,
     )
     made = calls.read_text().splitlines() if calls.exists() else []
-    return result, made
+    return result, [line.rstrip("\x1f").split("\x1f") for line in made]
 
 
 @pytest.fixture
@@ -419,10 +496,87 @@ def test_loop_passes_budget_and_tools_and_stops_on_a_tick_that_closes_nothing(
     result, calls = _run_loop(tmp_path, "--ticks", "3", "--budget", "0.5")
     assert result.returncode == 0, result.stderr
     assert len(calls) == 1, calls
-    assert "--max-budget-usd 0.5" in calls[0]
-    assert "--allowedTools" in calls[0]
-    assert "kb-research-conductor" in calls[0]
+    argv = calls[0]
+    assert argv[argv.index("--max-budget-usd") + 1] == "0.5"
+    assert "--allowedTools" in argv
+    assert "kb-research-conductor" in argv[0]
     assert "closed nothing" in result.stdout
+
+
+def _allowed_tools(argv):
+    return argv[argv.index("--allowedTools") + 1 :]
+
+
+# Shapes the default allow-list must never admit, as whole git commands.
+FORBIDDEN_GIT = [
+    "push",
+    "reset",
+    "clean",
+    "checkout",
+    "add -A",
+    "add -u",
+    "add .",
+    "add --all",
+    "commit -a",
+    "commit --all",
+    "commit -am",
+]
+
+
+def test_default_allow_list_admits_only_the_conductors_exact_git_steps(empty_queue, tmp_path):
+    _git(tmp_path, "init", "-q")
+    _seed(empty_queue, 1)
+    result, calls = _run_loop(tmp_path)
+    assert result.returncode == 0, result.stderr
+    argv = calls[0]
+    git_rules = [t for t in _allowed_tools(argv) if t.startswith("Bash(git")]
+    top = _git(tmp_path, "rev-parse", "--show-toplevel").strip()
+    kb_dir, q_dir = str(tmp_path / "kb"), str(tmp_path / "q")
+    expected = {
+        f"Bash(git -C {kb_dir} rev-parse --show-toplevel)",
+        f"Bash(git -C {q_dir} rev-parse --show-toplevel)",
+        f"Bash(git -C {top} add -- {kb_dir} {q_dir})",
+    }
+    commit = [r for r in git_rules if " commit " in r]
+    assert len(commit) == 1, git_rules
+    assert set(git_rules) - set(commit) == expected
+    assert re.fullmatch(
+        rf"Bash\(git -C {re.escape(top)} commit -F \S+ -- {re.escape(kb_dir)} {re.escape(q_dir)}\)",
+        commit[0],
+    ), commit[0]
+    for rule in git_rules:
+        assert "*" not in rule, f"a git rule with a wildcard admits more than the skill: {rule}"
+        words = rule[len("Bash(git ") : -1].split()
+        sub = words[2:]  # after -C <dir>
+        for bad in FORBIDDEN_GIT:
+            assert sub[: len(bad.split())] != bad.split(), rule
+        assert sub[0] in {"rev-parse", "add", "commit"}, rule
+    # The prompt hands the agent the same exact commands.
+    for rule in git_rules:
+        if " add " in rule or " commit " in rule:
+            assert rule[len("Bash(") : -1] in argv[0]
+
+
+def test_default_allow_list_grants_no_git_outside_a_work_tree(empty_queue, tmp_path):
+    _seed(empty_queue, 1)
+    result, calls = _run_loop(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert not [t for t in _allowed_tools(calls[0]) if "git" in t]
+    assert "skip the commit" in calls[0][0]
+
+
+def test_default_allow_list_grants_no_git_when_the_dirs_are_in_two_repos(empty_queue, tmp_path):
+    _git(tmp_path / "kb", "init", "-q")
+    _git(tmp_path / "q", "init", "-q")
+    _seed(empty_queue, 1)
+    result, calls = _run_loop(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert not [t for t in _allowed_tools(calls[0]) if "git" in t]
+    assert "skip the commit" in calls[0][0]
+
+
+def test_loop_source_has_no_wildcard_git_rule():
+    assert not re.search(r"Bash\(git[^)]*\*", _text(LOOP))
 
 
 def test_loop_stops_at_the_tick_cap(empty_queue, tmp_path):
