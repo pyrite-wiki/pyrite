@@ -3355,9 +3355,9 @@ class PyriteMCPServer:
         Empty for an unregistered tool (refused on its own) and a free-form
         one. Beside the tool's declared keys:
 
-        - On a read tool, every KB argument name (`KB_ARGUMENT_NAMES`): the
-          resolver and the read check run on each KB a call names under any
-          of them, so naming one narrows what the caller may be served.
+        - On a read tool, only its declared keys (#2053): any undeclared
+          KB argument name (e.g. `kb` on `kb_orient`) is still access-checked
+          by the dispatcher, and is reported in `ignored_arguments`.
         - On a write tool, every argument the caller sent must decide the
           call or be refused (round 1 on #1774). A KB argument name the tool
           does not declare is access-checked and then dropped: the write
@@ -3377,9 +3377,7 @@ class PyriteMCPServer:
         if declared is None:
             return []
         accepted = set(declared)
-        if self._tool_tiers.get(name, "read") == "read":
-            accepted.update(KB_ARGUMENT_NAMES)
-        else:
+        if self._tool_tiers.get(name, "read") != "read":
             accepted.update(MARKER_KEYS)
             if not accepted & set(KB_ARGUMENT_NAMES):
                 accepted.update(KB_ARGUMENT_NAMES)

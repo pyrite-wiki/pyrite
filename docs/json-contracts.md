@@ -225,9 +225,10 @@ argument.
 - **Read tool**: the call runs with its arguments as sent, and the result
   (success or refusal) carries `"ignored_arguments": ["<key>", ...]`, sorted:
   the keys the schema does not declare. The key is absent when there are none.
-  It is not `kb_update`'s `ignored`, which lists keys no update writes. Every
-  KB argument name is accepted on a read tool, since the resolver and the read
-  check run on each KB a call names. Known gap: `task_status` honours
+  It is not `kb_update`'s `ignored`, which lists keys no update writes.
+  Undeclared KB argument names on a read tool (for example `kb` on `kb_orient`)
+  are still access-checked by the dispatcher and reported in
+  `ignored_arguments`. Known gap: `task_status` honours
   `body_limit`/`body_offset` although its schema omits them, so they are
   listed there even though they take effect.
 - **Free-form tool**: a tool whose `inputSchema` sets `additionalProperties`
