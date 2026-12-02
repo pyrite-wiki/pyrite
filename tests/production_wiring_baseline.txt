@@ -28,7 +28,6 @@ get_db 1 tests/test_field_operations_on_every_surface.py
 get_db 1 tests/test_formats.py
 get_db 1 tests/test_get_reads_the_file.py
 get_db 1 tests/test_github_token_storage.py
-get_db 1 tests/test_graph_centrality.py
 get_db 1 tests/test_import_drops_and_reports_managed.py
 get_db 1 tests/test_kb_commit.py
 get_db 1 tests/test_kb_export_read_scoping.py
