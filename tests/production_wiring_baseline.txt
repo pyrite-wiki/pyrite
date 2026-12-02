@@ -32,7 +32,6 @@ get_db 1 tests/test_kb_commit.py
 get_db 1 tests/test_kb_export_read_scoping.py
 get_db 1 tests/test_kb_write_guard_body.py
 get_db 2 tests/test_link_discover_empty.py
-get_db 1 tests/test_llm_usage_endpoints.py
 get_db 1 tests/test_mcp_routes.py
 get_db 3 tests/test_metadata_is_a_spelling_not_a_field.py
 get_db 1 tests/test_oauth_state_binding.py
