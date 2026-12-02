@@ -79,6 +79,7 @@ import secrets
 import stat
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from typing import Literal
 
 from ..exceptions import KBUnreadableError, ValidationError
 from .atomic_write import ABSENT, FileChanged, HardLinked
@@ -376,8 +377,14 @@ def config_roots(config) -> Callable[[str | None], Path | None]:
 #: (:meth:`KBFiles.removal_state`): ``("bytes", data)`` for a regular file
 #: with one name, else ``("name", ...)`` the name's identity (a link, a file
 #: with more than one hard link, anything that is not a regular file); None
-#: for no name.
-RemovalState = tuple[object, ...] | None
+#: for no name. The two shapes are typed exactly, so a ``state[0]`` check
+#: narrows the rest: ``state[3]`` of a "name" state is the file-type bits
+#: from ``stat.S_IFMT``, an int.
+RemovalState = (
+    tuple[Literal["bytes"], bytes | None]
+    | tuple[Literal["name"], int, int, int, int, int, int, int]
+    | None
+)
 
 
 def _removal_state(d: Folder, name: str) -> RemovalState:
