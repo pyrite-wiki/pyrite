@@ -4,8 +4,8 @@ Tests for graph betweenness centrality computation.
 
 import pytest
 
-from pyrite.config import KBType
 from pyrite.models import NoteEntry
+from pyrite.storage.index import IndexManager
 from pyrite.server.endpoints.graph import compute_betweenness_centrality
 from pyrite.storage.repository import KBRepository
 
@@ -148,24 +148,23 @@ class TestBetweennessCentrality:
 @pytest.fixture
 def graph_env(make_client):
     """Create test environment with linked entries for graph centrality tests."""
-
-    def seed(config):
-        repo = KBRepository(config.get_kb("test-notes"))
-        center = NoteEntry(id="center", title="Center Node", body="Hub of the star.")
-        center.add_link("leaf1", relation="related_to", kb="test-notes")
-        center.add_link("leaf2", relation="related_to", kb="test-notes")
-        center.add_link("leaf3", relation="related_to", kb="test-notes")
-        repo.save(center)
-        for i in range(1, 4):
-            leaf = NoteEntry(id=f"leaf{i}", title=f"Leaf {i}", body=f"Leaf node {i}.")
-            repo.save(leaf)
-
-    client, config, db = make_client(kb_name="test-notes", kb_type=KBType.GENERIC, seed=seed)
+    client, config, db = make_client(kb_name="test-notes")
+    notes_kb = config.get_kb("test-notes")
+    repo = KBRepository(notes_kb)
+    center = NoteEntry(id="center", title="Center Node", body="Hub of the star.")
+    center.add_link("leaf1", relation="related_to", kb="test-notes")
+    center.add_link("leaf2", relation="related_to", kb="test-notes")
+    center.add_link("leaf3", relation="related_to", kb="test-notes")
+    repo.save(center)
+    for i in range(1, 4):
+        leaf = NoteEntry(id=f"leaf{i}", title=f"Leaf {i}", body=f"Leaf node {i}.")
+        repo.save(leaf)
+    IndexManager(db, config).index_all()
     return {
         "client": client,
         "config": config,
         "db": db,
-        "notes_kb": config.get_kb("test-notes"),
+        "notes_kb": notes_kb,
     }
 
 
