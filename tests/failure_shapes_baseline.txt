@@ -215,7 +215,6 @@ broad_except | pyrite/services/kb_service.py | KBService._schema_result | swallo
 broad_except | pyrite/services/kb_service.py | KBService._update | logs-and-re-raises | 1 | re-raises as EntryNotFoundError
 broad_except | pyrite/services/kb_service.py | KBService.add_links | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | pyrite/services/kb_service.py | KBService.bulk_create_entries | boundary-backstop | 1 | puts the failure in an error list or entry of its result
-broad_except | pyrite/services/kb_service.py | KBService.claim_entry | boundary-backstop | 1 | returns an {error} dict to the caller (shape 2)
 broad_except | pyrite/services/kb_service.py | KBService.orient | swallow-to-default | 1 |
 broad_except | pyrite/services/kb_service.py | KBService.publish_changes | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | pyrite/services/kb_service.py | KBService.reconcile_templated_subdirectories | boundary-backstop | 2 | puts the failure in an error list or entry of its result

@@ -5002,17 +5002,9 @@ class KBService:
                     # to it.
                     self._rebuild_claim_row(entry_id, kb_name, seen, file_row, path)
                     continue
-                # Still behind on the last attempt: the row moved under this
-                # claim each time. The file's word, and nothing written.
-                return {
-                    "claimed": False,
-                    "error": (
-                        f"Entry '{entry_id}' changed while it was being claimed "
-                        f"(its file says '{file_row.get('status') or from_status}'); "
-                        "nothing was written. Try again."
-                    ),
-                    "current_status": file_row.get("status") or from_status,
-                }
+                # Still behind on the last attempt (the row moved under this
+                # claim each time): refused with the row's status, as dev
+                # reports a lost swap. Nothing is written.
             # The row was built from these bytes and says otherwise: another
             # claimer holds the swap and has yet to publish.
             current = seen.get("status", from_status) if seen else from_status
