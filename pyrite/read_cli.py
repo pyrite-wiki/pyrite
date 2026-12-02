@@ -16,6 +16,7 @@ from .cli.output import (
     cli_console,
     path_line,
     print_rich_entry_warnings,
+    timeline_table,
     validate_output_format,
 )
 from .cli.output import (
@@ -254,7 +255,7 @@ def timeline(
         help="Output format: rich, json, markdown, csv, yaml",
     ),
 ):
-    """Query timeline events."""
+    """Query dated timeline entries with their types and statuses."""
     svc, db = _get_svc()
     try:
         results = svc.get_timeline(
@@ -273,21 +274,7 @@ def timeline(
             typer.echo(formatted)
             return
 
-        table = Table(title="Timeline Events")
-        table.add_column("Date", style="cyan")
-        table.add_column("Title")
-        table.add_column("Imp", justify="right", style="dim")
-        table.add_column("KB", style="dim")
-
-        for evt in results:
-            table.add_row(
-                evt.get("date", ""),
-                evt.get("title", ""),
-                str(evt.get("importance", "")),
-                evt.get("kb_name", ""),
-            )
-
-        console.print(table)
+        console.print(timeline_table(results))
     except (PyriteError, ValueError) as e:
         _emit_error(str(e), output_format)
         raise typer.Exit(1) from None

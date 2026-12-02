@@ -20,3 +20,6 @@ settle_embed_queue(db) is the single drain, shared by every surface: pyrite-serv
 Two invariants keep embed-status honest. A row leaves the queue only when embed_entry returns truthy: a False return (entry absent from this database, empty body, sqlite-vec missing) raises EmbedRefused and the row is retried, because counting a non-raising False as success deleted work that was never done. And KBService refuses to queue through an overlay/worktree DB, whose writes land in a diff database while embed_queue lives on main -- such a row would name an entry the drain cannot reach.
 
 Draining runs before EmbeddingService.embed_all on the CLI paths, never after: a queued row means the entry changed, and only the drain re-embeds it through upsert_embedding (which replaces the vector); embed_all(force=False) skips anything that already has a vector, stale or not.
+
+For bulk sync and rebuild jobs, [[index-worker]] describes the thread owner,
+job status and shutdown behavior.

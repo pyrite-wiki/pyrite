@@ -289,10 +289,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "classes it watches are held in loop variables (cls.emit, dumper.__init__), so "
         "unresolved; library classes, not services. Measured once helpers were counted",
     ),
-    "tests/test_embedding_prewarm.py": (
-        2,
-        "patches _get_model on a local service instance behind the REST client; unresolved",
-    ),
     "tests/test_ephemeral_kb_name_is_not_a_path.py": (
         2,
         "patches execute_sql on a local service db; unresolved",

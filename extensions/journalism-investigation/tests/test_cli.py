@@ -6,28 +6,21 @@ import pytest
 from pyrite_journalism_investigation.cli import investigation_app
 from typer.testing import CliRunner
 
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.services.kb_service import KBService
-from pyrite.storage.database import PyriteDB
+from tests._world import build_world
 
 runner = CliRunner()
 
 
 @pytest.fixture
-def populated_kb(tmp_path, monkeypatch):
+def populated_kb(tmp_path):
     """Set up a temporary KB with test data for CLI testing."""
-    kb_path = tmp_path / "test-kb"
-    kb_path.mkdir()
-    kb = KBConfig(name="test", path=kb_path, kb_type="journalism-investigation")
-    config = PyriteConfig(
-        knowledge_bases=[kb],
-        settings=Settings(index_path=tmp_path / "index.db"),
-    )
-    db = PyriteDB(tmp_path / "index.db")
+    kb = KBConfig(name="test", path=tmp_path / "test-kb", kb_type="journalism-investigation")
+    world = build_world(tmp_path / "world", kbs=[kb], rest=False)
+    config = world.config
+    db = world.db
     svc = KBService(config, db)
-
-    # Patch load_config to return our test config
-    monkeypatch.setattr("pyrite_journalism_investigation.cli.load_config", lambda: config)
 
     # Create test data
     svc.create_entry(
@@ -72,8 +65,11 @@ def populated_kb(tmp_path, monkeypatch):
         importance=9,
     )
 
-    yield {"config": config, "db": db, "svc": svc}
-    db.close()
+    try:
+        with world.pointed():
+            yield {"config": config, "db": db, "svc": svc}
+    finally:
+        world.close()
 
 
 class TestTimelineCommand:

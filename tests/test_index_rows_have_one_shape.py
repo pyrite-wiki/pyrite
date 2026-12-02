@@ -613,7 +613,7 @@ BACKEND_NOT_ROWS = {
     "get_orphans": "id/title rows",
     "get_all_tags": "tag counts",
     "get_tags_as_dicts": "tag counts",
-    "get_timeline": "a fixed column subset with no metadata, aliases or entry_type",
+    "get_timeline": "a fixed timeline projection with date and location as stored text",
     "get_refs_from": "ref rows",
     "get_refs_to": "ref rows",
     "count_entries_in_folder": "a count",
@@ -960,8 +960,8 @@ STRUCTURAL_ALLOWLIST = {
         "index health compares stored columns with the files; returns findings, not rows"
     ),
     ("pyrite/storage/backends/base_backend.py", "get_timeline"): (
-        "a fixed subset (date, location) with no entry_type, so no declared type applies; "
-        "it returns text, as docs/json-contracts.md says"
+        "the fixed timeline projection returns date and location as stored text "
+        "as documented in docs/json-contracts.md"
     ),
     ("pyrite/storage/kb_ops.py", "get_kb_stats"): "`k.*` is the kb table, not entry rows",
 }

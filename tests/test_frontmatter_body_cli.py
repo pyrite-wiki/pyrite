@@ -187,3 +187,19 @@ def test_qa_validate_warning_quotes_the_exact_body_line(cli_env):
         if item["rule"] == "frontmatter_line_in_body"
     )
     assert "body starts with 'title: \"Probe\"'" in issue["message"]
+
+
+def test_leaked_frontmatter_line_ignores_malformed_yaml_and_propagates_unexpected_errors(
+    monkeypatch,
+):
+    import pyrite.utils.yaml as yaml_mod
+
+    assert leaked_frontmatter_line({"title": "Probe"}, "title: [unclosed") is None
+    assert leaked_frontmatter_line({"null": "foo"}, "null: foo") is None
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(yaml_mod, "load_yaml", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        leaked_frontmatter_line({"title": "Probe"}, "title: Probe")

@@ -83,6 +83,11 @@ Answers "what can I delete and rebuild?", "where does this row come from?",
 
 ## Where the code starts
 
+| Background work | Where to look |
+| --- | --- |
+| Start a bulk index job, poll its status or wait for the thread | [[index-worker]] |
+| Queue an entry for embedding and drain it at startup or from the CLI | [[background-embedding-worker]] |
+
 Components [[storage-layer]], [[index-manager]], [[schema-migrations]],
 [[search-backend-protocol]], [[sqlite-backend]], [[postgres-backend]], [[index-health]]. Paths:
 `pyrite/storage/index.py`, `pyrite/storage/backends/protocol.py`,
