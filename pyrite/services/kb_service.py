@@ -5033,6 +5033,22 @@ class KBService:
         (``_ClaimCheck``)."""
         return _ClaimCheck(self._index_mgr, entry_id, kb_name, assignee, from_status, holder)
 
+    def _claim_file(self, entry_id: str, kb_name: str) -> tuple[Path, bytes, Entry] | None:
+        """The entry's file as a claim reads it: path, bytes and the entry
+        loaded strictly from those bytes; None when there is no KB or no
+        file. Raises ``OSError`` (``HardLinked`` included) from the read and
+        ``FrontmatterError`` (``EntryLoadError`` included) or ``ValueError``
+        from the load."""
+        kb_config = self.get_kb(kb_name)
+        if kb_config is None:
+            return None
+        repo = KBRepository(kb_config)
+        found = repo.read_for_write(entry_id)
+        if found is None:
+            return None
+        path, raw = found
+        return path, raw, repo.load_entry_from_bytes(path, raw)
+
     def _claimable_file_row(
         self, entry_id: str, kb_name: str, check: _ClaimCheck
     ) -> tuple[dict[str, Any] | None, Path | None]:
@@ -5041,23 +5057,15 @@ class KBService:
         judge (no KB, no file, or one whose fault the write reports:
         hard-linked, unparseable, unindexable). Raises what ``check`` raises,
         and ``EntryLoadError`` for a file its declared type cannot load."""
-        kb_config = self.get_kb(kb_name)
-        if kb_config is None:
-            return None, None
-        repo = KBRepository(kb_config)
         try:
-            found = repo.read_for_write(entry_id)
-        except OSError:
-            return None, None
-        if found is None:
-            return None, None
-        path, raw = found
-        try:
-            entry = repo.load_entry_from_bytes(path, raw)
+            read = self._claim_file(entry_id, kb_name)
         except EntryLoadError:
             raise
-        except Exception:
+        except (OSError, ValidationError, ValueError):  # FrontmatterError is one
             return None, None
+        if read is None:
+            return None, None
+        path, raw, entry = read
         try:
             return check(entry, path, raw), path
         except ValueError:  # `row_for`: a file the index cannot store
@@ -5150,20 +5158,14 @@ class KBService:
         swap alone is reversed, as it always was (to ``rollback_assignee``)."""
         from sqlalchemy import text
 
-        kb_config = self.get_kb(kb_name)
         try:
-            if kb_config is not None:
-                repo = KBRepository(kb_config)
-                found = repo.read_for_write(entry_id)
-                if found is not None:
-                    path, raw = found
-                    entry = repo.load_entry_from_bytes(path, raw)
-                    row = self._index_mgr.row_for(
-                        entry, kb_name, path, content_hash=content_hash(raw)
-                    )
-                    self._index_row_from_file(kb_name, row, path)
-                    return
-        except Exception as e:
+            read = self._claim_file(entry_id, kb_name)
+            if read is not None:
+                path, raw, entry = read
+                row = self._index_mgr.row_for(entry, kb_name, path, content_hash=content_hash(raw))
+                self._index_row_from_file(kb_name, row, path)
+                return
+        except (OSError, PyriteError, ValueError) as e:
             logger.warning("Could not re-index %s after a failed claim: %s", entry_id, e)
         session = self.db.session
         session.execute(
