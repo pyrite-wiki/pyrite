@@ -1,6 +1,6 @@
 # A wiki in 20 minutes, at AI speed
 
-In twenty minutes you install Pyrite, clone a collection of 26 knowledge bases about agile, lean and systems thinking, edit one of its files by hand, start a new knowledge base for Ward Cunningham (the inventor of the wiki), track research about him as tickets, and do one research step yourself, exactly as an agent would. Every output you see is on this page.
+In twenty minutes you install Pyrite, clone a collection of 26 knowledge bases about agile, lean and systems thinking, edit one of its files by hand, start a new knowledge base for Ward Cunningham (the inventor of the wiki), track research about him as tickets, and do one research step yourself, with the same commands an agent's research tick uses. Every output you see is on this page.
 
 <!-- This page is a test. scripts/run_tutorial.py runs every bash block below in order, in a throwaway HOME, in CI and in scripts/release.py, and checks the answers the page promises (the "runner:" comments say which). Steps marked "Ask your agent" use runner: seed fixtures so every command after them still runs for real. -->
 
@@ -10,7 +10,7 @@ In twenty minutes you install Pyrite, clone a collection of 26 knowledge bases a
 - About 200 MB of disk for the collection.
 - For the agent steps only: a terminal coding agent with its own subscription or API key (Claude Code is the tested example; any agent that can run shell commands works). Pyrite needs no key, and neither do the sources the research uses. Every step without an agent runs as written.
 
-**Safety.** Work in one folder, `wiki-tutorial`. The new knowledge bases are git repositories from the moment they exist, so `git diff` shows everything an agent wrote before you commit it. Install the agent skills into this folder (`./.claude/skills`), not globally, and keep your agent's permission prompts on.
+**Safety.** Work in one folder, `wiki-tutorial`. The new knowledge bases are git repositories from the moment they exist, so before you commit you can see everything an agent wrote: `git status --short` lists the files it added (new files, which `git diff` does not show), and `git diff` shows its changes to files that were already there. Install the agent skills into this folder (`./.claude/skills`), not globally, and keep your agent's permission prompts on.
 
 **Licence.** The demo collection is CC BY-SA 4.0 ([`pyrite-wiki/pyrite-kb-demo`](https://github.com/pyrite-wiki/pyrite-kb-demo)). Quote sources sparingly.
 
@@ -536,7 +536,7 @@ kb-research-worker
 
 ## Act 4: One research step, by hand
 
-You now do one tick of [`kb-research-worker`](../../.claude/skills/kb-research-worker/SKILL.md) yourself, its steps in its order, so you know what an agent does when you hand it the skill. Task states and claims are in [Tasks](../tasks.md).
+You now do one tick of [`kb-research-worker`](../../.claude/skills/kb-research-worker/SKILL.md) yourself, from its step 2 (Pick) to its step 9 (Report), in its order, so you know what an agent does when you hand it the skill. Its step 1, Orient, is the `pyrite orient -k cunningham` and `pyrite qa checkers -k cunningham` you already ran in Act 2; an agent starting cold also runs `pyrite orient -k cunningham-queue --detail brief`. Task states and claims are in [Tasks](../tasks.md).
 
 ### 1. Pick the next ticket
 
@@ -679,7 +679,7 @@ pyrite create -k cunningham -t concept --title "Do the simplest thing that could
 }
 ```
 
-The source comes first, so the entry can link to it. If a `create` is refused with `SCHEMA_VIOLATION`, nothing was written: fix the field its `errors` name and run that line again.
+The source comes first, so the entry can link to it. Its `date` is the day the source was retrieved (the type's `date` field takes a publication or a retrieval date), not the interview's 2004 publication date: put the day you read it. If a `create` is refused with `SCHEMA_VIOLATION`, nothing was written: fix the field its `errors` name and run that line again.
 
 **Why this works (Principles 3 and 4):** each write goes through the schema check you saw refuse a bad value in Act 2. The link into `agile` becomes a backlink there; `agile`'s files are not touched.
 
@@ -848,7 +848,7 @@ pyrite get using-pattern-languages-for-object-oriented-programs -k cunningham --
 }
 ```
 
-Review `git -C cunningham diff` and `git -C cunningham-queue diff` before you commit what the agent wrote. If the entry is missing, read the agent's report: a worker that found no source leaves the ticket `blocked`, never `done`.
+Before you commit what the agent wrote, review it in both repositories: `git -C cunningham status --short` and `git -C cunningham-queue status --short` list the files it added (here the two new entries and the follow-up ticket, which `git diff` does not show; open them), and `git -C cunningham-queue diff` shows its change to the ticket that already existed. If the entry is missing, read the agent's report: a worker that found no source leaves the ticket `blocked`, never `done`.
 
 ### 3. Run it in a loop
 
