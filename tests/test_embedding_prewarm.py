@@ -60,7 +60,10 @@ class TestEmbeddingServicePrewarm:
 
         with (
             patch("pyrite.services.embedding_service.is_available", return_value=True),
-            patch("pyrite.services.embedding_service._load_model", side_effect=RuntimeError("model load failed")),
+            patch(
+                "pyrite.services.embedding_service._load_model",
+                side_effect=RuntimeError("model load failed"),
+            ),
             patch.dict("pyrite.services.embedding_service._MODEL_CACHE", clear=True),
         ):
             assert svc.prewarm() is False
