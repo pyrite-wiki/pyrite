@@ -79,7 +79,6 @@ load_config 2 tests/test_bulk_create_no_overwrite.py
 load_config 4 tests/test_ci_command.py
 load_config 2 tests/test_cli_commands.py
 load_config 4 tests/test_cli_context_db_kbs.py
-load_config 1 tests/test_cli_create_type_guard.py
 load_config 1 tests/test_cli_errors.py
 load_config 2 tests/test_cli_json_output.py
 load_config 2 tests/test_cli_outcome_write_path.py
