@@ -298,7 +298,11 @@ class TestBulkCreate:
         """
         other = bulk_env["tmpdir"] / "other"
         other.mkdir()
+        from pyrite.config import save_config
+
         bulk_env["config"].add_kb(KBConfig(name="other-kb", path=other, kb_type=KBType.GENERIC))
+        with _patch_config(bulk_env):
+            save_config(bulk_env["config"])
         links = [
             {"source": "entry-a", "target": "ext-entry", "target_kb": "other-kb"},
         ]
