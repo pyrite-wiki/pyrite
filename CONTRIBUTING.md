@@ -587,6 +587,12 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
   covered by [test_cli_color_environment.py](tests/test_cli_color_environment.py).
 
 - Tests live in `tests/`; extension tests in `extensions/<name>/tests/`
+- Keep the tests you did not come to change. A pull request that deletes or
+  rewrites an existing test outside its own fix will be sent back, even when the
+  suite still passes. If an existing test fails after your change, either your
+  change broke the behaviour it pins (fix the change), or the issue asks for that
+  behaviour to change (update that one test and say why in the PR body). Removing
+  a test because it is in the way is never the fix.
 - Name test files `test_*.py`
 - A `fix:` commit must include a test that fails without the fix (the local
   commit-msg hook checks that a `fix:` commit touches `tests/`). In CI, the pull
