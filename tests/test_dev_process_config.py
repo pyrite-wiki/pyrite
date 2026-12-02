@@ -791,9 +791,20 @@ class TestCloudSessionSetup:
     def test_the_repo_ships_only_the_contributor_skills_and_no_loop_agents(self):
         # The maintainer's orchestration loop (conductor, meta-conductor, the
         # loop agents) lives outside the repo; a second copy here drifted from
-        # the real one (#244). What stays is what a contributor's agent loads.
+        # the real one (#244). What stays is what a contributor's agent loads,
+        # plus the two public research skills the tutorial teaches (#1661,
+        # Decision 2; #1665): worked examples written for it, not a copy of
+        # the maintainer's loop.
         skills = {p.name for p in (REPO / ".claude" / "skills").iterdir() if p.is_dir()}
-        assert skills == {"pyrite-dev", "kb", "software-kb", "extension-builder", "kb-lifecycle"}
+        assert skills == {
+            "pyrite-dev",
+            "kb",
+            "software-kb",
+            "extension-builder",
+            "kb-lifecycle",
+            "kb-research-worker",
+            "kb-research-conductor",
+        }
         assert not (REPO / ".claude" / "agents").exists()
 
     def test_the_external_loops_default_log_dir_stays_gitignored(self):
