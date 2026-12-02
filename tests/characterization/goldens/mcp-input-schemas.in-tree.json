@@ -545,6 +545,11 @@
         "properties": {
           "direction": {
             "description": "Flow direction: outbound, inbound, or both (default both)",
+            "enum": [
+              "outbound",
+              "inbound",
+              "both"
+            ],
             "type": "string"
           },
           "entry_id": {
@@ -4678,6 +4683,11 @@
         "properties": {
           "direction": {
             "description": "Flow direction: outbound, inbound, or both (default both)",
+            "enum": [
+              "outbound",
+              "inbound",
+              "both"
+            ],
             "type": "string"
           },
           "entry_id": {
@@ -6971,6 +6981,11 @@
         "properties": {
           "direction": {
             "description": "Flow direction: outbound, inbound, or both (default both)",
+            "enum": [
+              "outbound",
+              "inbound",
+              "both"
+            ],
             "type": "string"
           },
           "entry_id": {
