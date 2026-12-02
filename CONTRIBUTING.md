@@ -233,6 +233,9 @@ pyrite/
 
 ### Entry Points
 
+Follow the [checklists for adding a CLI command, MCP tool or REST endpoint](kb/maps/surfaces-and-output-contracts.md#adding-a-surface)
+for registration, access rules and the tests that cover each public interface.
+
 Imports flow `cli`/`server` → `services` → `storage`; storage never imports
 services. The allowed surface-to-storage exceptions are a ratchet whose count
 can only fall, in [test_layer_boundaries.py](tests/test_layer_boundaries.py).
