@@ -122,6 +122,32 @@ class TestInitCommand:
         assert result.exit_code == 0, result.output
         assert "custom-name" in result.output
 
+    def test_init_refuses_a_name_registered_to_another_path(self, init_env):
+        """A second path cannot take a KB name that is already registered (#2052)."""
+        config = init_env["config"]
+        first_path = init_env["tmpdir"] / "kb-a"
+        second_path = init_env["tmpdir"] / "kb-b"
+
+        with (
+            patch("pyrite.config.load_config", return_value=config),
+            patch("pyrite.config.save_config"),
+        ):
+            first = runner.invoke(
+                test_app,
+                ["--template", "research", "--path", str(first_path), "--name", "alpha"],
+            )
+            assert first.exit_code == 0, first.output
+            second = runner.invoke(
+                test_app,
+                ["--template", "research", "--path", str(second_path), "--name", "alpha"],
+            )
+
+        assert second.exit_code == 1, second.output
+        payload = json.loads(second.output)
+        assert payload["error_code"] == "CONFLICT"
+        assert "alpha" in payload["error"]
+        assert not second_path.exists()
+
     def test_init_json_output(self, init_env):
         """Init with --format json produces valid JSON."""
         kb_path = init_env["tmpdir"] / "json-kb"

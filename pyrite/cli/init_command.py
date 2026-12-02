@@ -670,6 +670,16 @@ def init_kb(
 
         cli_error(str(exc), error_code="INVALID_KB_NAME")
 
+    config = load_config()
+    existing = config.get_kb(kb_name)
+    if existing is not None and Path(existing.path).resolve() != path:
+        from ..exceptions import KBAlreadyExistsError
+        from ..utils.errors import cli_error_from
+
+        exc = KBAlreadyExistsError(f"KB '{kb_name}' already exists")
+        exc.suggestion = "Choose another name, or run `pyrite kb list` to see the registered path."
+        cli_error_from(exc, output_format)
+
     if schema_file is not None:
         from .context import input_file_or_exit
 
