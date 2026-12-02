@@ -21,10 +21,12 @@ runner = CliRunner()
 @pytest.fixture
 def asym_env(cli_world, tmp_path):
     """Two KBs with asymmetric cross-KB links using cli_world."""
-    world = cli_world(kbs=[
-        KBConfig(name="kb-a", path=tmp_path / "kb-a", kb_type=KBType.GENERIC),
-        KBConfig(name="kb-b", path=tmp_path / "kb-b", kb_type=KBType.GENERIC),
-    ])
+    world = cli_world(
+        kbs=[
+            KBConfig(name="kb-a", path=tmp_path / "kb-a", kb_type=KBType.GENERIC),
+            KBConfig(name="kb-b", path=tmp_path / "kb-b", kb_type=KBType.GENERIC),
+        ]
+    )
     config, db = world.config, world.db
     svc = KBService(config, db)
 
@@ -108,8 +110,8 @@ def asym_env(cli_world, tmp_path):
     svc.add_link("pair-a", "kb-a", "pair-b", target_kb="kb-a", relation="wikilink")
     svc.add_link("pair-b", "kb-a", "pair-a", target_kb="kb-a", relation="wikilink")
 
-    yield {"config": config, "db": db, "svc": svc, "world": world}
-    # world closes its own database
+    # No teardown: cli_world closes every world it built when the test ends.
+    return {"config": config, "db": db, "svc": svc, "world": world}
 
 
 class TestFindAsymmetricLinks:
