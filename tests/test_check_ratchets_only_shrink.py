@@ -9,6 +9,7 @@ repository in ``tmp_path``; the real repository is never touched.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -318,5 +319,264 @@ def test_every_registered_list_exists_in_the_working_tree_and_is_readable():
     assert crs.REGISTRY, "the registry is empty"
     for path, name in crs.REGISTRY:
         source = (root / path).read_text()
-        rows = crs.read_rows(source, name)
-        assert rows, f"{path}:{name} is readable but empty; delete its registry entry"
+        if path in crs.TEXT_BASELINES:
+            rows = crs.read_text_rows(source, crs.TEXT_BASELINES[path])
+        else:
+            # An empty list (a target of 0) is registered on purpose: growth from
+            # zero is the case a ratchet exists to catch.
+            rows = crs.read_rows(source, name)
+        assert isinstance(rows, (set, dict)), f"{path}:{name}"
+
+
+def test_no_two_registry_entries_share_a_path_and_name():
+    assert len(set(crs.REGISTRY)) == len(crs.REGISTRY)
+
+
+# ---- slice 2: every kind of list, text baselines, shared names ----------
+
+
+def text(rows, header="# a baseline\n"):
+    return header + "".join(f"{kind} {count} {path}\n" for kind, count, path in rows)
+
+
+TEXT_FORMATS = {
+    "base.txt": (re.compile(r"(?P<kind>\w+) (?P<count>\d+) (?P<path>\S+)"),),
+}
+TROWS = [("get_db", 2, "tests/a.py"), ("get_db", 1, "tests/b.py"), ("load_config", 3, "tests/c.py")]
+
+
+def run_text(repo, base, head="HEAD", name="base.txt"):
+    return crs.check_range(
+        base, head, registry=[("base.txt", name)], cwd=repo.path, text_formats=TEXT_FORMATS
+    )
+
+
+def two_text(repo, before, after, message="change"):
+    repo.write(before, "base.txt")
+    base = repo.commit("base")
+    repo.write(after, "base.txt")
+    repo.commit(message)
+    return base
+
+
+def test_one_registry_holds_a_dict_a_set_a_list_a_tuple_and_a_text_baseline(repo):
+    """Add a row to each kind: exit 1 without the trailer, 0 with it; remove one: 0."""
+    forms = {"A_DICT": "dict", "A_SET": "set", "A_LIST": "list", "A_TUPLE": "tuple"}
+
+    def files(rows, tcount):
+        return {
+            "lists.py": "".join(literal(rows, f, name=n) for n, f in forms.items()),
+            "base.txt": text([("get_db", tcount, "tests/a.py")]),
+        }
+
+    registry = [("lists.py", n) for n in forms] + [("base.txt", "base.txt")]
+
+    def run(base):
+        return crs.check_range(
+            base, "HEAD", registry=registry, cwd=repo.path, text_formats=TEXT_FORMATS
+        )
+
+    for rel, body in files(ROWS, 1).items():
+        repo.write(body, rel)
+    base = repo.commit("base")
+    for rel, body in files(ROWS[:2], 1).items():
+        repo.write(body, rel)
+    repo.commit("remove a row from each")
+    assert run(base) == 0
+    for rel, body in files(GROWN, 1).items():
+        repo.write(body, rel)
+    repo.commit("add a row to each, and a text row")
+    repo.write(text([("get_db", 1, "tests/a.py"), ("get_db", 1, "tests/new.py")]), "base.txt")
+    repo.commit("a new text row")
+    assert run(base) == 1
+    trailers = "\n".join(f"Ratchet-raise: {n} a reason" for n in [*forms, "base.txt"])
+    repo.commit(f"deliberate\n\nbody\n\n{trailers}")
+    assert run(base) == 0
+
+
+def test_removing_a_text_row_and_lowering_a_count_pass(repo):
+    base = two_text(repo, text(TROWS), text([TROWS[0], ("load_config", 2, "tests/c.py")]))
+    assert run_text(repo, base) == 0
+
+
+def test_adding_a_text_row_fails_and_names_it(repo, capsys):
+    base = two_text(repo, text(TROWS), text(TROWS + [("get_db", 1, "tests/new.py")]))
+    assert run_text(repo, base) == 1
+    err = capsys.readouterr().err
+    assert "base.txt" in err and "tests/new.py" in err
+    assert "Ratchet-raise: base.txt <reason>" in err
+
+
+def test_raising_a_text_count_fails(repo, capsys):
+    base = two_text(repo, text(TROWS), text([("get_db", 3, "tests/a.py"), *TROWS[1:]]))
+    assert run_text(repo, base) == 1
+    assert "tests/a.py" in capsys.readouterr().err
+
+
+def test_a_trailer_passes_a_text_row(repo):
+    base = two_text(
+        repo,
+        text(TROWS),
+        text(TROWS + [("get_db", 1, "tests/new.py")]),
+        "c\n\nb\n\nRatchet-raise: base.txt moves onto the world later",
+    )
+    assert run_text(repo, base) == 0
+
+
+def test_text_comments_blank_lines_and_order_do_not_count(repo):
+    after = text(list(reversed(TROWS)), header="# another comment\n\n") + "\n# tail\n"
+    base = two_text(repo, text(TROWS), after)
+    assert run_text(repo, base) == 0
+
+
+def test_a_text_line_the_format_does_not_read_fails_named(repo, capsys):
+    base = two_text(repo, text(TROWS), text(TROWS) + "this is not a row\n")
+    assert run_text(repo, base) == 1
+    err = capsys.readouterr().err
+    assert "base.txt" in err and "this is not a row" in err
+
+
+def test_a_text_line_the_format_does_not_read_at_base_counts_as_empty(repo):
+    base = two_text(repo, "garbage\n", text(TROWS))
+    assert run_text(repo, base) == 1
+
+
+def test_a_text_baseline_missing_at_head_fails_named(repo, capsys):
+    repo.write(text(TROWS), "base.txt")
+    base = repo.commit("base")
+    repo.git("rm", "-q", "base.txt")
+    repo.commit("gone")
+    assert run_text(repo, base) == 1
+    assert "base.txt" in capsys.readouterr().err
+
+
+def test_the_text_row_key_leaves_out_the_reason(repo):
+    patterns = (re.compile(r"(?P<path>\S+) \| (?P<count>\d+) \|(?P<reason>.*)"),)
+    rows = crs.read_text_rows("# c\ntests/a.py | 2 | because\n", patterns)
+    assert rows == {("tests/a.py",): 2}
+
+
+def test_an_empty_list_that_grows_needs_the_trailer(repo):
+    base = two_commits(repo, "NOT_YET = {}\n", literal(ROWS[:1], "dict"))
+    assert repo.run(base) == 1
+
+
+@pytest.mark.parametrize("wrapper", ["frozenset", "set", "tuple", "list"])
+def test_a_wrapped_literal_is_read(wrapper):
+    src = (
+        f"NOT_YET = {wrapper}({{'a', 'b'}})\n"
+        if wrapper in ("frozenset", "set")
+        else (f"NOT_YET = {wrapper}(['a', 'b'])\n")
+    )
+    assert crs.read_rows(src, "NOT_YET") == {"a", "b"}
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "NOT_YET = frozenset(x)\n",
+        "NOT_YET = set(a, b)\n",
+        "NOT_YET = frozenset(x for x in 'ab')\n",
+        "NOT_YET = frozenset(['a'], key=1)\n",
+        "NOT_YET = sorted(['a'])\n",
+    ],
+)
+def test_a_wrapper_around_something_else_is_still_refused(src):
+    with pytest.raises(crs.RatchetReadError):
+        crs.read_rows(src, "NOT_YET")
+
+
+TWO = [("a.py", "ALLOWLIST"), ("b.py", "ALLOWLIST")]
+
+
+def two_lists(repo, a_rows, b_rows, message="change"):
+    repo.write(literal(ROWS, name="ALLOWLIST"), "a.py")
+    repo.write(literal(ROWS, name="ALLOWLIST"), "b.py")
+    base = repo.commit("base")
+    repo.write(literal(a_rows, name="ALLOWLIST"), "a.py")
+    repo.write(literal(b_rows, name="ALLOWLIST"), "b.py")
+    repo.commit(message)
+    return base
+
+
+def test_a_bare_trailer_for_a_name_two_files_share_is_refused(repo, capsys):
+    base = two_lists(repo, GROWN, ROWS, "c\n\nb\n\nRatchet-raise: ALLOWLIST a reason")
+    assert crs.check_range(base, "HEAD", registry=TWO, cwd=repo.path) == 1
+    assert "Ratchet-raise: a.py:ALLOWLIST <reason>" in capsys.readouterr().err
+
+
+def test_a_path_qualified_trailer_raises_only_that_file(repo):
+    base = two_lists(repo, GROWN, ROWS, "c\n\nb\n\nRatchet-raise: a.py:ALLOWLIST a reason")
+    assert crs.check_range(base, "HEAD", registry=TWO, cwd=repo.path) == 0
+    base = two_lists(repo, GROWN, GROWN, "c\n\nb\n\nRatchet-raise: a.py:ALLOWLIST a reason")
+    assert crs.check_range(base, "HEAD", registry=TWO, cwd=repo.path) == 1
+
+
+def test_a_bare_trailer_still_works_for_a_unique_name(repo):
+    base = two_commits(
+        repo, literal(ROWS), literal(GROWN), "c\n\nb\n\nRatchet-raise: NOT_YET a reason"
+    )
+    assert repo.run(base) == 0
+
+
+# ---- the real registry against the real files ---------------------------
+
+
+def test_the_real_text_baselines_are_read_line_for_line():
+    root = SCRIPT.parent.parent
+    for path, patterns in crs.TEXT_BASELINES.items():
+        body = (root / path).read_text()
+        lines = [ln for ln in body.splitlines() if ln.strip() and not ln.startswith("#")]
+        rows = crs.read_text_rows(body, patterns)
+        assert len(rows) == len(lines), f"{path}: two lines share a key, or a line was dropped"
+    wiring = crs.read_text_rows(
+        (root / "tests/production_wiring_baseline.txt").read_text(),
+        crs.TEXT_BASELINES["tests/production_wiring_baseline.txt"],
+    )
+    assert wiring[("get_db", "tests/test_ai_endpoints.py")] == 1
+    shapes = crs.read_text_rows(
+        (root / "tests/failure_shapes_baseline.txt").read_text(),
+        crs.TEXT_BASELINES["tests/failure_shapes_baseline.txt"],
+    )
+    ftm = (
+        "broad_except",
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/ftm.py",
+        "import_ftm",
+        "boundary-backstop",
+    )
+    assert shapes[ftm] == 1
+
+
+def test_every_real_registry_entry_is_a_list_that_exists():
+    root = SCRIPT.parent.parent
+    for path, name in crs.REGISTRY:
+        assert (root / path).is_file(), path
+        if path not in crs.TEXT_BASELINES:
+            assert re.search(rf"^{name}\b", (root / path).read_text(), re.M), (path, name)
+
+
+def test_a_dict_is_read_by_its_keys_so_a_value_may_be_a_named_reason():
+    src = "R = 'why'\nNOT_YET = {('a', 'x'): R, ('b', 'y'): f'{R}!', ('c', 'z'): (1, R)}\n"
+    assert crs.read_rows(src, "NOT_YET") == {("a", "x"), ("b", "y"), ("c", "z")}
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "A = 'p'\nNOT_YET = {(A, 'x'): 'why'}\n",
+        "A = 'p'\nNOT_YET = {f'{A}::x': 'why'}\n",
+        "NOT_YET = {**OTHER, 'k': 'why'}\n",
+    ],
+    ids=["named-key", "fstring-key", "spread"],
+)
+def test_a_dict_key_that_is_not_a_literal_is_still_refused(src):
+    with pytest.raises(crs.RatchetReadError):
+        crs.read_rows(src, "NOT_YET")
+
+
+def test_the_ci_step_runs_the_script_with_its_own_registry():
+    """The workflow passes no registry, so every REGISTRY entry is covered."""
+    ci = (SCRIPT.parent.parent / ".github" / "workflows" / "ci.yml").read_text()
+    step = re.search(r"python scripts/check_ratchets_only_shrink\.py --range\s+(\S+) (\S+)", ci)
+    assert step and step.groups() == ("HEAD^1", "HEAD"), "the CI range check is missing or changed"
+    assert "pull_request" in ci[ci.rindex('name: "Check ratchet lists', 0, step.start()) :][:200]

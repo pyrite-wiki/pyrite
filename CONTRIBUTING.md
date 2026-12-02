@@ -444,12 +444,27 @@ no marker if its path is mapped; a new file for one needs a line in
 `tests/experimental_surface.py`.
 
 **Ratchets.** To remove a row from a list that may only shrink, delete its line:
-there is no count to edit, so two pull requests that remove different rows
-merge. A row is added only by a commit whose final paragraph carries
-`Ratchet-raise: <list> <reason>`; the CI step `scripts/check_ratchets_only_shrink.py
---range` refuses the pull request otherwise. This applies to `NOT_YET` in
-`tests/test_cli_numeric_options_declare_a_range.py` today; #1608 converts the
-other pinned lists.
+there is no count to edit for the list itself, so two pull requests that remove
+different rows merge. A row is added only by a commit whose final paragraph
+carries `Ratchet-raise: <list> <reason>`; the CI step
+`scripts/check_ratchets_only_shrink.py --range` refuses the pull request
+otherwise. The lists it guards are the `REGISTRY` in that script: every
+shrink-only allowlist, baseline and not-yet-migrated list in `tests/`, and the
+two text baselines (`tests/failure_shapes_baseline.txt` and
+`tests/production_wiring_baseline.txt`, where a line's count may fall but not
+rise, and a new line is a new row). Name a list in the trailer by its name
+(`NOT_YET`), or as `<path>:<name>` when several files share it (`ALLOWLIST`,
+`BASELINE`); the failure message prints the exact line to use. A dict's rows are
+its keys, so keys must be literals, and values may be named reasons. Changing a
+count that sits in a dict's value (the layer allowlist's) is not seen by the
+check; the list's pinned `*_SIZE` and the test around it still guard it.
+`tests/test_ratchet_lists_are_registered.py` fails when a test file defines a
+shrink-only list (named `ALLOWLIST`, `BASELINE`, `*NOT_YET*`, `*NOT_CONVERTED*`,
+`KNOWN_LEAKS`, `KNOWN_LIMITS`, `*_EXEMPT`, or with a `<NAME>_SIZE` beside it)
+that `REGISTRY` does not name: register it, or, if it is a table that
+legitimately grows with the code, add it to that test's short `EXEMPT` table
+with the reason. The characterization `PINNED_*_COUNT` values are not
+registered; they stay hand-edited (maintainer decision, 2026-11-21).
 
 **Each tree is tested once.** A `--run` that passes on a clean tree (nothing
 uncommitted in tracked files, no untracked `.py` file, and no untracked or
