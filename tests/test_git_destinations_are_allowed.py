@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
+from pyrite.services.git_service import GitOutcome
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.services.git_service import GitService
 from pyrite.utils.git_hardening import git_env
@@ -224,6 +225,185 @@ class TestTheRule:
         with pytest.raises(RemoteNotAllowedError) as exc:
             GitService.check_remote_allowed("https://gitlab.com/o/r", ["git.internal.example"])
         assert "git.internal.example" not in str(exc.value)
+
+
+#: One host, two spellings: (Unicode, punycode). The accepted form is ASCII,
+#: so an internationalised name is written as its `xn--` A-label. The second
+#: pair is a non-ASCII spelling that lower-casing folds into ASCII (U+212A
+#: KELVIN SIGN lowers to "k"): it is no less a second spelling of the host.
+_SPELLINGS = [
+    pytest.param("bücher.example", "xn--bcher-kva.example", id="idn"),
+    pytest.param("Key.example", "key.example", id="folds-to-ascii"),
+]
+
+
+def _remote(scheme: str, host: str) -> str:
+    if scheme == "ssh-url":
+        return f"ssh://git@{host}/o/r.git"
+    return f"https://{host}/o/r" if scheme == "https" else f"git@{host}:o/r.git"
+
+
+class TestOneHostForm:
+    """A remote's host and a `git_allowed_hosts` entry compare in one form,
+    ASCII, so one host can never form two keys: a non-ASCII spelling is
+    refused at load and at match, on https and scp-style ssh alike."""
+
+    @pytest.mark.parametrize(("unicode", "puny"), _SPELLINGS)
+    def test_a_non_ascii_entry_is_refused_at_load_naming_the_xn_form(self, unicode, puny):
+        with pytest.raises(ValueError) as e:
+            Settings(git_allowed_hosts=[unicode])
+        assert "git_allowed_hosts" in str(e.value)
+        assert "punycode" in str(e.value) and "xn--" in str(e.value)
+
+    @pytest.mark.parametrize("entry", ["-bad.example", "a..b.example", "xn--"])
+    def test_a_malformed_entry_is_refused_at_load_naming_the_xn_form(self, entry):
+        with pytest.raises(ValueError) as e:
+            Settings(git_allowed_hosts=[entry])
+        assert "git_allowed_hosts" in str(e.value)
+        assert "punycode" in str(e.value) and "xn--" in str(e.value)
+
+    @pytest.mark.control(reason="an ASCII (punycode) entry loaded before and after")
+    def test_the_punycode_entry_loads(self):
+        assert Settings(git_allowed_hosts=["XN--Bcher-KVA.example"]).git_allowed_hosts == [
+            "xn--bcher-kva.example"
+        ]
+
+    @pytest.mark.parametrize(
+        ("unicode", "puny", "scheme"),
+        [
+            pytest.param(
+                *_SPELLINGS[0].values,
+                "ssh",
+                id="idn-ssh",
+                marks=pytest.mark.control(reason="the ssh host rule already refused it"),
+            ),
+            pytest.param(*_SPELLINGS[0].values, "https", id="idn-https"),
+            pytest.param(*_SPELLINGS[1].values, "ssh", id="folds-to-ascii-ssh"),
+            pytest.param(*_SPELLINGS[1].values, "https", id="folds-to-ascii-https"),
+            pytest.param(
+                *_SPELLINGS[0].values,
+                "ssh-url",
+                id="idn-ssh-url",
+                marks=pytest.mark.control(reason="the ssh host rule already refused it"),
+            ),
+            pytest.param(*_SPELLINGS[1].values, "ssh-url", id="folds-to-ascii-ssh-url"),
+        ],
+    )
+    def test_the_unicode_spelling_of_a_remote_is_refused_on_both_schemes(
+        self, unicode, puny, scheme
+    ):
+        """Refused even where the allowed list was built without load and
+        names that very spelling: no non-ASCII host is ever a key."""
+        assert GitService._endpoint(_remote(scheme, unicode), True) is None
+        allowed = [unicode.lower(), puny]
+        with pytest.raises(RemoteNotAllowedError):
+            GitService._network_plan(
+                [_remote(scheme, unicode)],
+                token=None,
+                allowed_hosts=allowed,
+                credentials=[],
+                kb_name=None,
+                allow_userinfo=True,
+                registered_remote=True,
+            )
+        if scheme == "https":
+            with pytest.raises(RemoteNotAllowedError):
+                GitService.check_remote_allowed(_remote(scheme, unicode), allowed)
+
+    def test_an_unvalidated_allowed_list_never_keys_a_non_ascii_spelling(self):
+        """The allowed-host helper holds the one-form rule alone: an
+        allowed list that never went through Settings load, holding only a
+        non-ASCII spelling that lower-cases to an ASCII host, allows nothing,
+        so that ASCII remote is refused."""
+        unicode, ascii_host = _SPELLINGS[1].values
+        assert unicode.lower() == ascii_host  # the fold this guards against
+        assert GitService._allowed_set([unicode]) == set()
+        with pytest.raises(RemoteNotAllowedError):
+            GitService.check_remote_allowed(f"https://{ascii_host}/o/r", [unicode])
+        for scheme in ("https", "ssh", "ssh-url"):
+            with pytest.raises(RemoteNotAllowedError):
+                GitService._network_plan(
+                    [_remote(scheme, ascii_host)],
+                    token=None,
+                    allowed_hosts=[unicode],
+                    credentials=[],
+                    kb_name=None,
+                    allow_userinfo=True,
+                    registered_remote=True,
+                )
+
+    @pytest.mark.parametrize(
+        "entry", ["git.example:99999", "git.example:0", "git.example:123456", "bücher.example:0"]
+    )
+    def test_a_port_out_of_range_gets_the_port_message_not_the_xn_form(self, entry):
+        """The load error names punycode only when the entry has no other
+        fault: a port out of range is named as the port."""
+        with pytest.raises(ValueError) as e:
+            Settings(git_allowed_hosts=[entry])
+        assert "git_allowed_hosts" in str(e.value)
+        assert "port must be a number from 1 to 65535" in str(e.value)
+        assert "punycode" not in str(e.value)
+
+    @pytest.mark.parametrize(
+        ("entry", "hint"),
+        [
+            ("https://bücher.example", "without a scheme"),
+            ("bü*.example", "wildcards"),
+            ("bücher example", "one host per entry"),
+        ],
+    )
+    def test_a_non_ascii_entry_with_another_fault_gets_that_fault(self, entry, hint):
+        with pytest.raises(ValueError) as e:
+            Settings(git_allowed_hosts=[entry])
+        assert hint in str(e.value)
+        assert "punycode" not in str(e.value)
+
+    @pytest.mark.control(reason="refused before; guards the ASCII-only trim in the rework")
+    @pytest.mark.parametrize("pad", ["\u00a0", "\u3000", "\u2003"])
+    def test_an_entry_padded_with_unicode_space_is_refused(self, pad):
+        """Only ASCII whitespace is trimmed: a Unicode space around an entry
+        is not the ASCII host, so the entry does not load as it."""
+        with pytest.raises(ValueError):
+            Settings(git_allowed_hosts=[f"{pad}github.com{pad}"])
+
+    @pytest.mark.control(reason="a punycode remote matched its punycode entry before and after")
+    @pytest.mark.parametrize("scheme", ["https", "ssh", "ssh-url"])
+    @pytest.mark.parametrize(("unicode", "puny"), _SPELLINGS)
+    def test_the_punycode_spelling_is_allowed_when_listed(self, unicode, puny, scheme):
+        expected = "https" if scheme == "https" else "ssh"
+        assert GitService._endpoint(_remote(scheme, puny), True) == (expected, puny)
+        if scheme == "https":
+            GitService.check_remote_allowed(_remote(scheme, puny), [puny])
+
+
+class TestGitHubHostChecksAreAscii:
+    """Each GitHub-host comparison checks that the host text it reads is
+    ASCII before lower-casing, so the one-form rule holds by
+    construction, not because no non-ASCII letter happens to fold into
+    "github.com". The host set is swapped for one with a "k", which the
+    KELVIN SIGN (U+212A) lower-cases into."""
+
+    @pytest.fixture(autouse=True)
+    def _host_set_with_a_k(self, monkeypatch):
+        from pyrite.services import git_service
+
+        monkeypatch.setattr(git_service, "_GITHUB_HOSTS", frozenset({"key.example"}))
+
+    def test_is_github_url(self):
+        assert GitService._is_github_url("https://key.example/o/r")
+        assert not GitService._is_github_url("https://\u212aey.example/o/r")
+
+    def test_github_repo_path(self):
+        assert GitService._github_repo_path("https://key.example/o/r") == "/o/r"
+        assert GitService._github_repo_path("https://\u212aey.example/o/r") is None
+
+    def test_without_userinfo(self):
+        assert GitService._without_userinfo("https://t@key.example/o/r") == (
+            "https://key.example/o/r"
+        )
+        # Not GitHub's host, so not treated as a GitHub URL: returned as given.
+        url = "https://t@\u212aey.example/o/r"
+        assert GitService._without_userinfo(url) == url
 
 
 class TestCloneIsBound:
@@ -592,7 +772,7 @@ class TestExportDestination:
 
         def fake_clone(url, path, **kwargs):
             seen.update(kwargs)
-            return False, "nope"
+            return GitOutcome(False, "CLONE_FAILED", "nope")
 
         with patch.object(GitService, "clone", side_effect=fake_clone):
             result = service.export_kb_to_repo("test-kb", "https://git.example.org/o/r")
@@ -607,7 +787,7 @@ def _fake_clone_with(layout):
         path.mkdir(parents=True)
         (path / ".git").mkdir()
         layout(path)
-        return True, "Cloned"
+        return GitOutcome(True, "OK", "Cloned")
 
     return fake_clone
 
@@ -696,7 +876,7 @@ class TestExportWritesStayInsideTheClone:
         with (
             patch.object(GitService, "clone", side_effect=_fake_clone_with(layout)),
             patch.object(GitService, "commit", return_value=(True, {"commit_hash": "abc"})),
-            patch.object(GitService, "push", return_value=(True, "ok")),
+            patch.object(GitService, "push", return_value=GitOutcome(True, "PUSHED", "ok")),
         ):
             result = service.export_kb_to_repo("test-kb", "https://github.com/o/r")
         assert result["success"] is True

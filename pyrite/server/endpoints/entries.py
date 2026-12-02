@@ -1114,7 +1114,12 @@ def delete_entry(
         raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a)
     except KBUnreadableError:
         raise  # KB_UNREADABLE from the central handler, as on every verb (#1542)
-    except KBReadOnlyError:
+    except (AccessDenied, ConflictError, StorageError, KBReadOnlyError):
+        # The central handler's 403 FORBIDDEN (the holder rule), 409 CONFLICT
+        # (a file changed between the judgment and the removal),
+        # STORAGE_ERROR (the lock held too long, retryable; the lock
+        # directory; the filesystem) or KB_READ_ONLY, as an update answers
+        # it: nothing deleted.
         raise
     except (ValidationError, PyriteError, ValueError) as e:
         raise HTTPException(

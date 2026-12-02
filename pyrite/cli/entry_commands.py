@@ -29,11 +29,13 @@ from rich.console import Console
 
 from ..exceptions import (
     AmbiguousEntryError,
+    ConflictError,
     EntryLoadError,
     EntryNotFoundError,
     KBNotFoundError,
     KBUnreadableError,
     PyriteError,
+    StorageError,
     UndeclaredTypeError,
     ValidationError,
     refusal_row_text,
@@ -966,6 +968,13 @@ def register_entry_commands(app: typer.Typer) -> None:
                 cli_error(str(e), output_format, error_code=e.error_code)
             except KBUnreadableError as e:
                 cli_error_from(e, output_format)  # KB_UNREADABLE: nothing deleted (#1542)
+            except (ConflictError, StorageError) as e:
+                # CONFLICT (a file changed between the judgment and the
+                # removal) or STORAGE_ERROR (the lock held too long,
+                # retryable; the lock directory; the filesystem): the class's
+                # code, `retryable` and public text, as on REST and MCP.
+                # Nothing deleted.
+                cli_error_from(e, output_format)
             except (PyriteError, ValueError) as e:
                 cli_error(str(e), output_format, error_code="ERROR")
 

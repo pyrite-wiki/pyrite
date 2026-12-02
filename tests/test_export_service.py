@@ -435,7 +435,9 @@ class TestPushKB:
         kb_cfg.path = Path("/fake/kb")
         mock_config.require_kb.return_value = kb_cfg
         mock_git_svc.is_git_repo.return_value = True
-        mock_git_svc.push.return_value = (True, "pushed successfully")
+        from pyrite.services.git_service import GitOutcome
+
+        mock_git_svc.push.return_value = GitOutcome(True, "PUSHED", "pushed successfully")
 
         result = export_svc.push_kb("test")
 
@@ -453,6 +455,7 @@ class TestPushKB:
             proxy=mock_config.settings.git_proxy,
         )
         assert result["success"] is True
+        assert result["code"] == "PUSHED"
         assert result["message"] == "pushed successfully"
 
     @patch("pyrite.services.git_service.GitService")

@@ -41,13 +41,14 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from ..models.base import _timestamp_instant
 from ..utils.atomic_write import ABSENT, FileChanged
 from ..utils.file_lock import LOCK_TIMEOUT
-from ..utils.kb_files import KBFiles
+from ..utils.kb_files import KBFiles, RemovalState
 from . import entry_paths
 
 __all__ = [
@@ -56,7 +57,8 @@ __all__ = [
     "move_entry_text",
     "publish_entry_text",
     "raw_scalar",
-    "remove_entry_file",
+    "entry_file_state",
+    "remove_entry_files",
     "updated_at_stamp",
 ]
 
@@ -232,12 +234,26 @@ def publish_entry_text(
     )
 
 
-def remove_entry_file(
-    path: str | os.PathLike[str], *, root: str | os.PathLike[str], missing_ok: bool = True
-) -> None:
-    """Remove the entry file named ``path``: the name itself (a link is
-    removed as a link), only when it and the folder it is named in resolve
-    inside the KB ``root``, through the folder opened beneath the root
-    (``KBFiles.unlink``). A delete through a folder link to outside, or of a
-    link to a file outside, is refused before anything is removed."""
-    KBFiles(root).unlink(path, missing_ok=missing_ok)
+def entry_file_state(path: str | os.PathLike[str], *, root: str | os.PathLike[str]) -> RemovalState:
+    """What removing the entry file named ``path`` would remove, read now
+    (``KBFiles.removal_state``): its bytes when it is a regular file with one
+    name, the bytes a load reads; else the name's identity. The state a
+    removal is judged on and then compared against
+    (:func:`remove_entry_files`)."""
+    return KBFiles(root).removal_state(path)
+
+
+def remove_entry_files(
+    expected: Sequence[tuple[str | os.PathLike[str], RemovalState]],
+    *,
+    root: str | os.PathLike[str],
+    lock_timeout: float = LOCK_TIMEOUT,
+) -> bool:
+    """The one removal of entry files that were judged: remove every name in
+    ``expected`` only if each still is the state it was judged on
+    (:func:`entry_file_state`), compared and removed as one write under the
+    momentary lock of all of them; return whether it ran locked. A name that
+    changed is ``FileChanged`` and nothing is removed; ``LockTimeout`` after
+    ``lock_timeout``. Names are removed as names (a link as a link), only
+    inside ``root`` (``KBFiles.unlink_unchanged``)."""
+    return KBFiles(root).unlink_unchanged(expected, lock_timeout=lock_timeout)

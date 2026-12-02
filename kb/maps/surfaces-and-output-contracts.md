@@ -75,6 +75,62 @@ under [[design]] (P8, P9).
 [[adr-0010]], [[adr-0036]], [[adr-0023]]; the alpha supported-surface entry
 (proposed). Withdrawn: [[adr-0031]]. History only: [[adr-0018]].
 
+## Adding a surface
+
+### CLI command
+
+1. Put the command in its `pyrite/cli/*_commands.py` module. Existing Typer
+   groups already have a parent. Mount a new core group with `app.add_typer()`
+   in `pyrite/cli/__init__.py`. For a new root command, follow
+   `register_search_command(app)` or `register_entry_commands(app)`. A plugin
+   supplies groups through `get_cli_commands()` in `pyrite/plugins/protocol.py`.
+2. Invoke the command by its public name in a CLI test. An unmounted command
+   never enters the registry, so the inventory cannot discover it. Once
+   registered, it must have exactly one effect classification in
+   `tests/test_requested_effect_exit_code.py`. That test also rejects stale
+   classifications.
+3. Exercise a refusal through the CLI as well as a successful invocation.
+   Follow the exit codes and JSON error envelope in `docs/json-contracts.md`.
+   `PyriteCLIGroup` in `pyrite/utils/errors.py` renders the shared errors.
+   `tests/test_cli_errors.py` covers the renderer. The command's own test
+   covers its inputs and output.
+
+### MCP tool
+
+1. Add the core schema to `READ_TOOLS`, `WRITE_TOOLS` or `ADMIN_TOOLS` in
+   `pyrite/server/tool_schemas.py`. Implement `PyriteMCPServer._<tool_name>`
+   in `pyrite/server/mcp_server.py`. Registration looks up that exact method.
+   `tests/test_mcp_tiers.py` constructs the live servers at each tier.
+2. Pick the tier the operation requires. The dispatcher gets it from
+   registration. `pyrite/services/access_policy.py` defines the corresponding
+   KB actions. If an admin operation writes no KB file and should work on a
+   read-only KB, check the narrowly defined `_READ_ONLY_KB_SAFE` cases and
+   `tests/test_mcp_write_check_refuses_read_only_kbs.py`. Check whether the
+   schema or handler places the tool in the KB access cases derived by
+   `tests/characterization/surfaces.py`. Account for a tool outside those
+   cases with a reason. `test_surface_completeness.py` checks that coverage
+   and pins the live tool count.
+3. Update the core tool names and count in the `README.md` tier table.
+   `tests/test_readme_mcp_tool_table.py` compares it with the schemas and
+   verifies that `docs/getting-started.md` points to the generated counts.
+   `tests/test_mcp_help_tool_counts.py` compares the actual `pyrite mcp --help`
+   with the registry, including plugin tools.
+
+### REST endpoint
+
+1. Define the operation on the appropriate `APIRouter` under
+   `pyrite/server/endpoints/`. For a new router, import it into
+   `pyrite/server/endpoints/__init__.py` and put it in `all_routers`.
+   `pyrite/server/api.py` mounts those routers under `/api`. Put fixed paths
+   before competing dynamic paths, as for `/kbs/ephemeral` and
+   `/kbs/{kb_name}`. Exercise the actual URL so a missing mount or the wrong
+   route order fails the endpoint's own test.
+2. Add the operation's access requirement and test it through the mounted
+   app. `tests/test_api_authorization_coverage.py` checks mutating routes
+   with a read-tier caller. `tests/characterization/test_surface_completeness.py`
+   checks the live route count and the characterized or explicitly excluded
+   operations in `tests/characterization/surfaces.py`.
+
 ## Where the code starts
 
 Components [[rest-api]], [[mcp-server]], [[mcp-tool-schemas]], [[cli-system]],

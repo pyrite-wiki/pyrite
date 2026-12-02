@@ -88,7 +88,7 @@ becomes `entry: TaskEntry`, addressing the audit's type-hint finding at lines
 
 ## Related
 
-- [[bug-postgres-backend-silent-return-empty-on-query-error]] — same family of
+- [[postgres-backend-swallows-query-errors]] — same family of
   silent-failure bugs the audit named; this ticket addresses the hook layer's
   version.
 - ADR-0002 — the core-hooks list lives at the boundary between core and

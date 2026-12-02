@@ -28,6 +28,8 @@ from unittest.mock import patch
 
 import pytest
 
+from pyrite.services.acting import local_process
+
 pytest.importorskip("fastapi", reason="fastapi not installed")
 
 from typer.testing import CliRunner
@@ -472,7 +474,8 @@ def test_a_file_moved_by_hand_is_read_where_it_is(env, svc):
     moved.parent.mkdir()
     env["path"].rename(moved)
     got = svc.get_entry(ENTRY, KB, readable_kbs=None)
-    assert got["file_path"] == str(moved)
+    # Not the local process: the location is KB-relative.
+    assert got["file_path"] == moved.relative_to(env["kb_path"]).as_posix()
     assert "### Added by hand" in got["body"]
 
 
@@ -489,7 +492,7 @@ def test_two_files_hold_the_id_the_index_winner_is_read(env, svc):
     copy.parent.mkdir()
     copy.write_text(HAND_EDITED.replace("hand text", "the copy"))
     got = svc.get_entry(ENTRY, KB, readable_kbs=None)
-    assert got["file_path"] == str(env["path"])
+    assert got["file_path"] == env["path"].relative_to(env["kb_path"]).as_posix()
     assert got["body"].endswith("hand text")
 
 
@@ -681,7 +684,9 @@ def test_on_a_fresh_index_the_file_read_equals_the_row(tmp_path):
         assert len(ids) == len(PIN_FILES) + 1, ids
         for entry_id in ids:
             row = db.get_entry(entry_id, "pin")
-            read = svc.get_entry(entry_id, "pin", readable_kbs=None)
+            # The local process's read: its location is the row's.
+            with local_process(True):
+                read = svc.get_entry(entry_id, "pin", readable_kbs=None)
             assert (
                 read["content_hash"]
                 == hashlib.sha256(Path(row["file_path"]).read_bytes()).hexdigest()
@@ -750,12 +755,26 @@ def test_the_overlay_reads_the_users_own_file_never_mains_in_its_place(tmp_path)
         main_file.write_text(HAND_EDITED)  # main moves on by hand
 
         def read(user):
-            return resolver.get_read_service(KB, user).get_entry(ENTRY, KB, readable_kbs=None)
+            # The local process's read, so the location names the file.
+            with local_process(True):
+                return resolver.get_read_service(KB, user).get_entry(ENTRY, KB, readable_kbs=None)
 
         mine = read(ann)
         assert mine["body"] == "Ann's pending body."
         ann_file = Path(mine["file_path"])
         assert kb_path not in ann_file.parents, "the read is not the worktree's file"
+
+        # The network cell, beside the local one: the same overlay read for a
+        # network caller reads the same file, and names no server path. The
+        # worktree file is outside the configured KB root, so its location is
+        # absent (a stated limit, docs/json-contracts.md "Server paths");
+        # main's file, read for a user with no worktree, is KB-relative.
+        with local_process(False):
+            net_mine = resolver.get_read_service(KB, ann).get_entry(ENTRY, KB, readable_kbs=None)
+            net_bob = resolver.get_read_service(KB, bob).get_entry(ENTRY, KB, readable_kbs=None)
+        assert net_mine["body"] == "Ann's pending body."
+        assert "file_path" not in net_mine, net_mine.get("file_path")
+        assert net_bob["file_path"] == f"notes/{ENTRY}.md"
 
         ann_file.write_text(ann_file.read_text().replace("pending body", "pending body, by hand"))
         assert read(ann)["body"] == "Ann's pending body, by hand."

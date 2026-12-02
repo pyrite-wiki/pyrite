@@ -2,7 +2,7 @@
 id: cli-help-assertions-fail-only-in-ci-one-plain-help-helper-and-a-guard
 title: 'CLI --help assertions pass locally and fail only in CI: one shared plain-text helper, and a guard so new tests use it'
 type: backlog_item
-kind: quality
+kind: tech_debt
 tags:
 - quality
 - testing
