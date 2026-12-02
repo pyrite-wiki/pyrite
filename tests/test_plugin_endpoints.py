@@ -1,45 +1,20 @@
 """Tests for plugin API and import/export endpoints."""
 
 import json
-import tempfile
-from pathlib import Path
 
 import pytest
 
-fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-from fastapi.testclient import TestClient
-
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBType
 from pyrite.models import EventEntry
-from pyrite.server.api import create_app
-from pyrite.storage.database import PyriteDB
-from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def test_env():
+def test_env(make_client):
     """Create test environment with a KB and sample data."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
 
-        kb_path = tmpdir / "test-kb"
-        kb_path.mkdir()
-
-        kb_config = KBConfig(
-            name="test-kb",
-            path=kb_path,
-            kb_type=KBType.GENERIC,
-        )
-
-        config = PyriteConfig(
-            knowledge_bases=[kb_config],
-            settings=Settings(index_path=db_path),
-        )
-
-        # Create a sample entry
-        repo = KBRepository(kb_config)
+    def seed(config):
+        repo = KBRepository(config.get_kb("test-kb"))
         event = EventEntry.create(
             date="2025-01-10",
             title="Test Event",
@@ -49,26 +24,13 @@ def test_env():
         event.tags = ["test"]
         repo.save(event)
 
-        db = PyriteDB(db_path)
-        index_mgr = IndexManager(db, config)
-        index_mgr.index_all()
-
-        from pyrite.server.api import get_config, get_db, get_index_mgr
-
-        app = create_app(config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-        app.dependency_overrides[get_index_mgr] = lambda: index_mgr
-        client = TestClient(app)
-
-        yield {
-            "client": client,
-            "config": config,
-            "db": db,
-            "kb_config": kb_config,
-        }
-
-        db.close()
+    client, config, db = make_client(kb_name="test-kb", kb_type=KBType.GENERIC, seed=seed)
+    return {
+        "client": client,
+        "config": config,
+        "db": db,
+        "kb_config": config.get_kb("test-kb"),
+    }
 
 
 class TestPluginEndpoints:
