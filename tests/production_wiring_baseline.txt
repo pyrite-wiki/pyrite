@@ -89,7 +89,6 @@ load_config 1 tests/test_cli_create_type_guard.py
 load_config 1 tests/test_cli_errors.py
 load_config 2 tests/test_cli_json_output.py
 load_config 2 tests/test_cli_outcome_write_path.py
-load_config 1 tests/test_cli_update_field_parsing.py
 load_config 2 tests/test_cli_update_repeated_append_remove.py
 load_config 2 tests/test_create_refuses_managed_fields.py
 load_config 2 tests/test_create_writes_through_apply.py
