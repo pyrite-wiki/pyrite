@@ -115,6 +115,22 @@ class TestGateIsReachableOnAMergeGroup:
     def test_gate_still_needs_every_gating_job(self, ci):
         assert set(ci["jobs"]["gate"]["needs"]) >= {"changes", "kb", "test", "frontend"}
 
+    def test_gate_needs_lint_and_the_shards_wait_for_it(self, ci):
+        # #2071: lint is its own job so a format error is the first red thing
+        # and the shards never start. `gate` must still report it, and `test`
+        # must wait for it, or the split protects nothing.
+        assert "lint" in ci["jobs"]["gate"]["needs"]
+        assert "lint" in ci["jobs"]["test"]["needs"]
+
+    def test_lint_is_not_a_step_of_the_test_shards(self, ci):
+        names = [step.get("name", "") for step in ci["jobs"]["test"]["steps"]]
+        assert "Lint with ruff" not in names
+
+    def test_lint_job_runs_ruff_check_and_format_over_the_same_roots(self, ci):
+        script = "\n".join(step.get("run", "") for step in ci["jobs"]["lint"]["steps"])
+        assert "check pyrite/ tests/ extensions/" in script
+        assert "format --check pyrite/ tests/ extensions/" in script
+
     @pytest.mark.parametrize("name", ["changes", "kb", "test", "frontend", "gate"])
     def test_no_gating_job_is_switched_off_for_merge_group(self, ci, name):
         # A job whose `if:` names merge_group only to exclude it would skip the

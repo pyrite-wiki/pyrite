@@ -1,0 +1,1 @@
+- `scripts/pr-preflight` runs the mechanical pull-request checks locally in under a minute (ruff on changed files, changelog fragment, goldens, Python 3.11 compatibility), and CI lints in its own `lint` job that the test shards wait for, so a format error is reported first (#2071).

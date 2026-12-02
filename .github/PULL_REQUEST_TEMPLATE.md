@@ -8,6 +8,7 @@ Link to the issue comment where you claimed this (or paste the two or three
 lines here if this PR is itself the claim).
 
 ## Testing
+- [ ] `scripts/pr-preflight` is clean (ruff, changelog fragment, goldens, Python 3.11)
 - [ ] `pytest tests/ extensions/ -n auto` passes locally (or: the pre-push hook ran it)
 - [ ] `ruff check pyrite/ tests/ extensions/ && ruff format --check pyrite/ tests/ extensions/` is clean
 - [ ] A `fix:` change includes a test that fails without the fix (the `commit-msg` hook and CI check that a fix touches `tests/`)

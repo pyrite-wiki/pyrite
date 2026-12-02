@@ -1967,7 +1967,7 @@ class TestTheTestJobIsShardedAndProvesItRanEverything:
     def test_the_lint_and_pr_hygiene_steps_run_once_per_interpreter(self, ci):
         for step in ci["jobs"]["test"]["steps"]:
             name = str(step.get("name", ""))
-            if name.startswith(("Lint with ruff", "Check for circular", "Validate KB")):
+            if name.startswith(("Check for circular", "Validate KB")):
                 assert "matrix.shard == 1" in str(step["if"]), name
 
     def test_shard_report_is_part_of_the_gate_and_runs_after_the_shards(self, ci):

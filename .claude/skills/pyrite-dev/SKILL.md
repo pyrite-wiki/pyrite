@@ -174,6 +174,7 @@ per CI shard in files the change never touched.
 | A new CLI command or option passes the tests that walk the CLI tree | the tests named in [gotchas.md](gotchas.md), "A new CLI option" | all pass before the push |
 | Frontend passes | `cd web && npm run check && npm run test:unit && npm run build` | all green |
 | Lint passes | `.venv/bin/ruff check . && .venv/bin/ruff format --check .` | clean |
+| The mechanical PR checks pass (run before every push) | `scripts/pr-preflight` | `pr-preflight: ok` |
 
 - A test meant to pass without the fix gets `@pytest.mark.control(reason="...")`;
   a bare marker is rejected.

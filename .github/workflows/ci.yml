@@ -236,8 +236,34 @@ jobs:
       - name: Validate KB entries
         run: pyrite schema validate kb/
 
-  test:
+  # Lint runs first and alone (#2071). It used to be a step of shard 1, so a
+  # format error was reported only after the full install and left shards 2
+  # and 3 running for 15-26 minutes on a commit that had to be pushed again.
+  # `test` needs this job, so the failure is the first red thing on the PR and
+  # the shards never start. ruff comes from the version uv.lock pins, with no
+  # project install. Same condition as `test`: a docs-only PR skips both.
+  lint:
     needs: changes
+    if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Lint with ruff
+        # extensions/ included: the commit-stage ruff hook already lints it
+        # (`.pre-commit-config.yaml`), so a PR that skipped extensions/ here
+        # could go green with lint debt a local commit would have blocked
+        # (hit 2026-09-17: two journalism-investigation files needed
+        # reformatting to land an unrelated three-line fix).
+        run: |
+          pin="$(grep -E '^ruff==' "$(scripts/lock-constraints.sh)")"
+          test -n "$pin" || { echo "::error::ruff is not pinned in uv.lock"; exit 1; }
+          uvx "$pin" check pyrite/ tests/ extensions/
+          uvx "$pin" format --check pyrite/ tests/ extensions/
+
+  test:
+    needs: [changes, lint]
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
@@ -360,19 +386,8 @@ jobs:
             fi
           done
 
-      # Lint, import-cycle, KB and PR-hygiene checks run once per interpreter,
-      # on shard 1: they are not part of the split.
-      - name: Lint with ruff
-        if: matrix.shard == 1
-        # extensions/ included: the commit-stage ruff hook already lints it
-        # (`.pre-commit-config.yaml`), so a PR that skipped extensions/ here
-        # could go green with lint debt a local commit would have blocked
-        # (hit 2026-09-17: two journalism-investigation files needed
-        # reformatting to land an unrelated three-line fix).
-        run: |
-          ruff check pyrite/ tests/ extensions/
-          ruff format --check pyrite/ tests/ extensions/
-
+      # Import-cycle, KB and PR-hygiene checks run once per interpreter, on
+      # shard 1: they are not part of the split. Lint is its own `lint` job.
       # The local commit hooks, re-run here: outside contributors' PRs never
       # run local hooks, and hooks can be skipped with --no-verify. CI can't.
       - name: Check for circular imports
@@ -1350,7 +1365,7 @@ jobs:
   # is what the classifier means by it.
   # ===========================================================================
   gate:
-    needs: [changes, kb, lock, test, shard-report, frontend]
+    needs: [changes, kb, lock, lint, test, shard-report, frontend]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Run the mechanical checks a pull request fails most, before you push.
+
+Of the outside PRs reviewed in 2026, 62% needed two or more rounds, and the
+repeat causes were mechanical: ruff format or import order, goldens not
+regenerated, a missing changelog fragment, and code that needs a newer Python
+than the 3.11 Pyrite supports (no PR CI leg runs 3.11). This runs those checks
+against ``origin/dev`` in well under a minute, prints each failure with the
+command that fixes it, and exits 1 when any failed.
+
+    scripts/pr-preflight                 # your branch against origin/dev
+    scripts/pr-preflight --base <ref>    # another base
+    scripts/pr-preflight --changelog-none  # the PR body will say "Changelog: none"
+
+Checks
+  lint        ``ruff check`` and ``ruff format --check`` on the changed Python
+              files under pyrite/, tests/ and extensions/ (what CI's lint job
+              runs, narrowed to your diff).
+  changelog   a ``changelog.d/`` fragment when pyrite/ or extensions/ changed.
+              Mirrors ``scripts/check_changelog_fragment.py``: CI only WARNS
+              here, so this prints a warning and does not fail.
+  goldens     when pyrite/ or tests/characterization/ changed, runs the golden
+              and MCP input-schema snapshot tests in compare mode (about 15 s).
+              On failure it prints the regenerate commands from CONTRIBUTING,
+              "Regenerating goldens"; it never regenerates for you.
+  min-python  a static scan of the lines you added for what Python 3.11
+              lacks. LIMITS: it is a fixed table, not a full analysis. It
+              catches PEP 695 (``type X = ...``, ``def f[T]``, ``class C[T]``),
+              imports of names added after 3.11 (``typing.override``,
+              ``itertools.batched`` ...), a few distinctive attributes, and
+              keyword arguments added after 3.11 (``onexc=``, ``walk_up=``,
+              ``delete_on_close=``, ``TemporaryDirectory(delete=)``,
+              ``glob(case_sensitive=)``). It does not see PEP 701 f-strings
+              or a method added in 3.12 that is spelled like a 3.11 one. Put
+              ``# preflight: py311-ok`` on a line that is guarded.
+
+The full test run is not here: that is ``scripts/test-affected --run``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import re
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+# What CI's lint step runs over (.github/workflows/ci.yml, job `lint`).
+LINT_ROOTS = ("pyrite/", "tests/", "extensions/")
+SHIPPED_CODE_PREFIXES = ("pyrite/", "extensions/")
+# Files in changelog.d/ that are not entries (scripts/check_changelog_fragment.py).
+FRAGMENT_NON_ENTRIES = frozenset({"README.md", ".gitkeep", ".gitignore"})
+GOLDEN_INPUT_PREFIXES = ("pyrite/", "tests/characterization/")
+GOLDEN_COMMANDS = (
+    "PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/characterization/",
+    "PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/test_mcp_schema_snapshots.py",
+)
+SUPPRESS = "preflight: py311-ok"
+
+# Names added to the stdlib after 3.11: (module, name).
+NEW_IMPORTS = {
+    ("typing", "override"),
+    ("typing", "TypeAliasType"),
+    ("typing", "ReadOnly"),
+    ("typing", "TypeIs"),
+    ("typing", "NoDefault"),
+    ("itertools", "batched"),
+    ("warnings", "deprecated"),
+    ("collections.abc", "Buffer"),
+    ("math", "sumprod"),
+    ("os", "process_cpu_count"),
+    ("copy", "replace"),
+}
+# Distinctive attribute names that exist only in 3.12+.
+NEW_ATTRIBUTES = {
+    "batched": "itertools.batched is 3.12",
+    "sumprod": "math.sumprod is 3.12",
+    "process_cpu_count": "os.process_cpu_count is 3.13",
+    "full_match": "Path.full_match is 3.13",
+    "is_junction": "Path.is_junction is 3.12",
+    "isjunction": "os.path.isjunction is 3.12",
+}
+# Keyword arguments added after 3.11, whatever the callee.
+NEW_KEYWORDS = {
+    "onexc": "shutil.rmtree(onexc=) is 3.12; use onerror= on 3.11",
+    "walk_up": "Path.relative_to(walk_up=) is 3.12",
+    "delete_on_close": "NamedTemporaryFile(delete_on_close=) is 3.12",
+}
+# Keyword arguments new only on specific callee names.
+NEW_KEYWORDS_BY_CALLEE = {
+    ("TemporaryDirectory", "delete"): "TemporaryDirectory(delete=) is 3.12",
+    ("glob", "case_sensitive"): "Path.glob(case_sensitive=) is 3.12",
+    ("rglob", "case_sensitive"): "Path.rglob(case_sensitive=) is 3.12",
+}
+
+
+def git(*args: str, cwd: Path, check: bool = True) -> str:
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
+    if check and result.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+class Diff:
+    """What this branch changed against a base, committed or not."""
+
+    def __init__(self, repo: Path, base: str):
+        self.repo = repo
+        self.base = git("merge-base", base, "HEAD", cwd=repo).strip()
+        names = git("diff", "--name-only", "--diff-filter=ACMR", self.base, cwd=repo).splitlines()
+        untracked = git("ls-files", "--others", "--exclude-standard", cwd=repo).splitlines()
+        self.untracked = set(untracked)
+        self.files = sorted({*names, *untracked})
+        deleted = git("diff", "--name-only", "--diff-filter=D", self.base, cwd=repo)
+        self.all_paths = sorted({*self.files, *deleted.splitlines()})
+
+    def python_files(self, prefixes: tuple[str, ...] | None = None) -> list[str]:
+        return [
+            f
+            for f in self.files
+            if f.endswith(".py")
+            and (prefixes is None or f.startswith(prefixes))
+            and (self.repo / f).is_file()
+        ]
+
+    def added_lines(self, path: str) -> set[int]:
+        """Line numbers this branch added to ``path`` (all of them if new)."""
+        full = self.repo / path
+        if (
+            path in self.untracked
+            or not git("ls-tree", self.base, "--", path, cwd=self.repo).strip()
+        ):
+            return set(range(1, len(full.read_text(encoding="utf-8").splitlines()) + 1))
+        out = git("diff", "-U0", self.base, "--", path, cwd=self.repo)
+        lines: set[int] = set()
+        for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", out, re.MULTILINE):
+            start, count = int(m.group(1)), int(m.group(2) or "1")
+            lines.update(range(start, start + count))
+        return lines
+
+
+# --- min-python ------------------------------------------------------------
+
+
+def min_python_findings(source: str, added: set[int] | None = None) -> list[tuple[int, str]]:
+    """Constructs in ``source`` that Python 3.11 lacks, as (line, reason).
+
+    ``added`` limits findings to those lines (the diff's added lines).
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        return [(exc.lineno or 1, f"does not parse as Python: {exc.msg}")]
+    lines = source.splitlines()
+    found: list[tuple[int, str]] = []
+
+    def add(node: ast.AST, reason: str) -> None:
+        line = getattr(node, "lineno", 1)
+        text = lines[line - 1] if 0 < line <= len(lines) else ""
+        if SUPPRESS in text:
+            return
+        if added is None or line in added:
+            found.append((line, reason))
+
+    for node in ast.walk(tree):
+        if hasattr(ast, "TypeAlias") and isinstance(node, ast.TypeAlias):
+            add(node, "PEP 695 `type X = ...` statement is 3.12")
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            if getattr(node, "type_params", None):
+                add(node, "PEP 695 type parameters (`def f[T]`, `class C[T]`) are 3.12")
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                if (node.module, alias.name) in NEW_IMPORTS:
+                    add(node, f"`from {node.module} import {alias.name}` is newer than 3.11")
+        elif isinstance(node, ast.Attribute) and node.attr in NEW_ATTRIBUTES:
+            add(node, NEW_ATTRIBUTES[node.attr])
+        elif isinstance(node, ast.Call):
+            func = node.func
+            callee = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            for kw in node.keywords:
+                if kw.arg in NEW_KEYWORDS:
+                    add(kw.value, NEW_KEYWORDS[kw.arg])
+                elif (callee, kw.arg) in NEW_KEYWORDS_BY_CALLEE:
+                    add(kw.value, NEW_KEYWORDS_BY_CALLEE[(callee, kw.arg)])
+    return sorted(set(found))
+
+
+# --- checks ----------------------------------------------------------------
+
+
+class Result:
+    def __init__(self, name: str):
+        self.name = name
+        self.status = "ok"  # ok | FAIL | warn | skip
+        self.lines: list[str] = []
+
+    def fail(self, *lines: str) -> None:
+        self.status = "FAIL"
+        self.lines.extend(lines)
+
+    def warn(self, *lines: str) -> None:
+        if self.status == "ok":
+            self.status = "warn"
+        self.lines.extend(lines)
+
+    def skip(self, why: str) -> None:
+        self.status = "skip"
+        self.lines.append(why)
+
+
+def _ruff_cmd(repo: Path) -> list[str] | None:
+    local = repo / ".venv" / "bin" / "ruff"
+    if local.exists():
+        return [str(local)]
+    if shutil.which("ruff"):
+        return ["ruff"]
+    if shutil.which("uvx"):
+        return ["uvx", "ruff"]
+    return None
+
+
+def check_lint(diff: Diff) -> Result:
+    result = Result("lint")
+    files = diff.python_files(LINT_ROOTS)
+    if not files:
+        result.skip("no changed Python files under pyrite/, tests/ or extensions/")
+        return result
+    ruff = _ruff_cmd(diff.repo)
+    if ruff is None:
+        result.fail("ruff not found: run scripts/setup-checkout.sh or `uv pip install ruff`")
+        return result
+    quoted = " ".join(files)
+    steps = (
+        ([*ruff, "check", "--force-exclude", *files], f"ruff check --fix {quoted}"),
+        (
+            [*ruff, "format", "--check", "--force-exclude", *files],
+            f"ruff format {quoted}",
+        ),
+    )
+    for argv, fix in steps:
+        run = subprocess.run(argv, cwd=diff.repo, capture_output=True, text=True, check=False)
+        if run.returncode != 0:
+            output = (run.stdout + run.stderr).strip().splitlines()
+            result.fail(*output[:25], f"fix: .venv/bin/{fix}")
+    return result
+
+
+def has_fragment(paths: list[str]) -> bool:
+    return any(
+        p.startswith("changelog.d/")
+        and p.endswith(".md")
+        and p.rsplit("/", 1)[-1] not in FRAGMENT_NON_ENTRIES
+        for p in paths
+    )
+
+
+def check_changelog(diff: Diff, changelog_none: bool) -> Result:
+    result = Result("changelog")
+    shipped = [p for p in diff.all_paths if p.startswith(SHIPPED_CODE_PREFIXES)]
+    if not shipped:
+        result.skip("no change under pyrite/ or extensions/")
+    elif has_fragment(diff.files):
+        pass
+    elif changelog_none:
+        result.skip("--changelog-none: the PR body will say `Changelog: none`")
+    else:
+        result.warn(
+            f"{shipped[0]} changed but no changelog.d/<slug>.<section>.md was added "
+            "(CI warns on this, it does not fail).",
+            "fix: add changelog.d/<slug>.<section>.md (see changelog.d/README.md), or "
+            "put `Changelog: none` in the PR description if no user would notice.",
+        )
+    return result
+
+
+def check_goldens(diff: Diff) -> Result:
+    result = Result("goldens")
+    if not any(p.startswith(GOLDEN_INPUT_PREFIXES) for p in diff.all_paths):
+        result.skip("nothing under pyrite/ or tests/characterization/ changed")
+        return result
+    pytest = diff.repo / ".venv" / "bin" / "pytest"
+    argv = [str(pytest) if pytest.exists() else "pytest"]
+    argv += ["tests/characterization/", "tests/test_mcp_schema_snapshots.py", "-q", "-x"]
+    argv += ["-p", "no:cacheprovider"]
+    if _has_xdist(diff.repo):
+        argv += ["-n", "2"]
+    run = subprocess.run(argv, cwd=diff.repo, capture_output=True, text=True, check=False)
+    if run.returncode != 0:
+        tail = (run.stdout + run.stderr).strip().splitlines()[-15:]
+        result.fail(
+            *tail,
+            "A golden or MCP schema snapshot no longer matches. If the change is "
+            "intended, regenerate serially (never with -n), then read "
+            "`git diff tests/characterization/goldens/`:",
+            *(f"fix: {c}" for c in GOLDEN_COMMANDS),
+        )
+    return result
+
+
+def _has_xdist(repo: Path) -> bool:
+    python = repo / ".venv" / "bin" / "python"
+    run = subprocess.run(
+        [str(python) if python.exists() else sys.executable, "-c", "import xdist"],
+        capture_output=True,
+        check=False,
+    )
+    return run.returncode == 0
+
+
+def check_min_python(diff: Diff) -> Result:
+    result = Result("min-python")
+    files = diff.python_files()
+    if not files:
+        result.skip("no changed Python files")
+        return result
+    for path in files:
+        source = (diff.repo / path).read_text(encoding="utf-8")
+        for line, reason in min_python_findings(source, diff.added_lines(path)):
+            result.fail(f"{path}:{line}: {reason}")
+    if result.status == "FAIL":
+        result.lines.append(
+            f"fix: write it for 3.11 (requires-python), or mark a guarded line with `# {SUPPRESS}`."
+        )
+    return result
+
+
+def run_checks(repo: Path, base: str, changelog_none: bool = False) -> list[Result]:
+    diff = Diff(repo, base)
+    steps: list[Callable[[], Result]] = [
+        lambda: check_lint(diff),
+        lambda: check_changelog(diff, changelog_none),
+        lambda: check_goldens(diff),
+        lambda: check_min_python(diff),
+    ]
+    return [step() for step in steps]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--base", default="origin/dev", help="ref to compare against")
+    parser.add_argument(
+        "--changelog-none", action="store_true", help="the PR body will say `Changelog: none`"
+    )
+    parser.add_argument("--repo", default=str(REPO), help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    try:
+        results = run_checks(Path(args.repo), args.base, args.changelog_none)
+    except RuntimeError as exc:
+        print(f"pr-preflight: {exc}\nfix: git fetch origin dev", file=sys.stderr)
+        return 2
+    for r in results:
+        print(f"[{r.status:>4}] {r.name}")
+        for line in r.lines:
+            print(f"       {line}")
+    failed = [r.name for r in results if r.status == "FAIL"]
+    if failed:
+        print(f"\npr-preflight: FAILED ({', '.join(failed)})")
+        return 1
+    print("\npr-preflight: ok. Next: scripts/test-affected --run")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
