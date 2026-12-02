@@ -104,7 +104,6 @@ load_config 2 tests/test_field_operations_on_every_surface.py
 load_config 4 tests/test_fields_every_format.py
 load_config 1 tests/test_frontmatter_body_cli.py
 load_config 2 tests/test_frontmatter_splitter.py
-load_config 1 tests/test_frontmatter_yaml11_safe.py
 load_config 1 tests/test_gates.py
 load_config 3 tests/test_get_reads_the_file.py
 load_config 2 tests/test_ids_commands.py
