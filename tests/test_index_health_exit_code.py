@@ -176,9 +176,7 @@ class TestOutputChannelsAreNotRegressed:
         and progress must not end up in the JSON stream."""
         _break_kb(two_kb_env, "dirty")
 
-        result = runner.invoke(
-            app, ["index", "health", "--format", "json"], catch_exceptions=False
-        )
+        result = runner.invoke(app, ["index", "health", "--format", "json"], catch_exceptions=False)
         json.loads(result.stdout)  # raises if anything else was printed to stdout
 
 
