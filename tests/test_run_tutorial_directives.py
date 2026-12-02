@@ -135,12 +135,15 @@ class TestStandInForTheClone:
 TUTORIAL_PAGES = (
     "docs/tutorials/pyrite-in-20-minutes.md",
     "docs/tutorials/agentic-development.md",
+    "docs/tutorials/a-wiki-in-20-minutes.md",
 )
 
 #: How many `seed` directives each page has: one per step only an agent can do.
 SEEDS = {
     "docs/tutorials/pyrite-in-20-minutes.md": 1,
     "docs/tutorials/agentic-development.md": 1,
+    # Schema, populate and the agent tick (#1666); the loop step is not seeded.
+    "docs/tutorials/a-wiki-in-20-minutes.md": 3,
 }
 
 #: Keyword searches a page may run without `expect-ids` after them. The

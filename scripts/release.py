@@ -156,12 +156,14 @@ INSTALL_CHECK_EXTRAS = "all"
 
 # The documents step (c) runs against the install after getting-started, in
 # order: the tutorial a newcomer is sent to first (docs/tutorials/pyrite-in-20-minutes.md),
-# then the developer-track tutorial (docs/tutorials/agentic-development.md).
+# then the developer-track tutorial (docs/tutorials/agentic-development.md),
+# then the flagship research-queue tutorial (docs/tutorials/a-wiki-in-20-minutes.md).
 # tests/test_run_tutorial_directives.py holds TUTORIAL_PAGES to its own list
 # and to what CI runs, so a page cannot drop out of one of them unnoticed.
 TUTORIAL_20_MIN = "docs/tutorials/pyrite-in-20-minutes.md"
 TUTORIAL_AGENTIC_DEV = "docs/tutorials/agentic-development.md"
-TUTORIAL_PAGES = (TUTORIAL_20_MIN, TUTORIAL_AGENTIC_DEV)
+TUTORIAL_WIKI_20_MIN = "docs/tutorials/a-wiki-in-20-minutes.md"
+TUTORIAL_PAGES = (TUTORIAL_20_MIN, TUTORIAL_AGENTIC_DEV, TUTORIAL_WIKI_20_MIN)
 
 CI_PASSED = verified_commit.PASSED
 CI_FAILED = verified_commit.FAILED
@@ -375,9 +377,13 @@ def check_readme_install_tag(repo: Path, version: str) -> None:
     problem = _install_tag_problem("README.md", readme, version)
     if problem:
         raise ReleaseError(problem)
-    # The software-kb extension's README and agentic-development tutorial pin
-    # the same tag. A checkout without one of them has nothing to check.
-    for extra in ("extensions/software-kb/README.md", "docs/tutorials/agentic-development.md"):
+    # The software-kb extension's README and the tutorials that install from a
+    # tag pin the same tag. A checkout without one of them has nothing to check.
+    for extra in (
+        "extensions/software-kb/README.md",
+        "docs/tutorials/agentic-development.md",
+        "docs/tutorials/a-wiki-in-20-minutes.md",
+    ):
         try:
             text = (repo / extra).read_text(encoding="utf-8")
         except FileNotFoundError:
