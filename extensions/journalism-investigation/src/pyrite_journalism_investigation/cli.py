@@ -15,6 +15,9 @@ from pyrite.exceptions import QueryTooLongError
 
 from .plugin import _EXPERIMENTAL_NOTICE, JournalismInvestigationPlugin
 
+if TYPE_CHECKING:
+    from pyrite.storage.database import PyriteDB
+
 _MONEY_FLOW_DIRECTIONS = ("outbound", "inbound", "both")
 
 
@@ -24,9 +27,6 @@ def _validate_direction(value: str) -> str:
     raise typer.BadParameter(
         f"unknown direction {value!r}; choose one of: {', '.join(_MONEY_FLOW_DIRECTIONS)}"
     )
-
-if TYPE_CHECKING:
-    from pyrite.storage.database import PyriteDB
 
 investigation_app = typer.Typer(help=f"{_EXPERIMENTAL_NOTICE}\n\nJournalism investigation commands")
 console = cli_console()

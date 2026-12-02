@@ -10,10 +10,11 @@ from typer.testing import CliRunner
 
 runner = CliRunner()
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_ENV = {"COLUMNS": "200", "NO_COLOR": "1"}
 
 
 def _plain(text: str) -> str:
-    return _ANSI_RE.sub("", text)
+    return re.sub(r"\s+", " ", _ANSI_RE.sub("", text))
 
 
 @pytest.mark.parametrize(
@@ -26,7 +27,7 @@ def _plain(text: str) -> str:
     ],
 )
 def test_money_flow_rejects_unknown_direction(args: list[str]) -> None:
-    result = runner.invoke(investigation_app, args)
+    result = runner.invoke(investigation_app, args, env=_ENV)
     output = _plain(result.output)
     assert result.exit_code == 2
     assert "--direction" in output
@@ -42,11 +43,9 @@ def test_money_flow_rejects_unknown_direction(args: list[str]) -> None:
         ["export", "-k", "inv", "--format", "JSON"],
     ],
 )
-def test_export_rejects_unknown_format_without_writing(
-    args: list[str], tmp_path: Path
-) -> None:
+def test_export_rejects_unknown_format_without_writing(args: list[str], tmp_path: Path) -> None:
     out_file = tmp_path / "pack.json"
-    result = runner.invoke(investigation_app, [*args, "--output", str(out_file)])
+    result = runner.invoke(investigation_app, [*args, "--output", str(out_file)], env=_ENV)
     output = _plain(result.output)
     assert result.exit_code == 2
     assert "--format" in output
