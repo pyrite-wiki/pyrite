@@ -31,8 +31,9 @@ Answers "what can I delete and rebuild?", "where does this row come from?",
 3. Writes go through the ORM; raw SQL is for read-only FTS5, vector and graph
    queries and for plugin DDL. **decided, partly built** [[adr-0013]] Phase 1;
    Phases 2 and 3 (services and plugins off `db.conn`) are open.
-4. Schema changes are migration files. **decided** [[adr-0005]] (Alembic plus a
-   custom `MigrationManager` table: two mechanisms in the ADR's own text).
+4. SQLite uses `MigrationManager`. Postgres uses `ensure_schema()` and Alembic.
+   Each SQLite migration version appears in one revision's `sqlite_versions`
+   or has a reason in `NO_REVISION`. **built** [[adr-0005]], [[schema-migrations]].
 5. Fields that protocols or users filter on become indexed columns derived from
    frontmatter (assignee, priority, dates, location, `fips`, `state`).
    **decided** [[adr-0017]], [[adr-0026]].
@@ -94,6 +95,7 @@ Components [[storage-layer]], [[index-manager]], [[schema-migrations]],
 `tests/test_storage_invariants.py`, `tests/test_one_reconcile.py` (every
 reconcile path against hand-authored KBs), `tests/test_one_reconcile_structure.py`
 (fails on a second walk-and-write), `tests/test_migrations.py`,
+`tests/test_alembic_upgrade_path.py` (migration parity and upgrade paths),
 `tests/test_layer_boundaries.py` (a surface reaches data only through a
 service; the allowlist only shrinks), `tests/test_overlay_backend.py`.
 
@@ -105,6 +107,5 @@ service; the allowlist only shrinks), `tests/test_overlay_backend.py`.
   ([[adr-0013]] Phases 2 and 3; [[adr-audit-2026-10]]).
 - A same-size edit that also keeps the mtime is not seen by a sync; `index
   health` catches it by hash ([[adr-0038]] decided question 4).
-- [[adr-0005]]: which migration mechanism is the live path was not verified.
 - Not decided: separate `state.db` (deferred with named triggers in
   [[adr-0029]] section 4).
