@@ -1,127 +1,120 @@
 """Tests for pyrite links asymmetric command."""
 
 import json
-import tempfile
-from pathlib import Path
-
 from click import unstyle
 import pytest
 from typer.testing import CliRunner
 
 from pyrite.cli import app
 from pyrite.cli.link_commands import _find_asymmetric_links
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
 from pyrite.services.kb_service import KBService
-from pyrite.storage.database import PyriteDB
+from tests._world import build_world
 
 runner = CliRunner()
 
 
 @pytest.fixture
-def asym_env():
+def asym_env(tmp_path):
     """Two KBs with asymmetric cross-KB links."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
+    kb_a_path = tmp_path / "kb-a"
+    kb_a_path.mkdir()
+    kb_b_path = tmp_path / "kb-b"
+    kb_b_path.mkdir()
 
-        kb_a_path = tmpdir / "kb-a"
-        kb_a_path.mkdir()
-        kb_b_path = tmpdir / "kb-b"
-        kb_b_path.mkdir()
+    kb_a = KBConfig(name="kb-a", path=kb_a_path, kb_type=KBType.GENERIC)
+    kb_b = KBConfig(name="kb-b", path=kb_b_path, kb_type=KBType.GENERIC)
 
-        kb_a = KBConfig(name="kb-a", path=kb_a_path, kb_type=KBType.GENERIC)
-        kb_b = KBConfig(name="kb-b", path=kb_b_path, kb_type=KBType.GENERIC)
+    world = build_world(tmp_path / "world", kbs=[kb_a, kb_b], rest=False)
+    config = world.config
+    db = world.db
+    svc = KBService(config, db)
 
-        config = PyriteConfig(
-            knowledge_bases=[kb_a, kb_b],
-            settings=Settings(index_path=db_path),
-        )
+    # Create entries in both KBs
+    svc.create_entry(
+        "kb-a",
+        "trust-a",
+        "Trust in Organizations",
+        body="Trust enables coordination.",
+        entry_type="concept",
+        tags=["trust"],
+    )
+    svc.create_entry(
+        "kb-b",
+        "trust-b",
+        "Building Trust in Teams",
+        body="Trust and psychological safety in teams.",
+        entry_type="concept",
+        tags=["trust"],
+    )
 
-        db = PyriteDB(db_path)
-        svc = KBService(config, db)
+    svc.create_entry(
+        "kb-a",
+        "feedback-a",
+        "Feedback Loops",
+        body="Feedback loops in systems.",
+        entry_type="concept",
+        tags=["systems"],
+    )
+    svc.create_entry(
+        "kb-b",
+        "feedback-b",
+        "System Dynamics",
+        body="System dynamics and feedback.",
+        entry_type="concept",
+        tags=["systems"],
+    )
 
-        # Create entries in both KBs
-        svc.create_entry(
-            "kb-a",
-            "trust-a",
-            "Trust in Organizations",
-            body="Trust enables coordination.",
-            entry_type="concept",
-            tags=["trust"],
-        )
-        svc.create_entry(
-            "kb-b",
-            "trust-b",
-            "Building Trust in Teams",
-            body="Trust and psychological safety in teams.",
-            entry_type="concept",
-            tags=["trust"],
-        )
+    # Bidirectional link (should NOT appear as asymmetric)
+    svc.add_link("trust-a", "kb-a", "trust-b", target_kb="kb-b", relation="related_to")
+    svc.add_link("trust-b", "kb-b", "trust-a", target_kb="kb-a", relation="related_to")
 
-        svc.create_entry(
-            "kb-a",
-            "feedback-a",
-            "Feedback Loops",
-            body="Feedback loops in systems.",
-            entry_type="concept",
-            tags=["systems"],
-        )
-        svc.create_entry(
-            "kb-b",
-            "feedback-b",
-            "System Dynamics",
-            body="System dynamics and feedback.",
-            entry_type="concept",
-            tags=["systems"],
-        )
+    # One-directional link A→B only (SHOULD appear as asymmetric)
+    svc.add_link("feedback-a", "kb-a", "feedback-b", target_kb="kb-b", relation="related_to")
 
-        # Bidirectional link (should NOT appear as asymmetric)
-        svc.add_link("trust-a", "kb-a", "trust-b", target_kb="kb-b", relation="related_to")
-        svc.add_link("trust-b", "kb-b", "trust-a", target_kb="kb-a", relation="related_to")
+    # Intra-KB links exercise the single-KB mode: one missing backlink and
+    # one pair that is already bidirectional.
+    svc.create_entry(
+        "kb-a",
+        "hub",
+        "Hub",
+        body="Links to a spoke.",
+        entry_type="concept",
+        tags=["links"],
+    )
+    svc.create_entry(
+        "kb-a",
+        "spoke",
+        "Spoke",
+        body="No backlink.",
+        entry_type="concept",
+        tags=["links"],
+    )
+    svc.create_entry(
+        "kb-a",
+        "pair-a",
+        "Pair A",
+        body="Bidirectional pair.",
+        entry_type="concept",
+        tags=["links"],
+    )
+    svc.create_entry(
+        "kb-a",
+        "pair-b",
+        "Pair B",
+        body="Bidirectional pair.",
+        entry_type="concept",
+        tags=["links"],
+    )
+    svc.add_link("hub", "kb-a", "spoke", target_kb="kb-a", relation="wikilink")
+    svc.add_link("pair-a", "kb-a", "pair-b", target_kb="kb-a", relation="wikilink")
+    svc.add_link("pair-b", "kb-a", "pair-a", target_kb="kb-a", relation="wikilink")
 
-        # One-directional link A→B only (SHOULD appear as asymmetric)
-        svc.add_link("feedback-a", "kb-a", "feedback-b", target_kb="kb-b", relation="related_to")
-
-        # Intra-KB links exercise the single-KB mode: one missing backlink and
-        # one pair that is already bidirectional.
-        svc.create_entry(
-            "kb-a",
-            "hub",
-            "Hub",
-            body="Links to a spoke.",
-            entry_type="concept",
-            tags=["links"],
-        )
-        svc.create_entry(
-            "kb-a",
-            "spoke",
-            "Spoke",
-            body="No backlink.",
-            entry_type="concept",
-            tags=["links"],
-        )
-        svc.create_entry(
-            "kb-a",
-            "pair-a",
-            "Pair A",
-            body="Bidirectional pair.",
-            entry_type="concept",
-            tags=["links"],
-        )
-        svc.create_entry(
-            "kb-a",
-            "pair-b",
-            "Pair B",
-            body="Bidirectional pair.",
-            entry_type="concept",
-            tags=["links"],
-        )
-        svc.add_link("hub", "kb-a", "spoke", target_kb="kb-a", relation="wikilink")
-        svc.add_link("pair-a", "kb-a", "pair-b", target_kb="kb-a", relation="wikilink")
-        svc.add_link("pair-b", "kb-a", "pair-a", target_kb="kb-a", relation="wikilink")
-
-        yield {"config": config, "db": db, "svc": svc}
-        db.close()
+    try:
+        with world.pointed():
+            yield {"config": config, "db": db, "svc": svc}
+    finally:
+        world.close()
 
 
 class TestFindAsymmetricLinks:
@@ -191,12 +184,7 @@ class TestFindAsymmetricLinks:
 
 
 class TestAsymmetricCLI:
-    def _invoke(self, asym_env, monkeypatch, args):
-        monkeypatch.setattr(
-            "pyrite.cli.link_commands.get_config_and_db",
-            lambda: (asym_env["config"], asym_env["db"]),
-        )
-        monkeypatch.setattr(asym_env["db"], "close", lambda: None)
+    def _invoke(self, _asym_env, _monkeypatch, args):
         return runner.invoke(app, ["links", "asymmetric", *args, "--format", "json"])
 
     def test_cli_json_output(self, asym_env, monkeypatch):
