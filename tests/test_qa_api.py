@@ -4,44 +4,48 @@ Tests for QA REST API endpoints.
 
 import pytest
 
-from pyrite.config import KBType
+from pyrite.config import KBConfig, KBType
+from tests._world import build_world
 from pyrite.models import EventEntry
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def qa_env(make_client):
+def qa_env(tmp_path):
     """Create test environment with sample data including entries with QA issues."""
-
-    def seed(config):
-        events_kb = config.get_kb("test-events")
-        events_repo = KBRepository(events_kb)
-        for i in range(3):
-            event = EventEntry.create(
-                date=f"2025-01-{10 + i:02d}",
-                title=f"Test Event {i}",
-                body=f"Body for event {i} about immigration policy.",
-                importance=5 + i,
-            )
-            event.tags = ["test"]
-            events_repo.save(event)
-
-        empty_body_event = EventEntry.create(
-            date="2025-02-01",
-            title="Empty Body Event",
-            body="",
-            importance=3,
+    pytest.importorskip("fastapi", reason="fastapi not installed")
+    events_kb = KBConfig(name="test-events", path=tmp_path / "events", kb_type=KBType.EVENTS)
+    world = build_world(tmp_path / "world", kbs=[events_kb], rest=True)
+    events_repo = KBRepository(world.config.get_kb("test-events"))
+    for i in range(3):
+        event = EventEntry.create(
+            date=f"2025-01-{10 + i:02d}",
+            title=f"Test Event {i}",
+            body=f"Body for event {i} about immigration policy.",
+            importance=5 + i,
         )
-        empty_body_event.tags = ["test"]
-        events_repo.save(empty_body_event)
+        event.tags = ["test"]
+        events_repo.save(event)
 
-    client, config, db = make_client(kb_name="test-events", kb_type=KBType.EVENTS, seed=seed)
-    return {
-        "client": client,
-        "config": config,
-        "db": db,
-        "events_kb": config.get_kb("test-events"),
-    }
+    empty_body_event = EventEntry.create(
+        date="2025-02-01",
+        title="Empty Body Event",
+        body="",
+        importance=3,
+    )
+    empty_body_event.tags = ["test"]
+    events_repo.save(empty_body_event)
+
+    world.index("test-events")
+    try:
+        yield {
+            "client": world.client,
+            "config": world.config,
+            "db": world.db,
+            "events_kb": world.config.get_kb("test-events"),
+        }
+    finally:
+        world.close()
 
 
 class TestQAStatusEndpoint:
