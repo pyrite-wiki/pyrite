@@ -44,16 +44,25 @@ CONTAINER_CALLS = {"frozenset", "set", "dict", "tuple", "list"}
 #: shrinks is registered, not exempted.
 EXEMPT: dict[tuple[str, str], str] = {
     ("tests/test_layer_boundaries.py", "COMPOSITION_ROOTS"): (
-        "the places a surface wires its services: a design decision (#382), "
-        "pinned by COMPOSITION_ROOTS_SIZE, not debt that falls"
+        "the places a surface wires its services (#382), a design decision, not debt that "
+        "falls. It IS a second way past the layer allowance: _listed() merges it with "
+        "ALLOWLIST, so a row or a higher count here lets a reach pass. Acceptable only "
+        "because COMPOSITION_ROOTS_SIZE pins its length, so a new root is a visible edit "
+        "to a number a reviewer sees, and the test refuses a key in both lists. A raised "
+        "count in a root is NOT seen by the range check; register it if that gap matters"
     ),
     ("tests/test_server_paths_are_placed_by_one_constructor.py", "CLASSIFIED"): (
         "the census of every site that puts a location in a result, each with "
         "its reason; new code adds rows once classified. Pinned by CLASSIFIED_SIZE"
     ),
     ("tests/test_every_entry_point_passes_the_policy.py", "REST_READS_OVER_POST"): (
-        'POST routes that only read: a design classification ("a new entry is a '
-        'reviewed diff"), not unmigrated debt'
+        "POST routes that only read (a request body, no change). It IS a second way past "
+        "check_write_tiers, beside REST_WRITE_TIER_NOT_YET_MIGRATED: an operation listed "
+        "here needs no write declaration. Acceptable only because REST_READS_OVER_POST_SIZE "
+        'pins its length ("a new entry is a reviewed diff"), each row carries its reason, '
+        "and an entry whose route stops being read-only fails as stale; a POST that "
+        "writes but declares only a read could still hide here, so a reviewer must read "
+        "any new row"
     ),
     ("tests/test_server_paths_are_placed_by_one_constructor.py", "SCOPE_EXEMPT"): (
         "planted source snippets for the scanner's own self-test, not a ratchet"

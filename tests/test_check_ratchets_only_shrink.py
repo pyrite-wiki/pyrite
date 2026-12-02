@@ -580,3 +580,67 @@ def test_the_ci_step_runs_the_script_with_its_own_registry():
     step = re.search(r"python scripts/check_ratchets_only_shrink\.py --range\s+(\S+) (\S+)", ci)
     assert step and step.groups() == ("HEAD^1", "HEAD"), "the CI range check is missing or changed"
     assert "pull_request" in ci[ci.rindex('name: "Check ratchet lists', 0, step.start()) :][:200]
+
+
+# ---- a count stored in a dict value is an allowance too ------------------
+
+COUNTED = {"a.py": 15, "b.py": 3}
+PAIRS = "R = 'why'\nNOT_YET = {('x', 'f'): (4, R), ('y', 'g'): (2, 'why'), ('z', 'h'): 'text'}\n"
+
+
+def counted(values, form="int"):
+    if form == "int":
+        return "NOT_YET = {" + ", ".join(f"{k!r}: {v}" for k, v in values.items()) + "}\n"
+    return (
+        "R = 'why'\nNOT_YET = {" + ", ".join(f"{k!r}: ({v}, R)" for k, v in values.items()) + "}\n"
+    )
+
+
+@pytest.mark.parametrize("form", ["int", "pair"])
+def test_raising_a_count_in_a_dict_value_fails_and_names_the_row(repo, capsys, form):
+    base = two_commits(repo, counted(COUNTED, form), counted({**COUNTED, "a.py": 99}, form))
+    assert repo.run(base) == 1
+    err = capsys.readouterr().err
+    assert "'a.py'" in err and "99" in err and "15" in err
+    assert "b.py" not in err
+
+
+@pytest.mark.parametrize("form", ["int", "pair"])
+def test_lowering_a_count_in_a_dict_value_passes(repo, form):
+    base = two_commits(repo, counted(COUNTED, form), counted({**COUNTED, "a.py": 14}, form))
+    assert repo.run(base) == 0
+
+
+@pytest.mark.parametrize("form", ["int", "pair"])
+def test_a_trailer_passes_a_raised_dict_count(repo, form):
+    base = two_commits(
+        repo,
+        counted(COUNTED, form),
+        counted({**COUNTED, "a.py": 16}, form),
+        "c\n\nb\n\nRatchet-raise: NOT_YET one more call, reviewed",
+    )
+    assert repo.run(base) == 0
+
+
+def test_a_raised_count_and_a_removed_row_in_one_change_fails(repo):
+    base = two_commits(repo, counted(COUNTED), counted({"a.py": 16}))
+    assert repo.run(base) == 1
+
+
+def test_the_value_count_is_read_from_an_int_or_the_first_item_of_a_pair():
+    counts = crs.read_counts(PAIRS, "NOT_YET")
+    assert counts == {("x", "f"): 4, ("y", "g"): 2, ("z", "h"): 0}
+    assert crs.read_counts(counted(COUNTED), "NOT_YET") == COUNTED
+
+
+def test_a_bool_or_a_negative_or_a_float_is_no_count():
+    src = "NOT_YET = {'a': True, 'b': 1.5, 'c': (False, 'x')}\n"
+    assert crs.read_counts(src, "NOT_YET") == {"a": 0, "b": 0, "c": 0}
+
+
+def test_the_real_dict_counts_are_read():
+    root = SCRIPT.parent.parent
+    layer = crs.read_counts((root / "tests/test_layer_boundaries.py").read_text(), "ALLOWLIST")
+    assert layer[("pyrite/server/api.py::get_llm_service", "db.")] == 4
+    names = crs.read_counts((root / "tests/test_kb_names_resolve_once.py").read_text(), "BASELINE")
+    assert names["pyrite/services/qa_service.py"] == 15

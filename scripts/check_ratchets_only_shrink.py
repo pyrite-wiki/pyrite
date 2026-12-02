@@ -15,7 +15,9 @@ For each ``(path, name)`` in REGISTRY the script reads the file at BASE and at
 HEAD with ``git show``, parses it with ``ast`` (it never imports the file),
 finds the module-level assignment to ``name`` and reads its rows with
 ``ast.literal_eval``: a set, list or tuple gives its elements, a dict its keys (values may be
-named constants: they are not rows).
+named constants: they are not rows). A dict value is also read for the allowance it
+carries, an int or the first item of a tuple or list (``(count, reason)``); like a
+text baseline's count, it may fall but a rise is an added row.
 A set, list or tuple may be wrapped in one ``frozenset(...)``, ``set(...)``,
 ``tuple(...)`` or ``list(...)`` call around a single literal. A list absent at
 BASE counts as empty there. A file or name missing at HEAD, or a value that is
@@ -128,18 +130,37 @@ def read_text_rows(source: str, patterns) -> dict[tuple, int]:
     return rows
 
 
-def read_rows(source: str, name: str) -> set:
-    """The rows of the module-level literal ``name`` in ``source``.
+def _count_of(node: ast.expr) -> int:
+    """The allowance a dict value carries: an int, or the first item of a tuple or list."""
+    if isinstance(node, (ast.Tuple, ast.List)) and node.elts:
+        node = node.elts[0]
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    return 0
 
-    Raises RatchetReadError when the name is not assigned at module level or
-    its value is not a literal set, list, tuple or dict (a dict needs literal keys only).
-    """
+
+def _dict_counts(node: ast.Dict, name: str) -> dict:
+    # The rows of a dict are its keys, so only the keys must be literals; a value
+    # (a reason built from a named constant) is read only for the count it carries.
+    try:
+        if any(k is None for k in node.keys):
+            raise ValueError("a ** spread")
+        return {
+            ast.literal_eval(k): _count_of(v) for k, v in zip(node.keys, node.values, strict=True)
+        }
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError) as exc:
+        raise RatchetReadError(
+            f"a key of {name} is not a literal (every key of a dict ratchet must be one)"
+        ) from exc
+
+
+def _parse_list(source: str, name: str) -> ast.expr:
     try:
         tree = ast.parse(source)
     except SyntaxError as exc:
         raise RatchetReadError(f"the file does not parse ({exc.msg}, line {exc.lineno})") from exc
     value = None
-    for node in tree.body:  # the last module-level assignment wins, as at import
+    for node in tree.body:
         if isinstance(node, ast.Assign):
             if any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
                 value = node.value
@@ -148,18 +169,26 @@ def read_rows(source: str, name: str) -> set:
                 value = node.value
     if value is None:
         raise RatchetReadError(f"no module-level assignment to {name}")
-    value = _unwrap(value)
+    return _unwrap(value)
+
+
+def read_counts(source: str, name: str) -> dict:
+    """row -> allowance: a dict's value count (0 when it carries none), else 0 per row."""
+    value = _parse_list(source, name)
     if isinstance(value, ast.Dict):
-        # The rows of a dict are its keys; a value (a reason built from a named
-        # constant, a count) is not a row, so only the keys must be literals.
-        try:
-            if any(k is None for k in value.keys):
-                raise ValueError("a ** spread")
-            return {ast.literal_eval(k) for k in value.keys}
-        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError) as exc:
-            raise RatchetReadError(
-                f"a key of {name} is not a literal (every key of a dict ratchet must be one)"
-            ) from exc
+        return _dict_counts(value, name)
+    return dict.fromkeys(read_rows(source, name), 0)
+
+
+def read_rows(source: str, name: str) -> set:
+    """The rows of the module-level literal ``name`` in ``source``.
+
+    Raises RatchetReadError when the name is not assigned at module level or
+    its value is not a literal set, list, tuple or dict (a dict needs literal keys only).
+    """
+    value = _parse_list(source, name)
+    if isinstance(value, ast.Dict):
+        return set(_dict_counts(value, name))
     try:
         literal = ast.literal_eval(value)
     except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError) as exc:
@@ -217,10 +246,10 @@ def raised_lists(base: str, head: str, cwd=None) -> set[str]:
 
 
 def _rows(source: str, path: str, name: str, text_formats) -> dict:
-    """row -> count; a set, list, tuple or dict list has count 0 for every row."""
+    """row -> allowance (a text count or a dict value's count; 0 where none)."""
     if path in text_formats:
         return read_text_rows(source, text_formats[path])
-    return dict.fromkeys(read_rows(source, name), 0)
+    return read_counts(source, name)
 
 
 def check_range(base: str, head: str, registry=None, cwd=None, text_formats=None) -> int:
@@ -280,7 +309,7 @@ def check_range(base: str, head: str, registry=None, cwd=None, text_formats=None
         )
         for row in added:
             was = base_rows.get(row)
-            note = f" (count {head_rows[row]}, was {was})" if path in text_formats and was else ""
+            note = f" (count {head_rows[row]}, was {was})" if was is not None else ""
             print(f"  {row!r}{note}", file=sys.stderr)
         print(
             "  A ratchet list only shrinks. Remove the rows, or if adding them is deliberate, "

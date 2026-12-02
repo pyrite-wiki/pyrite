@@ -444,7 +444,7 @@ no marker if its path is mapped; a new file for one needs a line in
 `tests/experimental_surface.py`.
 
 **Ratchets.** To remove a row from a list that may only shrink, delete its line:
-there is no count to edit for the list itself, so two pull requests that remove
+there is no pinned length to edit, so two pull requests that remove
 different rows merge. A row is added only by a commit whose final paragraph
 carries `Ratchet-raise: <list> <reason>`; the CI step
 `scripts/check_ratchets_only_shrink.py --range` refuses the pull request
@@ -455,15 +455,22 @@ two text baselines (`tests/failure_shapes_baseline.txt` and
 rise, and a new line is a new row). Name a list in the trailer by its name
 (`NOT_YET`), or as `<path>:<name>` when several files share it (`ALLOWLIST`,
 `BASELINE`); the failure message prints the exact line to use. A dict's rows are
-its keys, so keys must be literals, and values may be named reasons. Changing a
-count that sits in a dict's value (the layer allowlist's) is not seen by the
-check; the list's pinned `*_SIZE` and the test around it still guard it.
+its keys, so keys must be literals, and values may be named reasons. A dict
+value that carries a count (an int, or a `(count, reason)` pair, as in the layer
+allowlist, `ALLOWED`, `BASELINE`) is read as a count that may fall but not rise,
+like a text baseline's: raising it fails the check and names the row, and needs
+the trailer. The `*_SIZE` pins compare only the number of rows, so they do not
+guard a count.
 `tests/test_ratchet_lists_are_registered.py` fails when a test file defines a
 shrink-only list (named `ALLOWLIST`, `BASELINE`, `*NOT_YET*`, `*NOT_CONVERTED*`,
 `KNOWN_LEAKS`, `KNOWN_LIMITS`, `*_EXEMPT`, or with a `<NAME>_SIZE` beside it)
 that `REGISTRY` does not name: register it, or, if it is a table that
 legitimately grows with the code, add it to that test's short `EXEMPT` table
-with the reason. The characterization `PINNED_*_COUNT` values are not
+with the reason. That rule is a tripwire, not a proof: it misses a list with a
+different name and no `_SIZE`, and one built by code rather than written as a
+literal (register such a list by hand, as `UNREAD`, whose name the rule misses, is). Read a new
+ratchet-style list as a reviewer would, and register it when in doubt.
+The characterization `PINNED_*_COUNT` values are not
 registered; they stay hand-edited (maintainer decision, 2026-11-21).
 
 **Each tree is tested once.** A `--run` that passes on a clean tree (nothing
