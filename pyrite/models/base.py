@@ -896,7 +896,7 @@ def parse_datetime(s: Any) -> datetime:
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=UTC)
             return parsed
-    except Exception:
+    except ValueError:
         logger.warning("Failed to parse datetime: %s", s, exc_info=True)
     return _utcnow()
 

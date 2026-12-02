@@ -67,6 +67,14 @@ is off. That decision is not yet in an accepted ADR or in the code.
 - No reader other than the author receives unmerged content, by read or event
   (R3).
 - No user commit is ever unreachable ([[adr-0029]] section 6).
+- A KB marked `read_only` takes no change set: no worktree or branch is made
+  or reopened for it, and no submission or merge reaches its repository, each
+  refused with `KB_READ_ONLY` before git runs or a row changes. Reset, delete
+  and reject stay possible: they only discard the user's own work. The one
+  check is `KBConfig.refuse_writes()`; every `GitService` commit, push, merge
+  and worktree-add asks it first
+  (`tests/test_kb_repository_writes_pass_the_read_only_guard.py`; behaviour in
+  `tests/test_read_only_kb_refuses_every_writer.py`) (ADR-0044).
 
 ## ADRs in reading order
 

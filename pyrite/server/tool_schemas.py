@@ -125,7 +125,7 @@ READ_TOOLS = {
         },
     },
     "kb_get": {
-        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size.",
+        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -155,7 +155,10 @@ READ_TOOLS = {
         },
     },
     "kb_timeline": {
-        "description": "Get timeline events within a date range, optionally filtered by importance.",
+        "description": (
+            "Get dated timeline entries, optionally filtered by date range and importance. "
+            "Each row includes its entry_type and effective status."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -283,7 +286,7 @@ READ_TOOLS = {
         },
     },
     "kb_orient": {
-        "description": "Use this first. With no kb_name it lists up to 50 KBs you can read (maximum 100 per page); pass offset to continue when has_more is true. With kb_name it returns a one-shot summary of that KB: description, entry counts by type, top tags, recent changes, and the schema of the types the KB accepts. Pass detail='brief' for a read session: it omits kb_authored (the KB's own text) and pyrite_guidance (Pyrite's defaults), which kb_schema returns alongside the merged schema when you need to write. brief keeps relationship_types, for following links.",
+        "description": "Use this first. With no kb_name it lists up to 50 KBs you can read (maximum 100 per page); pass offset to continue when has_more is true. With kb_name it returns a one-shot summary of that KB: description, entry counts by type, top tags, recent changes, and the schema of the types the KB accepts. Pass detail='brief' for a read session: it omits the write-side schema blocks (ai_instructions, evaluation_rubric, guidelines, goals), which kb_schema returns when you need to write. brief keeps relationship_types, for following links.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -301,7 +304,7 @@ READ_TOOLS = {
                 "detail": {
                     "type": ["string", "null"],
                     "enum": ["brief", "full", None],
-                    "description": "full (default; null is the same): everything. brief: omits kb_authored (the KB's own text) and pyrite_guidance (Pyrite's defaults).",
+                    "description": "full (default; null is the same): everything. brief: omits ai_instructions, evaluation_rubric, guidelines and goals.",
                 },
                 "limit": {
                     "type": "integer",
@@ -1425,7 +1428,7 @@ ADMIN_TOOLS = {
                 "paths": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Specific file paths to commit (commits all changes if omitted)",
+                    "description": "KB-relative names to commit, each with everything under it (every change of the KB if omitted). Names are literal, not patterns: '*.md' names a file called '*.md'. An absolute name, or one that leaves the KB, refuses the call (OUTSIDE_KB_ROOT). A change left out comes back in 'skipped' with its reason.",
                 },
                 "sign_off": {
                     "type": "boolean",

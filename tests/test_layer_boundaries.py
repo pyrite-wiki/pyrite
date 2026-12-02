@@ -159,7 +159,7 @@ _FOLLOW = (
 _INDEX = "IndexManager driven from a surface; " + _FOLLOW
 
 ALLOWLIST: dict[tuple[str, str], tuple[int, str]] = {
-    (f"{_API}::get_llm_service", "db."): (4, _T382),
+    ("pyrite/server/api.py::get_llm_service", "db."): (4, _T382),
     ("pyrite/server/mcp_routes.py::<module>", "PyriteDB"): (1, _T383 + "; #433 rewrote it"),
     ("pyrite/server/websocket.py::<module>", "PyriteDB"): (1, _T383 + " (resolve_socket_scope)"),
     ("pyrite/plugins/context.py::PluginContext.search_semantic", ".db"): (3, _T384),

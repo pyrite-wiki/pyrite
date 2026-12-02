@@ -262,7 +262,7 @@ class RepoService:
             old_head = repo.get("last_synced_commit") or GitService.get_head_commit(local_path)
 
             # Pull
-            success, msg = GitService.pull(
+            pulled = GitService.pull(
                 local_path,
                 token=token,
                 allowed_hosts=self.config.settings.git_allowed_hosts,
@@ -272,8 +272,14 @@ class RepoService:
                 registered_remote=True,
                 proxy=self.config.settings.git_proxy,
             )
-            if not success:
-                results[name] = {"success": False, "error": msg}
+            if not pulled.ok:
+                # Pyrite's sentence for a network caller, git's words for the
+                # local process; the code says which outcome it was.
+                results[name] = {
+                    "success": False,
+                    "error_code": pulled.code,
+                    "error": pulled.shown(),
+                }
                 continue
 
             new_head = GitService.get_head_commit(local_path)
@@ -311,9 +317,13 @@ class RepoService:
             # Update synced state
             self.db.update_repo_synced(name, new_head)
 
+            # HEAD moved: say what the sync found, in Pyrite's words (git's
+            # own report goes to the local process only).
+            files = "file" if len(changed) == 1 else "files"
             results[name] = {
                 "success": True,
-                "message": msg,
+                "message": pulled.local_text()
+                or f"Pulled new commits from the remote: {len(changed)} changed entry {files}",
                 "changes": len(changed),
                 "reindexed": total_reindexed,
             }

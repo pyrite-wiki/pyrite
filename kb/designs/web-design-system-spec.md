@@ -2,7 +2,7 @@
 id: web-design-system-spec
 type: design_doc
 title: "Pyrite Web Design System Spec — type, color, and component rules (handoff for implementation)"
-status: accepted
+status: approved
 author: markr
 date: "2026-07-03"
 reviewers: []

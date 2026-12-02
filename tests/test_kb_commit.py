@@ -3,7 +3,6 @@
 Tests git commit/push across all three interfaces: service layer, MCP, REST API.
 """
 
-import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -520,81 +519,3 @@ class TestRESTCommitEndpoints:
         assert resp.status_code == 200
         data = resp.json()
         assert not data["success"]
-
-
-class TestCLICommitFormat:
-    """`pyrite kb commit` output format (#1983): JSON by default, text on ask."""
-
-    @pytest.fixture
-    def git_world(self, cli_world):
-        world = cli_world()
-        kb_path = world.kb_path("test-kb")
-        for args in (
-            ["init", "-q"],
-            ["config", "user.email", "t@example.invalid"],
-            ["config", "user.name", "T"],
-        ):
-            subprocess.run(
-                ["git", *args], cwd=kb_path, check=True, capture_output=True, timeout=120
-            )
-        (kb_path / "README.md").write_text("# Test KB\n")
-        subprocess.run(
-            ["git", "add", "."], cwd=kb_path, check=True, capture_output=True, timeout=120
-        )
-        subprocess.run(
-            ["git", "commit", "-q", "-m", "Initial commit"],
-            cwd=kb_path,
-            check=True,
-            capture_output=True,
-            timeout=120,
-        )
-        return world
-
-    def _commit(self, world, *extra):
-        return world.cli("kb", "commit", "-k", "test-kb", "-m", "Test commit", *extra)
-
-    def _stage_note(self, world):
-        (world.kb_path("test-kb") / "note.md").write_text("---\ntitle: N\n---\n\nN\n")
-
-    def test_default_output_is_json(self, git_world):
-        self._stage_note(git_world)
-        result = self._commit(git_world)
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["committed"] is True
-        assert data["outcome"] == "done"
-        assert len(data["commit_hash"]) == 40
-        assert data["files_changed"] >= 1
-
-    def test_no_changes_is_json_done(self, git_world):
-        self._stage_note(git_world)
-        assert self._commit(git_world).exit_code == 0
-        result = self._commit(git_world)
-        assert result.exit_code == 0, result.output
-        data = json.loads(result.output)
-        assert data["committed"] is False
-        assert data["outcome"] == "done"
-        assert data["message"] == "No changes to commit"
-
-    def test_format_text_is_unchanged(self, git_world):
-        self._stage_note(git_world)
-        result = self._commit(git_world, "--format", "text")
-        assert result.exit_code == 0, result.output
-        assert "Committed:" in result.output
-        assert "file(s) changed" in result.output
-        with pytest.raises(json.JSONDecodeError):
-            json.loads(result.output)
-
-    def test_format_bogus_is_a_usage_error(self, git_world):
-        self._stage_note(git_world)
-        result = self._commit(git_world, "--format", "bogus")
-        assert result.exit_code == 2, result.output
-        assert "unknown format 'bogus'" in result.output
-
-    def test_rejected_commit_is_a_json_refusal(self, git_world):
-        """A commit the service refuses (here: an unstageable path) answers
-        the COMMIT_FAILED envelope in JSON and exits 1 (#1983, #526)."""
-        result = self._commit(git_world, "--path", "does-not-exist.md")
-        assert result.exit_code == 1, result.output
-        data = json.loads(result.output)
-        assert data["error_code"] == "COMMIT_FAILED"

@@ -922,7 +922,8 @@ _READS_FROM_MAIN = frozenset(
         "get_orphans", "get_related", "get_repo", "get_review",
         "get_reviews", "get_schema_version", "get_setting", "get_tag_tree", "get_tags_as_dicts",
         "get_timeline", "get_type_counts", "get_user", "get_workspace_repos",
-        "list_entries_in_folder", "list_entry_version_rows", "list_repos", "search_by_date_range",
+        "list_entries_in_folder", "list_entry_version_rows", "list_repos", "recorded_version_hashes",
+        "search_by_date_range",
         "search_by_tag", "search_by_tag_prefix",
     }
 )  # fmt: skip

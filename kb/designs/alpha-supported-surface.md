@@ -146,6 +146,24 @@ that process, not authorization.
 | Install: from git; no PyPI wheel | stated plainly | the audit's distribution note |
 | Claude Code plugin (`.claude-plugin/plugin.json`) | experimental | not covered |
 
+## 6. Skills (examples)
+
+Skills are Markdown instructions an agent loads. They are worked examples of
+using the supported surface, not a surface of their own: an operator copies
+and changes them (principle 11). Each command a skill teaches is checked
+against the CLI by the test named. Added 2026-12-02 (#1665).
+
+| Skill | Proposed | Reader | Tested |
+|---|---|---|---|
+| `kb` (`.claude/skills/`) | experimental (example) | an agent using a KB | no parse test yet (#941) |
+| `kb-lifecycle` (`.claude/skills/`) | experimental (example) | an agent building a KB | `tests/test_doc_kb_lifecycle_skill.py` |
+| `kb-research-worker` (`.claude/skills/`) | experimental (example; the flagship tutorial's worker, #1661) | an agent working one research ticket | `tests/test_doc_research_skills.py` runs its tick |
+| `kb-research-conductor` and its `loop.sh` (`.claude/skills/`) | experimental (example; the tutorial's bounded loop) | an operator running a research queue | `tests/test_doc_research_skills.py` (parse, bounds, staging) |
+| `software-kb` (`.claude/skills/`) | experimental (example; follows the `sw` extension) | an agent on a software KB | symbol names: `tests/test_dev_skill_names_live_symbols.py` |
+| `project-memory-bootstrap`, `session-start`, `session-wrap` (`extensions/software-kb/skills/`) | experimental (example) | an agent using Pyrite as project memory | `tests/test_doc_developer_skills.py` |
+| `extension-builder` (`.claude/skills/`) | experimental (example) | someone writing a Pyrite extension | symbol names: `tests/test_dev_skill_names_live_symbols.py` |
+| `pyrite-dev` (`.claude/skills/`) | not a product surface: the contributor process | an agent developing Pyrite | `tests/test_dev_skill_names_live_symbols.py` |
+
 ## Counts
 
 | | Supported | Experimental | Unsupported |

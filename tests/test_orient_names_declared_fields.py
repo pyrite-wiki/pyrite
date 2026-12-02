@@ -377,14 +377,27 @@ def test_orient_surfaces_publish_plugin_fields_for_declared_types(tmp_path: Path
         ]
         for s in schemas:
             types = s["types"]
-            assert set(types) == {"component", "adr", "backlog_item", "standard"}
+            assert set(types) == {
+                "component",
+                "adr",
+                "backlog_item",
+                "standard",
+                "note",
+                "design_doc",
+                "runbook",
+                "task",
+            }
             for name, type_def in types.items():
-                assert type_def.get("fields"), f"{name} missing fields"
+                assert "fields" in type_def, f"{name} missing fields"
             assert set(types["backlog_item"]["fields"]) == {"kind", "status", "priority", "effort"}
             assert types["backlog_item"]["fields"]["status"]["type"] == "select"
             assert types["backlog_item"]["fields"]["status"]["options"]
             assert set(types["adr"]["fields"]) == {"status"}
             assert set(types["component"]["fields"]) == {"kind"}
             assert set(types["standard"]["fields"]) == {"category"}
+            assert set(types["design_doc"]["fields"]) == {"status"}
+            assert set(types["note"]["fields"]) == set()
+            assert set(types["runbook"]["fields"]) == {"runbook_kind"}
+            assert set(types["task"]["fields"]) == {"priority"}
     finally:
         world.close()

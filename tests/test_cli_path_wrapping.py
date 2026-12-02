@@ -58,10 +58,8 @@ def test_kb_commit_file_path_stays_literal(cli_world, narrow_terminal):
     content = "---\nid: note\ntitle: Note\ntype: note\n---\nBody\n"
     world.add_entry("test-kb", content, filename=filename)
 
-    # Its job is text wrapping, so it asks for the pre-0.27 text output
-    # explicitly: `kb commit` defaults to JSON since #1983.
     result = world.cli(
-        "kb", "commit", "-k", "test-kb", "-m", "Synthetic path test", "--format", "text"
+        "kb", "commit", "-k", "test-kb", "-m", "Synthetic path test", "--format", "rich"
     )
 
     assert result.exit_code == 0, result.output

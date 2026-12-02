@@ -17,6 +17,7 @@ from ..config import AuthConfig, OAuthProviderConfig
 from ..exceptions import LastAdminError, RefusedValueError
 from ..services.oauth_providers import OAuthProfile
 from ..storage.database import PyriteDB
+from ..utils.kb_files import kb_path_for_caller, placed
 from .access_policy import ROLES, kb_role, role_at_least, role_level
 from .credential_events import CredentialChange, publish
 
@@ -1165,9 +1166,10 @@ class AuthService:
             raise
         publish(CredentialChange(user_id=user_id))
 
-        return {
-            "name": kb.name,
-            "path": str(kb.path),
-            "ephemeral": True,
-            "ttl": ttl,
-        }
+        # The new KB's root is the local process's to see: a network caller
+        # (every caller of this, ``POST /api/kbs/ephemeral``) gets the name.
+        return placed(
+            {"name": kb.name, "path": None, "ephemeral": True, "ttl": ttl},
+            "path",
+            kb_path_for_caller(kb.path),
+        )

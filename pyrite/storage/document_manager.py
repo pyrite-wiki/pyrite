@@ -8,11 +8,13 @@ into a single class, completing the ODM abstraction layer.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from collections.abc import Set as AbstractSet
 from pathlib import Path
 
 from ..config import KBConfig
 from ..models import Entry
+from ..utils.file_lock import LOCK_TIMEOUT
 from .database import PyriteDB
 from .index import IndexManager
 from .repository import KBRepository
@@ -211,10 +213,19 @@ class DocumentManager:
         return self.delete_entry_leaving(entry_id, kb_name, kb_config)[0]
 
     def delete_entry_leaving(
-        self, entry_id: str, kb_name: str, kb_config: KBConfig
+        self,
+        entry_id: str,
+        kb_name: str,
+        kb_config: KBConfig,
+        *,
+        judge: Callable[[Entry], None] | None = None,
+        lock_timeout: float = LOCK_TIMEOUT,
     ) -> tuple[bool, list[dict[str, str]]]:
         """``delete_entry``, and the in-KB links it left pointing at nothing
-        (#1262): ``[{"path", "target"}]``, KB-relative. A link is the user's
+        (#1262): ``[{"path", "target"}]``, KB-relative. ``judge`` is handed to
+        ``KBRepository.delete``, which calls it on every file it would remove
+        before the first goes; ``lock_timeout`` bounds its wait for the
+        momentary lock (``LockTimeout`` after it). A link is the user's
         file (guest standard), so the delete removes the entry's real file
         only and keeps every link to it; the caller reports them. They come
         from the plan the delete already makes (its ``aliases``): each alias
@@ -229,7 +240,9 @@ class DocumentManager:
         indexed = Path(row["file_path"]) if row and row.get("file_path") else None
         plan = self._index_mgr.plan_reconcile(kb_config)
         holders = [claim.path for claim in plan.holders.get(entry_id, [])]
-        file_deleted = repo.delete(entry_id, indexed_path=indexed, holders=holders)
+        file_deleted = repo.delete(
+            entry_id, indexed_path=indexed, holders=holders, judge=judge, lock_timeout=lock_timeout
+        )
         self._db.delete_entry(entry_id, kb_name)
         # What is on disk once the delete is done, never the plan alone: each
         # alias the plan saw that is still a link inside the KB and now

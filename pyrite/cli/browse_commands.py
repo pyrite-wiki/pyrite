@@ -18,6 +18,7 @@ from .output import (
     cli_console,
     output_format_choice,
     print_rich_entry_warnings,
+    timeline_table,
     validate_output_format,
 )
 
@@ -247,7 +248,7 @@ def register_browse_commands(app: typer.Typer) -> None:
         detail: str | None = typer.Option(
             None,
             "--detail",
-            help="full (default) or brief. brief omits kb_authored (the KB's own text) and pyrite_guidance (Pyrite's defaults).",
+            help="full (default) or brief. brief omits the write-side schema blocks.",
         ),
         overview_limit: int = typer.Option(
             50,
@@ -533,7 +534,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             help="Output format: json, rich, markdown, csv, yaml",
         ),
     ):
-        """Query timeline events."""
+        """Query dated timeline entries with their types and statuses."""
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             results = svc.get_timeline(
                 date_from=date_from,
@@ -553,21 +554,7 @@ def register_browse_commands(app: typer.Typer) -> None:
                 typer.echo(formatted)
                 return
 
-            table = Table(title="Timeline Events")
-            table.add_column("Date", style="cyan")
-            table.add_column("Title")
-            table.add_column("Imp", justify="right", style="dim")
-            table.add_column("KB", style="dim")
-
-            for evt in results:
-                table.add_row(
-                    evt.get("date", ""),
-                    evt.get("title", ""),
-                    str(evt.get("importance", "")),
-                    evt.get("kb_name", ""),
-                )
-
-            console.print(table)
+            console.print(timeline_table(results))
 
     @app.command("tags")
     def tags_cmd(

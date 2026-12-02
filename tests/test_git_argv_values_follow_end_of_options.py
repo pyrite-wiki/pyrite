@@ -39,6 +39,15 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "of the same function, which refuses a leading '-' or '+'."
     ),
     (
+        "pyrite/services/git_service.py",
+        "GitService.commit",
+    ): (
+        "maintainer-authorized exception for 0.26.5: pathspec values are passed in a "
+        "mkstemp file as :(literal) entries with --pathspec-file-nul, so no caller "
+        "value reaches argv; only the self-created temp path does. A follow-up "
+        "restructures the call so the walk can see this and removes this entry."
+    ),
+    (
         "pyrite/utils/git_hardening.py",
         "_account_values",
     ): (

@@ -91,7 +91,12 @@ def _reset_worker(tmpdir_str: str, task_id: str, result_queue, barrier) -> None:
     svc = TaskService(config, db)
     try:
         barrier.wait(timeout=_BARRIER_TIMEOUT)
-        result = svc.reset_task(task_id, "test-tasks", reason="stale worker")
+        # Reset is the operator's command (the CLI binds the operator); a new
+        # process starts with no caller bound.
+        from pyrite.services.acting import OPERATOR, acting_as
+
+        with acting_as(OPERATOR):
+            result = svc.reset_task(task_id, "test-tasks", reason="stale worker")
         result_queue.put(("reset", result))
     except Exception as e:
         result_queue.put(("reset", {"error": str(e)}))
