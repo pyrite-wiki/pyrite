@@ -234,7 +234,7 @@ def leaked_frontmatter_line(frontmatter: dict[str, Any], body: str) -> tuple[str
     try:
         raw_value = first[match.end() :].rstrip(" \t")
         parsed = load_yaml(f"{key}: {raw_value}\n")[key]
-    except (FrontmatterError, ValueError):
+    except (FrontmatterError, ValueError, KeyError):
         return None
     if isinstance(parsed, date) and isinstance(value, date):
         same_scalar_type = True

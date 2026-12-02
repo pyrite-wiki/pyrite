@@ -195,6 +195,7 @@ def test_leaked_frontmatter_line_ignores_malformed_yaml_and_propagates_unexpecte
     import pyrite.utils.yaml as yaml_mod
 
     assert leaked_frontmatter_line({"title": "Probe"}, "title: [unclosed") is None
+    assert leaked_frontmatter_line({"null": "foo"}, "null: foo") is None
 
     def boom(*_args, **_kwargs):
         raise RuntimeError("boom")
