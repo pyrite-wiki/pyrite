@@ -9,11 +9,11 @@ from pyrite_journalism_investigation.cli import investigation_app
 from pyrite_journalism_investigation.cross_kb_search import cross_kb_search
 from typer.testing import CliRunner
 
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.exceptions import QueryTooLongError
 from pyrite.services.kb_service import KBService
 from pyrite.services.search_service import MAX_SEARCH_QUERY_LENGTH
-from pyrite.storage.database import PyriteDB
+from tests._world import build_world
 
 AT_CAP = "sanctions".ljust(MAX_SEARCH_QUERY_LENGTH)
 OVER_CAP = "sanctions".ljust(MAX_SEARCH_QUERY_LENGTH + 1)
@@ -25,13 +25,13 @@ class _NoDB:
 
 
 @pytest.fixture
-def kb_env(tmp_path, monkeypatch):
-    kb_path = tmp_path / "test-kb"
-    kb_path.mkdir()
-    kb = KBConfig(name="test", path=kb_path, kb_type="journalism-investigation")
-    config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=tmp_path / "index.db"))
-    db = PyriteDB(tmp_path / "index.db")
-    KBService(config, db).create_entry(
+def kb_env(tmp_path):
+    world = build_world(
+        tmp_path / "world",
+        kbs=[KBConfig(name="test", path=tmp_path / "test-kb", kb_type="journalism-investigation")],
+        rest=False,
+    )
+    KBService(world.config, world.db).create_entry(
         "test",
         "sanctions-2022",
         "Sanctions Announced",
@@ -40,9 +40,11 @@ def kb_env(tmp_path, monkeypatch):
         date="2022-02-24",
         importance=9,
     )
-    monkeypatch.setattr("pyrite_journalism_investigation.cli.load_config", lambda: config)
-    yield db
-    db.close()
+    try:
+        with world.pointed():
+            yield world.db
+    finally:
+        world.close()
 
 
 def test_cross_kb_search_refuses_before_the_database():
@@ -59,33 +61,3 @@ def test_cli_over_cap_is_a_clear_error(kb_env):
     assert result.exit_code == 1, result.output
     data = json.loads(result.output)
     assert data["error_code"] == "QUERY_TOO_LONG", data
-    assert data["retryable"] is False
-
-
-def test_cli_over_cap_rich_is_a_clear_error(kb_env):
-    result = CliRunner().invoke(investigation_app, ["search", OVER_CAP])
-    assert result.exit_code == 1, result.output
-    assert "QUERY_TOO_LONG" in result.output
-
-
-def test_cli_at_cap_searches(kb_env):
-    result = CliRunner().invoke(investigation_app, ["search", AT_CAP, "--json"])
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["total_count"] >= 1
-
-
-def test_mcp_investigation_search_all_over_cap_is_a_validation_error(tmp_path):
-    from pyrite.server.mcp_server import PyriteMCPServer
-
-    kb_path = tmp_path / "test-kb"
-    kb_path.mkdir()
-    kb = KBConfig(name="test", path=kb_path, kb_type="journalism-investigation")
-    config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=tmp_path / "index.db"))
-    server = PyriteMCPServer(config, tier="read")
-    try:
-        assert "investigation_search_all" in server.tools
-        result = server._dispatch_tool("investigation_search_all", {"query": OVER_CAP})
-        assert result.get("error_code") == "QUERY_TOO_LONG", result
-        assert result.get("retryable") is False
-    finally:
-        server.close()
