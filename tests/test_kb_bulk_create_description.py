@@ -5,7 +5,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.server.mcp_server import PyriteMCPServer
 from pyrite.server.tool_schemas import WRITE_TOOLS
 
@@ -58,15 +58,27 @@ def test_all_bad_titles_return_ordered_failures(bulk_server):
     assert all(not row["created"] and "title" in row["error"] for row in result["results"])
 
 
-def test_deeper_validation_failure_stays_per_entry(bulk_server):
-    result = call_bulk(
-        bulk_server,
-        [{"title": "Good"}, {"title": "Bad", "entry_type": "undeclared_type"}],
+def test_deeper_validation_failure_stays_per_entry(tmp_path):
+    kb_path = tmp_path / "kb"
+    kb_path.mkdir()
+    (kb_path / "kb.yaml").write_text("name: bulk\nkb_type: generic\ntypes:\n  note:\n    description: Note\n")
+    config = PyriteConfig(
+        knowledge_bases=[KBConfig(name="bulk", path=kb_path, kb_type=KBType.GENERIC)],
+        settings=Settings(index_path=tmp_path / "index.db", auto_embed=False),
     )
-    assert (result["created"], result["failed"]) == (1, 1)
-    assert result["results"][0]["created"] is True
-    assert result["results"][1]["created"] is False
-    assert result["results"][1]["error_code"] == "INVALID_TYPE"
+    server = PyriteMCPServer(config, tier="write")
+    server.index_mgr.index_all()
+    try:
+        result = call_bulk(
+            server,
+            [{"title": "Good"}, {"title": "Bad", "entry_type": "undeclared_type"}],
+        )
+        assert (result["created"], result["failed"]) == (1, 1)
+        assert result["results"][0]["created"] is True
+        assert result["results"][1]["created"] is False
+        assert result["results"][1]["error_code"] == "UNDECLARED_TYPE"
+    finally:
+        server.close()
 
 
 def test_empty_batch_still_fails(bulk_server):
