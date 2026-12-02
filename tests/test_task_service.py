@@ -439,6 +439,10 @@ class TestClaimTask:
         assert result["claimed"] is False
         assert "not found" in result["error"]
 
+    @pytest.mark.control(
+        reason="a write that fails after the swap leaves the row open with no holder; "
+        "dev's rollback did the same, #2074 reaches it by rebuilding the row from the file"
+    )
     def test_claim_file_failure_rollback(self, task_env):
         svc = task_env["svc"]
         created = svc.create_task(kb_name="test-tasks", title="Rollback test")
