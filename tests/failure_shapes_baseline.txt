@@ -287,4 +287,3 @@ broad_except | pyrite/utils/errors.py | _emit | boundary-backstop | 1 | the CLI 
 broad_except | pyrite/utils/errors.py | _flush | swallow-to-default | 1 |
 broad_except | pyrite/utils/errors.py | _flush_c_stdio | swallow-to-default | 1 |
 broad_except | pyrite/utils/errors.py | _named | swallow-to-default | 1 |
-broad_except | pyrite/utils/frontmatter.py | leaked_frontmatter_line | swallow-to-default | 1 |
