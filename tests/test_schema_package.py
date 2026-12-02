@@ -186,6 +186,7 @@ def test_dunder_all_completeness():
         "generate_event_id",
         "get_all_relationship_types",
         "get_inverse_relation",
+        "non_slug_id_warning",
         "parse_since",
         "resolve_type_metadata",
         "validate_date",

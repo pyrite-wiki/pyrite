@@ -462,7 +462,30 @@ def test_create_explicit_non_slug_id_warns_like_rename(env):
     assert payload["created"] is True
     assert payload["entry_id"] == "Has Space"
     assert payload["warnings"] == [{"code": "NON_SLUG_ID", "id": "Has Space", "slug": "has-space"}]
-    assert list(env["notes"].rglob("Has Space.md")) or list(env["notes"].rglob("*.md"))
+    assert len(list(env["notes"].rglob("Has Space.md"))) == 1
+
+
+def test_create_event_with_derived_id_never_warns(env):
+    # An id Pyrite derived itself (`<date>--<slug>` for an event) is not judged;
+    # only a caller-supplied id is (#1271).
+    out = run(
+        env,
+        "create",
+        "-k",
+        "notes",
+        "-t",
+        "event",
+        "--title",
+        "Senate Vote",
+        "-f",
+        "date=2026-01-15",
+        "--format",
+        "json",
+    )
+    assert out.exit_code == 0, out.output
+    payload = doc(out)
+    assert payload["created"] is True
+    assert not any(w.get("code") == "NON_SLUG_ID" for w in payload.get("warnings", []))
 
 
 def test_a_bidirectional_link_whose_inverse_fails_is_partial(env):

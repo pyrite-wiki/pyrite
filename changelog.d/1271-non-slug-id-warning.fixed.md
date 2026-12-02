@@ -1,1 +1,1 @@
-- `create` (explicit `id`) and `rename` warn with `NON_SLUG_ID` (and the slug) when a caller-supplied id is not a slug of itself; the id is still written as asked (#1271).
+- `create` (explicit `id`), `add`, `bulk-create` and `rename` warn with `NON_SLUG_ID` (and the slug) when a caller-supplied id is not a slug of itself; the id is still written as asked (#1271).

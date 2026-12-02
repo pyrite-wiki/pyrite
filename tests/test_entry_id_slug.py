@@ -126,3 +126,17 @@ def test_non_slug_caller_ids_warn_with_the_slug(entry_id, slug):
 def test_slug_ids_do_not_warn(entry_id):
     assert non_slug_id_warning(entry_id) is None
     assert generate_entry_id(entry_id) == entry_id
+
+
+def test_only_a_caller_supplied_id_is_judged():
+    # The event id form Pyrite derives itself (`<date>--<slug>`) is not a slug of
+    # itself, so it must never reach the check as a derived id (#1271).
+    from pyrite.models.core_types import EventEntry
+    from pyrite.services.kb_service import _with_non_slug_id_warning
+
+    derived = EventEntry.create("2026-01-15", "Senate Vote").id
+    assert derived == "2026-01-15--senate-vote"
+    assert _with_non_slug_id_warning(derived, [], explicit=False) == []
+    assert _with_non_slug_id_warning(derived, [], explicit=True) == [
+        {"code": "NON_SLUG_ID", "id": derived, "slug": "2026-01-15-senate-vote"}
+    ]
