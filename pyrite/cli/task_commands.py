@@ -21,6 +21,7 @@ from rich.table import Table
 from typer.core import TyperCommand
 
 from ..exceptions import EntryNotFoundError, ValidationError
+from ..models.task import TASK_STATUSES
 from ..services.access_policy import UNSCOPED
 from .outcome import Outcome
 from .output import LEGACY_FORMAT_SHORT, OUTPUT_FORMAT, cli_console
@@ -30,6 +31,19 @@ if TYPE_CHECKING:
     from ..storage.database import PyriteDB
 
 task_app = typer.Typer(help="Task management commands")
+
+
+def _validate_task_status(ctx, param, value: str | None) -> str | None:
+    """Validate that a status option value is one of the eight task statuses."""
+    if value is None:
+        return None
+    if value not in TASK_STATUSES:
+        flag = param.opts[0] if param.opts else param.name
+        raise typer.BadParameter(
+            f"{flag} must be one of: {', '.join(TASK_STATUSES)} (got {value!r})",
+            param_hint=flag,
+        )
+    return value
 
 
 def _get_service(*kbs: object) -> tuple[TaskService, PyriteDB]:
@@ -410,7 +424,9 @@ def _render_list(console, data: dict) -> None:
 @task_app.command("list")
 def task_list(
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="Knowledge base name"),
-    status: str | None = typer.Option(None, "--status", "-s", help="Filter by status"),
+    status: str | None = typer.Option(
+        None, "--status", "-s", help="Filter by status", callback=_validate_task_status
+    ),
     assignee: str | None = typer.Option(None, "--assignee", "-a", help="Filter by assignee"),
     parent: str | None = typer.Option(None, "--parent", "-p", help="Filter by parent task"),
     output_format: str = OUTPUT_FORMAT,
