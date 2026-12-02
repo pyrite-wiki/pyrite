@@ -29,8 +29,9 @@ from pyrite.services.index_worker import IndexWorker
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 
-#: Pyrite's own kb/kb.yaml -- declares component, adr, backlog_item, standard.
-#: Not `note`: a web user of this repo is exactly the #197 hazard #392 closes.
+#: Pyrite's own kb/kb.yaml -- declares component, adr, backlog_item, standard,
+#: note, design_doc, runbook and task (the last four since #1994, which is why
+#: a web user of this repo can now create a `note` without allow_undeclared).
 PYRITE_KB_YAML = (Path(__file__).resolve().parent.parent / "kb" / "kb.yaml").read_text()
 
 UNDECLARED_KB_YAML = "name: plain\n"
@@ -90,7 +91,16 @@ def test_type_schemas_reports_declared_types_for_a_typed_kb(software_env):
         data = resp.json()
         # additive: the existing `types` map is untouched
         assert "note" in data["types"]
-        assert set(data["declared"]) == {"component", "adr", "backlog_item", "standard"}
+        assert set(data["declared"]) == {
+            "component",
+            "adr",
+            "backlog_item",
+            "standard",
+            "note",
+            "design_doc",
+            "runbook",
+            "task",
+        }
     finally:
         close()
 

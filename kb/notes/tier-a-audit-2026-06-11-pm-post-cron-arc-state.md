@@ -1,7 +1,7 @@
 ---
 id: tier-a-audit-2026-06-11-pm-post-cron-arc-state
 title: Tier A audit 2026-06-11 PM — post-cron-arc state
-type: article
+type: note
 tags:
 - backlog
 - audit
