@@ -14,7 +14,7 @@ tags:
 - storage
 ---
 
-> **Experimental in 0.25.x.** The Postgres backend has no migration for columns added after alembic revision 006, so an existing Postgres database may not upgrade between releases ([#718](https://github.com/pyrite-wiki/pyrite/issues/718)). Pyrite says so once per process, on stderr and in the server log, when the backend is built; set `PYRITE_POSTGRES_EXPERIMENTAL_ACK=1` to silence it.
+> **Experimental backend.** `ensure_schema()` upgrades existing Postgres databases through Alembic on startup. See [[schema-migrations]] for the upgrade path and its tests. Pyrite reports the backend's experimental status once per process on stderr and in the server log. Set `PYRITE_POSTGRES_EXPERIMENTAL_ACK=1` to silence the notice.
 
 Experimental multi-user backend, not yet selectable in 0.25.x (nothing builds it outside the tests and benchmarks), implementing the SearchBackend protocol against PostgreSQL. Uses tsvector for full-text search and pgvector for semantic search, and is conditionally imported only when its dependencies are available.
 
