@@ -68,6 +68,7 @@ get_db 1 tests/test_wikilink_resolve_kb.py
 get_db 2 tests/test_write_pipeline.py
 get_db 1 tests/test_write_surface_parity.py
 load_config 1 extensions/journalism-investigation/tests/test_json_error_exit.py
+load_config 1 extensions/journalism-investigation/tests/test_search_query_length_cap.py
 load_config 2 extensions/software-kb/tests/test_adr_listing.py
 load_config 17 extensions/software-kb/tests/test_software_kb.py
 load_config 2 extensions/zettelkasten/tests/test_zettelkasten.py
@@ -101,7 +102,6 @@ load_config 3 tests/test_get_reads_the_file.py
 load_config 2 tests/test_ids_commands.py
 load_config 2 tests/test_import_cli.py
 load_config 2 tests/test_import_drops_and_reports_managed.py
-load_config 1 tests/test_index_health_exit_code.py
 load_config 2 tests/test_index_health_type_drift.py
 load_config 13 tests/test_init_command.py
 load_config 3 tests/test_init_templates_declare_task.py
