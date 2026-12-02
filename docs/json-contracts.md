@@ -2321,10 +2321,16 @@ writes anything.
   (and `false` reads 0), and writing that back stores the number
   (`priority: 1`; earlier releases stored the quoted text `"1"`).
 
-`kb_timeline` returns `date` and `location` as stored text: its rows carry
-no `entry_type`, so no declaration applies. The type-specific tools
-(`task_*`, `sw_*` and the other plugin tools) return their own dicts, not
-index rows. (#1503)
+The `events` list from `pyrite timeline --format json`, `pyrite-read timeline
+--format json`, `kb_timeline`, and `GET /api/timeline` contains dated entries
+of every type. A row has a non-empty `date`, its `entry_type`, and its
+effective `status` (`null` for an index row with no status). For example, a
+task whose children are all resolved can appear as `done` while its file
+still says `open`. Date and location in the timeline projection use stored
+text. Rich CLI tables also show type and status. (#1505)
+
+The type-specific tools (`task_*`, `sw_*` and the other plugin tools) return
+their own dicts, not index rows. (#1503)
 
 ## Body truncation
 
