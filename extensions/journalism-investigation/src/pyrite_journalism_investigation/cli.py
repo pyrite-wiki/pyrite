@@ -28,6 +28,7 @@ def _validate_direction(value: str) -> str:
         f"unknown direction {value!r}; choose one of: {', '.join(_MONEY_FLOW_DIRECTIONS)}"
     )
 
+
 investigation_app = typer.Typer(help=f"{_EXPERIMENTAL_NOTICE}\n\nJournalism investigation commands")
 console = cli_console()
 
