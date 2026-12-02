@@ -61,7 +61,9 @@ def test_all_bad_titles_return_ordered_failures(bulk_server):
 def test_deeper_validation_failure_stays_per_entry(tmp_path):
     kb_path = tmp_path / "kb"
     kb_path.mkdir()
-    (kb_path / "kb.yaml").write_text("name: bulk\nkb_type: generic\ntypes:\n  note:\n    description: Note\n")
+    (kb_path / "kb.yaml").write_text(
+        "name: bulk\nkb_type: generic\ntypes:\n  note:\n    description: Note\n"
+    )
     config = PyriteConfig(
         knowledge_bases=[KBConfig(name="bulk", path=kb_path, kb_type=KBType.GENERIC)],
         settings=Settings(index_path=tmp_path / "index.db", auto_embed=False),
