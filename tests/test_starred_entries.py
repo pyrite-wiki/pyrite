@@ -4,29 +4,34 @@ Tests for starred/pinned entries feature (backlog item #9).
 
 import pytest
 
-from pyrite.config import KBType
+from pyrite.config import KBConfig, KBType
+from tests._world import build_world
 from pyrite.models import EventEntry
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def starred_env(make_client):
+def starred_env(tmp_path):
     """Create test environment for starred entries tests."""
+    pytest.importorskip("fastapi", reason="fastapi not installed")
+    events_kb = KBConfig(name="test-events", path=tmp_path / "events", kb_type=KBType.EVENTS)
+    world = build_world(tmp_path / "world", kbs=[events_kb], rest=True)
+    events_repo = KBRepository(world.config.get_kb("test-events"))
+    for i in range(3):
+        event = EventEntry.create(
+            date=f"2025-01-{10 + i:02d}",
+            title=f"Test Event {i}",
+            body=f"Body for event {i}.",
+            importance=5,
+        )
+        event.tags = ["test"]
+        events_repo.save(event)
 
-    def seed(config):
-        events_repo = KBRepository(config.get_kb("test-events"))
-        for i in range(3):
-            event = EventEntry.create(
-                date=f"2025-01-{10 + i:02d}",
-                title=f"Test Event {i}",
-                body=f"Body for event {i}.",
-                importance=5,
-            )
-            event.tags = ["test"]
-            events_repo.save(event)
-
-    client, config, db = make_client(kb_name="test-events", kb_type=KBType.EVENTS, seed=seed)
-    return {"client": client, "config": config, "db": db}
+    world.index("test-events")
+    try:
+        yield {"client": world.client, "config": world.config, "db": world.db}
+    finally:
+        world.close()
 
 
 class TestStarEntry:
