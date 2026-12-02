@@ -289,10 +289,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "classes it watches are held in loop variables (cls.emit, dumper.__init__), so "
         "unresolved; library classes, not services. Measured once helpers were counted",
     ),
-    "tests/test_embedding_prewarm.py": (
-        2,
-        "patches _get_model on a local service instance behind the REST client; unresolved",
-    ),
     "tests/test_ephemeral_kb_name_is_not_a_path.py": (
         2,
         "patches execute_sql on a local service db; unresolved",
@@ -345,7 +341,7 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
 # 53: tests/test_network_calls_borrow_nothing.py (T0's canary walk, re-landed on
 # dev after this count was set) requests the shared fault-injection fixture,
 # whose loop patch is already listed in its own file above. Not a new patch.
-ALLOWLIST_SIZE = 53  # lower it with every file removed; never raise it
+ALLOWLIST_SIZE = 52  # lower it with every file removed; never raise it
 
 
 def _is_service_path(dotted: str) -> bool:
