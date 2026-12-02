@@ -9,7 +9,7 @@ import typer
 from rich.table import Table
 
 from pyrite.cli.context import require_kb
-from pyrite.cli.output import cli_console, path_line
+from pyrite.cli.output import cli_console, output_format_choice, path_line
 from pyrite.config import load_config
 from pyrite.exceptions import QueryTooLongError
 
@@ -17,6 +17,17 @@ from .plugin import _EXPERIMENTAL_NOTICE, JournalismInvestigationPlugin
 
 if TYPE_CHECKING:
     from pyrite.storage.database import PyriteDB
+
+_MONEY_FLOW_DIRECTIONS = ("outbound", "inbound", "both")
+
+
+def _validate_direction(value: str) -> str:
+    if value in _MONEY_FLOW_DIRECTIONS:
+        return value
+    raise typer.BadParameter(
+        f"unknown direction {value!r}; choose one of: {', '.join(_MONEY_FLOW_DIRECTIONS)}"
+    )
+
 
 investigation_app = typer.Typer(help=f"{_EXPERIMENTAL_NOTICE}\n\nJournalism investigation commands")
 console = cli_console()
@@ -703,7 +714,11 @@ def money_flow(
     entity_id: str = typer.Argument(..., help="Entity ID to trace money flows for"),
     kb_name: str = typer.Option(..., "--kb", "-k", help="KB name"),
     direction: str = typer.Option(
-        "both", "--direction", "-d", help="Flow direction: outbound, inbound, or both"
+        "both",
+        "--direction",
+        "-d",
+        callback=_validate_direction,
+        help="Flow direction: outbound, inbound, or both",
     ),
     hops: int = typer.Option(3, "--hops", min=1, help="Max transaction hops to follow"),
     from_date: str = typer.Option("", "--from", help="Start date (YYYY-MM-DD)"),
@@ -794,7 +809,13 @@ def money_flow(
 @investigation_app.command("export")
 def export_pack(
     kb_name: str = typer.Option(..., "--kb", "-k", help="KB name"),
-    fmt: str = typer.Option("json", "--format", "-f", help="Export format: json or markdown"),
+    fmt: str = typer.Option(
+        "json",
+        "--format",
+        "-f",
+        callback=output_format_choice("json", "markdown"),
+        help="Export format: json or markdown",
+    ),
     output: str = typer.Option("", "--output", "-o", help="Output file path (default: stdout)"),
     redact_sources: bool = typer.Option(
         False, "--redact-sources", help="Redact source URLs and titles"
