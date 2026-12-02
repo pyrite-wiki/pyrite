@@ -981,6 +981,11 @@ SERVICES_ENTRY_SQL = {
         "a write: reads the assignee and status columns to arbitrate a claim; "
         "returns the claim outcome, not a row"
     ),
+    ("pyrite/services/kb_service.py", "_claim_refused"): (
+        "a write: compares the row's status, assignee and content_hash with the "
+        "row built from the file, to rebuild a row that has fallen behind (#2074); "
+        "returns the claim outcome, not a row"
+    ),
     ("pyrite/services/qa_analytics_service.py", "coverage_stats"): (
         "counts and grouped counts (one leg counts links per entry); returns a stats dict, not rows"
     ),
