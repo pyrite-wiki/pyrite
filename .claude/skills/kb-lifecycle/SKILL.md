@@ -434,4 +434,5 @@ Agents must NOT run `git add` or `git commit`. The orchestrator commits all chan
 ### Related Skills
 
 - [`kb`](../kb/SKILL.md): entry operations, schema inspection, and KB navigation.
-- Research worker skill: planned in tutorial slice 4 (#1665); add its link once available.
+- [`kb-research-worker`](../kb-research-worker/SKILL.md): work one ticket from a research queue into a KB, with sources.
+- [`kb-research-conductor`](../kb-research-conductor/SKILL.md): run several research workers per tick in a bounded loop (`loop.sh`).
