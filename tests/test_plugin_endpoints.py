@@ -4,32 +4,31 @@ import json
 
 import pytest
 
-from pyrite.config import KBType
 from pyrite.models import EventEntry
+from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
 def test_env(make_client):
     """Create test environment with a KB and sample data."""
-
-    def seed(config):
-        repo = KBRepository(config.get_kb("test-kb"))
-        event = EventEntry.create(
-            date="2025-01-10",
-            title="Test Event",
-            body="Body for test event.",
-            importance=5,
-        )
-        event.tags = ["test"]
-        repo.save(event)
-
-    client, config, db = make_client(kb_name="test-kb", kb_type=KBType.GENERIC, seed=seed)
+    client, config, db = make_client(kb_name="test-kb")
+    kb_config = config.get_kb("test-kb")
+    repo = KBRepository(kb_config)
+    event = EventEntry.create(
+        date="2025-01-10",
+        title="Test Event",
+        body="Body for test event.",
+        importance=5,
+    )
+    event.tags = ["test"]
+    repo.save(event)
+    IndexManager(db, config).index_all()
     return {
         "client": client,
         "config": config,
         "db": db,
-        "kb_config": config.get_kb("test-kb"),
+        "kb_config": kb_config,
     }
 
 
