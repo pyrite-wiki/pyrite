@@ -694,10 +694,11 @@ writes the link without this warning yet. Matching is exact and case-sensitive: 
 warning, and neither does a relation left out (the `related_to` default).
 A caller-supplied entry id that is not a slug of itself (spaces, capitals,
 underscores, non-ASCII, longer than 80 characters after slugging) is still
-written as asked, on `create` (explicit `id`) and `rename` (`new_id`), and
-reported as `{"code": "NON_SLUG_ID", "id": "<as written>", "slug":
+written as asked, on `create` (explicit `id`), `add` / `bulk-create` (an `id`
+the file or item names) and `rename` (`new_id`), and reported as `{"code": "NON_SLUG_ID", "id": "<as written>", "slug":
 "<generate_entry_id(id)>"}` in that write's `warnings` (#1271). A derived
-create id never warns. Path-unsafe ids (`a/b`, leading `.`) stay refused.
+create id never warns, including the
+`<date>--<slug>` form an event derives. Path-unsafe ids (`a/b`, leading `.`) stay refused.
 `pyrite rename` prints the same `Warning:` lines in rich output; JSON omits
 `warnings` when empty.
 
