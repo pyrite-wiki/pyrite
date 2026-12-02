@@ -60,10 +60,13 @@ def test_all_bad_titles_return_ordered_failures(bulk_server):
 
 def test_deeper_validation_failure_stays_per_entry(bulk_server):
     """A real validation failure (invalid date for event) stays per-entry."""
-    result = call_bulk(bulk_server, [
-        {"title": "Good"},
-        {"title": "Bad", "entry_type": "event", "date": "not-a-date"},
-    ])
+    result = call_bulk(
+        bulk_server,
+        [
+            {"title": "Good"},
+            {"title": "Bad", "entry_type": "event", "date": "not-a-date"},
+        ],
+    )
     assert (result["created"], result["failed"]) == (1, 1)
     assert result["results"][0]["created"] is True
     assert result["results"][1]["created"] is False
