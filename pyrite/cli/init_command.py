@@ -670,8 +670,13 @@ def init_kb(
 
         cli_error(str(exc), error_code="INVALID_KB_NAME")
 
+    from ..exceptions import KBNotFoundError
+
     config = load_config()
-    existing = config.get_kb(kb_name)
+    try:
+        existing = config.require_kb(kb_name)
+    except KBNotFoundError:
+        existing = None
     if existing is not None and Path(existing.path).resolve() != path:
         from ..exceptions import KBAlreadyExistsError
         from ..utils.errors import cli_error_from

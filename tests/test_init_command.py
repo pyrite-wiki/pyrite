@@ -122,25 +122,34 @@ class TestInitCommand:
         assert result.exit_code == 0, result.output
         assert "custom-name" in result.output
 
-    def test_init_refuses_a_name_registered_to_another_path(self, init_env):
+    def test_init_refuses_a_name_registered_to_another_path(self, cli_world, tmp_path):
         """A second path cannot take a KB name that is already registered (#2052)."""
-        config = init_env["config"]
-        first_path = init_env["tmpdir"] / "kb-a"
-        second_path = init_env["tmpdir"] / "kb-b"
+        world = cli_world(kbs=[])
+        first_path = tmp_path / "kb-a"
+        second_path = tmp_path / "kb-b"
 
-        with (
-            patch("pyrite.config.load_config", return_value=config),
-            patch("pyrite.config.save_config"),
-        ):
-            first = runner.invoke(
-                test_app,
-                ["--template", "research", "--path", str(first_path), "--name", "alpha"],
-            )
-            assert first.exit_code == 0, first.output
-            second = runner.invoke(
-                test_app,
-                ["--template", "research", "--path", str(second_path), "--name", "alpha"],
-            )
+        first = world.cli(
+            "init",
+            "--template",
+            "research",
+            "--path",
+            str(first_path),
+            "--name",
+            "alpha",
+            "--no-examples",
+        )
+        assert first.exit_code == 0, first.output
+
+        second = world.cli(
+            "init",
+            "--template",
+            "research",
+            "--path",
+            str(second_path),
+            "--name",
+            "alpha",
+            "--no-examples",
+        )
 
         assert second.exit_code == 1, second.output
         payload = json.loads(second.output)
