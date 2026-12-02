@@ -65,6 +65,10 @@ wrong most often:
 - **Stop at a test you are told not to edit.** Some guard tests are protected
   because they catch exactly the change you are making. If one blocks you,
   say so on the PR and ask; never weaken it to pass.
+- **Keep the tests you did not come to change.** Deleting or rewriting an
+  existing test outside your fix gets the PR sent back, even when the suite
+  passes. A failing old test means your change broke what it pins, or the issue
+  asks for that behaviour to change: then update that one test and say why.
 - **Update every place an interface is described.** CONTRIBUTING,
   "Regenerating goldens", lists them.
 
