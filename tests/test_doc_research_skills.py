@@ -318,7 +318,9 @@ def test_the_conductor_stages_explicit_paths_only():
 
 
 def _bounds_from_help():
-    out = subprocess.run([str(LOOP), "--help"], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run(
+        [str(LOOP), "--help"], capture_output=True, text=True, check=True, timeout=60
+    ).stdout
     return dict(re.findall(r"^\s+(--[a-z-]+)\s.*\(default: ([^)]+)\)", out, re.M))
 
 
@@ -436,7 +438,7 @@ def test_loop_refuses_bad_arguments_before_starting(tmp_path, bad):
     # [] means --queue and --kb are missing.
     env = {**os.environ, "AGENT_CMD": "false"}
     cmd = [str(LOOP), "--queue", "q", "--kb", "kb", *bad] if bad else [str(LOOP)]
-    result = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp_path, env=env)
+    result = subprocess.run(cmd, capture_output=True, text=True, cwd=tmp_path, env=env, timeout=60)
     assert result.returncode == 2, (result.stdout, result.stderr)
 
 
