@@ -203,7 +203,7 @@ def test_the_worker_tick_as_written_reaches_the_promised_end_state(research_worl
     assert len(lines) >= 10
     for line in lines:
         for old, new in values.items():
-            line = line.replace(old, shlex.quote(new))
+            line = line.replace(old, new)  # values with spaces sit inside quotes
         assert "<" not in line, f"unfilled placeholder in: {line}"
         args = shlex.split(line)[1:]
         if args[:2] == ["index", "sync"]:
@@ -301,16 +301,17 @@ def test_the_worker_never_runs_git():
 
 
 def test_the_conductor_stages_explicit_paths_only():
-    adds = []
-    for path in (CONDUCTOR, LOOP):
-        adds += re.findall(r"git add[^`\n]*", _text(path))
+    # loop.sh grants the agent `Bash(git add:*)` as a permission rule; that is
+    # not a command, so it is left out of the scan.
+    loop = _text(LOOP).replace("Bash(git add:*)", "")
+    adds = re.findall(r"git add[^`\n]*", _text(CONDUCTOR) + loop)
     assert adds, "the conductor must show its git add"
     for add in adds:
         args = add.split()[2:]
         assert args, add
         assert not {"-A", "-u", ".", "--all", "--update"} & set(args), add
         assert all(a.startswith("<") for a in args), f"stage named paths only: {add}"
-    assert "git add" not in _text(LOOP), "loop.sh never stages: the conductor agent does"
+    assert "git add" not in loop, "loop.sh never stages: the conductor agent does"
 
 
 # --- loop.sh: bounds enforced before any agent starts -----------------------
