@@ -325,6 +325,95 @@ class TestClaimDecidesOnTheFile:
         assert path.read_bytes() == before
         assert _index_row(db, task_id) == {"status": "claimed", "assignee": "agent-A"}
 
+    def test_a_refused_claim_does_not_undo_a_swap_in_flight(self, concurrency_env):
+        """The row swap is the one-winner lock among processes sharing an
+        index (#2074, fix round 1). agent-A's swap is in flight: the row says
+        claimed by agent-A, built from the bytes the file holds, and the file
+        still says open. A claim the file refuses -- here `task start`'s retry
+        from `claimed` -- must report that row, not rebuild it to the file's
+        `open`, or a third claimer wins the swap too."""
+        from sqlalchemy import text
+
+        svc, db = concurrency_env["svc"], concurrency_env["db"]
+        kb_svc = svc.kb_svc
+        task_id = svc.create_task(kb_name="test-tasks", title="In flight, twice")["entry_id"]
+        path = concurrency_env["kb_config"].path / "tasks" / f"{task_id}.md"
+        before = path.read_bytes()
+        db.session.execute(
+            text("UPDATE entry SET status = 'claimed', assignee = 'agent-A' WHERE id = :id"),
+            {"id": task_id},
+        )
+        db.session.commit()
+
+        retry = kb_svc.claim_entry(
+            task_id,
+            "test-tasks",
+            "agent-A",
+            from_status="claimed",
+            to_status="in_progress",
+            holder="agent-A",
+        )
+        assert retry["claimed"] is False, retry
+        assert _index_row(db, task_id) == {"status": "claimed", "assignee": "agent-A"}
+
+        third = svc.claim_task(task_id, "test-tasks", "agent-C")
+
+        assert third["claimed"] is False, third
+        assert path.read_bytes() == before
+        assert _index_row(db, task_id) == {"status": "claimed", "assignee": "agent-A"}
+
+    def test_a_swap_landing_between_the_stale_check_and_the_rebuild_is_kept(
+        self, concurrency_env, monkeypatch
+    ):
+        """The row says claimed but the file was released (a pull): stale.
+        agent-B's swap loses, it reads the row, then the file. Between that
+        read and its rebuild, agent-A rebuilds the row and wins the swap. B's
+        rebuild must not overwrite A's swap (it is conditional on the row B
+        read), and B must not win a swap of its own (#2074, fix round 1)."""
+        from sqlalchemy import text
+
+        svc, db = concurrency_env["svc"], concurrency_env["db"]
+        kb_svc = svc.kb_svc
+        task_id = svc.create_task(kb_name="test-tasks", title="Released")["entry_id"]
+        path = concurrency_env["kb_config"].path / "tasks" / f"{task_id}.md"
+        db.session.execute(
+            text("UPDATE entry SET status = 'claimed', assignee = 'agent-old' WHERE id = :id"),
+            {"id": task_id},
+        )
+        db.session.commit()
+        # The release in the file: the row is now behind it.
+        path.write_text(path.read_text() + "\nReleased by hand.\n")
+        released = path.read_bytes()
+
+        read = kb_svc._claimable_file_row
+        calls: list[int] = []
+
+        def read_then_a_swaps(entry_id, kb_name, check):
+            found = read(entry_id, kb_name, check)
+            calls.append(1)
+            if len(calls) == 2:
+                # B's read inside the stale check, after its row read: A
+                # rebuilds the row from the file and wins the swap.
+                row, _ = found
+                db.session.execute(
+                    text(
+                        "UPDATE entry SET status = 'claimed', assignee = 'agent-A', "
+                        "content_hash = :hash WHERE id = :id"
+                    ),
+                    {"id": entry_id, "hash": row["content_hash"]},
+                )
+                db.session.commit()
+            return found
+
+        monkeypatch.setattr(kb_svc, "_claimable_file_row", read_then_a_swaps)
+
+        result = svc.claim_task(task_id, "test-tasks", "agent-B")
+
+        assert len(calls) >= 2, calls
+        assert result["claimed"] is False, result
+        assert path.read_bytes() == released
+        assert _index_row(db, task_id) == {"status": "claimed", "assignee": "agent-A"}
+
     @pytest.mark.control(reason="a missing status was open before this change too")
     def test_a_file_with_no_status_is_open(self, concurrency_env):
         svc, db = concurrency_env["svc"], concurrency_env["db"]
@@ -411,8 +500,12 @@ class TestClaimDecidesOnTheFile:
             raise OSError("disk full")
 
         monkeypatch.setattr("pyrite.services.kb_service.publish_entry_text", disk_full)
+        from pyrite.services.acting import OPERATOR, acting_as
 
-        result = svc.claim_task(task_id, "test-tasks", "agent-B")
+        # As the operator, whom the task holder rule lets reassign the
+        # label: the write reaches the publish, which fails.
+        with acting_as(OPERATOR):
+            result = svc.claim_task(task_id, "test-tasks", "agent-B")
 
         assert result["claimed"] is False, result
         assert "File update failed" in result["error"]
@@ -512,4 +605,8 @@ class TestIndexSyncRacingAClaim:
         assert result["claimed"] is False, result
         assert result["current_status"] == "claimed"
         assert path.read_bytes() == held
-        assert _index_row(db, task_id) == {"status": "claimed", "assignee": "agent-A"}
+        # The row carries the file's content_hash, which is the sign of a
+        # claim in flight: a claim reports it and never repairs it, so a swap
+        # another claimer has made is never undone (#2074, fix round 1). The
+        # row stays as the sync left it until the file is next written.
+        assert _index_row(db, task_id) == {"status": "open", "assignee": ""}

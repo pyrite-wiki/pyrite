@@ -986,6 +986,10 @@ SERVICES_ENTRY_SQL = {
         "row built from the file, to rebuild a row that has fallen behind (#2074); "
         "returns the claim outcome, not a row"
     ),
+    ("pyrite/services/kb_service.py", "_undo_claim_swap"): (
+        "a write: reads the row's status and assignee to undo a claim's swap only "
+        "while the row is still that swap (#2074); returns nothing"
+    ),
     ("pyrite/services/qa_analytics_service.py", "coverage_stats"): (
         "counts and grouped counts (one leg counts links per entry); returns a stats dict, not rows"
     ),

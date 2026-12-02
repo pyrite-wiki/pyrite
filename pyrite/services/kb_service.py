@@ -4901,10 +4901,13 @@ class KBService:
         so two claimers there could both pass the file compare. A row the swap
         loses to is believed only when it was built from the bytes the file
         holds now (its ``content_hash``): then it marks a claim in flight or
-        done. Otherwise it is stale, is rebuilt from the file, and the swap
-        runs once more.
+        done, and no claim rewrites it. Otherwise it is stale, is rebuilt from
+        the file, and the swap runs once more. Every row write here is
+        conditional on the row this call read (``_rebuild_claim_row``,
+        ``_undo_claim_swap``): a swap another claimer made since is never
+        overwritten (#2074, fix round 1).
 
-        A refusal on the file's word leaves the row saying what the file
+        A refusal on the file's word leaves a stale row saying what the file
         says, and so does a file write that fails after the swap.
 
         ``via`` and ``ops`` are `task start`'s (#1685): the states the claim
@@ -4988,17 +4991,32 @@ class KBService:
                     "claimed": False,
                     "error": f"Entry '{entry_id}' not found in KB '{kb_name}'",
                 }
-            stale = not rows or rows[0].get("content_hash") != (file_row or {}).get("content_hash")
+            seen = rows[0] if rows else None
+            stale = seen is None or seen.get("content_hash") != (file_row or {}).get("content_hash")
             if file_row is not None and path is not None and stale:
                 if attempt + 1 < _CLAIM_SWAP_ATTEMPTS:
                     # The file is claimable and the row was not built from
-                    # it: the row is behind, not a claim in flight.
-                    self._index_row_from_file(kb_name, file_row, path)
+                    # it: the row is behind, not a claim in flight. Rebuilt
+                    # only if it is still the row read above: a swap another
+                    # claimer made since is theirs, and the swap below loses
+                    # to it.
+                    self._rebuild_claim_row(entry_id, kb_name, seen, file_row, path)
                     continue
+                # Still behind on the last attempt: the row moved under this
+                # claim each time. The file's word, and nothing written.
+                return {
+                    "claimed": False,
+                    "error": (
+                        f"Entry '{entry_id}' changed while it was being claimed "
+                        f"(its file says '{file_row.get('status') or from_status}'); "
+                        "nothing was written. Try again."
+                    ),
+                    "current_status": file_row.get("status") or from_status,
+                }
             # The row was built from these bytes and says otherwise: another
             # claimer holds the swap and has yet to publish.
-            current = rows[0].get("status", from_status) if rows else from_status
-            current_holder = (rows[0].get("assignee") or "") if rows else ""
+            current = seen.get("status", from_status) if seen else from_status
+            current_holder = (seen.get("assignee") or "") if seen else ""
             return _lost_claim(entry_id, current, from_status, current_holder, holder)
 
         # The file, on the condition that it still says what was judged.
@@ -5008,10 +5026,23 @@ class KBService:
             )
         except _ClaimRefusedError:
             # The file changed between the swap and the write: it wins.
+            self._undo_claim_swap(
+                entry_id, kb_name, from_status, to_status, assignee, rollback_assignee
+            )
             return self._claim_refused(entry_id, kb_name, from_status, check, change_set)
         except Exception as e:
+            if isinstance(e, Forbidden) and check.forbade:
+                # The claim's own holder rule, on the file this write read (a
+                # holder that arrived after the swap): the caller's refusal,
+                # not a failed write. The swap is undone first.
+                self._undo_claim_swap(
+                    entry_id, kb_name, from_status, to_status, assignee, rollback_assignee
+                )
+                raise
             logger.warning("File update failed for claim on %s, rolling back: %s", entry_id, e)
-            self._undo_claim_swap(entry_id, kb_name, from_status, rollback_assignee)
+            self._undo_claim_swap(
+                entry_id, kb_name, from_status, to_status, assignee, rollback_assignee
+            )
             return {"claimed": False, "error": f"File update failed: {outside_text(e)}"}
 
         return {
@@ -5121,6 +5152,82 @@ class KBService:
         )
         self._index_mgr.index_row(dict(row), path)
 
+    def _rebuild_claim_row(
+        self,
+        entry_id: str,
+        kb_name: str,
+        seen: Mapping[str, Any] | None,
+        row: dict[str, Any],
+        path: Path,
+    ) -> bool:
+        """Store ``row`` (built from the file at ``path``) in place of the
+        index row a claim read, ``seen`` -- only if the row is still ``seen``.
+        True when it was stored.
+
+        The row's swap is the claim mutex, so no write on the claim path may
+        replace a swap another claimer made after this call read the row
+        (#2074). The condition and the write are one transaction: a guard
+        statement first takes the row's write lock (SQLite: the database's
+        write lock; Postgres: the row's lock) and checks the status, assignee
+        and content_hash read, then the row is stored from the file and the
+        transaction commits. A competing swap waits for the commit and then
+        sees the rebuilt row. When ``seen`` is None (no row was read), the
+        guard is an insert that does nothing if a row has appeared since."""
+        from sqlalchemy import text
+
+        kb_config = self.require_kb(kb_name)
+        # Its own commit, before the guard: the guard's lock must last to the
+        # row's commit.
+        self.db.ensure_kb(
+            name=kb_name,
+            kb_type=kb_config.kb_type,
+            path=str(kb_config.path),
+            description=kb_config.description,
+        )
+        session = self.db.session
+        params = {"entry_id": entry_id, "kb_name": kb_name}
+        if seen is None:
+            guard = session.execute(
+                text(
+                    "INSERT INTO entry (id, kb_name, entry_type, title, status, assignee, "
+                    "content_hash) VALUES (:entry_id, :kb_name, :entry_type, :title, "
+                    ":status, :assignee, :content_hash) ON CONFLICT (id, kb_name) DO NOTHING"
+                ),
+                {
+                    **params,
+                    "entry_type": row.get("entry_type") or "",
+                    "title": row.get("title") or entry_id,
+                    "status": row.get("status"),
+                    "assignee": row.get("assignee"),
+                    "content_hash": row.get("content_hash"),
+                },
+            )
+        else:
+            guard = session.execute(
+                text(
+                    "UPDATE entry SET status = status "
+                    "WHERE id = :entry_id AND kb_name = :kb_name "
+                    "AND COALESCE(status, '') = :seen_status "
+                    "AND COALESCE(assignee, '') = :seen_assignee "
+                    "AND COALESCE(content_hash, '') = :seen_hash"
+                ),
+                {
+                    **params,
+                    "seen_status": seen.get("status") or "",
+                    "seen_assignee": seen.get("assignee") or "",
+                    "seen_hash": seen.get("content_hash") or "",
+                },
+            )
+        if guard.rowcount != 1:
+            session.rollback()
+            return False
+        try:
+            self._index_mgr.index_row(dict(row), path)  # commits
+        except Exception:
+            session.rollback()
+            raise
+        return True
+
     def _claim_refused(
         self,
         entry_id: str,
@@ -5141,9 +5248,13 @@ class KBService:
                 "WHERE id = :entry_id AND kb_name = :kb_name",
                 {"entry_id": entry_id, "kb_name": kb_name},
             )
-            keys = ("status", "assignee", "content_hash")
-            if not rows or any((rows[0].get(k) or "") != (row.get(k) or "") for k in keys):
-                self._index_row_from_file(kb_name, row, path)
+            seen = rows[0] if rows else None
+            # A row built from these bytes (its content_hash is the file's)
+            # is a claim in flight or done: never repaired here, only
+            # reported. Any other row is behind the file and is rebuilt from
+            # it, only if it is still the row just read.
+            if seen is None or (seen.get("content_hash") or "") != (row.get("content_hash") or ""):
+                self._rebuild_claim_row(entry_id, kb_name, seen, row, path)
         return _lost_claim(entry_id, current, from_status, check.current_holder, check.holder)
 
     def _undo_claim_swap(
@@ -5151,19 +5262,34 @@ class KBService:
         entry_id: str,
         kb_name: str,
         from_status: str,
+        to_status: str,
+        assignee: str,
         rollback_assignee: str | None = None,
     ) -> None:
-        """After a claim's file write failed: make the row say what the file
-        says. Rebuilt from the file when it can be read as an entry; else the
-        swap alone is reversed, as it always was (to ``rollback_assignee``)."""
+        """After a claim's file write did not happen: make the row say what
+        the file says, only while the row is still this claim's swap
+        (``to_status`` under ``assignee``); a row anyone has written since is
+        left alone. Rebuilt from the file when it can be read as an entry;
+        else the swap alone is reversed, as it always was (to
+        ``rollback_assignee``)."""
         from sqlalchemy import text
 
+        rows = self.db.execute_sql(
+            "SELECT status, assignee, content_hash FROM entry "
+            "WHERE id = :entry_id AND kb_name = :kb_name",
+            {"entry_id": entry_id, "kb_name": kb_name},
+        )
+        if not rows or (rows[0].get("status") or "", rows[0].get("assignee") or "") != (
+            to_status,
+            assignee or "",
+        ):
+            return
         try:
             read = self._claim_file(entry_id, kb_name)
             if read is not None:
                 path, raw, entry = read
                 row = self._index_mgr.row_for(entry, kb_name, path, content_hash=content_hash(raw))
-                self._index_row_from_file(kb_name, row, path)
+                self._rebuild_claim_row(entry_id, kb_name, rows[0], row, path)
                 return
         except (OSError, PyriteError, ValueError) as e:
             logger.warning("Could not re-index %s after a failed claim: %s", entry_id, e)
@@ -5172,12 +5298,15 @@ class KBService:
             text("""UPDATE entry
                SET status = :from_status,
                    assignee = :rollback_assignee
-               WHERE id = :entry_id AND kb_name = :kb_name"""),
+               WHERE id = :entry_id AND kb_name = :kb_name
+               AND status = :to_status AND COALESCE(assignee, '') = :assignee"""),
             {
                 "entry_id": entry_id,
                 "kb_name": kb_name,
                 "from_status": from_status,
                 "rollback_assignee": rollback_assignee,
+                "to_status": to_status,
+                "assignee": assignee or "",
             },
         )
         session.commit()
@@ -5711,6 +5840,8 @@ class _ClaimCheck:
         self._assignee = assignee
         self._from_status = from_status
         self.holder = holder
+        #: True once the holder rule refused a file this check judged.
+        self.forbade = False
         self.row: dict[str, Any] | None = None
         self.path: Path | None = None
         self.current: Any = None
@@ -5719,7 +5850,11 @@ class _ClaimCheck:
     def __call__(self, entry: Entry, path: Path, raw: bytes) -> dict[str, Any]:
         row = self._index_mgr.row_for(entry, self._kb_name, path, content_hash=content_hash(raw))
         file_holder = row.get("assignee") or ""
-        _refuse_assignee_values(self._entry_id, file_holder, self._assignee or "")
+        try:
+            _refuse_assignee_values(self._entry_id, file_holder, self._assignee or "")
+        except Forbidden:
+            self.forbade = True
+            raise
         current = row.get("status")
         self.row, self.path, self.current, self.current_holder = row, path, current, file_holder
         status_ok = current == self._from_status or (
