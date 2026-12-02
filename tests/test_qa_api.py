@@ -2,41 +2,19 @@
 Tests for QA REST API endpoints.
 """
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
-fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-from fastapi.testclient import TestClient
-
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBType
 from pyrite.models import EventEntry
-from pyrite.server.api import create_app
-from pyrite.storage.database import PyriteDB
-from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def qa_env():
+def qa_env(make_client):
     """Create test environment with sample data including entries with QA issues."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
 
-        events_path = tmpdir / "events"
-        events_path.mkdir()
-
-        events_kb = KBConfig(
-            name="test-events",
-            path=events_path,
-            kb_type=KBType.EVENTS,
-        )
-
-        config = PyriteConfig(knowledge_bases=[events_kb], settings=Settings(index_path=db_path))
-
-        # Create some good entries
+    def seed(config):
+        events_kb = config.get_kb("test-events")
         events_repo = KBRepository(events_kb)
         for i in range(3):
             event = EventEntry.create(
@@ -48,7 +26,6 @@ def qa_env():
             event.tags = ["test"]
             events_repo.save(event)
 
-        # Create an entry with an empty body (will trigger empty_body warning)
         empty_body_event = EventEntry.create(
             date="2025-02-01",
             title="Empty Body Event",
@@ -58,26 +35,13 @@ def qa_env():
         empty_body_event.tags = ["test"]
         events_repo.save(empty_body_event)
 
-        db = PyriteDB(db_path)
-        index_mgr = IndexManager(db, config)
-        index_mgr.index_all()
-
-        from pyrite.server.api import get_config, get_db, get_index_mgr
-
-        app = create_app(config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-        app.dependency_overrides[get_index_mgr] = lambda: index_mgr
-        client = TestClient(app)
-
-        yield {
-            "client": client,
-            "config": config,
-            "db": db,
-            "events_kb": events_kb,
-        }
-
-        db.close()
+    client, config, db = make_client(kb_name="test-events", kb_type=KBType.EVENTS, seed=seed)
+    return {
+        "client": client,
+        "config": config,
+        "db": db,
+        "events_kb": config.get_kb("test-events"),
+    }
 
 
 class TestQAStatusEndpoint:
