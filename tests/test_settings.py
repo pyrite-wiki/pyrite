@@ -67,29 +67,9 @@ class TestSettingsAPI:
     """Test settings REST endpoints."""
 
     @pytest.fixture
-    def client(self):
-        pytest.importorskip("fastapi")
-        from fastapi.testclient import TestClient
-
-        from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-        from pyrite.server.api import create_app, get_config, get_db
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmpdir = Path(tmpdir)
-            db_path = tmpdir / "index.db"
-            kb_path = tmpdir / "notes"
-            kb_path.mkdir()
-
-            kb = KBConfig(name="test", path=kb_path, kb_type=KBType.GENERIC)
-            config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=db_path))
-
-            db = PyriteDB(db_path)
-
-            app = create_app(config)
-            app.dependency_overrides[get_config] = lambda: config
-            app.dependency_overrides[get_db] = lambda: db
-            yield TestClient(app)
-            db.close()
+    def client(self, make_client):
+        client, _config, _db = make_client(kb_name="test")
+        return client
 
     def test_get_settings_empty(self, client):
         """GET /settings returns empty dict initially."""
