@@ -32,7 +32,6 @@ FILE_FORMAT_OPTIONS = {
     "pyrite import",
     "pyrite export collection",
     "pyrite export site",
-    "pyrite investigation export",
 }
 
 #: A command that cannot be invoked safely in a test, with the reason. Empty: the

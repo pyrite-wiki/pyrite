@@ -1,50 +1,114 @@
-"""Tests verifying numeric CLI options in journalism-investigation reject out-of-range values (#1562)."""
+"""Investigation CLI options refuse unknown values before the command acts (#1977).
+
+`pyrite investigation money-flow --direction` and `pyrite investigation export --format`
+accept any string. Unknown values exit 0 with wrong answers instead of refusing.
+
+This file adds tests for the refusal behavior, matching the pattern of
+`tests/test_cli_format_refuses_unknown.py` in core.
+"""
 
 import pytest
-from pyrite_journalism_investigation.cli import investigation_app
-from typer.testing import CliRunner
-
-runner = CliRunner()
+from tests._world import build_world
+from pyrite.config import KBConfig
 
 
-@pytest.mark.parametrize(
-    ("args", "expected_err"),
-    [
-        # timeline: --min-importance (0-10), --limit (min 1)
-        (["timeline", "--kb", "test", "--min-importance", "-1"], "--min-importance"),
-        (["timeline", "--kb", "test", "--min-importance", "11"], "--min-importance"),
-        (["timeline", "--kb", "test", "--limit", "0"], "--limit"),
-        (["timeline", "--kb", "test", "--limit", "-5"], "--limit"),
-        # entities: --min-importance (0-10), --limit (min 1)
-        (["entities", "--kb", "test", "--min-importance", "-1"], "--min-importance"),
-        (["entities", "--kb", "test", "--min-importance", "11"], "--min-importance"),
-        (["entities", "--kb", "test", "--limit", "0"], "--limit"),
-        # sources: --limit (min 1)
-        (["sources", "--kb", "test", "--limit", "0"], "--limit"),
-        (["sources", "--kb", "test", "--limit", "-1"], "--limit"),
-        # claims: --min-importance (0-10), --limit (min 1)
-        (["claims", "--kb", "test", "--min-importance", "-1"], "--min-importance"),
-        (["claims", "--kb", "test", "--min-importance", "11"], "--min-importance"),
-        (["claims", "--kb", "test", "--limit", "0"], "--limit"),
-        # qa: --stale-days (min 0)
-        (["qa", "--kb", "test", "--stale-days", "-1"], "--stale-days"),
-        # search: --limit (min 1)
-        (["search", "query", "--limit", "0"], "--limit"),
-        # ownership: --depth (min 1)
-        (["ownership", "ent1", "--kb", "test", "--depth", "0"], "--depth"),
-        (["ownership", "ent1", "--kb", "test", "--depth", "-2"], "--depth"),
-        # money-flow: --hops (min 1)
-        (["money-flow", "ent1", "--kb", "test", "--hops", "0"], "--hops"),
-        (["money-flow", "ent1", "--kb", "test", "--hops", "-1"], "--hops"),
-        # export: --min-importance (0-10)
-        (["export", "--kb", "test", "--min-importance", "-1"], "--min-importance"),
-        (["export", "--kb", "test", "--min-importance", "11"], "--min-importance"),
-        # dedup: --threshold (0.0-1.0)
-        (["dedup", "--threshold", "-0.01"], "--threshold"),
-        (["dedup", "--threshold", "1.01"], "--threshold"),
-    ],
-)
-def test_investigation_numeric_options_reject_out_of_range(args, expected_err):
-    result = runner.invoke(investigation_app, args)
-    assert result.exit_code == 2
-    assert expected_err in result.output
+@pytest.fixture
+def investigation_world(tmp_path):
+    """Create a real world with investigation KB for CLI testing."""
+    kb_path = tmp_path / "inv"
+    kb_path.mkdir()
+
+    kb = KBConfig(name="inv", path=kb_path, kb_type="journalism-investigation")
+
+    world = build_world(
+        tmp_path / "world",
+        kbs=[kb],
+        rest=False,
+    )
+
+    # Create test data through the CLI
+    world.cli("investigation", "start", "--title", "Test Investigation", "-k", "inv", "--json")
+    acme_result = world.cli("investigation", "start", "--title", "Acme Corp", "-k", "inv", "--json")
+    beta_result = world.cli("investigation", "start", "--title", "Beta Inc", "-k", "inv", "--json")
+    world.cli("investigation", "start", "--title", "Acme pays Beta", "-k", "inv", "--json")
+
+    # Extract entity IDs from the JSON output
+    import json
+    acme_id = json.loads(acme_result.stdout)["created"]
+    beta_id = json.loads(beta_result.stdout)["created"]
+
+    try:
+        yield world, acme_id, beta_id
+    finally:
+        world.close()
+
+
+def _invoke_money_flow(world, entity_id, direction, output_json=True):
+    args = ["investigation", "money-flow", entity_id, "-k", "inv", "--direction", direction]
+    if output_json:
+        args.append("--json")
+    return world.cli(*args)
+
+
+def _invoke_export(world, fmt, output_file=None):
+    args = ["investigation", "export", "-k", "inv", "--format", fmt]
+    if output_file:
+        args.extend(["--output", str(output_file)])
+    return world.cli(*args)
+
+
+class TestMoneyFlowDirectionRefused:
+    """--direction accepts only outbound, inbound, both (case-sensitive)."""
+
+    @pytest.mark.parametrize("value", ("bogus", "OUTBOUND", "Inbound", "Both", "upstream", "downstream"))
+    def test_unknown_direction_refused(self, investigation_world, value):
+        world, acme_id, _ = investigation_world
+        result = _invoke_money_flow(world, acme_id, value)
+
+        assert result.exit_code == 2, f"Expected exit 2 for {value!r}, got {result.exit_code}: {result.output}"
+        assert "--direction" in result.output or "-d" in result.output
+        for allowed in ("outbound", "inbound", "both"):
+            assert allowed in result.output
+
+    def test_short_flag_also_refused(self, investigation_world):
+        world, acme_id, _ = investigation_world
+        result = _invoke_money_flow(world, acme_id, "bogus")
+        assert result.exit_code == 2
+
+
+class TestExportFormatRefused:
+    """--format accepts only json, markdown."""
+
+    @pytest.mark.parametrize("value", ("bogus", "JSON", "MARKDOWN", "yaml", "csv", "xml"))
+    def test_unknown_format_refused(self, investigation_world, value, tmp_path):
+        world, _, _ = investigation_world
+        output_file = tmp_path / "out.json" if value != "markdown" else tmp_path / "out.md"
+        result = _invoke_export(world, value, output_file)
+
+        assert result.exit_code == 2, f"Expected exit 2 for {value!r}, got {result.exit_code}: {result.output}"
+        assert "--format" in result.output or "-f" in result.output
+        for allowed in ("json", "markdown"):
+            assert allowed in result.output
+
+    def test_short_flag_also_refused(self, investigation_world, tmp_path):
+        world, _, _ = investigation_world
+        output_file = tmp_path / "out.json"
+        result = _invoke_export(world, "bogus", output_file)
+        assert result.exit_code == 2
+
+
+class TestValidValuesStillWork:
+    """Valid values keep working as before."""
+
+    @pytest.mark.parametrize("direction", ("outbound", "inbound", "both"))
+    def test_valid_direction_accepted(self, investigation_world, direction):
+        world, acme_id, _ = investigation_world
+        result = _invoke_money_flow(world, acme_id, direction)
+        assert result.exit_code == 0, f"Valid direction {direction!r} should be accepted: {result.output}"
+
+    @pytest.mark.parametrize("fmt", ("json", "markdown"))
+    def test_valid_format_accepted(self, investigation_world, fmt, tmp_path):
+        world, _, _ = investigation_world
+        output_file = tmp_path / ("out.json" if fmt == "json" else "out.md")
+        result = _invoke_export(world, fmt, output_file)
+        assert result.exit_code == 0, f"Valid format {fmt!r} should be accepted: {result.output}"

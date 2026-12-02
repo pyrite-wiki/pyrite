@@ -9,7 +9,7 @@ import typer
 from rich.table import Table
 
 from pyrite.cli.context import require_kb
-from pyrite.cli.output import cli_console, path_line
+from pyrite.cli.output import cli_console, path_line, output_format_choice
 from pyrite.config import load_config
 from pyrite.exceptions import QueryTooLongError
 
@@ -20,6 +20,32 @@ if TYPE_CHECKING:
 
 investigation_app = typer.Typer(help=f"{_EXPERIMENTAL_NOTICE}\n\nJournalism investigation commands")
 console = cli_console()
+
+# Valid values for investigation CLI options
+MONEY_FLOW_DIRECTIONS = ("outbound", "inbound", "both")
+EXPORT_FORMATS = ("json", "markdown")
+
+
+def _validate_money_flow_direction(ctx, param, value: str) -> str:
+    """Validate that direction is one of the allowed values."""
+    if value not in MONEY_FLOW_DIRECTIONS:
+        flag = param.opts[0] if param.opts else param.name
+        raise typer.BadParameter(
+            f"{flag} must be one of: {', '.join(MONEY_FLOW_DIRECTIONS)} (got {value!r})",
+            param_hint=flag,
+        )
+    return value
+
+
+def _validate_export_format(ctx, param, value: str) -> str:
+    """Validate that format is one of the allowed values."""
+    if value not in EXPORT_FORMATS:
+        flag = param.opts[0] if param.opts else param.name
+        raise typer.BadParameter(
+            f"{flag} must be one of: {', '.join(EXPORT_FORMATS)} (got {value!r})",
+            param_hint=flag,
+        )
+    return value
 
 
 def _emit_json_result(result: dict) -> None:
@@ -703,7 +729,8 @@ def money_flow(
     entity_id: str = typer.Argument(..., help="Entity ID to trace money flows for"),
     kb_name: str = typer.Option(..., "--kb", "-k", help="KB name"),
     direction: str = typer.Option(
-        "both", "--direction", "-d", help="Flow direction: outbound, inbound, or both"
+        "both", "--direction", "-d", help="Flow direction: outbound, inbound, or both",
+        callback=_validate_money_flow_direction
     ),
     hops: int = typer.Option(3, "--hops", min=1, help="Max transaction hops to follow"),
     from_date: str = typer.Option("", "--from", help="Start date (YYYY-MM-DD)"),
@@ -794,7 +821,10 @@ def money_flow(
 @investigation_app.command("export")
 def export_pack(
     kb_name: str = typer.Option(..., "--kb", "-k", help="KB name"),
-    fmt: str = typer.Option("json", "--format", "-f", help="Export format: json or markdown"),
+    fmt: str = typer.Option(
+        "json", "--format", "-f", help="Export format: json or markdown",
+        callback=_validate_export_format
+    ),
     output: str = typer.Option("", "--output", "-o", help="Output file path (default: stdout)"),
     redact_sources: bool = typer.Option(
         False, "--redact-sources", help="Redact source URLs and titles"

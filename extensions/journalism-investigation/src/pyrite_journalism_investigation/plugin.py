@@ -476,6 +476,7 @@ class JournalismInvestigationPlugin:
                         },
                         "direction": {
                             "type": "string",
+                            "enum": ["outbound", "inbound", "both"],
                             "description": "Flow direction: outbound, inbound, or both (default both)",
                         },
                         "max_hops": {
@@ -529,6 +530,7 @@ class JournalismInvestigationPlugin:
                         },
                         "format": {
                             "type": "string",
+                            "enum": ["json", "markdown"],
                             "description": "Export format: json or markdown (default json)",
                         },
                         "redact_sources": {
