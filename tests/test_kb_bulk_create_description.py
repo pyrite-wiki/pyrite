@@ -58,21 +58,15 @@ def test_all_bad_titles_return_ordered_failures(bulk_server):
     assert all(not row["created"] and "title" in row["error"] for row in result["results"])
 
 
-def test_deeper_validation_failure_stays_per_entry(bulk_server, monkeypatch):
-    from pyrite.services import kb_service
-
-    original = kb_service.build_entry
-
-    def validate_entry(*args, **kwargs):
-        if kwargs["title"] == "Bad":
-            raise ValueError("Entry validation failed")
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(kb_service, "build_entry", validate_entry)
-    result = call_bulk(bulk_server, [{"title": "Good"}, {"title": "Bad"}])
+def test_deeper_validation_failure_stays_per_entry(bulk_server):
+    result = call_bulk(
+        bulk_server,
+        [{"title": "Good"}, {"title": "Bad", "entry_type": "undeclared_type"}],
+    )
     assert (result["created"], result["failed"]) == (1, 1)
     assert result["results"][0]["created"] is True
     assert result["results"][1]["created"] is False
+    assert result["results"][1]["error_code"] == "INVALID_TYPE"
 
 
 def test_empty_batch_still_fails(bulk_server):
