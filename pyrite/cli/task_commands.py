@@ -407,10 +407,25 @@ def _render_list(console, data: dict) -> None:
     console.print(table)
 
 
+def _task_status_filter(value: str | None) -> str | None:
+    """Refuse a ``task list --status`` outside ``TASK_STATUSES`` (#2018).
+
+    The service matches the filter against each row's effective status, so an
+    unknown value matched nothing and the listing came back empty with exit 0.
+    """
+    from ..models.task import TASK_STATUSES
+
+    if value is None or value in TASK_STATUSES:
+        return value
+    raise typer.BadParameter(f"unknown status {value!r}; choose one of: {', '.join(TASK_STATUSES)}")
+
+
 @task_app.command("list")
 def task_list(
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="Knowledge base name"),
-    status: str | None = typer.Option(None, "--status", "-s", help="Filter by status"),
+    status: str | None = typer.Option(
+        None, "--status", "-s", help="Filter by status", callback=_task_status_filter
+    ),
     assignee: str | None = typer.Option(None, "--assignee", "-a", help="Filter by assignee"),
     parent: str | None = typer.Option(None, "--parent", "-p", help="Filter by parent task"),
     output_format: str = OUTPUT_FORMAT,
