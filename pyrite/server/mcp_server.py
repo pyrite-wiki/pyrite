@@ -3377,7 +3377,10 @@ class PyriteMCPServer:
         if declared is None:
             return []
         accepted = set(declared)
-        if self._tool_tiers.get(name, "read") != "read":
+        if self._tool_tiers.get(name, "read") == "read":
+            if self.tools[name].get("locates_entry"):
+                accepted.add("kb_name")
+        else:
             accepted.update(MARKER_KEYS)
             if not accepted & set(KB_ARGUMENT_NAMES):
                 accepted.update(KB_ARGUMENT_NAMES)
