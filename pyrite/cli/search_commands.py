@@ -7,6 +7,7 @@ Commands: search (with file-based fallback)
 import logging
 import os
 import re
+from datetime import date
 
 import typer
 from rich.markup import escape
@@ -35,6 +36,22 @@ from .output import cli_console, print_rich_entry_warnings, validate_output_form
 logger = logging.getLogger(__name__)
 
 console = cli_console()
+
+
+def _validate_date_format(ctx, param, value: str | None) -> str | None:
+    """Validate that a date option value is a real calendar date in YYYY-MM-DD form."""
+    if value is None:
+        return None
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        # Use the CLI flag name (--from / --to) in the message, not the param name
+        flag = param.opts[0] if param.opts else param.name
+        raise typer.BadParameter(
+            f"{flag} must be a calendar date in YYYY-MM-DD form (got {value!r})",
+            param_hint=flag,
+        )
+    return value
 # Status/progress chatter goes here so it never pollutes stdout in machine
 # formats (-f json etc.), where stdout must be valid parseable output only.
 err_console = cli_console(stderr=True)
@@ -84,8 +101,12 @@ def register_search_command(app: typer.Typer):
             help=("Remove this type from the results; repeat to exclude several"),
         ),
         tag: str | None = typer.Option(None, "--tag", help="Filter by tag"),
-        date_from: str | None = typer.Option(None, "--from", help="Events from date (YYYY-MM-DD)"),
-        date_to: str | None = typer.Option(None, "--to", help="Events until date (YYYY-MM-DD)"),
+        date_from: str | None = typer.Option(
+            None, "--from", help="Events from date (YYYY-MM-DD)", callback=_validate_date_format
+        ),
+        date_to: str | None = typer.Option(
+            None, "--to", help="Events until date (YYYY-MM-DD)", callback=_validate_date_format
+        ),
         fips: str | None = typer.Option(
             None, "--fips", help="Filter by county FIPS code (e.g. 12086)"
         ),
