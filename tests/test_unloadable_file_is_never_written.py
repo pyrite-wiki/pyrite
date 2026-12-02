@@ -680,6 +680,7 @@ def test_nothing_moves_in_a_templated_subdirectory(make_world, spies):
 WRITER = "writer"
 READER = "reader"
 SAFE = "safe"
+NOT_ENTRY = "not an entry file"  # writes kb.yaml, a README or an export, never an entry
 
 CALL_SITES: dict[str, tuple[str, object]] = {
     # writers: the strict load refuses before anything runs
@@ -763,6 +764,53 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "(test_remaining_writers_write_through_apply.py::"
         "test_migrate_standards_never_writes_a_file_its_type_can_no_longer_load)",
     ),
+    # the KBFiles writers: write_bytes, move, move_bytes and unlink on a KBFiles
+    # object (ADR-0042 8a point 7). The first three are the classified byte
+    # writers' own bodies: every other caller reaches them by name.
+    "pyrite/storage/entry_writer.py::create_entry_text": (
+        SAFE,
+        "a classified byte writer: a create, the target is absent (expect=ABSENT)",
+    ),
+    "pyrite/storage/entry_writer.py::publish_entry_text": (
+        SAFE,
+        "a classified byte writer: writes only over the bytes the caller read (expect=), "
+        "so its callers' strict load is what refuses",
+    ),
+    "pyrite/storage/entry_writer.py::move_entry_text": (
+        SAFE,
+        "a classified byte writer: moves only a source that still holds expect=",
+    ),
+    "pyrite/storage/entry_writer.py::remove_entry_files": (
+        SAFE,
+        "a classified byte writer: its callers (delete, rename) load strictly first; "
+        "removes only names that still hold the judged state (unlink_unchanged)",
+    ),
+    "pyrite/services/id_pin_service.py::_write_pin": (
+        SAFE,
+        "`pyrite ids pin`: reads the file's bytes and plans an `id:` line on them, not the "
+        "loaded entry; writes only over those exact bytes (expect=planned_original), so a "
+        "file that changed since the read is refused, and never loads or edits any other field",
+    ),
+    "pyrite/services/kb_service.py::KBService.reconcile_templated_subdirectories": (
+        SAFE,
+        "moves the file by name to the folder its loaded entry's template names, content "
+        "untouched (nothing is rewritten, so nothing unloadable is changed); an entry that "
+        "does not load is not in the plan",
+    ),
+    "pyrite/storage/document_manager.py::DocumentManager._remove_old_file": (
+        SAFE,
+        "runs only after _update's strict load, deleting the old path once the new file is "
+        "written; a file that did not load never reaches a save",
+    ),
+    "pyrite/cli/__init__.py::generate_readme_cmd": (NOT_ENTRY, "writes the KB's README.md"),
+    "pyrite/services/kb_registry_service.py::KBRegistryService._apply_preset": (
+        NOT_ENTRY,
+        "creates a new KB's kb.yaml (expect=ABSENT)",
+    ),
+    "pyrite/services/schema_service.py::SchemaService._save_kb_yaml": (
+        NOT_ENTRY,
+        "rewrites kb.yaml",
+    ),
     # readers: never write
     "pyrite/services/kb_service.py::KBService._entry_file": (
         READER,
@@ -814,6 +862,8 @@ _LOADERS = {
     "load_for_read",
 }
 _BYTE_WRITERS = {"publish_entry_text", "create_entry_text", "move_entry_text"}
+# What KBFiles itself offers to write, move or delete a file by name.
+_KBFILES_WRITERS = {"write_bytes", "move", "move_bytes", "unlink", "unlink_unchanged"}
 
 
 def _is_repository(node: ast.expr) -> bool:
@@ -829,15 +879,53 @@ def _is_repository(node: ast.expr) -> bool:
     return False
 
 
-def _call_sites() -> set[str]:
-    sources = sorted((REPO / "pyrite").rglob("*.py")) + sorted(
-        REPO.glob("extensions/*/src/**/*.py")
-    )
+def _is_kbfiles(node: ast.expr, files_names: set[str]) -> bool:
+    """``KBFiles(root).unlink``, ``files.move``, ``inside.write_bytes`` and
+    ``self._files.unlink``: a write, move or delete through a ``KBFiles``.
+
+    The receiver is recognised by its spelling, as ``_is_repository`` does: a
+    ``KBFiles(...)`` call, a name or attribute containing ``files``, or a name
+    this module assigns from a ``KBFiles(...)`` call (``files_names``). It
+    cannot see a ``KBFiles`` passed in under another name, returned from a
+    call, or kept in a container, and it never sees ``Path.write_bytes``,
+    ``Path.unlink`` or ``shutil.move``: those do not go through the root
+    checks, so a writer of an entry file that uses them is reviewed, not
+    scanned (the non-entry ones are index_backup, worktree_service,
+    github_auth and the export's own ``kb.yaml`` copy).
+    """
+    if isinstance(node, ast.Name):
+        return "files" in node.id.lower() or node.id in files_names
+    if isinstance(node, ast.Attribute):
+        return "files" in node.attr.lower()
+    if isinstance(node, ast.Call):
+        func = node.func
+        return (func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")) == "KBFiles"
+    return False
+
+
+def _kbfiles_names(tree: ast.AST) -> set[str]:
+    """Names this module assigns from a ``KBFiles(...)`` call."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and _is_kbfiles(node.value, set()):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return names
+
+
+def _call_sites(sources: list[Path] | None = None) -> set[str]:
+    if sources is None:
+        sources = sorted((REPO / "pyrite").rglob("*.py")) + sorted(
+            REPO.glob("extensions/*/src/**/*.py")
+        )
     found: set[str] = set()
     for src in sources:
-        rel = src.relative_to(REPO).as_posix()
+        rel = src.relative_to(REPO).as_posix() if src.is_relative_to(REPO) else src.name
+        tree = ast.parse(src.read_text(encoding="utf-8"))
+        files_names = _kbfiles_names(tree)
 
-        def visit(node: ast.AST, scope: list[str], rel: str = rel) -> None:
+        def visit(
+            node: ast.AST, scope: list[str], rel: str = rel, files_names: set[str] = files_names
+        ) -> None:
             for child in ast.iter_child_nodes(node):
                 inner = scope
                 if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
@@ -855,11 +943,16 @@ def _call_sites() -> set[str]:
                             and isinstance(func, ast.Attribute)
                             and _is_repository(func.value)
                         )
+                        or (
+                            name in _KBFILES_WRITERS
+                            and isinstance(func, ast.Attribute)
+                            and _is_kbfiles(func.value, files_names)
+                        )
                     ):
                         found.add(f"{rel}::{'.'.join(scope)}")
                 visit(child, inner)
 
-        visit(ast.parse(src.read_text(encoding="utf-8")), [])
+        visit(tree, [])
     return found
 
 
@@ -875,6 +968,35 @@ def test_every_loader_and_writer_call_site_is_classified():
     for site, (kind, detail) in CALL_SITES.items():
         if kind == WRITER:
             assert detail and set(detail) <= set(WRITE_METHODS), (site, detail)
+        if kind in (SAFE, NOT_ENTRY):
+            assert isinstance(detail, str) and detail, f"{site} needs the reason it is {kind}"
+
+
+def test_a_new_kbfiles_writer_is_found_by_the_call_site_scan(tmp_path):
+    """The scan sees `write_bytes`, `move`, `unlink` and `unlink_unchanged` on a
+    KBFiles, in each shape the code uses, and nothing that is not one."""
+    src = tmp_path / "scratch_writer.py"
+    src.write_text(
+        "import shutil\n"
+        "from pathlib import Path\n"
+        "from pyrite.utils.kb_files import KBFiles\n"
+        "def chained(root, p):\n    KBFiles(root).unlink(p)\n"
+        "def variable(root, a, b):\n    box = KBFiles(root)\n    box.move(a, b)\n"
+        "def named(files, p, data):\n    files.write_bytes(p, data)\n"
+        "class C:\n    def attr(self, p):\n        self._files.unlink(p)\n"
+        "    def moved_bytes(self, root, a, b):\n        KBFiles(root).move_bytes(a, b, b, b)\n"
+        "    def judged(self, root, expected):\n"
+        "        KBFiles(root).unlink_unchanged(expected)\n"
+        "def not_one(p, a, b):\n    shutil.move(a, b)\n    Path(p).unlink()\n    p.write_bytes(b'')\n"
+    )
+    assert _call_sites([src]) == {
+        "scratch_writer.py::chained",
+        "scratch_writer.py::variable",
+        "scratch_writer.py::named",
+        "scratch_writer.py::C.attr",
+        "scratch_writer.py::C.moved_bytes",
+        "scratch_writer.py::C.judged",
+    }
 
 
 # -- where this meets sticky entry paths (#1355; ADR-0038 I6) --------------------
