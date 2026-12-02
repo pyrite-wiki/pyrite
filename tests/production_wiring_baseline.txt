@@ -55,7 +55,6 @@ get_db 2 tests/test_save_config_never_drops_unnamed_kbs.py
 get_db 1 tests/test_search_verdict_on_every_surface.py
 get_db 1 tests/test_semantic_search_warns_when_nothing_is_embedded.py
 get_db 2 tests/test_server_write_embedding_debt.py
-get_db 1 tests/test_settings.py
 get_db 1 tests/test_shortname_kb_scoped.py
 get_db 1 tests/test_starred_entries.py
 get_db 2 tests/test_stats_read_scoping.py
