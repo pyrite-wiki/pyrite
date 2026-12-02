@@ -676,8 +676,8 @@ def init_kb(
         from ..exceptions import KBAlreadyExistsError
         from ..utils.errors import cli_error_from
 
-        exc = KBAlreadyExistsError(f"KB '{kb_name}' already exists")
-        cli_error_from(exc, output_format)
+        conflict = KBAlreadyExistsError(f"KB '{kb_name}' already exists")
+        cli_error_from(conflict, output_format)
 
     if schema_file is not None:
         from .context import input_file_or_exit
