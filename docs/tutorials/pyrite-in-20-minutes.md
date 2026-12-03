@@ -59,7 +59,7 @@ pyrite kb discover pyrite-kb-demo --add --format rich
 pyrite kb discover pyrite/kb --add --format rich
 ```
 
-You should see a table of KBs marked `New`, and `Added 26 KB(s) to registry` and then `Added 1 KB(s) to registry`.
+You should see a table of KBs marked `New`, `Added 26 KB(s) to registry` and an `Indexed <kb>: N entries` line for each, and then the same for the one KB in `pyrite/kb`.
 
 ### Build the index
 

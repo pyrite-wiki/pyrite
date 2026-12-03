@@ -49,17 +49,12 @@ def _warn_if_stale(config, db, kb_name: str | None) -> None:
     never break a search). Scoped to ``kb_name`` when the caller passed ``-k``.
     """
     try:
-        from ..services.kb_service import KBService
+        from .context import stale_index_message, stale_kb_names
 
-        stale = KBService(config, db).stale_kbs(kb_name)
+        stale = stale_kb_names(config, db, [kb_name] if kb_name else None)
         if not stale:
             return
-        kbs = ", ".join(stale)
-        err_console.print(
-            f"[yellow]Warning:[/yellow] index may be stale for: {kbs} "
-            f"(a file on disk is newer than the index). Results could be out "
-            f"of date — run [cyan]pyrite index sync[/cyan] to refresh."
-        )
+        err_console.print(stale_index_message(stale))
     except Exception:
         logger.debug("Staleness probe failed; continuing with search", exc_info=True)
 
