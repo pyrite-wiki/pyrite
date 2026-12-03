@@ -434,9 +434,20 @@ experimental tests it left out. A new test of an experimental surface needs
 no marker if its path is mapped; a new file for one needs a line in
 `tests/experimental_surface.py`.
 
-**Ratchets.** To remove a row from a list that may only shrink, delete its line:
-there is no pinned length to edit, so two pull requests that remove
-different rows merge. A row is added only by a commit whose final paragraph
+**Ratchets.** A pull request is held to an upper bound (ADR-0054, proposed):
+every site must be covered by its list, and the list may not gain a row or a
+higher count than at the merge base. A pull request that removes sites need not
+edit the list. Where a guard has been converted, its slack check (a row whose
+site is gone, a count above the tree) is marked `@pytest.mark.ratchet_slack`
+and skipped. The weekly `.github/workflows/ratchet-tighten.yml` runs those
+tests with `PYRITE_RATCHET_TIGHTEN=<file>`, applies what they report with
+`scripts/tighten_ratchets.py <file>` (it deletes rows and lowers counts, nothing
+else), and opens one pull request. Converted so far:
+`tests/production_wiring_baseline.txt`, shapes 1-3 of
+`tests/failure_shapes_baseline.txt`, and `BASELINE` in
+`tests/test_kb_names_resolve_once.py`. The other guards are still exact: delete
+the rows you emptied there. You may always delete your own rows: removing a
+row needs no other edit, so two pull requests that remove different rows merge. A row is added only by a commit whose final paragraph
 carries `Ratchet-raise: <list> <reason>`; the CI step
 `scripts/check_ratchets_only_shrink.py --range` refuses the pull request
 otherwise. The lists it guards are the `REGISTRY` in that script: every
@@ -615,7 +626,7 @@ you before CI does. A source-only change selects none of them. See why with
 | `TestSecurityVocabularyNeedsAReason` (`tests/test_experimental_surface.py`) | is mapped experimental yet touches the security vocabulary, or a reviewed entry no longer matches | list it in `NEVER_EXPERIMENTAL`, or in `REVIEWED_EXPERIMENTAL` with the reason it is not a security test; delete a stale entry |
 | `test_cli_help_assertions_are_plain` (`tests/test_cli_help_assertions_are_plain.py`) | checks a CLI flag against raw help output | wrap it in `tests.cli_help.plain()` |
 | `TestNoTestReadsAFragmentByName` (`tests/test_changelog_fragments.py`) | reads a `changelog.d/` fragment by name | fragments are deleted at release; build the text in the test |
-| `test_no_file_adds_a_site`, `test_a_file_that_shrank_lowers_its_line` and `test_the_baseline_only_comes_down_from_the_merge_base` (`tests/test_production_wiring_guard.py`) | overrides `get_db` in `dependency_overrides` or patches `load_config` more than `tests/production_wiring_baseline.txt` allows for that file; or a file dropped below its line; or a baseline line is added or raised against the merge base with `origin/dev` | use the world (`make_client`, `rest_api_env`, `cli_world`, `tests/_world.py`); after removing sites, lower or remove that file's line; never raise one |
+| `test_no_file_adds_a_site` and `test_the_baseline_only_comes_down_from_the_merge_base` (`tests/test_production_wiring_guard.py`) | overrides `get_db` in `dependency_overrides` or patches `load_config` more than `tests/production_wiring_baseline.txt` allows for that file; or a baseline line is added or raised against the merge base with `origin/dev` | use the world (`make_client`, `rest_api_env`, `cli_world`, `tests/_world.py`); never raise a line. A file that dropped below its line passes; the weekly tighten job lowers it (ADR-0054) |
 
 Adding a guard: mark each scanning function `@pytest.mark.guard`, add its row
 here, and keep it cheap (these run on every push that touches a test).
