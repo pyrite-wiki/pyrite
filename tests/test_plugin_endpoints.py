@@ -46,6 +46,57 @@ class TestPluginEndpoints:
         assert resp.status_code == 404
 
 
+class _TieredToolsPlugin:
+    """Offers one tool at each tier; tiers are cumulative, as real plugins' are."""
+
+    name = "tiered-tools"
+    capabilities: set = set()
+    _lowest = {"t_read": "read", "t_write": "write", "t_admin": "admin"}
+
+    def get_mcp_tools(self, tier: str) -> dict[str, dict]:
+        order = ("read", "write", "admin")
+        return {
+            name: {
+                "description": f"{name} tool",
+                "inputSchema": {"type": "object"},
+                "handler": None,
+            }
+            for name, lowest in self._lowest.items()
+            if order.index(lowest) <= order.index(tier)
+        }
+
+
+class TestPluginToolTiers:
+    """#2147: each tool is listed once and labelled with the lowest tier that exposes it."""
+
+    @pytest.fixture
+    def client(self, test_env, monkeypatch):
+        from pyrite.plugins.registry import PluginRegistry
+
+        registry = PluginRegistry()
+        registry._discovered = True
+        registry.register(_TieredToolsPlugin())
+        monkeypatch.setattr("pyrite.plugins.get_registry", lambda: registry)
+        return test_env["client"]
+
+    def test_list_names_each_tool_once(self, client):
+        resp = client.get("/api/plugins")
+        assert resp.status_code == 200
+        (plugin,) = [p for p in resp.json()["plugins"] if p["name"] == "tiered-tools"]
+        assert sorted(plugin["tools"]) == ["t_admin", "t_read", "t_write"]
+
+    def test_detail_labels_the_lowest_tier(self, client):
+        resp = client.get("/api/plugins/tiered-tools")
+        assert resp.status_code == 200
+        tools = resp.json()["tools"]
+        assert {name: t["tier"] for name, t in tools.items()} == {
+            "t_read": "read",
+            "t_write": "write",
+            "t_admin": "admin",
+        }
+        assert tools["t_read"]["description"] == "t_read tool"
+
+
 class TestImportExportEndpoints:
     def test_export_json(self, test_env):
         resp = test_env["client"].get("/api/entries/export?kb=test-kb&format=json")
