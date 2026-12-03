@@ -670,6 +670,20 @@ def init_kb(
 
         cli_error(str(exc), error_code="INVALID_KB_NAME")
 
+    from ..exceptions import KBNotFoundError
+
+    config = load_config()
+    try:
+        existing = config.require_kb(kb_name)
+    except KBNotFoundError:
+        existing = None
+    if existing is not None and Path(existing.path).resolve() != path:
+        from ..exceptions import KBAlreadyExistsError
+        from ..utils.errors import cli_error_from
+
+        conflict = KBAlreadyExistsError(f"KB '{kb_name}' already exists")
+        cli_error_from(conflict, output_format)
+
     if schema_file is not None:
         from .context import input_file_or_exit
 
