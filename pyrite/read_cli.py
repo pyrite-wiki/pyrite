@@ -22,7 +22,7 @@ from .cli.output import (
 from .cli.output import (
     format_output as _shared_format_output,
 )
-from .cli.search_commands import register_search_command
+from .cli.search_commands import _iso_date, register_search_command
 from .config import current_config_file, load_config
 from .exceptions import PyriteError, refusal_fields
 from .logging import configure_entry_point_logging, logging_epilog
@@ -242,8 +242,8 @@ register_search_command(app)
 
 @app.command("timeline")
 def timeline(
-    date_from: str = typer.Option(None, "--from", help="Start date (YYYY-MM-DD)"),
-    date_to: str = typer.Option(None, "--to", help="End date (YYYY-MM-DD)"),
+    date_from: str = typer.Option(None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"),
+    date_to: str = typer.Option(None, "--to", callback=_iso_date, help="End date (YYYY-MM-DD)"),
     min_importance: int = typer.Option(
         1, "--min-importance", min=1, max=10, help="Minimum importance (1-10)"
     ),
