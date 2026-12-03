@@ -30,6 +30,7 @@ from tests.characterization.cli_calls import (
     SCENARIO_COMMANDS,
     SCENARIO_ENTRY,
     SCENARIO_GOLDEN_NAME,
+    cli_walk,  # noqa: F401  (a fixture: the walk, once for this module)
     load_cli_golden,
     walk_scenarios,
 )
@@ -38,7 +39,7 @@ from tests.characterization.golden_io import MismatchCollector, load, regenerati
 # Not @pytest.mark.core, as test_mcp_matrix.py: core is a pinned smoke set.
 
 
-def test_the_cli_golden_is_the_live_tree(cli_walk):
+def test_the_cli_golden_is_the_live_tree(cli_walk):  # noqa: F811  (the imported fixture)
     live = cli_walk
     if regenerating():
         save(GOLDEN_NAME, live)

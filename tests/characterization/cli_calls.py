@@ -190,6 +190,16 @@ def walk() -> dict[str, dict[str, Any]]:
     return {key: record(root, path, cmd) for key, (root, path, cmd) in live_commands().items()}
 
 
+@pytest.fixture(scope="module")
+def cli_walk() -> dict[str, dict[str, Any]]:
+    """The walk, once per module that imports this fixture
+    (``from tests.characterization.cli_calls import cli_walk``): every leaf
+    command invoked, its rows returned. Defined here rather than in a conftest
+    so a module opts in by import, and a change to it selects only those
+    modules."""
+    return walk()
+
+
 def load_cli_golden() -> dict[str, dict[str, Any]]:
     """The recorded table, for property tests anywhere in the suite.
     ``test_cli_matrix.test_the_cli_golden_is_the_live_tree`` is what makes it
