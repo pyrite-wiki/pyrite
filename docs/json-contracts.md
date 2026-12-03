@@ -1479,6 +1479,13 @@ as `push_error`, the push's `message`.
 | `REMOTE_ADDED`, `REMOTE_ADD_FAILED`, `INVALID_REMOTE` | add remote | added; failed; the name was refused |
 | `AUTH_REQUIRED`, `REPO_NOT_FOUND`, `BRANCH_NOT_FOUND`, `REMOTE_REDIRECTED`, `REMOTE_NOT_ALLOWED` | push, pull, clone | as in [Repo endpoint errors](#repo-endpoint-errors) |
 
+`NOT_A_GIT_REPO` is also an error code, not only a push outcome: `kb commit` (CLI, REST
+`POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`) and a per-user worktree refuse a KB whose
+directory is not in a git repository with the error shape, not an outcome. It carries a
+`suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
+REST and MCP never do. Run `git init` in the KB directory, or point the KB at a path inside an
+existing repository. See [KB commit answer](#kb-commit-answer).
+
 A GitHub API refusal (fork, pull request) answers `GitHub API error: <status>`;
 the provider's own message text is logged, not returned.
 
@@ -1546,9 +1553,10 @@ is the one non-success answer with no `error_code`, so a caller tells a
 failure from nothing to do by the code alone, never by the text. The CLI
 prints the error shape with the same code. One exception: a KB that is not
 in a git repository is refused before the commit is tried, as an error
-rather than a commit answer, and its code differs by surface:
-`COMMIT_FAILED` on REST (`400`), `OPERATION_FAILED` on MCP, `INTERNAL_ERROR`
-on the CLI. The cause is the commit's error
+rather than a commit answer, with one code on every surface:
+`NOT_A_GIT_REPO` (REST `400`), not retryable, with a `suggestion` (REST
+`hint`) that names `git init` and the KB by name (the CLI adds the KB's path; REST and MCP never return a server path); the CLI exit is `1`. MCP also carries `legacy_error_code` `OPERATION_FAILED` until 0.27. The
+cause is the commit's error
 even when changes were also left out.
 
 On failure `success` is `false` with `error`, and `skipped` once the KB's

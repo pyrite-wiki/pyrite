@@ -35,6 +35,7 @@ from ..exceptions import (
     KBProtectedError,
     KBReadOnlyError,
     KBUnreadableError,
+    NotAGitRepoError,
     PyriteError,
     QuerySyntaxError,
     QueryTooLongError,
@@ -2650,6 +2651,12 @@ class PyriteMCPServer:
             )
         except KBReadOnlyError as e:
             return _refusal(e)
+        except NotAGitRepoError as e:
+            # This refusal used to answer OPERATION_FAILED (#2054); an MCP
+            # caller matching on it keeps working until 0.27.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except PyriteError as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
