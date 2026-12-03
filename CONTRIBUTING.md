@@ -652,6 +652,7 @@ A public-interface change touches more than the code. When you change an MCP arg
 
 - the tool's description and input schema in `pyrite/server/tool_schemas.py`, so an agent reading the tool list sees the new argument;
 - the same option on the other surfaces (CLI, REST, MCP), or say in the PR why one surface differs;
+- a range, choice set, format, length or item count on the argument: declare it once as an `Arg` in `pyrite/arguments.py` (a per-surface value goes in the same entry, with `why`) and splat its adapter on each surface; `tests/test_argument_bounds_have_one_source.py` refuses a bound written on a surface (see `kb/maps/surfaces-and-output-contracts.md`, "Bounded arguments");
 - `docs/json-contracts.md`, when the change adds an error code or changes a response shape;
 - the goldens above, then read `git diff tests/characterization/goldens/`;
 - a `changelog.d/` fragment that names the new option;
