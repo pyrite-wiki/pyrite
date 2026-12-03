@@ -120,6 +120,33 @@ def test_split_statements_keeps_trigger_bodies_and_drops_comment_only_tail():
     assert _split_statements("  \n-- nothing here\n") == []
 
 
+def test_split_statements_splits_several_statements_on_one_line():
+    assert _split_statements("CREATE TABLE a(x); CREATE TABLE b(y);") == [
+        "CREATE TABLE a(x);",
+        "CREATE TABLE b(y);",
+    ]
+
+
+def test_split_statements_keeps_multi_semicolon_trigger_body_whole():
+    trigger = (
+        "CREATE TRIGGER g AFTER INSERT ON a BEGIN INSERT INTO b VALUES (1); DELETE FROM c; END;"
+    )
+    assert _split_statements(f"CREATE TABLE a(x); {trigger} CREATE TABLE d(z);") == [
+        "CREATE TABLE a(x);",
+        trigger,
+        "CREATE TABLE d(z);",
+    ]
+
+
+def test_split_statements_ignores_semicolons_in_strings_and_comments():
+    script = "INSERT INTO t VALUES ('a;b'); -- note; more\nSELECT 1; /* x; y */ SELECT 2;"
+    parts = _split_statements(script)
+    assert parts[0] == "INSERT INTO t VALUES ('a;b');"
+    assert len(parts) == 3
+    assert parts[1].endswith("SELECT 1;")
+    assert parts[2].endswith("SELECT 2;")
+
+
 def test_every_shipped_migration_reaches_head_on_a_file(tmp_path):
     connection = sqlite3.connect(str(tmp_path / "head.db"))
     try:

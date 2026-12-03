@@ -565,21 +565,22 @@ MIGRATIONS: list[Migration] = [
 def _split_statements(script: str) -> list[str]:
     """Split a SQL script into single statements for ``Connection.execute``.
 
-    ``sqlite3.complete_statement`` tracks quotes, comments and trigger bodies,
-    so a ``;`` inside any of them does not end a statement. Text with no
+    ``sqlite3.complete_statement`` is tested at each ``;`` (so several statements
+    on one line split) and tracks quotes, comments and trigger bodies, so a ``;``
+    inside any of them does not end a statement. Text with no
     statement in it (blank, or comments only) is dropped.
     """
     statements: list[str] = []
-    buffer = ""
-    for line in script.splitlines(keepends=True):
-        buffer += line
-        if sqlite3.complete_statement(buffer):
-            statements.append(buffer.strip())
-            buffer = ""
-    if buffer.strip() and not all(
-        not part.strip() or part.strip().startswith("--") for part in buffer.splitlines()
+    start = 0
+    for index, char in enumerate(script):
+        if char == ";" and sqlite3.complete_statement(script[start : index + 1]):
+            statements.append(script[start : index + 1].strip())
+            start = index + 1
+    tail = script[start:]
+    if tail.strip() and not all(
+        not part.strip() or part.strip().startswith("--") for part in tail.splitlines()
     ):
-        statements.append(buffer.strip())
+        statements.append(tail.strip())
     return statements
 
 
