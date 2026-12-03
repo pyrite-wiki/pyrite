@@ -197,3 +197,81 @@ def load_cli_golden() -> dict[str, dict[str, Any]]:
     from tests.characterization.golden_io import load
 
     return load(GOLDEN_NAME)
+
+
+# --------------------------------------------------------------------------
+# The scenario axis, on a first set of commands (#2115 spike)
+# --------------------------------------------------------------------------
+
+SCENARIO_GOLDEN_NAME = "cli_scenarios"
+
+#: The commands the scenario axis covers so far: ten, across three families
+#: (an entry, a KB, tasks). ``{kb}`` and ``{id}`` are filled per scenario.
+#: Where the KB goes (``-k`` or positional) is the command's own declaration,
+#: in its ``params`` row of ``cli.json``; the entry id and query are the only
+#: values a command needs from outside the golden.
+SCENARIO_COMMANDS: dict[str, list[str]] = {
+    "pyrite get": ["get", "{id}", "-k", "{kb}"],
+    "pyrite search": ["search", "alpha", "-k", "{kb}"],
+    "pyrite backlinks": ["backlinks", "{id}", "-k", "{kb}"],
+    "pyrite tags": ["tags", "-k", "{kb}"],
+    "pyrite kb health": ["kb", "health", "-k", "{kb}"],
+    "pyrite kb schema show": ["kb", "schema", "show", "{kb}"],
+    "pyrite qa status": ["qa", "status", "{kb}"],
+    "pyrite links orphans": ["links", "orphans", "-k", "{kb}"],
+    "pyrite task list": ["task", "list", "-k", "{kb}"],
+    "pyrite sw adrs": ["sw", "adrs", "-k", "{kb}"],
+}
+
+#: The seeded world (``scenario_world``): KB ``notes`` holds entry ``alpha``;
+#: KB ``gone`` is registered and its directory removed.
+SCENARIOS: dict[str, tuple[str, str]] = {
+    "succeeds": ("notes", "alpha"),
+    "kb_not_found": ("no-such-kb", "alpha"),
+    "entry_not_found": ("notes", "no-such-id"),
+    "kb_directory_gone": ("gone", "alpha"),
+}
+
+SCENARIO_ENTRY = "---\nid: alpha\ntitle: Alpha\ntype: note\n---\nAlpha body.\n"
+
+
+def _answer_shape(result) -> dict[str, Any]:
+    """Exit code, which stream answered, and the document's codes: never
+    message text or result content, which change without the contract
+    changing (#2115 groom, golden churn)."""
+    shape: dict[str, Any] = {"exit_code": result.exit_code}
+    out = result.stdout.strip()
+    try:
+        doc = json.loads(out) if out else None
+    except ValueError:
+        shape["stdout"] = "text"
+    else:
+        if doc is None:
+            shape["stdout"] = "empty"
+        elif isinstance(doc, dict) and "error_code" in doc:
+            shape["stdout"] = {
+                "keys": sorted(doc),
+                "error_code": doc["error_code"],
+                "retryable": doc.get("retryable"),
+            }
+        else:
+            shape["stdout"] = "json " + type(doc).__name__
+    shape["stderr"] = bool(result.stderr.strip())
+    return shape
+
+
+def walk_scenarios(world) -> dict[str, Any]:
+    """Every ``SCENARIO_COMMANDS`` command in every scenario, ``--format json``,
+    against ``world`` (``tests._world.World``). A scenario that needs an entry
+    id is ``"n/a"`` for a command that takes none."""
+    rows: dict[str, Any] = {}
+    for key, template in SCENARIO_COMMANDS.items():
+        for scenario, (kb, entry_id) in SCENARIOS.items():
+            if scenario == "entry_not_found" and "{id}" not in template:
+                continue
+            args = [a.format(kb=kb, id=entry_id) for a in template]
+            with pytest.MonkeyPatch.context() as mp:
+                mp.delenv("PYRITE_FORMAT", raising=False)
+                result = world.cli(*args, "--format", "json")
+            rows[f"{key} | {scenario}"] = _answer_shape(result)
+    return rows

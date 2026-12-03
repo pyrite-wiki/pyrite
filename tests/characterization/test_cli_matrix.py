@@ -25,7 +25,14 @@ from __future__ import annotations
 import pytest
 
 from tests._surface_inventory import cli_commands
-from tests.characterization.cli_calls import GOLDEN_NAME, load_cli_golden
+from tests.characterization.cli_calls import (
+    GOLDEN_NAME,
+    SCENARIO_COMMANDS,
+    SCENARIO_ENTRY,
+    SCENARIO_GOLDEN_NAME,
+    load_cli_golden,
+    walk_scenarios,
+)
 from tests.characterization.golden_io import MismatchCollector, load, regenerating, save
 
 # Not @pytest.mark.core, as test_mcp_matrix.py: core is a pinned smoke set.
@@ -68,3 +75,67 @@ def test_the_golden_names_the_live_commands():
     golden, live = set(load_cli_golden()), {e.name for e in cli_commands()}
     assert not live - golden, f"commands with no golden row: {sorted(live - golden)}"
     assert not golden - live, f"golden rows for no command: {sorted(golden - live)}"
+
+
+# -- the scenario axis (#2115 spike: ten commands, three families) -----------
+
+
+@pytest.fixture(scope="module")
+def scenario_world(tmp_path_factory):
+    """KB ``notes`` with entry ``alpha``; KB ``gone`` registered, its directory
+    removed. Read-only: every scenario command reads."""
+    import shutil
+
+    from pyrite.config import KBConfig
+    from tests._world import build_world
+
+    root = tmp_path_factory.mktemp("cli-scenarios")
+    w = build_world(
+        root,
+        kbs=[
+            KBConfig(name="notes", path=root / "notes", kb_type="generic"),
+            KBConfig(name="gone", path=root / "gone", kb_type="generic"),
+        ],
+        rest=False,
+    )
+    try:
+        w.add_entry("notes", SCENARIO_ENTRY)
+        shutil.rmtree(root / "gone")
+        yield w
+    finally:
+        w.close()
+
+
+def test_the_scenario_golden_is_the_live_answer(scenario_world):
+    live = walk_scenarios(scenario_world)
+    if regenerating():
+        save(SCENARIO_GOLDEN_NAME, live)
+        return
+    golden = load(SCENARIO_GOLDEN_NAME)
+    collector = MismatchCollector()
+    for key in sorted(live):
+        collector.check(SCENARIO_GOLDEN_NAME, key, live[key], golden)
+    for key in sorted(set(golden) - set(live)):
+        collector.failures.append(f"{key!r} is in the golden but no longer walked")
+    collector.assert_clean()
+
+
+def test_scenario_commands_are_commands():
+    """A renamed command leaves the scenario table naming nothing; say so."""
+    assert set(SCENARIO_COMMANDS) <= set(load_cli_golden())
+
+
+def test_an_unknown_kb_is_kb_not_found_on_every_scenario_command():
+    """Property over the table: the same question gets the same answer
+    (docs/json-contracts.md, #610): exit 1, ``KB_NOT_FOUND`` on stdout."""
+    golden = load(SCENARIO_GOLDEN_NAME)
+    rows = {k: v for k, v in golden.items() if k.endswith(" | kb_not_found")}
+    assert len(rows) == len(SCENARIO_COMMANDS)
+    wrong = {
+        k: v
+        for k, v in rows.items()
+        if v["exit_code"] != 1
+        or not isinstance(v["stdout"], dict)
+        or v["stdout"]["error_code"] != "KB_NOT_FOUND"
+    }
+    assert not wrong, wrong
