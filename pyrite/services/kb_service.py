@@ -5193,11 +5193,17 @@ class KBService:
                 text("SELECT content_hash FROM entry WHERE id = :entry_id AND kb_name = :kb_name"),
                 params,
             ).first()
+            # The repository's reader, as the update's own read: inside the
+            # KB, one name.
             try:
-                now = path.read_bytes()
-            except OSError as e:
+                found = repo.read_for_write(row["id"])
+            except (OSError, PyriteError) as e:
                 logger.warning("Could not re-read %s before indexing it: %s", path, e)
-                now = published
+                found = None
+            if found is None:
+                now = published  # nothing to judge: this update's row, as before
+            else:
+                path, now = found
             if seen is not None and (seen[0] or "") == content_hash(now):
                 session.rollback()
                 return
