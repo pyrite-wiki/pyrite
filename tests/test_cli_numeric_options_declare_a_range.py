@@ -325,8 +325,8 @@ UNBOUNDED: dict[tuple[str, str], str] = {}
 
 #: (command path, parameter name) -> why the checker cannot classify the type (a
 #: ``parser=`` option) and why that is safe. Rows: `qa duplicates --threshold`, and
-#: `create`/`update --field` and `update --append`/`--remove`, which are text, never a
-#: number.
+#: `create`/`update --field`, `update --append`/`--remove` and `task list --status`,
+#: which are text, never a number.
 _FIELD_TEXT = (
     "a key=value text option, never a number; its ``parser=`` function returns the "
     "text unchanged and refuses `tags=...` at parse time (usage error, exit 2, #1502)"
@@ -346,6 +346,11 @@ UNCLASSIFIED: dict[tuple[str, str], str] = {
     ("pyrite update", "field"): _FIELD_TEXT,
     ("pyrite update", "append"): _ITEM_TEXT,
     ("pyrite update", "remove"): _ITEM_TEXT,
+    ("pyrite task list", "status"): (
+        "a task status, text, never a number; its ``parser=`` function returns a status "
+        "in TASK_STATUSES unchanged and refuses any other at parse time (usage error, "
+        "exit 2, #2018)"
+    ),
 }
 
 #: #1541: unbounded on ``dev`` today, grouped by the module that declares them.
