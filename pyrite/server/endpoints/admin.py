@@ -544,14 +544,12 @@ def _plugin_tools_by_lowest_tier(registry, plugin) -> dict[str, tuple[dict, str]
 
     Reads `PluginRegistry.mcp_tools_by_tier` at the top tier, which holds each
     tool once under the lowest tier it is registered at, and keeps the tools
-    this plugin offers. A name the registry refused (a core name, or one an
+    this plugin owns. A name the registry refused (a core name, or one an
     earlier plugin owns) is not listed.
     """
     if not hasattr(plugin, "get_mcp_tools"):
         return {}
-    own = plugin.get_mcp_tools(ROLES[-1]) or {}
-    served = registry.mcp_tools_by_tier(ROLES[-1])
-    return {name: served[name] for name in own if name in served}
+    return registry.plugin_mcp_tools_by_tier(plugin.name, ROLES[-1])
 
 
 @router.get("/plugins")

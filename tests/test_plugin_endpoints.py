@@ -66,6 +66,19 @@ class _MixedTierPlugin:
         }
 
 
+class _SharedNamePlugin:
+    """Offers `mixed_read`, a name `_MixedTierPlugin` registers first."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def get_mcp_tools(self, tier: str) -> dict:
+        return {
+            "mixed_read": {"description": f"{self.name} copy", "handler": lambda **kw: {}},
+            "late_only": {"description": "only here", "handler": lambda **kw: {}},
+        }
+
+
 class TestPluginToolTiers:
     """Tool counts and tier labels come from the registry, once per tool (#2147)."""
 
@@ -96,6 +109,19 @@ class TestPluginToolTiers:
         }
         tiers = [t["tier"] for t in tools.values()]
         assert [tiers.count(t) for t in ("read", "write", "admin")] == [1, 1, 1]
+
+    def test_a_refused_duplicate_tool_is_not_attributed_to_the_later_plugin(
+        self, test_env, mixed_registry
+    ):
+        mixed_registry.register(_SharedNamePlugin("late_plugin"))
+        client = test_env["client"]
+        listed = {p["name"]: p["tools"] for p in client.get("/api/plugins").json()["plugins"]}
+        assert sorted(listed["mixed_tiers"]) == ["mixed_admin", "mixed_read", "mixed_write"]
+        assert listed["late_plugin"] == ["late_only"]
+        detail = client.get("/api/plugins/late_plugin").json()["tools"]
+        assert detail == {"late_only": {"tier": "read", "description": "only here"}}
+        first = client.get("/api/plugins/mixed_tiers").json()["tools"]
+        assert first["mixed_read"] == {"tier": "read", "description": "mixed_read tool"}
 
 
 class TestImportExportEndpoints:

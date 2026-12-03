@@ -644,6 +644,19 @@ class PluginRegistry:
         """Get all CLI commands from all plugins."""
         return self._aggregate_list("get_cli_commands")
 
+    def plugin_mcp_tools_by_tier(
+        self, plugin_name: str, tier: str, *, reserved: frozenset[str] | set[str] | None = None
+    ) -> dict[str, tuple[dict, str]]:
+        """The tools of `mcp_tools_by_tier` that plugin ``plugin_name`` owns.
+
+        A name the plugin offers but another plugin (or the core) owns is not listed.
+        """
+        return {
+            name: (tool, lowest)
+            for name, (tool, lowest, owner) in self._served_mcp_tools(tier, reserved).items()
+            if owner == plugin_name
+        }
+
     def mcp_tools_by_tier(
         self, tier: str, *, reserved: frozenset[str] | set[str] | None = None
     ) -> dict[str, tuple[dict, str]]:
@@ -661,6 +674,15 @@ class PluginRegistry:
         owner registered it at -- the tier the per-KB write check and the
         rate limiter key on. Each refusal is logged with the plugin.
         """
+        return {
+            name: (tool, lowest)
+            for name, (tool, lowest, _) in self._served_mcp_tools(tier, reserved).items()
+        }
+
+    def _served_mcp_tools(
+        self, tier: str, reserved: frozenset[str] | set[str] | None
+    ) -> dict[str, tuple[dict, str, str]]:
+        """`mcp_tools_by_tier` with the owning plugin's name: ``{name: (tool, tier, owner)}``."""
         self.discover()
         if reserved is None:
             from ..server.tool_schemas import CORE_TOOL_NAMES
@@ -701,7 +723,7 @@ class PluginRegistry:
                 else:
                     owners[key] = (name, plugin, lowest)
 
-        served: dict[str, tuple[dict, str]] = {}
+        served: dict[str, tuple[dict, str, str]] = {}
         level = MCP_TIERS.index(tier)
         at_tier: dict[str, dict] = {}  # plugin name -> its tools at `tier`
         for name, plugin, lowest in owners.values():
@@ -715,7 +737,7 @@ class PluginRegistry:
                     at_tier[plugin.name] = {}
             tool = at_tier[plugin.name].get(name)
             if tool is not None:
-                served[name] = (tool, lowest)
+                served[name] = (tool, lowest, plugin.name)
         return served
 
     def get_all_mcp_tools(
