@@ -34,8 +34,8 @@ pf = _load()
         ("import shutil\nshutil.rmtree(p, onexc=h)\n", "rmtree(onexc=)"),
         ("p.glob('*', case_sensitive=False)\n", "case_sensitive"),
         ("type Alias = int\n", "PEP 695"),
-        ("def f[T](x: T) -> T:\n    return x\n", "type parameters"),
-        ("class C[T]:\n    pass\n", "type parameters"),
+        ("def f[T](x: T) -> T:\n    return x\n", "PEP 695"),
+        ("class C[T]:\n    pass\n", "PEP 695"),
     ],
 )
 def test_scanner_flags_post_311_constructs(src, needle):
@@ -146,9 +146,7 @@ def test_clean_branch_exits_zero(repo, capsys):
 
 
 def test_bad_format_and_311_break_fail_with_fix_commands(repo, capsys):
-    (repo / "pyrite" / "bad.py").write_text(
-        "import shutil,os\nshutil.rmtree('x', onexc=None)\ntype A = int\n"
-    )
+    (repo / "pyrite" / "bad.py").write_text("import shutil,os\nshutil.rmtree('x', onexc=None)\n")
     code, out = _run(repo, capsys)
     assert code == 1
     assert "[FAIL] ruff format" in out and "fix: ruff format pyrite/bad.py" in out

@@ -35,6 +35,7 @@ import argparse
 import ast
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -264,14 +265,35 @@ def _dotted(node: ast.AST) -> str:
     return ""
 
 
+_PEP695_TEXT = re.compile(
+    r"^\s*(?:type\s+\w+(?:\[.*\])?\s*=|(?:async\s+)?def\s+\w+\[|class\s+\w+\[)"
+)
+
+
+def _scan_text(path: str, source: str, exc: SyntaxError) -> list[str]:
+    """Fallback when the file does not parse: line-based PEP 695 detection."""
+    is_test = path.startswith("tests/") or "/tests/" in path
+    if is_test and "sys.version_info" in source:
+        return []
+    found = [
+        f"{path}:{n}: PEP 695 syntax needs Python 3.12"
+        for n, line in enumerate(source.splitlines(), 1)
+        if _PEP695_TEXT.match(line) and PRAGMA not in line
+    ]
+    return found or [f"{path}:{exc.lineno}: does not parse here ({exc.msg}); Python 3.11 floor?"]
+
+
 def scan_py311(path: str, source: str) -> list[str]:
     """Findings ``path:line: message`` for one file's source; [] when clean."""
     try:
         tree = ast.parse(source, filename=path)
     except SyntaxError as exc:
-        return [f"{path}:{exc.lineno}: does not parse here ({exc.msg}); Python 3.11 floor?"]
+        # On 3.11 itself PEP 695 syntax does not parse (ast.TypeAlias does not
+        # exist either): scan the text, so the guard still flags it there.
+        return _scan_text(path, source, exc)
     lines = source.splitlines()
     is_test = path.startswith("tests/") or "/tests/" in path
+    type_alias = getattr(ast, "TypeAlias", None)  # 3.12+; absent on 3.11
     self_skips = is_test and "sys.version_info" in source
     found: list[str] = []
 
@@ -283,7 +305,7 @@ def scan_py311(path: str, source: str) -> list[str]:
 
     for node in ast.walk(tree):
         if not self_skips:
-            if isinstance(node, ast.TypeAlias):
+            if type_alias is not None and isinstance(node, type_alias):
                 add(node, "PEP 695 `type X = ...` needs Python 3.12")
             elif isinstance(
                 node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
