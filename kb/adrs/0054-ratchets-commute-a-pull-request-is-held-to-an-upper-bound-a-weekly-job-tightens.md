@@ -8,7 +8,7 @@ tags:
 - ratchet
 importance: 5
 adr_number: 54
-status: proposed
+status: accepted
 date: "2026-12-03"
 ---
 
