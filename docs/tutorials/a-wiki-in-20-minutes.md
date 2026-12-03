@@ -249,15 +249,22 @@ Initialized empty Git repository in .../wiki-tutorial/cunningham/.git/
 
 **Ask your agent:**
 
-<!-- Prompt placeholder: the prompt for this step lands with #1667. -->
-
 ```text
-(The prompt for this step is added by #1667: rewrite cunningham/kb.yaml for Ward Cunningham.)
+Read the knowledge base schema in cunningham/kb.yaml, which I copied from the sibling knowledge base poppendiecks, and run `pyrite orient -k poppendiecks --detail brief` to see how that schema is used. Then rewrite cunningham/kb.yaml for Ward Cunningham, the inventor of the wiki: set `name: cunningham`, and rewrite `description`, `guidelines`, `goals` and `evaluation_rubric` for him, following the pattern of the poppendiecks file. Keep the `research_status` values `[stub, partial, draft, complete]`. Show me the finished file and wait for my reply before you write any entry. Edit only cunningham/kb.yaml. Do not commit, do not push, and do not touch pyrite-kb-demo.
 ```
+
+This step edits one file, in this folder, and takes a minute or two; open `cunningham/kb.yaml` and read it before you go on (the file is new to git, so `git diff` shows nothing yet). When your agent asks to run `pyrite` or to read a file, allow it; keep the permission prompts on.
 
 Or do it by hand in an editor: set `name: cunningham`, rewrite `description`, `guidelines`, `goals` and `evaluation_rubric` for Cunningham, and keep the `research_status` values `[stub, partial, draft, complete]`. The finished file this page is tested with is [`tests/fixtures/tutorials/a-wiki-in-20-minutes/schema/kb.yaml`](../../tests/fixtures/tutorials/a-wiki-in-20-minutes/schema/kb.yaml).
 
-In CI, the tutorial runner puts that file in place:
+Without an agent, copy that finished file into place (Act 3 fetches the same copy of Pyrite; if `pyrite/` already exists, skip the `git clone` line):
+
+```text
+git clone https://github.com/pyrite-wiki/pyrite.git --depth 1
+cp -r pyrite/tests/fixtures/tutorials/a-wiki-in-20-minutes/schema/. cunningham/
+```
+
+In CI, the tutorial runner puts the same file in place:
 
 <!-- runner: seed tests/fixtures/tutorials/a-wiki-in-20-minutes/schema cunningham -->
 
@@ -318,13 +325,20 @@ The command exits `1` and writes nothing: `ls cunningham` still shows only `kb.y
 
 **Ask your agent:**
 
-<!-- Prompt placeholder: the prompt for this step lands with #1667. -->
-
 ```text
-(The prompt for this step is added by #1667: use the kb-lifecycle skill for a first pass of 10-15 sourced entries in cunningham, linking into agile.)
+Follow the "First pass" section of the kb-lifecycle skill (https://github.com/pyrite-wiki/pyrite/blob/dev/.claude/skills/kb-lifecycle/SKILL.md) to populate the knowledge base cunningham, which is registered with Pyrite. Write at most 15 entries, and at least 10. Research first, using only public sources you can fetch without a key. Write a `source` entry for every factual claim, and mark anything you could not verify as "unverified" with `research_status: draft`. Link the entries into the existing knowledge bases agile, poppendiecks and weinberg where they relate, for example the debt metaphor to [[agile:technical-debt]]. Run `pyrite qa validate cunningham` and `pyrite index sync` when you finish, and report what you wrote and what you could not verify. Write only inside cunningham/. Do not commit, do not push, and do not edit any file of pyrite-kb-demo.
 ```
 
-The [`kb-lifecycle`](../../.claude/skills/kb-lifecycle/SKILL.md) skill researches first, writes sourced entries, and links them into the existing knowledge bases. In CI, the tutorial runner seeds the twelve entries that step is tested with:
+The [`kb-lifecycle`](../../.claude/skills/kb-lifecycle/SKILL.md) skill researches first, writes sourced entries, and links them into the existing knowledge bases. This is the longest agent step: a few minutes of mostly background work, with prompts to allow `pyrite` commands and web fetches; press Escape in the agent to stop it, and what it already wrote stays on disk for you to review (`git -C cunningham status --short`). The agent writes only into this folder. To ask for more later, run the same prompt again with a new bound, such as "add up to 15 more entries on the pattern-language work".
+
+Without an agent, copy the twelve entries this step is tested with into place (the `git clone` is the same one as above):
+
+```text
+cp -r pyrite/tests/fixtures/tutorials/a-wiki-in-20-minutes/populate/. cunningham/
+pyrite index sync
+```
+
+In CI, the tutorial runner seeds the same twelve entries:
 
 <!-- runner: seed tests/fixtures/tutorials/a-wiki-in-20-minutes/populate cunningham -->
 
@@ -807,13 +821,20 @@ The ticket file keeps who did what and when, with the entries as evidence, so yo
 
 **Ask your agent:**
 
-<!-- Prompt placeholder: the prompt for this step lands with #1667. -->
-
 ```text
-(The prompt for this step is added by #1667: use the kb-research-worker skill on the next ticket of cunningham-queue, writing into cunningham.)
+Use the kb-research-worker skill (installed in .claude/skills) to work one ticket from cunningham-queue, writing into cunningham. Take the next ticket from `pyrite task list -k cunningham-queue --dispatchable`; I expect `pattern-languages-at-oopsla-1987`. Claim it with `pyrite task start`, search before you write, write a `source` entry and the entry it supports, verify they indexed, close the ticket with its evidence, and open at most 2 follow-up tickets. Write only inside cunningham/ and cunningham-queue/. Do not commit, do not push, and do not edit any other knowledge base. Report the ids you wrote.
 ```
 
-The agent takes `pattern-languages-at-oopsla-1987`, the next row of the dispatchable list, and does what you did in Act 4. In CI, the tutorial runner seeds what that tick is tested with: two entries in `cunningham`, the closed ticket and one follow-up:
+The agent takes `pattern-languages-at-oopsla-1987`, the next row of the dispatchable list, and does what you did in Act 4. It takes a few minutes, writes only into `cunningham` and `cunningham-queue`, and asks to run `pyrite` commands and fetch the source page: allow both. Review `git status --short` in both folders before you commit.
+
+Without an agent, copy what that tick produces (two entries in `cunningham`, the closed ticket and one follow-up) into place:
+
+```text
+cp -r pyrite/tests/fixtures/tutorials/a-wiki-in-20-minutes/agent-tick/. .
+pyrite index sync
+```
+
+In CI, the tutorial runner seeds the same files:
 
 <!-- runner: seed tests/fixtures/tutorials/a-wiki-in-20-minutes/agent-tick . -->
 

@@ -1,12 +1,4 @@
-"""`pyrite kb commit` keeps text as its default output in 0.26.x, and says it
-is going: with no format asked for, the answer is text for a person and a
-deprecation warning on stderr names 0.27, the release that makes JSON the
-default. An asked-for format (`--format`, or `PYRITE_FORMAT`) gets that format
-and no warning.
-
-The real command line in a scratch HOME, as `test_requested_effect_exit_code`
-runs it: the warning is a property of what a person's terminal shows.
-"""
+"""The public CLI defaults to the documented JSON commit answer in 0.27."""
 
 from __future__ import annotations
 
@@ -65,37 +57,44 @@ def kb(tmp_path):
     return tmp_path
 
 
-def _warned(stderr: str) -> bool:
-    text = stderr.lower()
-    return "deprecated" in text and "0.27" in text and "kb commit" in text
-
-
-def test_unasked_commit_prints_text_and_warns_naming_0_27(kb):
+def test_unasked_commit_prints_json_without_warning(kb):
     out = _pyrite(kb, "kb", "commit", "-k", "demo", "-m", "first")
     assert out.returncode == 0, out.stdout + out.stderr
-    assert _warned(out.stderr), out.stderr
-    assert "Committed:" in out.stdout, out.stdout
-    with pytest.raises(json.JSONDecodeError):
-        json.loads(out.stdout)
+    assert "deprecated" not in out.stderr.lower()
+    answer = json.loads(out.stdout)
+    assert answer["success"] is True
+    assert answer["outcome"] == "done"
+    assert answer["files_changed"] == len(answer["files"])
+    assert answer["skipped"] == []
 
 
-def test_unasked_refusal_still_warns(kb):
-    out = _pyrite(kb, "kb", "commit", "-k", "demo", "-m", "x", "-p", "/abs/path.md")
-    assert out.returncode == 1, out.stdout + out.stderr
-    assert _warned(out.stderr), out.stderr
+def test_unasked_no_change_answers_done(kb):
+    first = _pyrite(kb, "kb", "commit", "-k", "demo", "-m", "first")
+    assert first.returncode == 0, first.stdout + first.stderr
+    out = _pyrite(kb, "kb", "commit", "-k", "demo", "-m", "second")
+    assert out.returncode == 0, out.stdout + out.stderr
+    answer = json.loads(out.stdout)
+    assert answer["success"] is False
+    assert answer["outcome"] == "done"
+    assert answer["skipped"] == []
 
 
-@pytest.mark.parametrize("fmt", ["json", "rich"])
-def test_an_asked_format_gets_no_warning(kb, fmt):
+@pytest.mark.parametrize("fmt", ["text", "rich"])
+def test_explicit_human_output_is_retained(kb, fmt):
     out = _pyrite(kb, "kb", "commit", "-k", "demo", "-m", "first", "--format", fmt)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert not _warned(out.stderr), out.stderr
-    if fmt == "json":
-        assert json.loads(out.stdout)["success"] is True
+    assert "deprecated" not in out.stderr.lower()
+    assert "Committed:" in out.stdout
+    assert "file(s) changed" in out.stdout
 
 
-def test_pyrite_format_counts_as_asked(kb):
-    out = _pyrite(kb, "kb", "commit", "-k", "demo", "-m", "first", env={"PYRITE_FORMAT": "json"})
+def test_pyrite_format_still_sets_the_default(kb):
+    out = _pyrite(kb, "kb", "commit", "-k", "demo", "-m", "first", env={"PYRITE_FORMAT": "rich"})
     assert out.returncode == 0, out.stdout + out.stderr
-    assert not _warned(out.stderr), out.stderr
-    assert json.loads(out.stdout)["success"] is True
+    assert "Committed:" in out.stdout
+
+
+def test_text_does_not_become_a_global_format(kb):
+    out = _pyrite(kb, "index", "sync", "--format", "text")
+    assert out.returncode == 2, out.stdout + out.stderr
+    assert "unknown format" in out.stderr.lower()

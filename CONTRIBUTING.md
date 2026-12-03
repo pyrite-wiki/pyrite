@@ -208,29 +208,11 @@ ruff format pyrite/
 
 ### Layer Structure
 
-```
-pyrite/
-├── models/          # Data models (Entry, core types, factory)
-├── storage/         # File and database operations
-│   ├── database.py  # PyriteDB: SQLAlchemy ORM + mixin-based modules
-│   ├── repository.py # KBRepository: markdown files with YAML frontmatter
-│   ├── index.py     # IndexManager: builds/syncs index from markdown
-│   ├── migrations.py # SQLite migrations applied by MigrationManager
-│   ├── alembic/versions/ # Postgres revisions applied by ensure_schema
-│   └── backends/    # SearchBackend protocol + implementations
-│       ├── protocol.py        # SearchBackend structural protocol
-│       ├── sqlite_backend.py  # SQLiteBackend (default: FTS5 + sqlite-vec)
-│       └── postgres_backend.py # PostgresBackend (server: tsvector + pgvector)
-├── services/        # Business logic (search, KB ops, QA, schema, etc.)
-├── plugins/         # Plugin protocol, registry, context (DI)
-├── cli/             # CLI commands (Typer sub-apps)
-├── server/
-│   ├── api.py       # FastAPI app factory
-│   ├── endpoints/   # Per-feature REST endpoint modules
-│   └── mcp_server.py # Three-tier MCP server
-├── formats/         # Content negotiation (JSON, Markdown, CSV, YAML)
-└── utils/           # Shared utilities (yaml, markdown)
-```
+Every package and top-level module under `pyrite/` has a layer, a purpose and
+the rule that applies to it in the [code layer map](kb/maps/code-layers.md). In
+one line: `cli`/`server` call `services`, which call `storage`. Only two import
+rules are enforced; the map lists the upward imports that exist today as known
+gaps.
 
 For each SQLite migration, declare its version in one Postgres revision's
 `sqlite_versions` or explain it in `NO_REVISION`.
@@ -482,6 +464,12 @@ ratchet-style list as a reviewer would, and register it when in doubt.
 The characterization `PINNED_*_COUNT` values are not
 registered; they stay hand-edited (maintainer decision, 2026-11-21).
 
+**A merge conflict in a baseline or allowlist** (a `*_baseline.txt` file, or a
+ratchet list in a test):
+1. Take dev's copy: `git fetch origin && git checkout origin/dev -- <file>`.
+2. Delete or lower only your own rows in it again, then `git add <file>`.
+3. Never keep your branch's copy: it brings back rows other pull requests removed.
+
 **Each tree is tested once.** A `--run` that passes on a clean tree (nothing
 uncommitted in tracked files, no untracked `.py` file, and no untracked or
 gitignored file under `pyrite/`, `tests/`, `extensions/`, `kb/` or `scripts/`
@@ -622,7 +610,7 @@ you before CI does. A source-only change selects none of them. See why with
 
 | Guard | Fails when a test | What to change |
 |---|---|---|
-| `test_no_test_mocks_the_service_behind_the_entry_point_it_drives` and `test_the_allowlist_matches_the_tree_exactly` (`tests/test_tests_drive_the_surface_not_the_mock.py`) | patches a service behind the entry point it drives; or `ALLOWLIST` (path -> patch count, why) differs from the tree in any file or in size, in either direction | seed the world instead of patching; after removing patches, lower that file's count and `ALLOWLIST_SIZE`; never raise either |
+| `test_no_test_mocks_the_service_behind_the_entry_point_it_drives` and `test_the_allowlist_matches_the_tree_exactly` (`tests/test_tests_drive_the_surface_not_the_mock.py`) | patches a service behind the entry point it drives; or `ALLOWLIST` (path -> patch count, why) differs from the tree in any file, in either direction | seed the world instead of patching; after removing patches, lower that file's count; never raise it. The list is shrink-only (`scripts/check_ratchets_only_shrink.py`) |
 | `test_no_test_call_can_wait_forever` and `test_cheap_bcrypt_patch_lives_only_in_the_root_conftest` (`tests/test_test_rules.py`) | makes a blocking call with no deadline; or sets the test bcrypt cost outside the root conftest | give the call a `timeout=`; keep the cost switch in `conftest.py` |
 | `TestSecurityVocabularyNeedsAReason` (`tests/test_experimental_surface.py`) | is mapped experimental yet touches the security vocabulary, or a reviewed entry no longer matches | list it in `NEVER_EXPERIMENTAL`, or in `REVIEWED_EXPERIMENTAL` with the reason it is not a security test; delete a stale entry |
 | `test_cli_help_assertions_are_plain` (`tests/test_cli_help_assertions_are_plain.py`) | checks a CLI flag against raw help output | wrap it in `tests.cli_help.plain()` |

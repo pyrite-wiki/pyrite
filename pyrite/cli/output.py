@@ -123,19 +123,6 @@ UNASKED_OUTCOME_FORMAT = "rich"
 UNASKED_REFUSAL_FORMAT = "rich"
 
 
-#: Commands whose unasked default (text, ``OUTPUT_FORMAT_UNASKED``) is going:
-#: the warning printed on stderr when no format was asked for, keyed by the
-#: command's path under the root. Printed here, before the body runs, so the
-#: body never reads its format and a refusal carries the warning too.
-UNASKED_DEFAULT_DEPRECATIONS = {
-    "kb commit": (
-        "Warning: text as the default output of `pyrite kb commit` is deprecated; "
-        "0.27 makes JSON the default. Pass --format rich to keep text, or "
-        "--format json (or set PYRITE_FORMAT)."
-    ),
-}
-
-
 def _command_path(ctx: typer.Context) -> str:
     """The command's path under the root (``kb commit``), whatever the program name."""
     names = []
@@ -150,10 +137,11 @@ def _record_format(ctx: typer.Context, param: typer.CallbackParam, value: str | 
         # Only OUTPUT_FORMAT_UNASKED has no default, and only when neither
         # --format nor PYRITE_FORMAT gave one (click reads the variable first).
         ctx.meta[UNASKED_META_KEY] = True
-        warning = UNASKED_DEFAULT_DEPRECATIONS.get(_command_path(ctx))
-        if warning:
-            typer.echo(warning, err=True)
     else:
+        # The old human-readable spelling remains available for this command
+        # only. Keep validation and rendering shared with all other commands.
+        if value == "text" and _command_path(ctx) == "kb commit":
+            value = "rich"
         value = validate_shared_format(value)
         ctx.meta.pop(UNASKED_META_KEY, None)
     if _given_on_the_command_line(ctx, param):
