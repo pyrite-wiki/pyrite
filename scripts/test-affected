@@ -254,6 +254,8 @@ def pushed_files(root: Path, from_ref: str | None, to_ref: str, base: str) -> li
     # #2166: a merge of dev brings dev's files into the two-dot range. Judge
     # the push by the branch's own change: what differs from the merge base
     # with ``base`` (after merging dev, that is the merged dev commit).
+    if _git(root, "rev-parse", "--verify", f"{to_ref}^{{commit}}").strip() == merge_base:
+        return sorted(pushed)  # the tip is on ``base`` itself (a push of dev): no own side
     own = _git(root, "diff", "-z", "--name-only", "--no-renames", merge_base, to_ref)
     return sorted(pushed & {path for path in own.split("\0") if path.strip()})
 

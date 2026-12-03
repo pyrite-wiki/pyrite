@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_help import plain
+
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "test-affected"
 
 
@@ -806,8 +808,10 @@ class TestReducedFallback:
         commands = out.stdout.strip().splitlines()
         assert len(commands) == 2, out.stdout
         collect, run = commands
-        assert "--collect-only" in collect and "tests/" in collect and "extensions/" in collect
-        assert "--collect-only" not in run
+        assert (
+            "--collect-only" in plain(collect) and "tests/" in collect and "extensions/" in collect
+        )
+        assert "--collect-only" not in plain(run)
         assert "tests/test_b.py" in run and "tests/test_core_module.py" in run
         assert "tests/ extensions/" not in run
 
@@ -820,13 +824,13 @@ class TestReducedFallback:
         out = self._run(repo, "--run", "--dry-run", "--files", "pyrite/b.py", PYRITE_PUSH_FULL="1")
         assert out.returncode == 0, out.stderr
         assert "tests/ extensions/" in out.stdout
-        assert "--collect-only" not in out.stdout
+        assert "--collect-only" not in plain(out.stdout)
         assert "left to CI" not in out.stderr
 
     def test_a_plain_selection_prints_no_left_to_ci_line(self, repo):
         out = self._run(repo, "--run", "--dry-run", "--files", "pyrite/b.py")
         assert "left to CI" not in out.stderr
-        assert "--collect-only" not in out.stdout
+        assert "--collect-only" not in plain(out.stdout)
 
 
 class TestMergeFromDev:
@@ -867,7 +871,7 @@ class TestMergeFromDev:
         repo, old_tip, tip = merged
         out = self._hook_run(repo, old_tip, tip)
         assert out.returncode == 0, out.stderr
-        assert "--collect-only" not in out.stdout
+        assert "--collect-only" not in plain(out.stdout)
         assert "tests/ extensions/" not in out.stdout
         assert "left to CI" not in out.stderr
 
