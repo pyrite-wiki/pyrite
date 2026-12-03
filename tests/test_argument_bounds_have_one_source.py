@@ -26,11 +26,16 @@ What is a site, per surface (an AST walk; nothing is imported):
 - REST, in ``pyrite/server``: a call named ``Query``, ``Path``, ``Body``,
   ``Form``, ``Header``, ``Cookie`` or ``Field`` with a ``ge``, ``gt``, ``le``,
   ``lt``, ``pattern``, ``regex``, ``min_length`` or ``max_length`` keyword; a
-  ``Literal[...]`` annotation on a function parameter or a class field.
+  ``Literal[...]`` annotation on a function parameter or a class field; an
+  ``annotated_types`` call (``Ge``, ``Le``, ``MaxLen``, ...) as in
+  ``Annotated[int, Ge(1)]``.
+- A keyword counts written (``max=5``) or splatted from a dict literal or a
+  ``dict(...)`` call (``**{"max": 5}``, ``**dict(max=5)``; keyword ``**max``).
 - MCP, in ``pyrite`` and ``extensions/*/src``: a dict literal that has a
   ``"type"`` key and one of ``minimum``, ``maximum``, ``exclusiveMinimum``,
   ``exclusiveMaximum``, ``enum``, ``pattern``, ``minLength``, ``maxLength``,
-  ``minItems``, ``maxItems`` (a JSON Schema property declaring a bound).
+  ``minItems``, ``maxItems`` (a JSON Schema property declaring a bound); the
+  same property spelled ``dict(type=..., maximum=...)``.
 
 The adapters themselves (``pyrite/cli/arguments.py``,
 ``pyrite/server/arguments.py``) and the spec are not scanned: they are where
@@ -51,7 +56,9 @@ Not covered (limits, said so rather than implied):
 - a choice set declared by a Python ``Enum`` annotation on a typer parameter,
   and a ``callback=`` validator: telling them apart from free-form parameters
   needs type resolution, which an AST walk does not have;
-- a bound built at run time (a schema dict assembled by code, not a literal);
+- a bound built at run time (a schema dict assembled by code, not a literal,
+  or a splat of a variable holding one: ``bounds = {"max": 5}`` then
+  ``**bounds``);
 - choice sets that come from a KB's own ``kb.yaml`` (out of #2046's scope:
   the service validates them against the KB schema).
 
@@ -84,6 +91,8 @@ CLI_TYPE_CALLS = {"Choice", "IntRange", "FloatRange"}
 
 REST_CALLS = {"Query", "Path", "Body", "Form", "Header", "Cookie", "Field"}
 REST_KEYWORDS = {"ge", "gt", "le", "lt", "pattern", "regex", "min_length", "max_length"}
+#: ``annotated_types`` metadata pydantic reads from ``Annotated[int, Ge(1)]``.
+REST_METADATA_CALLS = {"Ge", "Gt", "Le", "Lt", "MinLen", "MaxLen", "Len", "Interval"}
 
 JSON_SCHEMA_KEYWORDS = {
     "minimum",
@@ -120,6 +129,22 @@ def _is_literal_subscript(node: ast.AST) -> bool:
             if name == "Literal":
                 return True
     return False
+
+
+def _keywords(call: ast.Call) -> list[tuple[str, str]]:
+    """``(keyword, how)`` for each keyword the call passes: written ones
+    (``max=5``), and the keys of a ``**`` splat whose value is a dict literal
+    (``**{"max": 5}``) or a ``dict(...)`` call (``**dict(max=5)``). A splat of
+    anything else (an adapter call) is not looked into."""
+    found: list[tuple[str, str]] = []
+    for kw in call.keywords:
+        if kw.arg is not None:
+            found.append((kw.arg, kw.arg))
+        elif isinstance(kw.value, ast.Dict):
+            found += [(k, f"**{k}") for k in map(_const_str, kw.value.keys) if k]
+        elif isinstance(kw.value, ast.Call) and _call_name(kw.value) == "dict":
+            found += [(k.arg, f"**{k.arg}") for k in kw.value.keywords if k.arg]
+    return found
 
 
 def _const_str(node: ast.AST | None) -> str | None:
@@ -190,15 +215,17 @@ def scan_source(source: str, path: str, *, cli: bool, rest: bool, mcp: bool) -> 
         if isinstance(node, ast.Call):
             name = _call_name(node)
             if cli and name in CLI_CALLS:
-                for kw in node.keywords:
-                    if kw.arg in CLI_KEYWORDS:
-                        add(scope, param_of(node, owner), kw.arg)
+                for keyword, how in _keywords(node):
+                    if keyword in CLI_KEYWORDS:
+                        add(scope, param_of(node, owner), how)
             if cli and name in CLI_TYPE_CALLS:
                 add(scope, param_of(node, owner), name)
             if rest and name in REST_CALLS:
-                for kw in node.keywords:
-                    if kw.arg in REST_KEYWORDS:
-                        add(scope, param_of(node, owner), kw.arg)
+                for keyword, how in _keywords(node):
+                    if keyword in REST_KEYWORDS:
+                        add(scope, param_of(node, owner), how)
+            if rest and name in REST_METADATA_CALLS:
+                add(scope, param_of(node, owner), name)
         for child in ast.iter_child_nodes(node):
             visit(child, scope, owner)
 
@@ -219,6 +246,17 @@ def _scan_json_schema(tree: ast.Module, path: str, sites: Counter[Site]) -> None
     schema names its array property).
     """
 
+    def record(present: list[str], keys: list[str], label: str) -> None:
+        for key in present:
+            if key in JSON_SCHEMA_KEYWORDS:
+                tool = keys[0] if keys else "<module>"
+                argument = label
+                if "properties" in keys:
+                    last = len(keys) - 1 - keys[::-1].index("properties")
+                    if last + 1 < len(keys):
+                        argument = keys[last + 1]
+                sites[(path, tool, argument, key)] += 1
+
     def walk(node: ast.AST, keys: list[str], label: str) -> None:
         # label: the variable a schema fragment is assigned to, its argument
         # when no ``properties`` key names one (``_IMPORTANCE_SCHEMA = {...}``).
@@ -231,18 +269,20 @@ def _scan_json_schema(tree: ast.Module, path: str, sites: Counter[Site]) -> None
             if isinstance(target, ast.Name):
                 walk(node.value, keys, target.id)
                 return
+        if isinstance(node, ast.Call) and _call_name(node) == "dict":
+            # ``dict(type="integer", maximum=100)``: the same property, spelled as a call.
+            call_keys = [kw.arg for kw in node.keywords]
+            if "type" in call_keys:
+                record([k for k in call_keys if k], keys, label)
+            for kw in node.keywords:
+                walk(kw.value, keys + [kw.arg] if kw.arg else keys, label)
+            for arg in node.args:
+                walk(arg, keys, label)
+            return
         if isinstance(node, ast.Dict):
             literal_keys = [_const_str(k) for k in node.keys]
             if "type" in literal_keys:
-                for key in literal_keys:
-                    if key in JSON_SCHEMA_KEYWORDS:
-                        tool = keys[0] if keys else "<module>"
-                        argument = label
-                        if "properties" in keys:
-                            last = len(keys) - 1 - keys[::-1].index("properties")
-                            if last + 1 < len(keys):
-                                argument = keys[last + 1]
-                        sites[(path, tool, argument, key)] += 1
+                record([k for k in literal_keys if k], keys, label)
             for key_node, value in zip(node.keys, node.values, strict=True):
                 key = _const_str(key_node)
                 walk(value, keys + [key] if key is not None else keys, label)
@@ -682,3 +722,44 @@ def test_search_limit_is_derived_on_every_surface(site):
     ``SEARCH_LIMIT`` alone, so none of its old literal sites remain."""
     assert site not in scan_tree()
     assert site not in ALLOWLIST
+
+
+# --- Dodges a cold read found (PR #2125 review): each is still a site --------
+
+
+def test_cli_splat_of_a_dict_literal_or_dict_call_is_a_site():
+    src = (
+        "import typer\n"
+        "def cmd(a: int = typer.Option(20, **{'min': 1, 'max': 100}),\n"
+        "        b: int = typer.Option(20, **dict(max=9))):\n"
+        "    pass\n"
+    )
+    assert _cli(src) == {
+        ("f.py", "cmd", "a", "**min"),
+        ("f.py", "cmd", "a", "**max"),
+        ("f.py", "cmd", "b", "**max"),
+    }
+
+
+def test_rest_splat_and_annotated_metadata_are_sites():
+    src = (
+        "from typing import Annotated\nfrom annotated_types import Ge, MaxLen\n"
+        "from fastapi import Query\n"
+        "def search(limit: int = Query(20, **dict(le=100)),\n"
+        "           page: Annotated[int, Ge(1)] = 1,\n"
+        "           q: Annotated[str, Query(), MaxLen(9)] = ''):\n"
+        "    pass\n"
+    )
+    assert _rest(src) == {
+        ("f.py", "search", "limit", "**le"),
+        ("f.py", "search", "page", "Ge"),
+        ("f.py", "search", "q", "MaxLen"),
+    }
+
+
+def test_mcp_property_spelled_as_a_dict_call_is_a_site():
+    src = (
+        "TOOLS = {'kb_x': {'inputSchema': {'type': 'object', 'properties': {\n"
+        "    'limit': dict(type='integer', maximum=100)}}}}\n"
+    )
+    assert _mcp(src) == {("f.py", "kb_x", "limit", "maximum")}

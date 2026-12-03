@@ -233,8 +233,10 @@ SEARCH_LIMIT = Arg(
     },
     why=(
         "REST pages at most 100 results. The CLI is complete by default "
-        "(ADR-0034), so it stops only at the index's integer maximum. MCP "
-        "declares no bound yet; #2046 slice (g) decides its cap. These are the "
+        "(ADR-0034), so it stops only at the index's integer maximum. MCP's "
+        "schema declares no bound yet, but MCP is not unbounded: "
+        "SearchService.search refuses a limit below 1 on every surface, and on "
+        "MCP that is the only refusal; #2046 slice (g) decides MCP's cap. These are the "
         "values each surface had before #2046, kept so slice 0 changes no "
         "behaviour."
     ),
