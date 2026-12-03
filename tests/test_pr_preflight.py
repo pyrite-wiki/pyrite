@@ -57,7 +57,12 @@ def test_pep695_allowed_in_a_test_that_skips_itself_only():
 
 def test_scanner_is_clean_on_the_repo_itself():
     out = subprocess.run(
-        ["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True, check=True
+        ["git", "ls-files", "*.py"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
     )
     found = []
     for rel in out.stdout.split():
@@ -112,6 +117,7 @@ def _git(cwd, *args):
         cwd=cwd,
         check=True,
         capture_output=True,
+        timeout=60,
     )
 
 
