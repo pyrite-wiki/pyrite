@@ -634,7 +634,7 @@ here, and keep it cheap (these run on every push that touches a test).
 
 ### Regenerating goldens
 
-Characterization goldens (`tests/characterization/goldens/`) pin the response contracts for REST, MCP, and error bodies across all principals. Gating tests compare against these files; they are never regenerated in CI.
+Characterization goldens (`tests/characterization/goldens/`) pin the response contracts for REST, MCP, and error bodies across all principals, and every CLI command's options and usage-error answer (`cli.json`, recorded by one walk in `tests/characterization/cli_calls.py`). Gating tests compare against these files; they are never regenerated in CI. A test of a property of every CLI command reads `cli.json` (`load_cli_golden()`) instead of walking the command tree again.
 
 A migration PR may not change a golden (ADR-0037). When an intentional behavior change updates responses:
 

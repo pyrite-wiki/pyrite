@@ -24,15 +24,10 @@ from __future__ import annotations
 
 import pytest
 
-from tests.characterization.cli_calls import GOLDEN_NAME, live_commands, walk
+from tests.characterization.cli_calls import GOLDEN_NAME, live_commands, load_cli_golden, walk
 from tests.characterization.golden_io import MismatchCollector, load, regenerating, save
 
 # Not @pytest.mark.core, as test_mcp_matrix.py: core is a pinned smoke set.
-
-
-def load_cli_golden() -> dict:
-    """The recorded table, for property tests anywhere in the suite."""
-    return load(GOLDEN_NAME)
 
 
 def test_the_cli_golden_is_the_live_tree():

@@ -188,3 +188,12 @@ def record(root: str, path: tuple[str, ...], cmd) -> dict[str, Any]:
 def walk() -> dict[str, dict[str, Any]]:
     """The whole table: one row per leaf command, every command invoked twice."""
     return {key: record(root, path, cmd) for key, (root, path, cmd) in live_commands().items()}
+
+
+def load_cli_golden() -> dict[str, dict[str, Any]]:
+    """The recorded table, for property tests anywhere in the suite.
+    ``test_cli_matrix.test_the_cli_golden_is_the_live_tree`` is what makes it
+    the live tree; a property test reading it walks nothing."""
+    from tests.characterization.golden_io import load
+
+    return load(GOLDEN_NAME)
