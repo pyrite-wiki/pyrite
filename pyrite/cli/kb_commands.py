@@ -25,7 +25,7 @@ from .context import (
 )
 from .outcome import Outcome
 from .output import (
-    OUTPUT_FORMAT_UNASKED,
+    OUTPUT_FORMAT,
     cli_console,
     path_line,
     validate_output_format,
@@ -673,7 +673,7 @@ def kb_commit(
         "every change of the KB if omitted). Literal, not a pattern",
     ),
     sign_off: bool = typer.Option(False, "--signoff", "-s", help="Add Signed-off-by line"),
-    output_format: str | None = OUTPUT_FORMAT_UNASKED,
+    output_format: str = OUTPUT_FORMAT,
 ) -> Outcome:
     """Commit changes in a KB's git repository.
 
@@ -686,9 +686,7 @@ def kb_commit(
     commit was refused or failed. A --path that names no change is left
     out (no_change), so kb commit -p <unchanged file> alone exits 1.
 
-    With no format asked for (no --format, no PYRITE_FORMAT) the answer is
-    text, as before, with a deprecation warning: 0.27 makes JSON the default
-    (``UNASKED_DEFAULT_DEPRECATIONS`` in cli/output.py).
+    JSON is the default. Pass --format text (also known as rich) for human output.
     """
     with cli_context(kbs=(kb_name,)) as (config, db, svc):
         from ..services.export_service import ExportService
