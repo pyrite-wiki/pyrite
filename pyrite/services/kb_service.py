@@ -18,9 +18,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
+
     from .kb_registry_service import KBRegistryService
 
 from ..config import KBConfig, PyriteConfig
@@ -5131,7 +5133,8 @@ class KBService:
             },
         )
         session.commit()
-        return result.rowcount > 0
+        # An UPDATE's result is a cursor result; the session's stub says Result.
+        return cast("CursorResult[Any]", result).rowcount > 0
 
     def _index_published_row(
         self,
@@ -5293,7 +5296,7 @@ class KBService:
                     "seen_hash": seen.get("content_hash") or "",
                 },
             )
-        if guard.rowcount != 1:
+        if cast("CursorResult[Any]", guard).rowcount != 1:
             session.rollback()
             return False
         try:
