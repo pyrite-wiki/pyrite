@@ -13,7 +13,7 @@ import pytest
 
 from pyrite.config import KBConfig
 from pyrite.services.kb_service import KBService
-from pyrite.storage.file_operations import Set
+from pyrite.storage.file_operations import Set, Unset
 from tests._world import build_world
 
 OLD = "2020-01-01T00:00:00Z"
@@ -47,6 +47,10 @@ def _set_op(svc):
     svc.apply_operations("n1", "t5", [Set("status", "b"), Set("updated_at", NEW)])
 
 
+def _set_op_same_instant(svc):
+    svc.apply_operations("n1", "t5", [Set("status", "b"), Set("updated_at", OLD)])
+
+
 def _control(svc):
     svc.update("n1", "t5", {"status": "b"})
 
@@ -72,6 +76,11 @@ def _expected(text: str) -> str:
             _set_op,
             lambda t: _expected(t).replace(OLD, NEW),
             id="set-op",
+        ),
+        pytest.param(
+            _set_op_same_instant,
+            _expected,
+            id="set-op-same-instant",
         ),
     ],
 )
@@ -105,3 +114,20 @@ def test_the_cli_unset_of_updated_at_removes_it(world):
     assert path.read_text() == FILE.replace("status: a", "status: b").replace(
         f"updated_at: {OLD}\n", ""
     )
+
+
+def test_unsetting_the_nested_spelling_does_not_name_the_top_level_field(world):
+    """`metadata.updated_at` resolves to field `updated_at`: naming it by that
+    spelling turns the stamp off, the same as the bare key."""
+    path = world.kb_path("t5") / "n1.md"
+    path.write_text(FILE.replace("---\nbody", f"metadata:\n  updated_at: {OLD}\n---\nbody"))
+    before = path.read_text()
+
+    KBService(world.config, world.db).apply_operations(
+        "n1", "t5", [Unset(("metadata", "updated_at"))], merge_spellings=True
+    )
+
+    after = path.read_text()
+    assert after != before
+    assert f"updated_at: {OLD}" in after
+    assert after.count("updated_at") == 1
