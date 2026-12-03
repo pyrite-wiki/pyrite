@@ -5190,10 +5190,10 @@ class KBService:
                 text("SELECT content_hash FROM entry WHERE id = :entry_id AND kb_name = :kb_name"),
                 params,
             ).first()
-            try:
-                now = path.read_bytes()
-            except OSError as e:
-                logger.warning("Could not re-read %s before indexing it: %s", path, e)
+            # Read inside the KB, one name (``KBFiles.read_bytes``).
+            now = _read_kb_file(repo.path, path)
+            if now is None:
+                logger.warning("Could not re-read %s before indexing it", path)
                 now = published
             if seen is not None and (seen[0] or "") == content_hash(now):
                 session.rollback()
