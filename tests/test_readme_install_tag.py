@@ -79,3 +79,13 @@ def test_agentic_development_tutorial_install_tag_is_the_declared_version():
     assert _no_clone_line("software-kb", version) in tutorial
     tags = re.findall(r"pyrite@v([0-9][^\s\"'#]*)", tutorial)
     assert tags and set(tags) == {version}, tags
+
+
+def test_a_wiki_in_20_minutes_tutorial_install_tag_is_the_declared_version():
+    """#1666: the flagship page installs from the README's tag line, no clone."""
+    version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
+    tutorial = (REPO / "docs" / "tutorials" / "a-wiki-in-20-minutes.md").read_text()
+    line = f'pip install "pyrite[cli] @ git+https://github.com/pyrite-wiki/pyrite@v{version}"'
+    assert line in tutorial
+    tags = re.findall(r"pyrite@v([0-9][^\s\"'#]*)", tutorial)
+    assert tags and set(tags) == {version}, tags

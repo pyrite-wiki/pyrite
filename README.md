@@ -434,6 +434,7 @@ pyrite sw conventions    # Coding conventions
 
 - [Getting Started](docs/getting-started.md) — install, create a KB, connect an AI
 - [Pyrite in 20 minutes](docs/tutorials/pyrite-in-20-minutes.md) — a hands-on first tutorial
+- [A wiki in 20 minutes, at AI speed](docs/tutorials/a-wiki-in-20-minutes.md) — add a KB to a collection and run its research as tickets
 - [Upgrading](docs/upgrading.md) — changes to check before updating an existing install
 - [How Pyrite edits your files](docs/how-pyrite-edits-your-files.md) — the file-editing contract
 - [Configuration](docs/configuration.md) — `config.yaml` and every `PYRITE_*` environment variable
