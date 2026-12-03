@@ -1,0 +1,1 @@
+- **`pyrite update --unset updated_at` and explicit `updated_at` operations no longer re-add a fresh timestamp (#2132).** `KBService._update` previously skipped the automatic `updated_at` bump only when `updated_at` appeared in `-f` field updates, ignoring `--unset` and `apply_operations` ops.
