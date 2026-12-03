@@ -258,7 +258,7 @@ class TaskClaimMachine(RuleBasedStateMachine):
         via=st.sampled_from(("service", "cli", "mcp")),
     )
     def park(self, t, who, via="service"):
-        status, holder, _ = self.model[t]
+        status, holder, parked = self.model[t]
         # The holder rule: a task someone else holds is refused; a task no
         # one holds may be parked by anyone. A done task is not parked.
         can = status != "done" and holder in (None, who)
@@ -275,7 +275,11 @@ class TaskClaimMachine(RuleBasedStateMachine):
             ),
             expect,
         )
-        if can:
+        # Every park here carries the same reason, so a park of a parked task
+        # is a no-op: it writes nothing, file or row (the found sequence: a
+        # hand release, then a re-park, left the row behind the file -- the
+        # index is a cache the next sync catches up; nothing was written).
+        if can and not parked:
             self.fresh.add(t)
 
     @rule(
