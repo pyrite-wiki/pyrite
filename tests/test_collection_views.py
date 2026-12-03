@@ -1,68 +1,36 @@
 """Tests for collection view support — PATCH field update endpoint."""
 
-import tempfile
-from pathlib import Path
-
 import pytest
+
+from pyrite.models.core_types import NoteEntry
+from pyrite.storage.entry_writer import create_entry_text
+from pyrite.storage.index import IndexManager
+from pyrite.storage.repository import new_entry_text
 
 
 class TestPatchEntryEndpoint:
     """Tests for PATCH /api/entries/{entry_id} field update."""
 
     @pytest.fixture
-    def client(self):
+    def client(self, make_client):
         """Create test client with entry data for PATCH testing."""
-        fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-        from fastapi.testclient import TestClient
-
-        from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-        from pyrite.models.core_types import NoteEntry
-        from pyrite.storage.entry_writer import create_entry_text
-        from pyrite.storage.repository import new_entry_text
-        from pyrite.server.api import create_app
-        from pyrite.storage.database import PyriteDB
-        from pyrite.storage.index import IndexManager
-        from pyrite.storage.repository import KBRepository
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmpdir = Path(tmpdir)
-            db_path = tmpdir / "index.db"
-            kb_path = tmpdir / "kb"
-            kb_path.mkdir()
-
-            notes_dir = kb_path / "notes"
-            notes_dir.mkdir()
-
-            kb_config = KBConfig(name="test-kb", path=kb_path, kb_type=KBType.GENERIC)
-            repo = KBRepository(kb_config)
-
-            for i in range(2):
-                note = NoteEntry(
-                    id=f"note-{i}",
-                    title=f"Note {i}",
-                    body=f"Content {i}",
-                    tags=["test"],
-                )
-                create_entry_text(
-                    notes_dir / f"note-{i}.md",
-                    new_entry_text(note),
-                    root=(notes_dir / f"note-{i}.md").parent,
-                )
-
-            config = PyriteConfig(
-                knowledge_bases=[kb_config],
-                settings=Settings(index_path=db_path),
+        client, config, db = make_client(kb_name="test-kb")
+        notes_dir = config.get_kb("test-kb").path / "notes"
+        notes_dir.mkdir()
+        for i in range(2):
+            note = NoteEntry(
+                id=f"note-{i}",
+                title=f"Note {i}",
+                body=f"Content {i}",
+                tags=["test"],
             )
-            db = PyriteDB(db_path)
-            IndexManager(db, config).index_all()
-
-            from pyrite.server.api import get_config, get_db
-
-            app = create_app(config)
-            app.dependency_overrides[get_config] = lambda: config
-            app.dependency_overrides[get_db] = lambda: db
-            yield TestClient(app)
-            db.close()
+            create_entry_text(
+                notes_dir / f"note-{i}.md",
+                new_entry_text(note),
+                root=notes_dir,
+            )
+        IndexManager(db, config).index_all()
+        return client
 
     def test_patch_entry_field(self, client):
         """PATCH should update a single field on an entry."""

@@ -12,7 +12,6 @@ get_db 1 tests/test_auth_user_management.py
 get_db 1 tests/test_authz_authorize.py
 get_db 1 tests/test_blocks_api.py
 get_db 1 tests/test_collection_create_response.py
-get_db 1 tests/test_collection_views.py
 get_db 1 tests/test_collections.py
 get_db 1 tests/test_create_refuses_managed_fields.py
 get_db 1 tests/test_create_writes_through_apply.py
