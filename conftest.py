@@ -133,15 +133,17 @@ def pytest_collection_modifyitems(config, items):
     the marker is on every item before ``-m`` deselects (the mark plugin's own
     collection_modifyitems), whichever order plugins registered in.
     """
-    from tests._ratchet import TIGHTEN_ENV, tighten_file
     from tests.experimental_surface import is_experimental
 
     marker = pytest.mark.experimental
     # ADR-0054: slack in a ratchet list is the weekly tighten job's, not the PR's.
+    # Read the variable here, not through tests._ratchet: a sandboxed pytest run
+    # (tests/test_experimental_surface.py) loads this conftest without the tests package.
+    tighten_env = "PYRITE_RATCHET_TIGHTEN"  # keep equal to tests._ratchet.TIGHTEN_ENV
     slack_skip = pytest.mark.skip(
-        reason=f"ratchet slack is tightened by the weekly job (ADR-0054); set {TIGHTEN_ENV} to run"
+        reason=f"ratchet slack is tightened by the weekly job (ADR-0054); set {tighten_env} to run"
     )
-    tightening = tighten_file() is not None
+    tightening = bool(os.environ.get(tighten_env, "").strip())
     for item in items:
         if is_experimental(item.nodeid):
             item.add_marker(marker)
