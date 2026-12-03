@@ -156,6 +156,42 @@ class TestThreadCleanup:
             f"returns; got status={job['status']!r}"
         )
 
+    def test_submit_sync_prunes_finished_threads(self, worker, sample_events):
+        """Repeated submit_sync calls drop finished threads instead of leaking them (#2137)."""
+        for _ in range(3):
+            worker.submit_sync(kb_name="test-events")
+            # Join current threads directly so we verify submit_sync itself prunes
+            # finished threads even when wait_for_idle() is never called.
+            for thread in list(worker._threads):
+                thread.join(timeout=5)
+                assert not thread.is_alive()
+
+        worker.submit_sync(kb_name="test-events")
+        live = sum(1 for t in worker._threads if t.is_alive())
+        assert len(worker._threads) <= max(live, 1), (
+            f"expected finished threads to be pruned on submit_sync; "
+            f"found {len(worker._threads)} tracked ({live} live)"
+        )
+        worker.wait_for_idle(timeout=5)
+        assert worker._threads == []
+
+    def test_submit_rebuild_prunes_finished_threads(self, worker, sample_events):
+        """Repeated submit_rebuild calls drop finished threads instead of leaking them (#2137)."""
+        for _ in range(3):
+            worker.submit_rebuild(kb_name="test-events")
+            for thread in list(worker._threads):
+                thread.join(timeout=5)
+                assert not thread.is_alive()
+
+        worker.submit_rebuild(kb_name="test-events")
+        live = sum(1 for t in worker._threads if t.is_alive())
+        assert len(worker._threads) <= max(live, 1), (
+            f"expected finished threads to be pruned on submit_rebuild; "
+            f"found {len(worker._threads)} tracked ({live} live)"
+        )
+        worker.wait_for_idle(timeout=5)
+        assert worker._threads == []
+
 
 class TestConcurrency:
     """Duplicate job prevention."""
