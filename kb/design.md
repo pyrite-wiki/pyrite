@@ -11,7 +11,7 @@ tags:
 # Pyrite's design, on one page
 
 > Approved by the maintainer, 2026-10-02. Where the code does not match yet,
-> the last section says so. Read this before a ticket, a groom or a review; judge the work against
+> the last section says so. Read this before a ticket, a plan or a review; judge the work against
 > it.
 
 ## What Pyrite is
@@ -134,7 +134,7 @@ contracts are alpha.
 
 One short page per area: the design today, invariants a test could check, the
 ADRs in reading order, where the code starts, the tests that pin it, and the
-known gaps. Cite one in a groom's "contracts that apply". For the lessons
+known gaps. Cite one when you plan or review a change. For the lessons
 behind the principles, and one row per ADR, see [[adr-learnings]].
 
 | Question | Map |
