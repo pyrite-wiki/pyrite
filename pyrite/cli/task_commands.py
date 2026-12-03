@@ -412,6 +412,10 @@ def _task_status_filter(value: str | None) -> str | None:
 
     The service matches the filter against each row's effective status, so an
     unknown value matched nothing and the listing came back empty with exit 0.
+    A ``parser=`` function, not a callback: ``task list`` is on the Outcome
+    contract, where a parameter callback is forbidden and the body has no usage
+    errors (ADR-0046), so the value is checked while click parses, like
+    ``qa_commands``' ranges.
     """
     from ..models.task import TASK_STATUSES
 
@@ -424,7 +428,7 @@ def _task_status_filter(value: str | None) -> str | None:
 def task_list(
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="Knowledge base name"),
     status: str | None = typer.Option(
-        None, "--status", "-s", help="Filter by status", callback=_task_status_filter
+        None, "--status", "-s", help="Filter by status", parser=_task_status_filter
     ),
     assignee: str | None = typer.Option(None, "--assignee", "-a", help="Filter by assignee"),
     parent: str | None = typer.Option(None, "--parent", "-p", help="Filter by parent task"),
