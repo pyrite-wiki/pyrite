@@ -370,6 +370,16 @@
 				</svg>
 				<p class="mb-1 text-lg font-medium text-zinc-300">No results found</p>
 				<p class="text-sm text-zinc-500">No results for "{searchStore.query}"</p>
+				{#each searchStore.tagMatches as m (`${m.kb}:${m.tag}`)}
+					<!-- Search does not read tags; the entries list filters by one (#2055). -->
+					<p class="mt-2 text-sm text-zinc-500" data-testid="search-tag-hint">
+						<a
+							class="text-gold-400 hover:underline"
+							href={`/entries?${new URLSearchParams({ kb: m.kb, tag: m.tag })}`}
+						>Filter by tag {m.tag}</a>
+						in {m.kb} ({m.count} {m.count === 1 ? 'entry' : 'entries'})
+					</p>
+				{/each}
 				{#if searchStore.mode === 'keyword'}
 					<p class="mt-2 text-xs text-zinc-600">Try switching to <button class="text-gold-400 hover:underline" onclick={() => setMode('hybrid')}>hybrid</button> or <button class="text-gold-400 hover:underline" onclick={() => setMode('semantic')}>semantic</button> mode</p>
 				{/if}
