@@ -75,7 +75,7 @@ configuration or content?". Layer 2 under [[design]] (P5, P7).
 ADR-0039 (accepted; replaces an earlier text of the same number that made the
 database the registry), ADR-0043 (accepted; which plane config belongs to),
 [[adr-0009]], [[adr-0007]]. History only: [[adr-0003]] (superseded),
-[[adr-0018]] (its DB registry outlived it; superseded in part).
+[[adr-0018]] (its DB registry outlived it; superseded by [[adr-0024]]).
 
 ## Where the code starts
 

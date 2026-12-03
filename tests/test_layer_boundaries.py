@@ -2,9 +2,10 @@
 
 REST and the other server routes (`pyrite/server`), MCP
 (`pyrite/server/mcp_server.py`), the CLIs (`pyrite/cli`,
-`pyrite/admin_cli.py`, `pyrite/read_cli.py`) are *surfaces*. ADR-0031 makes the API the product surface;
-that holds only if behaviour lives in one layer, so a surface asks a service
-and the service asks storage.
+`pyrite/admin_cli.py`, `pyrite/read_cli.py`) are *surfaces*. ADR-0037 names
+this test as one of its two ratchets: a surface reaches data only through a
+service, so behaviour lives in one layer and the service asks storage. (This
+docstring once cited ADR-0031, a draft withdrawn in favour of ADR-0043.)
 
 **The rules are about where a database handle comes from**, not only what is
 done with it: a handle cannot enter a surface except through one of these,

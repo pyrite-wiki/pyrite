@@ -35,11 +35,13 @@ a protocol?". Layer 2 under [[design]] (P6). For `kb.yaml`-only types see
    registered. **decided** [[adr-0040]] section 3.
 4. Types interoperate through protocols: structural, not nominal; small
    primitives that compose; platform-backed behaviour; a schema that has the
-   fields gets the behaviour. **decided** [[adr-0014]].
+   fields gets the behaviour. **decided** [[adr-0014]]; it governs where
+   [[adr-0017]] differs (ADR-0045 decision 5, accepted).
 5. Core protocols are dataclass mixins (`Assignable`, `Temporal`, `Locatable`,
    `Statusable`, `Prioritizable`, and `Parentable` in code) that a `kb.yaml`
-   type can declare. **decided** [[adr-0017]]; the mixins carry their own
-   serialisation.
+   type can declare. **decided** [[adr-0017]], amended by ADR-0045: the mixins
+   are in-Python conveniences, never required for satisfaction, and their
+   serialisation decides no byte of an existing file.
 6. The public contract is one façade, `pyrite.plugin_api`, with a separate
    `PLUGIN_API_VERSION`, a snapshot test, a one-minor deprecation window and
    plugins pinned by core minor. **accepted, not built** [[adr-0040]]
@@ -77,8 +79,8 @@ a protocol?". Layer 2 under [[design]] (P6). For `kb.yaml`-only types see
 
 ## ADRs in reading order
 
-[[adr-0014]] (the model), [[adr-0017]] (the implementation; the two disagree),
-[[adr-0002]] (mechanism), ADR-0045 (proposed; reconciles them), [[adr-0040]]
+[[adr-0014]] (the model; governs), [[adr-0017]] (the implementation; amended),
+[[adr-0002]] (mechanism), ADR-0045 (accepted; reconciles them), [[adr-0040]]
 (the contract; read with ADR-0045's list of amended sentences),
 [[adr-0009]]. Also `kb/designs/alpha-supported-surface.md` (proposed). History
 only: [[adr-0022]] (a type pattern a plugin first needed).
@@ -110,7 +112,9 @@ Components [[plugin-system]], [[pyrite-plugin-protocol]], [[protocols-module]],
   `pyrite protocol show`) do not exist; the audit marks the ADR current and
   ADR-0045 disagrees on that point.
 - [[adr-0014]] and [[adr-0017]] contradict each other (structural versus
-  inherited); ADR-0045 asks the maintainer to reconcile (question 1).
+  inherited); ADR-0045 decision 5 settled it for ADR-0014 (maintainer,
+  2026-10-02), but `check_protocol_satisfaction` still tries the nominal tier
+  first.
 - [[adr-0040]]'s round-trip conformance check and the "no signature changes"
   claim conflict with ADR-0042 and ADR-0045 (accepted). A spike over the 37
   extension classes is owed before the contract freezes.
