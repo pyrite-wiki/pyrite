@@ -4,31 +4,23 @@ GET /api/usage/me -- current user's usage totals.
 GET /api/admin/usage -- admin view across all users.
 """
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
 fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-from fastapi.testclient import TestClient
 
-from pyrite.config import KBConfig, PyriteConfig, Settings
-from pyrite.server.api import create_app
+from tests._world import build_world
+
+from pyrite.config import KBConfig
 from pyrite.services.llm_usage_service import LLMUsageService
-from pyrite.storage.database import PyriteDB
 
 
 @pytest.fixture
-def usage_client():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        kb = KBConfig(name="test-kb", path=tmpdir / "kb", kb_type="generic")
-        (tmpdir / "kb").mkdir()
-        config = PyriteConfig(
-            knowledge_bases=[kb], settings=Settings(index_path=tmpdir / "index.db")
-        )
-        db = PyriteDB(config.settings.index_path)
-        usage_svc = LLMUsageService(db)
+def usage_client(tmp_path):
+    kb = KBConfig(name="test-kb", path=tmp_path / "kb", kb_type="generic")
+    (tmp_path / "kb").mkdir()
+    world = build_world(tmp_path, kbs=[kb])
+    try:
+        usage_svc = LLMUsageService(world.db)
         usage_svc.record_usage(
             user_id=1,
             provider="anthropic",
@@ -43,15 +35,9 @@ def usage_client():
             input_tokens=200,
             output_tokens=75,
         )
-
-        app = create_app(config=config)
-        app.dependency_overrides[__import__("pyrite.server.api", fromlist=["get_db"]).get_db] = (
-            lambda: db
-        )
-        client = TestClient(app)
-
-        yield {"client": client, "db": db}
-        db.close()
+        yield {"client": world.client, "db": world.db}
+    finally:
+        world.close()
 
 
 class TestUsageMeEndpoint:
