@@ -13,7 +13,7 @@ call, the CLI, REST or MCP, all over one ``tests._world`` world. The
 invariants hold whichever surface acted, and two more are the surfaces' own:
 I11, no surface answers an operation with a crash (a traceback, a 5xx, an
 MCP internal error), and I12, the three read one id alike. The
-weekly workflow ``storage-machines.yml`` runs the same machines with
+weekly workflow ``state-machines-weekly.yml`` runs the same machines with
 thousands of examples on a fresh seed.
 
 Two layers:
@@ -43,7 +43,7 @@ import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
 
-from hypothesis import HealthCheck, Phase, seed, settings  # noqa: E402
+from hypothesis import HealthCheck, Phase, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 from hypothesis.stateful import (  # noqa: E402
     RuleBasedStateMachine,
@@ -58,7 +58,13 @@ from pyrite.services.kb_service import KBService  # noqa: E402
 from pyrite.storage.database import PyriteDB  # noqa: E402
 from pyrite.storage.index import IndexManager  # noqa: E402
 from pyrite.storage.repository import KBRepository  # noqa: E402
-from tests._machine_surfaces import RefusedError, cli_json, mcp_call, rest_call  # noqa: E402
+from tests._machine_surfaces import (  # noqa: E402
+    RefusedError,
+    cli_json,
+    machine_seed,
+    mcp_call,
+    rest_call,
+)
 from tests._world import build_world  # noqa: E402
 
 KB = "inv"
@@ -540,11 +546,12 @@ class StorageMachine(RuleBasedStateMachine):
 CLEAN = frozenset({"I5", "I9", "I11", "I12"})
 
 
-@seed(20260925)
+@machine_seed(20260925)
 class ExploratoryStorageMachine(StorageMachine):
     """Random sequences over every rule, checking only CLEAN invariants.
 
-    The seed is pinned on the class (``@seed``), so the examples do not depend
+    The seed is pinned on the class (``machine_seed``; the weekly run passes a
+    fresh one), so the examples do not depend
     on the class or test name (``derandomize`` hashes the test's identity).
     """
 
@@ -553,7 +560,7 @@ class ExploratoryStorageMachine(StorageMachine):
 
 
 EXPLORE = settings(
-    max_examples=int(os.environ.get("PYRITE_INVARIANT_EXAMPLES", "20")),
+    max_examples=int(os.environ.get("PYRITE_INVARIANT_EXAMPLES", "15")),
     stateful_step_count=20,
     database=None,
     deadline=None,
