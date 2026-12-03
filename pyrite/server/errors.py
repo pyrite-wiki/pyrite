@@ -58,6 +58,9 @@ _STATUS_BY_CODE: dict[str, int] = {
     "ENTRY_NOT_FOUND": 404,
     "KB_NOT_FOUND": 404,
     "KB_READ_ONLY": 403,
+    # A git operation on a KB outside a repository: 400, as the commit route
+    # answered it before it had its own code (#2054).
+    "NOT_A_GIT_REPO": 400,
     "KB_PROTECTED": 403,
     "INVALID_FRONTMATTER": 422,
     # A file its declared type cannot load (ADR-0042 8a; the code chosen for

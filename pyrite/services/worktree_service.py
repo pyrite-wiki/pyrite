@@ -19,10 +19,12 @@ from pyrite.config import KBConfig, PyriteConfig
 from pyrite.exceptions import (
     EntryNotFoundError,
     KBNotFoundError,
+    NotAGitRepoError,
     StorageError,
     ValidationError,
 )
 from pyrite.storage.database import PyriteDB
+from pyrite.utils.kb_files import location_for_caller
 
 logger = logging.getLogger(__name__)
 
@@ -194,7 +196,7 @@ class WorktreeService:
             KBReadOnlyError: The KB is marked ``read_only``: it takes no change
                 set, so none is made, handed out or reopened.
             KBNotFoundError: The KB is not configured.
-            ValidationError: The KB is not in a git repository.
+            NotAGitRepoError: The KB is not in a git repository.
         """
         # A read-only KB takes no change set: refused before any row changes
         # and before git adds a branch or worktree to the KB's repository.
@@ -226,7 +228,7 @@ class WorktreeService:
 
         repo_root = self._find_repo_root(kb_config)
         if not repo_root:
-            raise ValidationError(f"KB '{kb_name}' is not in a git repository")
+            raise NotAGitRepoError(kb_name, location_for_caller(kb_config.path, kb_config.path))
 
         # Compute paths
         branch = f"user/{safe_username}"

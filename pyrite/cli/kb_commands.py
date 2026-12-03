@@ -15,7 +15,7 @@ from ..config import (
     auto_discover_kbs,
     load_config,
 )
-from ..exceptions import PyriteError, ValidationError
+from ..exceptions import NotAGitRepoError, PyriteError, ValidationError
 from .context import (
     cli_context,
     cli_registry_context,
@@ -693,9 +693,14 @@ def kb_commit(
     with cli_context(kbs=(kb_name,)) as (config, db, svc):
         from ..services.export_service import ExportService
 
-        result = ExportService(config, db).commit_kb(
-            kb_name, message=message, paths=paths, sign_off=sign_off, run_hooks=True
-        )
+        try:
+            result = ExportService(config, db).commit_kb(
+                kb_name, message=message, paths=paths, sign_off=sign_off, run_hooks=True
+            )
+        except NotAGitRepoError as e:
+            # The local CLI may show the KB's path; REST and MCP may not (#2054).
+            e.suggestion = e.local_suggestion
+            raise
 
     skipped = result.get("skipped") or []
     if result["success"]:

@@ -150,6 +150,10 @@ when a commit was made and something was left out
 ([KB commit answer](json-contracts.md#kb-commit-answer)).
 Use `git add` and `git commit` yourself to commit anything else.
 
+`pyrite init` does not run `git init`. If `kb commit` answers `NOT_A_GIT_REPO`,
+the KB directory is not in a git repository: run `git init` in it (on the CLI the error
+names the path), or point the KB at a path inside an existing repository.
+
 ## Share or publish a KB
 
 To hand someone the complete KB, share the directory with its `kb.yaml` and
@@ -366,6 +370,7 @@ An install from a release tag has no web UI yet: the built frontend is not packa
 - [Coordinate tasks](tasks.md) and [connect entries](links.md).
 
 - [Next: Pyrite in 20 minutes](tutorials/pyrite-in-20-minutes.md) — a hands-on first tutorial
+- [A wiki in 20 minutes, at AI speed](tutorials/a-wiki-in-20-minutes.md) — add a KB to a collection and run its research as tickets
 - [Writing a Plugin](tutorials/plugin-writing.md) — extend Pyrite with custom entry types, MCP tools, and CLI commands
 - [Awesome Plugins](plugins.md) — community extensions
 - [Upgrading](upgrading.md) — what changes between releases and what to run (links [pinning entry ids](pinning-entry-ids.md))

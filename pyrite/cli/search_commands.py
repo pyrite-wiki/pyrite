@@ -384,6 +384,8 @@ def register_search_command(app: typer.Typer):
                     typer.echo(content)
                 else:
                     console.print("[yellow]No results found.[/yellow]")
+                    if "hint" in response:
+                        console.print(escape(response["hint"]), soft_wrap=True)
                 return
 
             # Apply field projection. One rule for every read surface (#193).
@@ -847,6 +849,8 @@ def _print_batch(data: dict, output_format: str) -> None:
             continue
         if not slot["results"]:
             console.print("  [yellow]No results found.[/yellow]")
+            if "hint" in slot:
+                console.print(f"  {escape(_safe_rich(slot['hint']))}", soft_wrap=True)
         for r in slot["results"]:
             kb = _safe_rich(r.get("kb_name", ""))
             rid = _safe_rich(r.get("id", ""))
