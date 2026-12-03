@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
+from ...arguments import SEARCH_LIMIT
 from ...exceptions import ValidationError, public_text
 from ...services.access_policy import KB, Action, ReadScope
 from ...services.kb_service import KBService
@@ -14,6 +15,7 @@ from ..api import (
     limiter,
     negotiate_response,
 )
+from ..arguments import query_bounds
 from ..authz import authorize
 from ..errors import error_response
 from ..schemas import SearchResponse, SearchResult
@@ -38,7 +40,7 @@ def search(
     tags: str | None = Query(None, description="Comma-separated tags"),
     date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(20, **query_bounds(SEARCH_LIMIT)),
     mode: str = Query("keyword", description="Search mode: keyword, semantic, hybrid"),
     expand: bool = Query(False, description="Use AI query expansion for additional search terms"),
     include_body: bool = Query(
