@@ -1,0 +1,1 @@
+- `kb commit` on a KB outside a git repository answers `NOT_A_GIT_REPO` with a `suggestion` naming `git init` and the KB path on the CLI, REST and MCP, instead of `INTERNAL_ERROR`, `COMMIT_FAILED` and `OPERATION_FAILED`. The per-user worktree refusal for the same cause now carries the same code. (#2054)

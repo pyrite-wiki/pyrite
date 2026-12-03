@@ -6,6 +6,7 @@ from ...exceptions import (
     InvalidGitRefError,
     KBNotFoundError,
     KBReadOnlyError,
+    NotAGitRepoError,
     PyriteError,
     public_text,
 )
@@ -87,7 +88,7 @@ def commit_kb(
     try:
         result = export_svc.commit_kb(kb_name, message=message, paths=paths, sign_off=sign_off)
         return result
-    except KBReadOnlyError:
+    except (KBReadOnlyError, NotAGitRepoError):
         raise
     except KBNotFoundError:
         raise HTTPException(

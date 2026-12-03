@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
-from pyrite.exceptions import KBNotFoundError, PyriteError
+from pyrite.exceptions import KBNotFoundError, NotAGitRepoError, PyriteError
 from pyrite.services.export_service import ExportService
 from pyrite.services.git_service import GitService
 from pyrite.services.kb_service import KBService
@@ -339,6 +339,16 @@ class TestExportServiceCommit:
         with pytest.raises(PyriteError):
             export_svc.commit_kb("no-git", message="Fail")
 
+    def test_commit_kb_not_git_repo_is_coded_with_a_suggestion(self, non_git_kb):
+        """#2054: the refusal carries NOT_A_GIT_REPO and names git init and the path."""
+        export_svc = non_git_kb["export_svc"]
+        with pytest.raises(NotAGitRepoError) as raised:
+            export_svc.commit_kb("no-git", message="Fail")
+        assert raised.value.error_code == "NOT_A_GIT_REPO"
+        assert not raised.value.retryable
+        assert "git init" in raised.value.suggestion
+        assert str(non_git_kb["kb_path"]) in raised.value.suggestion
+
     def test_commit_kb_specific_paths(self, git_kb):
         export_svc = git_kb["export_svc"]
         kb_path = git_kb["kb_path"]
@@ -433,6 +443,22 @@ class TestMCPCommitTools:
         assert result.get("success") or result.get("commit_hash")
         server.close()
 
+    def test_commit_tool_not_git_repo(self, non_git_kb):
+        """#2054: MCP answers NOT_A_GIT_REPO with a suggestion, not OPERATION_FAILED."""
+        from pyrite.server.mcp_server import PyriteMCPServer
+
+        server = PyriteMCPServer(config=non_git_kb["config"], tier="admin")
+        try:
+            handler = server.tools["kb_commit"]["handler"]
+            result = handler({"kb": "no-git", "message": "x"})
+        finally:
+            server.close()
+        assert result["error_code"] == "NOT_A_GIT_REPO", result
+        assert result["retryable"] is False
+        assert result["legacy_error_code"] == "OPERATION_FAILED"
+        assert "git init" in result["suggestion"]
+        assert str(non_git_kb["kb_path"]) in result["suggestion"]
+
 
 # =============================================================================
 # REST API tests
@@ -510,6 +536,20 @@ class TestRESTCommitEndpoints:
         )
         assert resp.status_code == 404
 
+    def test_commit_endpoint_not_git_repo(self, non_git_kb):
+        """#2054: REST answers 400 NOT_A_GIT_REPO with a hint, not COMMIT_FAILED."""
+        from starlette.testclient import TestClient
+
+        app = self._make_app(non_git_kb["config"], non_git_kb["db"])
+        client = TestClient(app)
+        resp = client.post("/api/kbs/no-git/commit", json={"message": "x"})
+        assert resp.status_code == 400, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == "NOT_A_GIT_REPO", detail
+        assert detail["retryable"] is False
+        assert "git init" in detail["hint"]
+        assert str(non_git_kb["kb_path"]) in detail["hint"]
+
     def test_push_endpoint_no_remote(self, git_kb):
         from starlette.testclient import TestClient
 
@@ -519,3 +559,48 @@ class TestRESTCommitEndpoints:
         assert resp.status_code == 200
         data = resp.json()
         assert not data["success"]
+
+
+# =============================================================================
+# CLI test
+# =============================================================================
+
+
+def test_cli_commit_not_git_repo(tmp_path):
+    """#2054: `pyrite kb commit` outside a repository answers NOT_A_GIT_REPO, exit 1."""
+    import json
+    import os
+    import sys
+
+    (tmp_path / "home").mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "PYRITE_FORMAT"}
+    env.update(
+        HOME=str(tmp_path / "home"),
+        PYRITE_CONFIG_DIR=str(tmp_path / "cfg"),
+        PYRITE_AUTO_EMBED="0",
+        HF_HUB_OFFLINE="1",
+        NO_COLOR="1",
+    )
+    code = "import sys; from pyrite.cli import app; sys.argv[0]='pyrite'; app()"
+
+    def run(*args):
+        return subprocess.run(
+            [sys.executable, "-c", code, *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=tmp_path,
+            timeout=120,
+        )
+
+    kb_path = tmp_path / "kb"
+    made = run("init", "-t", "research", "-p", str(kb_path), "-n", "alpha", "--no-examples")
+    assert made.returncode == 0, made.stdout + made.stderr
+
+    out = run("kb", "commit", "-k", "alpha", "-m", "x", "--format", "json")
+    assert out.returncode == 1, out.stdout + out.stderr
+    body = json.loads(out.stdout)
+    assert body["error_code"] == "NOT_A_GIT_REPO", body
+    assert body["retryable"] is False
+    assert "git init" in body["suggestion"]
+    assert str(kb_path) in body["suggestion"]

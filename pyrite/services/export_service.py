@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ..config import PyriteConfig
 from ..exceptions import (
+    NotAGitRepoError,
     PyriteError,
     RemoteNotAllowedError,
     UnsafeDestinationError,
@@ -277,7 +278,7 @@ class ExportService:
 
         Raises:
             KBNotFoundError: KB doesn't exist
-            PyriteError: KB is not in a git repository
+            NotAGitRepoError: KB is not in a git repository (``NOT_A_GIT_REPO``)
         """
         from .git_service import GitService
 
@@ -285,7 +286,7 @@ class ExportService:
         kb.refuse_writes()  # a read-only KB takes no write, its git state included
 
         if not GitService.is_git_repo(kb.path):
-            raise PyriteError(f"KB '{kb_name}' is not in a git repository")
+            raise NotAGitRepoError(kb_name, kb.path)
 
         success, result = GitService.commit(
             kb.path,

@@ -894,18 +894,24 @@
   },
   "kb_commit | admin_key | no-default-role-kb": {
     "error": "KB 'no-default-role-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Run `git init <TMPDIR>/no-default-role-kb` to make the KB directory a repository, or point the KB at a path inside an existing repository."
   },
   "kb_commit | admin_key | private-kb": {
     "error": "KB 'private-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Run `git init <TMPDIR>/private-kb` to make the KB directory a repository, or point the KB at a path inside an existing repository."
   },
   "kb_commit | admin_key | readable-kb": {
     "error": "KB 'readable-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Run `git init <TMPDIR>/readable-kb` to make the KB directory a repository, or point the KB at a path inside an existing repository."
   },
   "kb_create | admin_key | missing-kb": {
     "did_you_mean": [],

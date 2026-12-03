@@ -570,6 +570,29 @@ class TruncatedBodyError(ValidationError):
         self.suggestion = suggestion
 
 
+class NotAGitRepoError(ValidationError):
+    """A git operation was asked of a KB whose directory is not in a git
+    repository (#2054). ``pyrite init`` does not run ``git init``, so a new
+    user reaches this on the tutorial's commit step.
+
+    Carries ``error_code`` ``NOT_A_GIT_REPO`` (the code push already documents)
+    and a ``suggestion`` naming ``git init`` and the KB path, so REST, MCP and
+    the CLI answer the same code and fix. Never retryable.
+    """
+
+    error_code = "NOT_A_GIT_REPO"
+    retryable = False
+
+    def __init__(self, kb_name: str, path: object):
+        super().__init__(
+            f"KB '{kb_name}' is not in a git repository",
+            suggestion=(
+                f"Run `git init {path}` to make the KB directory a repository, "
+                "or point the KB at a path inside an existing repository."
+            ),
+        )
+
+
 class InvalidGitRefError(ValidationError):
     """A caller-supplied git remote, branch or commit id is not acceptable.
 

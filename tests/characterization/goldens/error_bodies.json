@@ -910,6 +910,33 @@
       "status": 502
     }
   },
+  "NotAGitRepoError": {
+    "cli": {
+      "error": "KB 'characterization-kb' is not in a git repository",
+      "error_code": "NOT_A_GIT_REPO",
+      "outcome": "error",
+      "retryable": false,
+      "suggestion": "Run `git init /kb` to make the KB directory a repository, or point the KB at a path inside an existing repository."
+    },
+    "mcp": {
+      "error": "KB 'characterization-kb' is not in a git repository",
+      "error_code": "NOT_A_GIT_REPO",
+      "legacy_error_code": "VALIDATION_FAILED",
+      "retryable": false,
+      "suggestion": "Run `git init /kb` to make the KB directory a repository, or point the KB at a path inside an existing repository."
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "NOT_A_GIT_REPO",
+          "hint": "Run `git init /kb` to make the KB directory a repository, or point the KB at a path inside an existing repository.",
+          "message": "KB 'characterization-kb' is not in a git repository",
+          "retryable": false
+        }
+      },
+      "status": 400
+    }
+  },
   "NotAuthenticated": {
     "cli": {
       "error": "characterization message for NotAuthenticated",
