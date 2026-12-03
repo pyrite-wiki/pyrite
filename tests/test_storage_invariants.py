@@ -71,7 +71,9 @@ KB = "inv"
 
 # `decision` has a file_pattern whose filename comes from FIELDS, not the id
 # (the software-kb `adr` shape): two ids can resolve to one path, and a rename
-# keeps the filename.
+# keeps the filename. `note` is declared because the CLI, REST and MCP refuse
+# an undeclared type (they pass allow_undeclared=False); the service alone
+# defaults to allowing it, for in-process callers.
 KB_YAML = """\
 name: inv
 types:
