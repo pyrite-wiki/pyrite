@@ -9,7 +9,7 @@ tags:
 - positioning
 importance: 5
 adr_number: 53
-status: proposed
+status: accepted
 deciders:
 - markramm
 date: "2026-12-02"
