@@ -56,8 +56,8 @@ In the MCP server, `PyriteError` is caught generically and returned in the error
 
 ## Design Notes
 
-- **Flat hierarchy.** All exceptions are direct subclasses of `PyriteError` with no deeper nesting. This keeps the hierarchy simple and easy to catch at any granularity.
-- **No custom attributes.** Exceptions carry only a message string (via the standard `Exception` constructor). Context like entry IDs or KB names is included in the message text.
+- **Nested hierarchy.** `PyriteError` is the root; families such as `ConfigError` and `ValidationError` have their own subclasses (for example `KBAlreadyExistsError(ConfigError)`). Catch the most specific class first.
+- **Custom attributes.** `PyriteError` subclasses carry a class-level `error_code` (ADR-0037) and contextual fields such as the KB or entry name; the message and `public_message` are rendered from them.
 - **Catch ordering matters.** Because `ValidationError` is a subclass of `PyriteError`, endpoint handlers catch it before the generic `PyriteError` fallback to assign the correct HTTP status code.
 - **Gradual adoption.** The `ValueError` fallback in endpoint handlers ensures backward compatibility during the migration from generic exceptions to typed ones.
 
