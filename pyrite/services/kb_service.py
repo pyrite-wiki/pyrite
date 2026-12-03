@@ -2737,7 +2737,13 @@ class KBService:
                 # The file is this KB's: its parser's words go to a reader of it.
                 new_text, _report = apply(text, all_ops, span, origin=kb_origin(kb_config.name))
                 changed = new_text != text
-                if changed and "updated_at" in file_values and "updated_at" not in updates:
+                # A request that names `updated_at` in any operation (a field,
+                # an unset, a `Set` op) gets the file it asked for (#2132).
+                names_updated_at = "updated_at" in updates or any(
+                    (tuple(getattr(op, "path", ()) or ()) or (None,))[0] == "updated_at"
+                    for op in all_ops
+                )
+                if changed and "updated_at" in file_values and not names_updated_at:
                     stamp = _updated_at_stamp(
                         file_values["updated_at"], _raw_scalar(split.text, "updated_at")
                     )
