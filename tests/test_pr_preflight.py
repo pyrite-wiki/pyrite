@@ -38,7 +38,7 @@ def ruff():
 
 
 def _git(repo, *args):
-    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, timeout=60)
 
 
 @pytest.fixture
@@ -91,7 +91,8 @@ class TestChangelog:
 
     def test_fragment_satisfies_it(self, pf, repo):
         _commit(repo, "pyrite/new.py", "x = 1\n")
-        _commit(repo, "changelog.d/new.added.md", "- new\n")
+        fragment = "entry.added.md"  # not a literal path: see test_changelog_fragments.py
+        _commit(repo, f"changelog.d/{fragment}", "- new\n")
         assert pf.check_changelog(pf.Diff(repo, "main"), False).status == "ok"
 
     def test_readme_in_changelog_dir_is_not_a_fragment(self, pf, repo):
@@ -170,6 +171,7 @@ def test_cli_exits_nonzero_and_names_the_fix(repo):
         capture_output=True,
         text=True,
         check=False,
+        timeout=120,
     )
     assert run.returncode == 1
     assert "[FAIL] min-python" in run.stdout

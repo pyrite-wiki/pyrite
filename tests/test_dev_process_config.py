@@ -218,12 +218,14 @@ class TestExtensionsLintParity:
     """
 
     def test_ruff_check_covers_extensions(self, ci):
-        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["test"]["steps"])
-        assert "ruff check pyrite/ tests/ extensions/" in runs, runs
+        # #2071: ruff moved from shard 1 of `test` to its own `lint` job.
+        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
+        assert "check pyrite/ tests/ extensions/" in runs, runs
 
     def test_ruff_format_check_covers_extensions(self, ci):
-        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["test"]["steps"])
-        assert "ruff format --check pyrite/ tests/ extensions/" in runs, runs
+        # #2071: ruff moved from shard 1 of `test` to its own `lint` job.
+        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
+        assert "format --check pyrite/ tests/ extensions/" in runs, runs
 
 
 class TestFixCommitCheckRunsInCI:
@@ -1868,6 +1870,7 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
             "changes",
             "kb",
             "lock",
+            "lint",
             "test",
             "shard-report",
             "frontend",
