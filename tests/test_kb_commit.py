@@ -4,6 +4,7 @@ Tests git commit/push across all three interfaces: service layer, MCP, REST API.
 """
 
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -342,9 +343,12 @@ class TestExportServiceCommit:
 
     def test_commit_kb_not_git_repo_is_coded_with_a_suggestion(self, non_git_kb):
         """#2054: the refusal carries NOT_A_GIT_REPO and names git init and the path."""
+        from pyrite.services.acting import local_process
+
         export_svc = non_git_kb["export_svc"]
-        with pytest.raises(NotAGitRepoError) as raised:
-            export_svc.commit_kb("no-git", message="Fail")
+        with local_process(True):  # `pyrite kb commit` at the operator's terminal
+            with pytest.raises(NotAGitRepoError) as raised:
+                export_svc.commit_kb("no-git", message="Fail")
         assert raised.value.error_code == "NOT_A_GIT_REPO"
         assert not raised.value.retryable
         assert "git init" in raised.value.suggestion
@@ -352,12 +356,24 @@ class TestExportServiceCommit:
         assert str(non_git_kb["kb_path"]) not in raised.value.suggestion
         assert str(non_git_kb["kb_path"]) in raised.value.local_suggestion
 
+    def test_commit_kb_not_git_repo_names_no_path_to_a_network_caller(self, non_git_kb):
+        """#2054: a network caller's refusal holds no server path, not even locally."""
+        export_svc = non_git_kb["export_svc"]
+        with pytest.raises(NotAGitRepoError) as raised:
+            export_svc.commit_kb("no-git", message="Fail")
+        assert str(non_git_kb["kb_path"]) not in raised.value.suggestion
+        assert str(non_git_kb["kb_path"]) not in raised.value.local_suggestion
+
     def test_commit_kb_git_check_failure_is_not_not_a_git_repo(self, git_kb):
         """#2054: a git that cannot answer is not "no repository": no git init advice."""
         export_svc = git_kb["export_svc"]
-        with patch.object(GitService, "in_repository", return_value=None):
-            with pytest.raises(PyriteError) as raised:
-                export_svc.commit_kb("test-kb", message="Fail")
+        # A real world where the repository check fails without git saying
+        # "not a git repository": a `.git` file git cannot read.
+        shutil.rmtree(git_kb["kb_path"] / ".git")
+        (git_kb["kb_path"] / ".git").write_text("not a gitfile\n")
+        assert GitService.in_repository(git_kb["kb_path"]) is None
+        with pytest.raises(PyriteError) as raised:
+            export_svc.commit_kb("test-kb", message="Fail")
         assert not isinstance(raised.value, NotAGitRepoError)
         assert raised.value.error_code != "NOT_A_GIT_REPO"
         assert str(git_kb["kb_path"]) not in str(raised.value)

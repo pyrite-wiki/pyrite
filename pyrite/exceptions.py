@@ -583,12 +583,17 @@ class NotAGitRepoError(ValidationError):
     server path. ``local_suggestion`` adds the KB's path for the local CLI,
     which is not a ``PUBLIC_ATTRIBUTES`` member and so never leaves the
     process by the network. Never retryable.
+
+    ``path`` is the KB's location as the current caller may be told it
+    (``kb_files.location_for_caller``): the real path for the local process,
+    ``None`` for a network caller, so this class never holds a server path it
+    could leak.
     """
 
     error_code = "NOT_A_GIT_REPO"
     retryable = False
 
-    def __init__(self, kb_name: str, path: object):
+    def __init__(self, kb_name: str, path: object | None):
         super().__init__(
             f"KB '{kb_name}' is not in a git repository",
             suggestion=(
@@ -597,8 +602,9 @@ class NotAGitRepoError(ValidationError):
                 "existing repository."
             ),
         )
+        where = f" {shlex.quote(str(path))}" if path else ""
         self.local_suggestion = (
-            f"Run `git init {shlex.quote(str(path))}` to make the KB directory a repository, "
+            f"Run `git init{where}` to make the KB directory a repository, "
             "or point the KB at a path inside an existing repository."
         )
 

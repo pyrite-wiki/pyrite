@@ -24,6 +24,7 @@ from pyrite.exceptions import (
     ValidationError,
 )
 from pyrite.storage.database import PyriteDB
+from pyrite.utils.kb_files import location_for_caller
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +228,7 @@ class WorktreeService:
 
         repo_root = self._find_repo_root(kb_config)
         if not repo_root:
-            raise NotAGitRepoError(kb_name, kb_config.path)
+            raise NotAGitRepoError(kb_name, location_for_caller(kb_config.path, kb_config.path))
 
         # Compute paths
         branch = f"user/{safe_username}"

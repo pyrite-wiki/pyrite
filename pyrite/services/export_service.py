@@ -281,6 +281,7 @@ class ExportService:
             NotAGitRepoError: KB is not in a git repository (``NOT_A_GIT_REPO``)
             PyriteError: git could not answer whether it is (not NOT_A_GIT_REPO)
         """
+        from ..utils.kb_files import location_for_caller
         from .git_service import GitService
 
         kb = self.config.require_kb(kb_name, db=self.db)  # the one resolver (#952)
@@ -291,7 +292,7 @@ class ExportService:
         # must not tell the caller to run ``git init`` in an existing one.
         in_repo = GitService.in_repository(kb.path)
         if in_repo is False:
-            raise NotAGitRepoError(kb_name, kb.path)
+            raise NotAGitRepoError(kb_name, location_for_caller(kb.path, kb.path))
         if in_repo is None:
             raise PyriteError(f"Could not check whether KB '{kb_name}' is in a git repository")
 
