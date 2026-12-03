@@ -139,7 +139,7 @@ def test_merge_group_never_reaches_the_filter():
     (flt,) = [s for s in _changes_steps() if s.get("id") == "filter"]
     assert flt["if"] == "github.event_name != 'merge_group'"
     outputs = _workflow()["jobs"]["changes"]["outputs"]
-    assert outputs["deselect"] == "${{ steps.select.outputs.deselect }}"
+    assert outputs["deselect"] == "${{ steps.select.outputs.deselect || '' }}"
 
 
 def test_test_and_collect_use_the_same_selection():

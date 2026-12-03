@@ -80,7 +80,7 @@ jobs:
       # request that changed no tooling path, `tooling and not guard` when it
       # changed a test file but no tooling path, empty (run them) on the merge
       # queue, the push to dev, main and workflow_dispatch.
-      deselect: ${{ steps.select.outputs.deselect }}
+      deselect: ${{ steps.select.outputs.deselect || '' }}
     steps:
       # A Dependabot bump is tested where it merges: this repository. A copy
       # of the repository (a mirror, a private working copy) inherits
