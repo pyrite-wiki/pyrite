@@ -47,6 +47,7 @@ from pathlib import Path
 # tests/test_ratchet_lists_are_registered.py fails when a test file defines a
 # shrink-only list that is neither here nor in its small exemption table.
 REGISTRY: list[tuple[str, str]] = [
+    ("tests/test_argument_bounds_have_one_source.py", "ALLOWLIST"),
     ("tests/test_cli_numeric_options_declare_a_range.py", "NOT_YET"),
     ("tests/test_entry_file_writers_are_one_function.py", "ENTRY_FILE_WRITERS_NOT_YET_CONVERTED"),
     ("tests/test_every_entry_point_passes_the_policy.py", "PUBLIC_ENTRY_POINTS"),
