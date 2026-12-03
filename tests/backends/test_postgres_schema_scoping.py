@@ -48,9 +48,10 @@ def _two_schema_names():
 @pytest.fixture
 def two_schemas():
     """Two schemas on one database, each set up through the real ensure_schema()."""
-    url = _pg_url()
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from .conftest import _require_pg
+
+    _require_pg()  # skips when unset or when no server answers (#2166)
+    url = os.environ["PYRITE_TEST_PG_URL"]
 
     schema_names = _two_schema_names()
 

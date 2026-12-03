@@ -31,9 +31,10 @@ from pyrite.storage.models import Base  # noqa: E402
 def pre_1723_engine():
     """A schema of its own whose `link` table has no `target_path`, holding one
     entry with its stat recorded, as a 0.26.4 database does."""
-    url = os.environ.get("PYRITE_TEST_PG_URL")
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from .conftest import _require_pg
+
+    _require_pg()  # skips when unset or when no server answers (#2166)
+    url = os.environ["PYRITE_TEST_PG_URL"]
     schema = f"pyrite_pre1723_{os.environ.get('PYTEST_XDIST_WORKER', 'serial')}"
     admin = create_postgres_engine(url)
     with admin.connect() as conn:

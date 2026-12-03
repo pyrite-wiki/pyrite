@@ -20,6 +20,7 @@ and it needs no second container.
 """
 
 import os
+import socket
 import tempfile
 from pathlib import Path
 
@@ -97,10 +98,48 @@ def _teardown_postgres(engine, session):
     engine.dispose()
 
 
+_PG_PROBE: dict[str, str | None] = {}
+_PG_PROBE_SECONDS = 3
+
+
+def _pg_probe(url: str) -> str | None:
+    """One connect probe per session: why nothing answers at ``url``, or None.
+
+    Only "refused / unreachable / silent for a few seconds" is caught, at the
+    socket. A server that answers and then misbehaves is not this function's
+    business: that stays a failure in the test (see ``_setup_pg_backend``).
+    """
+    if url in _PG_PROBE:
+        return _PG_PROBE[url]
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(url)
+    port = parsed.port or 5432
+    host = parsed.host or "localhost"
+    try:
+        if host.startswith("/"):  # unix socket directory
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(_PG_PROBE_SECONDS)
+                sock.connect(f"{host}/.s.PGSQL.{port}")
+        else:
+            socket.create_connection((host, port), timeout=_PG_PROBE_SECONDS).close()
+        reason = None
+    except TimeoutError:
+        reason = "timed out"
+    except OSError as exc:
+        reason = "connection refused" if isinstance(exc, ConnectionRefusedError) else str(exc)
+    _PG_PROBE[url] = reason
+    return reason
+
+
 def _require_pg():
-    """Skip only when Postgres was never configured for this run."""
-    if not _pg_url():
+    """Skip when Postgres is not configured or nothing answers at its URL."""
+    url = _pg_url()
+    if not url:
         pytest.skip("PYRITE_TEST_PG_URL not set")
+    reason = _pg_probe(url)
+    if reason:
+        pytest.skip(f"Postgres at PYRITE_TEST_PG_URL is not answering ({reason})")
 
 
 def _setup_pg_backend(*kbs):

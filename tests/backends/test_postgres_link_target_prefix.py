@@ -30,9 +30,10 @@ def pre_980_engine():
     """A schema of its own whose `link` table has no `target_prefix`, as one
     created before #980 has. Suffixed with the xdist worker id, as
     `test_postgres_schema_scoping.py` does, so workers never share it."""
-    url = os.environ.get("PYRITE_TEST_PG_URL")
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from .conftest import _require_pg
+
+    _require_pg()  # skips when unset or when no server answers (#2166)
+    url = os.environ["PYRITE_TEST_PG_URL"]
     schema = f"pyrite_pre980_{os.environ.get('PYTEST_XDIST_WORKER', 'serial')}"
 
     admin = create_postgres_engine(url)

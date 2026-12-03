@@ -144,6 +144,12 @@ affected tests; the full suite is an explicit `PYRITE_PUSH_FULL=1` request.
 [CONTRIBUTING: Branches, hooks and pull requests](../../CONTRIBUTING.md#branches-hooks-and-pull-requests)
 is the current statement of the commit and push stages.
 
+**Amended 2026-12-03 (#2166).** The pre-push layer finishes locally in less
+time than CI or hands off to it. A change to `conftest.py`, pytest or hook
+config, CI workflows or shared fixtures no longer selects the full suite: the
+hook runs collection of every module, the core set and the selection, and says
+what it left to CI. A merge of `dev` is judged by the branch's own change.
+
 ### 3a. The value chain (amended 2026-09-18)
 
 Sharper rule for the table above, from running it for a day: **each step may

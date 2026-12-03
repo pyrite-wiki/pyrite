@@ -720,12 +720,21 @@ push one branch at a time when relying on the local hook. CI remains the gate.
 
 
 CI runs the same checks plus the full Python matrix, Postgres, the frontend
-build (Playwright runs only by hand, via workflow_dispatch; run `scripts/e2e.sh` locally for a `web/` change), so the pre-push run does not have to be perfect. If it
-fails in a test your change does not touch, re-run that test alone
-(`scripts/test-affected --run -- --lf`); if it passes, push with `--no-verify`
-and say so in the PR, and CI will decide. Name the test in the PR; if CI fails it too, it is a real failure your change caused, even in a test you did not touch. A failure in a test your change
-touches is a real failure: fix it. File an issue for a flaky test only if it
-fails that way again.
+build (Playwright runs only by hand, via workflow_dispatch; run `scripts/e2e.sh` locally for a `web/` change), so the pre-push run does not have to be perfect.
+The local check finishes in less time than CI, or it hands off to CI: when a
+change touches `conftest.py`, pytest or hook config, CI workflows or shared
+fixtures, it runs collection of every test module, the core set and the
+selection (never the full suite) and prints one line saying what it left to
+CI; a merge of `dev` is judged by the branch's own change; Postgres tests skip
+when no server answers at `PYRITE_TEST_PG_URL`. `PYRITE_PUSH_FULL=1` still
+runs everything.
+
+Never push with `--no-verify`. If the hook fails in a test your change does not
+touch, re-run that test alone (`scripts/test-affected --run -- --lf`) and push
+again once it passes, naming the test in the PR; if CI fails it too, it is a
+real failure your change caused, even in a test you did not touch. A failure in
+a test your change touches is a real failure: fix it. File an issue for a flaky
+test only if it fails that way again.
 
 **Claiming an issue:** before you spend more than an hour on an issue, say so
 on the issue: two or three lines on how you'll fix it and what test proves
