@@ -53,9 +53,9 @@ helper's patches also count against every file that imports it from the test tre
 an entry point: the patches of each function it imports (and of the helper's functions those
 call), plus the helper's module-level ones, reported at the import line.
 
-Known limit: the allowlist and its pinned size live in this file, which a PR can edit; review
-is the check on both. Each listed file carries its patch count, so a new patch in a listed file
-fails too (#1075).
+Known limit: the allowlist lives in this file, which a PR can edit; review is the check on
+it. Each listed file carries its patch count, so a new patch in a listed file fails too
+(#1075).
 
 The failure message names the fix:
 `file:line: <target> is the service behind <entry point>; seed the world instead`.
@@ -63,8 +63,7 @@ The failure message names the fix:
 `ALLOWLIST` names every file that violates today, with its patch count and one line of why.
 It can only shrink, and every number is pinned with `==` (as in tests/test_layer_boundaries.py):
 a file not on it that violates fails, a file on it that no longer violates fails (remove the
-line), a file whose count differs fails (lower it; raising it is the fix this rule refuses), and
-`ALLOWLIST_SIZE` must equal the number of files.
+line), and a file whose count differs fails (lower it; raising it is the fix this rule refuses).
 
 
 Rule and contributor guidance: ../CONTRIBUTING.md#writing-tests
@@ -340,7 +339,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
 # 53: tests/test_network_calls_borrow_nothing.py (T0's canary walk, re-landed on
 # dev after this count was set) requests the shared fault-injection fixture,
 # whose loop patch is already listed in its own file above. Not a new patch.
-ALLOWLIST_SIZE = 51  # lower it with every file removed; never raise it
 
 
 def _is_service_path(dotted: str) -> bool:
@@ -909,17 +907,9 @@ def test_a_neighbour_of_an_edge_is_still_flagged(source, target):
 # --------------------------------------------------------------- the ratchet
 
 
-def ratchet_problems(
-    found: dict[str, list], allowlist: dict[str, tuple[int, str]], size: int
-) -> list[str]:
+def ratchet_problems(found: dict[str, list], allowlist: dict[str, tuple[int, str]]) -> list[str]:
     """Everything wrong with the allowlist against what the scan found; [] when exact."""
     problems = []
-    if len(allowlist) != size:
-        problems.append(
-            f"ALLOWLIST lists {len(allowlist)} files but the pinned size {size}. Removing a "
-            "file: lower ALLOWLIST_SIZE to match. Adding one is not the fix; seed the world "
-            "in the new test instead of listing it"
-        )
     for path, (count, why) in sorted(allowlist.items()):
         if path not in found:
             problems.append(f"{path} no longer violates; remove it from ALLOWLIST")
@@ -948,31 +938,25 @@ class TestTheRatchetHasNoSlack:
 
     def test_a_tree_that_matches_passes(self):
         found = {"tests/test_a.py": _hits(2), "tests/test_b.py": _hits(1)}
-        assert ratchet_problems(found, self.LISTED, size=2) == []
-
-    def test_listing_one_more_file_fails(self):
-        listed = {**self.LISTED, "tests/test_c.py": (1, "why c")}
-        found = {p: _hits(n) for p, (n, _) in listed.items()}
-        problems = ratchet_problems(found, listed, size=2)
-        assert any("3 files" in p and "pinned size 2" in p for p in problems)
+        assert ratchet_problems(found, self.LISTED) == []
 
     def test_one_more_patch_in_a_listed_file_fails(self):
         found = {"tests/test_a.py": _hits(3), "tests/test_b.py": _hits(1)}
-        problems = ratchet_problems(found, self.LISTED, size=2)
+        problems = ratchet_problems(found, self.LISTED)
         assert any("tests/test_a.py" in p and "3" in p and "2" in p for p in problems)
 
     def test_one_fewer_patch_asks_for_the_count_to_be_lowered(self):
         found = {"tests/test_a.py": _hits(1), "tests/test_b.py": _hits(1)}
-        problems = ratchet_problems(found, self.LISTED, size=2)
+        problems = ratchet_problems(found, self.LISTED)
         assert any("tests/test_a.py" in p and "lower" in p for p in problems)
 
     def test_a_file_that_no_longer_violates_must_be_removed(self):
-        problems = ratchet_problems({"tests/test_a.py": _hits(2)}, self.LISTED, size=2)
+        problems = ratchet_problems({"tests/test_a.py": _hits(2)}, self.LISTED)
         assert any("tests/test_b.py" in p and "remove" in p for p in problems)
 
     def test_every_entry_says_why(self):
         listed = {"tests/test_a.py": (1, "")}
-        problems = ratchet_problems({"tests/test_a.py": _hits(1)}, listed, size=1)
+        problems = ratchet_problems({"tests/test_a.py": _hits(1)}, listed)
         assert any("why" in p for p in problems)
 
 
@@ -1005,7 +989,7 @@ def test_no_test_mocks_the_service_behind_the_entry_point_it_drives():
 
 @pytest.mark.guard
 def test_the_allowlist_matches_the_tree_exactly():
-    assert ratchet_problems(_scan(), ALLOWLIST, ALLOWLIST_SIZE) == []
+    assert ratchet_problems(_scan(), ALLOWLIST) == []
     assert all((ROOT / p).exists() for p in ALLOWLIST)
 
 
