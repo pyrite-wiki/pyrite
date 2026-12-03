@@ -352,6 +352,16 @@ class TestExportServiceCommit:
         assert str(non_git_kb["kb_path"]) not in raised.value.suggestion
         assert str(non_git_kb["kb_path"]) in raised.value.local_suggestion
 
+    def test_commit_kb_git_check_failure_is_not_not_a_git_repo(self, git_kb):
+        """#2054: a git that cannot answer is not "no repository": no git init advice."""
+        export_svc = git_kb["export_svc"]
+        with patch.object(GitService, "in_repository", return_value=None):
+            with pytest.raises(PyriteError) as raised:
+                export_svc.commit_kb("test-kb", message="Fail")
+        assert not isinstance(raised.value, NotAGitRepoError)
+        assert raised.value.error_code != "NOT_A_GIT_REPO"
+        assert str(git_kb["kb_path"]) not in str(raised.value)
+
     def test_commit_kb_specific_paths(self, git_kb):
         export_svc = git_kb["export_svc"]
         kb_path = git_kb["kb_path"]

@@ -279,14 +279,21 @@ class ExportService:
         Raises:
             KBNotFoundError: KB doesn't exist
             NotAGitRepoError: KB is not in a git repository (``NOT_A_GIT_REPO``)
+            PyriteError: git could not answer whether it is (not NOT_A_GIT_REPO)
         """
         from .git_service import GitService
 
         kb = self.config.require_kb(kb_name, db=self.db)  # the one resolver (#952)
         kb.refuse_writes()  # a read-only KB takes no write, its git state included
 
-        if not GitService.is_git_repo(kb.path):
+        # Three-state: NOT_A_GIT_REPO only when git positively says so. A git
+        # that cannot start or read the repository is not "no repository", and
+        # must not tell the caller to run ``git init`` in an existing one.
+        in_repo = GitService.in_repository(kb.path)
+        if in_repo is False:
             raise NotAGitRepoError(kb_name, kb.path)
+        if in_repo is None:
+            raise PyriteError(f"Could not check whether KB '{kb_name}' is in a git repository")
 
         success, result = GitService.commit(
             kb.path,
