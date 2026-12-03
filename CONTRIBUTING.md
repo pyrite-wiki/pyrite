@@ -482,6 +482,12 @@ ratchet-style list as a reviewer would, and register it when in doubt.
 The characterization `PINNED_*_COUNT` values are not
 registered; they stay hand-edited (maintainer decision, 2026-11-21).
 
+**A merge conflict in a baseline or allowlist** (a `*_baseline.txt` file, or a
+ratchet list in a test):
+1. Take dev's copy: `git fetch origin && git checkout origin/dev -- <file>`.
+2. Delete or lower only your own rows in it again, then `git add <file>`.
+3. Never keep your branch's copy: it brings back rows other pull requests removed.
+
 **Each tree is tested once.** A `--run` that passes on a clean tree (nothing
 uncommitted in tracked files, no untracked `.py` file, and no untracked or
 gitignored file under `pyrite/`, `tests/`, `extensions/`, `kb/` or `scripts/`
