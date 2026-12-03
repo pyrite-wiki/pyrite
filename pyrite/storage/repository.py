@@ -1310,7 +1310,7 @@ class KBRepository:
                 )
         return ""
 
-    def read_for_write(self, entry_id: str) -> tuple[Path, bytes] | None:
+    def read_for_write(self, entry_id: str, at: Path | None = None) -> tuple[Path, bytes] | None:
         """``(path, bytes)`` of the file holding ``entry_id``, or None.
 
         The base of an update (ADR-0042 decision 10, #955): the bytes the
@@ -1318,8 +1318,14 @@ class KBRepository:
         with, read once. The entry's model is parsed from the same bytes
         (``load_entry_from_bytes``), so the type's reading and the text it
         validates are one read of the file.
+
+        ``at`` is the path this caller already located for ``entry_id`` (an
+        update re-reading the file it has just published, #2074): the bytes
+        are read there, through the same reader, without locating the id
+        again, so the update parses its file once. The caller judges what the
+        bytes hold; a file gone from ``at`` raises ``FileNotFoundError``.
         """
-        file_path = self.find_file(entry_id)
+        file_path = at if at is not None else self.find_file(entry_id)
         if not file_path:
             return None
         try:

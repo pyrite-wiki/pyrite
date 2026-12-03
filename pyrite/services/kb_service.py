@@ -5194,9 +5194,11 @@ class KBService:
                 params,
             ).first()
             # The repository's reader, as the update's own read: inside the
-            # KB, one name.
+            # KB, one name. At the path this update published to, so the id
+            # is not located (parsed) a second time: an update parses its
+            # file once (tests/test_find_file_prefilter.py).
             try:
-                found = repo.read_for_write(row["id"])
+                found = repo.read_for_write(row["id"], at=path)
             except (OSError, PyriteError) as e:
                 logger.warning("Could not re-read %s before indexing it: %s", path, e)
                 found = None
@@ -5210,6 +5212,10 @@ class KBService:
             if now != published:
                 try:
                     newer = repo.load_entry_from_bytes(path, now)
+                    if newer.id != row["id"]:
+                        # The path now holds another entry (renamed by
+                        # hand): not this id's file to index.
+                        raise ValueError(f"it now holds '{newer.id}', not '{row['id']}'")
                     row = self._index_mgr.row_for(
                         newer, kb_name, path, content_hash=content_hash(now)
                     )
