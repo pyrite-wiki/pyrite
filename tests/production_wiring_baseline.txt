@@ -32,7 +32,6 @@ get_db 1 tests/test_kb_commit.py
 get_db 1 tests/test_kb_export_read_scoping.py
 get_db 1 tests/test_kb_write_guard_body.py
 get_db 2 tests/test_link_discover_empty.py
-get_db 1 tests/test_llm_usage_endpoints.py
 get_db 1 tests/test_mcp_routes.py
 get_db 3 tests/test_metadata_is_a_spelling_not_a_field.py
 get_db 1 tests/test_oauth_state_binding.py
@@ -64,7 +63,6 @@ get_db 1 tests/test_update_refuses_only_what_it_causes.py
 get_db 1 tests/test_update_walks_every_surface.py
 get_db 1 tests/test_version_history.py
 get_db 2 tests/test_version_service.py
-get_db 1 tests/test_wikilink_resolve_kb.py
 get_db 2 tests/test_write_pipeline.py
 get_db 1 tests/test_write_surface_parity.py
 load_config 1 extensions/journalism-investigation/tests/test_json_error_exit.py
@@ -79,7 +77,6 @@ load_config 2 tests/test_bulk_create_no_overwrite.py
 load_config 4 tests/test_ci_command.py
 load_config 2 tests/test_cli_commands.py
 load_config 4 tests/test_cli_context_db_kbs.py
-load_config 1 tests/test_cli_create_type_guard.py
 load_config 1 tests/test_cli_errors.py
 load_config 2 tests/test_cli_json_output.py
 load_config 2 tests/test_cli_outcome_write_path.py
@@ -95,7 +92,6 @@ load_config 3 tests/test_export_target_option.py
 load_config 1 tests/test_field_aliases.py
 load_config 2 tests/test_field_operations_on_every_surface.py
 load_config 4 tests/test_fields_every_format.py
-load_config 1 tests/test_frontmatter_body_cli.py
 load_config 2 tests/test_frontmatter_splitter.py
 load_config 1 tests/test_gates.py
 load_config 3 tests/test_get_reads_the_file.py
@@ -107,11 +103,8 @@ load_config 13 tests/test_init_command.py
 load_config 3 tests/test_init_templates_declare_task.py
 load_config 1 tests/test_install_hints.py
 load_config 1 tests/test_json_stdout.py
-load_config 2 tests/test_link_bulk_create.py
 load_config 2 tests/test_link_commands.py
-load_config 2 tests/test_link_mode_validation.py
 load_config 3 tests/test_link_relation_distinct.py
-load_config 2 tests/test_link_suggest.py
 load_config 6 tests/test_link_writers_append_one_item.py
 load_config 4 tests/test_metadata_is_a_spelling_not_a_field.py
 load_config 1 tests/test_one_name_per_field.py
@@ -134,13 +127,11 @@ load_config 1 tests/test_schema_validate_changed_scope.py
 load_config 1 tests/test_schema_validate_db_only_kb.py
 load_config 6 tests/test_search_contract.py
 load_config 2 tests/test_search_filters_across_modes.py
-load_config 2 tests/test_search_mode_validation.py
 load_config 2 tests/test_search_query_length_cap.py
 load_config 2 tests/test_search_verdict_on_every_surface.py
 load_config 1 tests/test_shipped_schemas_accept_workflows.py
 load_config 1 tests/test_software_template_fields.py
 load_config 2 tests/test_task_cli_create_fields.py
-load_config 1 tests/test_task_cli_create_title.py
 load_config 1 tests/test_task_cli_get.py
 load_config 2 tests/test_task_commands_registered_kbs.py
 load_config 1 tests/test_task_list_priority.py

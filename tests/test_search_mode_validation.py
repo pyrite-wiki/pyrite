@@ -6,22 +6,18 @@ must be refused with the three valid modes named -- never silently run as
 keyword, and never echoed back as the mode that ran.
 """
 
-import contextlib
 import json
-import tempfile
-from pathlib import Path
-from unittest.mock import patch
-
 import pytest
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
 from pyrite.exceptions import ValidationError
 from pyrite.server.mcp_server import PyriteMCPServer
 from pyrite.services.kb_service import KBService
 from pyrite.services.search_service import SearchService
-from pyrite.storage.database import PyriteDB
 
 #: The three modes the service must accept and name in its refusal (#917).
 VALID_MODES = ("keyword", "semantic", "hybrid")
@@ -30,30 +26,22 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def mode_env():
+def mode_env(tmp_path):
     """One KB with one entry, enough to reach the mode check."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        kb_path = tmpdir / "kb"
-        kb_path.mkdir()
-        kb = KBConfig(name="rs", path=kb_path, kb_type=KBType.GENERIC)
-        config = PyriteConfig(
-            knowledge_bases=[kb], settings=Settings(index_path=tmpdir / "index.db")
-        )
-        db = PyriteDB(tmpdir / "index.db")
-        svc = KBService(config, db)
+    kb_path = tmp_path / "kb"
+    kb_path.mkdir()
+    kb = KBConfig(name="rs", path=kb_path, kb_type=KBType.GENERIC)
+    world = build_world(tmp_path, kbs=[kb], rest=False)
+    try:
+        svc = KBService(world.config, world.db)
         svc.create_entry("rs", "hello", "Hello World", body="x", entry_type="note", tags=["greet"])
-        yield {"config": config, "db": db, "tmpdir": tmpdir}
-        db.close()
+        yield {"config": world.config, "db": world.db, "tmpdir": tmp_path, "world": world}
+    finally:
+        world.close()
 
 
-@contextlib.contextmanager
 def _patch_config(env):
-    # search_commands binds load_config into its own namespace
-    # (from ..config import load_config), so patch it there.
-    with patch("pyrite.cli.search_commands.load_config", return_value=env["config"]):
-        with patch("pyrite.cli.context.load_config", return_value=env["config"]):
-            yield
+    return env["world"].pointed()
 
 
 class TestUnknownModeRefused:
