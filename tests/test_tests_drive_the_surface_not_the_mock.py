@@ -336,11 +336,7 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
 # 53: tests/test_network_calls_borrow_nothing.py (T0's canary walk, re-landed on
 # dev after this count was set) requests the shared fault-injection fixture,
 # whose loop patch is already listed in its own file above. Not a new patch.
-<<<<<<< HEAD
-ALLOWLIST_SIZE = 51  # lower it with every file removed; never raise it
-=======
-ALLOWLIST_SIZE = 51  # lower it with every file removed; never raise it
->>>>>>> upstream/dev
+ALLOWLIST_SIZE = 50  # lower it with every file removed; never raise it
 
 
 def _is_service_path(dotted: str) -> bool:
