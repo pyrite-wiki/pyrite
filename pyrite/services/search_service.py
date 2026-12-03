@@ -26,7 +26,6 @@ from ..exceptions import (
     caller_owned,
     outside_text,
 )
-from ..storage.backends.base_backend import kb_names_clause
 from ..storage.errors import storage_error_from
 from ..storage.virtual_tables import EMBEDDED_PARTS, KEYWORD_SEARCHED_PARTS
 from ..utils.kb_files import entries_for_caller
@@ -1143,6 +1142,10 @@ class SearchService:
         caller cannot read is never named. The hint names ``listing``'s way
         to list the entries carrying the tag, which search does not read.
         """
+        # Imported here: the backend module pulls in sqlalchemy, which the CLI
+        # entry points must not load (tests/test_cli_import_performance.py).
+        from ..storage.backends.base_backend import kb_names_clause
+
         name = query.strip()
         if not name:
             return

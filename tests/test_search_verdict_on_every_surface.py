@@ -89,15 +89,19 @@ def env(tmp_path, monkeypatch):
         db.close()
 
 
-def cli(env, *args):
+def invoke(config, argv, **kwargs):
+    """Run the CLI with ``config`` as its loaded config."""
     from pyrite.cli import app
 
-    config = env["config"]
     with (
         patch("pyrite.cli.context.load_config", return_value=config),
         patch("pyrite.cli.search_commands.load_config", return_value=config),
     ):
-        result = CliRunner().invoke(app, ["search", *args, "--format", "json"])
+        return CliRunner().invoke(app, argv, **kwargs)
+
+
+def cli(env, *args):
+    result = invoke(env["config"], ["search", *args, "--format", "json"])
     assert result.exit_code == 0, result.output
     return json.loads(result.stdout)
 
@@ -591,21 +595,17 @@ class TestAMissOnATagNamesTheListing:
     @pytest.mark.parametrize("output_format", ["rich", "json"])
     @pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
     def test_the_cli_prints_the_hint(self, tagged, batch, output_format):
-        from pyrite.cli import app
-
-        config = tagged["config"]
         if batch:
             argv = ["search", "--batch", "-", "-k", OPEN, "--mode", "keyword"]
             stdin = json.dumps([{"query": self.TAG}])
         else:
             argv, stdin = ["search", self.TAG, "-k", OPEN, "--mode", "keyword"], None
-        with (
-            patch("pyrite.cli.context.load_config", return_value=config),
-            patch("pyrite.cli.search_commands.load_config", return_value=config),
-        ):
-            result = CliRunner().invoke(
-                app, [*argv, "--format", output_format], input=stdin, terminal_width=200
-            )
+        result = invoke(
+            tagged["config"],
+            [*argv, "--format", output_format],
+            input=stdin,
+            terminal_width=200,
+        )
         assert result.exit_code == 0, result.output
         said = f'"zebrafish" is a tag in open (1 entry). Try: {self.LISTING["cli"]}'
         if output_format == "json":
@@ -618,10 +618,7 @@ class TestAMissOnATagNamesTheListing:
         assert said in text
 
     def test_each_suggested_listing_runs_and_finds_the_entry(self, tagged):
-        from pyrite.cli import app
-
-        with patch("pyrite.cli.context.load_config", return_value=tagged["config"]):
-            result = CliRunner().invoke(app, self.LISTING["cli"].split()[1:])
+        result = invoke(tagged["config"], self.LISTING["cli"].split()[1:])
         assert result.exit_code == 0, result.output
         assert [e["id"] for e in json.loads(result.stdout)["entries"]] == ["hello"]
 
