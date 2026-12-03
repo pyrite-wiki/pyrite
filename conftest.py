@@ -134,11 +134,16 @@ def pytest_collection_modifyitems(config, items):
     collection_modifyitems), whichever order plugins registered in.
     """
     from tests.experimental_surface import is_experimental
+    from tests.tooling_surface import is_tooling
 
     marker = pytest.mark.experimental
+    tooling = pytest.mark.tooling
     for item in items:
         if is_experimental(item.nodeid):
             item.add_marker(marker)
+        # #2066: process-tooling tests, from tests/tooling_surface.py.
+        if is_tooling(item.nodeid):
+            item.add_marker(tooling)
 
 
 def _deselects_experimental(config) -> bool:
