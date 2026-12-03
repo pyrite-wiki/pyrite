@@ -11,15 +11,14 @@ Regression coverage for
 """
 
 import json
-import tempfile
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.services.task_service import TaskService
 from pyrite.storage.database import PyriteDB
 
@@ -27,31 +26,23 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def task_cli_env():
-    """Temp task KB wired into a patched load_config for CLI invocation."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        tasks_path = tmpdir / "tasks-kb"
-        (tasks_path / "tasks").mkdir(parents=True)
+def task_cli_env(tmp_path):
+    """Temp task KB wired through a real world config for CLI invocation."""
+    tasks_path = tmp_path / "tasks-kb"
+    (tasks_path / "tasks").mkdir(parents=True)
 
-        kb_config = KBConfig(
-            name="test-tasks", path=tasks_path, kb_type="task", description="Test task KB"
-        )
-        config = PyriteConfig(
-            knowledge_bases=[kb_config],
-            settings=Settings(index_path=tmpdir / "index.db"),
-        )
-        db = PyriteDB(config.settings.index_path)
-        db.register_kb(
-            name="test-tasks", kb_type="task", path=str(tasks_path), description="Test task KB"
-        )
-        svc = TaskService(config, db)
+    kb_config = KBConfig(
+        name="test-tasks", path=tasks_path, kb_type="task", description="Test task KB"
+    )
+    world = build_world(tmp_path, kbs=[kb_config], rest=False)
+    try:
+        svc = TaskService(world.config, world.db)
         created = svc.create_task(kb_name="test-tasks", title="CLI lookup task")
         task_id = created["entry_id"]
-        db.close()
-
-        with patch("pyrite.cli.context.load_config", return_value=config):
-            yield {"config": config, "task_id": task_id}
+        with world.pointed():
+            yield {"config": world.config, "task_id": task_id}
+    finally:
+        world.close()
 
 
 @pytest.mark.cli

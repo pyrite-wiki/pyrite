@@ -707,7 +707,9 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         WRITER,
         ["cli_link", "mcp_link", "bulk_link"],
     ),
-    "pyrite/services/kb_service.py::KBService.claim_entry": (
+    # claim_entry's strict load, ahead of the index row's compare-and-swap (also
+    # the read `_undo_claim_swap` rebuilds the row from; it writes no file)
+    "pyrite/services/kb_service.py::KBService._claim_file": (
         WRITER,
         ["cli_task_claim", "mcp_task_claim", "cli_task_start", "mcp_task_start"],
     ),
@@ -825,6 +827,13 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "export and the daily note: propagates or counts",
     ),
     "pyrite/services/qa_fix_service.py::QAFixService._load": (READER, "no callers"),
+    # after an update's publish, the file as it is under the index lock (#2074,
+    # fix round 2); it writes no file, and a file it cannot load leaves the
+    # published row stored
+    "pyrite/services/kb_service.py::KBService._index_published_row": (
+        READER,
+        "indexes the file as it is now",
+    ),
     "pyrite/services/qa_service.py::QAService._check_file_values": (
         READER,
         "qa validation reports the file",

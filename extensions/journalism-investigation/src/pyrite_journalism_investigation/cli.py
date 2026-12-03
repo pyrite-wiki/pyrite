@@ -10,6 +10,7 @@ from rich.table import Table
 
 from pyrite.cli.context import require_kb
 from pyrite.cli.output import cli_console, output_format_choice, path_line
+from pyrite.cli.search_commands import _iso_date
 from pyrite.config import load_config
 from pyrite.exceptions import QueryTooLongError
 
@@ -27,6 +28,17 @@ def _validate_direction(value: str) -> str:
     raise typer.BadParameter(
         f"unknown direction {value!r}; choose one of: {', '.join(_MONEY_FLOW_DIRECTIONS)}"
     )
+
+
+def _optional_iso_date(value: str) -> str:
+    """Callback for ``--from``/``--to``: the core ``YYYY-MM-DD`` check
+    (#2019), with this extension's default (``""``, no bound) kept legal
+    (#2102). The index filters dates as text, so any other string filtered
+    as text and answered wrongly with exit 0; refused here, before the
+    query runs."""
+    if value == "":
+        return value
+    return _iso_date(value)
 
 
 investigation_app = typer.Typer(help=f"{_EXPERIMENTAL_NOTICE}\n\nJournalism investigation commands")
@@ -71,8 +83,12 @@ def _get_plugin_with_db(*kbs: object, output_format: str = "rich"):
 @investigation_app.command("timeline")
 def timeline(
     kb_name: str = typer.Option(..., "--kb", "-k", help="KB name"),
-    from_date: str = typer.Option("", "--from", help="Start date (YYYY-MM-DD)"),
-    to_date: str = typer.Option("", "--to", help="End date (YYYY-MM-DD)"),
+    from_date: str = typer.Option(
+        "", "--from", callback=_optional_iso_date, help="Start date (YYYY-MM-DD)"
+    ),
+    to_date: str = typer.Option(
+        "", "--to", callback=_optional_iso_date, help="End date (YYYY-MM-DD)"
+    ),
     actor: str = typer.Option("", "--actor", help="Filter by actor name"),
     event_type: str = typer.Option(
         "", "--type", help="Filter by type: investigation_event, transaction, legal_action"
@@ -182,8 +198,12 @@ def sources(
     classification: str = typer.Option(
         "", "--classification", help="Filter: public, leaked, foia, etc."
     ),
-    from_date: str = typer.Option("", "--from", help="Start date (YYYY-MM-DD)"),
-    to_date: str = typer.Option("", "--to", help="End date (YYYY-MM-DD)"),
+    from_date: str = typer.Option(
+        "", "--from", callback=_optional_iso_date, help="Start date (YYYY-MM-DD)"
+    ),
+    to_date: str = typer.Option(
+        "", "--to", callback=_optional_iso_date, help="End date (YYYY-MM-DD)"
+    ),
     limit: int = typer.Option(50, "--limit", min=1, help="Max results"),
     output_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
@@ -721,8 +741,12 @@ def money_flow(
         help="Flow direction: outbound, inbound, or both",
     ),
     hops: int = typer.Option(3, "--hops", min=1, help="Max transaction hops to follow"),
-    from_date: str = typer.Option("", "--from", help="Start date (YYYY-MM-DD)"),
-    to_date: str = typer.Option("", "--to", help="End date (YYYY-MM-DD)"),
+    from_date: str = typer.Option(
+        "", "--from", callback=_optional_iso_date, help="Start date (YYYY-MM-DD)"
+    ),
+    to_date: str = typer.Option(
+        "", "--to", callback=_optional_iso_date, help="End date (YYYY-MM-DD)"
+    ),
     output_json: bool = typer.Option(False, "--json", help="Output as JSON"),
 ):
     """Trace money flows for an entity through transaction chains."""

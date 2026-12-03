@@ -201,10 +201,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         2,
         "behind CliRunner: url_checker.URLChecker.check_url, url_checker.URLChecker.collect_urls",
     ),
-    "tests/test_kb_bulk_create_description.py": (
-        1,
-        "behind PyriteMCPServer, _dispatch_tool: kb_service.build_entry",
-    ),
     "tests/test_kb_export_read_scoping.py": (
         3,
         "behind TestClient: export_service.ExportService.export_kb_to_repo; and, through "

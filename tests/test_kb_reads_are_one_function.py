@@ -151,6 +151,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"KBFiles.read_bytes": 1},
         "KBFiles.read_bytes of a worktree overlay's file",
     ),
+    ("pyrite/services/kb_service.py", "KBService._index_published_row"): (
+        {"KBFiles.read_bytes": 1},
+        "KBFiles.read_bytes of the file an update just published, re-read under the index lock",
+    ),
     ("pyrite/services/kb_service.py", "KBService._pending_from_status"): (
         {"KBFiles.present": 2},
         "KBFiles.present, bound once",
@@ -748,7 +752,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 62,
+    "DECIDED_INSIDE": 63,
     "SAME_ANSWER": 22,
     "NOT_A_KB_FILE": 66,
     "LOCAL_ONLY": 7,
