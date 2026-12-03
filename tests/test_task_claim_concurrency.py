@@ -414,6 +414,98 @@ class TestClaimDecidesOnTheFile:
         assert path.read_bytes() == released
         assert _index_row(db, task_id) == {"status": "claimed", "assignee": "agent-A"}
 
+    def test_a_claim_between_a_reset_publish_and_its_row_write_is_kept(
+        self, concurrency_env, monkeypatch
+    ):
+        """The interleaving behind the intermittent red of
+        `test_stale_claim_reset_races_an_active_claimer[plain folder]`
+        (#2074, fix round 2), made deterministic. The reset publishes `open`;
+        before it writes its row, agent:racer claims: the row (still
+        `in_progress`) is behind the file, so the racer rebuilds it, wins the
+        swap and publishes `claimed`. The reset's row write, after its
+        publish, must not put back `open` over the racer's claim: once both
+        calls return, the row says what the file says."""
+        import pyrite.services.kb_service as kb_service_module
+        from pyrite.services.acting import OPERATOR, acting_as
+        from pyrite.storage.repository import KBRepository
+
+        svc, db, config = concurrency_env["svc"], concurrency_env["db"], concurrency_env["config"]
+        task_id = svc.create_task(kb_name="test-tasks", title="Stale claim")["entry_id"]
+        svc.claim_task(task_id, "test-tasks", "agent:original")
+        svc.update_task(task_id, "test-tasks", status="in_progress")
+
+        racer_db = PyriteDB(config.settings.index_path)
+        racer = TaskService(config, racer_db)
+        publish = kb_service_module.publish_entry_text
+        claims: list[dict] = []
+
+        def publish_then_the_racer_claims(path, text, **kwargs):
+            locked = publish(path, text, **kwargs)
+            if not claims and "status: open" in text:
+                # The reset's file is out, its row not yet written.
+                claims.append(racer.claim_task(task_id, "test-tasks", "agent:racer"))
+            return locked
+
+        monkeypatch.setattr(kb_service_module, "publish_entry_text", publish_then_the_racer_claims)
+        try:
+            with acting_as(OPERATOR):
+                reset = svc.reset_task(task_id, "test-tasks", reason="stale worker")
+        finally:
+            racer_db.close()
+
+        assert reset["reset"] is True, reset
+        assert claims and claims[0]["claimed"] is True, claims
+        entry = KBRepository(concurrency_env["kb_config"]).load(task_id)
+        assert (entry.status, entry.assignee) == ("claimed", "agent:racer")
+        assert _index_row(db, task_id) == {"status": "claimed", "assignee": "agent:racer"}
+
+    def test_a_reset_row_write_does_not_undo_a_swap_in_flight_on_its_bytes(
+        self, concurrency_env, monkeypatch
+    ):
+        """The reset publishes `open`; before it writes its row, agent-A
+        rebuilds the row from that file and wins the swap, and has yet to
+        publish. The reset's row write must keep A's swap: putting `open`
+        back would let a second claimer win the mutex too (#2074, fix round 2)."""
+        import pyrite.services.kb_service as kb_service_module
+        from sqlalchemy import text
+
+        from pyrite.services.acting import OPERATOR, acting_as
+        from pyrite.storage.index import content_hash
+
+        svc, db = concurrency_env["svc"], concurrency_env["db"]
+        task_id = svc.create_task(kb_name="test-tasks", title="Stale claim")["entry_id"]
+        svc.claim_task(task_id, "test-tasks", "agent:original")
+        svc.update_task(task_id, "test-tasks", status="in_progress")
+
+        publish = kb_service_module.publish_entry_text
+        swapped: list[str] = []
+
+        def publish_then_a_swaps(path, text_, **kwargs):
+            locked = publish(path, text_, **kwargs)
+            if not swapped and "status: open" in text_:
+                # A's rebuild from the reset's file, then A's swap.
+                swapped.append(content_hash(path.read_bytes()))
+                db.session.execute(
+                    text(
+                        "UPDATE entry SET status = 'claimed', assignee = 'agent-A', "
+                        "content_hash = :hash WHERE id = :id"
+                    ),
+                    {"id": task_id, "hash": swapped[0]},
+                )
+                db.session.commit()
+            return locked
+
+        monkeypatch.setattr(kb_service_module, "publish_entry_text", publish_then_a_swaps)
+        with acting_as(OPERATOR):
+            reset = svc.reset_task(task_id, "test-tasks", reason="stale worker")
+        monkeypatch.undo()
+
+        assert reset["reset"] is True, reset
+        assert swapped, "the reset never published"
+        assert _index_row(db, task_id) == {"status": "claimed", "assignee": "agent-A"}
+        second = svc.claim_task(task_id, "test-tasks", "agent-B")
+        assert second["claimed"] is False, second
+
     @pytest.mark.control(reason="a missing status was open before this change too")
     def test_a_file_with_no_status_is_open(self, concurrency_env):
         svc, db = concurrency_env["svc"], concurrency_env["db"]

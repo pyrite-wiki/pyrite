@@ -2855,7 +2855,7 @@ class KBService:
             path=str(kb_config.path),
             description=kb_config.description,
         )
-        self._index_mgr.index_row(row, path)
+        self._index_published_row(repo, kb_name, row, path, new_bytes)
         self._auto_embed(new_entry.id, kb_name)
         self._run_hooks("after_save", new_entry, hook_ctx)
         return WriteResult(
@@ -5132,6 +5132,89 @@ class KBService:
         )
         session.commit()
         return result.rowcount > 0
+
+    def _index_published_row(
+        self,
+        repo: KBRepository,
+        kb_name: str,
+        row: dict[str, Any],
+        path: Path,
+        published: bytes,
+    ) -> None:
+        """Store the index row of the bytes an update has just published, as
+        the file is when the row is written, not as it was at the publish
+        (#2074, fix round 2).
+
+        Between a publish and its row write another writer can publish and
+        index the same file: outside a git work tree there is no lock at all,
+        and in one the momentary lock covers only the replace. A claim racing
+        a reset is the case: the reset publishes ``open``; the claim finds the
+        row (still ``in_progress``) behind that file, rebuilds it, wins the
+        swap and publishes ``claimed``; then the reset's row write used to put
+        ``open`` back over the claim, so the row said ``open`` and the file
+        ``claimed``. The reset may also land while the claim's swap is in
+        flight (the row says ``claimed``, built from the reset's own bytes):
+        writing ``open`` there would hand the mutex to a second claimer.
+
+        So the decision is made under the index's write lock (SQLite: the
+        database's write lock; Postgres: the row's lock), taken by a no-op
+        guard statement and held to the row's commit, and it is made on the
+        file read under that lock:
+
+        - the row's ``content_hash`` is already the file's: the row was built
+          from these bytes (by a claim's rebuild, then perhaps swapped, or by
+          a sync) and is left as it is;
+        - the file is still ``published``: this update's row is stored;
+        - the file has moved on: the row is rebuilt from the file as it is
+          now, never from the bytes this update published. If those bytes
+          cannot be indexed, this update's row is stored, as before, and the
+          fault is logged; the file's own writer re-indexes it.
+
+        Every publisher writes its row this way, so the last row written
+        reflects the last file published, in either order. In a change set
+        the index is the overlay's and the row is stored as before.
+        """
+        from sqlalchemy import text
+
+        if getattr(self.db, "is_change_set", False):
+            self._index_mgr.index_row(row, path)
+            return
+        session = self.db.session
+        params = {"entry_id": row["id"], "kb_name": kb_name}
+        session.execute(
+            text("UPDATE entry SET status = status WHERE id = :entry_id AND kb_name = :kb_name"),
+            params,
+        )
+        try:
+            seen = session.execute(
+                text("SELECT content_hash FROM entry WHERE id = :entry_id AND kb_name = :kb_name"),
+                params,
+            ).first()
+            try:
+                now = path.read_bytes()
+            except OSError as e:
+                logger.warning("Could not re-read %s before indexing it: %s", path, e)
+                now = published
+            if seen is not None and (seen[0] or "") == content_hash(now):
+                session.rollback()
+                return
+            if now != published:
+                try:
+                    newer = repo.load_entry_from_bytes(path, now)
+                    row = self._index_mgr.row_for(
+                        newer, kb_name, path, content_hash=content_hash(now)
+                    )
+                except (PyriteError, ValueError) as e:
+                    logger.warning(
+                        "%s changed after this update published it and cannot be indexed "
+                        "as it is now (%s); storing the published row",
+                        path,
+                        e,
+                    )
+            self._index_mgr.index_row(row, path)  # commits
+        except Exception:
+            session.rollback()
+            raise
 
     def _index_row_from_file(self, kb_name: str, row: dict[str, Any], path: Path) -> None:
         """Store ``row``, built by ``row_for`` from the file at ``path``."""
