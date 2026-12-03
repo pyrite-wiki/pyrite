@@ -264,6 +264,10 @@ def kb_discover(
     not_indexed: list[tuple[str, str]] = []
     indexed_counts: list[tuple[str, int]] = []
     if add:
+        import sqlite3
+
+        from sqlalchemy.exc import SQLAlchemyError
+
         from ..exceptions import KBAlreadyExistsError
 
         with cli_registry_context() as (_, _, svc, registry):
@@ -281,14 +285,19 @@ def kb_discover(
                         continue  # Already registered, including duplicate discovered names.
                     except (PyriteError, ValueError) as exc:
                         _kb_error(exc, output_format)
+                    # The KB is registered; a failure here leaves only the index missing,
+                    # which the row, stderr and the exit code say (#1861).
                     try:
-                        row["entries_indexed"] = svc.index_kb(kb.name)
-                        indexed_counts.append((kb.name, row["entries_indexed"]))
-                    except Exception as exc:  # the KB is registered; the index is what is missing
+                        count = svc.index_kb(kb.name)
+                    except (PyriteError, OSError, sqlite3.Error, SQLAlchemyError) as exc:
                         logger.warning("Indexing failed for %s", kb.name, exc_info=True)
+                        reason = str(exc) or type(exc).__name__
                         row["entries_indexed"] = 0
-                        row["indexing_error"] = str(exc) or type(exc).__name__
-                        not_indexed.append((kb.name, row["indexing_error"]))
+                        row["indexing_error"] = reason
+                        not_indexed.append((kb.name, reason))
+                    else:
+                        row["entries_indexed"] = count
+                        indexed_counts.append((kb.name, count))
 
     # The requested write must finish before any presentation branch can return.
     formatted = _format_output(data, output_format)

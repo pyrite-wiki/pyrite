@@ -205,33 +205,77 @@ def cli_db_context(
         db.close()
 
 
-def stale_index_warnings(config: PyriteConfig, db: PyriteDB, kb_name: str | None) -> list[dict]:
-    """One warning per KB whose files on disk are newer than its index.
+def stale_kb_names(config: PyriteConfig, db: PyriteDB, kb_names: list[str] | None) -> list[str]:
+    """The KBs, of ``kb_names`` (every KB when None), whose files are newer than the index.
 
-    The probe CLI search runs (``KBService.stale_kbs``, a cheap mtime walk):
-    a KB registered and never indexed, with files on disk, is stale; a KB
-    with no files never is. Scoped to ``kb_name`` when given. Best-effort: a
-    probe that fails answers no warnings, never a broken read.
+    The one staleness probe the CLI reads before it answers (#1861): `search`
+    and an empty `sw` list both ask here (``KBService.stale_kbs``, a cheap
+    mtime walk). A KB registered and never indexed, with files on disk, is
+    stale; a KB with no files never is. Failures propagate: each caller says
+    what a failed probe means for its answer.
     """
-    try:
-        from ..services.kb_service import KBService
-
-        stale = KBService(config, db).stale_kbs(kb_name)
-    except Exception:
-        logger.debug("Staleness probe failed; continuing", exc_info=True)
+    _ensure_lazy("KBService")
+    if kb_names is not None and not kb_names:
         return []
-    return [
-        {
-            "kb": name,
-            "reason": "index_stale",
-            "message": (
-                f"The index has not read every file of KB '{name}' (a file on disk is "
-                f"newer than the index), so this answer may be missing entries. "
-                f"Run `pyrite index sync` to refresh."
-            ),
-        }
-        for name in stale
-    ]
+    return KBService(config, db).stale_kbs(kb_names=kb_names)
+
+
+def stale_index_message(kb_names: list[str]) -> str:
+    """The stderr warning for KBs whose index is behind their files."""
+    return (
+        f"[yellow]Warning:[/yellow] index may be stale for: {', '.join(kb_names)} "
+        f"(a file on disk is newer than the index). Results could be out "
+        f"of date — run [cyan]pyrite index sync[/cyan] to refresh."
+    )
+
+
+def _kbs_that_hold(config: PyriteConfig, entry_types: tuple[str, ...]) -> list[str]:
+    """The KBs an unscoped read of ``entry_types`` reads: those whose kb.yaml
+    declares one of them, or whose KB type's plugins supply one. A KB whose
+    kb.yaml cannot be read is left out (`kb list` names it)."""
+    from ..plugins import get_registry
+
+    registry = get_registry()
+    wanted = set(entry_types)
+    names = []
+    for kb in config.all_kbs():
+        try:
+            schema = kb.kb_schema
+        except PyriteError:
+            continue
+        declared = set(schema.declared_types()) if schema else set()
+        supplied = set(registry.get_all_entry_types_for_kb(kb.kb_type or "generic"))
+        if wanted & (declared | supplied):
+            names.append(kb.name)
+    return names
+
+
+def warn_if_empty_answer_is_stale(kb_name: str | None, entry_types: tuple[str, ...]) -> None:
+    """After a read found nothing, warn on stderr when the index is behind the files.
+
+    An empty answer is a claim that none exist (#1861: a clone registered and
+    never indexed answered `[]` for files on disk). The answer itself is not
+    changed, so stdout keeps its shape (maintainer decision on #2158, option
+    B). Scoped to the KBs the read covered: ``kb_name`` when given, else the
+    KBs that hold ``entry_types``. A probe that cannot run adds no warning.
+    """
+    _ensure_lazy("PyriteDB", "SQLAlchemyError")
+    try:
+        config = load_config()
+        db = PyriteDB(config.settings.index_path)
+        try:
+            db.merge_registered_kbs(config)
+            scope = [kb_name] if kb_name else _kbs_that_hold(config, entry_types)
+            stale = stale_kb_names(config, db, scope)
+        finally:
+            db.close()
+    except (OSError, sqlite3.Error, SQLAlchemyError, PyriteError):
+        logger.debug("Staleness probe failed after an empty answer", exc_info=True)
+        return
+    if stale:
+        from .output import cli_console
+
+        cli_console(stderr=True).print(stale_index_message(stale))
 
 
 def open_index_db(config: PyriteConfig) -> PyriteDB:

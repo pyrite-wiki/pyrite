@@ -20,7 +20,7 @@ Paste this block into your repository's `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md
 
 Why each line is there:
 
-- **Fresh clones have files on disk, not an index.** The registry and the SQLite index live outside the repository (`~/.pyrite/`). `pyrite kb discover --add` registers the KB with the type its `kb.yaml` names and indexes it; if indexing fails it says so and names `pyrite index sync`. A `pyrite sw` list that finds nothing on a KB whose index is behind its files carries a warning naming `pyrite index sync` (JSON: `warnings` beside `"items": []`), not a bare `[]`.
+- **Fresh clones have files on disk, not an index.** The registry and the SQLite index live outside the repository (`~/.pyrite/`). `pyrite kb discover --add` registers the KB with the type its `kb.yaml` names and indexes it; if indexing fails it says so and names `pyrite index sync`. A `pyrite sw` list that finds nothing on a KB whose index is behind its files still prints `[]`, with a `Warning: index may be stale` line on stderr naming `pyrite index sync`: read stderr before trusting an empty answer.
 - **Component backlinks surface governing ADRs.** Reading a component and its backlinks before editing a module tells a fresh session *why* the code is shaped that way without re-explaining it in chat.
 - **The CLI validates every write.** Writing through `pyrite create`, `pyrite update`, `pyrite link`, and `pyrite sw` keeps frontmatter valid against `kb/kb.yaml` and updates the index in one step (see [Agent write path](agent-write-path.md) and [JSON contracts](json-contracts.md)).
 

@@ -85,42 +85,24 @@ def _json_output(items: list[dict]) -> None:
     print(json.dumps(items, separators=(",", ":"), default=str))
 
 
-def _answer_none(kb_name: str | None, fmt: str, message: str) -> None:
+def _answer_none(kb_name: str | None, fmt: str, message: str, entry_types: tuple[str, ...]) -> None:
     """Every `sw` list read that found nothing answers through here (#1861).
 
-    An empty answer is a claim that none exist, so it is checked against the
-    files first, with the staleness probe CLI search runs
-    (``stale_index_warnings``): when the index is behind the files of the KB
-    read (a clone that was registered and never indexed, a hand edit), JSON
-    answers ``{"items": [], "warnings": [...]}`` and rich adds a warning, each
-    naming ``pyrite index sync``. A KB with no files answers ``[]`` quietly.
-    ``tests/.../test_clone_discover_indexes_and_keeps_type.py`` fails when a
+    The answer keeps its shape: ``[]`` in JSON, ``message`` in rich. An empty
+    answer is a claim that none exist, so it is then checked against the files
+    (``warn_if_empty_answer_is_stale``, the probe `search` runs): when the
+    index is behind the files of a KB the read covered (``kb_name``, else the
+    KBs that hold ``entry_types``), a warning naming `pyrite index sync` goes
+    to stderr. ``test_clone_discover_indexes_and_keeps_type.py`` fails when a
     verb prints an empty answer of its own.
     """
-    from pyrite.cli.context import stale_index_warnings
-    from pyrite.storage.database import PyriteDB
-
-    warnings: list[dict] = []
-    try:
-        config = load_config()
-        db = PyriteDB(config.settings.index_path)
-        try:
-            db.merge_registered_kbs(config)
-            warnings = stale_index_warnings(config, db, kb_name)
-        finally:
-            db.close()
-    except Exception:  # the probe is best-effort; the empty answer still prints
-        logger.debug("Staleness probe failed for an empty sw answer", exc_info=True)
+    from pyrite.cli.context import warn_if_empty_answer_is_stale
 
     if fmt == "json":
-        if warnings:
-            _json_output({"items": [], "warnings": warnings})  # type: ignore[arg-type]
-        else:
-            _json_output([])
-        return
-    console.print(f"[dim]{message}[/dim]")
-    for warning in warnings:
-        console.print(f"[yellow]Warning:[/yellow] {warning['message']}")
+        _json_output([])
+    else:
+        console.print(f"[dim]{message}[/dim]")
+    warn_if_empty_answer_is_stale(kb_name, entry_types)
 
 
 @sw_app.command("adrs")
@@ -170,7 +152,7 @@ def sw_adrs(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            _answer_none(kb_name, fmt, "No ADRs found.")
+            _answer_none(kb_name, fmt, "No ADRs found.", ("adr",))
             return
 
         if fmt == "json":
@@ -460,7 +442,7 @@ def sw_backlog(
 
     items = result.get("items", [])
     if not items:
-        _answer_none(kb_name, fmt, "No backlog items found.")
+        _answer_none(kb_name, fmt, "No backlog items found.", ("backlog_item",))
         return
 
     if fmt == "json":
@@ -514,7 +496,7 @@ def sw_epics(
     epics = result.get("epics", [])
 
     if not epics:
-        _answer_none(kb_name, fmt, "No epics found.")
+        _answer_none(kb_name, fmt, "No epics found.", ("backlog_item",))
         return
 
     if fmt == "json":
@@ -677,7 +659,12 @@ def sw_standards(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            _answer_none(kb_name, fmt, "No standards found.")
+            _answer_none(
+                kb_name,
+                fmt,
+                "No standards found.",
+                ("standard", "programmatic_validation", "development_convention"),
+            )
             return
 
         if fmt == "json":
@@ -736,7 +723,9 @@ def sw_validations(
             rows = [r for r in rows if r["_meta"].get("category", "") == category]
 
         if not rows:
-            _answer_none(kb_name, fmt, "No programmatic validations found.")
+            _answer_none(
+                kb_name, fmt, "No programmatic validations found.", ("programmatic_validation",)
+            )
             return
 
         if fmt == "json":
@@ -793,7 +782,9 @@ def sw_conventions(
             rows = [r for r in rows if r["_meta"].get("category", "") == category]
 
         if not rows:
-            _answer_none(kb_name, fmt, "No development conventions found.")
+            _answer_none(
+                kb_name, fmt, "No development conventions found.", ("development_convention",)
+            )
             return
 
         if fmt == "json":
@@ -1040,7 +1031,7 @@ def sw_milestones(
             rows = [r for r in rows if r["_meta"].get("status", "open") == status]
 
         if not rows:
-            _answer_none(kb_name, fmt, "No milestones found.")
+            _answer_none(kb_name, fmt, "No milestones found.", ("milestone",))
             return
 
         # Compute completion for each milestone
@@ -1253,7 +1244,7 @@ def sw_review_queue(
         review_items.sort(key=lambda r: r.get("updated_at", "") or "")
 
         if not review_items:
-            _answer_none(kb_name, fmt, "No items in review.")
+            _answer_none(kb_name, fmt, "No items in review.", ("backlog_item",))
             return
 
         if fmt == "json":
@@ -1646,7 +1637,7 @@ def sw_components(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            _answer_none(kb_name, fmt, "No components found.")
+            _answer_none(kb_name, fmt, "No components found.", ("component",))
             return
 
         if fmt == "json":
@@ -1764,7 +1755,7 @@ def sw_refine_cmd(
     ready = summary.get("ready", 0)
 
     if not_ready == 0 and ready == 0:
-        _answer_none(kb_name, fmt, "No proposed/accepted items found.")
+        _answer_none(kb_name, fmt, "No proposed/accepted items found.", ("backlog_item",))
         return
 
     if not_ready > 0:

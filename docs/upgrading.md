@@ -25,8 +25,18 @@ repeat.
   added carries `entries_indexed` in the output; a KB it could not index
   carries `indexing_error`, is named on stderr with `pyrite index sync -k
   <kb>`, and the exit code is 3. A `pyrite sw` list that finds nothing on a
-  KB whose index is behind its files answers `{"items": [], "warnings": [...]}`
-  in JSON instead of `[]`; every other answer keeps its shape.
+  KB whose index is behind its files still prints `[]` (or its "No ...
+  found." line) and adds a `Warning: index may be stale` line on stderr
+  naming `pyrite index sync`, as `pyrite search` does.
+- **A clone the old `discover --add` registered as `generic` (#1861).**
+  Re-running `discover --add` skips a KB that is already registered, so that
+  registration stays `generic` and unindexed. Add `kb_type: software` (or the
+  plugin's type) to the KB's `kb.yaml` if it has none, then re-register it:
+
+  ```bash
+  pyrite kb remove <name> --force   # the registry row only; no file is deleted
+  pyrite kb discover --add
+  ```
 
 ## Upgrading from 0.26.4 to 0.26.5
 

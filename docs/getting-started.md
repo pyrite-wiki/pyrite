@@ -194,7 +194,7 @@ Each KB it added carries `entries_indexed` (in this walkthrough the clone holds 
 }
 ```
 
-If indexing a KB fails, its row carries `indexing_error`, stderr names `pyrite index sync -k <kb>`, and the exit code is 3; the KB stays registered. Run `pyrite index sync` after that, and after pulling changes others made. Until a KB is indexed, a `pyrite sw` list that finds nothing says the index is behind the files and names `pyrite index sync` (in JSON, a `warnings` entry beside `"items": []`) instead of a bare `[]`.
+If indexing a KB fails, its row carries `indexing_error`, stderr names `pyrite index sync -k <kb>`, and the exit code is 3; the KB stays registered. Run `pyrite index sync` after that, and after pulling changes others made. Until a KB is indexed, a `pyrite sw` list that finds nothing still prints `[]`, and adds a `Warning: index may be stale` line on stderr naming `pyrite index sync`, as `pyrite search` does.
 
 A KB made with `pyrite init -t software` before 0.27 has no `kb_type` in its `kb.yaml`, so a clone registers it as `generic`; add `kb_type: software` to the file once and commit it (see [Upgrading](upgrading.md)).
 

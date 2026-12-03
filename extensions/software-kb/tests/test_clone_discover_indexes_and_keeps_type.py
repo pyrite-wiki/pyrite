@@ -131,22 +131,42 @@ def _registered_unindexed(tmp_path, monkeypatch, *, with_adr: bool) -> None:
 
 
 def test_sw_adrs_on_unindexed_kb_with_files_warns_instead_of_bare_empty(tmp_path, monkeypatch):
-    """(b) JSON carries the warning as a `warnings` entry naming `pyrite index sync`."""
+    """(b) stdout keeps its shape (`[]`); stderr names `pyrite index sync` (#2158, option B)."""
     _registered_unindexed(tmp_path, monkeypatch, with_adr=True)
     result = _ok(["sw", "adrs", "-k", "kb"])
-    payload = json.loads(result.stdout)
-    assert payload != []
-    assert payload["items"] == []
-    [warning] = payload["warnings"]
-    assert warning["kb"] == "kb"
-    assert "pyrite index sync" in warning["message"]
+    assert json.loads(result.stdout) == []
+    assert "index may be stale for: kb" in result.stderr
+    assert "pyrite index sync" in result.stderr
 
 
 def test_sw_adrs_rich_on_unindexed_kb_with_files_names_index_sync(tmp_path, monkeypatch):
     _registered_unindexed(tmp_path, monkeypatch, with_adr=True)
     result = _ok(["sw", "adrs", "-k", "kb", "--format", "rich"])
-    assert "No ADRs found." in result.output
-    assert "pyrite index sync" in result.output
+    assert "No ADRs found." in result.stdout
+    assert "pyrite index sync" in result.stderr
+
+
+def test_sw_adrs_without_k_warns_for_a_stale_software_kb(tmp_path, monkeypatch):
+    """Without -k the read covers every KB that holds ADRs, so the warning does too."""
+    _registered_unindexed(tmp_path, monkeypatch, with_adr=True)
+    result = _ok(["sw", "adrs"])
+    assert json.loads(result.stdout) == []
+    assert "index may be stale for: kb" in result.stderr
+
+
+def test_sw_adrs_without_k_ignores_a_stale_kb_that_holds_no_adrs(tmp_path, monkeypatch):
+    """A stale notes KB the read never covered adds no warning to an empty answer."""
+    _machine(tmp_path / "clone", monkeypatch)
+    notes = tmp_path / "repo" / "notes"
+    notes.mkdir(parents=True)
+    (notes / "kb.yaml").write_text(
+        "name: notes\nkb_type: generic\ntypes:\n  note: {}\n", encoding="utf-8"
+    )
+    (notes / "a.md").write_text("---\nid: a\ntype: note\ntitle: A\n---\n\nA.\n", encoding="utf-8")
+    _ok(["kb", "add", str(notes), "--name", "notes"])
+    result = _ok(["sw", "adrs"])
+    assert json.loads(result.stdout) == []
+    assert "index sync" not in result.stderr
 
 
 @pytest.mark.control(reason="A KB with no entry files already answers [] quietly")
@@ -156,6 +176,7 @@ def test_sw_adrs_on_kb_with_no_files_answers_empty_quietly(tmp_path, monkeypatch
     result = _ok(["sw", "adrs", "-k", "kb"])
     assert json.loads(result.stdout) == []
     assert "index sync" not in result.output
+    assert "index sync" not in result.stderr
 
 
 def test_every_sw_empty_list_answer_goes_through_answer_none():

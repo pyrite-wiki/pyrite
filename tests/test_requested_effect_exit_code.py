@@ -1809,10 +1809,13 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("pyrite/services/file_search.py", "search_kb_files"): ("fixed", "TestSearchFiles"),
     ("pyrite/cli/search_commands.py", "_warn_if_stale"): ("safe", "a probe for a warning"),
-    ("pyrite/cli/context.py", "stale_index_warnings"): ("safe", "a probe for a warning"),
-    ("extensions/software-kb/src/pyrite_software_kb/cli.py", "_answer_none"): (
+    ("pyrite/cli/context.py", "warn_if_empty_answer_is_stale"): (
         "safe",
-        "a probe for a warning on an empty answer (#1861)",
+        "a probe for a warning after an empty answer; the answer is printed already (#1861)",
+    ),
+    ("pyrite/cli/context.py", "_kbs_that_hold"): (
+        "safe",
+        "a KB whose kb.yaml cannot be read is left out of a warning's scope; `kb list` names it",
     ),
     ("pyrite/cli/search_commands.py", "_run_batch"): (
         "safe",

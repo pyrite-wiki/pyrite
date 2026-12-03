@@ -1649,13 +1649,15 @@ in git (#1861).
   registered. Rows for KBs already registered are unchanged.
 - **An empty `pyrite sw` list** (`adrs`, `backlog`, `epics`, `standards`,
   `validations`, `conventions`, `milestones`, `review-queue`, `components`)
-  is checked with the staleness probe `pyrite search` runs. When a file of
-  the KB read is newer than its index (a KB registered and never indexed, or
-  edited since), the JSON answer is
-  `{"items": [], "warnings": [{"kb", "reason": "index_stale", "message"}]}`,
-  the message naming `pyrite index sync`; rich output adds a `Warning:` line.
-  A KB with no entry files, or a fresh index, answers `[]`. A non-empty answer
-  is the list it always was.
+  keeps its shape: `[]` in JSON, its "No ... found." line in rich. It is
+  then checked with the staleness probe `pyrite search` runs, over the KBs
+  the read covered (the `-k` KB; without `-k`, the KBs whose `kb.yaml`
+  declares, or whose KB type's plugin supplies, the listed type). When a file
+  of one of them is newer than its index (a KB registered and never indexed,
+  or edited since), stderr carries `Warning: index may be stale for: <kb>
+  ... run pyrite index sync to refresh.`, the line `search` prints. A KB with
+  no entry files, or a fresh index, adds nothing. (Maintainer decision on
+  #2158: stdout never changes shape.)
 
 ## Repo endpoint success bodies
 
