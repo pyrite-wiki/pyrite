@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Run, in about a minute, the checks that most often turn a pushed PR red (#2071).
+
+    scripts/pr-preflight [--base origin/dev] [--no-run]
+
+What CI reported first on 44 of 173 red PR runs was lint, and the rest of the
+matrix then ran 15-26 minutes on a commit that had to be pushed again. This
+runs the same checks on the files the branch changed against its merge base
+with ``origin/dev`` (committed, staged, unstaged and untracked):
+
+  ruff       ``ruff check`` and ``ruff format --check`` on changed .py files
+             under pyrite/, tests/ and extensions/ (CI's scope).
+  changelog  the ``changelog.d/`` fragment check CI runs when pyrite/ or
+             extensions/ changed (``scripts/check_changelog_fragment.py``;
+             CI only warns, so this warns), and that each added fragment is
+             named ``<slug>.<section>.md`` with a section the release accepts.
+  goldens    CONTRIBUTING "Regenerating goldens": when MCP tool schemas
+             changed, the schema snapshot test runs (seconds); when the REST/
+             MCP surface changed, the characterization suite is slow, so the
+             command is printed instead.
+  py311      a narrow static check that the floor, Python 3.11, still holds:
+             stdlib keyword arguments added after 3.11 (``shutil.rmtree(
+             onexc=)``) and PEP 695 syntax (``type X = ...``, ``def f[T]``,
+             ``class C[T]``), the latter allowed in a test file that mentions
+             ``sys.version_info`` (it skips itself). ``# py311-ok`` on the line
+             silences one finding.
+
+Every failure prints the command that fixes it. Exit status is 1 on a failure,
+0 otherwise. This is not the gate: CI is.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LINT_ROOTS = ("pyrite/", "tests/", "extensions/")
+
+# Mirrors scripts/release.py FRAGMENT_SECTIONS / FRAGMENT_NON_ENTRIES; a test
+# asserts they agree, so a section added there is not refused here.
+FRAGMENT_SECTIONS = ("added", "changed", "deprecated", "removed", "fixed", "security")
+FRAGMENT_NON_ENTRIES = frozenset({"README.md", ".gitkeep", ".gitignore"})
+
+MCP_SNAPSHOT_INPUTS = (
+    "pyrite/server/tool_schemas.py",
+    "pyrite/server/mcp_server.py",
+    "tests/test_mcp_schema_snapshots.py",
+    "tests/characterization/goldens/mcp-input-schemas",
+)
+CHARACTERIZATION_INPUT_PREFIXES = ("pyrite/server/", "tests/characterization/")
+MCP_SNAPSHOT_CMD = ".venv/bin/pytest tests/test_mcp_schema_snapshots.py -q"
+MCP_SNAPSHOT_FIX = f"PYRITE_CHARACTERIZATION_REGENERATE=1 {MCP_SNAPSHOT_CMD}"
+CHARACTERIZATION_CMD = ".venv/bin/pytest tests/characterization/ -q -n 4"
+CHARACTERIZATION_FIX = (
+    "PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/characterization/"
+)
+
+# (dotted callee suffix, keyword, first Python that accepts it)
+NEW_KWARGS = (
+    ("shutil.rmtree", "onexc", "3.12"),
+    ("rmtree", "onexc", "3.12"),
+    ("glob", "case_sensitive", "3.12"),
+    ("rglob", "case_sensitive", "3.12"),
+    ("relative_to", "walk_up", "3.12"),
+    ("NamedTemporaryFile", "delete_on_close", "3.12"),
+    ("TemporaryDirectory", "delete", "3.12"),
+    ("sqlite3.connect", "autocommit", "3.12"),
+    ("create_task", "eager_start", "3.14"),
+)
+PRAGMA = "py311-ok"
+
+
+# --------------------------------------------------------------------------- git
+
+
+def _git(*args: str, cwd: Path | None = None) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd or ROOT, capture_output=True, text=True, check=True
+    ).stdout
+
+
+def changed_files(base: str, cwd: Path | None = None) -> list[str]:
+    """Files added/copied/modified/renamed vs the merge base, plus untracked ones."""
+    mb = _git("merge-base", base, "HEAD", cwd=cwd).strip()
+    tracked = _git("diff", "--name-only", "--diff-filter=ACMR", mb, cwd=cwd).splitlines()
+    untracked = _git("ls-files", "--others", "--exclude-standard", cwd=cwd).splitlines()
+    return sorted({f for f in (*tracked, *untracked) if f})
+
+
+def all_changed_paths(base: str, cwd: Path | None = None) -> list[str]:
+    """Like changed_files but including deletions (for 'did a golden input change')."""
+    mb = _git("merge-base", base, "HEAD", cwd=cwd).strip()
+    return sorted(set(_git("diff", "--name-only", mb, cwd=cwd).splitlines()))
+
+
+# -------------------------------------------------------------------- result type
+
+
+class Result:
+    def __init__(self, name: str, status: str, detail: str = "", fix: str = ""):
+        self.name, self.status, self.detail, self.fix = name, status, detail, fix
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"Result({self.name!r}, {self.status!r})"
+
+
+# ---------------------------------------------------------------------------- ruff
+
+
+def _ruff() -> list[str]:
+    venv = ROOT / ".venv" / "bin" / "ruff"
+    if venv.exists():
+        return [str(venv)]
+    found = shutil.which("ruff")
+    return [found] if found else [sys.executable, "-m", "ruff"]
+
+
+def lintable(files: list[str]) -> list[str]:
+    return [f for f in files if f.endswith(".py") and f.startswith(LINT_ROOTS)]
+
+
+def check_ruff(files: list[str], cwd: Path | None = None) -> list[Result]:
+    cwd = cwd or ROOT
+    py = [f for f in lintable(files) if (cwd / f).exists()]
+    if not py:
+        return [
+            Result("ruff", "skip", "no changed Python files under pyrite/, tests/, extensions/")
+        ]
+    out = []
+    for label, args, fix in (
+        ("ruff check", ["check"], "ruff check --fix {files}"),
+        ("ruff format", ["format", "--check"], "ruff format {files}"),
+    ):
+        proc = subprocess.run([*_ruff(), *args, *py], cwd=cwd, capture_output=True, text=True)
+        if proc.returncode == 0:
+            out.append(Result(label, "pass", f"{len(py)} file(s)"))
+        else:
+            tail = (proc.stdout + proc.stderr).strip().splitlines()[-15:]
+            out.append(Result(label, "fail", "\n".join(tail), fix.format(files=" ".join(py))))
+    return out
+
+
+# ------------------------------------------------------------------------ changelog
+
+
+def _load_fragment_checker():
+    path = Path(__file__).resolve().parent / "check_changelog_fragment.py"
+    spec = importlib.util.spec_from_file_location("check_changelog_fragment", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def check_changelog(files: list[str], body: str = "") -> list[Result]:
+    out: list[Result] = []
+    bad = []
+    for f in files:
+        if not f.startswith("changelog.d/") or f.count("/") != 1:
+            continue
+        name = f.split("/", 1)[1]
+        if name in FRAGMENT_NON_ENTRIES:
+            continue
+        parts = name.rsplit(".", 2)
+        if len(parts) != 3 or parts[2] != "md" or parts[1] not in FRAGMENT_SECTIONS:
+            bad.append(name)
+    if bad:
+        out.append(
+            Result(
+                "changelog fragment name",
+                "fail",
+                f"not <slug>.<section>.md with section in {', '.join(FRAGMENT_SECTIONS)}: "
+                + ", ".join(bad),
+                "git mv changelog.d/<name> changelog.d/<slug>.<section>.md  (see changelog.d/README.md)",
+            )
+        )
+    message = _load_fragment_checker().verdict(files, body)
+    if message:
+        out.append(
+            Result(
+                "changelog fragment",
+                "warn",
+                message,
+                "add changelog.d/<slug>.<section>.md, or write 'Changelog: none' in the PR body",
+            )
+        )
+    elif not bad:
+        out.append(Result("changelog fragment", "pass"))
+    return out
+
+
+# -------------------------------------------------------------------------- goldens
+
+
+def _any_prefix(paths: list[str], prefixes: tuple[str, ...]) -> bool:
+    return any(p.startswith(prefixes) for p in paths)
+
+
+def check_goldens(paths: list[str], run: bool = True) -> list[Result]:
+    out: list[Result] = []
+    if _any_prefix(paths, MCP_SNAPSHOT_INPUTS):
+        if run:
+            proc = subprocess.run(
+                [
+                    str(ROOT / ".venv/bin/pytest")
+                    if (ROOT / ".venv/bin/pytest").exists()
+                    else "pytest",
+                    "tests/test_mcp_schema_snapshots.py",
+                    "-q",
+                    "-p",
+                    "no:cacheprovider",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode == 0:
+                out.append(Result("mcp schema snapshots", "pass"))
+            else:
+                tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-12:])
+                out.append(
+                    Result(
+                        "mcp schema snapshots",
+                        "fail",
+                        tail,
+                        f"{MCP_SNAPSHOT_FIX}  # then read git diff tests/characterization/goldens/",
+                    )
+                )
+        else:
+            out.append(Result("mcp schema snapshots", "todo", "run: " + MCP_SNAPSHOT_CMD))
+    else:
+        out.append(Result("mcp schema snapshots", "skip", "no MCP schema input changed"))
+    if _any_prefix(paths, CHARACTERIZATION_INPUT_PREFIXES):
+        out.append(
+            Result(
+                "characterization goldens",
+                "todo",
+                "slow, not run here. If you changed a response, an error body or a "
+                f"tool: run `{CHARACTERIZATION_CMD}`; if it differs and the change is "
+                f"intended, regenerate with `{CHARACTERIZATION_FIX}` (serial, no -n) "
+                "and read the diff.",
+            )
+        )
+    else:
+        out.append(Result("characterization goldens", "skip", "pyrite/server/ unchanged"))
+    return out
+
+
+# --------------------------------------------------------------------------- py311
+
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _dotted(node.value)
+        return f"{base}.{node.attr}" if base else node.attr
+    return ""
+
+
+def scan_py311(path: str, source: str) -> list[str]:
+    """Findings ``path:line: message`` for one file's source; [] when clean."""
+    try:
+        tree = ast.parse(source, filename=path)
+    except SyntaxError as exc:
+        return [f"{path}:{exc.lineno}: does not parse here ({exc.msg}); Python 3.11 floor?"]
+    lines = source.splitlines()
+    is_test = path.startswith("tests/") or "/tests/" in path
+    self_skips = is_test and "sys.version_info" in source
+    found: list[str] = []
+
+    def add(node: ast.AST, message: str) -> None:
+        line = getattr(node, "lineno", 0)
+        text = lines[line - 1] if 0 < line <= len(lines) else ""
+        if PRAGMA not in text:
+            found.append(f"{path}:{line}: {message}")
+
+    for node in ast.walk(tree):
+        if not self_skips:
+            if isinstance(node, ast.TypeAlias):
+                add(node, "PEP 695 `type X = ...` needs Python 3.12")
+            elif isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ) and getattr(node, "type_params", None):
+                add(node, f"PEP 695 type parameters on `{node.name}` need Python 3.12")
+        if isinstance(node, ast.Call):
+            callee = _dotted(node.func)
+            for suffix, kw, since in NEW_KWARGS:
+                if not (callee == suffix or callee.endswith("." + suffix)):
+                    continue
+                if any(k.arg == kw for k in node.keywords):
+                    add(node, f"`{callee}({kw}=)` needs Python {since}")
+    return found
+
+
+def check_py311(files: list[str], cwd: Path | None = None) -> list[Result]:
+    cwd = cwd or ROOT
+    py = [f for f in files if f.endswith(".py") and (cwd / f).exists()]
+    findings: list[str] = []
+    for f in py:
+        findings += scan_py311(f, (cwd / f).read_text(encoding="utf-8"))
+    if findings:
+        return [
+            Result(
+                "python 3.11 compat",
+                "fail",
+                "\n".join(findings),
+                "use the 3.11 spelling (e.g. `shutil.rmtree(p, onerror=...)`, "
+                "`TypeVar`/`Generic` instead of `class C[T]`), skip the test with "
+                "`sys.version_info`, or add `# py311-ok` to the line if it is guarded",
+            )
+        ]
+    return [Result("python 3.11 compat", "pass" if py else "skip", f"{len(py)} file(s)")]
+
+
+# ----------------------------------------------------------------------------- main
+
+_MARK = {"pass": "PASS", "fail": "FAIL", "warn": "WARN", "skip": "skip", "todo": "TODO"}
+
+
+def render(results: list[Result]) -> str:
+    out = []
+    for r in results:
+        head = f"[{_MARK[r.status]}] {r.name}"
+        out.append(
+            head
+            + (f": {r.detail.splitlines()[0]}" if r.detail and r.status in ("pass", "skip") else "")
+        )
+        if r.status in ("fail", "warn", "todo") and r.detail:
+            out.extend("       " + line for line in r.detail.splitlines())
+        if r.status in ("fail", "warn") and r.fix:
+            out.append(f"       fix: {r.fix}")
+    return "\n".join(out)
+
+
+def run_all(base: str, run_slow: bool = True, body: str = "") -> list[Result]:
+    files = changed_files(base)
+    paths = all_changed_paths(base)
+    # untracked files count as inputs too
+    paths = sorted(set(paths) | set(files))
+    results: list[Result] = []
+    results += check_ruff(files)
+    results += check_changelog(paths, body)
+    results += check_goldens(paths, run=run_slow)
+    results += check_py311(files)
+    return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--base", default=os.environ.get("PREFLIGHT_BASE", "origin/dev"))
+    ap.add_argument(
+        "--no-run",
+        action="store_true",
+        help="print the golden commands instead of running the fast one",
+    )
+    ap.add_argument("--body-file", help="PR body, to honour 'Changelog: none'")
+    args = ap.parse_args(argv)
+    body = ""
+    if args.body_file:
+        body = Path(args.body_file).read_text(encoding="utf-8")
+    try:
+        results = run_all(args.base, run_slow=not args.no_run, body=body)
+    except subprocess.CalledProcessError as exc:
+        print(
+            f"pr-preflight: git failed ({' '.join(exc.cmd)}): {exc.stderr.strip()}", file=sys.stderr
+        )
+        print("fix: git fetch origin dev   (or pass --base <ref>)", file=sys.stderr)
+        return 2
+    print(render(results))
+    failed = [r for r in results if r.status == "fail"]
+    print()
+    print(
+        f"pr-preflight: {len(failed)} failure(s)"
+        if failed
+        else "pr-preflight: clean (CI is still the gate)"
+    )
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
