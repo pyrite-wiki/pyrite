@@ -152,6 +152,7 @@ behind the principles, and one row per ADR, see [[adr-learnings]].
 | Which LLM providers? Who enforces a rule when another agent runs the work? | [[map-ai-integration-and-agent-runs]] |
 | How does an agent claim work? Tasks, kanban, gates? | [[map-work-coordination-and-agent-teams]] |
 | What test fails if code goes around this rule? | [[map-validation-qa-and-pinning-tests]] |
+| Which layer is a `pyrite/` package in? Which import rules are enforced? | [[map-code-layers]] |
 | How does a change reach `dev` and `main`? Where do I file it? | [[map-development-process-and-releases]] |
 
 Working in a guest file: [[pyrite-is-a-guest-in-state-it-does-not-own]].

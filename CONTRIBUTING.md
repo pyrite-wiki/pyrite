@@ -208,29 +208,11 @@ ruff format pyrite/
 
 ### Layer Structure
 
-```
-pyrite/
-├── models/          # Data models (Entry, core types, factory)
-├── storage/         # File and database operations
-│   ├── database.py  # PyriteDB: SQLAlchemy ORM + mixin-based modules
-│   ├── repository.py # KBRepository: markdown files with YAML frontmatter
-│   ├── index.py     # IndexManager: builds/syncs index from markdown
-│   ├── migrations.py # SQLite migrations applied by MigrationManager
-│   ├── alembic/versions/ # Postgres revisions applied by ensure_schema
-│   └── backends/    # SearchBackend protocol + implementations
-│       ├── protocol.py        # SearchBackend structural protocol
-│       ├── sqlite_backend.py  # SQLiteBackend (default: FTS5 + sqlite-vec)
-│       └── postgres_backend.py # PostgresBackend (server: tsvector + pgvector)
-├── services/        # Business logic (search, KB ops, QA, schema, etc.)
-├── plugins/         # Plugin protocol, registry, context (DI)
-├── cli/             # CLI commands (Typer sub-apps)
-├── server/
-│   ├── api.py       # FastAPI app factory
-│   ├── endpoints/   # Per-feature REST endpoint modules
-│   └── mcp_server.py # Three-tier MCP server
-├── formats/         # Content negotiation (JSON, Markdown, CSV, YAML)
-└── utils/           # Shared utilities (yaml, markdown)
-```
+Every package and top-level module under `pyrite/` has a layer, a purpose and
+the rule that applies to it in the [code layer map](kb/maps/code-layers.md). In
+one line: `cli`/`server` call `services`, which call `storage`. Only two import
+rules are enforced; the map lists the upward imports that exist today as known
+gaps.
 
 For each SQLite migration, declare its version in one Postgres revision's
 `sqlite_versions` or explain it in `NO_REVISION`.
