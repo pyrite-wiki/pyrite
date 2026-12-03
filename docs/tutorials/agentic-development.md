@@ -452,7 +452,7 @@ git commit -m "kb: seed project memory and complete fallback-signer-verification
 
 ### 1. A teammate or cloud session clones the repository
 
-When a teammate or a cloud worker clones the repository, `kb/` is on disk, but `~/.pyrite/index.db` on that machine has not indexed the clone yet (until they register and index the clone, Pyrite does not know about its `kb/` yet). Give the clone its own fresh `HOME` (simulating a teammate's machine), and register the KB with `pyrite kb discover --add`. It reads the type from `kb/kb.yaml` (`kb_type: software`, written by `pyrite init -t software`) and indexes the files, so no separate `pyrite index sync` is needed:
+When a teammate or a cloud worker clones the repository, `kb/` is on disk, but `~/.pyrite/index.db` on that machine has not indexed the clone yet (until they register and index the clone, Pyrite does not know about its `kb/` yet). Give the clone its own fresh `HOME` (simulating a teammate's machine), and register the KB with `pyrite kb discover --add`. It reads the type from `kb/kb.yaml` (`kb_type: software`, which the `init` step in Act 1 wrote) and indexes the files, so no separate `pyrite index sync` is needed:
 
 ```bash
 cd ..
