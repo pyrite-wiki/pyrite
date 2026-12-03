@@ -25,7 +25,7 @@ Single shared contract layer between all REST endpoint handlers and their caller
 
 ## Consumers
 
-- All 17 endpoint modules under `pyrite/server/endpoints/`
+- All 24 endpoint modules under `pyrite/server/endpoints/`
 
 ## Related
 

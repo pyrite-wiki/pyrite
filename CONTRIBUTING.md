@@ -215,7 +215,8 @@ pyrite/
 │   ├── database.py  # PyriteDB: SQLAlchemy ORM + mixin-based modules
 │   ├── repository.py # KBRepository: markdown files with YAML frontmatter
 │   ├── index.py     # IndexManager: builds/syncs index from markdown
-│   ├── migrations.py # MigrationManager: custom schema versioning
+│   ├── migrations.py # SQLite migrations applied by MigrationManager
+│   ├── alembic/versions/ # Postgres revisions applied by ensure_schema
 │   └── backends/    # SearchBackend protocol + implementations
 │       ├── protocol.py        # SearchBackend structural protocol
 │       ├── sqlite_backend.py  # SQLiteBackend (default: FTS5 + sqlite-vec)
@@ -231,7 +232,15 @@ pyrite/
 └── utils/           # Shared utilities (yaml, markdown)
 ```
 
+For each SQLite migration, declare its version in one Postgres revision's
+`sqlite_versions` or explain it in `NO_REVISION`.
+`tests/test_alembic_upgrade_path.py` checks this correspondence. Follow the
+[migration checklist](kb/components/schema-migrations.md#adding-a-migration).
+
 ### Entry Points
+
+Follow the [checklists for adding a CLI command, MCP tool or REST endpoint](kb/maps/surfaces-and-output-contracts.md#adding-a-surface)
+for registration, access rules and the tests that cover each public interface.
 
 Imports flow `cli`/`server` → `services` → `storage`; storage never imports
 services. The allowed surface-to-storage exceptions are a ratchet whose count
