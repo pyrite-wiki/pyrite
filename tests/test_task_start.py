@@ -163,8 +163,9 @@ def test_start_when_the_file_is_no_longer_open_is_refused_and_the_index_restored
     """The CAS runs on the index row; the file decides (ADR-0042 decision 10).
 
     The file was hand-edited to `done` and not re-indexed, so the row still
-    says `open` and the CAS wins. The one write rechecks the status the file
-    holds through the workflow and refuses; claim's rollback restores the row.
+    says `open`. The claim judges the file and refuses; the row is rebuilt
+    from the file (#2074: a row that disagrees with the file is never
+    believed, nor put back to what it said).
     """
     path = world.add_entry(KB, _task("t", "status: open\n"))
     path.write_text(_task("t", "status: done\n"))
@@ -175,17 +176,18 @@ def test_start_when_the_file_is_no_longer_open_is_refused_and_the_index_restored
     assert code == 1, data
     assert data["claimed"] is False
     assert path.read_bytes() == before
-    assert _row(world, "t")["status"] == "open"
+    assert _row(world, "t")["status"] == "done"
     assert not _row(world, "t")["assignee"]
 
 
 @pytest.mark.control(
-    reason="pins dev's failure path for a plain claim: a refused file write clears the "
-    "holder in the index row; holds before and after #1685"
+    reason="pins a plain claim's refusal on a file that is not open: the index row says "
+    "what the file says (#2074); holds before and after #1685"
 )
 def test_a_plain_claim_whose_file_write_is_refused_leaves_the_row_as_dev_does(world):
-    """`task claim`'s rollback is unchanged by `start`: status back to the
-    claim's `from`, and no holder, even where the row held one before."""
+    """`task claim` on a file that is no longer open is refused by the file,
+    and the row is rebuilt from it, holder included (#2074; before it, the
+    row was put back to the claim's `from` with no holder)."""
     from pyrite.services.task_service import TaskService
 
     path = world.add_entry(KB, _task("t", "status: open\nassignee: agent:old\n"))
@@ -196,13 +198,14 @@ def test_a_plain_claim_whose_file_write_is_refused_leaves_the_row_as_dev_does(wo
 
     assert result["claimed"] is False
     assert path.read_bytes() == before
-    assert _row(world, "t") == {"status": "open", "assignee": None}
+    assert _row(world, "t") == {"status": "done", "assignee": "agent:old"}
 
 
 def test_a_start_retry_whose_file_write_is_refused_keeps_its_holder_in_the_row(world):
     """`start`'s own rollback: a retry from `claimed` (the same assignee)
-    whose file write is refused puts the holder back, so the next retry still
-    finds it; a cleared holder would make that retry lose until a sync."""
+    whose file is no longer `claimed` is refused, and the row keeps the
+    holder, rebuilt from the file (#2074), so it never loses it to a
+    rollback; a cleared holder would make the next retry lose until a sync."""
     path = world.add_entry(KB, _task("t", f"status: claimed\nassignee: {WHO}\n"))
     path.write_text(_task("t", f"status: done\nassignee: {WHO}\n"))
     before = path.read_bytes()
@@ -212,7 +215,7 @@ def test_a_start_retry_whose_file_write_is_refused_keeps_its_holder_in_the_row(w
     assert code == 1, data
     assert data["claimed"] is False
     assert path.read_bytes() == before
-    assert _row(world, "t") == {"status": "claimed", "assignee": WHO}
+    assert _row(world, "t") == {"status": "done", "assignee": WHO}
 
 
 def test_start_refuses_a_file_its_type_cannot_load_before_the_compare_and_set(world):
