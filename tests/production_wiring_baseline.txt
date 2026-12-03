@@ -127,8 +127,6 @@ load_config 1 tests/test_schema_validate_changed_scope.py
 load_config 1 tests/test_schema_validate_db_only_kb.py
 load_config 6 tests/test_search_contract.py
 load_config 2 tests/test_search_filters_across_modes.py
-load_config 2 tests/test_search_mode_validation.py
-load_config 2 tests/test_search_query_length_cap.py
 load_config 2 tests/test_search_verdict_on_every_surface.py
 load_config 1 tests/test_shipped_schemas_accept_workflows.py
 load_config 1 tests/test_software_template_fields.py
