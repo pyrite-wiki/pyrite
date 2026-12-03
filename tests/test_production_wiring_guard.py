@@ -29,9 +29,10 @@ This test walks the AST of every ``.py`` under ``tests/`` and
   ``setattr`` / ``patch.multiple`` naming the attribute ``load_config``.
 
 ``tests/production_wiring_baseline.txt`` records the count per file as of
-#1077. It can only shrink: a file above its line fails, a file not listed
-fails, and a file below its line fails too, so the line is lowered (or
-removed) in the same pull request. The baseline file itself is compared with
+#1077. It can only shrink: a file above its line fails and a file not listed
+fails. A file below its line is slack, not a failure: the weekly tighten job
+lowers or removes the line (ADR-0054), so a pull request that removes sites
+need not edit this file. The baseline file itself is compared with
 its copy at the merge base with the base branch (``origin/dev``, or
 ``origin/$GITHUB_BASE_REF``): a line added or raised there fails, so raising a
 count and its line together does not pass.
@@ -46,6 +47,8 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+
+from tests._ratchet import report_slack
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tests" / "production_wiring_baseline.txt"
@@ -254,16 +257,20 @@ def test_no_file_adds_a_site():
 
 
 @pytest.mark.guard
-def test_a_file_that_shrank_lowers_its_line():
+@pytest.mark.ratchet_slack
+def test_slack_in_the_baseline_goes_to_the_tighten_job():
+    """A file below its line is slack: the weekly tighten job lowers or removes
+    the line (ADR-0054), so a pull request that removes sites need not edit
+    the baseline. Skipped unless PYRITE_RATCHET_TIGHTEN is set."""
     current = current_counts()
-    shrunk = [
-        f"{kind} {current.get((kind, rel), 0)} {rel}  (baseline says {n})"
-        for (kind, rel), n in sorted(read_baseline().items())
-        if current.get((kind, rel), 0) < n
-    ]
-    assert not shrunk, (
-        f"Lower these lines in {BASELINE.relative_to(ROOT)} (remove a line at 0):\n  "
-        + "\n  ".join(shrunk)
+    report_slack(
+        BASELINE.relative_to(ROOT).as_posix(),
+        BASELINE.name,
+        {
+            (kind, rel): current.get((kind, rel), 0)
+            for (kind, rel), n in sorted(read_baseline().items())
+            if current.get((kind, rel), 0) < n
+        },
     )
 
 
