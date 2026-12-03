@@ -110,7 +110,6 @@ load_config 1 tests/test_json_stdout.py
 load_config 2 tests/test_link_commands.py
 load_config 2 tests/test_link_mode_validation.py
 load_config 3 tests/test_link_relation_distinct.py
-load_config 2 tests/test_link_suggest.py
 load_config 6 tests/test_link_writers_append_one_item.py
 load_config 4 tests/test_metadata_is_a_spelling_not_a_field.py
 load_config 1 tests/test_one_name_per_field.py
