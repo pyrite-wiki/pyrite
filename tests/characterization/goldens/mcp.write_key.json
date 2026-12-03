@@ -897,21 +897,21 @@
     "error_code": "NOT_A_GIT_REPO",
     "legacy_error_code": "OPERATION_FAILED",
     "retryable": false,
-    "suggestion": "Run `git init <TMPDIR>/no-default-role-kb` to make the KB directory a repository, or point the KB at a path inside an existing repository."
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'no-default-role-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_commit | write_key | private-kb": {
     "error": "KB 'private-kb' is not in a git repository",
     "error_code": "NOT_A_GIT_REPO",
     "legacy_error_code": "OPERATION_FAILED",
     "retryable": false,
-    "suggestion": "Run `git init <TMPDIR>/private-kb` to make the KB directory a repository, or point the KB at a path inside an existing repository."
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'private-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_commit | write_key | readable-kb": {
     "error": "KB 'readable-kb' is not in a git repository",
     "error_code": "NOT_A_GIT_REPO",
     "legacy_error_code": "OPERATION_FAILED",
     "retryable": false,
-    "suggestion": "Run `git init <TMPDIR>/readable-kb` to make the KB directory a repository, or point the KB at a path inside an existing repository."
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'readable-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_create | write_key | missing-kb": {
     "did_you_mean": [],

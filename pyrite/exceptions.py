@@ -576,8 +576,12 @@ class NotAGitRepoError(ValidationError):
     user reaches this on the tutorial's commit step.
 
     Carries ``error_code`` ``NOT_A_GIT_REPO`` (the code push already documents)
-    and a ``suggestion`` naming ``git init`` and the KB path, so REST, MCP and
-    the CLI answer the same code and fix. Never retryable.
+    and a ``suggestion`` naming ``git init`` and the KB by name, so REST, MCP
+    and the CLI answer the same code and fix. The suggestion carries no path:
+    REST and MCP return it verbatim to a network caller, who is never given a
+    server path. ``local_suggestion`` adds the KB's path for the local CLI,
+    which is not a ``PUBLIC_ATTRIBUTES`` member and so never leaves the
+    process by the network. Never retryable.
     """
 
     error_code = "NOT_A_GIT_REPO"
@@ -587,9 +591,14 @@ class NotAGitRepoError(ValidationError):
         super().__init__(
             f"KB '{kb_name}' is not in a git repository",
             suggestion=(
-                f"Run `git init {path}` to make the KB directory a repository, "
-                "or point the KB at a path inside an existing repository."
+                f"Ask the operator to run `git init` in the directory of KB '{kb_name}' "
+                "(`pyrite kb list` shows it), or to point the KB at a path inside an "
+                "existing repository."
             ),
+        )
+        self.local_suggestion = (
+            f"Run `git init {path}` to make the KB directory a repository, "
+            "or point the KB at a path inside an existing repository."
         )
 
 

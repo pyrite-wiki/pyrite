@@ -3,6 +3,7 @@
 Tests git commit/push across all three interfaces: service layer, MCP, REST API.
 """
 
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -347,7 +348,9 @@ class TestExportServiceCommit:
         assert raised.value.error_code == "NOT_A_GIT_REPO"
         assert not raised.value.retryable
         assert "git init" in raised.value.suggestion
-        assert str(non_git_kb["kb_path"]) in raised.value.suggestion
+        assert "'no-git'" in raised.value.suggestion
+        assert str(non_git_kb["kb_path"]) not in raised.value.suggestion
+        assert str(non_git_kb["kb_path"]) in raised.value.local_suggestion
 
     def test_commit_kb_specific_paths(self, git_kb):
         export_svc = git_kb["export_svc"]
@@ -457,7 +460,7 @@ class TestMCPCommitTools:
         assert result["retryable"] is False
         assert result["legacy_error_code"] == "OPERATION_FAILED"
         assert "git init" in result["suggestion"]
-        assert str(non_git_kb["kb_path"]) in result["suggestion"]
+        assert str(non_git_kb["kb_path"]) not in json.dumps(result)
 
 
 # =============================================================================
@@ -548,7 +551,7 @@ class TestRESTCommitEndpoints:
         assert detail["code"] == "NOT_A_GIT_REPO", detail
         assert detail["retryable"] is False
         assert "git init" in detail["hint"]
-        assert str(non_git_kb["kb_path"]) in detail["hint"]
+        assert str(non_git_kb["kb_path"]) not in resp.text
 
     def test_push_endpoint_no_remote(self, git_kb):
         from starlette.testclient import TestClient

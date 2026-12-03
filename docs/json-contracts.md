@@ -284,7 +284,7 @@ CLI and MCP report the code without an HTTP status.
 | `UNAUTHENTICATED` | REST authentication: 401; MCP refusal | Supply valid credentials before retrying. |
 | `QUERY_TOO_LONG` | Search, REST 422; CLI/MCP | Shorten the query; it is not silently truncated. |
 | `INVALID_REF` | Git-ref validation, REST 422; CLI/MCP. On REST `GET /api/entries/{id}/versions/{hash}`: 400 for a `hash` that is not 4 to 64 hex characters, and only then; an id that matches none of the entry's recorded versions, or more than one, is `NOT_FOUND` (404), whatever object git may hold under it. | Use a valid git reference; for a version, a commit hash (or a unique prefix of one) from the entry's version list. |
-| `NOT_A_GIT_REPO` | A git operation on a KB whose directory is not in a git repository: `kb commit` (CLI, REST `POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`) and a per-user worktree. Carries a `suggestion` (REST `hint`) naming `git init` and the KB path. Push's `NOT_A_GIT_REPO` is an outcome code, see [Git operation outcomes](#git-operation-outcomes). | Run `git init` in the KB directory, or point the KB at a path inside an existing repository. |
+| `NOT_A_GIT_REPO` | A git operation on a KB whose directory is not in a git repository: `kb commit` (CLI, REST `POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`) and a per-user worktree. Carries a `suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path, REST and MCP never do. Push's `NOT_A_GIT_REPO` is an outcome code, see [Git operation outcomes](#git-operation-outcomes). | Run `git init` in the KB directory, or point the KB at a path inside an existing repository. |
 | `CLIPPER_BLOCKED_HOST` | Clipper, central REST mapping 500 | Choose an allowed URL; ask the operator about the host policy. |
 | `CLIP_TOO_LARGE` | Clipper, central REST mapping 413 | The page is larger than the clipper's 5 MiB cap, counted after decompression; clip a smaller page. |
 | `BRANDING_INVALID` | Branding configuration, REST 500 | Ask the operator to repair `branding.yaml`; repeating the request will not fix configuration. |
@@ -1549,7 +1549,7 @@ prints the error shape with the same code. One exception: a KB that is not
 in a git repository is refused before the commit is tried, as an error
 rather than a commit answer, with one code on every surface:
 `NOT_A_GIT_REPO` (REST `400`), not retryable, with a `suggestion` (REST
-`hint`) that names `git init` and the KB's path; the CLI exit is `1`. MCP also carries `legacy_error_code` `OPERATION_FAILED` until 0.27. The
+`hint`) that names `git init` and the KB by name (the CLI adds the KB's path; REST and MCP never return a server path); the CLI exit is `1`. MCP also carries `legacy_error_code` `OPERATION_FAILED` until 0.27. The
 cause is the commit's error
 even when changes were also left out.
 

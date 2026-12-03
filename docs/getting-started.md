@@ -151,7 +151,7 @@ when a commit was made and something was left out
 Use `git add` and `git commit` yourself to commit anything else.
 
 `pyrite init` does not run `git init`. If `kb commit` answers `NOT_A_GIT_REPO`,
-the KB directory is not in a git repository: run `git init` in it (the error
+the KB directory is not in a git repository: run `git init` in it (on the CLI the error
 names the path), or point the KB at a path inside an existing repository.
 
 ## Share or publish a KB
