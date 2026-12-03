@@ -572,10 +572,11 @@ rule, every place a DB handle *enters* a surface: `_raw_conn`, any `.db` read
 (so `d = svc.db` and `getattr(svc, "db")` count), `db.<anything>` but
 `close`, `get_db` under any name and `AuthService(` outside `api.py`,
 `PyriteDB`, `sqlite3`, and any import or use of a `pyrite.storage` class.
-Composition roots and the allowlist both pin a count per (function, rule)
-and a list size, so one more reach anywhere fails. The fix is a service
-method plus a provider (`api.py` for REST, `cli/context.py` for the CLI),
-never a new entry: `ALLOWLIST_SIZE` only goes down.
+Composition roots pin a count per (function, rule) and a list size, so one
+more reach anywhere fails. The allowlists pin a count per (function, rule)
+and are guarded as shrink-only by `scripts/check_ratchets_only_shrink.py`.
+The fix is a service method plus a provider (`api.py` for REST,
+`cli/context.py` for the CLI), never a new entry.
 
 Two traps met on the way:
 - `import pyrite.cli.context` imports the whole `pyrite.cli` package (the

@@ -63,6 +63,7 @@ text, on every transport. Only the local operator's own process (the CLI,
 import datetime
 import logging
 import math
+import shlex
 
 logger = logging.getLogger(__name__)
 
@@ -568,6 +569,44 @@ class TruncatedBodyError(ValidationError):
     def __init__(self, message: str, suggestion: str | None = None):
         super().__init__(message)
         self.suggestion = suggestion
+
+
+class NotAGitRepoError(ValidationError):
+    """A git operation was asked of a KB whose directory is not in a git
+    repository (#2054). ``pyrite init`` does not run ``git init``, so a new
+    user reaches this on the tutorial's commit step.
+
+    Carries ``error_code`` ``NOT_A_GIT_REPO`` (the code push already documents)
+    and a ``suggestion`` naming ``git init`` and the KB by name, so REST, MCP
+    and the CLI answer the same code and fix. The suggestion carries no path:
+    REST and MCP return it verbatim to a network caller, who is never given a
+    server path. ``local_suggestion`` adds the KB's path for the local CLI,
+    which is not a ``PUBLIC_ATTRIBUTES`` member and so never leaves the
+    process by the network. Never retryable.
+
+    ``path`` is the KB's location as the current caller may be told it
+    (``kb_files.location_for_caller``): the real path for the local process,
+    ``None`` for a network caller, so this class never holds a server path it
+    could leak.
+    """
+
+    error_code = "NOT_A_GIT_REPO"
+    retryable = False
+
+    def __init__(self, kb_name: str, path: object | None):
+        super().__init__(
+            f"KB '{kb_name}' is not in a git repository",
+            suggestion=(
+                f"Ask the operator to run `git init` in the directory of KB '{kb_name}' "
+                "(`pyrite kb list` shows it), or to point the KB at a path inside an "
+                "existing repository."
+            ),
+        )
+        where = f" {shlex.quote(str(path))}" if path else ""
+        self.local_suggestion = (
+            f"Run `git init{where}` to make the KB directory a repository, "
+            "or point the KB at a path inside an existing repository."
+        )
 
 
 class InvalidGitRefError(ValidationError):

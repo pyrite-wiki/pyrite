@@ -167,6 +167,10 @@ markers = [
     # guard). scripts/test-affected runs these whenever a changed path is in a
     # test root, because that is the only change that can fail them.
     "guard: scans test sources; scripts/test-affected runs it when a test path changes",
+    # ADR-0054: the slack half of a ratchet guard (a row whose site is gone, a
+    # count above the tree). Skipped unless PYRITE_RATCHET_TIGHTEN names a file;
+    # the weekly .github/workflows/ratchet-tighten.yml runs it (tests/_ratchet.py).
+    "ratchet_slack: reports a ratchet list's slack to the weekly tighten job; skipped otherwise",
     # #657: a test of a surface kb/designs/alpha-supported-surface.md calls
     # experimental. Applied by path from tests/experimental_surface.py (never
     # by hand). The gating CI job and the pre-push hook run -m "not

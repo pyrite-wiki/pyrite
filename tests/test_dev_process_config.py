@@ -211,18 +211,18 @@ class TestExtensionsLintParity:
 
     The commit-stage ruff hook already covers extensions/ -- the first person
     to touch one file there inherited the whole extension's lint debt in an
-    unrelated commit (2026-09-17). CI's ruff step covered pyrite/ tests/ only,
+    unrelated commit (2026-09-17). CI's ruff step (now the `lint` job, #2071) covered pyrite/ tests/ only,
     so a PR could go green with extensions/ lint errors a local commit would
     have blocked. See
     kb/backlog/done/ci-parity-lint-extensions-and-enforce-the-fix-needs-a-test-rule.md.
     """
 
     def test_ruff_check_covers_extensions(self, ci):
-        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["test"]["steps"])
+        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
         assert "ruff check pyrite/ tests/ extensions/" in runs, runs
 
     def test_ruff_format_check_covers_extensions(self, ci):
-        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["test"]["steps"])
+        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
         assert "ruff format --check pyrite/ tests/ extensions/" in runs, runs
 
 
@@ -1872,6 +1872,7 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
             "changes",
             "kb",
             "lock",
+            "lint",
             "test",
             "shard-report",
             "frontend",

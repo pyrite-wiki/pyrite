@@ -53,6 +53,7 @@ _BUILDERS: dict[str, Any] = {
     "UndeclaredTypeError": lambda: exc_module.UndeclaredTypeError(
         "type 'x' is not declared", declared_types=["note", "event"]
     ),
+    "NotAGitRepoError": lambda: exc_module.NotAGitRepoError("characterization-kb", "/kb"),
     "SchemaViolationError": lambda: exc_module.SchemaViolationError(
         "schema violation", errors=[{"field": "title", "error": "required"}]
     ),

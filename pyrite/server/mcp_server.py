@@ -35,6 +35,7 @@ from ..exceptions import (
     KBProtectedError,
     KBReadOnlyError,
     KBUnreadableError,
+    NotAGitRepoError,
     PyriteError,
     QuerySyntaxError,
     QueryTooLongError,
@@ -1091,6 +1092,7 @@ class PyriteMCPServer:
             # but `results` goes into the payload as it is.
             response = self.search_svc.search_response(
                 query=query,
+                listing="mcp",  # a tag hint names kb_list_entries (#2055)
                 caller_wrote_query=True,  # the caller's own words, as written
                 kb_name=args.get("kb_name"),
                 kb_names=None if args.get("kb_name") else readable_kbs,
@@ -2649,6 +2651,12 @@ class PyriteMCPServer:
             )
         except KBReadOnlyError as e:
             return _refusal(e)
+        except NotAGitRepoError as e:
+            # This refusal used to answer OPERATION_FAILED (#2054); an MCP
+            # caller matching on it keeps working until 0.27.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except PyriteError as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 

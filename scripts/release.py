@@ -154,11 +154,16 @@ DEFAULT_WAIT_CI_MINUTES = 15
 # it was checking.
 INSTALL_CHECK_EXTRAS = "all"
 
-# The second document step (c) runs against the install, after getting-started:
-# the tutorial a newcomer is sent to first (docs/tutorials/pyrite-in-20-minutes.md),
-# followed by the developer-track tutorial (docs/tutorials/agentic-development.md).
+# The documents step (c) runs against the install after getting-started, in
+# order: the tutorial a newcomer is sent to first (docs/tutorials/pyrite-in-20-minutes.md),
+# then the developer-track tutorial (docs/tutorials/agentic-development.md),
+# then the flagship research-queue tutorial (docs/tutorials/a-wiki-in-20-minutes.md).
+# tests/test_run_tutorial_directives.py holds TUTORIAL_PAGES to its own list
+# and to what CI runs, so a page cannot drop out of one of them unnoticed.
 TUTORIAL_20_MIN = "docs/tutorials/pyrite-in-20-minutes.md"
 TUTORIAL_AGENTIC_DEV = "docs/tutorials/agentic-development.md"
+TUTORIAL_WIKI_20_MIN = "docs/tutorials/a-wiki-in-20-minutes.md"
+TUTORIAL_PAGES = (TUTORIAL_20_MIN, TUTORIAL_AGENTIC_DEV, TUTORIAL_WIKI_20_MIN)
 
 CI_PASSED = verified_commit.PASSED
 CI_FAILED = verified_commit.FAILED
@@ -372,9 +377,13 @@ def check_readme_install_tag(repo: Path, version: str) -> None:
     problem = _install_tag_problem("README.md", readme, version)
     if problem:
         raise ReleaseError(problem)
-    # The software-kb extension's README and agentic-development tutorial pin
-    # the same tag. A checkout without one of them has nothing to check.
-    for extra in ("extensions/software-kb/README.md", "docs/tutorials/agentic-development.md"):
+    # The software-kb extension's README and the tutorials that install from a
+    # tag pin the same tag. A checkout without one of them has nothing to check.
+    for extra in (
+        "extensions/software-kb/README.md",
+        "docs/tutorials/agentic-development.md",
+        "docs/tutorials/a-wiki-in-20-minutes.md",
+    ):
         try:
             text = (repo / extra).read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -1509,12 +1518,8 @@ def step_release_layer(ctx: Context) -> None:
         print(f'    WOULD RUN: uv pip install --python <tmp>/bin/python "{sw_spec}"')
         print(f"    WOULD RUN: <tmp>/bin/pyrite --version    (must contain {ctx.version})")
         print("    WOULD RUN: PYRITE_TUTORIAL_VENV=<tmp> scripts/run_tutorial.sh")
-        print(
-            f"    WOULD RUN: PYRITE_TUTORIAL_VENV=<tmp> scripts/run_tutorial.sh {TUTORIAL_20_MIN}"
-        )
-        print(
-            f"    WOULD RUN: PYRITE_TUTORIAL_VENV=<tmp> scripts/run_tutorial.sh {TUTORIAL_AGENTIC_DEV}"
-        )
+        for page in TUTORIAL_PAGES:
+            print(f"    WOULD RUN: PYRITE_TUTORIAL_VENV=<tmp> scripts/run_tutorial.sh {page}")
         if ctx.docker_check:
             print(f"    WOULD RUN: docker build -t pyrite:{ctx.version} .")
         else:
@@ -1564,26 +1569,14 @@ def step_release_layer(ctx: Context) -> None:
         )
         _check_output([str(ctx.repo / "scripts" / "run_tutorial.sh")], cwd=ctx.repo, env=env)
         ctx.runner.note("getting-started tutorial ran clean against the install")
-        print(
-            f"    RUN: PYRITE_TUTORIAL_VENV={venv} scripts/run_tutorial.sh {TUTORIAL_20_MIN}"
-            "   (the 20-minute tutorial against the install)"
-        )
-        _check_output(
-            [str(ctx.repo / "scripts" / "run_tutorial.sh"), TUTORIAL_20_MIN],
-            cwd=ctx.repo,
-            env=env,
-        )
-        ctx.runner.note("Pyrite-in-20-minutes tutorial ran clean against the install")
-        print(
-            f"    RUN: PYRITE_TUTORIAL_VENV={venv} scripts/run_tutorial.sh {TUTORIAL_AGENTIC_DEV}"
-            "   (the agentic-development tutorial against the install)"
-        )
-        _check_output(
-            [str(ctx.repo / "scripts" / "run_tutorial.sh"), TUTORIAL_AGENTIC_DEV],
-            cwd=ctx.repo,
-            env=env,
-        )
-        ctx.runner.note("Agentic-development tutorial ran clean against the install")
+        for page in TUTORIAL_PAGES:
+            print(f"    RUN: PYRITE_TUTORIAL_VENV={venv} scripts/run_tutorial.sh {page}")
+            _check_output(
+                [str(ctx.repo / "scripts" / "run_tutorial.sh"), page],
+                cwd=ctx.repo,
+                env=env,
+            )
+            ctx.runner.note(f"{page} ran clean against the install")
     finally:
         shutil.rmtree(venv, ignore_errors=True)
 

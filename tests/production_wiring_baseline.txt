@@ -1,6 +1,7 @@
 # tests/test_production_wiring_guard.py: get_db overrides and load_config patches
-# still in the suite after #1077, per file. Shrink only: lower or remove a line
-# when a file moves onto the world (tests/_world.py); never add or raise one.
+# still in the suite after #1077, per file. Shrink only: never add or raise a line.
+# A file that moves onto the world (tests/_world.py) need not edit this file: the
+# weekly tighten job lowers or removes its line (ADR-0054).
 # <kind> <count> <path>
 get_db 1 tests/test_ai_endpoints.py
 get_db 1 tests/test_ai_quota_enforcement.py

@@ -1,0 +1,1 @@
+`pyrite kb commit` now uses JSON by default, and no longer emits the deprecation warning introduced in 0.26.5. Pass `--format text` (or `--format rich`) for the previous human-readable output. The commit answer and exit codes are unchanged.

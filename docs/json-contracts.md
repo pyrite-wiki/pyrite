@@ -139,7 +139,6 @@ blank means no name. These details apply equally to CLI and REST resolution.
 - `-f` as `--format`: spell `--format` explicitly. Leaves in 0.27.
 - `export --format`: use `export --target`. Leaves in 0.27.
 - `task status`: use `task get`. Leaves in 0.27.
-- Text as the default output of `pyrite kb commit`: pass `--format rich` to keep text, or `--format json`; with neither (and no `PYRITE_FORMAT`) it warns on stderr. JSON becomes the default in 0.27.
 - `db.conn`: use `db.session` for writes or `db.execute_sql()` for reads. Leaves in 0.28.
 - `FRONTMATTER_ALIASES`: declare `field_aliases` in the type's schema. Leaves in 0.28.
 - `pyrite sw standards`: emit a deprecation warning on stderr naming `0.28.0`. Use `pyrite sw validations` or `pyrite sw conventions` instead. Leaves in 0.28.0.
@@ -1479,6 +1478,13 @@ as `push_error`, the push's `message`.
 | `REMOTE_ADDED`, `REMOTE_ADD_FAILED`, `INVALID_REMOTE` | add remote | added; failed; the name was refused |
 | `AUTH_REQUIRED`, `REPO_NOT_FOUND`, `BRANCH_NOT_FOUND`, `REMOTE_REDIRECTED`, `REMOTE_NOT_ALLOWED` | push, pull, clone | as in [Repo endpoint errors](#repo-endpoint-errors) |
 
+`NOT_A_GIT_REPO` is also an error code, not only a push outcome: `kb commit` (CLI, REST
+`POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`) and a per-user worktree refuse a KB whose
+directory is not in a git repository with the error shape, not an outcome. It carries a
+`suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
+REST and MCP never do. Run `git init` in the KB directory, or point the KB at a path inside an
+existing repository. See [KB commit answer](#kb-commit-answer).
+
 A GitHub API refusal (fork, pull request) answers `GitHub API error: <status>`;
 the provider's own message text is logged, not returned.
 
@@ -1526,8 +1532,9 @@ The CLI prints each skipped entry as `path (reason)` under "Left
 uncommitted", after a commit and after "No changes to commit" alike.
 
 **The outcome is data on every surface.** `pyrite kb commit` is on the
-outcome contract (see "Exit codes (CLI)"): `--format json` prints this same
-answer plus `outcome`, and the exit code follows what happened:
+outcome contract (see "Exit codes (CLI)"): the default JSON prints this
+same answer plus `outcome`. Pass `--format text` (alias of `rich`) for the
+human-readable answer. The exit code follows what happened:
 
 | What happened | REST / MCP answer | CLI `outcome` | CLI exit |
 |---|---|---|---|
@@ -1546,9 +1553,10 @@ is the one non-success answer with no `error_code`, so a caller tells a
 failure from nothing to do by the code alone, never by the text. The CLI
 prints the error shape with the same code. One exception: a KB that is not
 in a git repository is refused before the commit is tried, as an error
-rather than a commit answer, and its code differs by surface:
-`COMMIT_FAILED` on REST (`400`), `OPERATION_FAILED` on MCP, `INTERNAL_ERROR`
-on the CLI. The cause is the commit's error
+rather than a commit answer, with one code on every surface:
+`NOT_A_GIT_REPO` (REST `400`), not retryable, with a `suggestion` (REST
+`hint`) that names `git init` and the KB by name (the CLI adds the KB's path; REST and MCP never return a server path); the CLI exit is `1`. MCP also carries `legacy_error_code` `OPERATION_FAILED` until 0.27. The
+cause is the commit's error
 even when changes were also left out.
 
 On failure `success` is `false` with `error`, and `skipped` once the KB's
@@ -1814,6 +1822,8 @@ so they are the same keys, with the same values, in the same words.
 | `body_truncated_by_model` | top level, only with `body_prefix_chars`, and only when true | the embedding model's token window cut the body of an entry this response returns before `body_prefix_chars` was reached, so that number is an upper bound on what the vectors saw. Derived at response time from each returned entry as it reads now (a vector can be older than its row), so it is true only of the entries returned, never of another KB's. Absent when no returned entry was cut: that claims nothing either way, never that the window cannot cut |
 | `keyword_match` | top level, when a keyword leg ran (`keyword` and `hybrid` modes) | `all_terms`, `some_terms` or `none` |
 | `warnings` | top level, only when there are any | a leg that was skipped or dropped. Now in the CLI's JSON too; it was on stderr only |
+| `tag_matches` | top level, only on a keyword miss whose whole query is a tag (#2055) | `[{"tag": "zebrafish", "kb": "notes", "count": 1}]`, one per KB searched that has the tag. Present only when the keyword leg alone ran (`legs_run` is `["keyword"]`), it returned nothing, no tag filter was given, and the query, trimmed and compared case-insensitively, equals a tag in the KBs searched: the `kb` given, else the KBs the caller may read, so a tag in an unreadable KB is never named. `tag` is the tag as stored. Counts come from the index's tag table |
+| `hint` | top level, with `tag_matches` | the same in words, naming the listing that finds those entries on this surface, which search does not read: the CLI `"zebrafish" is a tag in notes (1 entry). Try: pyrite list-entries -k notes --tag zebrafish`; MCP `kb_list_entries with kb_name="notes" and tag="zebrafish"`; REST `GET /api/entries?kb=notes&tag=zebrafish`. Several KBs are joined with `and in`, their listings with `or`. The CLI's rich output prints it under `No results found.` |
 | `similarity` | each result the vector leg returned | cosine similarity to the query, 3 decimal places, the same number on SQLite and Postgres |
 | `legs` | each result, `hybrid` mode | the legs that returned that result: `keyword`, `semantic` or both |
 
@@ -2599,14 +2609,14 @@ checked against each command's Typer signature by
 | `import` | input file format, not output | Rich text, always |
 | `task create` | yes (shared; `-f` deprecated) | `json` |
 | `task get` | yes (shared; `-f` deprecated) | `json` |
+| `kb commit` | yes (shared) | `json` |
 
 `index sync` takes the shared option with no default (#1691): asked for
 nothing (no `--format`, no `PYRITE_FORMAT`), it answers as it did before it
 joined the contract: its result as text, a refusal as one `ERROR [CODE]` line,
 and a storage fault (`STORAGE_ERROR`) as the JSON error shape. An asked-for
-format applies to the whole answer. `kb commit` takes the shared option the
-same way in 0.26.x, and when no format is asked for it also prints a
-deprecation warning on stderr: 0.27 makes JSON its default.
+format applies to the whole answer. For `kb commit`, the default is JSON;
+`--format text` is an alias for `--format rich` on that command.
 
 A command with no `--format` prints its refusals as Rich text too, so branch
 on the exit code, not on JSON, until its module takes the shared option.

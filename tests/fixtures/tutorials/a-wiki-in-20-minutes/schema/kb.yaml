@@ -1,0 +1,204 @@
+name: cunningham
+description: >
+  Intellectual biography of Ward Cunningham: the inventor of the wiki
+  (WikiWikiWeb, 1995), the author of the technical debt metaphor (OOPSLA 1992),
+  a founder of the software patterns community, co-creator of CRC cards and
+  an early Extreme Programming practitioner. Covers his public work only:
+  writings, ideas, collaborators and the communities he started.
+kb_type: intellectual-biography
+
+guidelines:
+  contributing: |
+    Cunningham's ideas are often retold in forms he did not use. Distinguish
+    what he wrote or said (cite the page, paper or talk) from what others later
+    made of it. The c2 wiki is a primary source: cite the page by name and URL.
+    Link into the existing demo KBs rather than restating them: agile for the
+    Manifesto and XP, poppendiecks and weinberg for the people around him.
+  quality: |
+    Explain why an idea mattered, not only what it is. The debt metaphor is
+    about shipping code that reflects your current understanding and
+    refactoring as that understanding grows, not about sloppy code; entries
+    that use it should say which reading they mean.
+  voice: |
+    Plain and specific. Prefer a dated, sourced sentence to a general one.
+
+goals:
+  primary: |
+    A first pass of Cunningham's public work: the wiki, the debt metaphor,
+    patterns, CRC cards, XP, the Agile Manifesto and Federated Wiki, each
+    with a source a reader can open without a key.
+  success_criteria: |
+    Every entry has a source with a public URL. Cross-KB links into agile
+    (technical-debt, ward-cunningham, kent-beck, extreme-programming) are
+    explicit, so the agile KB's backlinks show this KB.
+
+evaluation_rubric:
+  - "Claims about Cunningham's views cite a page, paper or talk by him"
+  - "Entries distinguish what Cunningham originated from later readings of it"
+  - "Every entry has at least one source with a public URL"
+  - "Cross-KB links to agile, poppendiecks or weinberg are made where relevant"
+
+types:
+  concept:
+    description: "An idea Cunningham introduced or shaped"
+    subdirectory: concepts
+    required: [title]
+    optional: [first_appeared, key_writings, related_concepts, research_status]
+    fields:
+      first_appeared:
+        type: string
+        description: "Writing, talk or site where the idea first appears in Cunningham's work"
+      key_writings:
+        type: list
+        description: "Writings where the idea is developed (entry IDs)"
+      related_concepts:
+        type: list
+        description: "Related concepts (entry IDs)"
+      research_status:
+        type: select
+        values: [stub, partial, draft, complete]
+        description: "How thoroughly this entry has been researched"
+    ai_instructions: >
+      An idea Cunningham introduced or shaped: the wiki, technical debt,
+      pattern languages for programs, CRC cards, "the simplest thing that could
+      possibly work", federated wiki. Say where it first appears in his work
+      and how later readings differ.
+    evaluation_rubric:
+      - "Concept says where it first appears in Cunningham's work"
+      - "Concept explains why it mattered, not only what it is"
+
+  writing:
+    description: "A work by Cunningham: paper, talk, site, book or interview"
+    subdirectory: writings
+    required: [title, writing_type, date]
+    optional: [coauthors, publication, url, research_status]
+    fields:
+      writing_type:
+        type: select
+        values: [book, paper, report, talk, site, interview, video, article]
+        description: "Type of work"
+      date:
+        type: date
+        description: "Publication or presentation date"
+      coauthors:
+        type: list
+        description: "Co-authors or co-presenters"
+      publication:
+        type: string
+        description: "Venue, conference or publisher"
+      url:
+        type: string
+        description: "Public URL of the full text or recording"
+      research_status:
+        type: select
+        values: [stub, partial, draft, complete]
+        description: "How thoroughly this entry has been researched"
+    ai_instructions: >
+      A work by Cunningham. Always give the date, the writing_type and a
+      public URL where one exists.
+    evaluation_rubric:
+      - "Writing has a date and a writing_type"
+      - "Writing has a public URL where one exists"
+
+  person:
+    description: "A person in Cunningham's intellectual and professional network"
+    subdirectory: people
+    required: [title, role]
+    optional: [relationship_to_cunningham, research_status]
+    fields:
+      role:
+        type: string
+        description: "Primary role or position"
+      relationship_to_cunningham:
+        type: string
+        description: "Nature of the professional or intellectual relationship"
+      research_status:
+        type: select
+        values: [stub, partial, draft, complete]
+        description: "How complete the profile is"
+    ai_instructions: >
+      A collaborator or influence, described by the specific work they did
+      with or around Cunningham. Link to the person's entry in another demo
+      KB when it exists (for example [[agile:kent-beck]]).
+    evaluation_rubric:
+      - "Person's relationship to Cunningham is stated and sourced"
+
+  organization:
+    description: "An organization in Cunningham's career"
+    subdirectory: organizations
+    required: [title, org_type]
+    optional: [founded, location]
+    fields:
+      org_type:
+        type: select
+        values: [company, community, conference, nonprofit, university]
+        description: "Type of organization"
+      founded:
+        type: string
+        description: "Year founded"
+      location:
+        type: string
+        description: "Location"
+
+  event:
+    description: "A dated milestone in Cunningham's public work"
+    subdirectory: events
+    required: [title, date]
+    optional: [location, status]
+    fields:
+      date:
+        type: date
+        description: "When it happened"
+      location:
+        type: string
+        description: "Where it happened"
+      status:
+        type: select
+        values: [confirmed, approximate, disputed]
+        description: "How certain the details are"
+
+  source:
+    description: "A source about Cunningham or his work, with a public URL"
+    subdirectory: sources
+    required: [title, source_type, date]
+    optional: [author, url, publication]
+    fields:
+      source_type:
+        type: select
+        values: [encyclopedia, paper, site, article, interview, video]
+        description: "Type of source"
+      date:
+        type: date
+        description: "Publication or retrieval date"
+      author:
+        type: string
+        description: "Author"
+      url:
+        type: string
+        description: "Public URL"
+      publication:
+        type: string
+        description: "Publication venue"
+    ai_instructions: >
+      A source a reader can open without a key. Write the source entry first,
+      so content entries can link to it.
+
+  note:
+    description: "Research notes and analysis"
+    subdirectory: notes
+    required: [title]
+
+relationship_types:
+  influenced_by: "Intellectually influenced by"
+  influenced: "Intellectually influenced"
+  collaborates_with: "Collaborates with"
+  authored: "Authored"
+  authored_by: "Authored by"
+  cites: "Cites as a source"
+  cited_by: "Cited as a source by"
+  related_to: "Generally related"
+  wikilink: "Inline wikilink reference"
+  wikilinked_by: "Referenced by inline wikilink"
+
+policies:
+  qa_on_write: true

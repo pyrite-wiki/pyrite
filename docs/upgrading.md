@@ -8,6 +8,13 @@ to tell you are done. The reasons and the full detail are in the
 [JSON contracts](json-contracts.md), which this page links and does not
 repeat.
 
+## Upgrading from 0.26.x to 0.27
+
+- **`pyrite kb commit` defaults to JSON (#1983).** Scripts that parse the
+  former human-readable output should pass `--format text` (or `--format rich`).
+  The JSON answer and exit codes are documented under
+  [KB commit answer](json-contracts.md#kb-commit-answer).
+
 ## Upgrading from 0.26.4 to 0.26.5
 
 - **`content_hash` in frontmatter is now refused as a managed field (#1900):**
@@ -594,9 +601,6 @@ a warning once per class.
 - **MCP `legacy_error_code`** leaves in 0.27. Match `error_code` instead.
 - **Search `distance`** leaves in 0.27. Read `similarity` instead.
 - **`task status`** leaves in 0.27. Use `task get` instead.
-- **Text as the default output of `pyrite kb commit`** ends in 0.27, which
-  makes JSON the default; with no `--format` and no `PYRITE_FORMAT` it warns
-  on stderr. Pass `--format rich` to keep text, or `--format json`.
 - **`db.conn`** leaves in 0.28 (re-dated from 0.27). Use `db.session` for writes or
   `db.execute_sql()` for read-only queries.
 - **`FRONTMATTER_ALIASES`** leaves in 0.28 (re-dated from 0.27). Declare `field_aliases` in the

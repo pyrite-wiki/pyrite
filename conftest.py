@@ -138,12 +138,22 @@ def pytest_collection_modifyitems(config, items):
 
     marker = pytest.mark.experimental
     tooling = pytest.mark.tooling
+    # ADR-0054: slack in a ratchet list is the weekly tighten job's, not the PR's.
+    # Read the variable here, not through tests._ratchet: a sandboxed pytest run
+    # (tests/test_experimental_surface.py) loads this conftest without the tests package.
+    tighten_env = "PYRITE_RATCHET_TIGHTEN"  # keep equal to tests._ratchet.TIGHTEN_ENV
+    slack_skip = pytest.mark.skip(
+        reason=f"ratchet slack is tightened by the weekly job (ADR-0054); set {tighten_env} to run"
+    )
+    tightening = bool(os.environ.get(tighten_env, "").strip())
     for item in items:
         if is_experimental(item.nodeid):
             item.add_marker(marker)
         # #2066: process-tooling tests, from tests/tooling_surface.py.
         if is_tooling(item.nodeid):
             item.add_marker(tooling)
+        if not tightening and item.get_closest_marker("ratchet_slack"):
+            item.add_marker(slack_skip)
 
 
 def _deselects_experimental(config) -> bool:
