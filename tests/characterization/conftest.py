@@ -45,6 +45,16 @@ def write_world(tmp_path_factory) -> World:
         w.close()
 
 
+@pytest.fixture(scope="module")
+def cli_walk() -> dict:
+    """The CLI characterization walk (``cli_calls.walk``), once per module that
+    asks for it: every leaf command invoked, its rows returned. A test that
+    needs the live answers rather than the recorded golden shares this."""
+    from tests.characterization.cli_calls import walk
+
+    return walk()
+
+
 @pytest.fixture
 def mcp_write_world(tmp_path_factory) -> World:
     """Keep file-based ADR numbering independent of principal test order."""

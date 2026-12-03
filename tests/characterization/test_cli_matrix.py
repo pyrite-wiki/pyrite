@@ -24,14 +24,15 @@ from __future__ import annotations
 
 import pytest
 
-from tests.characterization.cli_calls import GOLDEN_NAME, live_commands, load_cli_golden, walk
+from tests._surface_inventory import cli_commands
+from tests.characterization.cli_calls import GOLDEN_NAME, load_cli_golden
 from tests.characterization.golden_io import MismatchCollector, load, regenerating, save
 
 # Not @pytest.mark.core, as test_mcp_matrix.py: core is a pinned smoke set.
 
 
-def test_the_cli_golden_is_the_live_tree():
-    live = walk()
+def test_the_cli_golden_is_the_live_tree(cli_walk):
+    live = cli_walk
     if regenerating():
         save(GOLDEN_NAME, live)
         return
@@ -61,7 +62,9 @@ def test_the_golden_holds_every_root():
 )
 def test_the_golden_names_the_live_commands():
     """No command is invoked: a new or removed command is named here even when
-    only this test is selected."""
-    golden, live = set(load_cli_golden()), set(live_commands())
+    only this test is selected. The live set is the shared surface inventory's
+    (``tests/_surface_inventory.cli_commands``), so the golden and the
+    structural tests enumerate the CLI the same way."""
+    golden, live = set(load_cli_golden()), {e.name for e in cli_commands()}
     assert not live - golden, f"commands with no golden row: {sorted(live - golden)}"
     assert not golden - live, f"golden rows for no command: {sorted(golden - live)}"
