@@ -1,0 +1,1 @@
+- **`pyrite init` refuses a name already registered to another path (#2052).** It used to write the new directory and `kb.yaml`, answer `status: created`, and skip registration, so every later `-k` command read the other KB. It now exits 1 with `CONFLICT` before writing anything; a repeated `init` on the same path still answers `status: exists`.

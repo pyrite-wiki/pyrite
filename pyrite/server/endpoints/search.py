@@ -102,6 +102,7 @@ def search(
         response = search_svc.search_response(
             kb_names=None if kb else scope.as_set(),
             query=q,
+            listing="rest",  # a tag hint names GET /api/entries?tag= (#2055)
             caller_wrote_query=True,  # the caller's own words, as written
             kb_name=kb,
             entry_type=type,

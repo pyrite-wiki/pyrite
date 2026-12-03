@@ -215,7 +215,8 @@ pyrite/
 │   ├── database.py  # PyriteDB: SQLAlchemy ORM + mixin-based modules
 │   ├── repository.py # KBRepository: markdown files with YAML frontmatter
 │   ├── index.py     # IndexManager: builds/syncs index from markdown
-│   ├── migrations.py # MigrationManager: custom schema versioning
+│   ├── migrations.py # SQLite migrations applied by MigrationManager
+│   ├── alembic/versions/ # Postgres revisions applied by ensure_schema
 │   └── backends/    # SearchBackend protocol + implementations
 │       ├── protocol.py        # SearchBackend structural protocol
 │       ├── sqlite_backend.py  # SQLiteBackend (default: FTS5 + sqlite-vec)
@@ -231,7 +232,15 @@ pyrite/
 └── utils/           # Shared utilities (yaml, markdown)
 ```
 
+For each SQLite migration, declare its version in one Postgres revision's
+`sqlite_versions` or explain it in `NO_REVISION`.
+`tests/test_alembic_upgrade_path.py` checks this correspondence. Follow the
+[migration checklist](kb/components/schema-migrations.md#adding-a-migration).
+
 ### Entry Points
+
+Follow the [checklists for adding a CLI command, MCP tool or REST endpoint](kb/maps/surfaces-and-output-contracts.md#adding-a-surface)
+for registration, access rules and the tests that cover each public interface.
 
 Imports flow `cli`/`server` → `services` → `storage`; storage never imports
 services. The allowed surface-to-storage exceptions are a ratchet whose count
@@ -587,6 +596,12 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
   covered by [test_cli_color_environment.py](tests/test_cli_color_environment.py).
 
 - Tests live in `tests/`; extension tests in `extensions/<name>/tests/`
+- Keep the tests you did not come to change. A pull request that deletes or
+  rewrites an existing test outside its own fix will be sent back, even when the
+  suite still passes. If an existing test fails after your change, either your
+  change broke the behaviour it pins (fix the change), or the issue asks for that
+  behaviour to change (update that one test and say why in the PR body). Removing
+  a test because it is in the way is never the fix.
 - Name test files `test_*.py`
 - A `fix:` commit must include a test that fails without the fix (the local
   commit-msg hook checks that a `fix:` commit touches `tests/`). In CI, the pull

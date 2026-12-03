@@ -376,32 +376,6 @@ class TestYamlSerializer:
 # =============================================================================
 
 
-@pytest.fixture
-def rest_api_env(indexed_test_env):
-    """Test environment for REST API tests with TestClient."""
-    from starlette.testclient import TestClient
-
-    from pyrite.server.api import create_app, get_config, get_db, get_index_mgr
-
-    config = indexed_test_env["config"]
-    db = indexed_test_env["db"]
-    index_mgr = indexed_test_env["index_mgr"]
-
-    app = create_app(config)
-    app.dependency_overrides[get_config] = lambda: config
-    app.dependency_overrides[get_db] = lambda: db
-    app.dependency_overrides[get_index_mgr] = lambda: index_mgr
-    client = TestClient(app)
-
-    return {
-        "client": client,
-        "config": config,
-        "db": db,
-        "events_kb": indexed_test_env["events_kb"],
-        "research_kb": indexed_test_env["research_kb"],
-    }
-
-
 class TestApiContentNegotiation:
     def test_default_returns_json(self, rest_api_env):
         client = rest_api_env["client"]

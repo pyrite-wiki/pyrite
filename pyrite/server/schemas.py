@@ -157,6 +157,14 @@ class SearchResult(BaseModel):
     entry_warnings: list[str] | None = None
 
 
+class TagMatch(BaseModel):
+    """A tag the whole search query equals, in one KB, with its entry count (#2055)."""
+
+    tag: str
+    kb: str
+    count: int
+
+
 class SearchResponse(BaseModel):
     """Response for search queries.
 
@@ -204,6 +212,11 @@ class SearchResponse(BaseModel):
     #: ``SearchService.search``'s docstring, "what a search response owes its
     #: caller", for the convention this follows (#56).
     warnings: list[str] | None = None
+    #: A keyword miss whose whole query is a tag in the KBs searched (#2055):
+    #: one ``{tag, kb, count}`` per KB. Omitted otherwise.
+    tag_matches: list[TagMatch] | None = None
+    #: With ``tag_matches``: the same in words, naming ``GET /api/entries?tag=``.
+    hint: str | None = None
 
 
 # =============================================================================
@@ -283,13 +296,15 @@ class SingleEntryResponse(EntryResponse):
 
 
 class TimelineEvent(BaseModel):
-    """Timeline event."""
+    """A dated timeline entry."""
 
     id: str
     kb_name: str = ""
     date: str
     title: str
     importance: int
+    entry_type: str
+    status: str | None
     participants: list[str] = []
     tags: list[str] = []
 
