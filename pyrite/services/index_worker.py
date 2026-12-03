@@ -50,12 +50,26 @@ class IndexWorker:
         """Block until every spawned thread has finished (or timeout).
 
         Safe to call with no active jobs (no-op). Threads that already
-        finished are skipped without blocking.
+        finished are skipped without blocking and pruned from tracking.
         """
         with self._lock:
             threads = list(self._threads)
         for thread in threads:
             thread.join(timeout=timeout)
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+
+    def _start_thread(self, thread: threading.Thread) -> None:
+        """Prune finished threads, start ``thread``, and track it under ``_lock``.
+
+        Starting under ``_lock`` ensures every tracked thread is already
+        started before another submit prunes ``not t.is_alive()`` or
+        ``wait_for_idle()`` calls ``join()``.
+        """
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+            thread.start()
+            self._threads.append(thread)
 
     def _ensure_table(self):
         """Create the index_job table if it doesn't exist."""
@@ -103,9 +117,7 @@ class IndexWorker:
                 self.db._raw_conn.commit()
 
         thread = threading.Thread(target=self._run_sync, args=(job_id, kb_name), daemon=True)
-        with self._lock:
-            self._threads.append(thread)
-        thread.start()
+        self._start_thread(thread)
         return job_id
 
     def submit_rebuild(self, kb_name: str) -> str:
@@ -128,9 +140,7 @@ class IndexWorker:
                 self.db._raw_conn.commit()
 
         thread = threading.Thread(target=self._run_rebuild, args=(job_id, kb_name), daemon=True)
-        with self._lock:
-            self._threads.append(thread)
-        thread.start()
+        self._start_thread(thread)
         return job_id
 
     def get_job(self, job_id: str) -> dict | None:
