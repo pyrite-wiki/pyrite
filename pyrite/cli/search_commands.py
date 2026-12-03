@@ -72,13 +72,14 @@ def _iso_date(value: str | None) -> str | None:
     """
     if value is None:
         return None
+    message = f"{value!r} is not a calendar date written YYYY-MM-DD"
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise typer.BadParameter(message)
     try:
-        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-            date.fromisoformat(value)
-            return value
+        date.fromisoformat(value)
     except ValueError:
-        pass
-    raise typer.BadParameter(f"{value!r} is not a calendar date written YYYY-MM-DD")
+        raise typer.BadParameter(message) from None
+    return value
 
 
 def register_search_command(app: typer.Typer):
