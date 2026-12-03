@@ -563,6 +563,20 @@ state, a fixed wall-clock timeout, an unclosed database), not a reason to run
 serially — `tests/test_task_claim_concurrency.py` shows the pattern for
 process-spawning tests.
 
+**Two state machines walk the surfaces for you.** `tests/test_storage_invariants.py`
+(entries: create, update, rename, delete, index runs, hand edits) and
+`tests/test_task_claim_machine.py` (claim, start, finish, park, reset by
+several holders) are Hypothesis `RuleBasedStateMachine`s: each rule performs
+its operation through the service, the CLI, REST or MCP (the adapter is
+`tests/_machine_surfaces.py`), and the invariants (the file decides, the index
+row matches the file, one holder at a time) are checked after every step. A
+new write path or surface is one adapter line, not a new enumeration file. PRs
+run a pinned seed and a few examples; the weekly
+`.github/workflows/state-machines-weekly.yml` runs about 5,000 on a fresh seed
+and opens an issue with the shrunk sequence. Replay one with
+`PYRITE_MACHINE_SEED=<seed> PYRITE_INVARIANT_SHRINK=1 pytest <test> -p no:randomly`;
+a known violation is pinned as a strict xfail tied to its issue.
+
 **The runner itself is pinned.** `pytest`, `pytest-cov` and `pytest-xdist`
 are exact `==` pins in the `dev` extra (#128) — not a floor like the rest of
 the project's dependencies — so every worktree venv and every CI leg run the
