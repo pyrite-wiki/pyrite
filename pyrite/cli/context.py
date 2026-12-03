@@ -205,6 +205,35 @@ def cli_db_context(
         db.close()
 
 
+def stale_index_warnings(config: PyriteConfig, db: PyriteDB, kb_name: str | None) -> list[dict]:
+    """One warning per KB whose files on disk are newer than its index.
+
+    The probe CLI search runs (``KBService.stale_kbs``, a cheap mtime walk):
+    a KB registered and never indexed, with files on disk, is stale; a KB
+    with no files never is. Scoped to ``kb_name`` when given. Best-effort: a
+    probe that fails answers no warnings, never a broken read.
+    """
+    try:
+        from ..services.kb_service import KBService
+
+        stale = KBService(config, db).stale_kbs(kb_name)
+    except Exception:
+        logger.debug("Staleness probe failed; continuing", exc_info=True)
+        return []
+    return [
+        {
+            "kb": name,
+            "reason": "index_stale",
+            "message": (
+                f"The index has not read every file of KB '{name}' (a file on disk is "
+                f"newer than the index), so this answer may be missing entries. "
+                f"Run `pyrite index sync` to refresh."
+            ),
+        }
+        for name in stale
+    ]
+
+
 def open_index_db(config: PyriteConfig) -> PyriteDB:
     """Open the index database for ``config`` exactly as configured.
 

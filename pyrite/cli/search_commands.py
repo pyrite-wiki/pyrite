@@ -49,9 +49,9 @@ def _warn_if_stale(config, db, kb_name: str | None) -> None:
     never break a search). Scoped to ``kb_name`` when the caller passed ``-k``.
     """
     try:
-        from ..services.kb_service import KBService
+        from .context import stale_index_warnings
 
-        stale = KBService(config, db).stale_kbs(kb_name)
+        stale = [w["kb"] for w in stale_index_warnings(config, db, kb_name)]
         if not stale:
             return
         kbs = ", ".join(stale)

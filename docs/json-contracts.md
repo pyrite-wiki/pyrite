@@ -1634,6 +1634,29 @@ pending changes. A REST write by a granted user to a read-only
 branch or worktree record on the way. Resetting a read-only KB's worktree
 (`POST /api/worktree/reset`) and rejecting its submission stay possible.
 
+## An index that has not read the files: `kb discover --add` and empty `sw` lists
+
+The registry and the index are per machine; `kb.yaml` and the entry files are
+in git (#1861).
+
+- **`pyrite kb discover --add`** registers each KB it found that is not yet
+  registered, with the type its `kb.yaml` `kb_type` names (`generic` when it
+  names none), and then indexes it. The answer keeps its one key,
+  `discovered`. A row for a KB this run added also carries `entries_indexed`
+  (an integer). When indexing that KB failed, the row carries
+  `entries_indexed: 0` and `indexing_error` (the reason), stderr names
+  `pyrite index sync -k <kb>`, and the exit code is `3` (partial): the KB stays
+  registered. Rows for KBs already registered are unchanged.
+- **An empty `pyrite sw` list** (`adrs`, `backlog`, `epics`, `standards`,
+  `validations`, `conventions`, `milestones`, `review-queue`, `components`)
+  is checked with the staleness probe `pyrite search` runs. When a file of
+  the KB read is newer than its index (a KB registered and never indexed, or
+  edited since), the JSON answer is
+  `{"items": [], "warnings": [{"kb", "reason": "index_stale", "message"}]}`,
+  the message naming `pyrite index sync`; rich output adds a `Warning:` line.
+  A KB with no entry files, or a fresh index, answers `[]`. A non-empty answer
+  is the list it always was.
+
 ## Repo endpoint success bodies
 
 `RepoInfo.local_path` (`GET /repos`, `GET /repos/{name}`) and the `path` key

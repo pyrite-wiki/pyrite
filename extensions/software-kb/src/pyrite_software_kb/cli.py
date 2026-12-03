@@ -85,6 +85,44 @@ def _json_output(items: list[dict]) -> None:
     print(json.dumps(items, separators=(",", ":"), default=str))
 
 
+def _answer_none(kb_name: str | None, fmt: str, message: str) -> None:
+    """Every `sw` list read that found nothing answers through here (#1861).
+
+    An empty answer is a claim that none exist, so it is checked against the
+    files first, with the staleness probe CLI search runs
+    (``stale_index_warnings``): when the index is behind the files of the KB
+    read (a clone that was registered and never indexed, a hand edit), JSON
+    answers ``{"items": [], "warnings": [...]}`` and rich adds a warning, each
+    naming ``pyrite index sync``. A KB with no files answers ``[]`` quietly.
+    ``tests/.../test_clone_discover_indexes_and_keeps_type.py`` fails when a
+    verb prints an empty answer of its own.
+    """
+    from pyrite.cli.context import stale_index_warnings
+    from pyrite.storage.database import PyriteDB
+
+    warnings: list[dict] = []
+    try:
+        config = load_config()
+        db = PyriteDB(config.settings.index_path)
+        try:
+            db.merge_registered_kbs(config)
+            warnings = stale_index_warnings(config, db, kb_name)
+        finally:
+            db.close()
+    except Exception:  # the probe is best-effort; the empty answer still prints
+        logger.debug("Staleness probe failed for an empty sw answer", exc_info=True)
+
+    if fmt == "json":
+        if warnings:
+            _json_output({"items": [], "warnings": warnings})  # type: ignore[arg-type]
+        else:
+            _json_output([])
+        return
+    console.print(f"[dim]{message}[/dim]")
+    for warning in warnings:
+        console.print(f"[yellow]Warning:[/yellow] {warning['message']}")
+
+
 @sw_app.command("adrs")
 def sw_adrs(
     status: str | None = typer.Option(None, "--status", "-s", help="Filter by status"),
@@ -132,10 +170,7 @@ def sw_adrs(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No ADRs found.[/dim]")
+            _answer_none(kb_name, fmt, "No ADRs found.")
             return
 
         if fmt == "json":
@@ -425,10 +460,7 @@ def sw_backlog(
 
     items = result.get("items", [])
     if not items:
-        if fmt == "json":
-            _json_output([])
-        else:
-            console.print("[dim]No backlog items found.[/dim]")
+        _answer_none(kb_name, fmt, "No backlog items found.")
         return
 
     if fmt == "json":
@@ -482,10 +514,7 @@ def sw_epics(
     epics = result.get("epics", [])
 
     if not epics:
-        if fmt == "json":
-            _json_output([])
-        else:
-            console.print("[dim]No epics found.[/dim]")
+        _answer_none(kb_name, fmt, "No epics found.")
         return
 
     if fmt == "json":
@@ -648,10 +677,7 @@ def sw_standards(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No standards found.[/dim]")
+            _answer_none(kb_name, fmt, "No standards found.")
             return
 
         if fmt == "json":
@@ -710,10 +736,7 @@ def sw_validations(
             rows = [r for r in rows if r["_meta"].get("category", "") == category]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No programmatic validations found.[/dim]")
+            _answer_none(kb_name, fmt, "No programmatic validations found.")
             return
 
         if fmt == "json":
@@ -770,10 +793,7 @@ def sw_conventions(
             rows = [r for r in rows if r["_meta"].get("category", "") == category]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No development conventions found.[/dim]")
+            _answer_none(kb_name, fmt, "No development conventions found.")
             return
 
         if fmt == "json":
@@ -1020,10 +1040,7 @@ def sw_milestones(
             rows = [r for r in rows if r["_meta"].get("status", "open") == status]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No milestones found.[/dim]")
+            _answer_none(kb_name, fmt, "No milestones found.")
             return
 
         # Compute completion for each milestone
@@ -1236,10 +1253,7 @@ def sw_review_queue(
         review_items.sort(key=lambda r: r.get("updated_at", "") or "")
 
         if not review_items:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No items in review.[/dim]")
+            _answer_none(kb_name, fmt, "No items in review.")
             return
 
         if fmt == "json":
@@ -1632,10 +1646,7 @@ def sw_components(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No components found.[/dim]")
+            _answer_none(kb_name, fmt, "No components found.")
             return
 
         if fmt == "json":
@@ -1753,7 +1764,7 @@ def sw_refine_cmd(
     ready = summary.get("ready", 0)
 
     if not_ready == 0 and ready == 0:
-        console.print("[dim]No proposed/accepted items found.[/dim]")
+        _answer_none(kb_name, fmt, "No proposed/accepted items found.")
         return
 
     if not_ready > 0:
