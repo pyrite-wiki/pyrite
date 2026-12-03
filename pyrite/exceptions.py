@@ -63,6 +63,7 @@ text, on every transport. Only the local operator's own process (the CLI,
 import datetime
 import logging
 import math
+import shlex
 
 logger = logging.getLogger(__name__)
 
@@ -597,7 +598,7 @@ class NotAGitRepoError(ValidationError):
             ),
         )
         self.local_suggestion = (
-            f"Run `git init {path}` to make the KB directory a repository, "
+            f"Run `git init {shlex.quote(str(path))}` to make the KB directory a repository, "
             "or point the KB at a path inside an existing repository."
         )
 
