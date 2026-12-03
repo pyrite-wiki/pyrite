@@ -31,8 +31,7 @@ def pre_1001_engine():
     pytest.importorskip("psycopg2")
     from .conftest import _require_pg
 
-    _require_pg()  # skips when unset or when no server answers (#2166)
-    url = os.environ["PYRITE_TEST_PG_URL"]
+    url = _require_pg()  # skips when unset or when no server answers (#2166)
     schema = f"pyrite_pre1001_{os.environ.get('PYTEST_XDIST_WORKER', 'serial')}"
 
     admin = create_postgres_engine(url)

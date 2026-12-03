@@ -32,8 +32,7 @@ def pre_980_engine():
     `test_postgres_schema_scoping.py` does, so workers never share it."""
     from .conftest import _require_pg
 
-    _require_pg()  # skips when unset or when no server answers (#2166)
-    url = os.environ["PYRITE_TEST_PG_URL"]
+    url = _require_pg()  # skips when unset or when no server answers (#2166)
     schema = f"pyrite_pre980_{os.environ.get('PYTEST_XDIST_WORKER', 'serial')}"
 
     admin = create_postgres_engine(url)
