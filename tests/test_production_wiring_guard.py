@@ -140,6 +140,13 @@ def current_counts() -> dict[tuple[str, str], int]:
 
 
 def parse_baseline(text: str) -> dict[tuple[str, str], int]:
+    # Refused, not stripped: the file is plain UTF-8, and a BOM means an editor
+    # rewrote it. Stripping it here would pass while scripts/check_ratchets_only_shrink.py
+    # still reads line 1 as text in no shape it knows.
+    assert not text.startswith("﻿"), (
+        f"{BASELINE.name} starts with a UTF-8 byte-order mark (U+FEFF), which an editor "
+        "or a merge tool added. Remove it: save the file as UTF-8 without BOM."
+    )
     out: dict[tuple[str, str], int] = {}
     for line in text.splitlines():
         line = line.strip()
@@ -265,6 +272,16 @@ def test_a_file_that_shrank_lowers_its_line():
         f"Lower these lines in {BASELINE.relative_to(ROOT)} (remove a line at 0):\n  "
         + "\n  ".join(shrunk)
     )
+
+
+def test_a_byte_order_mark_is_refused_by_name():
+    """A BOM on line 1 glues itself to the first kind (``\ufeffget_db``); the
+    guard names it instead of reporting an unknown kind or skipping the row."""
+    with pytest.raises(AssertionError, match="byte-order mark"):
+        parse_baseline("\ufeffget_db 1 tests/test_a.py\n")
+    with pytest.raises(AssertionError, match="byte-order mark"):
+        parse_baseline("\ufeff# a comment first\nget_db 1 tests/test_a.py\n")
+    assert parse_baseline("get_db 1 tests/test_a.py\n") == {("get_db", "tests/test_a.py"): 1}
 
 
 def test_raised_lines_on_planted_baselines():

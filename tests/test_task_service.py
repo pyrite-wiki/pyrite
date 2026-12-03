@@ -14,6 +14,17 @@ from pyrite.storage.repository import KBRepository
 from pyrite.services.access_policy import UNSCOPED
 
 
+@pytest.fixture(autouse=True)
+def _as_the_operator():
+    """These tests drive the task services in-process as the local operator
+    does (the CLI binds `OPERATOR`); a caller who is not the operator is held
+    to the holder rule (tests/test_holder_rule_holds_on_every_write_path.py)."""
+    from pyrite.services.acting import OPERATOR, acting_as
+
+    with acting_as(OPERATOR):
+        yield
+
+
 @pytest.fixture(scope="class")
 def task_env():
     """Create a temp KB environment for task tests (class-scoped for speed)."""
@@ -338,32 +349,10 @@ class TestCancelledState:
         assert repo.load(parent_id).status == "in_progress"
         assert svc.derived_completion("test-tasks")[parent_id]["completion"]["complete"] is True
 
-    def test_cancelled_blocker_satisfies_dependency(self, task_env):
-        """A cancelled blocker is resolved-by-removal: unblock_dependents treats
-        it the same as a done blocker and releases the blocked dependent."""
-        svc = task_env["svc"]
-        blocker = svc.create_task(kb_name="test-tasks", title="Blocker")
-        blocker_id = blocker["entry_id"]
-        dependent = svc.create_task(
-            kb_name="test-tasks",
-            title="Dependent",
-            dependencies=[blocker_id],
-        )
-        dep_id = dependent["entry_id"]
-        # Walk dependent to blocked (open → claimed → in_progress → blocked).
-        svc.update_task(dep_id, "test-tasks", status="claimed", assignee="agent:a")
-        svc.update_task(dep_id, "test-tasks", status="in_progress")
-        svc.update_task(dep_id, "test-tasks", status="blocked")
-
-        # Cancel the blocker, then run the (explicit) unblock pass.
-        svc.update_task(blocker_id, "test-tasks", status="cancelled")
-        unblocked = svc.unblock_dependents(blocker_id, "test-tasks")
-
-        assert any(u["id"] == dep_id for u in unblocked), (
-            "a cancelled blocker should release its dependents"
-        )
-        repo = KBRepository(task_env["kb_config"])
-        assert repo.load(dep_id).status != "blocked"
+    def test_dead_task_service_writers_removed(self):
+        """Neither unblock_dependents nor aggregate_evidence_to_parent exists on TaskService (#1847)."""
+        assert not hasattr(TaskService, "unblock_dependents")
+        assert not hasattr(TaskService, "aggregate_evidence_to_parent")
 
 
 class TestResetTask:
@@ -450,26 +439,33 @@ class TestClaimTask:
         assert result["claimed"] is False
         assert "not found" in result["error"]
 
+    @pytest.mark.control(
+        reason="a write that fails after the swap leaves the row open with no holder; "
+        "dev's rollback did the same, #2074 reaches it by rebuilding the row from the file"
+    )
     def test_claim_file_failure_rollback(self, task_env):
         svc = task_env["svc"]
         created = svc.create_task(kb_name="test-tasks", title="Rollback test")
         entry_id = created["entry_id"]
 
-        with patch.object(svc.kb_svc, "update_entry", side_effect=OSError("disk full")):
+        # The claim's file write is `_update` (with the claim's precondition).
+        with patch.object(svc.kb_svc, "_update", side_effect=OSError("disk full")):
             result = svc.claim_task(entry_id, "test-tasks", "agent:fail")
 
         assert result["claimed"] is False
         assert "File update failed" in result["error"]
 
+        # The row says what the file says: open, held by nobody.
         row = (
             task_env["db"]
             ._raw_conn.execute(
-                "SELECT status FROM entry WHERE id = ?",
+                "SELECT status, assignee FROM entry WHERE id = ?",
                 (entry_id,),
             )
             .fetchone()
         )
         assert row["status"] == "open"
+        assert not row["assignee"]
 
 
 class TestClaimEntry:

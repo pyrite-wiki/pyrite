@@ -13,7 +13,7 @@ from pyrite.config import KBConfig, PyriteConfig, Settings
 from pyrite.exceptions import QueryTooLongError
 from pyrite.services.kb_service import KBService
 from pyrite.services.search_service import MAX_SEARCH_QUERY_LENGTH
-from pyrite.storage.database import PyriteDB
+from tests._world import build_world
 
 AT_CAP = "sanctions".ljust(MAX_SEARCH_QUERY_LENGTH)
 OVER_CAP = "sanctions".ljust(MAX_SEARCH_QUERY_LENGTH + 1)
@@ -25,13 +25,10 @@ class _NoDB:
 
 
 @pytest.fixture
-def kb_env(tmp_path, monkeypatch):
-    kb_path = tmp_path / "test-kb"
-    kb_path.mkdir()
-    kb = KBConfig(name="test", path=kb_path, kb_type="journalism-investigation")
-    config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=tmp_path / "index.db"))
-    db = PyriteDB(tmp_path / "index.db")
-    KBService(config, db).create_entry(
+def kb_env(tmp_path):
+    kb = KBConfig(name="test", path=tmp_path / "test-kb", kb_type="journalism-investigation")
+    world = build_world(tmp_path / "world", kbs=[kb], rest=False)
+    KBService(world.config, world.db).create_entry(
         "test",
         "sanctions-2022",
         "Sanctions Announced",
@@ -40,9 +37,11 @@ def kb_env(tmp_path, monkeypatch):
         date="2022-02-24",
         importance=9,
     )
-    monkeypatch.setattr("pyrite_journalism_investigation.cli.load_config", lambda: config)
-    yield db
-    db.close()
+    try:
+        with world.pointed():
+            yield world.db
+    finally:
+        world.close()
 
 
 def test_cross_kb_search_refuses_before_the_database():

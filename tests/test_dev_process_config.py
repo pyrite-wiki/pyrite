@@ -10,6 +10,7 @@ suite at pre-push, CI as the authority.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -100,6 +101,29 @@ class TestPreCommitConfig:
 
 
 class TestCIWorkflow:
+    def test_hugo_oracle_checks_the_recorded_version_outside_the_gate(self, ci):
+        job = ci["jobs"]["hugo-oracle"]
+        assert "hugo-oracle" not in ci["jobs"]["gate"]["needs"]
+        assert job["if"] == (
+            "github.event_name == 'workflow_dispatch' || "
+            "(github.event_name == 'push' && github.ref == 'refs/heads/dev')"
+        )
+        assert "dev" in ci[True]["push"]["branches"]
+        assert "workflow_dispatch" in ci[True]
+
+        fixture = (REPO / "tests/test_frontmatter_splitter.py").read_text()
+        recorded = re.search(r"Hugo\s+([0-9]+\.[0-9]+\.[0-9]+)", fixture)
+        assert recorded is not None
+        install = next(step for step in job["steps"] if step.get("name") == "Install Hugo")
+        assert install["env"]["HUGO_VERSION"] == recorded[1]
+        assert "curl --fail" in install["run"]
+        assert '"$hugo_dir/hugo" version' in install["run"]
+        assert any(
+            "pytest tests/test_frontmatter_splitter.py::test_oracle_matches_live_hugo"
+            in step.get("run", "")
+            for step in job["steps"]
+        )
+
     def test_superseded_runs_are_cancelled(self, ci):
         assert ci["concurrency"]["cancel-in-progress"] is True
 
@@ -142,13 +166,44 @@ class TestCIWorkflow:
     def test_no_duplicate_full_suite_job(self, ci):
         assert "test-optional-deps" not in ci["jobs"]
 
-    def test_matrix_is_one_interpreter_on_pull_requests_and_all_on_pushes(self, ci):
-        # `test (3.12)` is the required check for PRs; dev and main pushes run
-        # the whole matrix (ADR-0032 §3 value chain).
-        matrix = str(ci["jobs"]["test"]["strategy"]["matrix"]["python-version"])
-        assert "github.event_name == 'pull_request'" in matrix
-        assert '["3.12"]' in matrix
-        assert '["3.11", "3.12", "3.13"]' in matrix
+    @pytest.mark.parametrize(
+        ("case", "branch", "documented"),
+        [
+            ("pull_request", 0, r"one interpreter \(Python ([\d.]+)\)"),
+            ("pull_request_infra", 3, r"all three Pythons \(([\d., ]+)\) when"),
+            ("merge_group", 1, r"merge queue runs the backend suite on Python ([\d.]+) on"),
+            ("push_after_queue", 2, r"after a verified queue run covers Python ([\d. and]+) on"),
+            (
+                "push_without_queue",
+                3,
+                r"without a verified queue run covers Python ([\d., and]+)\)",
+            ),
+        ],
+    )
+    def test_documented_interpreters_match_every_matrix_case(self, ci, case, branch, documented):
+        """The five event/classifier cases in #672, without evaluating GitHub expressions."""
+        matrix = ci["jobs"]["test"]["strategy"]["matrix"]["python-version"]
+        assert matrix == ci["jobs"]["collect"]["strategy"]["matrix"]["python-version"]
+        prefix, suffix = "${{ fromJSON(", ") }}"
+        assert matrix.startswith(prefix) and matrix.endswith(suffix), matrix
+        branches = [
+            part.rsplit(" && ", 1) for part in matrix[len(prefix) : -len(suffix)].split(" || ")
+        ]
+        assert [parts[0] if len(parts) == 2 else None for parts in branches] == [
+            "(github.event_name == 'pull_request' && needs.changes.outputs.infra != 'true')",
+            "github.event_name == 'merge_group'",
+            "needs.changes.outputs.queue_passed == 'true'",
+            None,
+        ]
+        versions = json.loads(branches[branch][-1].strip("'"))
+        row = next(
+            line
+            for line in (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8").splitlines()
+            if line.startswith("| On the pull request |")
+        )
+        match = re.search(documented, row)
+        assert match, f"{case}: the contributor table does not name the interpreters: {row}"
+        assert re.findall(r"\d+\.\d+", match.group(1)) == versions, case
 
 
 class TestExtensionsLintParity:
@@ -633,6 +688,12 @@ class TestNewWorktreeRemoteCases:
         assert (checkout / "hooks-called").read_text().strip() == "install"
         assert str(worktree) in self._git(checkout, "worktree", "list", "--porcelain")
 
+    def test_printed_pr_command_targets_canonical_repo(self, checkout):
+        out = self._run(checkout, "dev")
+        assert out.returncode == 0, out.stdout + out.stderr
+        pr_lines = [line.strip() for line in out.stdout.splitlines() if "gh pr create" in line]
+        assert pr_lines == ["gh pr create --repo pyrite-wiki/pyrite --base dev --draft --fill"]
+
 
 class TestCloudSessionSetup:
     """Claude Code on the web: a cloud session sets itself up from the repo.
@@ -730,9 +791,20 @@ class TestCloudSessionSetup:
     def test_the_repo_ships_only_the_contributor_skills_and_no_loop_agents(self):
         # The maintainer's orchestration loop (conductor, meta-conductor, the
         # loop agents) lives outside the repo; a second copy here drifted from
-        # the real one (#244). What stays is what a contributor's agent loads.
+        # the real one (#244). What stays is what a contributor's agent loads,
+        # plus the two public research skills the tutorial teaches (#1661,
+        # Decision 2; #1665): worked examples written for it, not a copy of
+        # the maintainer's loop.
         skills = {p.name for p in (REPO / ".claude" / "skills").iterdir() if p.is_dir()}
-        assert skills == {"pyrite-dev", "kb", "software-kb", "extension-builder", "kb-lifecycle"}
+        assert skills == {
+            "pyrite-dev",
+            "kb",
+            "software-kb",
+            "extension-builder",
+            "kb-lifecycle",
+            "kb-research-worker",
+            "kb-research-conductor",
+        }
         assert not (REPO / ".claude" / "agents").exists()
 
     def test_the_external_loops_default_log_dir_stays_gitignored(self):

@@ -1,7 +1,6 @@
 """Tests for pyrite links asymmetric command."""
 
 import json
-import tempfile
 from pathlib import Path
 
 from click import unstyle
@@ -14,114 +13,105 @@ from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.services.kb_service import KBService
 from pyrite.storage.database import PyriteDB
 
+from tests._world import build_world
+
 runner = CliRunner()
 
 
 @pytest.fixture
-def asym_env():
-    """Two KBs with asymmetric cross-KB links."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
+def asym_env(cli_world, tmp_path):
+    """Two KBs with asymmetric cross-KB links using cli_world."""
+    world = cli_world(
+        kbs=[
+            KBConfig(name="kb-a", path=tmp_path / "kb-a", kb_type=KBType.GENERIC),
+            KBConfig(name="kb-b", path=tmp_path / "kb-b", kb_type=KBType.GENERIC),
+        ]
+    )
+    config, db = world.config, world.db
+    svc = KBService(config, db)
 
-        kb_a_path = tmpdir / "kb-a"
-        kb_a_path.mkdir()
-        kb_b_path = tmpdir / "kb-b"
-        kb_b_path.mkdir()
+    # Create entries in both KBs
+    svc.create_entry(
+        "kb-a",
+        "trust-a",
+        "Trust in Organizations",
+        body="Trust enables coordination.",
+        entry_type="concept",
+        tags=["trust"],
+    )
+    svc.create_entry(
+        "kb-b",
+        "trust-b",
+        "Building Trust in Teams",
+        body="Trust and psychological safety in teams.",
+        entry_type="concept",
+        tags=["trust"],
+    )
 
-        kb_a = KBConfig(name="kb-a", path=kb_a_path, kb_type=KBType.GENERIC)
-        kb_b = KBConfig(name="kb-b", path=kb_b_path, kb_type=KBType.GENERIC)
+    svc.create_entry(
+        "kb-a",
+        "feedback-a",
+        "Feedback Loops",
+        body="Feedback loops in systems.",
+        entry_type="concept",
+        tags=["systems"],
+    )
+    svc.create_entry(
+        "kb-b",
+        "feedback-b",
+        "System Dynamics",
+        body="System dynamics and feedback.",
+        entry_type="concept",
+        tags=["systems"],
+    )
 
-        config = PyriteConfig(
-            knowledge_bases=[kb_a, kb_b],
-            settings=Settings(index_path=db_path),
-        )
+    # Bidirectional link (should NOT appear as asymmetric)
+    svc.add_link("trust-a", "kb-a", "trust-b", target_kb="kb-b", relation="related_to")
+    svc.add_link("trust-b", "kb-b", "trust-a", target_kb="kb-a", relation="related_to")
 
-        db = PyriteDB(db_path)
-        svc = KBService(config, db)
+    # One-directional link A→B only (SHOULD appear as asymmetric)
+    svc.add_link("feedback-a", "kb-a", "feedback-b", target_kb="kb-b", relation="related_to")
 
-        # Create entries in both KBs
-        svc.create_entry(
-            "kb-a",
-            "trust-a",
-            "Trust in Organizations",
-            body="Trust enables coordination.",
-            entry_type="concept",
-            tags=["trust"],
-        )
-        svc.create_entry(
-            "kb-b",
-            "trust-b",
-            "Building Trust in Teams",
-            body="Trust and psychological safety in teams.",
-            entry_type="concept",
-            tags=["trust"],
-        )
+    # Intra-KB links exercise the single-KB mode: one missing backlink and
+    # one pair that is already bidirectional.
+    svc.create_entry(
+        "kb-a",
+        "hub",
+        "Hub",
+        body="Links to a spoke.",
+        entry_type="concept",
+        tags=["links"],
+    )
+    svc.create_entry(
+        "kb-a",
+        "spoke",
+        "Spoke",
+        body="No backlink.",
+        entry_type="concept",
+        tags=["links"],
+    )
+    svc.create_entry(
+        "kb-a",
+        "pair-a",
+        "Pair A",
+        body="Bidirectional pair.",
+        entry_type="concept",
+        tags=["links"],
+    )
+    svc.create_entry(
+        "kb-a",
+        "pair-b",
+        "Pair B",
+        body="Bidirectional pair.",
+        entry_type="concept",
+        tags=["links"],
+    )
+    svc.add_link("hub", "kb-a", "spoke", target_kb="kb-a", relation="wikilink")
+    svc.add_link("pair-a", "kb-a", "pair-b", target_kb="kb-a", relation="wikilink")
+    svc.add_link("pair-b", "kb-a", "pair-a", target_kb="kb-a", relation="wikilink")
 
-        svc.create_entry(
-            "kb-a",
-            "feedback-a",
-            "Feedback Loops",
-            body="Feedback loops in systems.",
-            entry_type="concept",
-            tags=["systems"],
-        )
-        svc.create_entry(
-            "kb-b",
-            "feedback-b",
-            "System Dynamics",
-            body="System dynamics and feedback.",
-            entry_type="concept",
-            tags=["systems"],
-        )
-
-        # Bidirectional link (should NOT appear as asymmetric)
-        svc.add_link("trust-a", "kb-a", "trust-b", target_kb="kb-b", relation="related_to")
-        svc.add_link("trust-b", "kb-b", "trust-a", target_kb="kb-a", relation="related_to")
-
-        # One-directional link A→B only (SHOULD appear as asymmetric)
-        svc.add_link("feedback-a", "kb-a", "feedback-b", target_kb="kb-b", relation="related_to")
-
-        # Intra-KB links exercise the single-KB mode: one missing backlink and
-        # one pair that is already bidirectional.
-        svc.create_entry(
-            "kb-a",
-            "hub",
-            "Hub",
-            body="Links to a spoke.",
-            entry_type="concept",
-            tags=["links"],
-        )
-        svc.create_entry(
-            "kb-a",
-            "spoke",
-            "Spoke",
-            body="No backlink.",
-            entry_type="concept",
-            tags=["links"],
-        )
-        svc.create_entry(
-            "kb-a",
-            "pair-a",
-            "Pair A",
-            body="Bidirectional pair.",
-            entry_type="concept",
-            tags=["links"],
-        )
-        svc.create_entry(
-            "kb-a",
-            "pair-b",
-            "Pair B",
-            body="Bidirectional pair.",
-            entry_type="concept",
-            tags=["links"],
-        )
-        svc.add_link("hub", "kb-a", "spoke", target_kb="kb-a", relation="wikilink")
-        svc.add_link("pair-a", "kb-a", "pair-b", target_kb="kb-a", relation="wikilink")
-        svc.add_link("pair-b", "kb-a", "pair-a", target_kb="kb-a", relation="wikilink")
-
-        yield {"config": config, "db": db, "svc": svc}
-        db.close()
+    # No teardown: cli_world closes every world it built when the test ends.
+    return {"config": config, "db": db, "svc": svc, "world": world}
 
 
 class TestFindAsymmetricLinks:
@@ -191,30 +181,25 @@ class TestFindAsymmetricLinks:
 
 
 class TestAsymmetricCLI:
-    def _invoke(self, asym_env, monkeypatch, args):
-        monkeypatch.setattr(
-            "pyrite.cli.link_commands.get_config_and_db",
-            lambda: (asym_env["config"], asym_env["db"]),
-        )
-        monkeypatch.setattr(asym_env["db"], "close", lambda: None)
-        return runner.invoke(app, ["links", "asymmetric", *args, "--format", "json"])
+    def _invoke(self, asym_env, args):
+        return asym_env["world"].cli("links", "asymmetric", *args, "--format", "json")
 
-    def test_cli_json_output(self, asym_env, monkeypatch):
-        result = self._invoke(asym_env, monkeypatch, ["--kb-a", "kb-a", "--kb-b", "kb-b"])
+    def test_cli_json_output(self, asym_env):
+        result = self._invoke(asym_env, ["--kb-a", "kb-a", "--kb-b", "kb-b"])
         assert result.exit_code == 0
-        data = json.loads(result.output)
+        data = json.loads(result.stdout)
         assert "asymmetric_links" in data
         assert data["kb_a"] == "kb-a"
         assert data["kb_b"] == "kb-b"
 
-    def test_single_kb_and_same_kb_pair_return_the_same_json(self, asym_env, monkeypatch):
-        single = self._invoke(asym_env, monkeypatch, ["-k", "kb-a"])
+    def test_single_kb_and_same_kb_pair_return_the_same_json(self, asym_env):
+        single = self._invoke(asym_env, ["-k", "kb-a"])
         assert single.exit_code == 0, single.output
-        single_data = json.loads(single.output)
+        single_data = json.loads(single.stdout)
 
-        pair = self._invoke(asym_env, monkeypatch, ["--kb-a", "kb-a", "--kb-b", "kb-a"])
+        pair = self._invoke(asym_env, ["--kb-a", "kb-a", "--kb-b", "kb-a"])
         assert pair.exit_code == 0, pair.output
-        pair_data = json.loads(pair.output)
+        pair_data = json.loads(pair.stdout)
 
         assert single_data == pair_data
         assert single_data["kb_a"] == single_data["kb_b"] == "kb-a"
@@ -234,8 +219,8 @@ class TestAsymmetricCLI:
             ["--kb-b", "kb-a"],
         ],
     )
-    def test_cli_rejects_conflicting_or_incomplete_kb_options(self, asym_env, monkeypatch, args):
-        result = self._invoke(asym_env, monkeypatch, args)
+    def test_cli_rejects_conflicting_or_incomplete_kb_options(self, asym_env, args):
+        result = self._invoke(asym_env, args)
 
         assert result.exit_code != 0
         message = result.output.strip()

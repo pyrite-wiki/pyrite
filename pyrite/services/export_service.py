@@ -12,12 +12,14 @@ from pathlib import Path
 
 from ..config import PyriteConfig
 from ..exceptions import (
+    NotAGitRepoError,
     PyriteError,
     RemoteNotAllowedError,
     UnsafeDestinationError,
 )
 from ..storage.database import PyriteDB
 from ..utils.kb_files import KBFileOutsideRootError, KBFiles
+from ..utils.no_follow import NoFollowWriter
 from ..utils.sanitize import sanitize_filename, unique_path_component
 
 logger = logging.getLogger(__name__)
@@ -44,22 +46,6 @@ def _yaml_quote(value: str) -> str:
     return value
 
 
-def _no_link(path: Path) -> Path:
-    """Return `path` if nothing in it is a link, else raise.
-
-    `path` is built from an already-resolved root plus sanitised components,
-    so its real path differs from it only when an existing component (the
-    last one included, even a dangling one) is a link. Checked before each
-    mkdir and write: a directory Pyrite did not create itself -- a cloned
-    repository -- decides nothing about where the export lands.
-    """
-    if os.path.realpath(path) != str(path):
-        raise UnsafeDestinationError(
-            "The export destination contains a link where the export writes; nothing was written"
-        )
-    return path
-
-
 class ExportService:
     """Service for KB export and git operations."""
 
@@ -81,16 +67,17 @@ class ExportService:
         kb_config = self.config.require_kb(kb_name, db=self.db)  # the one resolver (#952)
 
         # The caller chose target_dir (it may itself be a link); everything
-        # created or written beneath it must resolve inside it.
-        target_dir = Path(os.path.realpath(target_dir))
-        target_dir.mkdir(parents=True, exist_ok=True)
+        # created or written beneath it goes through one writer that follows
+        # no link beneath it (UNSAFE_DESTINATION).
+        writer = NoFollowWriter(target_dir)
+        writer.make_dir()
 
         # Copy kb.yaml if it exists, read only where it resolves inside the
         # KB: a kb.yaml that is a link out of the KB is refused
         # (`KBFileOutsideRootError`, OUTSIDE_KB_ROOT), never copied.
         kb_yaml = KBFiles(kb_config.path).read_bytes(kb_config.kb_yaml_path)
         if kb_yaml is not None:
-            _no_link(target_dir / "kb.yaml").write_bytes(kb_yaml)
+            writer.put_bytes("kb.yaml", kb_yaml)
 
         # Get all entries from the KB
         entries = self.db.list_entries(kb_name=kb_name, limit=100000)
@@ -107,8 +94,7 @@ class ExportService:
             # for GenericEntry/plugin support) -- sanitize it before it
             # becomes a path component so an absolute or `..`-bearing type
             # cannot write outside target_dir (#221).
-            type_dir = _no_link(target_dir / sanitize_filename(entry_type))
-            type_dir.mkdir(parents=True, exist_ok=True)
+            type_dir = sanitize_filename(entry_type)
 
             # Build YAML frontmatter
             frontmatter_fields = {
@@ -140,8 +126,7 @@ class ExportService:
             # distinct ids that sanitize alike (e.g. "a/b" and "a_b") get
             # distinct filenames instead of one silently overwriting the
             # other (#221 redispatch cold read).
-            file_path = _no_link(type_dir / f"{unique_path_component(entry_id)}.md")
-            file_path.write_text(content, encoding="utf-8")
+            writer.put_text(Path(type_dir, f"{unique_path_component(entry_id)}.md"), content)
             files_created += 1
 
         return {
@@ -198,7 +183,7 @@ class ExportService:
             clone_path = Path(os.path.realpath(tmpdir)) / "repo"
 
             # Clone the target repo
-            success, msg = GitService.clone(
+            cloned = GitService.clone(
                 repo_url,
                 clone_path,
                 branch=branch,
@@ -210,13 +195,16 @@ class ExportService:
                 # through its url_prefixes (registered_remote is False).
                 proxy=self.config.settings.git_proxy,
             )
-            if not success:
-                return {"success": False, "error": f"Clone failed: {msg}"}
+            if not cloned.ok:
+                return {
+                    "success": False,
+                    "error_code": cloned.code,
+                    "error": f"Clone failed: {cloned.shown()}",
+                }
 
             # Export entries into kb_name/ subdirectory
             try:
-                export_dir = _no_link(clone_path / sanitize_filename(kb_name))
-                export_dir.mkdir(parents=True, exist_ok=True)
+                export_dir = NoFollowWriter(clone_path).make_dir(sanitize_filename(kb_name))
                 result = self.export_kb_to_directory(kb_name, export_dir)
             except (UnsafeDestinationError, KBFileOutsideRootError) as e:
                 return {"success": False, "error_code": e.error_code, "error": str(e)}
@@ -238,7 +226,7 @@ class ExportService:
                 }
 
             # Push
-            push_ok, push_msg = GitService.push(
+            pushed = GitService.push(
                 clone_path,
                 remote="origin",
                 branch=branch,
@@ -249,8 +237,8 @@ class ExportService:
                 # through its url_prefixes (registered_remote is False).
                 proxy=self.config.settings.git_proxy,
             )
-            if not push_ok:
-                return {"success": False, "error": push_msg}
+            if not pushed.ok:
+                return {"success": False, "error_code": pushed.code, "error": pushed.shown()}
 
             return {
                 "success": True,
@@ -290,15 +278,23 @@ class ExportService:
 
         Raises:
             KBNotFoundError: KB doesn't exist
-            PyriteError: KB is not in a git repository
+            NotAGitRepoError: KB is not in a git repository (``NOT_A_GIT_REPO``)
+            PyriteError: git could not answer whether it is (not NOT_A_GIT_REPO)
         """
+        from ..utils.kb_files import location_for_caller
         from .git_service import GitService
 
         kb = self.config.require_kb(kb_name, db=self.db)  # the one resolver (#952)
         kb.refuse_writes()  # a read-only KB takes no write, its git state included
 
-        if not GitService.is_git_repo(kb.path):
-            raise PyriteError(f"KB '{kb_name}' is not in a git repository")
+        # Three-state: NOT_A_GIT_REPO only when git positively says so. A git
+        # that cannot start or read the repository is not "no repository", and
+        # must not tell the caller to run ``git init`` in an existing one.
+        in_repo = GitService.in_repository(kb.path)
+        if in_repo is False:
+            raise NotAGitRepoError(kb_name, location_for_caller(kb.path, kb.path))
+        if in_repo is None:
+            raise PyriteError(f"Could not check whether KB '{kb_name}' is in a git repository")
 
         success, result = GitService.commit(
             kb.path,
@@ -343,7 +339,10 @@ class ExportService:
                         exc_info=True,
                     )
             return {"success": True, **result}
-        return {"success": False, "error": result.get("error", "Unknown error")}
+        # The refusal's code (OUTSIDE_KB_ROOT) and what was left out of the
+        # commit (`skipped`, KB-relative) reach the caller on a failure too.
+        extra = {k: result[k] for k in ("error_code", "skipped") if k in result}
+        return {"success": False, "error": result.get("error", "Unknown error"), **extra}
 
     @staticmethod
     def export_collection_entries(
@@ -380,18 +379,21 @@ class ExportService:
         if not entries:
             return {"entries_exported": 0, "files_created": 0}
 
-        output_dir.mkdir(parents=True, exist_ok=True)
+        # output_dir is the caller's choice (it may itself be a link); every
+        # file beneath it goes through the writer that follows no link.
+        writer = NoFollowWriter(output_dir)
+        writer.make_dir()
 
         # Bundle entries into files
         files = bundle_entries(entries, strategy=bundle_strategy, source_mode=source_mode)
 
         # Write bundled files
         for filename, content in files.items():
-            (output_dir / filename).write_text(content, encoding="utf-8")
+            writer.put_text(filename, content)
 
         # Generate and write manifest
         manifest = generate_manifest(entries, title=title)
-        (output_dir / "_manifest.md").write_text(manifest, encoding="utf-8")
+        writer.put_text("_manifest.md", manifest)
 
         return {
             "entries_exported": len(entries),
@@ -413,7 +415,9 @@ class ExportService:
             branch: Branch to push (default: current branch)
 
         Returns:
-            dict with success and message
+            dict with ``success``, ``code`` (``PUSHED`` or why not, see
+            ``GitService.push``), ``message`` and, on a failure,
+            ``error_code`` (the same code)
 
         Raises:
             KBNotFoundError: KB doesn't exist
@@ -430,7 +434,7 @@ class ExportService:
         # Held to git_allowed_hosts and the transport rule for every caller;
         # only the operator's own local process keeps an unrestricted push to
         # the remote they configured (operator_push; ADR-0052 N2, D2).
-        success, msg = GitService.push(
+        pushed = GitService.push(
             kb.path,
             remote=remote,
             branch=branch,
@@ -442,4 +446,9 @@ class ExportService:
             registered_remote=True,
             proxy=self.config.settings.git_proxy,
         )
-        return {"success": success, "message": msg}
+        # `code` classifies the outcome; `message` is Pyrite's sentence for a
+        # network caller and git's words for the local process (ADR-0052 N3).
+        result = {"success": pushed.ok, "code": pushed.code, "message": pushed.shown()}
+        if not pushed.ok:
+            result["error_code"] = pushed.code
+        return result

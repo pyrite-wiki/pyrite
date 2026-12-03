@@ -663,7 +663,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+        "file_path": "notes/no-default-role-note.md",
         "id": "no-default-role-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -710,7 +710,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+        "file_path": "notes/readable-note.md",
         "id": "readable-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -1018,7 +1018,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+      "file_path": "notes/no-default-role-note.md",
       "id": "no-default-role-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1062,7 +1062,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -2156,7 +2156,11 @@
         "id": "no-default-role-note",
         "kb_name": "no-default-role-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_recent | global_user | private-kb": {
     "did_you_mean": [],
@@ -2173,7 +2177,11 @@
         "id": "readable-note",
         "kb_name": "readable-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_schema | global_user | missing-kb": {
     "did_you_mean": [],

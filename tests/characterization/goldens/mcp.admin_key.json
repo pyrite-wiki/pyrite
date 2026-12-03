@@ -696,7 +696,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+        "file_path": "notes/no-default-role-note.md",
         "id": "no-default-role-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -733,7 +733,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+        "file_path": "notes/private-note.md",
         "id": "private-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -770,7 +770,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+        "file_path": "notes/readable-note.md",
         "id": "readable-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -894,18 +894,24 @@
   },
   "kb_commit | admin_key | no-default-role-kb": {
     "error": "KB 'no-default-role-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'no-default-role-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_commit | admin_key | private-kb": {
     "error": "KB 'private-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'private-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_commit | admin_key | readable-kb": {
     "error": "KB 'readable-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'readable-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_create | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -918,17 +924,17 @@
   "kb_create | admin_key | no-default-role-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-no-default-role-kb",
-    "file_path": "<TMPDIR>/no-default-role-kb/characterization-title-kb-create-admin-key-no-default-role-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-no-default-role-kb.md"
   },
   "kb_create | admin_key | private-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-private-kb",
-    "file_path": "<TMPDIR>/private-kb/characterization-title-kb-create-admin-key-private-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-private-kb.md"
   },
   "kb_create | admin_key | readable-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-readable-kb",
-    "file_path": "<TMPDIR>/readable-kb/characterization-title-kb-create-admin-key-readable-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-readable-kb.md"
   },
   "kb_delete | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -1100,7 +1106,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+      "file_path": "notes/no-default-role-note.md",
       "id": "no-default-role-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1136,7 +1142,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+      "file_path": "notes/private-note.md",
       "id": "private-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1172,7 +1178,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -2642,7 +2648,11 @@
         "id": "no-default-role-note",
         "kb_name": "no-default-role-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_recent | admin_key | private-kb": {
     "count": "<ENUMERATION_CONTENT>",
@@ -2651,7 +2661,11 @@
         "id": "private-note",
         "kb_name": "private-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_recent | admin_key | readable-kb": {
     "count": "<ENUMERATION_CONTENT>",
@@ -2660,7 +2674,11 @@
         "id": "readable-note",
         "kb_name": "readable-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_schema | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -3777,19 +3795,19 @@
   "kb_update | admin_key | no-default-role-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/no-default-role-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "kb_update | admin_key | private-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/private-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "kb_update | admin_key | readable-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/readable-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "list_edge_types | admin_key | missing-kb": {
@@ -3843,17 +3861,17 @@
   "social_post | admin_key | no-default-role-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-no-default-role-kb",
-    "file_path": "<TMPDIR>/no-default-role-kb/writeups/characterization-title-social-post-admin-key-no-default-role-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-no-default-role-kb.md"
   },
   "social_post | admin_key | private-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-private-kb",
-    "file_path": "<TMPDIR>/private-kb/writeups/characterization-title-social-post-admin-key-private-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-private-kb.md"
   },
   "social_post | admin_key | readable-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-readable-kb",
-    "file_path": "<TMPDIR>/readable-kb/writeups/characterization-title-social-post-admin-key-readable-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-readable-kb.md"
   },
   "social_reputation | admin_key | missing-kb": {
     "from_adjustments": 0,
@@ -4197,7 +4215,7 @@
   },
   "sw_create_adr | admin_key | no-default-role-kb": {
     "adr_number": 1,
-    "body": "## Context\n\nTODO\n\n## Decision\n\nTODO\n\n## Consequences\n\nTODO",
+    "body": "# ADR-0001: characterization-title-sw_create_adr-admin_key-no-default-role-kb\n\n## Context\n\nTODO: What is the issue that we're seeing that is motivating this decision or change?\n\n## Decision\n\nTODO: What is the change that we're proposing and/or doing?\n\n## Consequences\n\nTODO: What becomes easier or more difficult to do because of this change?\n",
     "created": true,
     "deciders": [],
     "filename": "adrs/adr-0001.md",
@@ -4207,7 +4225,7 @@
   },
   "sw_create_adr | admin_key | private-kb": {
     "adr_number": 1,
-    "body": "## Context\n\nTODO\n\n## Decision\n\nTODO\n\n## Consequences\n\nTODO",
+    "body": "# ADR-0001: characterization-title-sw_create_adr-admin_key-private-kb\n\n## Context\n\nTODO: What is the issue that we're seeing that is motivating this decision or change?\n\n## Decision\n\nTODO: What is the change that we're proposing and/or doing?\n\n## Consequences\n\nTODO: What becomes easier or more difficult to do because of this change?\n",
     "created": true,
     "deciders": [],
     "filename": "adrs/adr-0001.md",
@@ -4217,7 +4235,7 @@
   },
   "sw_create_adr | admin_key | readable-kb": {
     "adr_number": 1,
-    "body": "## Context\n\nTODO\n\n## Decision\n\nTODO\n\n## Consequences\n\nTODO",
+    "body": "# ADR-0001: characterization-title-sw_create_adr-admin_key-readable-kb\n\n## Context\n\nTODO: What is the issue that we're seeing that is motivating this decision or change?\n\n## Decision\n\nTODO: What is the change that we're proposing and/or doing?\n\n## Consequences\n\nTODO: What becomes easier or more difficult to do because of this change?\n",
     "created": true,
     "deciders": [],
     "filename": "adrs/adr-0001.md",

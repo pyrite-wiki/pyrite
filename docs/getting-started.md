@@ -4,7 +4,21 @@ Pyrite is a Knowledge-as-Code platform. You keep structured knowledge in markdow
 
 ## Install Pyrite
 
-No PyPI wheel yet — install from source. Needs Python 3.11+ (3.11.5 or newer for the patched `soupsieve`):
+No PyPI wheel yet — install straight from a release tag, with no clone needed (Python 3.11.5 or newer; the patched `soupsieve` needs it):
+
+```bash
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
+```
+
+For a code repository (ADRs, components, and a software backlog with `pyrite sw`), install the software extension from the same tag:
+
+```bash
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+```
+
+(Add `semantic` to the extras — `"pyrite[server,cli,semantic] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"` — if you want local vector embeddings; see [README: Install](../README.md#install) for the full extension list.)
+
+To work on Pyrite itself (or build the bundled web UI from source), clone the repository and install in editable mode:
 
 ```bash
 git clone https://github.com/pyrite-wiki/pyrite.git && cd pyrite
@@ -15,8 +29,8 @@ pip install -e ".[all]"   # Core + AI + semantic search + dev tools
 Or run the bundled Docker image instead (`docker compose up -d`, serves
 on `http://localhost:8088`, reachable only from your own machine: the compose
 file publishes the port on `127.0.0.1` and runs with no credential) — see the
-[README](../README.md#local-docker) for compose, or [pyrite.wiki](https://pyrite.wiki)
-for a public demo and the [one-click cloud options](../README.md#deploy).
+[README](../README.md#local-docker) for compose, [pyrite.wiki](https://pyrite.wiki)
+for the project landing page, [demo.pyrite.wiki](https://demo.pyrite.wiki) for a public demo, and the [one-click cloud options](../README.md#deploy).
 
 ## Create Your First Knowledge Base
 
@@ -42,7 +56,19 @@ git commit -m "Initial KB"
 
 Templates in core: `research`, `software`, `zettelkasten`, `intellectual-biography`, `movement`, `empty`, `task` and `research-queue`; installed plugins add theirs (`pyrite init --help` lists every one).
 
-Your knowledge base is just a directory of markdown files. You can open them in any editor.
+Your knowledge base is just a directory of markdown files. You can open them in any editor. After creating empty directories or adding clean entries, run `pyrite ci` to validate your files against the schema:
+
+```bash
+pyrite ci --kb my-kb
+```
+<!-- runner: expect-text Result: PASS -->
+
+```text
+pyrite ci — 1 KB, 0 entries validated
+  my-kb: 0 entries, 0 errors, 0 warnings
+
+Result: PASS
+```
 
 ## Create Some Entries
 
@@ -115,7 +141,91 @@ A write leaves a file in your working tree; it does not make a git commit. Commi
 pyrite kb commit -k my-kb -m "Add first entries"
 ```
 
-(`git add` and `git commit` in the KB directory do the same.)
+The commit holds only the KB's own files: in a KB that is a folder of a
+larger repository, nothing outside the KB's folder is staged or committed,
+and a symbolic link out of the KB or a file with a second hard link is left
+uncommitted and listed in the answer's `skipped`, each with its reason
+(`--format rich` prints them under "Left uncommitted"); the exit code is `3`
+when a commit was made and something was left out
+([KB commit answer](json-contracts.md#kb-commit-answer)).
+Use `git add` and `git commit` yourself to commit anything else.
+
+`pyrite init` does not run `git init`. If `kb commit` answers `NOT_A_GIT_REPO`,
+the KB directory is not in a git repository: run `git init` in it (on the CLI the error
+names the path), or point the KB at a path inside an existing repository.
+
+## Share or publish a KB
+
+To hand someone the complete KB, share the directory with its `kb.yaml` and
+entry files. If it is in Git, they can clone the repository to get the
+committed entries and their history. To try that locally:
+
+```bash
+git clone ~/my-kb ~/my-kb-clone
+```
+
+### After cloning a repository that has a `kb/`
+
+The SQLite search index lives outside the repository (`~/.pyrite/index.db`), so a fresh clone has the Markdown files on disk but no local index rows yet. An empty answer (`[]`) from a search or list command before indexing means "not indexed yet", not "nothing there". Because `my-kb` is already registered in this walkthrough's single shell, give the local clone its own name before registering it (on another machine, skip renaming because `my-kb` is not registered there yet):
+
+```bash
+cd ~/my-kb-clone
+python3 -c 'from pathlib import Path; p = Path("kb.yaml"); p.write_text(p.read_text().replace("name: my-kb", "name: my-kb-clone", 1))'
+pyrite kb discover --add
+```
+<!-- runner: expect-text "name": "my-kb-clone" -->
+<!-- runner: expect-text "already_registered": false -->
+
+`pyrite kb discover --add` finds `kb.yaml` and registers the KB:
+
+```json
+{
+  "discovered": [
+    {
+      "name": "my-kb-clone",
+      "type": "generic",
+      "path": "/path/to/my-kb-clone",
+      "already_registered": false
+    }
+  ]
+}
+```
+
+`pyrite index sync` indexes the files on disk (in this walkthrough the clone holds the 4 entries created above; counts vary with the KB, and an `Embedded: N` line follows when `PYRITE_AUTO_EMBED` is enabled):
+
+```bash
+pyrite index sync
+cd ~/my-kb
+```
+<!-- runner: expect-text Sync complete -->
+
+```text
+Sync complete:
+  Added: 4
+  Updated: 0
+  Removed: 0
+```
+
+For a KB outside Git, copy the whole folder to a new destination:
+
+```bash
+cp -R ~/my-kb ~/my-kb-copy
+```
+
+To prepare a Quartz site, use `--init` once to scaffold the project and export
+its entries as Markdown. Run the second command to update current entries. If
+you delete an entry from the KB, its exported page stays in the site directory.
+
+```bash
+pyrite export site -k my-kb -o ~/my-site --init
+pyrite export site -k my-kb -o ~/my-site
+```
+
+To prepare the events from this tutorial as a NotebookLM bundle:
+
+```bash
+pyrite export collection "q:type:event" -k my-kb -o ~/my-events
+```
 
 ## Search Your Knowledge Base
 
@@ -182,7 +292,7 @@ pyrite mcp-setup
 
 This points a server entry named `pyrite` at this install, in every client it
 finds, and prints a JSON report of what it did to each (`--format rich` or
-`PYRITE_FORMAT=rich` for text). Restart the client afterwards.
+`PYRITE_FORMAT=rich` for text). Restart the client afterwards. If the report says `stopped` or `failed`, see [mcp-setup reports](mcp-setup.md).
 
 - **Claude Code**: through `claude mcp add -s user`, which stores the entry in
   `~/.claude.json`. `--project` writes `./.mcp.json` in the current directory
@@ -191,113 +301,6 @@ finds, and prints a JSON report of what it did to each (`--format rich` or
   (macOS `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`).
 - **Any other client**: `--config PATH` names its `mcpServers` file.
 
-A new entry runs this install's `pyrite` by absolute path at the `write` tier
-(`--tier read` or `--tier admin` to choose).
-
-It is safe to run again, and safe on a config you edited by hand:
-
-- An entry that already points here is left alone and nothing is written,
-  unless `--tier` asks for a tier it does not have; then only the tier changes.
-- An entry that points somewhere else has its `command` path changed, and its
-  tier only if you pass `--tier`. Everything else you put in the entry (`env`,
-  extra arguments, other keys) is kept. The report gives the old and new
-  values.
-- `env` is never added to an entry that exists. If your shell sets
-  `PYRITE_CONFIG_DIR` and the entry does not, the report says so and gives the
-  line to add. A new entry does pin it.
-- Other servers and other keys are never touched. Servers named `pyrite-read`,
-  `pyrite-write` or `pyrite-admin` (an older command wrote those) are
-  reported and left in place.
-
-The command stops, changes nothing in that client and exits 1 when it cannot
-do this safely:
-
-- the file is not valid JSON (comments and trailing commas included), has a
-  duplicate key, is read-only or hard-linked, or changed while the command ran;
-- the `pyrite` entry's arguments do not begin with `mcp`, or the entry is not
-  a server entry at all (`--force` discards it and writes the default entry);
-- the entry's own arguments, with this install's path, would not start a
-  server: an option `pyrite mcp` does not have, a stray argument, a tier that
-  does not exist (it has this install's `pyrite mcp` read them first; an old
-  `-t X` is rewritten to `--tier X`);
-- in Claude Code's user scope, the entry has `env` or other keys and its path
-  must change. Claude Code can only remove and re-add an entry, which would
-  drop them, so the report gives the commands to run yourself;
-- `~/.claude.json` is empty or unreadable (Claude Code would replace it).
-
-`--force` means one thing: discard the existing `pyrite` entry and write the
-default one. The report names what was discarded.
-
-**Reading the report.** Each client has a `status`:
-
-| `status` | What it means |
-|---|---|
-| `created`, `changed` | The entry is there. For Claude Code, the command read `~/.claude.json` again after `claude mcp` ran and saw it; an exit code alone is not taken as success. For a file Pyrite writes itself (Claude Desktop, `--project`, `--config`) it replaced the file in one step and did not read it back. |
-| `unchanged` | The entry already pointed here. Nothing was written. |
-| `stopped` | Nothing in that client was changed. `error_code`, `error` and `suggestion` say why. |
-| `failed` | Claude Code only: `claude mcp` was run, and the file as last read does not hold the entry as it was or as you asked (or, for `INTERNAL_ERROR`, a bug followed a call and the file was not read again). |
-
-A `stopped` or `failed` client may carry `by_hand`: commands to run yourself,
-all of them, in order. `suggestion` says what they do. They are built from
-what the file held when it was last read, so each one works on the state the
-report describes. `removed` is the entry a `failed` run took out of an
-existing entry's place (a `failed` client with `INTERNAL_ERROR` has none).
-`entry` is the entry as the file holds it: on `created`, `changed` and
-`unchanged` the entry that is there, on a `stopped` client that needs a hand
-edit the entry that is there, and on a `failed` client the other entry in the
-way, when it is neither the old one nor the new one. A `failed` client looks
-like this:
-
-<!-- mcp-setup: a failed client -->
-```json
-{
-  "client": "claude-code",
-  "scope": "user",
-  "label": "Claude Code (user scope, via `claude mcp`)",
-  "location": "/home/you/.claude.json",
-  "notes": [],
-  "status": "failed",
-  "error_code": "CLIENT_COMMAND_FAILED",
-  "error": "`claude mcp add` failed: <what claude printed>; restoring the previous entry also failed: <what claude printed>. The previous 'pyrite' entry is not back; `removed` is what it held",
-  "suggestion": "to put the previous entry back, run the command in by_hand; or re-run `pyrite mcp-setup` to add this install's entry (the write tier and no extra arguments, not what the previous entry held)",
-  "removed": {
-    "command": "/old/venv/bin/pyrite",
-    "args": ["mcp", "--tier", "admin"]
-  },
-  "by_hand": [
-    "claude mcp add -s user pyrite -- /old/venv/bin/pyrite mcp --tier admin"
-  ]
-}
-```
-
-Here the old entry was removed, `claude mcp add` then failed, and adding the
-old entry back failed too. The command in `by_hand` puts it back; running
-`pyrite mcp-setup` again adds this install's entry instead. Env values are
-never printed: where an entry has `env`, a command shows `KEY=<its value>` and
-the suggestion says to fill it in.
-
-`claude` is never run on a `~/.claude.json` it cannot read, and the report
-then gives no `claude` command either: Claude Code replaces an empty or
-unparseable `~/.claude.json` with fresh state on any `claude mcp` call. The
-report says to restore the file and re-run.
-
-**Other Claude Code scopes.** `mcp-setup` writes the user scope (or
-`./.mcp.json` with `--project`). If Claude Code has another `pyrite` entry
-that differs from the user-scope one, the report lists it under
-`other_scopes` and in a note, and does not change it. That is a local-scope
-entry, which `claude mcp add` without `-s user` writes for one project, or an
-entry in the current directory's `./.mcp.json`. A local-scope entry takes
-precedence in its directory, so sessions started there keep using it;
-`claude mcp get pyrite`, run there, shows which entry is in use.
-
-A config file that a client wrote comes back byte for byte outside the
-`pyrite` entry. A file you formatted by hand keeps every value and its indent,
-line endings and trailing newline, but some values are respelled: one-line
-arrays and objects are opened out, mixed indentation or line endings are made
-uniform, `\/` becomes `/`, a `\u` escape may become
-its character, and numbers are written Python's way (`1.10` as `1.1`, `1e5` as
-`100000.0`). If a value could not come back equal (a number with more digits
-than a float holds), nothing is written.
 
 **Manual setup** (any MCP-compatible client): add this to your config:
 
@@ -336,11 +339,13 @@ cd ..
 pyrite init --template software --path my-project
 ```
 
-The **software** template adds ADRs, components, backlog items, standards, and runbooks — everything you need to manage a software project's knowledge. Its `pyrite sw` commands (`sw adrs`, `sw backlog`, ...) come from the software-kb extension, which is a separate install: `pip install -e extensions/software-kb`. Extensions are never installed by a template; the [README](../README.md#install) lists them.
+The **software** template adds ADRs, components, backlog items, standards, and runbooks — everything you need to manage a software project's knowledge. Its `pyrite sw` commands (`sw adrs`, `sw backlog`, ...) come from the software-kb extension, which is a separate install. In a clone of the repository: `pip install -e extensions/software-kb`. With no clone (you installed from a release tag): `pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"`. `pyrite init -t software` and an unknown `pyrite sw` both print the line for your version when the extension is missing. Extensions are never installed by a template; the [README](../README.md#install) lists them. The extension's [README](../extensions/software-kb/README.md) covers the backlog lifecycle, blocked items and review; [Agent instructions](agent-instructions.md) gives the `AGENTS.md` block and example skills for coding agents, and [Getting started with Pyrite and agentic development](tutorials/agentic-development.md) walks through a full session in a code repository.
 
 The `zettelkasten` template gives note-maturity types; the extension behind it is an example plugin, showing how a Pyrite plugin adds entry types, CLI commands, MCP tools and a preset, not a supported product.
 
 ## Launch the Web UI
+
+> **Experimental:** `pyrite serve` and the web UI are experimental and outside the supported 0.27 single-operator CLI and MCP surface.
 
 Pyrite ships an optional web interface for browsing, editing, and visualizing your knowledge base. It is built from the `web/` directory of your clone, so from the repository root, once:
 
@@ -365,6 +370,7 @@ An install from a release tag has no web UI yet: the built frontend is not packa
 - [Coordinate tasks](tasks.md) and [connect entries](links.md).
 
 - [Next: Pyrite in 20 minutes](tutorials/pyrite-in-20-minutes.md) — a hands-on first tutorial
+- [A wiki in 20 minutes, at AI speed](tutorials/a-wiki-in-20-minutes.md) — add a KB to a collection and run its research as tickets
 - [Writing a Plugin](tutorials/plugin-writing.md) — extend Pyrite with custom entry types, MCP tools, and CLI commands
 - [Awesome Plugins](plugins.md) — community extensions
 - [Upgrading](upgrading.md) — what changes between releases and what to run (links [pinning entry ids](pinning-entry-ids.md))

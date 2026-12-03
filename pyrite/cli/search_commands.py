@@ -7,6 +7,7 @@ Commands: search (with file-based fallback)
 import logging
 import os
 import re
+from datetime import date
 
 import typer
 from rich.markup import escape
@@ -63,6 +64,24 @@ def _warn_if_stale(config, db, kb_name: str | None) -> None:
         logger.debug("Staleness probe failed; continuing with search", exc_info=True)
 
 
+def _iso_date(value: str | None) -> str | None:
+    """Callback for ``--from``/``--to``: a real calendar date as ``YYYY-MM-DD`` (#2019).
+
+    The index compares entry dates as text, so any other string filtered as
+    text and answered wrongly with exit 0. Refused here, before the search runs.
+    """
+    if value is None:
+        return None
+    message = f"{value!r} is not a calendar date written YYYY-MM-DD"
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise typer.BadParameter(message)
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise typer.BadParameter(message) from None
+    return value
+
+
 def register_search_command(app: typer.Typer):
     """Register the search command on the given Typer app."""
 
@@ -84,8 +103,12 @@ def register_search_command(app: typer.Typer):
             help=("Remove this type from the results; repeat to exclude several"),
         ),
         tag: str | None = typer.Option(None, "--tag", help="Filter by tag"),
-        date_from: str | None = typer.Option(None, "--from", help="Events from date (YYYY-MM-DD)"),
-        date_to: str | None = typer.Option(None, "--to", help="Events until date (YYYY-MM-DD)"),
+        date_from: str | None = typer.Option(
+            None, "--from", callback=_iso_date, help="Events from date (YYYY-MM-DD)"
+        ),
+        date_to: str | None = typer.Option(
+            None, "--to", callback=_iso_date, help="Events until date (YYYY-MM-DD)"
+        ),
         fips: str | None = typer.Option(
             None, "--fips", help="Filter by county FIPS code (e.g. 12086)"
         ),
@@ -359,6 +382,8 @@ def register_search_command(app: typer.Typer):
                     typer.echo(content)
                 else:
                     console.print("[yellow]No results found.[/yellow]")
+                    if "hint" in response:
+                        console.print(escape(response["hint"]), soft_wrap=True)
                 return
 
             # Apply field projection. One rule for every read surface (#193).
@@ -454,6 +479,25 @@ def register_search_command(app: typer.Typer):
             # corrupt index from a bad query from a locked DB — the one-line
             # messages below are not enough to troubleshoot from.
             logger.debug("Index search failed for query %r", query, exc_info=True)
+            if isinstance(e, ValidationError):
+                # A refused request (an unknown --mode) is not an index
+                # failure: falling back to file search answered a question
+                # the caller did not ask, with exit 0 (#1006). Refuse on
+                # every format in the standard error shape (#1969): the
+                # ad-hoc object below is off-contract for a classified
+                # error. cli_error carries the shape for the other formats;
+                # YAML goes through the format's own serializer, as this
+                # command's results do, because cli_error prints JSON
+                # under --format yaml.
+                from ..utils.errors import build_error, cli_error
+
+                if output_format == "yaml":
+                    from ..formats import format_response
+
+                    payload = build_error(str(e), "VALIDATION_FAILED", retryable=False)
+                    typer.echo(format_response(payload, output_format)[0])
+                    raise typer.Exit(1)
+                cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             if output_format != "rich":
                 import json
 
@@ -469,14 +513,6 @@ def register_search_command(app: typer.Typer):
                     )
                 )
                 raise typer.Exit(1)
-            if isinstance(e, ValidationError):
-                # A refused request (an unknown --mode) is not an index
-                # failure: falling back to file search answered a question the
-                # caller did not ask, with exit 0 (#1006). Refuse on every
-                # format, as the machine formats already did.
-                from ..utils.errors import cli_error
-
-                cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             console.print(f"[red]Search error ({type(e).__name__}):[/red] {e}")
             console.print("[dim]Falling back to file search...[/dim]")
             _warn_fields_not_applied(fields)
@@ -811,6 +847,8 @@ def _print_batch(data: dict, output_format: str) -> None:
             continue
         if not slot["results"]:
             console.print("  [yellow]No results found.[/yellow]")
+            if "hint" in slot:
+                console.print(f"  {escape(_safe_rich(slot['hint']))}", soft_wrap=True)
         for r in slot["results"]:
             kb = _safe_rich(r.get("kb_name", ""))
             rid = _safe_rich(r.get("id", ""))

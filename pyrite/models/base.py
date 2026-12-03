@@ -440,7 +440,7 @@ class Entry(ABC):
     # DEPRECATED (#697, ADR-0045 decision 8): a bare set of alias names has no
     # target. Declare `field_aliases: {alias: target}` in the type's schema
     # (core metadata, a plugin's get_type_metadata(), or kb.yaml) instead; see
-    # pyrite/schema/field_aliases.py. Still honoured until 0.27, with a
+    # pyrite/schema/field_aliases.py. Still honoured until 0.28, with a
     # warning per class, so a third-party plugin keeps loading.
     FRONTMATTER_ALIASES: ClassVar[frozenset[str]] = frozenset()
 
@@ -896,7 +896,7 @@ def parse_datetime(s: Any) -> datetime:
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=UTC)
             return parsed
-    except Exception:
+    except ValueError:
         logger.warning("Failed to parse datetime: %s", s, exc_info=True)
     return _utcnow()
 

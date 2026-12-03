@@ -2,13 +2,14 @@
 
 import json
 from datetime import date
-from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.storage.database import PyriteDB
 from pyrite.utils.frontmatter import Frontmatter, split_frontmatter
 from pyrite.utils.frontmatter import leaked_frontmatter_line
@@ -22,19 +23,23 @@ def cli_env(tmp_path):
         "name: notes\nkb_type: generic\ntypes:\n  note:\n    description: A note\n",
         encoding="utf-8",
     )
-    config = PyriteConfig(
-        knowledge_bases=[KBConfig(name="notes", path=kb_path)],
-        settings=Settings(index_path=tmp_path / "index.db"),
+    world = build_world(
+        tmp_path,
+        kbs=[KBConfig(name="notes", path=kb_path)],
+        rest=False,
     )
     runner = CliRunner()
 
     def invoke(args, expect_exit=0):
-        with patch("pyrite.cli.context.load_config", return_value=config):
+        with world.pointed():
             result = runner.invoke(app, args)
         assert result.exit_code == expect_exit, result.output
         return result
 
-    return invoke, kb_path
+    try:
+        yield invoke, kb_path
+    finally:
+        world.close()
 
 
 def create_note(cli_env, body):
@@ -187,3 +192,19 @@ def test_qa_validate_warning_quotes_the_exact_body_line(cli_env):
         if item["rule"] == "frontmatter_line_in_body"
     )
     assert "body starts with 'title: \"Probe\"'" in issue["message"]
+
+
+def test_leaked_frontmatter_line_ignores_malformed_yaml_and_propagates_unexpected_errors(
+    monkeypatch,
+):
+    import pyrite.utils.yaml as yaml_mod
+
+    assert leaked_frontmatter_line({"title": "Probe"}, "title: [unclosed") is None
+    assert leaked_frontmatter_line({"null": "foo"}, "null: foo") is None
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(yaml_mod, "load_yaml", boom)
+    with pytest.raises(RuntimeError, match="boom"):
+        leaked_frontmatter_line({"title": "Probe"}, "title: Probe")

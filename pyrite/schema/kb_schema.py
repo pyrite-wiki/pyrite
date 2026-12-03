@@ -38,6 +38,45 @@ def _core_field_type(spelled: str) -> str:
     return "text"
 
 
+def _agent_fields(
+    schema: "KBSchema",
+    entry_type: str,
+    core_fields: dict[str, Any] | None = None,
+    *,
+    plugin_fields: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The fields ``to_agent_schema`` publishes for ``entry_type`` (#232).
+
+    Explicitly declared types publish the canonical ``KBSchema.type_fields``
+    merge (core < plugin ``get_field_schemas()`` < kb.yaml) as
+    ``FieldSchema.to_dict()``. An undeclared (fallback) core type, passed with
+    its ``core_fields``, is published unchanged: its ``CORE_TYPES`` spellings,
+    with no plugin fields mixed in (the #232 shapes table).
+    """
+    if core_fields is not None and entry_type not in getattr(schema, "types", {}):
+        return dict(core_fields)
+    if plugin_fields is None:
+        plugin_fields = _plugin_field_schemas()
+    merged = schema.type_fields(entry_type, _plugin_fields=plugin_fields)
+    return {name: fs.to_dict() for name, fs in merged.items()}
+
+
+def _plugin_field_schemas() -> dict[str, dict[str, Any]]:
+    """Every plugin's ``get_field_schemas()``, or ``{}`` when the registry fails.
+
+    The same guard ``KBSchema.type_fields`` puts around its own registry call:
+    a failing registry leaves ``kb.yaml``'s fields, and the schema block still
+    answers (#232).
+    """
+    try:
+        from ..plugins import get_registry
+
+        return get_registry().get_all_field_schemas() or {}
+    except Exception:
+        logger.warning("Failed to load plugin field schemas", exc_info=True)
+        return {}
+
+
 @dataclass
 class KBSchema:
     """Schema for a knowledge base, loaded from kb.yaml."""
@@ -157,7 +196,12 @@ class KBSchema:
             )
         return None
 
-    def type_fields(self, entry_type: str) -> dict[str, FieldSchema]:
+    def type_fields(
+        self,
+        entry_type: str,
+        *,
+        _plugin_fields: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, FieldSchema]:
         """The fields a type's schema declares, ``{name: FieldSchema}``, merged
         core < plugin < kb.yaml (#86, #232).
 
@@ -186,13 +230,19 @@ class KBSchema:
             name: FieldSchema(name=name, field_type=_core_field_type(spelled))
             for name, spelled in core.items()
         }
-        try:
-            from ..plugins import get_registry
+        if _plugin_fields is None:
+            try:
+                from ..plugins import get_registry
 
-            plugin_fields = get_registry().get_all_field_schemas().get(entry_type, {})
-        except Exception:
-            logger.warning("Failed to load plugin field schemas for %s", entry_type, exc_info=True)
-            plugin_fields = {}
+                plugin_fields = get_registry().get_all_field_schemas().get(entry_type, {})
+            except Exception:
+                logger.warning(
+                    "Failed to load plugin field schemas for %s", entry_type, exc_info=True
+                )
+                plugin_fields = {}
+        else:
+            raw_fields = _plugin_fields.get(entry_type, {})
+            plugin_fields = raw_fields if isinstance(raw_fields, dict) else {}
         for name, data in plugin_fields.items():
             if isinstance(data, dict):
                 fields[name] = FieldSchema.from_dict(name, data)
@@ -340,6 +390,7 @@ class KBSchema:
         """
         types_dict = {}
         declared = self.declared_types()
+        all_plugin_fields = _plugin_field_schemas()
 
         # Include core types -- all of them when the KB declares no
         # vocabulary, otherwise only the ones it names.
@@ -348,7 +399,9 @@ class KBSchema:
                 continue
             type_info: dict[str, Any] = {
                 "description": core_def["description"],
-                "fields": core_def["fields"],
+                "fields": _agent_fields(
+                    self, type_name, core_def["fields"], plugin_fields=all_plugin_fields
+                ),
             }
             # Apply KB customizations
             if type_name in self.types:
@@ -393,6 +446,13 @@ class KBSchema:
                     type_dict["goals"] = metadata["goals"]
                 if metadata.get("evaluation_rubric"):
                     type_dict["evaluation_rubric"] = metadata["evaluation_rubric"]
+                # The #86 merge, not kb.yaml's `fields` alone (#232). An empty
+                # merge omits `fields` (prose with no declared field).
+                merged_fields = _agent_fields(self, type_name, plugin_fields=all_plugin_fields)
+                if merged_fields:
+                    type_dict["fields"] = merged_fields
+                else:
+                    type_dict.pop("fields", None)
                 types_dict[type_name] = type_dict
 
         from .type_mapping import resolve_type_mappings

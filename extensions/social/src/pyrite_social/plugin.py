@@ -8,6 +8,7 @@ from pyrite.exceptions import PyriteError, public_text, refusal_fields
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
 from pyrite.plugins.scoping import kb_scope_clause
+from pyrite.services.body_bounds import MARKER_SCHEMAS
 
 from .entry_types import UserProfileEntry, WriteupEntry
 from .hooks import (
@@ -115,6 +116,7 @@ class SocialPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entry_id": {"type": "string", "description": "Entry ID to vote on"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "user_id": {
@@ -138,6 +140,7 @@ class SocialPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "Target KB"},
                         "title": {"type": "string", "description": "Writeup title"},
                         "body": {"type": "string", "description": "Writeup body (markdown)"},
@@ -419,7 +422,15 @@ class SocialPlugin:
 
             repo = KBRepository(kb_config)
             file_path = repo._resolve_file_path(entry, repo._infer_subdir(entry))
-            return {"created": True, "entry_id": entry.id, "file_path": str(file_path)}
+            from pyrite.utils.kb_files import location_for_caller, placed
+
+            # Inside its KB for a network caller, absolute for the local
+            # process (``kb_files.location_for_caller``).
+            return placed(
+                {"created": True, "entry_id": entry.id, "file_path": None},
+                "file_path",
+                location_for_caller(kb_config.path, file_path),
+            )
         except PyriteError as e:
             code = getattr(e, "error_code", None) or "CREATE_FAILED"
             # A StorageError/PluginError/ConfigError (or a subclass that

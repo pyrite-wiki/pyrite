@@ -9,6 +9,7 @@ from pyrite.exceptions import PyriteError, SchemaViolationError, public_text, re
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
 from pyrite.plugins.scoping import kb_scope_clause
+from pyrite.services.body_bounds import MARKER_SCHEMAS
 
 from .adr_listing import adr_relations, adr_sort_key
 from .entry_types import (
@@ -111,6 +112,23 @@ class SoftwareKBPlugin:
         from pyrite.config import load_config
 
         return load_config()
+
+    def get_field_schemas(self) -> dict[str, dict[str, dict]]:
+        """The preset's typed fields (#232).
+
+        The same dicts ``SOFTWARE_KB_PRESET`` writes, so the hook and the
+        template cannot drift. Core reads them through ``KBSchema.type_fields``
+        by type name: a ``backlog_item`` gains ``kind``, ``status``,
+        ``priority`` and ``effort``; a ``note`` does not.
+        """
+        import copy
+
+        out: dict[str, dict[str, dict]] = {}
+        for name, spec in SOFTWARE_KB_PRESET["types"].items():
+            fields = spec.get("fields") if isinstance(spec, dict) else None
+            if isinstance(fields, dict) and fields:
+                out[name] = copy.deepcopy(fields)
+        return out
 
     def get_entry_types(self) -> dict[str, type]:
         return {
@@ -471,6 +489,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "item_ids": {
                             "type": "array",
@@ -503,12 +522,17 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "title": {"type": "string", "description": "ADR title"},
                         "tags": {
                             "type": "array",
                             "items": {"type": "string"},
                             "description": "Tags for the ADR",
+                        },
+                        "body": {
+                            "type": "string",
+                            "description": "Full ADR body (under the generated heading)",
                         },
                         "context": {"type": "string", "description": "Context section"},
                         "decision": {"type": "string", "description": "Decision section"},
@@ -534,6 +558,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "assignee": {
@@ -552,6 +577,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "outcome": {
@@ -576,6 +602,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                     },
@@ -589,6 +616,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "title": {"type": "string", "description": "Item title"},
                         "kind": {
@@ -622,6 +650,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "to_status": {"type": "string", "description": "Target status"},
@@ -640,6 +669,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {
                             "type": "string",
                             "description": "Backlog item ID this session is for",
@@ -1824,15 +1854,40 @@ class SoftwareKBPlugin:
         title = args["title"]
         status = args.get("status", "proposed")
 
-        # Build structured body
-        context = args.get("context", "")
-        decision = args.get("decision", "")
-        consequences = args.get("consequences", "")
-        body_parts = []
-        body_parts.append(f"## Context\n\n{context or 'TODO'}")
-        body_parts.append(f"## Decision\n\n{decision or 'TODO'}")
-        body_parts.append(f"## Consequences\n\n{consequences or 'TODO'}")
-        body = "\n\n".join(body_parts)
+        body_content = args.get("body")
+        context = args.get("context") or None
+        decision = args.get("decision") or None
+        consequences = args.get("consequences") or None
+        has_sections = any(s is not None for s in (context, decision, consequences))
+
+        if body_content is not None and has_sections:
+            return {
+                "created": False,
+                "error": "Cannot combine body with section fields (context, decision, consequences).",
+                "error_code": "VALIDATION_FAILED",
+            }
+
+        if body_content is not None:
+            from pyrite.utils.frontmatter import Frontmatter, split_frontmatter
+
+            if isinstance(split_frontmatter(body_content), Frontmatter):
+                return {
+                    "created": False,
+                    "error": "body: the text opens with a frontmatter block, and ADR bodies do not read frontmatter.",
+                    "error_code": "VALIDATION_FAILED",
+                }
+
+        # Build structured body (#1862)
+        from .adr_listing import build_adr_body
+
+        body = build_adr_body(
+            next_num,
+            title,
+            body_content=body_content,
+            context=context,
+            decision=decision,
+            consequences=consequences,
+        )
 
         from datetime import date
 

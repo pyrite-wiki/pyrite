@@ -400,6 +400,14 @@ class TestKeywordRegimes:
         assert (resp["match"], resp["keyword_match"]) == ("none", "none")
         assert resp["results"] == []
 
+    def test_a_stopword_only_overlap_is_not_a_match(self, db, svc):
+        # The entry shares "who", "is" and "the" with the query. Those are
+        # stop words: the OR-relaxed retry must not turn them into a hit.
+        add_entry(db, "a", body="who is the")
+        resp = response(svc, "who is doing the design work", mode="keyword")
+        assert (resp["match"], resp["keyword_match"]) == ("none", "none")
+        assert resp["results"] == []
+
     def test_a_caller_written_or_is_not_every_term(self, db, svc):
         add_entry(db, "a", body="kestrel hovering")
         resp = response(svc, "kestrel OR submarine", mode="keyword")
@@ -784,10 +792,15 @@ class TestTheAssemblerIsTheSearch:
     def test_its_rows_are_search_s_rows(self, db, svc):
         add_entry(db, "both", cosine=0.62, axis=1, body="kestrel falcon")
         add_entry(db, "vec", cosine=0.4, axis=2, body="unrelated words")
-        for mode in ("keyword", "semantic", "hybrid"):
-            assert response(svc, "kestrel falcon", mode=mode)["results"] == svc.search(
-                "kestrel falcon", mode=mode
-            )
+        from pyrite.services.acting import local_process
+
+        # The local process's rows are search's rows; a network caller's are
+        # the same rows with each location placed.
+        with local_process(True):
+            for mode in ("keyword", "semantic", "hybrid"):
+                assert response(svc, "kestrel falcon", mode=mode)["results"] == svc.search(
+                    "kestrel falcon", mode=mode
+                )
 
     def test_warnings_are_absent_when_there_are_none(self, db, svc):
         add_entry(db, "a", body="kestrel")

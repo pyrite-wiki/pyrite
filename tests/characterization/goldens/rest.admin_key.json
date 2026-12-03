@@ -3065,7 +3065,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+      "file_path": "notes/no-default-role-note.md",
       "id": "no-default-role-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -3103,7 +3103,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+      "file_path": "notes/private-note.md",
       "id": "private-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -3141,7 +3141,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -3575,7 +3575,6 @@
       "indexed": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "no-default-role-kb",
-      "path": "<TMPDIR>/no-default-role-kb",
       "read_only": false,
       "shortname": null,
       "source": "config",
@@ -3592,7 +3591,6 @@
       "indexed": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "private-kb",
-      "path": "<TMPDIR>/private-kb",
       "read_only": false,
       "shortname": null,
       "source": "config",
@@ -3609,7 +3607,6 @@
       "indexed": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "readable-kb",
-      "path": "<TMPDIR>/readable-kb",
       "read_only": false,
       "shortname": null,
       "source": "config",
@@ -3669,7 +3666,6 @@
       "healthy": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "no-default-role-kb",
-      "path": "<TMPDIR>/no-default-role-kb",
       "path_exists": true,
       "schema_errors": [],
       "source": "config",
@@ -3688,7 +3684,6 @@
       "healthy": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "private-kb",
-      "path": "<TMPDIR>/private-kb",
       "path_exists": true,
       "schema_errors": [],
       "source": "config",
@@ -3707,7 +3702,6 @@
       "healthy": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "readable-kb",
-      "path": "<TMPDIR>/readable-kb",
       "path_exists": true,
       "schema_errors": [],
       "source": "config",
@@ -7223,7 +7217,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/no-default-role-kb/notes/daily-2015-01-22.md",
+      "file_path": "notes/daily-2015-01-22.md",
       "id": "daily-2015-01-22",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -7263,7 +7257,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/private-kb/notes/daily-2022-05-30.md",
+      "file_path": "notes/daily-2022-05-30.md",
       "id": "daily-2022-05-30",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -7303,7 +7297,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/daily-2020-11-19.md",
+      "file_path": "notes/daily-2020-11-19.md",
       "id": "daily-2020-11-19",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -7806,6 +7800,48 @@
       "error": "Entry 'does-not-exist-task' not found in KB 'readable-kb'"
     },
     "status": 200
+  },
+  "POST /api/tasks/{task_id}/finish | admin_key | missing-kb": {
+    "body": {
+      "detail": {
+        "code": "KB_NOT_FOUND",
+        "did_you_mean": [],
+        "hint": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name.",
+        "message": "KB 'missing-kb' not found",
+        "retryable": false
+      }
+    },
+    "status": 404
+  },
+  "POST /api/tasks/{task_id}/finish | admin_key | no-default-role-kb": {
+    "body": {
+      "detail": {
+        "code": "ENTRY_NOT_FOUND",
+        "message": "Task 'does-not-exist-task' not found in KB 'no-default-role-kb'",
+        "retryable": false
+      }
+    },
+    "status": 404
+  },
+  "POST /api/tasks/{task_id}/finish | admin_key | private-kb": {
+    "body": {
+      "detail": {
+        "code": "ENTRY_NOT_FOUND",
+        "message": "Task 'does-not-exist-task' not found in KB 'private-kb'",
+        "retryable": false
+      }
+    },
+    "status": 404
+  },
+  "POST /api/tasks/{task_id}/finish | admin_key | readable-kb": {
+    "body": {
+      "detail": {
+        "code": "ENTRY_NOT_FOUND",
+        "message": "Task 'does-not-exist-task' not found in KB 'readable-kb'",
+        "retryable": false
+      }
+    },
+    "status": 404
   },
   "POST /api/tasks/{task_id}/start | admin_key | missing-kb": {
     "body": {

@@ -47,6 +47,27 @@ afterEach(() => {
 	searchStore.error = null;
 });
 
+describe('a miss on a tag (#2055)', () => {
+	it('links to the entries filtered by that tag', () => {
+		searchStore.query = 'zebrafish';
+		searchStore.results = [];
+		searchStore.tagMatches = [{ tag: 'zebrafish', kb: 'tag kb', count: 1 }];
+		render(SearchPage);
+		const link = screen.getByRole('link', { name: 'Filter by tag zebrafish' });
+		expect(link).toHaveAttribute('href', '/entries?kb=tag+kb&tag=zebrafish');
+		expect(screen.getByTestId('search-tag-hint')).toHaveTextContent('in tag kb (1 entry)');
+	});
+
+	it('shows no link when the query is not a tag', () => {
+		searchStore.query = 'zebrafish';
+		searchStore.results = [];
+		searchStore.tagMatches = [];
+		render(SearchPage);
+		expect(screen.getByTestId('search-empty-state')).toBeInTheDocument();
+		expect(screen.queryByTestId('search-tag-hint')).toBeNull();
+	});
+});
+
 describe('search result dates', () => {
 	it('shows numeric dates as-is and omits empty dates', async () => {
 		const { container } = render(SearchPage);

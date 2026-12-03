@@ -1,7 +1,7 @@
 ---
 id: tier-a-audit-2026-06-11-pm-post-cron-arc-state
 title: Tier A audit 2026-06-11 PM — post-cron-arc state
-type: article
+type: note
 tags:
 - backlog
 - audit
@@ -11,6 +11,7 @@ importance: 5
 quality: stub
 review_status: draft
 protection_level: none
+lifecycle: archived
 ---
 
 ## TIER A AUDIT (post-cron-arc 2026-06-11 PM)

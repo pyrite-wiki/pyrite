@@ -731,7 +731,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+        "file_path": "notes/readable-note.md",
         "id": "readable-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -1084,7 +1084,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1839,7 +1839,11 @@
         "id": "readable-note",
         "kb_name": "readable-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_schema | local_user | missing-kb": {
     "did_you_mean": [],

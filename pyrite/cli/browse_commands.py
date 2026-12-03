@@ -10,7 +10,7 @@ import typer
 from rich.table import Table
 
 from ..exceptions import PyriteError, ValidationError
-from ..schema import filter_updated_since, parse_since
+from ..schema import parse_since
 from ..services.access_policy import UNSCOPED
 from ..services.read_shaping import parse_cli_fields, project_fields
 from .context import ROW_COUNT_MAX, cli_context, require_kb
@@ -18,6 +18,7 @@ from .output import (
     cli_console,
     output_format_choice,
     print_rich_entry_warnings,
+    timeline_table,
     validate_output_format,
 )
 
@@ -241,7 +242,9 @@ def register_browse_commands(app: typer.Typer) -> None:
         kb_name: str | None = typer.Option(
             None, "--kb", "-k", help="Knowledge base to orient in. Omit to list the KBs."
         ),
-        recent: int = typer.Option(5, "--recent", "-r", help="Number of recent entries to include"),
+        recent: int = typer.Option(
+            5, "--recent", "-r", min=0, help="Number of recent entries to include"
+        ),
         detail: str | None = typer.Option(
             None,
             "--detail",
@@ -413,14 +416,18 @@ def register_browse_commands(app: typer.Typer) -> None:
     def recent_entries(
         kb_name: str | None = typer.Option(None, "--kb", "-k", help="Filter by KB"),
         entry_type: str | None = typer.Option(None, "--type", "-t", help="Filter by entry type"),
-        limit: int = typer.Option(20, "--limit", "-n", min=0, help="Max entries"),
+        limit: int = typer.Option(20, "--limit", "-n", min=0, help="Max entries (max 200)"),
+        offset: int = typer.Option(
+            0, "--offset", min=0, max=ROW_COUNT_MAX, help="Pagination offset"
+        ),
         since: str = typer.Option(
             None,
             "--since",
             help=(
                 "Entries updated at or after this instant (inclusive): a date "
                 "(2026-10-22, read as midnight UTC) or an ISO datetime with or "
-                "without an offset"
+                "without an offset. Applied before --limit, so --offset pages "
+                "through everything it matches"
             ),
         ),
         fields: str = typer.Option(None, "--fields", help="Comma-separated fields to return"),
@@ -444,24 +451,32 @@ def register_browse_commands(app: typer.Typer) -> None:
                 # exception to it is a mypy error once the block ends (#1268).
                 cli_error_from(exc, output_format)
 
-            entries = svc.list_entries(
+            # `since` is applied before the limit in the service, so the page
+            # holds up to `limit` entries updated at or after it and
+            # `has_more` counts the filtered set, not the page (#1859).
+            limit = min(limit, 200)
+            entries, total = svc.recent(
                 kb_name=kb_name,
                 entry_type=entry_type,
-                sort_by="updated_at",
-                sort_order="desc",
-                limit=min(limit, 200),
+                since=since_instant,
+                limit=limit,
+                offset=offset,
                 include_warnings=True,
             )
-
-            if since_instant is not None:
-                entries = filter_updated_since(entries, since_instant)
 
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
                 entries = [project_fields(record, fields_list) for record in entries]
 
-            resp_data = {"entries": entries, "count": len(entries)}
+            resp_data = {
+                "entries": entries,
+                "count": len(entries),
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+                "has_more": offset + limit < total,
+            }
 
             formatted = _format_output(resp_data, output_format, fields=fields_list)
             if formatted is not None:
@@ -519,7 +534,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             help="Output format: json, rich, markdown, csv, yaml",
         ),
     ):
-        """Query timeline events."""
+        """Query dated timeline entries with their types and statuses."""
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             results = svc.get_timeline(
                 date_from=date_from,
@@ -539,21 +554,7 @@ def register_browse_commands(app: typer.Typer) -> None:
                 typer.echo(formatted)
                 return
 
-            table = Table(title="Timeline Events")
-            table.add_column("Date", style="cyan")
-            table.add_column("Title")
-            table.add_column("Imp", justify="right", style="dim")
-            table.add_column("KB", style="dim")
-
-            for evt in results:
-                table.add_row(
-                    evt.get("date", ""),
-                    evt.get("title", ""),
-                    str(evt.get("importance", "")),
-                    evt.get("kb_name", ""),
-                )
-
-            console.print(table)
+            console.print(timeline_table(results))
 
     @app.command("tags")
     def tags_cmd(
@@ -571,19 +572,15 @@ def register_browse_commands(app: typer.Typer) -> None:
     ):
         """List tags with counts."""
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
-            tag_list = svc.get_tags(kb_name=kb_name, limit=limit)
-
-            # Apply prefix filter
-            if prefix:
-                tag_list = [t for t in tag_list if t.get("name", "").startswith(prefix)]
-
-            if not tag_list:
-                console.print("[yellow]No tags found.[/yellow]")
-                return
+            tag_list = svc.get_tags(kb_name=kb_name, limit=limit, prefix=prefix)
 
             formatted = _format_output({"tags": tag_list, "count": len(tag_list)}, output_format)
             if formatted is not None:
-                typer.echo(formatted)
+                typer.echo(formatted, nl=bool(formatted))
+                return
+
+            if not tag_list:
+                console.print("[yellow]No tags found.[/yellow]")
                 return
 
             title = f"Tags (prefix: {prefix})" if prefix else "Tags"

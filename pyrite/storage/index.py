@@ -55,6 +55,8 @@ from ..utils.kb_files import (
     KBFiles,
     KBFilesUnreadableError,
     KBPresenceUnknownError,
+    kb_path_for_caller,
+    placed,
 )
 from ..utils.metadata import parse_metadata
 from . import entry_paths
@@ -1784,8 +1786,12 @@ class IndexManager:
         self.db.unregister_kb(kb_name)
 
     def is_empty(self) -> bool:
-        """True when the index holds no entries at all."""
-        return self.db.count_entries() == 0
+        """True when the index holds no entries at all.
+
+        Archived entries count: an index holding only archived entries is
+        not empty, so `pyrite search` does not rebuild it on every call.
+        """
+        return self.db.count_entries(include_archived=True) == 0
 
     def get_index_stats(self, kb_names: set[str] | None = None) -> dict[str, Any]:
         """Get statistics about the index.
@@ -1807,6 +1813,9 @@ class IndexManager:
                 continue
             kb_stats = self.db.get_kb_stats(kb.name)
             if kb_stats:
+                if "path" in kb_stats:
+                    # The KB record's root: the local process's to see.
+                    kb_stats = placed(dict(kb_stats), "path", kb_path_for_caller(kb_stats["path"]))
                 stats["kbs"][kb.name] = kb_stats
                 stats["total_entries"] += kb_stats.get("actual_count", 0)
 

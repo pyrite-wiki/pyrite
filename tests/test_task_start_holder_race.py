@@ -102,8 +102,9 @@ def test_a_claim_taken_in_the_file_only_is_refused_by_the_file_write(world):
     front = _front(path)
     assert (front["status"], front["assignee"]) == ("claimed", B)
     assert not front.get("status_change_log")
-    # The row is put back as it was before the compare-and-set.
-    assert _row(world) == {"status": "claimed", "assignee": A}
+    # The row says what the file says (#2074: a row that disagrees with the
+    # file is rebuilt from it, never put back to what it said before).
+    assert _row(world) == {"status": "claimed", "assignee": B}
 
 
 def test_the_change_set_check_matches_the_holder_too(world):

@@ -673,7 +673,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+        "file_path": "notes/private-note.md",
         "id": "private-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -710,7 +710,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+        "file_path": "notes/readable-note.md",
         "id": "readable-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -1026,7 +1026,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+      "file_path": "notes/private-note.md",
       "id": "private-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1062,7 +1062,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -2164,7 +2164,11 @@
         "id": "private-note",
         "kb_name": "private-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_recent | granted_user | readable-kb": {
     "count": "<ENUMERATION_CONTENT>",
@@ -2173,7 +2177,11 @@
         "id": "readable-note",
         "kb_name": "readable-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_schema | granted_user | missing-kb": {
     "did_you_mean": [],

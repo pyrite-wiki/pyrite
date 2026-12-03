@@ -8,7 +8,7 @@ tags:
 - testing
 importance: 5
 status: done
-priority: 8
+priority: high
 effort: M
 rank: 0
 ---

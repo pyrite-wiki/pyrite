@@ -30,6 +30,7 @@ from ..exceptions import (
     KBUnreadableError,
     PyriteError,
     ValidationError,
+    json_safe_value,
     public_attribute,
     public_text,
 )
@@ -47,6 +48,7 @@ from ..utils.kb_files import (
     KBFileReadOutsideRootError,
     KBFiles,
     KBFilesUnreadableError,
+    location_for_caller,
 )
 from ..utils.metadata import parse_metadata
 from .importance_reading import row_importance_warning
@@ -119,6 +121,19 @@ def _jaccard(left: set[str], right: set[str]) -> float:
         return 0.0
     union = left | right
     return len(left & right) / len(union)
+
+
+def _shown(root: Path, file_path: Path) -> str | Path:
+    """A QA issue's ``path``: the file relative to its KB root, as every
+    check has always shown it. A file whose path does not start with the
+    root's spelling (a root registered through a link) is placed by
+    ``kb_files.location_for_caller``: absolute for the local process,
+    KB-relative or "" (nothing to name) for a network caller."""
+    try:
+        return file_path.relative_to(root)
+    except ValueError:
+        location = location_for_caller(root, file_path)
+        return location if location is not None else ""
 
 
 class QAService:
@@ -1557,38 +1572,10 @@ class QAService:
         )
 
         for err in result.get("errors", []):
-            issues.append(
-                {
-                    "entry_id": entry["id"],
-                    "kb_name": kb_name,
-                    "rule": "schema_violation",
-                    "severity": "error",
-                    "field": err.get("field", ""),
-                    **_schema_rule(err),
-                    "message": (
-                        f"Schema error on '{entry['id']}': "
-                        f"field '{err.get('field', '')}' — {err.get('rule', '')} "
-                        f"(expected {err.get('expected', '')}, got {err.get('got', '')})"
-                    ),
-                }
-            )
+            issues.append(_schema_violation_issue(entry["id"], kb_name, "error", err))
 
         for warn in result.get("warnings", []):
-            issues.append(
-                {
-                    "entry_id": entry["id"],
-                    "kb_name": kb_name,
-                    "rule": "schema_violation",
-                    "severity": "warning",
-                    "field": warn.get("field", ""),
-                    **_schema_rule(warn),
-                    "message": (
-                        f"Schema warning on '{entry['id']}': "
-                        f"field '{warn.get('field', '')}' — {warn.get('rule', '')} "
-                        f"(expected {warn.get('expected', '')}, got {warn.get('got', '')})"
-                    ),
-                }
-            )
+            issues.append(_schema_violation_issue(entry["id"], kb_name, "warning", warn))
 
     # =========================================================================
     # Reserved-key pass (reads the files)
@@ -1635,7 +1622,10 @@ class QAService:
                     "rule": "frontmatter_unmodellable",
                     "severity": "warning",
                     "field": "frontmatter",
-                    "path": row["path"],
+                    # As the caller may see it: absolute for the local
+                    # process, as before; inside its KB for a network caller
+                    # (the walk never reached here before).
+                    "path": location_for_caller(kb_config.path, row["path"]) or "",
                     "line": row["line"],
                     "message": (
                         f"frontmatter Pyrite cannot model at line {row['line']}: "
@@ -1726,10 +1716,7 @@ class QAService:
                 return sources
 
         for entry, file_path in entries:
-            try:
-                shown = file_path.relative_to(kb_config.path)
-            except ValueError:
-                shown = file_path
+            shown = _shown(kb_config.path, file_path)
             self._check_reserved_key_collisions(issues, kb_name, entry, shown)
             self._check_task_priority(issues, kb_name, entry, shown)
             self._check_task_park(issues, kb_name, entry, shown)
@@ -2027,10 +2014,7 @@ class QAService:
                 kind = "NaN"
             else:
                 continue
-            try:
-                shown = file_path.relative_to(kb_config.path)
-            except ValueError:
-                shown = file_path
+            shown = _shown(kb_config.path, file_path)
             issues.append(
                 {
                     "entry_id": "",
@@ -2143,38 +2127,10 @@ class QAService:
             )
 
             for err in result.get("errors", []):
-                issues.append(
-                    {
-                        "entry_id": entry["id"],
-                        "kb_name": kb_name,
-                        "rule": "schema_violation",
-                        "severity": "error",
-                        "field": err.get("field", ""),
-                        **_schema_rule(err),
-                        "message": (
-                            f"Schema error on '{entry['id']}': "
-                            f"field '{err.get('field', '')}' — {err.get('rule', '')} "
-                            f"(expected {err.get('expected', '')}, got {err.get('got', '')})"
-                        ),
-                    }
-                )
+                issues.append(_schema_violation_issue(entry["id"], kb_name, "error", err))
 
             for warn in result.get("warnings", []):
-                issues.append(
-                    {
-                        "entry_id": entry["id"],
-                        "kb_name": kb_name,
-                        "rule": "schema_violation",
-                        "severity": "warning",
-                        "field": warn.get("field", ""),
-                        **_schema_rule(warn),
-                        "message": (
-                            f"Schema warning on '{entry['id']}': "
-                            f"field '{warn.get('field', '')}' — {warn.get('rule', '')} "
-                            f"(expected {warn.get('expected', '')}, got {warn.get('got', '')})"
-                        ),
-                    }
-                )
+                issues.append(_schema_violation_issue(entry["id"], kb_name, "warning", warn))
 
     # =========================================================================
     # Rubric evaluation
@@ -2835,6 +2791,40 @@ def _schema_rule(item: dict[str, Any]) -> dict[str, str]:
     validator that gives no rule adds no key."""
     rule = item.get("rule")
     return {"schema_rule": rule} if rule else {}
+
+
+def _schema_violation_issue(
+    entry_id: str, kb_name: str, severity: str, item: dict[str, Any]
+) -> dict[str, Any]:
+    """Build one QA ``schema_violation`` issue using the validator's message and suggestion."""
+    field = item.get("field", "")
+    prefix = "Schema error" if severity == "error" else "Schema warning"
+    item_msg = item.get("message")
+    if item_msg:
+        message = (
+            f"{prefix} on '{entry_id}': field '{field}' — {item_msg}"
+            if field
+            else f"{prefix} on '{entry_id}': {item_msg}"
+        )
+    else:
+        got = json_safe_value(item.get("got", ""))
+        message = (
+            f"{prefix} on '{entry_id}': "
+            f"field '{field}' — {item.get('rule', '')} "
+            f"(expected {item.get('expected', '')}, got {got})"
+        )
+    issue: dict[str, Any] = {
+        "entry_id": entry_id,
+        "kb_name": kb_name,
+        "rule": "schema_violation",
+        "severity": severity,
+        "field": field,
+        **_schema_rule(item),
+        "message": message,
+    }
+    if item.get("suggestion"):
+        issue["suggestion"] = item["suggestion"]
+    return issue
 
 
 def _validation_fields(

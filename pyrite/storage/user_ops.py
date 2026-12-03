@@ -342,6 +342,31 @@ class UserOpsMixin:
             is not None
         )
 
+    def recorded_version_hashes(self, entry_id: str, kb_name: str, prefix: str) -> list[str]:
+        """This entry's recorded commit hashes that begin with `prefix`, at
+        most two (enough to tell one match from several), sorted.
+
+        `prefix` must be lowercase hex: the caller validates it, so the LIKE
+        pattern holds no wildcard. A version id is matched here, against the
+        recorded versions, before anything reaches git: an id that matches
+        none or several is answered without asking git about it.
+        """
+        if not prefix or any(c not in "0123456789abcdef" for c in prefix):
+            raise ValueError("recorded_version_hashes takes a lowercase hex prefix")
+        rows = (
+            self.session.query(EntryVersion.commit_hash)
+            .filter(
+                EntryVersion.entry_id == entry_id,
+                EntryVersion.kb_name == kb_name,
+                EntryVersion.commit_hash.like(f"{prefix}%"),
+            )
+            .order_by(EntryVersion.commit_hash)
+            .distinct()
+            .limit(2)
+            .all()
+        )
+        return [r[0] for r in rows]
+
     def get_entry_version_file_path(
         self, entry_id: str, kb_name: str, commit_hash: str
     ) -> str | None:

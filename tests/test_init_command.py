@@ -122,6 +122,41 @@ class TestInitCommand:
         assert result.exit_code == 0, result.output
         assert "custom-name" in result.output
 
+    def test_init_refuses_a_name_registered_to_another_path(self, cli_world, tmp_path):
+        """A second path cannot take a KB name that is already registered (#2052)."""
+        world = cli_world(kbs=[])
+        first_path = tmp_path / "kb-a"
+        second_path = tmp_path / "kb-b"
+
+        first = world.cli(
+            "init",
+            "--template",
+            "research",
+            "--path",
+            str(first_path),
+            "--name",
+            "alpha",
+            "--no-examples",
+        )
+        assert first.exit_code == 0, first.output
+
+        second = world.cli(
+            "init",
+            "--template",
+            "research",
+            "--path",
+            str(second_path),
+            "--name",
+            "alpha",
+            "--no-examples",
+        )
+
+        assert second.exit_code == 1, second.output
+        payload = json.loads(second.output)
+        assert payload["error_code"] == "CONFLICT"
+        assert "alpha" in payload["error"]
+        assert not second_path.exists()
+
     def test_init_json_output(self, init_env):
         """Init with --format json produces valid JSON."""
         kb_path = init_env["tmpdir"] / "json-kb"

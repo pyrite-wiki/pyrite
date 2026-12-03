@@ -10,6 +10,7 @@ own pending edits overlaid on the shared main index.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -128,6 +129,7 @@ class OverlaySearchBackend:
         kb_names: set[str] | list[str] | None = None,
         entry_type: str | None = None,
         tag: str | None = None,
+        include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
     ) -> int:
@@ -136,6 +138,7 @@ class OverlaySearchBackend:
             kb_names=kb_names,
             entry_type=entry_type,
             tag=tag,
+            include_archived=include_archived,
             status=status,
             min_importance=min_importance,
         )
@@ -145,6 +148,7 @@ class OverlaySearchBackend:
             entry_type=entry_type,
             tag=tag,
             limit=10000,
+            include_archived=include_archived,
             status=status,
             min_importance=min_importance,
         )
@@ -431,10 +435,17 @@ class OverlaySearchBackend:
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
         # Delegate to main for V1 — tag counts from diff are minimal
         return self._main.get_tags_as_dicts(
-            kb_name=kb_name, limit=limit, offset=offset, prefix=prefix, kb_names=kb_names
+            kb_name=kb_name,
+            limit=limit,
+            offset=offset,
+            prefix=prefix,
+            kb_names=kb_names,
+            literal_prefix=literal_prefix,
         )
 
     # ── timeline → delegate to main ─────────────────────────────────
@@ -883,7 +894,7 @@ def _refusal(name: str, why: str) -> Exception:
     )
 
 
-def _refuse(name: str, why: str):
+def _refuse(name: str, why: str) -> Callable[..., Any]:
     def refused(*args: Any, **kwargs: Any) -> Any:
         from pyrite.exceptions import ChangeSetRecordRefusedError
 
@@ -903,15 +914,16 @@ _READS_FROM_MAIN = frozenset(
         "_VALID_SQL_TYPE", "_repo_to_dict", "_review_to_dict", "_user_to_dict",
         "_validate_identifier", "_version_to_dict", "count_entries_in_folder",
         "entry_version_exists", "find_by_assignee", "find_by_location",
-        "find_by_status", "find_overdue", "get_all_backlinks_for_kb", "get_all_outlinks_for_kb",
-        "get_all_settings", "get_all_sources_for_kb", "get_contributors", "get_distinct_types",
+        "find_by_status", "find_overdue",
+        "get_all_settings", "get_contributors", "get_distinct_types",
         "get_entries_for_indexing", "get_entry_version_file_path", "get_entry_versions",
         "get_global_counts", "get_graph_data", "get_kb_stats", "get_kbs_for_repo",
         "get_latest_review", "get_migration_status", "get_most_linked",
         "get_orphans", "get_related", "get_repo", "get_review",
         "get_reviews", "get_schema_version", "get_setting", "get_tag_tree", "get_tags_as_dicts",
         "get_timeline", "get_type_counts", "get_user", "get_workspace_repos",
-        "list_entries_in_folder", "list_entry_version_rows", "list_repos", "search_by_date_range",
+        "list_entries_in_folder", "list_entry_version_rows", "list_repos", "recorded_version_hashes",
+        "search_by_date_range",
         "search_by_tag", "search_by_tag_prefix",
     }
 )  # fmt: skip

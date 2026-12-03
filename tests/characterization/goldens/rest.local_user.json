@@ -1523,7 +1523,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1905,7 +1905,6 @@
       "indexed": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "readable-kb",
-      "path": "<TMPDIR>/readable-kb",
       "read_only": false,
       "shortname": null,
       "source": "config",
@@ -1999,7 +1998,6 @@
       "healthy": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "readable-kb",
-      "path": "<TMPDIR>/readable-kb",
       "path_exists": true,
       "schema_errors": [],
       "source": "config",
@@ -4539,6 +4537,48 @@
     "status": 404
   },
   "POST /api/tasks/{task_id}/claim | local_user | readable-kb": {
+    "body": {
+      "detail": "Insufficient permissions on KB 'readable-kb': requires 'write' tier"
+    },
+    "status": 403
+  },
+  "POST /api/tasks/{task_id}/finish | local_user | missing-kb": {
+    "body": {
+      "detail": {
+        "code": "KB_NOT_FOUND",
+        "did_you_mean": [],
+        "hint": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name.",
+        "message": "KB 'missing-kb' not found",
+        "retryable": false
+      }
+    },
+    "status": 404
+  },
+  "POST /api/tasks/{task_id}/finish | local_user | no-default-role-kb": {
+    "body": {
+      "detail": {
+        "code": "KB_NOT_FOUND",
+        "did_you_mean": [],
+        "hint": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name.",
+        "message": "KB 'no-default-role-kb' not found",
+        "retryable": false
+      }
+    },
+    "status": 404
+  },
+  "POST /api/tasks/{task_id}/finish | local_user | private-kb": {
+    "body": {
+      "detail": {
+        "code": "KB_NOT_FOUND",
+        "did_you_mean": [],
+        "hint": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name.",
+        "message": "KB 'private-kb' not found",
+        "retryable": false
+      }
+    },
+    "status": 404
+  },
+  "POST /api/tasks/{task_id}/finish | local_user | readable-kb": {
     "body": {
       "detail": "Insufficient permissions on KB 'readable-kb': requires 'write' tier"
     },

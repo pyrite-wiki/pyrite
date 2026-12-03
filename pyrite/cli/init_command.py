@@ -603,6 +603,26 @@ def _template_help() -> str:
     return f"Template: {', '.join(available_templates())}"
 
 
+def _say_if_software_kb_is_missing(template: str) -> None:
+    """One line on stderr when the software template is made without the
+    extension whose ``pyrite sw`` commands it is meant for (#1457). stderr, so
+    the JSON or CSV document on stdout is unchanged; nothing when the
+    extension is importable."""
+    if template != "software":
+        return
+    import importlib.util
+
+    if importlib.util.find_spec("pyrite_software_kb") is not None:
+        return
+    from ..utils.errors import extension_install_line
+
+    typer.echo(
+        "Note: the `pyrite sw` commands come from the software-kb extension, which is "
+        f"not installed. {extension_install_line('software-kb')}",
+        err=True,
+    )
+
+
 def init_kb(
     template: str = typer.Option(
         ...,
@@ -631,8 +651,11 @@ def init_kb(
     and runs initial indexing. Zero interactive prompts.
     """
     from ..config import KBConfig, load_config, save_config
+    from ..exceptions import UnsafeDestinationError
     from ..services.kb_service import KBService
-    from ..utils.yaml import dump_yaml_file, load_yaml_file
+    from ..utils.errors import cli_error_from
+    from ..utils.no_follow import NoFollowWriter, no_link
+    from ..utils.yaml import dump_yaml_text, load_yaml_file
     from .context import open_index_db
 
     path = path.expanduser().resolve()
@@ -647,13 +670,34 @@ def init_kb(
 
         cli_error(str(exc), error_code="INVALID_KB_NAME")
 
+    from ..exceptions import KBNotFoundError
+
+    config = load_config()
+    try:
+        existing = config.require_kb(kb_name)
+    except KBNotFoundError:
+        existing = None
+    if existing is not None and Path(existing.path).resolve() != path:
+        from ..exceptions import KBAlreadyExistsError
+        from ..utils.errors import cli_error_from
+
+        conflict = KBAlreadyExistsError(f"KB '{kb_name}' already exists")
+        cli_error_from(conflict, output_format)
+
     if schema_file is not None:
         from .context import input_file_or_exit
 
         input_file_or_exit(schema_file, "Schema file", output_format)
 
-    # Idempotency: if kb.yaml exists, warn and return
+    # A link at kb.yaml (dangling or not) is refused, never followed or
+    # taken for an existing KB: the one file init writes stays inside `path`.
     kb_yaml_path = path / "kb.yaml"
+    try:
+        no_link(kb_yaml_path)  # `path` is resolved: only a link at kb.yaml differs
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, output_format)
+
+    # Idempotency: if kb.yaml exists, warn and return
     if kb_yaml_path.exists():
         result = {
             "status": "exists",
@@ -701,7 +745,10 @@ def init_kb(
         "policies": preset.get("policies", {}),
         "validation": preset.get("validation", {}),
     }
-    dump_yaml_file(kb_yaml_data, kb_yaml_path)
+    try:
+        NoFollowWriter(path).put_text("kb.yaml", dump_yaml_text(kb_yaml_data))
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, output_format)
 
     # Register KB in config
     config = load_config()
@@ -752,6 +799,8 @@ def init_kb(
         if type_names:
             console.print(f"  Types: {', '.join(type_names)}")
         console.print(f"  Entries indexed: {entries_indexed}")
+
+    _say_if_software_kb_is_missing(template)
 
     if index_error:
         # The KB exists and is registered; the index is what is missing (#526).

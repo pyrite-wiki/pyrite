@@ -29,11 +29,13 @@ from rich.console import Console
 
 from ..exceptions import (
     AmbiguousEntryError,
+    ConflictError,
     EntryLoadError,
     EntryNotFoundError,
     KBNotFoundError,
     KBUnreadableError,
     PyriteError,
+    StorageError,
     UndeclaredTypeError,
     ValidationError,
     refusal_row_text,
@@ -161,21 +163,89 @@ def _read_stdin() -> str:
     return sys.stdin.read()
 
 
-def _parse_field_value(value: str) -> Any:
-    """Parse a ``--field`` value's syntax. The CLI knows no schema: whether a
-    field holds a list is the service's to decide (#1502, ``FieldSchema.coerce``).
+def _field_type_for(kb_config: Any, entry_type: str | None, field_name: str) -> str | None:
+    """Return the declared type for a field, including core-type metadata."""
+    if field_name in ("content_hash", "metadata.content_hash"):
+        return "text"
+    if not entry_type or kb_config is None:
+        return None
 
-    Parsing order:
-      1. JSON (strings, arrays, and objects): ``"a, b"``, ``[1,2]``, or ``{"k": "v"}``
-      2. Integer: ``42``
-      3. Float: ``3.14``
-      4. Boolean: ``true``/``false``
-      5. Plain string (fallback), commas and all: ``a,b`` is one value.
+    from ..schema.type_mapping import resolve_entry_type
 
-    Several values are sent as a JSON array, ``-f 'k=["a","b"]'``.
+    resolved_type = resolve_entry_type(entry_type, kb_config.kb_type, kb_config.kb_schema)
+    type_fields = kb_config.kb_schema.type_fields(resolved_type)
+    if field_name in type_fields:
+        ft = type_fields[field_name].field_type
+        return str(ft) if ft is not None else None
+
+    from ..schema.field_aliases import field_aliases
+
+    target = field_aliases(resolved_type).get(field_name, field_name)
+    if target in type_fields:
+        ft = type_fields[target].field_type
+        return str(ft) if ft is not None else None
+
+    from ..schema import CORE_TYPES
+    from ..schema.field_aliases import field_aliases
+
+    core_fields = CORE_TYPES.get(entry_type, {}).get("fields", {})
+    # `participants` (the attribute name `create` accepts) is an alias of the
+    # file key `actors`: it parses as the target does.
+    name = field_aliases(entry_type).get(field_name, field_name) if entry_type else field_name
+    spelled = core_fields.get(field_name) or core_fields.get(name)
+    if spelled:
+        from ..schema.kb_schema import _core_field_type
+
+        cft = _core_field_type(spelled)
+        return str(cft) if cft is not None else None
+    return None
+
+
+def _parse_field_value(value: str, field_type: str | None = None) -> Any:
+    """Parse a ``--field`` value using its declared type when available (#1672).
+
+    When a field has a declared text-like type (``text``, ``string``,
+    ``object-ref``): the value is kept exactly as typed (#1672), preventing
+    numeric-looking text (such as ``1.10``, ``02134``, ``1e5``, ``true``)
+    from being converted into floats, ints, or booleans. A quoted JSON string
+    (``"..."``) is unpacked if it decodes as a string.
+
+    When declared date-like (``date``, ``datetime``): kept as string (unpacked
+    from JSON quotes if given).
+
+    All other fields (including select, number, checkbox, and undeclared fields)
+    fall through to dev's parser (#1502):
+      1. JSON (strings, arrays, and objects)
+      2. Integer
+      3. Float
+      4. Boolean
+      5. Plain string, never split on commas (#1502: `City A, Inc.` is one value)
     """
     stripped = value.strip()
 
+    # 1. Text-like declared fields: store exactly as typed (#1672)
+    if field_type in {"text", "string", "object-ref"}:
+        if stripped.startswith('"') and stripped.endswith('"') and len(stripped) >= 2:
+            try:
+                unpacked = _json.loads(stripped)
+                if isinstance(unpacked, str):
+                    return unpacked
+            except _json.JSONDecodeError:
+                pass
+        return value
+
+    # 2. Date-like declared fields
+    if field_type in {"date", "datetime"}:
+        if stripped.startswith('"') and stripped.endswith('"') and len(stripped) >= 2:
+            try:
+                unpacked = _json.loads(stripped)
+                if isinstance(unpacked, str):
+                    return unpacked
+            except _json.JSONDecodeError:
+                pass
+        return stripped
+
+    # Fallback to dev's parser (#1502):
     # 1. JSON strings, arrays, or objects
     if stripped.startswith(('"', "[", "{")):
         try:
@@ -260,7 +330,12 @@ def _item_flag(flag: str) -> Callable[[str], str]:
     return parse
 
 
-def _parse_field_flags(pairs: list[str]) -> dict[str, Any]:
+def _parse_field_flags(
+    pairs: list[str],
+    *,
+    kb_config: Any = None,
+    entry_type: str | None = None,
+) -> dict[str, Any]:
     """``-f key=value`` pairs of ``create``/``update`` as ``{key: value}``.
 
     A key named twice is refused: keeping one of the values would drop the
@@ -282,7 +357,8 @@ def _parse_field_flags(pairs: list[str]) -> dict[str, Any]:
             raise ValidationError(
                 message, errors=[{"field": k, "rule": "repeated", "message": message}]
             )
-        out[k] = _parse_field_value(v)
+        field_type = _field_type_for(kb_config, entry_type, k)
+        out[k] = _parse_field_value(v, field_type)
     return out
 
 
@@ -393,7 +469,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         body: str = typer.Option("", "--body", "-b", help="Entry body text"),
         tags: str = typer.Option("", "--tags", help="Comma-separated tags"),
         date: str = typer.Option("", "--date", "-d", help="Date (YYYY-MM-DD, for events)"),
-        importance: int = typer.Option(5, "--importance", "-i", help="Importance (1-10)"),
+        importance: str = typer.Option("5", "--importance", "-i", help="Importance (1-10)"),
         status: str = typer.Option("", "--status", help="Entry status (e.g., draft, confirmed)"),
         field: list[str] | None = typer.Option(
             None,
@@ -423,6 +499,7 @@ def register_entry_commands(app: typer.Typer) -> None:
     ) -> Outcome:
         """Create a new entry in a knowledge base."""
         from ..schema import CORE_TYPES
+        from ..schema.validators import importance_value
         from ..utils.yaml import dump_yaml
 
         # Template mode: the skeleton is the result
@@ -457,7 +534,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                     fm["id"] = ""
                     fm["title"] = title or "Your Title Here"
                     fm["tags"] = []
-                    fm["importance"] = importance
+                    fm["importance"] = importance_value(importance)
                     # The result's entry_type is the stored (mapped) type too,
                     # as a real create's is (#1657): `event` -> `investigation_event`.
                     entry_type = fm["type"]
@@ -523,8 +600,11 @@ def register_entry_commands(app: typer.Typer) -> None:
             extra["tags"] = [t.strip() for t in tags.split(",")]
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
+            kb_config = config.require_kb(kb_name)
             # --field key=value pairs: syntax only; the service applies the schema.
-            extra.update(_parse_field_flags(field or []))
+            extra.update(
+                _parse_field_flags(field or [], kb_config=kb_config, entry_type=entry_type)
+            )
             # Every create decision -- the ADR-0034 truncated-body refusal (the
             # marker may arrive via --field or in the frontmatter of a
             # --body-file/--stdin read), the undeclared-type refusal (core types
@@ -668,7 +748,9 @@ def register_entry_commands(app: typer.Typer) -> None:
         body_file: Path | None = typer.Option(None, "--body-file", help="Read body from file"),
         stdin_flag: bool = typer.Option(False, "--stdin", help="Read body from stdin"),
         tags: str = typer.Option(None, "--tags", help="New comma-separated tags"),
-        importance: int = typer.Option(None, "--importance", "-i", help="New importance (1-10)"),
+        importance: str | None = typer.Option(
+            None, "--importance", "-i", help="New importance (1-10)"
+        ),
         lifecycle: str = typer.Option(
             None, "--lifecycle", help="Lifecycle state: active or archived"
         ),
@@ -693,6 +775,11 @@ def register_entry_commands(app: typer.Typer) -> None:
         ),
         unset: list[str] | None = typer.Option(
             None, "--unset", help="Remove a key with its own lines (null is a value, not a removal)"
+        ),
+        content_hash: str | None = typer.Option(
+            None,
+            "--content-hash",
+            help="Expected SHA-256 content_hash from `pyrite get`; refuses with CONFLICT if the file changed",
         ),
         output_format: str = OUTPUT_FORMAT,
     ) -> Outcome:
@@ -737,12 +824,29 @@ def register_entry_commands(app: typer.Typer) -> None:
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             # The read is kept for its refusals (an ambiguous id, an unnamed
-            # KB), which answer before anything else; its value is no longer
-            # needed, since the CLI applies no schema to `-f` (#1502).
-            svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=UNSCOPED)
+            # KB), which answer before anything else; entry_type helps parse
+            # declared text/number fields correctly (#1672).
+            existing_entry = svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=UNSCOPED)
+            entry_type = (
+                (existing_entry.get("entry_type") or existing_entry.get("type"))
+                if isinstance(existing_entry, dict)
+                else getattr(existing_entry, "entry_type", getattr(existing_entry, "type", None))
+            )
+            target_kb = (
+                kb_name
+                or (
+                    existing_entry.get("kb_name")
+                    if isinstance(existing_entry, dict)
+                    else getattr(existing_entry, "kb_name", None)
+                )
+                or ""
+            )
+            kb_config = config.require_kb(target_kb) if target_kb else None
 
             # --field key=value pairs: syntax only; the service applies the schema.
-            updates.update(_parse_field_flags(field or []))
+            updates.update(
+                _parse_field_flags(field or [], kb_config=kb_config, entry_type=entry_type)
+            )
 
             def items(pairs: list[str] | None) -> dict[str, Any]:
                 # Every pair is kept, in the order given: a field named twice
@@ -757,7 +861,8 @@ def register_entry_commands(app: typer.Typer) -> None:
                             errors=[{"field": "--field", "rule": "format", "message": message}],
                         )
                     k, v = fv.split("=", 1)
-                    value = _parse_field_value(v)
+                    field_type = _field_type_for(kb_config, entry_type, k)
+                    value = _parse_field_value(v, field_type)
                     out.setdefault(k, []).extend(value if isinstance(value, list) else [value])
                 return out
 
@@ -771,6 +876,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                     append=items(append) or None,
                     remove=items(remove) or None,
                     unset=list(unset) if unset else None,
+                    content_hash=content_hash,
                 )
             except ValidationError as e:
                 raise _with_cli_hint(e) from None
@@ -862,6 +968,13 @@ def register_entry_commands(app: typer.Typer) -> None:
                 cli_error(str(e), output_format, error_code=e.error_code)
             except KBUnreadableError as e:
                 cli_error_from(e, output_format)  # KB_UNREADABLE: nothing deleted (#1542)
+            except (ConflictError, StorageError) as e:
+                # CONFLICT (a file changed between the judgment and the
+                # removal) or STORAGE_ERROR (the lock held too long,
+                # retryable; the lock directory; the filesystem): the class's
+                # code, `retryable` and public text, as on REST and MCP.
+                # Nothing deleted.
+                cli_error_from(e, output_format)
             except (PyriteError, ValueError) as e:
                 cli_error(str(e), output_format, error_code="ERROR")
 

@@ -407,10 +407,29 @@ def _render_list(console, data: dict) -> None:
     console.print(table)
 
 
+def _task_status_filter(value: str | None) -> str | None:
+    """Refuse a ``task list --status`` outside ``TASK_STATUSES`` (#2018).
+
+    The service matches the filter against each row's effective status, so an
+    unknown value matched nothing and the listing came back empty with exit 0.
+    A ``parser=`` function, not a callback: ``task list`` is on the Outcome
+    contract, where a parameter callback is forbidden and the body has no usage
+    errors (ADR-0046), so the value is checked while click parses, like
+    ``qa_commands``' ranges.
+    """
+    from ..models.task import TASK_STATUSES
+
+    if value is None or value in TASK_STATUSES:
+        return value
+    raise typer.BadParameter(f"unknown status {value!r}; choose one of: {', '.join(TASK_STATUSES)}")
+
+
 @task_app.command("list")
 def task_list(
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="Knowledge base name"),
-    status: str | None = typer.Option(None, "--status", "-s", help="Filter by status"),
+    status: str | None = typer.Option(
+        None, "--status", "-s", help="Filter by status", parser=_task_status_filter
+    ),
     assignee: str | None = typer.Option(None, "--assignee", "-a", help="Filter by assignee"),
     parent: str | None = typer.Option(None, "--parent", "-p", help="Filter by parent task"),
     output_format: str = OUTPUT_FORMAT,
@@ -450,6 +469,9 @@ def task_list(
             assignee=assignee,
             parent=parent,
             priority=priority,
+            # The local operator reads every registered KB, so a `kb:id`
+            # dependency resolves in any of them.
+            readable_kbs=UNSCOPED,
             dispatchable=dispatchable,
             parked=parked,
             fields=fields_list,

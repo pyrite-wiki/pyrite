@@ -557,6 +557,30 @@
       "status": 422
     }
   },
+  "InvalidParameterError": {
+    "cli": {
+      "error": "characterization message for InvalidParameterError",
+      "error_code": "INVALID_PARAMETER",
+      "outcome": "error",
+      "retryable": false
+    },
+    "mcp": {
+      "error": "characterization message for InvalidParameterError",
+      "error_code": "INVALID_PARAMETER",
+      "legacy_error_code": "VALIDATION_FAILED",
+      "retryable": false
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "INVALID_PARAMETER",
+          "message": "characterization message for InvalidParameterError",
+          "retryable": false
+        }
+      },
+      "status": 422
+    }
+  },
   "InvalidQATierError": {
     "cli": {
       "error": "characterization message for InvalidQATierError",
@@ -884,6 +908,33 @@
         }
       },
       "status": 502
+    }
+  },
+  "NotAGitRepoError": {
+    "cli": {
+      "error": "KB 'characterization-kb' is not in a git repository",
+      "error_code": "NOT_A_GIT_REPO",
+      "outcome": "error",
+      "retryable": false,
+      "suggestion": "Ask the operator to run `git init` in the directory of KB 'characterization-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
+    },
+    "mcp": {
+      "error": "KB 'characterization-kb' is not in a git repository",
+      "error_code": "NOT_A_GIT_REPO",
+      "legacy_error_code": "VALIDATION_FAILED",
+      "retryable": false,
+      "suggestion": "Ask the operator to run `git init` in the directory of KB 'characterization-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "NOT_A_GIT_REPO",
+          "hint": "Ask the operator to run `git init` in the directory of KB 'characterization-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository.",
+          "message": "KB 'characterization-kb' is not in a git repository",
+          "retryable": false
+        }
+      },
+      "status": 400
     }
   },
   "NotAuthenticated": {

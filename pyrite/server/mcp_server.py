@@ -29,11 +29,13 @@ from ..exceptions import (
     EntryLoadError,
     EntryNotFoundError,
     InvalidGitRefError,
+    InvalidParameterError,
     KBNotFoundError,
     KBPathNotAllowedError,
     KBProtectedError,
     KBReadOnlyError,
     KBUnreadableError,
+    NotAGitRepoError,
     PyriteError,
     QuerySyntaxError,
     QueryTooLongError,
@@ -51,7 +53,7 @@ from ..plugins.identity import (
     person_key,
     resolve_person_arguments,
 )
-from ..schema import filter_updated_since, parse_since
+from ..schema import parse_since
 from ..services.access_policy import ROLES, Principal, named_kb
 from ..services.acting import (
     OPERATOR,
@@ -63,6 +65,7 @@ from ..services.acting import (
 )
 from ..services.body_bounds import (
     MARKER_KEYS,
+    TRUNCATION_MARKER,
     BodyBounds,
     ensure_not_truncated,
     load_body_bounds,
@@ -75,7 +78,13 @@ from ..services.read_shaping import project_fields
 from ..services.write_target import binding, current_target, session_for_call
 from ..storage.database import PyriteDB
 from ..storage.index import IndexManager
-from ..utils.kb_files import KB_YAML_REFUSALS
+from ..utils.kb_files import (
+    KB_YAML_REFUSALS,
+    config_roots,
+    kb_path_for_caller,
+    location_for_caller,
+    placed,
+)
 from .mcp_rate_limiter import MCPRateLimiter
 from .tool_schemas import CORE_TOOL_NAMES
 
@@ -238,7 +247,11 @@ def _boolean_arg(args: dict[str, Any], name: str, default: bool = False) -> bool
     """A boolean tool argument; ``None`` when it is neither a bool nor "true"/"false".
 
     A client that sends the string "false" must not get the truthy reading
-    ``bool("false")`` gives (#200).
+    ``bool("false")`` gives (#200). This is the parse the one reader for
+    declared-boolean MCP arguments applies (#1744):
+    ``_normalise_boolean_arguments``, run by the dispatcher before any
+    handler. The contract is stated in docs/json-contracts.md, "Boolean
+    MCP arguments".
     """
     value = args.get(name, default)
     if isinstance(value, bool):
@@ -246,6 +259,57 @@ def _boolean_arg(args: dict[str, Any], name: str, default: bool = False) -> bool
     if isinstance(value, str) and value.strip().lower() in ("true", "false"):
         return value.strip().lower() == "true"
     return None
+
+
+def _declared_boolean_keys(schema: dict[str, Any] | None) -> list[str]:
+    """The argument keys a tool's ``inputSchema`` declares as boolean.
+
+    A key typed ``["boolean", "null"]`` declares a boolean too, so it is
+    normalised like one (its ``null`` is the absent case below).
+    """
+    keys = []
+    for key, spec in ((schema or {}).get("properties") or {}).items():
+        declared = (spec or {}).get("type")
+        if declared == "boolean" or (isinstance(declared, list) and "boolean" in declared):
+            keys.append(key)
+    return keys
+
+
+def _normalise_boolean_arguments(
+    schema: dict[str, Any] | None, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """``arguments`` with every declared-boolean value read as a bool (#1744).
+
+    The one reader for declared booleans (kb/design.md P8): the dispatcher
+    runs this once, before the handler, for core and plugin tools alike,
+    so a handler's plain ``args.get(k, default)`` always sees a real bool.
+    A JSON bool passes; ``"true"``/``"false"`` (stripped, any case) become
+    a bool; ``null`` is dropped, so the handler's default applies, exactly
+    as if the key were absent (which keeps three-state arguments such as
+    ``task_list``'s ``parked`` working); an absent key stays absent.
+    Anything else (an integer, ``"yes"``, a list) raises
+    ``InvalidParameterError`` naming the argument.
+
+    One declared boolean is not read here: ADR-0034's ``body_truncated``
+    (#1966). It is declared boolean so a client sends a typed value, but
+    the truncation guard reads it with ``_is_truthy_marker`` instead: a
+    ``"yes"`` or ``1`` must reach the guard and keep its re-read guidance,
+    a ``0`` or ``"0"`` on a create must not refuse the entry, and a write
+    carrying it with no body must not be refused for the marker alone.
+    """
+    keys = [k for k in _declared_boolean_keys(schema) if k in arguments and k != TRUNCATION_MARKER]
+    if not keys:
+        return arguments
+    normalised = dict(arguments)
+    for key in keys:
+        if arguments[key] is None:
+            del normalised[key]
+            continue
+        parsed = _boolean_arg(arguments, key)
+        if parsed is None:
+            raise InvalidParameterError(f"{key} must be true or false")
+        normalised[key] = parsed
+    return normalised
 
 
 def _confirm_names(value: Any, *, kb_name: Any, background: Any) -> list[str] | None:
@@ -476,6 +540,12 @@ NON_KB_CONTENT_TOOLS = frozenset(
     {
         "kb_index_job_status",  # background job state, keyed by job id
         "kb_registry_remove",  # admin: registration, not content
+        # Admin tier only, unscoped callers only. These two read the KB they
+        # name (reindex its files, health parses every one) through `name`,
+        # which the per-KB check does not read, so "reads nothing from any
+        # KB" is true only because no per-KB principal is ever served the
+        # admin tier: pinned by test_no_per_kb_principal_is_bound_to_the_admin_tier
+        # in tests/test_mcp_tool_registry_is_scoped.py.
         "kb_registry_reindex",
         "kb_registry_health",
         "kb_registry_add",
@@ -793,7 +863,8 @@ class PyriteMCPServer:
         bound = current_target()
         if bound is None:
             return self._svc
-        return bound.service("kb", KBService)
+        svc: KBService = bound.service("kb", KBService)
+        return svc
 
     @svc.setter
     def svc(self, value: KBService) -> None:
@@ -837,12 +908,26 @@ class PyriteMCPServer:
         whatever its plugin's schema says (#1310): the SDK validates a call
         against `inputSchema` before `_dispatch_tool` runs, so a required
         `kb_name` would refuse the call the lookup exists to answer. Derived
-        here from the declaration, so no plugin can get it wrong."""
+        here from the declaration, so no plugin can get it wrong.
+
+        The published schema also says whether the tool is closed (#1779):
+        the dispatcher refuses (write) or reports (read) an undeclared
+        argument key for every tool whose schema does not take any
+        top-level key (#1758), and a missing `additionalProperties` reads
+        as open to a client, so a closed tool publishes
+        `"additionalProperties": false`. A free-form tool (anything but
+        false declared, `kb_create` and `kb_update` today) keeps its own
+        declaration. Derived here, at the one registration chokepoint, so
+        a new tool, core or plugin, publishes the truth by being
+        registered."""
         self._tool_tiers[name] = tier
+        input_schema = schema.get("inputSchema") or {}
         if schema.get("locates_entry"):
-            input_schema = schema.get("inputSchema") or {}
             required = [r for r in input_schema.get("required", []) if r != "kb_name"]
-            schema = {**schema, "inputSchema": {**input_schema, "required": required}}
+            input_schema = {**input_schema, "required": required}
+        if input_schema.get("additionalProperties") in (None, False):
+            input_schema = {**input_schema, "additionalProperties": False}
+        schema = {**schema, "inputSchema": input_schema}
         self.tools[name] = {
             **schema,
             "description": f"[{tier}] {schema.get('description') or ''}",
@@ -963,15 +1048,21 @@ class PyriteMCPServer:
         if readable_kbs is not None:
             kbs_data = [k for k in kbs_data if k.get("name") in readable_kbs]
         kbs = [
-            {
-                "name": kb["name"],
-                "type": kb["type"],
-                "path": kb["path"],
-                "description": kb.get("description", ""),
-                "entry_count": kb["entries"],
-                "read_only": kb.get("read_only", False),
-                "source": kb.get("source", "user"),
-            }
+            placed(
+                {
+                    "name": kb["name"],
+                    "type": kb["type"],
+                    # The registry already placed the root for this caller:
+                    # absent for a network caller.
+                    "path": kb.get("path"),
+                    "description": kb.get("description", ""),
+                    "entry_count": kb["entries"],
+                    "read_only": kb.get("read_only", False),
+                    "source": kb.get("source", "user"),
+                },
+                "path",
+                kb.get("path"),
+            )
             for kb in kbs_data
         ]
         return {"knowledge_bases": kbs}
@@ -1001,6 +1092,7 @@ class PyriteMCPServer:
             # but `results` goes into the payload as it is.
             response = self.search_svc.search_response(
                 query=query,
+                listing="mcp",  # a tag hint names kb_list_entries (#2055)
                 caller_wrote_query=True,  # the caller's own words, as written
                 kb_name=args.get("kb_name"),
                 kb_names=None if args.get("kb_name") else readable_kbs,
@@ -1531,29 +1623,35 @@ class PyriteMCPServer:
     def _kb_recent(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
     ) -> dict[str, Any]:
-        """Get recently changed entries."""
+        """Get recently changed entries, newest first, with list pagination.
+
+        `since` is applied before `limit` (in `KBService.recent`), so the page
+        holds up to `limit` entries updated at or after it and `has_more` is
+        counted over that filtered set — a partial answer never looks whole
+        (#1859).
+        """
         kb_name = args.get("kb_name")
         entry_type = args.get("entry_type")
-        limit = min(args.get("limit", 20), 200)
+        # Out-of-range values are clamped to the declared bounds and the
+        # clamped values are echoed, so the envelope never reports an offset
+        # or limit the answer was not computed with.
+        limit = min(max(int(args.get("limit", 20)), 0), 200)
+        offset = max(int(args.get("offset", 0)), 0)
         # A value that cannot be read is refused, never compared as a string
         # and answered with an empty list (#1268). `since` is parsed here so
         # the refusal names the parameter before any entries are fetched.
         since = parse_since(args.get("since"))
         fields = args.get("fields")
 
-        entries = self.svc.list_entries(
+        entries, total = self.svc.recent(
             kb_name=kb_name,
             kb_names=None if kb_name else readable_kbs,
             entry_type=entry_type,
-            sort_by="updated_at",
-            sort_order="desc",
+            since=since,
             limit=limit,
+            offset=offset,
             include_warnings=True,
         )
-
-        # Filter by the instant `since` names, the same way the CLI does.
-        if since is not None:
-            entries = filter_updated_since(entries, since)
 
         # Same unbounded-browse shape as kb_list_entries (ADR-0034 rule 3).
         entries = self.body_bounds.fill_budget(entries)
@@ -1563,6 +1661,10 @@ class PyriteMCPServer:
         return {
             "entries": entries,
             "count": len(entries),
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + limit < total,
         }
 
     def _kb_qa_assess(
@@ -1762,6 +1864,13 @@ class PyriteMCPServer:
     # Write handlers
     # =========================================================================
 
+    def _entry_location(self, kb_name: str | None, file_path: Any) -> str | None:
+        """A written entry's location as the caller may see it
+        (``kb_files.location_for_caller``): "" for no file, as before."""
+        if not file_path:
+            return ""
+        return location_for_caller(config_roots(self.config)(kb_name), file_path)
+
     def _kb_create(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
     ) -> dict[str, Any]:
@@ -1792,8 +1901,9 @@ class PyriteMCPServer:
         result = {
             "created": True,
             "entry_id": entry.id,
-            "file_path": str(entry.file_path) if entry.file_path else "",
+            "file_path": None,  # placed below
         }
+        placed(result, "file_path", self._entry_location(kb_name, entry.file_path))
         if written.warnings:
             result["warnings"] = written.warnings
         qa_issues = self._maybe_validate(entry.id, kb_name, args, readable_kbs=readable_kbs)
@@ -1903,8 +2013,9 @@ class PyriteMCPServer:
         result: dict[str, Any] = {
             "updated": True,
             "entry_id": entry.id,
-            "file_path": str(entry.file_path) if entry.file_path else "",
+            "file_path": None,  # placed below
         }
+        placed(result, "file_path", self._entry_location(kb_name, entry.file_path))
         # ADR-0042 (#955): said only when not the usual: a request that
         # changed nothing wrote nothing; a KB outside git was written with
         # no lock; a templated-folder field did not move an unpinned file.
@@ -1938,6 +2049,16 @@ class PyriteMCPServer:
             return _refusal(e)  # ENTRY_UNREADABLE: nothing deleted (ADR-0042 8a)
         except KBUnreadableError as e:
             return _refusal(e)  # KB_UNREADABLE, never retryable: nothing deleted (#1542)
+        except AccessDenied as e:
+            return _refusal(e)  # FORBIDDEN (the holder rule): nothing deleted
+        except ConflictError as e:
+            return _refusal(e)  # CONFLICT, retryable: a file changed; nothing deleted
+        except StorageError as e:
+            # A storage fault on the removal (the lock held too long, the lock
+            # directory, the filesystem): the class's own code and
+            # `retryable`, as kb_update answers it; nothing deleted.
+            logger.error("Tool kb_delete failed: %s", e, exc_info=e)
+            return _refusal(e, already_logged=True)
         except PyriteError as e:
             return _error("DELETE_FAILED", _safe_message(e), retryable=True)
 
@@ -2027,7 +2148,9 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
         listing: dict[str, Any] = self.task_svc.task_listing(
             kb_name=kb_name,
-            kb_names=None if kb_name else readable_kbs,
+            # The caller's read scope, whether or not a KB is named: it
+            # bounds the listing and every `kb:id` dependency it resolves.
+            readable_kbs=readable_kbs,
             status=args.get("status"),
             assignee=args.get("assignee"),
             parent=args.get("parent"),
@@ -2141,9 +2264,9 @@ class PyriteMCPServer:
         if not source_kb or not target_kb:
             return _error("MISSING_PARAMETER", "source_kb and target_kb are required")
 
-        include_empty = _boolean_arg(args, "include_empty")
-        if include_empty is None:
-            return _error("INVALID_PARAMETER", "include_empty must be true or false")
+        # The dispatcher normalises declared booleans before the handler runs
+        # (#1788), so this is a real bool here, or absent (default False).
+        include_empty = args.get("include_empty", False)
 
         svc = self.link_svc
         pairs = svc.batch_suggest(
@@ -2172,9 +2295,9 @@ class PyriteMCPServer:
         if not entry_id or not kb_name:
             return _error("MISSING_PARAMETER", "entry_id and kb_name are required")
 
-        include_empty = _boolean_arg(args, "include_empty")
-        if include_empty is None:
-            return _error("INVALID_PARAMETER", "include_empty must be true or false")
+        # The dispatcher normalises declared booleans before the handler runs
+        # (#1788), so this is a real bool here, or absent (default False).
+        include_empty = args.get("include_empty", False)
 
         svc = self.link_svc
         candidates = svc.discover_neighbors(
@@ -2373,13 +2496,14 @@ class PyriteMCPServer:
             results["confirm"] = confirm_entries(self.index_mgr, resolved, confirm, results)
         # What a network caller gets of the result (#1546, #1552), the confirm
         # block included: one place decides it.
-        shaped = network_shape(results)
+        shaped = network_shape(results, [kb.path for kb in self.config.all_kbs()])
         answer = {
             "synced": True,
             "added": results["added"],
             "updated": results["updated"],
             "removed": results["removed"],
-            "skipped": results["skipped"],
+            # Each skipped file named inside its KB (``network_shape``).
+            "skipped": shaped["skipped"],
             # Not synced, rows kept (#1542); a sync of one named KB that
             # cannot be read is a KB_UNREADABLE refusal instead.
             "unreadable_kbs": results.get("unreadable_kbs", []),
@@ -2439,9 +2563,15 @@ class PyriteMCPServer:
             else:
                 roots = list(self.config.settings.kb_roots)
                 discovered = auto_discover_kbs(roots) if roots else []
+            # A found KB's folder is a server path: the local operator gets
+            # it; a network caller gets the KB's name only. A network
+            # admin registers under kb_roots by a path the operator gave it.
             return {
                 "discovered": len(discovered),
-                "kbs": [{"name": kb.name, "path": str(kb.path)} for kb in discovered],
+                "kbs": [
+                    placed({"name": kb.name, "path": None}, "path", kb_path_for_caller(kb.path))
+                    for kb in discovered
+                ],
             }
         elif action == "validate":
             kb_name = args.get("kb_name")
@@ -2521,6 +2651,12 @@ class PyriteMCPServer:
             )
         except KBReadOnlyError as e:
             return _refusal(e)
+        except NotAGitRepoError as e:
+            # This refusal used to answer OPERATION_FAILED (#2054); an MCP
+            # caller matching on it keeps working until 0.27.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except PyriteError as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
@@ -2584,7 +2720,9 @@ class PyriteMCPServer:
             from ..services.index_health import network_shape
 
             # Unreadable folders and files are reported as counts.
-            return {"reindexed": True, "name": name, **network_shape(result)}
+            kb = self.registry.get_kb_config(name)
+            roots = [kb.path] if kb is not None else []
+            return {"reindexed": True, "name": name, **network_shape(result, roots)}
         except KBNotFoundError as e:
             return _error("NOT_FOUND", str(e))
 
@@ -3456,6 +3594,17 @@ class PyriteMCPServer:
                     )
                 )
 
+        # Declared booleans are normalised once, here, before any check
+        # below reads the arguments and before the handler runs (#1744):
+        # every key the tool's inputSchema declares boolean reaches its
+        # handler as a real bool, or the call is refused with
+        # INVALID_PARAMETER naming the key. Plugin tools pass through this
+        # same point, so the rule covers them without editing the plugin.
+        try:
+            arguments = _normalise_boolean_arguments(self.tools[name].get("inputSchema"), arguments)
+        except InvalidParameterError as e:
+            return _refusal(e)
+
         # Every KB argument has a shape the checks below can read, or the call
         # is refused here: a value they cannot read would reach the handler
         # unchecked.
@@ -3721,9 +3870,11 @@ class PyriteMCPServer:
             default, and what `run_stdio()` passes -- is no session identity.
         """
         import anyio.to_thread
+        import jsonschema
         from mcp.server import Server
         from mcp.server.lowlevel.helper_types import ReadResourceContents
         from mcp.types import (
+            CallToolResult,
             GetPromptResult,
             Prompt,
             PromptArgument,
@@ -3757,8 +3908,36 @@ class PyriteMCPServer:
                 for name, meta in mcp_server.tools.items()
             ]
 
-        @sdk.call_tool()
+        @sdk.call_tool(validate_input=False)
         async def _call_tool(name: str, arguments: dict):
+            # Input validation is this closure's, not the SDK's, for one
+            # reason (#1779): a closed tool's published schema says
+            # `"additionalProperties": false`, and whether a top-level key
+            # is declared is the dispatcher's question to answer, with
+            # #1758's refusal on a write tool and `ignored_arguments` on a
+            # read tool. The SDK's generic check would pre-empt both with
+            # one plain message, and would refuse the keys the dispatcher
+            # reads itself (the KB argument names, the ADR-0034 markers),
+            # which are deliberately not in `properties`. Everything else
+            # the SDK checked is checked here the same way, against the
+            # published schema minus its top-level `additionalProperties`:
+            # required keys, types, ranges, enums and nested shapes.
+            meta = mcp_server.tools.get(name)
+            if meta is not None:
+                schema = {
+                    key: value
+                    for key, value in (meta.get("inputSchema") or {}).items()
+                    if key != "additionalProperties"
+                }
+                try:
+                    jsonschema.validate(instance=arguments or {}, schema=schema)
+                except jsonschema.ValidationError as exc:
+                    return CallToolResult(
+                        content=[
+                            TextContent(type="text", text=f"Input validation error: {exc.message}")
+                        ],
+                        isError=True,
+                    )
             # A handler is synchronous and can run for seconds (a search, an
             # index pass, a git call). On the event loop it held up every
             # other session in the process, so it runs in a worker thread.

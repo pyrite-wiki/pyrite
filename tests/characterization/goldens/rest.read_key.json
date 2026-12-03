@@ -3017,7 +3017,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+      "file_path": "notes/no-default-role-note.md",
       "id": "no-default-role-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -3055,7 +3055,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+      "file_path": "notes/private-note.md",
       "id": "private-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -3093,7 +3093,7 @@
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -3527,7 +3527,6 @@
       "indexed": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "no-default-role-kb",
-      "path": "<TMPDIR>/no-default-role-kb",
       "read_only": false,
       "shortname": null,
       "source": "config",
@@ -3544,7 +3543,6 @@
       "indexed": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "private-kb",
-      "path": "<TMPDIR>/private-kb",
       "read_only": false,
       "shortname": null,
       "source": "config",
@@ -3561,7 +3559,6 @@
       "indexed": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "readable-kb",
-      "path": "<TMPDIR>/readable-kb",
       "read_only": false,
       "shortname": null,
       "source": "config",
@@ -3621,7 +3618,6 @@
       "healthy": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "no-default-role-kb",
-      "path": "<TMPDIR>/no-default-role-kb",
       "path_exists": true,
       "schema_errors": [],
       "source": "config",
@@ -3640,7 +3636,6 @@
       "healthy": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "private-kb",
-      "path": "<TMPDIR>/private-kb",
       "path_exists": true,
       "schema_errors": [],
       "source": "config",
@@ -3659,7 +3654,6 @@
       "healthy": "<ENUMERATION_CONTENT>",
       "last_indexed": "<ENUMERATION_CONTENT>",
       "name": "readable-kb",
-      "path": "<TMPDIR>/readable-kb",
       "path_exists": true,
       "schema_errors": [],
       "source": "config",
@@ -7398,6 +7392,36 @@
     "status": 403
   },
   "POST /api/tasks/{task_id}/claim | read_key | readable-kb": {
+    "body": {
+      "detail": "Insufficient permissions on KB 'readable-kb': requires 'write' tier"
+    },
+    "status": 403
+  },
+  "POST /api/tasks/{task_id}/finish | read_key | missing-kb": {
+    "body": {
+      "detail": {
+        "code": "KB_NOT_FOUND",
+        "did_you_mean": [],
+        "hint": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name.",
+        "message": "KB 'missing-kb' not found",
+        "retryable": false
+      }
+    },
+    "status": 404
+  },
+  "POST /api/tasks/{task_id}/finish | read_key | no-default-role-kb": {
+    "body": {
+      "detail": "Insufficient permissions on KB 'no-default-role-kb': requires 'write' tier"
+    },
+    "status": 403
+  },
+  "POST /api/tasks/{task_id}/finish | read_key | private-kb": {
+    "body": {
+      "detail": "Insufficient permissions on KB 'private-kb': requires 'write' tier"
+    },
+    "status": 403
+  },
+  "POST /api/tasks/{task_id}/finish | read_key | readable-kb": {
     "body": {
       "detail": "Insufficient permissions on KB 'readable-kb': requires 'write' tier"
     },

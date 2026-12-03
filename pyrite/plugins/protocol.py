@@ -64,6 +64,11 @@ class PyritePlugin(Protocol):
         raises makes the file read-only through Pyrite until it is fixed by
         hand: reads return the declared type without the refused fields, and
         every write is refused with ``ENTRY_UNREADABLE`` (decision 8a).
+
+        A loader must accept a mapping of only ``type``, ``id`` and ``title``:
+        a partial read probes the loader with those base keys first, and a
+        loader that refuses them makes the read answer ``ENTRY_UNREADABLE``
+        instead of listing the refused fields (#1855).
         """
         ...
 
@@ -279,6 +284,12 @@ class PyritePlugin(Protocol):
     def get_field_schemas(self) -> dict[str, dict[str, dict]]:
         """
         Return rich field schema definitions for plugin entry types.
+
+        Core reads this through ``KBSchema.type_fields`` (core < plugin <
+        kb.yaml), which ``orient`` publishes (#232). The fields apply to that
+        type name in every KB, as ``resolve_type_metadata`` does, and not to
+        any other type. Two plugins that name one type: a warning, and the
+        later plugin's declaration of a field replaces the earlier one.
 
         Returns:
             Dict mapping type name to dict of field definitions.

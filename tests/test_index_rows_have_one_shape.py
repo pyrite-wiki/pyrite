@@ -608,15 +608,12 @@ BACKEND_NOT_ROWS = {
     "get_backlinks": "link rows (id, title, relation), no metadata",
     "get_outlinks": "link rows, no metadata",
     "get_kbs_holding": "KB names",
-    "get_all_backlinks_for_kb": "link rows",
-    "get_all_outlinks_for_kb": "link rows",
-    "get_all_sources_for_kb": "source rows",
     "get_graph_data": "graph nodes and edges",
     "get_most_linked": "id/title/count rows",
     "get_orphans": "id/title rows",
     "get_all_tags": "tag counts",
     "get_tags_as_dicts": "tag counts",
-    "get_timeline": "a fixed column subset with no metadata, aliases or entry_type",
+    "get_timeline": "a fixed timeline projection with date and location as stored text",
     "get_refs_from": "ref rows",
     "get_refs_to": "ref rows",
     "count_entries_in_folder": "a count",
@@ -963,8 +960,8 @@ STRUCTURAL_ALLOWLIST = {
         "index health compares stored columns with the files; returns findings, not rows"
     ),
     ("pyrite/storage/backends/base_backend.py", "get_timeline"): (
-        "a fixed subset (date, location) with no entry_type, so no declared type applies; "
-        "it returns text, as docs/json-contracts.md says"
+        "the fixed timeline projection returns date and location as stored text "
+        "as documented in docs/json-contracts.md"
     ),
     ("pyrite/storage/kb_ops.py", "get_kb_stats"): "`k.*` is the kb table, not entry rows",
 }
@@ -983,6 +980,15 @@ SERVICES_ENTRY_SQL = {
     ("pyrite/services/kb_service.py", "claim_entry"): (
         "a write: reads the assignee and status columns to arbitrate a claim; "
         "returns the claim outcome, not a row"
+    ),
+    ("pyrite/services/kb_service.py", "_claim_refused"): (
+        "a write: compares the row's status, assignee and content_hash with the "
+        "row built from the file, to rebuild a row that has fallen behind (#2074); "
+        "returns the claim outcome, not a row"
+    ),
+    ("pyrite/services/kb_service.py", "_undo_claim_swap"): (
+        "a write: reads the row's status and assignee to undo a claim's swap only "
+        "while the row is still that swap (#2074); returns nothing"
     ),
     ("pyrite/services/qa_analytics_service.py", "coverage_stats"): (
         "counts and grouped counts (one leg counts links per entry); returns a stats dict, not rows"
@@ -1042,10 +1048,6 @@ SERVICES_ENTRY_SQL = {
     ),
     ("pyrite/services/task_service.py", "start_task"): (
         "a write: reads the assignee column to start a task; returns the start outcome, not a row"
-    ),
-    ("pyrite/services/task_service.py", "unblock_dependents"): (
-        "a write: scans blocked tasks' metadata and transitions the ones it "
-        "unblocks; returns their ids and titles"
     ),
     ("pyrite/services/task_service.py", "get_subtree"): (
         "returns the task tree's node dicts: its query extracts parent and "

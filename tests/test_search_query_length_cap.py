@@ -18,6 +18,8 @@ from unittest.mock import patch
 import pytest
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.exceptions import QueryTooLongError, ValidationError
 from pyrite.services.search_service import MAX_SEARCH_QUERY_LENGTH, SearchService
 from pyrite.services.access_policy import UNSCOPED
@@ -156,13 +158,13 @@ class TestMcpSearch:
 
 
 @pytest.fixture
-def cli_config(indexed_test_env):
-    config = indexed_test_env["config"]
-    with (
-        patch("pyrite.cli.context.load_config", return_value=config),
-        patch("pyrite.cli.search_commands.load_config", return_value=config),
-    ):
-        yield config
+def cli_config(tmp_path, indexed_test_env):
+    world = build_world(tmp_path, config=indexed_test_env["config"], rest=False)
+    try:
+        with world.pointed():
+            yield world.config
+    finally:
+        world.close()
 
 
 @pytest.mark.cli

@@ -8,8 +8,28 @@ to tell you are done. The reasons and the full detail are in the
 [JSON contracts](json-contracts.md), which this page links and does not
 repeat.
 
+## Upgrading from 0.26.x to 0.27
+
+- **`pyrite kb commit` defaults to JSON (#1983).** Scripts that parse the
+  former human-readable output should pass `--format text` (or `--format rich`).
+  The JSON answer and exit codes are documented under
+  [KB commit answer](json-contracts.md#kb-commit-answer).
+
 ## Upgrading from 0.26.4 to 0.26.5
 
+- **`content_hash` in frontmatter is now refused as a managed field (#1900):**
+  if an older bug wrote a `content_hash:` key into an entry's frontmatter,
+  no update (`unset`, `metadata`, `pyrite update`, `kb_update`, or `PATCH`) can
+  remove or change that key because it is refused as managed—delete the line
+  from the file by hand.
+- **An update that carries a stale `content_hash` is refused with `CONFLICT`**
+  (CLI `pyrite update --content-hash`, MCP `kb_update`, REST `PUT`/`PATCH`),
+  and the file is left as it is; read the entry again and resend. A
+  `content_hash` that is not 64 lowercase hex characters is refused with
+  `VALIDATION_FAILED` (#1900).
+- **`pyrite search --mode <unknown>` answers in the standard error shape (#1969):** `pyrite search --mode <unknown>` now answers in the standard error shape on every format (`error_code: VALIDATION_FAILED`, `retryable: false`, exit 1); the error object no longer carries `error_type`, `query`, `count` or `results`, and `--format yaml` prints the shape as YAML instead of JSON. Match on `error_code`, as [json-contracts.md](json-contracts.md) advises.
+- **`pyrite social top --period`** other than `week`, `month` or `all` is now a
+  usage error (exit 2), where it printed the all-time list (#1978).
 - **Markdown links to entry files are links now**: an ordinary Markdown link
   to another entry's `.md` file (see
   [links](links.md#markdown-links-to-entry-files)). Run `pyrite index sync`
@@ -22,6 +42,71 @@ repeat.
   `index health`'s `broken_links` may grow, after that sync: a `.md` link
   with nothing at its path is a broken link, reported under the path. Fix the
   path, or make it a URL if the page is generated elsewhere.
+- **`pyrite kb commit` commits only the KB** (and so do MCP `kb_commit`, REST
+  commit and publish, and a worktree submission): if your KB is a folder of a
+  larger repository and you relied on it to commit the rest of the
+  repository too, commit that part with `git` yourself. Links out of the KB,
+  links with an absolute target and hard-linked files are left uncommitted
+  and listed in `skipped` (`kb commit --format rich` prints them under "Left uncommitted");
+  see [KB commit answer](json-contracts.md#kb-commit-answer).
+- **Commit `paths` (`kb commit --path`, MCP and REST `paths`) are KB-relative
+  names, not patterns.** A glob such as `*.md` commits nothing and is listed
+  as `no_change`; name the files or their folder instead. An absolute path is
+  refused with `OUTSIDE_KB_ROOT` even when it points inside the KB: pass the
+  path relative to the KB. `.` and `./` name the whole KB.
+- **A `git_credentials` `url_prefixes` entry's path must be plain printable
+  ASCII with no `%`, `\`, `;` or `.`/`..` segment**; any other prefix now
+  stops the configuration from loading, with an error naming the setting.
+  Rewrite the path in plain ASCII, or remove the prefix.
+- **The version route answers only the entry's recorded versions.** `GET
+  /api/entries/{id}/versions/{hash}` answers 404 `NOT_FOUND` for any id that
+  is not a recorded version of the entry and for a prefix matching more than one recorded
+  version; `INVALID_REF` (400) now means only "not a hex id". Take ids from
+  the entry's version list.
+- **A worktree submission is not recorded while the KB holds a change that
+  cannot be committed** (a link out, an absolute-target link, a hard-linked
+  file, a nested repository): the refusal names each one, and nothing is
+  committed or staged on your branch. Replace or remove them, then submit
+  again. Over REST the refusal is now `400` in the standard error shape
+  (`detail.code`, `detail.message`), not a bare string.
+- **`pyrite kb commit` may newly exit `3` or `1`** where it exited `0`: `3`
+  when it committed and left a change out, `1` when it left changes out and
+  committed nothing (see the outcome table in
+  [KB commit answer](json-contracts.md#kb-commit-answer)). A script that
+  treated any commit as success checks the exit code, or reads `outcome` and
+  `skipped` from `--format json`. With no format asked for, `kb commit`
+  still prints text in 0.26.5 and warns on stderr that 0.27 makes JSON its
+  default, like the other commands on the outcome contract; pass
+  `--format json` (or set `PYRITE_FORMAT`) for the commit answer, or
+  `--format rich` to keep text.
+- **Two new `skipped` reasons** in the commit answer (CLI, REST, MCP) and in a
+  refused worktree submission. `folder_replaced`: a tracked file whose folder
+  was replaced by a file or a link that is not committed with it (git ignores
+  it, it is itself left out, or `paths` does not name it); its deletion stays
+  uncommitted, so commit the replacement too or restore the folder.
+  `nested_repository`: a nested repository, reported once under its own name,
+  also when `paths` names a path inside it. `not_a_file` now means only a
+  submodule folder, a device or a socket. A script matching on `reason`
+  values adds the two new ones. A refused submission also carries the list as
+  `detail.skipped` (`[{path, reason}]`) beside its message.
+- **REST and MCP commit failures now carry `error_code` `COMMIT_FAILED`**
+  (git could not list, stage or commit the changes: a locked index, a merge
+  in progress, a hook, `git status` failing). Before, such a failure had only
+  `success: false` and an `error` text, like nothing to commit. Nothing to
+  commit still has no `error_code`: tell the two apart by the code, not the
+  text.
+- **Publish and the pending-changes read see every changed name and refuse
+  an unreadable status.** `GET /api/kbs/{kb}/changes` and `POST
+  /api/kbs/{kb}/publish` now list and commit a changed file whatever its
+  name (spaces, quotes, non-ASCII, a new folder's files), where they missed
+  such names before. When the KB's repository check or its `git status`
+  fails, the pending-changes read answers `500` `STORAGE_ERROR` and publish
+  answers `success: false` with `error_code` `COMMIT_FAILED`, where both
+  answered as if nothing had changed. The exception is a folder git itself
+  reports as not in a repository (which git also does for some damaged or
+  incomplete repository folders): that still reads as no changes, and
+  publish answers `"Not a git repository"`. Publish's answer gains `skipped` (the changes its
+  commit left out) and the commit's `error_code` on a failed commit.
 
 ## Upgrading from 0.26.3 to 0.26.4
 
@@ -503,9 +588,10 @@ has it.
 
 ### 8. Still deprecated
 
-These interfaces remain supported in 0.26.0 and are scheduled for removal in
-0.27. CLI aliases warn on stderr; response fields remain in responses until
-removal. `db.conn` emits a `DeprecationWarning`, and `FRONTMATTER_ALIASES` logs
+These interfaces remain supported in 0.26 and are scheduled for removal in
+0.27, except four that leave in 0.28 (`db.conn`, `FRONTMATTER_ALIASES`,
+`pyrite sw standards` and the global git identity, re-dated by #1901). CLI
+aliases warn on stderr; response fields remain in responses until removal. `db.conn` emits a `DeprecationWarning`, and `FRONTMATTER_ALIASES` logs
 a warning once per class.
 
 - **`-f` as `--format`** on the `task` commands leaves in 0.27. Use
@@ -515,13 +601,14 @@ a warning once per class.
 - **MCP `legacy_error_code`** leaves in 0.27. Match `error_code` instead.
 - **Search `distance`** leaves in 0.27. Read `similarity` instead.
 - **`task status`** leaves in 0.27. Use `task get` instead.
-- **`db.conn`** leaves in 0.27. Use `db.session` for writes or
+- **`db.conn`** leaves in 0.28 (re-dated from 0.27). Use `db.session` for writes or
   `db.execute_sql()` for read-only queries.
-- **`FRONTMATTER_ALIASES`** leaves in 0.27. Declare `field_aliases` in the
+- **`FRONTMATTER_ALIASES`** leaves in 0.28 (re-dated from 0.27). Declare `field_aliases` in the
   type's schema instead.
-- **`pyrite sw standards`** leaves in 0.27.0. Use the validations and
+- **`pyrite sw standards`** leaves in 0.28.0 (re-dated from 0.27; it warns on stderr). Use the validations and
   conventions commands instead.
-- **The global git identity for network commits** leaves in 0.27.0. With
+- **The global git identity for network commits** leaves in 0.28.0 (re-dated
+  from 0.27). With
   `git_identity` unset, commits made for network callers use the server
   account's global `user.name` and `user.email`; set `git_identity`
   (`name`, `email`) in `config.yaml` (added in 0.26.3).

@@ -73,7 +73,7 @@ def search(
         _, content = error_response(exc)
         return JSONResponse(status_code=400, content=content)
 
-    if svc.count_entries() == 0:
+    if svc.count_entries(include_archived=True) == 0:  # archived-only is not empty
         raise HTTPException(
             status_code=503,
             detail={
@@ -96,9 +96,13 @@ def search(
         # The one assembler (#668): rows, verdict and warnings. Every key but
         # `results` goes into the response as it is. The verdict is the
         # query's, so `group_by_kb` and the projection below do not touch it.
+        # `body_truncated_by_model` is not part of the verdict: it is a fact
+        # about the entries returned, so the `group_by_kb` path below narrows
+        # it to the rows it keeps.
         response = search_svc.search_response(
             kb_names=None if kb else scope.as_set(),
             query=q,
+            listing="rest",  # a tag hint names GET /api/entries?tag= (#2055)
             caller_wrote_query=True,  # the caller's own words, as written
             kb_name=kb,
             entry_type=type,
@@ -142,6 +146,9 @@ def search(
                 for k in exhausted:
                     del remaining[k]
             results = grouped[:limit]
+            # The flag was derived from every fetched row; grouping just
+            # dropped some of them, so narrow it to the rows kept.
+            search_svc.narrow_body_truncated_to(response, results)
 
         # Apply field projection or strip body. One rule for every read
         # surface (#193).

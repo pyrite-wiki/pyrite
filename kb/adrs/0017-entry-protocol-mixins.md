@@ -8,7 +8,7 @@ deciders: ["markr"]
 date: "2026-03-03"
 tags: [architecture, protocols, type-system, mixins]
 links:
-  - target: "0014-structural-protocols-for-extension-types"
+  - target: "adr-0014"
     relation: "refines"
     note: "Concrete implementation of ADR-0014's abstract protocol vision"
 ---

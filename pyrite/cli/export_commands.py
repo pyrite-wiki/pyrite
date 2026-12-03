@@ -1,6 +1,8 @@
 """Export commands — export KB entries to external formats."""
 
+import contextlib
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,15 +12,27 @@ from rich.markup import escape
 from pyrite.cli.output import cli_console, path_line
 
 from ..cli.context import cli_context
-from ..exceptions import EntryLoadError
+from ..exceptions import EntryLoadError, UnsafeDestinationError
 from ..services.access_policy import UNSCOPED
-from ..utils.errors import exit_unless_whole
+from ..utils.errors import cli_error_from, exit_unless_whole
 from ..utils.frontmatter import Frontmatter, split_frontmatter
 
 if TYPE_CHECKING:
     from ..models.base import Entry
 
 logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _refused_destination_exits() -> Iterator[None]:
+    """A link at an output path (UNSAFE_DESTINATION) ends the command as the
+    CLI's error shape, not a traceback."""
+    try:
+        yield
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, "rich")
+
+
 console = cli_console()
 
 export_app = typer.Typer(help="Export KB entries to external formats")
@@ -230,13 +244,14 @@ def export_collection(
 
         # Export
         export_title = title or f"Export: {collection_id}"
-        result = ExportService.export_collection_entries(
-            entries=entries,
-            output_dir=output,
-            bundle_strategy=bundle_strategy,
-            source_mode=source_mode,
-            title=export_title,
-        )
+        with _refused_destination_exits():
+            result = ExportService.export_collection_entries(
+                entries=entries,
+                output_dir=output,
+                bundle_strategy=bundle_strategy,
+                source_mode=source_mode,
+                title=export_title,
+            )
 
         console.print(
             f"[green]Exported {_count(result['entries_exported'], 'entry', 'entries')}[/green]"
@@ -266,6 +281,10 @@ def export_site(
     ),
 ):
     """Export an entire KB as a static site.
+
+    Each exported entry has a title and aliases (including its ID) in the Quartz
+    frontmatter. Tags and date are kept when present. A summary becomes the
+    description.
 
     An entry that cannot be loaded is named with its loader's message and left
     out of the export; the command then exits 3 (some exported) or 1 (none).
@@ -300,7 +319,8 @@ def export_site(
 
         # Scaffold project if --init
         if init:
-            scaffolded = scaffold_quartz_project(output, kb_name=kb_config.name)
+            with _refused_destination_exits():
+                scaffolded = scaffold_quartz_project(output, kb_name=kb_config.name)
             for f in scaffolded:
                 console.print(path_line("  Created ", f, style="dim"))
 
@@ -337,14 +357,17 @@ def export_site(
         content_dir = (
             output / "content" if init or (output / "quartz.config.ts").exists() else output
         )
-        result = quartz_export(
-            entries=entries,
-            output_dir=content_dir,
-            kb_name=kb_config.name,
-            kb_description=kb_config.description,
-            exclude_types=type_filter,
-            exclude_statuses=status_filter,
-        )
+        with _refused_destination_exits():
+            result = quartz_export(
+                entries=entries,
+                output_dir=content_dir,
+                kb_name=kb_config.name,
+                kb_description=kb_config.description,
+                exclude_types=type_filter,
+                exclude_statuses=status_filter,
+                # The folder the operator chose: a link at content/ is refused.
+                inside=output,
+            )
 
         console.print(
             f"[green]Exported {_count(result['entries_exported'], 'entry', 'entries')}[/green]"

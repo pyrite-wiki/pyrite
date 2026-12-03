@@ -148,7 +148,9 @@ class RepoService:
             "path": str(workspace_path),
             "kbs": kb_names,
             "kb_default_role": None,
-            "entries_indexed": sum(self.db.count_entries(kb) for kb in kb_names),
+            "entries_indexed": sum(
+                self.db.count_entries(kb, include_archived=True) for kb in kb_names
+            ),
         }
 
     def fork_and_subscribe(self, remote_url: str) -> dict:
@@ -260,7 +262,7 @@ class RepoService:
             old_head = repo.get("last_synced_commit") or GitService.get_head_commit(local_path)
 
             # Pull
-            success, msg = GitService.pull(
+            pulled = GitService.pull(
                 local_path,
                 token=token,
                 allowed_hosts=self.config.settings.git_allowed_hosts,
@@ -270,8 +272,14 @@ class RepoService:
                 registered_remote=True,
                 proxy=self.config.settings.git_proxy,
             )
-            if not success:
-                results[name] = {"success": False, "error": msg}
+            if not pulled.ok:
+                # Pyrite's sentence for a network caller, git's words for the
+                # local process; the code says which outcome it was.
+                results[name] = {
+                    "success": False,
+                    "error_code": pulled.code,
+                    "error": pulled.shown(),
+                }
                 continue
 
             new_head = GitService.get_head_commit(local_path)
@@ -309,9 +317,13 @@ class RepoService:
             # Update synced state
             self.db.update_repo_synced(name, new_head)
 
+            # HEAD moved: say what the sync found, in Pyrite's words (git's
+            # own report goes to the local process only).
+            files = "file" if len(changed) == 1 else "files"
             results[name] = {
                 "success": True,
-                "message": msg,
+                "message": pulled.local_text()
+                or f"Pulled new commits from the remote: {len(changed)} changed entry {files}",
                 "changes": len(changed),
                 "reindexed": total_reindexed,
             }
@@ -432,8 +444,8 @@ class RepoService:
         return [row["name"] for row in self.db.get_kbs_for_repo(repo_id)]
 
     def kb_entry_count(self, kb_name: str) -> int:
-        """How many indexed entries ``kb_name`` has."""
-        return self.db.count_entries(kb_name)
+        """How many indexed entries ``kb_name`` has (archived included)."""
+        return self.db.count_entries(kb_name, include_archived=True)
 
     def get_repo_status(self, repo_name: str) -> dict:
         """Get detailed status for a repo."""
@@ -456,7 +468,9 @@ class RepoService:
         status["kb_count"] = len(kb_rows)
         status["kb_names"] = [r["name"] for r in kb_rows]
 
-        total_entries = sum(self.db.count_entries(r["name"]) for r in kb_rows)
+        total_entries = sum(
+            self.db.count_entries(r["name"], include_archived=True) for r in kb_rows
+        )
         status["total_entries"] = total_entries
 
         # Contributors

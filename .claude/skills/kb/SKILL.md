@@ -17,6 +17,8 @@ pyrite sw adrs                                  # List ADRs (software KB plugin)
 
 Plugin sub-apps: `pyrite sw` (software), `pyrite zettel` (zettelkasten), `pyrite wiki` (encyclopedia), `pyrite social`.
 
+Research queues (`pyrite task`): work one ticket into a KB with [`kb-research-worker`](../kb-research-worker/SKILL.md); run several in a bounded loop with [`kb-research-conductor`](../kb-research-conductor/SKILL.md).
+
 ---
 
 ## Reading from the KB
@@ -51,7 +53,8 @@ pyrite backlinks <entry-id> --kb=pyrite         # Entries linking to this one
 ```bash
 pyrite sw adrs                                  # List ADRs
 pyrite sw backlog                               # List backlog items
-pyrite sw standards                             # List standards
+pyrite sw validations                           # List validations
+pyrite sw conventions                           # List conventions
 pyrite sw components                            # List components
 ```
 

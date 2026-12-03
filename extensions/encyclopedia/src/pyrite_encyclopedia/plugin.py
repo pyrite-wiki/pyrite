@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
 from pyrite.plugins.scoping import kb_scope_clause
+from pyrite.services.body_bounds import MARKER_SCHEMAS
 
 from .entry_types import ArticleEntry, TalkPageEntry
 from .preset import ENCYCLOPEDIA_PRESET
@@ -110,6 +111,7 @@ class EncyclopediaPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entry_id": {"type": "string", "description": "Article entry ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "reviewer_id": {
@@ -134,6 +136,7 @@ class EncyclopediaPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entry_id": {"type": "string", "description": "Article entry ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "quality": {
@@ -155,6 +158,7 @@ class EncyclopediaPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entry_id": {"type": "string", "description": "Article entry ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "level": {
