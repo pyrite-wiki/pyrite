@@ -172,6 +172,11 @@ markers = [
     # by hand). The gating CI job and the pre-push hook run -m "not
     # experimental"; the `experimental` CI job runs the rest against
     # tests/experimental_known_failures.txt and does not block a merge.
+    # #2066: a test of the process tooling (scripts/, .github/, hooks, test
+    # configuration). Applied by path from tests/tooling_surface.py (never by
+    # hand). Every run keeps them except a pull request's gating CI job when
+    # no tooling path changed (the `changes` job in ci.yml decides).
+    "tooling: tests the repository's process tooling; skipped on PRs that change no tooling path (tests/tooling_surface.py)",
     "experimental: tests an experimental surface; non-blocking, ratcheted (tests/experimental_surface.py)",
     # verify-red (scripts/verify_red_ci.py): a test the PR adds on purpose to
     # pass without the fix too (a "still works" guard), so it is not warned about.

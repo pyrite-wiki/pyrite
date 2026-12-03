@@ -76,6 +76,11 @@ jobs:
       kb: ${{ steps.all.outputs.kb || steps.filter.outputs.kb }}
       infra: ${{ steps.all.outputs.infra || steps.filter.outputs.infra }}
       queue_passed: ${{ steps.all.outputs.queue_passed || steps.queue.outputs.passed }}
+      # The -m clause `test` and `collect` append (#2066): `tooling` on a pull
+      # request that changed no tooling path, `tooling and not guard` when it
+      # changed a test file but no tooling path, empty (run them) on the merge
+      # queue, the push to dev, main and workflow_dispatch.
+      deselect: ${{ steps.select.outputs.deselect }}
     steps:
       # A Dependabot bump is tested where it merges: this repository. A copy
       # of the repository (a mirror, a private working copy) inherits
@@ -198,6 +203,65 @@ jobs:
               # it decide which tests the gate runs (#657).
               - 'conftest.py'
               - 'tests/experimental_surface.py'
+            # #2066: the paths the process-tooling tests read, and those tests
+            # themselves. tests/test_tooling_surface.py pins this list to
+            # tests/tooling_surface.py.
+            tooling:
+              - 'scripts/**'
+              - '.github/**'
+              - '.pre-commit-config.yaml'
+              - 'conftest.py'
+              - 'tests/conftest.py'
+              - 'tests/**/conftest.py'
+              - 'tests/experimental_surface.py'
+              - 'tests/tooling_surface.py'
+              - 'tests/experimental_known_failures.txt'
+              - 'tests/*_baseline.txt'
+              - '.mypy-baseline.json'
+              - 'kb/designs/alpha-supported-surface.md'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - 'CHANGELOG.md'
+              - 'CONTRIBUTING.md'
+              - 'docs/testing.md'
+              - 'tests/test_test_rules.py'
+              - 'tests/test_experimental_surface.py'
+              - 'tests/test_experimental_ratchet.py'
+              - 'tests/test_release_*.py'
+              - 'tests/test_verify_red_ci.py'
+              - 'tests/test_test_affected*.py'
+              - 'tests/test_check_ratchets_only_shrink.py'
+              - 'tests/test_ratchet_lists_are_registered.py'
+              - 'tests/test_mypy_ratchet.py'
+              - 'tests/test_shard_union.py'
+              - 'tests/test_ci_*.py'
+              - 'tests/test_workflow_actions_pinned.py'
+              - 'tests/test_publish_workflow_separation.py'
+              - 'tests/test_tooling_surface.py'
+            tests_changed:
+              - 'tests/**'
+
+      # Which process-tooling tests the gating run drops (#2066). Only a
+      # pull_request ever drops any: merge_group never reaches the filter step,
+      # and a push or dispatch has no PR file list worth trusting. A change
+      # under tests/ keeps the `guard` source-scanning tests, which only a test
+      # file change can fail.
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          TOOLING: ${{ steps.filter.outputs.tooling }}
+          TESTS_CHANGED: ${{ steps.filter.outputs.tests_changed }}
+        run: |
+          deselect=""
+          if [ "$EVENT" = pull_request ] && [ "$TOOLING" = false ]; then
+            if [ "$TESTS_CHANGED" = true ]; then
+              deselect="tooling and not guard"
+            else
+              deselect="tooling"
+            fi
+          fi
+          echo "deselect=$deselect" >> "$GITHUB_OUTPUT"
+          echo "process-tooling tests deselected: '${deselect:-none}'"
 
   # uv.lock pins every version CI and contributor installs use
   # (#1357). This fails when pyproject.toml's ranges no longer agree with it;
@@ -457,7 +521,11 @@ jobs:
           PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
           COVER: ${{ github.event_name == 'pull_request' && matrix.python-version == '3.12' }}
           COVERAGE_CORE: sysmon
+          DESELECT: ${{ needs.changes.outputs.deselect }}
         run: |
+          # Process-tooling tests (#2066): see the `changes` job's `select` step.
+          marks="not slow and not e2e and not experimental"
+          if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
           cov=()
           if [ "$COVER" = true ]; then
             cov=(--cov=pyrite --cov-report=xml:coverage-${{ matrix.shard }}.xml --cov-fail-under=0)
@@ -467,7 +535,7 @@ jobs:
           # repo's 500 KB file limit). Missing or unreadable: pytest-split splits
           # evenly by count; no test is dropped.
           gunzip -c .test_durations.gz > .test_durations 2>/dev/null || rm -f .test_durations
-          pytest -n auto -m "not slow and not e2e and not experimental" \
+          pytest -n auto -m "$marks" \
             -W "error::DeprecationWarning:pyrite" \
             -W "error::DeprecationWarning:tests" \
             --disable-warnings \
@@ -545,8 +613,12 @@ jobs:
           done
       - name: Count the selection
         # The same -m expression as the shards, no split.
+        env:
+          DESELECT: ${{ needs.changes.outputs.deselect }}
         run: |
-          pytest --collect-only -qq -m "not slow and not e2e and not experimental" \
+          marks="not slow and not e2e and not experimental"
+          if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
+          pytest --collect-only -qq -m "$marks" \
             -p no:cacheprovider | tee collect.txt | tail -3
           python scripts/check_shard_union.py count collect.txt > collected-${{ matrix.python-version }}.txt
           cat collected-${{ matrix.python-version }}.txt

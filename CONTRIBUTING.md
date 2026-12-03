@@ -437,6 +437,11 @@ scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4 -m "experiment
 scripts/test-affected --run --experimental      # the pre-push selection, experimental tests included
 ```
 
+In CI, a pull request that changes none of the tooling paths skips the
+`tooling`-marked tests of the repository's own process tooling (#2066); the
+merge queue, the push to `dev` and every local run keep them. See
+[docs/testing.md](docs/testing.md), "Process-tooling tests on a pull request".
+
 A plain `pytest` runs both. `scripts/test-affected --run`, and so the
 pre-push hook, runs the core only (`PYRITE_PUSH_EXPERIMENTAL=1` or
 `--experimental` includes the rest). In CI the `test` job, which `gate`
