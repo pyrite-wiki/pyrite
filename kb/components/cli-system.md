@@ -9,7 +9,7 @@ dependencies: ["typer", "rich", "pyrite.plugins"]
 tags: [core, cli]
 ---
 
-Typer-based CLI with a root app and eleven domain-specific sub-apps. Commands share infrastructure through context managers that construct PyriteConfig, PyriteDB, and services with guaranteed cleanup. Plugin-provided CLI commands are dynamically registered at startup.
+Typer-based CLI with a root app and 14 domain-specific sub-apps. Commands share infrastructure through context managers that construct PyriteConfig, PyriteDB, and services with guaranteed cleanup. Plugin-provided CLI commands are dynamically registered at startup.
 
 ## Architecture
 
@@ -21,18 +21,22 @@ Typer-based CLI with a root app and eleven domain-specific sub-apps. Commands sh
 
 ## Sub-Apps
 
-- `kb` — list, add, remove, discover, validate knowledge bases
-- `index` — build, sync, stats, embed, health
-- `search` — full-text and semantic search
-- `qa` — rubric-based quality evaluation
-- `repo` — git repository subscribe, fork, sync
-- `collections` — collection management
-- `links` — wikilink graph operations
-- `schema` — schema inspection and migration
-- `task` — task management
-- `db` — database migration and inspection
-- `export` — export entries to various formats
-- `extension` — install, list, enable/disable extensions
+- `kb` - list, add, remove, discover, validate knowledge bases
+- `index` - build, sync, stats, embed, health
+- `qa` - rubric-based quality evaluation
+- `repo` - git repository subscribe, fork, sync
+- `collections` - collection management
+- `links` - wikilink graph operations
+- `schema` - schema inspection and migration
+- `task` - task management
+- `db` - database migration and inspection
+- `export` - export entries to various formats
+- `extension` - install, list, enable/disable extensions
+- `protocol` - plugin protocol inspection
+- `ids` - entry ID utilities
+- `auth` - authentication and token management
+
+The root app also registers `search` and the entry/browse commands directly; they are not sub-apps.
 
 ## Outcomes: one point renders a result, sets the exit code, and is the only way out
 
