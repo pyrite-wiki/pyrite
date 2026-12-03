@@ -526,6 +526,9 @@ def test_every_bound_comes_from_the_argument_spec():
     )
 
 
+@pytest.mark.control(
+    reason="refuses a stale ALLOWLIST row; the seeded list matches the tree with or without the change"
+)
 def test_the_allowlist_holds_only_sites_that_still_exist():
     found = scan_tree()
     stale = {site: n for site, n in ALLOWLIST.items() if found.get(site, 0) < n}
@@ -539,6 +542,12 @@ def test_the_allowlist_holds_only_sites_that_still_exist():
 
 
 # --- The scanner sees each shape on each surface (planted) -------------------
+# These test the guard's own scanner on planted source, not production code,
+# so they pass with or without the production change: controls (verify-red).
+
+_SCANNER_CONTROL = pytest.mark.control(
+    reason="tests the guard's scanner on planted source; independent of production code"
+)
 
 
 def _cli(src: str) -> set[Site]:
@@ -553,6 +562,7 @@ def _mcp(src: str) -> set[Site]:
     return set(scan_source(src, "f.py", cli=False, rest=False, mcp=True))
 
 
+@_SCANNER_CONTROL
 def test_cli_literal_and_named_ranges_are_sites():
     src = (
         "import typer\n"
@@ -569,6 +579,7 @@ def test_cli_literal_and_named_ranges_are_sites():
     }
 
 
+@_SCANNER_CONTROL
 def test_cli_annotated_option_is_a_site():
     src = (
         "from typing import Annotated\nfrom typer import Option\n"
@@ -577,6 +588,7 @@ def test_cli_annotated_option_is_a_site():
     assert _cli(src) == {("f.py", "cmd", "n", "min")}
 
 
+@_SCANNER_CONTROL
 def test_cli_choice_and_range_types_are_sites():
     src = (
         "import click, typer\n"
@@ -592,6 +604,7 @@ def test_cli_choice_and_range_types_are_sites():
     }
 
 
+@_SCANNER_CONTROL
 def test_cli_derived_bounds_are_not_sites():
     src = (
         "import typer\nfrom pyrite.cli.arguments import typer_bounds\n"
@@ -601,6 +614,7 @@ def test_cli_derived_bounds_are_not_sites():
     assert _cli(src) == set()
 
 
+@_SCANNER_CONTROL
 def test_rest_query_field_and_literal_are_sites():
     src = (
         "from typing import Literal\nfrom fastapi import Query, Path\n"
@@ -626,6 +640,7 @@ def test_rest_query_field_and_literal_are_sites():
     }
 
 
+@_SCANNER_CONTROL
 def test_rest_derived_bounds_are_not_sites():
     src = (
         "from fastapi import Query\n"
@@ -637,6 +652,7 @@ def test_rest_derived_bounds_are_not_sites():
     assert _rest(src) == set()
 
 
+@_SCANNER_CONTROL
 def test_mcp_schema_bounds_are_sites():
     src = (
         "TOOLS = {\n"
@@ -660,6 +676,7 @@ def test_mcp_schema_bounds_are_sites():
     }
 
 
+@_SCANNER_CONTROL
 def test_mcp_plugin_tool_returned_from_a_method_is_a_site():
     src = (
         "class P:\n"
@@ -670,6 +687,7 @@ def test_mcp_plugin_tool_returned_from_a_method_is_a_site():
     assert _mcp(src) == {("f.py", "sw_x", "status", "enum")}
 
 
+@_SCANNER_CONTROL
 def test_mcp_plugin_tool_assigned_by_subscript_is_a_site():
     src = (
         "def get_mcp_tools(tier):\n"
@@ -682,6 +700,7 @@ def test_mcp_plugin_tool_assigned_by_subscript_is_a_site():
     assert _mcp(src) == {("f.py", "zettel_graph", "depth", "maximum")}
 
 
+@_SCANNER_CONTROL
 def test_mcp_schema_fragment_in_a_variable_is_a_site():
     src = "_IMPORTANCE_SCHEMA = {'type': 'integer', 'minimum': 1, 'maximum': 10}\n"
     assert _mcp(src) == {
@@ -690,6 +709,7 @@ def test_mcp_schema_fragment_in_a_variable_is_a_site():
     }
 
 
+@_SCANNER_CONTROL
 def test_mcp_derived_bounds_are_not_sites():
     src = (
         "TOOLS = {'kb_x': {'inputSchema': {'type': 'object', 'properties': {\n"
@@ -698,6 +718,7 @@ def test_mcp_derived_bounds_are_not_sites():
     assert _mcp(src) == set()
 
 
+@_SCANNER_CONTROL
 def test_the_spec_and_adapters_are_the_only_files_not_scanned():
     scanned = _surface_files()
     for rel in SPEC_AND_ADAPTERS:
@@ -727,6 +748,7 @@ def test_search_limit_is_derived_on_every_surface(site):
 # --- Dodges a cold read found (PR #2125 review): each is still a site --------
 
 
+@_SCANNER_CONTROL
 def test_cli_splat_of_a_dict_literal_or_dict_call_is_a_site():
     src = (
         "import typer\n"
@@ -741,6 +763,7 @@ def test_cli_splat_of_a_dict_literal_or_dict_call_is_a_site():
     }
 
 
+@_SCANNER_CONTROL
 def test_rest_splat_and_annotated_metadata_are_sites():
     src = (
         "from typing import Annotated\nfrom annotated_types import Ge, MaxLen\n"
@@ -757,6 +780,7 @@ def test_rest_splat_and_annotated_metadata_are_sites():
     }
 
 
+@_SCANNER_CONTROL
 def test_mcp_property_spelled_as_a_dict_call_is_a_site():
     src = (
         "TOOLS = {'kb_x': {'inputSchema': {'type': 'object', 'properties': {\n"
