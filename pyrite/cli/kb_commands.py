@@ -264,8 +264,6 @@ def kb_discover(
     not_indexed: list[tuple[str, str]] = []
     indexed_counts: list[tuple[str, int]] = []
     if add:
-        import sqlite3
-
         from sqlalchemy.exc import SQLAlchemyError
 
         from ..exceptions import KBAlreadyExistsError
@@ -289,7 +287,7 @@ def kb_discover(
                     # which the row, stderr and the exit code say (#1861).
                     try:
                         count = svc.index_kb(kb.name)
-                    except (PyriteError, OSError, sqlite3.Error, SQLAlchemyError) as exc:
+                    except (PyriteError, OSError, SQLAlchemyError) as exc:
                         logger.warning("Indexing failed for %s", kb.name, exc_info=True)
                         reason = str(exc) or type(exc).__name__
                         row["entries_indexed"] = 0

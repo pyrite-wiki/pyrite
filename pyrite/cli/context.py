@@ -259,17 +259,14 @@ def warn_if_empty_answer_is_stale(kb_name: str | None, entry_types: tuple[str, .
     B). Scoped to the KBs the read covered: ``kb_name`` when given, else the
     KBs that hold ``entry_types``. A probe that cannot run adds no warning.
     """
-    _ensure_lazy("PyriteDB", "SQLAlchemyError")
+    _ensure_lazy("SQLAlchemyError")
     try:
-        config = load_config()
-        db = PyriteDB(config.settings.index_path)
-        try:
-            db.merge_registered_kbs(config)
+        # The CLI's provider (opens the index, merges DB-registered KBs) and
+        # the service's probe: a surface never reaches the index itself.
+        with cli_context() as (config, _db, svc):
             scope = [kb_name] if kb_name else _kbs_that_hold(config, entry_types)
-            stale = stale_kb_names(config, db, scope)
-        finally:
-            db.close()
-    except (OSError, sqlite3.Error, SQLAlchemyError, PyriteError):
+            stale = svc.stale_kbs(kb_names=scope) if scope else []
+    except (OSError, SQLAlchemyError, PyriteError):  # StorageError: a corrupt index
         logger.debug("Staleness probe failed after an empty answer", exc_info=True)
         return
     if stale:
