@@ -767,7 +767,8 @@ class TestOverlayRefsAndEdges:
 class TestOverlayCountMatchesList:
     """count_entries equals len(list_entries) under every filter (#2150)."""
 
-    def _overlay(self, tmp_path):
+    @pytest.fixture
+    def overlay_dbs(self, tmp_path):
         main_db = _make_db(tmp_path / "main.db")
         diff_db = _make_db(tmp_path / "diff.db")
         _insert_entry(main_db, "m-open", "test", "Open", status="open", importance=8)
@@ -778,7 +779,9 @@ class TestOverlayCountMatchesList:
         _insert_entry(diff_db, "d-new", "test", "New", status="open", importance=9)
         # The diff moves a main entry into the filtered set.
         _insert_entry(diff_db, "m-done", "test", "Reopened", status="open", importance=7)
-        return main_db, diff_db, OverlaySearchBackend(main_db._backend, diff_db._backend)
+        yield main_db, diff_db, OverlaySearchBackend(main_db._backend, diff_db._backend)
+        main_db.close()
+        diff_db.close()
 
     @pytest.mark.parametrize(
         "filters",
@@ -791,24 +794,16 @@ class TestOverlayCountMatchesList:
             {"include_archived": True},
         ],
     )
-    def test_count_equals_list_length(self, tmp_path, filters):
-        main_db, diff_db, overlay = self._overlay(tmp_path)
-        try:
-            listed = overlay.list_entries(kb_name="test", limit=0, **filters)
-            assert overlay.count_entries(kb_name="test", **filters) == len(listed)
-        finally:
-            main_db.close()
-            diff_db.close()
+    def test_count_equals_list_length(self, overlay_dbs, filters):
+        _main_db, _diff_db, overlay = overlay_dbs
+        listed = overlay.list_entries(kb_name="test", limit=0, **filters)
+        assert overlay.count_entries(kb_name="test", **filters) == len(listed)
 
-    def test_filtered_count_value(self, tmp_path):
-        main_db, diff_db, overlay = self._overlay(tmp_path)
-        try:
-            # m-open, d-new and the reopened m-done; m-low is below the floor.
-            assert overlay.count_entries(kb_name="test", min_importance=5) == 3
-            assert overlay.count_entries(kb_name="test", status="open") == 4
-        finally:
-            main_db.close()
-            diff_db.close()
+    def test_filtered_count_value(self, overlay_dbs):
+        _main_db, _diff_db, overlay = overlay_dbs
+        # m-open, d-new and the reopened m-done; m-low is below the floor.
+        assert overlay.count_entries(kb_name="test", min_importance=5) == 3
+        assert overlay.count_entries(kb_name="test", status="open") == 4
 
 
 class TestOverlayDeleteTombstone:
@@ -869,24 +864,79 @@ class TestOverlayDeleteTombstone:
 class TestOverlayMergeIsNotCapped:
     """The merge reads every row, not a fixed window (#2150)."""
 
-    def test_rows_beyond_one_page_are_all_merged(self, tmp_path, monkeypatch):
+    @pytest.fixture
+    def dbs(self, tmp_path, monkeypatch):
         from pyrite.storage.backends import overlay_backend
 
         monkeypatch.setattr(overlay_backend, "_MERGE_PAGE_SIZE", 4)
         main_db = _make_db(tmp_path / "main.db")
         diff_db = _make_db(tmp_path / "diff.db")
-        try:
-            for i in range(11):
-                _insert_entry(main_db, f"m{i:02d}", "test", f"Main {i}", body="needle")
-            for i in range(6):
-                _insert_entry(diff_db, f"d{i:02d}", "test", f"Diff {i}", body="needle")
-            _insert_entry(diff_db, "m00", "test", "Main 0 edited", body="needle")
+        yield main_db, diff_db
+        main_db.close()
+        diff_db.close()
 
-            overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
-            assert len(overlay.list_entries(kb_name="test", limit=0)) == 17
-            assert overlay.count_entries(kb_name="test") == 17
-            assert len(overlay.search("needle", kb_name="test", limit=0)) == 17
-            assert len(overlay.list_entries(kb_name="test", limit=5, offset=14)) == 3
+    def test_rows_beyond_one_page_are_all_merged(self, dbs):
+        main_db, diff_db = dbs
+        for i in range(11):
+            _insert_entry(main_db, f"m{i:02d}", "test", f"Main {i}", body="needle")
+        for i in range(6):
+            _insert_entry(diff_db, f"d{i:02d}", "test", f"Diff {i}", body="needle")
+        _insert_entry(diff_db, "m00", "test", "Main 0 edited", body="needle")
+
+        overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+        assert len(overlay.list_entries(kb_name="test", limit=0)) == 17
+        assert overlay.count_entries(kb_name="test") == 17
+        assert len(overlay.search("needle", kb_name="test", limit=0)) == 17
+        assert len(overlay.list_entries(kb_name="test", limit=5, offset=14)) == 3
+
+
+class TestOverlayDiffOverridesBeyondLimit:
+    """A main hit whose edit lies past the diff's limit is not stale (#2150)."""
+
+    @pytest.fixture
+    def overlay_dbs(self, tmp_path):
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        yield main_db, diff_db
+        main_db.close()
+        diff_db.close()
+
+    def test_edited_main_entry_wins_in_tag_searches(self, overlay_dbs):
+        main_db, diff_db = overlay_dbs
+        _insert_entry(main_db, "m-edit", "test", "Old title", tags=["shared/x"])
+        for i in range(5):
+            _insert_entry(diff_db, f"d{i}", "test", f"Diff {i}", tags=["shared/x"])
+        _insert_entry(diff_db, "m-edit", "test", "New title", tags=["shared/x"])
+        overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+
+        for rows in (
+            overlay.search_by_tag("shared/x", "test", limit=1),
+            overlay.search_by_tag_prefix("shared", "test", limit=1),
+        ):
+            assert [r["title"] for r in rows] == ["New title"]
+
+
+class TestOverlaySemanticTombstones:
+    """Semantic search drops tombstoned main entries (#2150)."""
+
+    def test_tombstoned_entry_is_filtered_and_window_widened(self, tmp_path):
+        diff_db = _make_db(tmp_path / "diff.db")
+
+        class FakeMain:
+            def __init__(self):
+                self.limits = []
+
+            def search_semantic(self, embedding, kb_name, limit, *args, **kwargs):
+                self.limits.append(limit)
+                rows = [{"id": "gone", "kb_name": "test"}, {"id": "keep", "kb_name": "test"}]
+                return rows[:limit]
+
+        main = FakeMain()
+        try:
+            overlay = OverlaySearchBackend(main, diff_db._backend)
+            overlay._add_tombstone("gone", "test")
+            rows = overlay.search_semantic([0.0], kb_name="test", limit=1)
+            assert [r["id"] for r in rows] == ["keep"]
+            assert main.limits == [2]
         finally:
-            main_db.close()
             diff_db.close()

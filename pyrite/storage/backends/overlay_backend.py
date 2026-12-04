@@ -151,6 +151,14 @@ class OverlaySearchBackend:
         """
         return limit + len(self._tombstones()) + self._diff_row_count()
 
+    def _diff_window(self) -> int:
+        """Rows to ask the diff for so none of its overrides is cut off.
+
+        A main hit whose edited version sorts past the diff's own *limit*
+        would otherwise come back stale.
+        """
+        return max(self._diff_row_count(), 1)
+
     def _diff_row_count(self) -> int:
         return self._diff.count_entries(include_archived=True)
 
@@ -310,7 +318,7 @@ class OverlaySearchBackend:
         main = self._without_tombstoned(
             self._main.search_by_tag(tag, kb_name, limit=self._window(limit))
         )
-        diff = self._diff.search_by_tag(tag, kb_name, limit=limit)
+        diff = self._diff.search_by_tag(tag, kb_name, limit=self._diff_window())
         return self._merge_entry_lists(main, diff)[:limit]
 
     def search_by_date_range(
@@ -323,7 +331,9 @@ class OverlaySearchBackend:
         main = self._without_tombstoned(
             self._main.search_by_date_range(date_from, date_to, kb_name, limit=self._window(limit))
         )
-        diff = self._diff.search_by_date_range(date_from, date_to, kb_name, limit=limit)
+        diff = self._diff.search_by_date_range(
+            date_from, date_to, kb_name, limit=self._diff_window()
+        )
         return self._merge_entry_lists(main, diff)[:limit]
 
     def search_by_tag_prefix(
@@ -332,7 +342,7 @@ class OverlaySearchBackend:
         main = self._without_tombstoned(
             self._main.search_by_tag_prefix(prefix, kb_name, limit=self._window(limit))
         )
-        diff = self._diff.search_by_tag_prefix(prefix, kb_name, limit=limit)
+        diff = self._diff.search_by_tag_prefix(prefix, kb_name, limit=self._diff_window())
         return self._merge_entry_lists(main, diff)[:limit]
 
     # ── edge endpoints → merge ───────────────────────────────────────
@@ -581,11 +591,12 @@ class OverlaySearchBackend:
         non_empty: bool = False,
     ) -> list[dict[str, Any]]:
         # For V1, semantic search from main only. Filters pass straight through
-        # so the overlay honours them exactly as main does (#56).
-        return self._main.search_semantic(
+        # so the overlay honours them exactly as main does (#56). Main is asked
+        # for extra rows so tombstoned ones can be dropped without a short page.
+        results = self._main.search_semantic(
             embedding,
             kb_name,
-            limit,
+            limit + len(self._tombstones()) if limit else limit,
             min_similarity,
             kb_names=kb_names,
             entry_type=entry_type,
@@ -599,6 +610,11 @@ class OverlaySearchBackend:
             status=status,
             include_archived=include_archived,
             non_empty=non_empty,
+        )
+        return (
+            self._without_tombstoned(results)[:limit]
+            if limit
+            else self._without_tombstoned(results)
         )
 
     def has_embeddings(
