@@ -115,6 +115,10 @@ class TestGateIsReachableOnAMergeGroup:
     def test_gate_still_needs_every_gating_job(self, ci):
         assert set(ci["jobs"]["gate"]["needs"]) >= {"changes", "kb", "test", "frontend"}
 
+    def test_gate_needs_lint(self, ci):
+        # #2071: a lint failure must turn the one required check red.
+        assert "lint" in ci["jobs"]["gate"]["needs"]
+
     @pytest.mark.parametrize("name", ["changes", "kb", "test", "frontend", "gate"])
     def test_no_gating_job_is_switched_off_for_merge_group(self, ci, name):
         # A job whose `if:` names merge_group only to exclude it would skip the
@@ -429,3 +433,23 @@ class TestMatrixEvaluatorRefusesCode:
     def test_anything_beyond_literals_and_equality_raises(self, expr):
         with pytest.raises(ValueError):
             TestTheMatrixNarrowsWhereItShould._eval_boolean_literals(expr)
+
+
+class TestLintJob:
+    """Lint is its own fast job that the shards wait for (#2071)."""
+
+    def test_the_shards_wait_for_lint(self, ci):
+        assert "lint" in ci["jobs"]["test"]["needs"]
+
+    def test_lint_runs_on_every_event_and_installs_only_ruff_at_the_lock(self, ci):
+        job = ci["jobs"]["lint"]
+        assert "if" not in job and "needs" not in job
+        runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
+        assert "lock-constraints.sh" in runs and "ruff" in runs
+        assert "ruff check pyrite/ tests/ extensions/" in runs
+        assert "ruff format --check pyrite/ tests/ extensions/" in runs
+        assert ".[all" not in runs  # no full dependency install
+
+    def test_shards_do_not_lint_again(self, ci):
+        runs = "\n".join(str(step.get("run", "")) for step in ci["jobs"]["test"]["steps"])
+        assert "ruff" not in runs.replace("ruff==", "")

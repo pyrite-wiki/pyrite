@@ -1572,7 +1572,7 @@ class TaskService:
                 """SELECT id, title, status, entry_type,
                           json_extract(metadata, '$.parent') as parent,
                           json_extract(metadata, '$.assignee') as assignee,
-                          importance as priority
+                          priority
                    FROM entry
                    WHERE kb_name = :kb_name AND entry_type = 'task'
                    AND json_extract(metadata, '$.parent') = :parent_id""",
@@ -1589,6 +1589,7 @@ class TaskService:
             if cid in visited:
                 continue
             visited.add(cid)
+            child["priority"] = coerce_task_priority(child.get("priority"), cid)
             result.append(child)
             stack.extend(reversed(_children(cid)))
         derived = self.derived_completion(kb_name) if result else {}

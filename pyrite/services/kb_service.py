@@ -2719,10 +2719,18 @@ class KBService:
             # surface can reach `apply()` another way.
             all_ops: list[Any] = []
             placed: dict[Any, Any] = {}
+            # Whether the request names `updated_at` (#2132), decided on the
+            # field each resolved path denotes and before no-op operations are
+            # dropped: naming the instant the file holds is still naming it.
+            names_updated_at = "updated_at" in updates
             for op in [*_request_operations(updates), *(ops or [])]:
                 resolved = self._resolve_operation(
                     entry, entry_id, kb_config, file_values, op, restrict, merge_spellings
                 )
+                if not names_updated_at and _op_names_field(
+                    entry, getattr(resolved, "path", None), "updated_at"
+                ):
+                    names_updated_at = True
                 if isinstance(resolved, Set):
                     if _same_instant_as_file(file_values, resolved.path, resolved.value):
                         continue  # the instant the file holds, in another spelling (decision 3)
@@ -2737,7 +2745,9 @@ class KBService:
                 # The file is this KB's: its parser's words go to a reader of it.
                 new_text, _report = apply(text, all_ops, span, origin=kb_origin(kb_config.name))
                 changed = new_text != text
-                if changed and "updated_at" in file_values and "updated_at" not in updates:
+                # A request that names `updated_at` in any operation (a field,
+                # an unset, a `Set` op) gets the file it asked for (#2132).
+                if changed and "updated_at" in file_values and not names_updated_at:
                     stamp = _updated_at_stamp(
                         file_values["updated_at"], _raw_scalar(split.text, "updated_at")
                     )
@@ -6211,6 +6221,20 @@ def _plain_value(value: Any) -> Any:
     if isinstance(value, list | tuple):
         return [_plain_value(v) for v in value]
     return value
+
+
+def _op_names_field(entry: Any, path: Any, field: str) -> bool:
+    """Whether an operation's path denotes ``field`` for the entry's type
+    (``field_at``: an alias or ``metadata.field`` counts; a path it rejects
+    names nothing)."""
+    from ..schema.field_aliases import field_at
+
+    if not path:
+        return False
+    try:
+        return field_at(type(entry), entry.entry_type, path)[0] == field
+    except ValueError:
+        return False
 
 
 #: The ``updated_at`` bookkeeping lives with the write path (rename stamps it

@@ -1874,9 +1874,12 @@ def resolve_config_source(start: Path | None = None) -> tuple[Path, bool]:
     here = (start or Path.cwd()).resolve()
     for candidate in (here, *here.parents):
         local = candidate / LOCAL_CONFIG_DIRNAME
-        if (local / "config.yaml").is_file():
-            local = local.resolve()
-            return local, local == home
+        try:
+            if (local / "config.yaml").is_file():
+                local = local.resolve()
+                return local, local == home
+        except OSError:
+            continue
     return home, True
 
 

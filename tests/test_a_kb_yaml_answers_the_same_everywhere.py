@@ -481,6 +481,32 @@ def _walk_mcp(world) -> dict[str, tuple[str | None, bool]]:
     return answers
 
 
+#: The control walk's answers, cached once per slice (CLI) and once per
+#: module (MCP): the control world is built the same way for every case, so
+#: its answers depend only on the slice (``part``), not on the kind (#2119,
+#: part A). The broken walk still runs per case, so a regression in how a
+#: refused kb.yaml is handled still fails the case.
+_CONTROL_CLI: dict[int, dict[str, tuple[str | None, bool]]] = {}
+_CONTROL_MCP: dict[str, tuple[str | None, bool]] | None = None
+
+
+def _control_cli_walk(control_factory, part: int) -> dict[str, tuple[str | None, bool]]:
+    """The control side of the CLI walk, run once per slice: every case of a
+    slice shares the same control world, so the answers are the same. The
+    world is built only on the first call for a slice."""
+    if part not in _CONTROL_CLI:
+        _CONTROL_CLI[part] = _walk_cli(control_factory(), None, restore=lambda: None, part=part)
+    return _CONTROL_CLI[part]
+
+
+def _control_mcp_walk(control_factory) -> dict[str, tuple[str | None, bool]]:
+    """The control side of the MCP walk, run once: it has no slice."""
+    global _CONTROL_MCP
+    if _CONTROL_MCP is None:
+        _CONTROL_MCP = _walk_mcp(control_factory())
+    return _CONTROL_MCP
+
+
 def _differences(control: dict, broken: dict) -> list[tuple[str, object, object]]:
     """Where the broken world answered otherwise than the control world: a
     different top-level error code (any code, the KB's refusal or another), or
@@ -498,7 +524,11 @@ def _differences(control: dict, broken: dict) -> list[tuple[str, object, object]
 @pytest.fixture
 def two_worlds(tmp_path, monkeypatch):
     """A control world and a broken one, built alike, so the commands each
-    walk runs change both the same way; only bad's kb.yaml differs."""
+    walk runs change both the same way; only bad's kb.yaml differs.
+
+    The control world is built lazily, on the first control walk: the
+    control answers are cached per slice (``_CONTROL_CLI``/``_CONTROL_MCP``),
+    so most cases never need a control world at all."""
     # The walks run commands that write relative to the working directory
     # (an export's default folder): run them where nothing is kept.
     (tmp_path / "cwd").mkdir()
@@ -507,12 +537,19 @@ def two_worlds(tmp_path, monkeypatch):
     (tmp_path / "broken").mkdir()
     # bad's entry has an id no placeholder (``x``) names: a command looking
     # up an id compares the same lookup in both worlds.
-    control, _, _ = _two_kbs(tmp_path / "control", bad_id="only-in-bad")
     broken, _, bad = _two_kbs(tmp_path / "broken", bad_id="only-in-bad")
+    control_holder: list = []
+
+    def _control():
+        if not control_holder:
+            control_holder.append(_two_kbs(tmp_path / "control", bad_id="only-in-bad")[0])
+        return control_holder[0]
+
     try:
-        yield control, broken, bad
+        yield _control, broken, bad
     finally:
-        control.close()
+        if control_holder:
+            control_holder[0].close()
         broken.close()
 
 
@@ -522,9 +559,9 @@ def test_no_cli_command_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, part, two
     """Every CLI command that spans the KBs answers with one KB's kb.yaml
     refused as it answers with that kb.yaml good: the control run is the
     expected side. One slice of the command list per case (``CLI_SLICES``)."""
-    control_world, broken_world, bad = two_worlds
+    control_factory, broken_world, bad = two_worlds
     _make(kind, bad)
-    control = _walk_cli(control_world, None, restore=lambda: None, part=part)
+    control = _control_cli_walk(control_factory, part)
     broken = _walk_cli(broken_world, bad, restore=lambda: None, part=part)
     assert len(control) > 20, sorted(control)  # the slice found its commands
     assert _differences(control, broken) == []
@@ -534,9 +571,9 @@ def test_no_cli_command_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, part, two
 @pytest.mark.parametrize("kind", REFUSED_KINDS)
 def test_no_mcp_tool_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, two_worlds):
     """The same for every MCP tool that does not require ``kb_name``."""
-    control_world, broken_world, bad = two_worlds
+    control_factory, broken_world, bad = two_worlds
     _make(kind, bad)
-    control = _walk_mcp(control_world)
+    control = _control_mcp_walk(control_factory)
     broken = _walk_mcp(broken_world)
     assert len(control) > 50, sorted(control)
     assert _differences(control, broken) == []
