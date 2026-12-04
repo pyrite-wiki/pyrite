@@ -95,3 +95,21 @@ def test_an_invalid_value_is_refused_and_changes_nothing(world, tool, args, fiel
     result = _call(world, tool, entry_id="sample-article", **args)
     assert result.get("error"), result
     assert f"{field}: {before}" in _on_disk(world)
+
+
+@pytest.mark.parametrize(
+    "tool,args",
+    [("wiki_protect", {"level": "full"}), ("wiki_assess_quality", {"quality": "C"})],
+)
+def test_write_refusal_reaches_the_boundary_with_its_code(world, monkeypatch, tool, args):
+    from pyrite.exceptions import StorageBusyError
+    from pyrite.services.kb_service import KBService
+
+    def busy(self, *a, **kw):
+        raise StorageBusyError("database is locked: /secret/path/index.db")
+
+    monkeypatch.setattr(KBService, "update_entry", busy)
+    result = _call(world, tool, entry_id="sample-article", **args)
+    assert result["retryable"] is True, result
+    assert result["error_code"] != "INTERNAL", result
+    assert "/secret/path" not in str(result), result

@@ -385,12 +385,14 @@ class EncyclopediaPlugin:
         entry_id, kb_name = args["entry_id"], args["kb_name"]
         if kb_service.get_entry(entry_id, kb_name, readable_kbs={kb_name}) is None:
             return {"error": f"Entry not found: {entry_id}"}
-        try:
-            kb_service.update_entry(entry_id, kb_name, **{field: value})
-        except Exception as e:
-            return {"error": f"Could not set {field} on {entry_id}: {e}"}
-        stored = kb_service.get_entry(entry_id, kb_name, readable_kbs={kb_name}) or {}
-        return {"entry_id": entry_id, field: stored.get(field)}
+        # A refusal (read-only KB, lock timeout, validation) is a PyriteError:
+        # let it reach the MCP error boundary, which renders its code,
+        # retryable flag and suggestion without leaking internal text.
+        updated = kb_service.update_entry(entry_id, kb_name, **{field: value})
+        stored = getattr(updated, field, None)
+        if stored is None:
+            return {"error": f"Could not read back {field} on {entry_id} after writing it"}
+        return {"entry_id": entry_id, field: stored}
 
     def _mcp_assess_quality(self, args: dict[str, Any]) -> dict[str, Any]:
         """Set an article's quality level; the field is written to the entry."""
