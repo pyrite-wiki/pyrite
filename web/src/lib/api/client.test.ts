@@ -328,4 +328,29 @@ describe('ApiClient', () => {
 			expect(handler).not.toHaveBeenCalled();
 		});
 	});
+
+	describe('request merges caller headers with the JSON default (#2151)', () => {
+		it('sends a caller header and Content-Type together', async () => {
+			mockFetch.mockResolvedValueOnce(jsonResponse({}));
+			await api['request']('/api/kbs', { headers: { 'X-Test': '1' } });
+			const headers = new Headers(mockFetch.mock.calls[0][1].headers);
+			expect(headers.get('X-Test')).toBe('1');
+			expect(headers.get('Content-Type')).toBe('application/json');
+		});
+
+		it('keeps a Content-Type the caller sets', async () => {
+			mockFetch.mockResolvedValueOnce(jsonResponse({}));
+			await api['request']('/api/kbs', { headers: { 'Content-Type': 'text/plain' } });
+			const headers = new Headers(mockFetch.mock.calls[0][1].headers);
+			expect(headers.get('Content-Type')).toBe('text/plain');
+		});
+
+		it('still sends Content-Type and cookies when no headers are given', async () => {
+			mockFetch.mockResolvedValueOnce(jsonResponse({}));
+			await api.listKBs();
+			const init = mockFetch.mock.calls[0][1];
+			expect(new Headers(init.headers).get('Content-Type')).toBe('application/json');
+			expect(init.credentials).toBe('include');
+		});
+	});
 });
