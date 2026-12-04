@@ -762,3 +762,131 @@ class TestOverlayRefsAndEdges:
         finally:
             main_db.close()
             diff_db.close()
+
+
+class TestOverlayCountMatchesList:
+    """count_entries equals len(list_entries) under every filter (#2150)."""
+
+    def _overlay(self, tmp_path):
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        _insert_entry(main_db, "m-open", "test", "Open", status="open", importance=8)
+        _insert_entry(main_db, "m-done", "test", "Done", status="done", importance=2)
+        _insert_entry(main_db, "m-low", "test", "Low", status="open", importance=1)
+        # The diff edits a main entry (same id) and adds a new one.
+        _insert_entry(diff_db, "m-open", "test", "Open edited", status="open", importance=8)
+        _insert_entry(diff_db, "d-new", "test", "New", status="open", importance=9)
+        # The diff moves a main entry into the filtered set.
+        _insert_entry(diff_db, "m-done", "test", "Reopened", status="open", importance=7)
+        return main_db, diff_db, OverlaySearchBackend(main_db._backend, diff_db._backend)
+
+    @pytest.mark.parametrize(
+        "filters",
+        [
+            {},
+            {"status": "open"},
+            {"status": "done"},
+            {"min_importance": 5},
+            {"status": "open", "min_importance": 5},
+            {"include_archived": True},
+        ],
+    )
+    def test_count_equals_list_length(self, tmp_path, filters):
+        main_db, diff_db, overlay = self._overlay(tmp_path)
+        try:
+            listed = overlay.list_entries(kb_name="test", limit=0, **filters)
+            assert overlay.count_entries(kb_name="test", **filters) == len(listed)
+        finally:
+            main_db.close()
+            diff_db.close()
+
+    def test_filtered_count_value(self, tmp_path):
+        main_db, diff_db, overlay = self._overlay(tmp_path)
+        try:
+            # m-open, d-new and the reopened m-done; m-low is below the floor.
+            assert overlay.count_entries(kb_name="test", min_importance=5) == 3
+            assert overlay.count_entries(kb_name="test", status="open") == 4
+        finally:
+            main_db.close()
+            diff_db.close()
+
+
+class TestOverlayDeleteTombstone:
+    """Deleting a main entry in the change set hides it everywhere (#2150)."""
+
+    @pytest.fixture
+    def dbs(self, tmp_path):
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        _insert_entry(main_db, "keep", "test", "Keep", tags=["shared"])
+        _insert_entry(main_db, "gone", "test", "Gone", tags=["shared"], body="zebra")
+        overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+        yield main_db, diff_db, overlay
+        main_db.close()
+        diff_db.close()
+
+    def test_deleted_main_entry_is_hidden_from_every_read(self, dbs):
+        main_db, _diff_db, overlay = dbs
+        assert overlay.delete_entry("gone", "test") is True
+
+        assert overlay.get_entry("gone", "test") is None
+        assert overlay.get_entries([("gone", "test"), ("keep", "test")])[0]["id"] == "keep"
+        assert [e["id"] for e in overlay.list_entries(kb_name="test", limit=0)] == ["keep"]
+        assert overlay.count_entries(kb_name="test") == 1
+        assert overlay.search("zebra", kb_name="test") == []
+        assert [e["id"] for e in overlay.search_by_tag("shared", "test")] == ["keep"]
+        # Main is untouched.
+        assert main_db._backend.get_entry("gone", "test") is not None
+
+    def test_tombstone_survives_a_new_overlay_over_the_same_diff(self, dbs):
+        main_db, diff_db, overlay = dbs
+        overlay.delete_entry("gone", "test")
+        again = OverlaySearchBackend(main_db._backend, diff_db._backend)
+        assert again.get_entry("gone", "test") is None
+
+    def test_reupsert_clears_the_tombstone(self, dbs):
+        _main_db, diff_db, overlay = dbs
+        overlay.delete_entry("gone", "test")
+        _insert_entry(diff_db, "gone", "test", "Back again")
+        assert overlay.get_entry("gone", "test")["title"] == "Back again"
+        assert overlay.count_entries(kb_name="test") == 2
+        # Deleting the diff's copy hides it again rather than exposing main's.
+        overlay.delete_entry("gone", "test")
+        assert overlay.get_entry("gone", "test") is None
+
+    def test_deleting_an_unknown_entry_returns_false(self, dbs):
+        _main_db, _diff_db, overlay = dbs
+        assert overlay.delete_entry("nope", "test") is False
+        assert overlay.count_entries(kb_name="test") == 2
+
+    def test_delete_through_worktree_db_hides_the_entry(self, dbs):
+        main_db, diff_db, _overlay = dbs
+        wt = WorktreeDB(main_db, diff_db)
+        wt.delete_entry("gone", "test")
+        assert wt.get_entry("gone", "test") is None
+
+
+class TestOverlayMergeIsNotCapped:
+    """The merge reads every row, not a fixed window (#2150)."""
+
+    def test_rows_beyond_one_page_are_all_merged(self, tmp_path, monkeypatch):
+        from pyrite.storage.backends import overlay_backend
+
+        monkeypatch.setattr(overlay_backend, "_MERGE_PAGE_SIZE", 4)
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        try:
+            for i in range(11):
+                _insert_entry(main_db, f"m{i:02d}", "test", f"Main {i}", body="needle")
+            for i in range(6):
+                _insert_entry(diff_db, f"d{i:02d}", "test", f"Diff {i}", body="needle")
+            _insert_entry(diff_db, "m00", "test", "Main 0 edited", body="needle")
+
+            overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+            assert len(overlay.list_entries(kb_name="test", limit=0)) == 17
+            assert overlay.count_entries(kb_name="test") == 17
+            assert len(overlay.search("needle", kb_name="test", limit=0)) == 17
+            assert len(overlay.list_entries(kb_name="test", limit=5, offset=14)) == 3
+        finally:
+            main_db.close()
+            diff_db.close()
