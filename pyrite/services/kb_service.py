@@ -51,7 +51,7 @@ from ..exceptions import (
     refusal_fields,
 )
 from ..models import Entry
-from ..models.base import _timestamp_instant
+from ..models.base import _is_blank_title, _timestamp_instant
 from ..models.core_types import as_stored_text, id_text, read_entry_id
 from ..models.factory import build_entry
 from ..plugins.context import PluginContext
@@ -1734,7 +1734,7 @@ class KBService:
         entry_type = named_type or file_type or "note"
         self._refuse_type_that_is_not_a_plain_name(entry_type)
         title = fields.pop("title", None)
-        if not title or (isinstance(title, str) and not title.strip()):
+        if _is_blank_title(title):
             rows = [{"field": "title", "rule": "required", "message": "title is required"}]
             raise ValidationError(
                 "title is required", errors=rows, suggestion=_validation_suggestion(rows)
