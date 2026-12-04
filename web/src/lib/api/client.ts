@@ -130,13 +130,14 @@ class ApiClient {
 
 	private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
 		const url = `${this.baseUrl}${path}`;
+		// Caller headers add to the JSON default; `headers` goes after the
+		// `...options` spread so it is not replaced by `options.headers` (#2151).
+		const headers = new Headers(options.headers);
+		if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
 		const res = await fetch(url, {
-			headers: {
-				'Content-Type': 'application/json',
-				...options.headers
-			},
 			credentials: 'include',
-			...options
+			...options,
+			headers
 		});
 
 		if (!res.ok) {
