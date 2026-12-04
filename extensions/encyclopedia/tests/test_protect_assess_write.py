@@ -1,0 +1,115 @@
+"""`wiki_protect` and `wiki_assess_quality` write the field they report (#2148)."""
+
+from __future__ import annotations
+
+import pytest
+
+from pyrite.config import KBConfig
+from tests._world import build_world
+
+KB = "wiki"
+ARTICLE = """---
+id: sample-article
+type: article
+title: Sample Article
+quality: stub
+protection_level: none
+---
+Body text.
+"""
+
+
+@pytest.fixture
+def world(tmp_path):
+    w = build_world(
+        tmp_path,
+        kbs=[KBConfig(name=KB, path=tmp_path / KB, kb_type="encyclopedia")],
+        rest=False,
+    )
+    w.add_entry(KB, ARTICLE, filename="sample-article.md")
+    yield w
+    w.close()
+
+
+def _call(world, tool, **args):
+    return world.mcp(tier="admin")._dispatch_tool(tool, {"kb_name": KB, **args})
+
+
+def _on_disk(world) -> str:
+    return (world.kb_path(KB) / "sample-article.md").read_text()
+
+
+def test_protect_writes_the_level_to_the_file_and_index(world):
+    result = _call(world, "wiki_protect", entry_id="sample-article", level="full")
+    assert "error" not in result, result
+    assert result["protected"] is True
+    assert "protection_level: full" in _on_disk(world)
+    assert "Body text." in _on_disk(world)
+
+    from pyrite.services.kb_service import KBService
+    from pyrite.storage.database import PyriteDB
+
+    db = PyriteDB(world.config.settings.index_path)
+    world.track_db(db)
+    entry = KBService(world.config, db).get_entry("sample-article", KB, readable_kbs={KB})
+    assert entry["protection_level"] == "full"
+
+
+def test_assess_quality_writes_the_quality_to_the_file(world):
+    result = _call(world, "wiki_assess_quality", entry_id="sample-article", quality="C")
+    assert "error" not in result, result
+    assert result["assessed"] is True
+    assert result["quality"] == "C"
+    assert "quality: C" in _on_disk(world)
+
+
+def test_assess_quality_the_article_does_not_qualify_for_is_refused(world):
+    result = _call(world, "wiki_assess_quality", entry_id="sample-article", quality="GA")
+    assert result.get("error"), result
+    assert not result.get("assessed")
+    assert "quality: stub" in _on_disk(world)
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "flag"),
+    [
+        ("wiki_protect", {"level": "full"}, "protected"),
+        ("wiki_assess_quality", {"quality": "GA"}, "assessed"),
+    ],
+)
+def test_a_missing_entry_is_an_error_and_not_reported_done(world, tool, args, flag):
+    result = _call(world, tool, entry_id="no-such-article", **args)
+    assert result.get("error"), result
+    assert not result.get(flag)
+    assert not (world.kb_path(KB) / "no-such-article.md").exists()
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "field", "before"),
+    [
+        ("wiki_protect", {"level": "bogus"}, "protection_level", "none"),
+        ("wiki_assess_quality", {"quality": "bogus"}, "quality", "stub"),
+    ],
+)
+def test_an_invalid_value_is_refused_and_changes_nothing(world, tool, args, field, before):
+    result = _call(world, tool, entry_id="sample-article", **args)
+    assert result.get("error"), result
+    assert f"{field}: {before}" in _on_disk(world)
+
+
+@pytest.mark.parametrize(
+    "tool,args",
+    [("wiki_protect", {"level": "full"}), ("wiki_assess_quality", {"quality": "C"})],
+)
+def test_write_refusal_reaches_the_boundary_with_its_code(world, monkeypatch, tool, args):
+    from pyrite.exceptions import StorageBusyError
+    from pyrite.services.kb_service import KBService
+
+    def busy(self, *a, **kw):
+        raise StorageBusyError("database is locked: /secret/path/index.db")
+
+    monkeypatch.setattr(KBService, "update_entry", busy)
+    result = _call(world, tool, entry_id="sample-article", **args)
+    assert result["retryable"] is True, result
+    assert result["error_code"] != "INTERNAL", result
+    assert "/secret/path" not in str(result), result
