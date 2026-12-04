@@ -233,6 +233,14 @@ def _no_embedding_model_unless_marked(request, monkeypatch):
     """
     if request.node.get_closest_marker("embeddings"):
         monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+        try:
+            import huggingface_hub.constants as hf_constants
+        except ImportError:
+            pass
+        else:
+            # huggingface_hub reads this once at import; the env alone is not
+            # enough in an xdist worker that imported it for an earlier test.
+            monkeypatch.setattr(hf_constants, "HF_HUB_OFFLINE", False, raising=False)
         return
     from pyrite.services import embedding_service
 
