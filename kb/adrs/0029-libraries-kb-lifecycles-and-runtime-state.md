@@ -24,6 +24,15 @@ links:
 > 2 to 4's libraries, leases and state tables are still unimplemented (0.26 by
 > their own phasing). Evidence: `kb/designs/adr-audit-2026-10.md`.
 
+> **Historical note (2026-12-03).** The 0.26 phasing below did not happen:
+> at v0.26.5 there is no `pyrite library` command (`pyrite library` is "No such
+> command"), no per-library databases, no claim leases (a stale claim is
+> released by hand with `pyrite task reset`) and no registry of state tables. What stands
+> is the direction (durable versus ephemeral KBs, runtime state is not
+> content, section 5's absorption of [[adr-0003]]) and the parts [[adr-0039]]
+> and [[adr-0042]] restated. Whether sections 2 to 4 are still the plan, or
+> should return to `proposed`, is the maintainer's call.
+
 ## Context
 
 Every recurrent field bug traces to derived state diverging from its

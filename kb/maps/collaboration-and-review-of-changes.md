@@ -31,7 +31,7 @@ is off. That decision is not yet in an accepted ADR or in the code.
    merge queue, no GitHub dependency. **decided, built, contradicted**
    [[adr-0024]]; its permissions section is contradicted by [[adr-0037]].
 3. Fork per user, GitHub PRs, org hierarchy: kept only as the future
-   cross-instance design. **decided** [[adr-0018]], superseded in part.
+   cross-instance design. **superseded** [[adr-0018]] (by [[adr-0024]]).
 4. A user worktree is an ephemeral KB leased to a user session; promote is the
    admin merge; the diff index is an overlay; coordination KBs and runtime
    state are exempt from routing. **decided, direction only** [[adr-0029]]
