@@ -4,9 +4,15 @@ All tests use a mock LLM service — no real API calls.
 Uses shared fixtures from conftest.py.
 """
 
+import asyncio
 import json
+import time
+from contextlib import nullcontext
+from threading import Event
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -62,6 +68,134 @@ def _inject_llm(app, llm):
     from pyrite.server.api import get_llm_service
 
     app.dependency_overrides[get_llm_service] = lambda: llm
+
+
+@pytest.fixture
+def provider_app(pyrite_config):
+    from pyrite.server.api import get_read_kb_service
+
+    app = create_app(pyrite_config)
+    app.dependency_overrides[get_read_kb_service] = lambda: SimpleNamespace(
+        resolve_kb=lambda *args, **kwargs: None,
+        get_entry=lambda *args, **kwargs: {"title": "Test entry", "body": "Summarize this."},
+    )
+    yield app
+    app.state.pyrite_db.close()
+
+
+def _inject_sync_provider(provider_app, monkeypatch, provider, block, tokens):
+    from pyrite.config import Settings
+    from pyrite.services.llm_service import LLMService
+
+    llm = LLMService(Settings(ai_provider=provider, ai_model="test-model", ai_api_key="fake"))
+
+    def create(**kwargs):
+        block()
+        if provider == "anthropic":
+            return SimpleNamespace(content=[SimpleNamespace(text="answer")])
+        if kwargs.get("stream"):
+            response = MagicMock()
+            response.__iter__.return_value = (
+                SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=token))])
+                for token in tokens()
+            )
+            response.__enter__.return_value = response
+            return response
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="answer"))])
+
+    def stream(**kwargs):
+        block()
+        return nullcontext(SimpleNamespace(text_stream=tokens()))
+
+    if provider == "anthropic":
+        client = SimpleNamespace(messages=SimpleNamespace(create=create, stream=stream))
+        monkeypatch.setattr(llm, "_get_anthropic_client", lambda: client)
+    else:
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        monkeypatch.setattr(llm, "_get_openai_client", lambda: client)
+    _inject_llm(provider_app, llm)
+
+
+@pytest.mark.api
+@pytest.mark.parametrize(
+    "provider", ["anthropic", "openai", "gemini", "openrouter", "ollama", "local"]
+)
+@pytest.mark.parametrize("operation", ["complete", "stream"])
+def test_health_responds_during_provider_call(provider_app, monkeypatch, provider, operation):
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        health_done = Event()
+        provider_done = Event()
+
+        def block():
+            loop.call_soon_threadsafe(started.set)
+            deadline = time.monotonic() + 1
+            while not health_done.is_set() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            provider_done.set()
+
+        _inject_sync_provider(provider_app, monkeypatch, provider, block, lambda: iter(["answer"]))
+        transport = httpx.ASGITransport(app=provider_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            if operation == "complete":
+                path = "/api/ai/summarize"
+                payload = {"entry_id": "test-entry", "kb_name": "test-events"}
+            else:
+                path = "/api/ai/chat"
+                payload = {"messages": [{"role": "user", "content": "?"}]}
+            request = asyncio.create_task(client.post(path, json=payload))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=5)
+                health = await client.get("/health")
+                assert health.status_code == 200
+                assert not provider_done.is_set()
+                assert not request.done()
+            finally:
+                health_done.set()
+                response = await request
+            assert response.status_code == 200
+            assert "answer" in response.text
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.api
+@pytest.mark.parametrize("provider", ["anthropic", "openai"])
+@pytest.mark.control(reason="streaming must keep yielding chunks as they arrive")
+def test_chat_sends_sse_tokens_incrementally(provider_app, monkeypatch, provider):
+    first_sent = Event()
+
+    def tokens():
+        yield "first"
+        assert first_sent.is_set()
+        yield "second"
+
+    _inject_sync_provider(provider_app, monkeypatch, provider, lambda: None, tokens)
+
+    async def observe_send(scope, receive, send):
+        # ASGITransport buffers the body, so observe each SSE frame at ASGI send.
+        async def forward(message):
+            await send(message)
+            if b'"content": "first"' in message.get("body", b""):
+                first_sent.set()
+
+        await provider_app(scope, receive, forward)
+
+    async def exercise():
+        transport = httpx.ASGITransport(app=observe_send)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.post(
+                "/api/ai/chat", json={"messages": [{"role": "user", "content": "?"}]}
+            )
+        events = [json.loads(line[6:]) for line in response.text.splitlines() if line]
+        assert events == [
+            {"type": "token", "content": "first"},
+            {"type": "token", "content": "second"},
+            {"type": "done"},
+        ]
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.api

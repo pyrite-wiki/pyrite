@@ -12,6 +12,8 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
+from anyio import CancelScope, to_thread
+
 from ..config import Settings
 from ..exceptions import MissingOptionalDependencyError
 
@@ -158,9 +160,11 @@ class LLMService:
         if self._provider == "stub":
             return ""
         if self._provider == "anthropic":
-            return self._anthropic_complete(prompt, system, max_tokens, cache_system, kind)
+            return await to_thread.run_sync(
+                self._anthropic_complete, prompt, system, max_tokens, cache_system, kind
+            )
         if self._provider in self._OPENAI_COMPAT_PROVIDERS:
-            return self._openai_complete(prompt, system, max_tokens)
+            return await to_thread.run_sync(self._openai_complete, prompt, system, max_tokens)
         return ""
 
     async def stream(
@@ -173,16 +177,18 @@ class LLMService:
 
         See :meth:`complete` for ``cache_system`` semantics.
         """
-        if self._provider == "stub":
-            return
         if self._provider == "anthropic":
-            for chunk in self._anthropic_stream(prompt, system, cache_system):
-                yield chunk
+            chunks = self._anthropic_stream(prompt, system, cache_system)
+        elif self._provider in self._OPENAI_COMPAT_PROVIDERS:
+            chunks = self._openai_stream(prompt, system)
+        else:
             return
-        if self._provider in self._OPENAI_COMPAT_PROVIDERS:
-            for chunk in self._openai_stream(prompt, system):
+        try:
+            while (chunk := await to_thread.run_sync(next, chunks, None)) is not None:
                 yield chunk
-            return
+        finally:
+            with CancelScope(shield=True):
+                await to_thread.run_sync(chunks.close)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         """Produce embedding vectors for the given texts."""
@@ -192,7 +198,7 @@ class LLMService:
             # Anthropic does not have an embeddings API — fall back to empty
             return [[] for _ in texts]
         if self._provider in self._OPENAI_COMPAT_PROVIDERS:
-            return self._openai_embed(texts)
+            return await to_thread.run_sync(self._openai_embed, texts)
         return [[] for _ in texts]
 
     # -- Anthropic backend --------------------------------------------------
@@ -300,7 +306,6 @@ class LLMService:
             "model": self._settings.ai_model,
             "max_tokens": 1024,
             "messages": [{"role": "user", "content": prompt}],
-            "stream": True,
         }
         if system:
             kwargs["system"] = self._anthropic_system_arg(system, cache_system)
@@ -441,9 +446,10 @@ class LLMService:
             messages=messages,
             stream=True,
         )
-        for chunk in response:
-            if chunk.choices and chunk.choices[0].delta.content:
-                yield chunk.choices[0].delta.content
+        with response as chunks:
+            for chunk in chunks:
+                if chunk.choices and chunk.choices[0].delta.content:
+                    yield chunk.choices[0].delta.content
 
     def _openai_embed(self, texts: list[str]) -> list[list[float]]:
         client = self._get_openai_client()
