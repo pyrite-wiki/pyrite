@@ -134,9 +134,7 @@ class TestPipelineRefusalsCarryRows:
         updated = service.update_entry("padded", "ev", title="  Realer  ")
         assert updated.title == "  Realer  "
 
-    def test_an_update_of_another_field_keeps_a_whitespace_title_already_on_disk(
-        self, event_kb
-    ):
+    def test_an_update_of_another_field_keeps_a_whitespace_title_already_on_disk(self, event_kb):
         """A hand-edited whitespace title stays updatable on other fields (#2184).
 
         The pairing rule keeps it: the prior row and the new row match on
@@ -144,9 +142,7 @@ class TestPipelineRefusalsCarryRows:
         ("violation already on disk; kept") instead of refusing, and the file
         keeps its title.
         """
-        path = event_kb.add_entry(
-            "ev", '---\nid: ws\ntype: note\ntitle: "   "\n---\n\nBody\n'
-        )
+        path = event_kb.add_entry("ev", '---\nid: ws\ntype: note\ntitle: "   "\n---\n\nBody\n')
         service = KBService(event_kb.config, event_kb.db)
 
         written = service.update("ws", "ev", {"tags": ["kept"]})
