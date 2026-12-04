@@ -45,11 +45,10 @@ What this deliberately does:
       it.
   `<!-- runner: expect-text WORD -->`  after a ```bash block: WORD appears in
       its output (stdout or stderr). Repeat the line for more words.
-  `<!-- runner: seed FIXTURE_DIR TARGET_DIR -->`  stands in for a step only a
-      person with an agent can do (docs/tutorials/pyrite-in-20-minutes.md's
-      "ask Claude" steps): copies the fixture's files into TARGET_DIR (under the
-      current directory) and runs `pyrite index sync`, which is what the agent's
-      write would have done. The commands that CHECK the result still run.
+  `<!-- runner: seed FIXTURE_DIR TARGET_DIR -->`  copies the fixture's files into
+      TARGET_DIR (under the current directory), then runs `pyrite index sync`.
+      It stands in for an "Ask your agent" step in the wiki tutorial. The
+      commands that CHECK the result still run.
   `<!-- runner: health-kb NAME -->`  the KB whose `pyrite index health` rows
       must be clean at the end (default `my-research`, getting-started's).
 
