@@ -874,6 +874,30 @@ class TestOverlayDeleteTombstone:
         wt.delete_entry("gone", "test")
         assert wt.get_entry("gone", "test") is None
 
+    def test_diff_database_without_the_table_reads_as_no_tombstones(self, dbs):
+        _main_db, diff_db, overlay = dbs
+        with diff_db._backend._raw_cursor() as cur:
+            cur.execute("DROP TABLE IF EXISTS overlay_tombstone")
+            tables = cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'overlay_tombstone'"
+            ).fetchall()
+        assert tables == []
+        assert overlay._tombstones() == set()
+        assert overlay.get_entry("gone", "test") is not None
+        assert overlay.count_entries(kb_name="test") == 2
+        # Clearing a tombstone that was never recorded must not create the table.
+        # The first delete creates the table; a second overlay re-creating it is harmless.
+        overlay.delete_entry("gone", "test")
+        OverlaySearchBackend(_main_db._backend, diff_db._backend).delete_entry("keep", "test")
+        assert overlay._tombstones() == {("gone", "test"), ("keep", "test")}
+
+    def test_orphans_and_most_linked_hide_tombstoned_entries(self, dbs):
+        _main_db, _diff_db, overlay = dbs
+        assert {o["id"] for o in overlay.get_orphans("test", readable_kbs=None)} == {"keep", "gone"}
+        overlay.delete_entry("gone", "test")
+        assert {o["id"] for o in overlay.get_orphans("test", readable_kbs=None)} == {"keep"}
+        assert [r["id"] for r in overlay.get_most_linked("test", limit=1)] == ["keep"]
+
 
 class TestOverlayMergeIsNotCapped:
     """The merge reads every row, not a fixed window (#2150)."""

@@ -509,12 +509,14 @@ class OverlaySearchBackend:
         )
 
     def get_most_linked(self, kb_name: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
-        return self._main.get_most_linked(kb_name, limit)
+        # Ask for the tombstoned rows too, so dropping them leaves a full page.
+        rows = self._main.get_most_linked(kb_name, limit + len(self._tombstones()))
+        return self._without_tombstoned(rows)[:limit]
 
     def get_orphans(
         self, kb_name: str | None = None, *, readable_kbs: set[str] | None
     ) -> list[dict[str, Any]]:
-        return self._main.get_orphans(kb_name, readable_kbs=readable_kbs)
+        return self._without_tombstoned(self._main.get_orphans(kb_name, readable_kbs=readable_kbs))
 
     # ── tags → merge ────────────────────────────────────────────────
 
