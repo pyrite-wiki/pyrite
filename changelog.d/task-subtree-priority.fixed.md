@@ -1,0 +1,1 @@
+- Report each task’s priority, not its importance, in `task_subtree`.
