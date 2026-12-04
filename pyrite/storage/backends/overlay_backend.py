@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .protocol import DEFAULT_MIN_SIMILARITY
+from .protocol import DEFAULT_MIN_SIMILARITY, SemanticRows
 
 #: Rows requested per call when the merge pages through a half's results.
 #: The merge needs every row of both halves before it can order and slice, so
@@ -420,6 +420,15 @@ class OverlaySearchBackend:
         merged = self._merge_entry_lists(
             main, diff, key_fields=("id", "kb_name", "relation", "prefix")
         )
+        dead = self._tombstones()
+        if dead:
+            # Main's join still sees a tombstoned target; the overlay does not.
+            merged = [
+                {**row, "title": None, "entry_type": None, "resolved": False}
+                if (row.get("id"), row.get("kb_name")) in dead
+                else row
+                for row in merged
+            ]
         return self._resolve_over_both(merged, readable_kbs)
 
     def _resolve_over_both(
@@ -453,6 +462,9 @@ class OverlaySearchBackend:
         for half in (self._main, self._diff):
             for target, kbs in half.get_kbs_holding(ids, readable_kbs=readable_kbs).items():
                 names.setdefault(target, set()).update(kbs)
+        dead = self._tombstones()
+        for target, kbs in names.items():
+            kbs.difference_update({kb for kb in kbs if (target, kb) in dead})
         out = []
         for row in merged:
             if row.get("resolved", True):
@@ -611,11 +623,11 @@ class OverlaySearchBackend:
             include_archived=include_archived,
             non_empty=non_empty,
         )
-        return (
-            self._without_tombstoned(results)[:limit]
-            if limit
-            else self._without_tombstoned(results)
-        )
+        kept = self._without_tombstoned(results)
+        rows = SemanticRows(kept[:limit] if limit else kept)
+        # Keep main's "could not consider every candidate" signal (#668).
+        rows.capped = getattr(results, "capped", False)
+        return rows
 
     def has_embeddings(
         self, kb_name: str | None = None, kb_names: set[str] | list[str] | None = None

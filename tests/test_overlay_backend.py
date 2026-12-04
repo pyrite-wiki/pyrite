@@ -486,6 +486,20 @@ class TestOverlayResolved:
         row = self._row(overlay, "newone")
         assert row["resolved"] is False and row["resolved_in_kbs"] == []
 
+    def test_a_tombstoned_main_target_is_unresolved(self, dbs):
+        main_db, diff_db = dbs
+        _insert_entry(main_db, "oldone", "test", "Old one")
+        self._link(main_db, "source", "test", "oldone", "test")
+        overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+        assert self._row(overlay, "oldone")["resolved"] is True
+
+        overlay.delete_entry("oldone", "test")
+
+        row = self._row(overlay, "oldone")
+        assert row["resolved"] is False
+        assert row["title"] is None and row["entry_type"] is None
+        assert row["resolved_in_kbs"] == []
+
     def test_other_kbs_holding_the_id_are_named_from_both_halves_and_only_readable_ones(self, dbs):
         main_db, diff_db = dbs
         self._link(main_db, "source", "test", "widget", "test")
@@ -938,5 +952,27 @@ class TestOverlaySemanticTombstones:
             rows = overlay.search_semantic([0.0], kb_name="test", limit=1)
             assert [r["id"] for r in rows] == ["keep"]
             assert main.limits == [2]
+        finally:
+            diff_db.close()
+
+    def test_capped_flag_survives_tombstone_filtering(self, tmp_path):
+        from pyrite.storage.backends.protocol import SemanticRows
+
+        diff_db = _make_db(tmp_path / "diff.db")
+
+        class FakeMain:
+            def search_semantic(self, embedding, kb_name, limit, *args, **kwargs):
+                rows = SemanticRows(
+                    [{"id": "gone", "kb_name": "test"}, {"id": "k", "kb_name": "test"}]
+                )
+                rows.capped = True
+                return rows
+
+        try:
+            overlay = OverlaySearchBackend(FakeMain(), diff_db._backend)
+            overlay._add_tombstone("gone", "test")
+            rows = overlay.search_semantic([0.0], kb_name="test", limit=1)
+            assert isinstance(rows, SemanticRows) and rows.capped is True
+            assert [r["id"] for r in rows] == ["k"]
         finally:
             diff_db.close()
