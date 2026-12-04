@@ -549,7 +549,8 @@ def _plugin_tools_by_lowest_tier(registry, plugin) -> dict[str, tuple[dict, str]
     """
     if not hasattr(plugin, "get_mcp_tools"):
         return {}
-    return registry.plugin_mcp_tools_by_tier(plugin.name, ROLES[-1])
+    tools: dict[str, tuple[dict, str]] = registry.plugin_mcp_tools_by_tier(plugin.name, ROLES[-1])
+    return tools
 
 
 @router.get("/plugins")
