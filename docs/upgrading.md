@@ -237,8 +237,8 @@ show the refusal. Read them; run them only on the scratch KBs.
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t research -p ./my-kb --name my-kb --no-examples
-pyrite init -t research -p ./second --name second --no-examples
+pyrite init -t research -p ./my-kb --name my-kb
+pyrite init -t research -p ./second --name second
 ```
 
 ### 1. Before you upgrade

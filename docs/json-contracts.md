@@ -1066,7 +1066,7 @@ A refusal is JSON by default and one `ERROR [CODE]: message` line under `--forma
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./notes --name notes --no-examples
+pyrite init -t empty -p ./notes --name notes
 mkdir typed && printf 'name: typed\ntypes:\n  ticket:\n    description: A ticket\n    fields:\n      kind:\n        type: select\n        options: [bug, feature]\n' > typed/kb.yaml
 pyrite kb add ./typed --name typed
 pyrite create -k notes -t note --title "Hello" --body "First."
@@ -1104,7 +1104,7 @@ pyrite link hello nope -k notes
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./more --name more --no-examples
+pyrite init -t empty -p ./more --name more
 pyrite create -k more -t note --title "Hello" --body "Elsewhere."
 ```
 
