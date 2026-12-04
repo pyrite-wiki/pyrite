@@ -745,6 +745,12 @@ def kb_push(
         export_svc = ExportService(config, db)
         try:
             result = export_svc.push_kb(kb_name, remote=remote, branch=branch)
+        except NotAGitRepoError as e:
+            # The local CLI may show the KB's path; REST and MCP may not (#2098).
+            from ..utils.errors import cli_error_from
+
+            e.suggestion = e.local_suggestion
+            cli_error_from(e)
         except Exception as e:
             _kb_error(e)
 
