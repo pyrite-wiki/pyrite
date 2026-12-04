@@ -270,7 +270,7 @@ Tests carry no size marker yet.
 **Everything**
 
 Measured gate snapshots are recorded in [#1045](https://github.com/pyrite-wiki/pyrite/issues/1045)
-and the CI `shard-report` job. The #1045 groom records about 19,800 collected
+and the CI `shard-report` job. #1045 records about 19,800 collected
 ids at `3e350972`; its earlier 16,583-id gate recorded 1,240 seconds of
 4-vCPU shard time. Use the shard report to refresh counts and timings as the
 suite changes.
