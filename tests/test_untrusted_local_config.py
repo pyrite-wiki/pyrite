@@ -338,6 +338,7 @@ class TestWorktreeFlow:
 # ── the model loader itself ──────────────────────────────────────────────
 
 
+@pytest.mark.embeddings
 class TestModelLoader:
     @pytest.fixture
     def fake_sentence_transformer(self, monkeypatch):
