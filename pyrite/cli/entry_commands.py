@@ -1038,6 +1038,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             if dry_run:
                 console.print(f"  File: {escape(result['file_path'])}")
                 console.print("[yellow]Dry run — no files modified.[/yellow]")
+            _print_warnings(console, result.get("warnings") or [])
 
         if skipped or partial:
             return Outcome.partial(result, rich=rich)
