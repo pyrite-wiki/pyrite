@@ -242,7 +242,9 @@ register_search_command(app)
 
 @app.command("timeline")
 def timeline(
-    date_from: str = typer.Option(None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"),
+    date_from: str = typer.Option(
+        None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"
+    ),
     date_to: str = typer.Option(None, "--to", callback=_iso_date, help="End date (YYYY-MM-DD)"),
     min_importance: int = typer.Option(
         1, "--min-importance", min=1, max=10, help="Minimum importance (1-10)"
