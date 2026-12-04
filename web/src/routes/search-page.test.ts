@@ -80,3 +80,27 @@ describe('search result dates', () => {
 		expect(screen.queryByText('Invalid Date')).not.toBeInTheDocument();
 	});
 });
+
+describe('snippet highlighting keeps HTML entities intact (#2151)', () => {
+	function snippetHtml(snippet: string, query: string): string {
+		searchStore.query = query;
+		searchStore.results = [
+			{ id: 'e', kb_name: 'kb', entry_type: 'note', title: 'E', snippet, tags: [] }
+		];
+		const { container } = render(SearchPage);
+		return container.querySelector('mark')?.parentElement?.innerHTML ?? container.innerHTML;
+	}
+
+	it('does not match inside an escaped entity', () => {
+		const html = snippetHtml('Tom & Jerry', 'amp');
+		expect(html).not.toContain('<mark');
+		expect(screen.getByText('Tom & Jerry')).toBeInTheDocument();
+	});
+
+	it('marks a match and still escapes the snippet', () => {
+		const html = snippetHtml('<b>Tom</b> & Jerry', 'jerry');
+		expect(html).toContain('&lt;b&gt;Tom&lt;/b&gt; &amp; <mark');
+		expect(html).toContain('>Jerry</mark>');
+		expect(html).not.toContain('<b>');
+	});
+});
