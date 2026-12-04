@@ -139,7 +139,6 @@ blank means no name. These details apply equally to CLI and REST resolution.
 - `-f` as `--format`: spell `--format` explicitly. Leaves in 0.27.
 - `export --format`: use `export --target`. Leaves in 0.27.
 - `task status`: use `task get`. Leaves in 0.27.
-- Text as the default output of `pyrite kb commit`: pass `--format rich` to keep text, or `--format json`; with neither (and no `PYRITE_FORMAT`) it warns on stderr. JSON becomes the default in 0.27.
 - `db.conn`: use `db.session` for writes or `db.execute_sql()` for reads. Leaves in 0.28.
 - `FRONTMATTER_ALIASES`: declare `field_aliases` in the type's schema. Leaves in 0.28.
 - `pyrite sw standards`: emit a deprecation warning on stderr naming `0.28.0`. Use `pyrite sw validations` or `pyrite sw conventions` instead. Leaves in 0.28.0.
@@ -1533,8 +1532,9 @@ The CLI prints each skipped entry as `path (reason)` under "Left
 uncommitted", after a commit and after "No changes to commit" alike.
 
 **The outcome is data on every surface.** `pyrite kb commit` is on the
-outcome contract (see "Exit codes (CLI)"): `--format json` prints this same
-answer plus `outcome`, and the exit code follows what happened:
+outcome contract (see "Exit codes (CLI)"): the default JSON prints this
+same answer plus `outcome`. Pass `--format text` (alias of `rich`) for the
+human-readable answer. The exit code follows what happened:
 
 | What happened | REST / MCP answer | CLI `outcome` | CLI exit |
 |---|---|---|---|
@@ -2609,14 +2609,14 @@ checked against each command's Typer signature by
 | `import` | input file format, not output | Rich text, always |
 | `task create` | yes (shared; `-f` deprecated) | `json` |
 | `task get` | yes (shared; `-f` deprecated) | `json` |
+| `kb commit` | yes (shared) | `json` |
 
 `index sync` takes the shared option with no default (#1691): asked for
 nothing (no `--format`, no `PYRITE_FORMAT`), it answers as it did before it
 joined the contract: its result as text, a refusal as one `ERROR [CODE]` line,
 and a storage fault (`STORAGE_ERROR`) as the JSON error shape. An asked-for
-format applies to the whole answer. `kb commit` takes the shared option the
-same way in 0.26.x, and when no format is asked for it also prints a
-deprecation warning on stderr: 0.27 makes JSON its default.
+format applies to the whole answer. For `kb commit`, the default is JSON;
+`--format text` is an alias for `--format rich` on that command.
 
 A command with no `--format` prints its refusals as Rich text too, so branch
 on the exit code, not on JSON, until its module takes the shared option.

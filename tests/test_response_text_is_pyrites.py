@@ -228,7 +228,6 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
         "fixes public_message: no transport shows the cached text",
     ),
 }
-ALLOWED_SIZE = 2
 
 
 def _qualname(stack: list[str]) -> str:
@@ -839,9 +838,8 @@ def test_the_allow_list_only_shrinks() -> None:
         for site, (n, _why) in ALLOWED.items()
         if sites.get(site, 0) < n
     )
-    assert not stale, f"fixed, so lower or delete the entry and ALLOWED_SIZE: {stale}"
+    assert not stale, f"fixed, so delete the entry: {stale}"
     assert all(why.strip() for _n, why in ALLOWED.values()), "every entry carries a reason"
-    assert len(ALLOWED) == ALLOWED_SIZE, "the list only shrinks: lower ALLOWED_SIZE with it"
 
 
 def _imports_of(tree: ast.Module) -> set[str]:

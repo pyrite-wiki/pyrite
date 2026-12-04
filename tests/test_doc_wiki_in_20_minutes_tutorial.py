@@ -180,3 +180,98 @@ class TestTheShapes:
             if i not in sourced and not any(f"[[{s}]]" in text for s in sourced)
         ]
         assert not unsourced, unsourced
+
+
+# --- The agent half (#1667) -------------------------------------------------
+
+SKILLS = REPO / ".claude" / "skills"
+SEED = re.compile(r"<!-- runner: seed (\S+) (\S+) -->")
+DEMO_KBS = {"agile", "poppendiecks", "weinberg"}
+PAGE_KBS = {"cunningham", "cunningham-queue"}
+
+
+def _agent_steps() -> list[tuple[str, str, str]]:
+    """(heading, prompt, body) for each step with an `Ask your agent` prompt
+    that is a real prompt, not the loop step's placeholder."""
+    out = []
+    for heading, body in _steps(_text()):
+        if "**Ask your agent:**" not in body or "Prompt placeholder" in body:
+            continue
+        texts = [b for lang, b in FENCE.findall(body) if lang == "text"]
+        out.append((heading, texts[0], body))
+    return out
+
+
+class TestTheAgentPrompts:
+    def test_three_steps_have_a_prompt(self):
+        assert len(_agent_steps()) == 3
+
+    def test_every_prompt_forbids_commit_and_push(self):
+        weak = [h for h, prompt, _ in _agent_steps() if "Do not commit, do not push" not in prompt]
+        assert not weak, weak
+
+    def test_every_prompt_stays_out_of_the_demo(self):
+        """No prompt lets the agent write outside the figure's folders."""
+        loose = [
+            h
+            for h, prompt, _ in _agent_steps()
+            if "Write only" not in prompt and "Edit only" not in prompt
+        ]
+        assert not loose, loose
+
+    def test_a_named_skill_exists(self):
+        for heading, prompt, _ in _agent_steps():
+            for name in re.findall(r"\b(kb-[a-z-]+) skill", prompt):
+                assert (SKILLS / name / "SKILL.md").is_file(), (heading, name)
+
+    def test_the_populate_prompt_names_the_first_pass_that_the_skill_has(self):
+        prompt = next(p for h, p, _ in _agent_steps() if "kb-lifecycle" in p)
+        assert '"First pass"' in prompt
+        assert "## First pass" in (SKILLS / "kb-lifecycle" / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_the_tick_prompt_names_the_workers_verbs(self):
+        prompt = next(p for h, p, _ in _agent_steps() if "kb-research-worker" in p)
+        worker = WORKER.read_text(encoding="utf-8")
+        for verb in ("pyrite task start", "pyrite task list"):
+            assert verb in prompt and verb in worker
+
+    def test_the_populate_prompt_is_bounded_and_sourced(self):
+        prompt = next(p for h, p, _ in _agent_steps() if "kb-lifecycle" in p)
+        assert "at most 15 entries" in prompt
+        assert "`source` entry for every factual claim" in prompt
+        assert '"unverified"' in prompt
+
+    def test_named_kbs_are_the_pages_or_the_demos(self):
+        """`-k <name>` and `[[kb:...]]` in a prompt, and the sibling names it
+        links into, are KBs the page creates or the demo ships."""
+        for heading, prompt, _ in _agent_steps():
+            named = set(re.findall(r"-k ([a-z-]+)", prompt)) | set(
+                re.findall(r"\[\[([a-z-]+):", prompt)
+            )
+            assert named <= DEMO_KBS | PAGE_KBS, (heading, named)
+
+
+class TestTheFixturePathShownIsTheSeededPath:
+    """Invariant (#1667 groom): for each agent step, the path a reader without
+    an agent is told to copy is the path CI seeds."""
+
+    def test_every_agent_step_shows_the_cp_of_its_seed(self):
+        for heading, _, body in _agent_steps():
+            seeds = SEED.findall(body)
+            assert len(seeds) == 1, heading
+            fixture, target = seeds[0]
+            assert (REPO / fixture).is_dir(), (heading, fixture)
+            shown = [
+                line
+                for lang, block in FENCE.findall(body)
+                if lang == "text"
+                for line in block.splitlines()
+                if line.startswith("cp ")
+            ]
+            dest = target if target == "." else f"{target}/"
+            assert shown == [f"cp -r pyrite/{fixture}/. {dest}"], (heading, shown)
+
+    def test_the_shown_cp_is_in_a_text_block_so_the_runner_never_runs_it(self):
+        for heading, _, body in _agent_steps():
+            bash = "\n".join(b for lang, b in FENCE.findall(body) if lang == "bash")
+            assert "cp -r pyrite/tests/fixtures" not in bash, heading

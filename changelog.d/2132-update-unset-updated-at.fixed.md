@@ -1,0 +1,1 @@
+- `pyrite update --unset updated_at` (and MCP `kb_update` or REST update with `unset: ["updated_at"]`, or a `Set` of `updated_at` through `apply_operations`) no longer gets a fresh `updated_at` written back. An update that names `updated_at` in any operation keeps what was asked, so the file holds it; an update that does not name it still bumps it as before (#2132).

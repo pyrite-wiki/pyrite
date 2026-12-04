@@ -23,5 +23,5 @@ Follow-up to #380. tests/test_layer_boundaries.py counts every place a surface (
 - server/worktree_resolver.py: a service living under server/ (builds WorktreeDB overlays); move it to services/.
 
 ## Acceptance
-- [ ] Each moved reach removes its ALLOWLIST entry and lowers ALLOWLIST_SIZE in tests/test_layer_boundaries.py.
+- [ ] Each moved reach removes its ALLOWLIST entry in tests/test_layer_boundaries.py (the list is shrink-only; `scripts/check_ratchets_only_shrink.py` refuses a new row).
 - [ ] No behaviour change: the CLI JSON outputs and the REST responses are unchanged.

@@ -71,6 +71,13 @@ class TestGetSubtree:
         assert "grandchild-1" in ids
         assert "root-task" not in ids  # Root itself excluded
 
+    def test_subtree_reports_child_priority_instead_of_importance(self, dag_env):
+        svc = dag_env["svc"]
+        svc.create_task(kb_name="test", title="Urgent Child", parent="root-task", priority=9)
+
+        subtree = {node["id"]: node for node in svc.get_subtree("root-task", "test")}
+        assert subtree["urgent-child"]["priority"] == 9
+
     def test_leaf_has_empty_subtree(self, dag_env):
         svc = dag_env["svc"]
         result = svc.get_subtree("grandchild-1", "test")
