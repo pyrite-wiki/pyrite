@@ -223,15 +223,24 @@ def shared_server():
 
     The server build is ~1 s per id; the read-only cases share one server
     instead of building one each. The world is snapshotted at setup and
-    ``test_the_shared_server_is_unchanged_after_the_read_only_cases``, last
-    in this file, compares against it: a case that starts writing fails
-    there instead of silently changing a later case's world. Cases that
-    write keep the function-scoped ``server`` fixture.
+    compared in teardown, after the ``yield``: the check runs once per
+    worker, after every shared case on that worker, so it does not depend
+    on test order. A case that starts writing fails the fixture teardown
+    instead of silently changing a later case's world. Cases that write
+    keep the function-scoped ``server`` fixture.
     """
     kbs = [{"name": KB_A, "kb_type": "generic"}, {"name": KB_B, "kb_type": "generic"}]
     with mcp_server(kbs, tier="admin", extra_setup=_seed) as ctx:
-        ctx["snapshot"] = _snapshot(ctx)
+        files, index = _snapshot(ctx)
         yield ctx
+        assert _files(ctx) == files
+        after = _snapshot_index(ctx)
+        changed = {
+            t: (len(index.get(t, [])), len(after.get(t, [])))
+            for t in sorted(set(index) | set(after))
+            if index.get(t) != after.get(t)
+        }
+        assert not changed, f"the read-only cases changed the shared world: {changed}"
 
 
 def _id_params(schema: dict) -> set[str]:
@@ -903,21 +912,3 @@ def test_a_write_that_succeeds_lands_in_the_checked_kb(server, monkeypatch, tool
     if case.writes_file:
         after = _files(server)
         assert {p.parent.name for p in after if after[p] != before.get(p)} == {KB_B}, result
-
-
-def test_the_shared_server_is_unchanged_after_the_read_only_cases(shared_server):
-    """The read-only cases share one server (part B of #2119), so none of
-    them may write. The ``shared_server`` fixture snapshots the world's
-    files and index at setup; this test, last in the file, runs after every
-    read-only case and compares against it. A case that starts writing
-    fails here, naming the tables it changed, instead of silently changing
-    a later case's world."""
-    files, index = shared_server["snapshot"]
-    assert _files(shared_server) == files
-    after = _snapshot_index(shared_server)
-    changed = {
-        t: (len(index.get(t, [])), len(after.get(t, [])))
-        for t in sorted(set(index) | set(after))
-        if index.get(t) != after.get(t)
-    }
-    assert not changed, f"the read-only cases changed the shared world: {changed}"
