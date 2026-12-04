@@ -1734,7 +1734,7 @@ class KBService:
         entry_type = named_type or file_type or "note"
         self._refuse_type_that_is_not_a_plain_name(entry_type)
         title = fields.pop("title", None)
-        if not title:
+        if not title or (isinstance(title, str) and not title.strip()):
             rows = [{"field": "title", "rule": "required", "message": "title is required"}]
             raise ValidationError(
                 "title is required", errors=rows, suggestion=_validation_suggestion(rows)

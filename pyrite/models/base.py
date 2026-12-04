@@ -777,7 +777,7 @@ class Entry(ABC):
         errors: list[dict[str, Any]] = []
         if not self.id:
             errors.append({"field": "id", "rule": "required", "message": "Entry must have an ID"})
-        if not self.title:
+        if not self.title or (isinstance(self.title, str) and not self.title.strip()):
             errors.append(
                 {"field": "title", "rule": "required", "message": "Entry must have a title"}
             )

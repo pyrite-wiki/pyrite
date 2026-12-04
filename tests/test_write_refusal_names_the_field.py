@@ -110,6 +110,34 @@ class TestPipelineRefusalsCarryRows:
         ]
         assert exc.suggestion == "set title"
 
+    def test_a_create_with_a_whitespace_only_title_names_the_title(self, event_kb):
+        """A title of only spaces or a tab is refused like an empty one (#2184)."""
+        service = KBService(event_kb.config, event_kb.db)
+
+        for blank in ("   ", "\t"):
+            with pytest.raises(ValidationError) as caught:
+                service.create_entry("ev", "ws-title", blank, "note", "x")
+
+            exc = caught.value
+            assert exc.errors == [
+                {"field": "title", "rule": "required", "message": "title is required"}
+            ]
+            assert exc.suggestion == "set title"
+
+    def test_an_update_to_a_whitespace_only_title_names_the_title(self, event_kb):
+        """`update --title "   "` is refused like `update --title ""` (#2184)."""
+        service = KBService(event_kb.config, event_kb.db)
+        service.create_entry("ev", "real", "Real Title", "note", "x")
+
+        with pytest.raises(ValidationError) as caught:
+            service.update_entry("real", "ev", title="   ")
+
+        exc = caught.value
+        assert exc.errors == [
+            {"field": "title", "rule": "required", "message": "Entry must have a title"}
+        ]
+        assert exc.suggestion == "set title"
+
     @pytest.mark.parametrize(
         ("frontmatter", "field"), [("title: Has no type\n", "type"), ("type: note\n", "title")]
     )
