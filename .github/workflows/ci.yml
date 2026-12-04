@@ -272,6 +272,11 @@ jobs:
     needs: [changes, lint]
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # #2065: a test that loads the embedding model says so with the
+      # `embeddings` marker, which lifts this; anything else fails fast in
+      # conftest.py instead of holding the runner on a hub download.
+      HF_HUB_OFFLINE: "1"
     # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
     # bounds each test; this bounds the job.
     timeout-minutes: 45
