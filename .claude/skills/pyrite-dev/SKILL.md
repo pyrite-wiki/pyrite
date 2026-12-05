@@ -252,19 +252,21 @@ Use the CLI on your branch; never hand-edit frontmatter.
 Done means the whole theme, with evidence for every claim. Then, in order:
 
 1. **Diff your footprint**: `git diff --name-only origin/dev...HEAD`. A file on
-   the out-of-scope list is not yours: find how it got in.
+   the out-of-scope list (the groom's, your plan's, or the issue's) is not
+   yours: find how it got in.
 2. **Clean the history (optional).** The merge queue squashes each PR into one
    commit on `dev` (CONTRIBUTING, "Branches, hooks and pull requests"), so you
    need not rewrite anything. A tidy history helps review: you committed at
    every passing step, and the reviewer reads commits, not checkpoints. To
-   tidy it, rewrite the branch into the few commits the idea needs, each one coherent with a message that says why: `git fetch
-   origin dev`, `git rebase origin/dev`, note that head, then `git reset
-   --soft origin/dev` and recommit by explicit paths (or `git commit --fixup`
-   as you go and `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash
-   origin/dev`). `git diff <noted-head> HEAD` must be empty: the rewrite
-   changes history, never content. Then `git push --force-with-lease`. Only your own branch, only before the
-   PR is marked ready, and never once review has started. Skip this step if
-   whoever dispatched you says not to rewrite or force-push.
+   tidy it, rewrite the branch into the few commits the idea needs, each one
+   coherent with a message that says why: `git fetch origin dev`, `git rebase
+   origin/dev`, note that head, then `git reset --soft origin/dev` and
+   recommit by explicit paths (or `git commit --fixup` as you go and
+   `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash origin/dev`). `git diff
+   <noted-head> HEAD` must be empty: the rewrite changes history, never
+   content. Then `git push --force-with-lease`. Only your own branch, only
+   before the PR is marked ready, and never once review has started. Skip
+   this step if whoever dispatched you says not to rewrite or force-push.
 3. **Push**: run `scripts/pr-preflight` before pushing (ruff, changelog fragment, goldens, Python 3.11 scan, about a minute). In a cloud container, first run
    `python3 scripts/known_cloud_failures.py`, the reading path for
    `scripts/known-cloud-failures.json`. Compare exact test nodes; do not
