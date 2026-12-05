@@ -447,7 +447,7 @@ jobs:
         run: |
           printf '%s' "$PR_BODY" > /tmp/pr-body.txt
           python scripts/check_changelog_fragment.py \
-            --base "${{ github.event.pull_request.base.sha }}" \
+            --base "HEAD^1" \
             --head "${{ github.sha }}" \
             --body-file /tmp/pr-body.txt
 
@@ -641,7 +641,7 @@ jobs:
         continue-on-error: true
         run: |
           status=0
-          diff-cover coverage/coverage-*/coverage-*.xml --compare-branch=${{ github.event.pull_request.base.sha }} \
+          diff-cover coverage/coverage-*/coverage-*.xml --compare-branch="HEAD^1" \
             --fail-under=80 --format json:diff-cover.json,markdown:diff-cover.md || status=$?
           cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" || true
           if [ "$status" -ne 0 ]; then
@@ -1206,11 +1206,11 @@ jobs:
       - name: Compare with the known failures and the open issues
         if: ${{ !cancelled() }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          git show "$BASE_SHA:tests/experimental_known_failures.txt" > /tmp/base-known.txt 2>/dev/null \
+          git show "$BASE_REF:tests/experimental_known_failures.txt" > /tmp/base-known.txt 2>/dev/null \
             || rm -f /tmp/base-known.txt
           python scripts/experimental_ratchet.py check \
             --junit experimental.xml \
