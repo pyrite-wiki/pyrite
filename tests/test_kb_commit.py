@@ -623,7 +623,7 @@ def test_cli_commit_not_git_repo(tmp_path):
         )
 
     kb_path = tmp_path / "kb"
-    made = run("init", "-t", "research", "-p", str(kb_path), "-n", "alpha", "--no-examples")
+    made = run("init", "-t", "research", "-p", str(kb_path), "-n", "alpha")
     assert made.returncode == 0, made.stdout + made.stderr
 
     out = run("kb", "commit", "-k", "alpha", "-m", "x", "--format", "json")
