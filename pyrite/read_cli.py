@@ -13,6 +13,7 @@ from rich.table import Table
 
 from .cli.context import ROW_COUNT_MAX, open_index_db, require_kb
 from .cli.output import (
+    _iso_date,
     cli_console,
     path_line,
     print_rich_entry_warnings,
@@ -22,7 +23,7 @@ from .cli.output import (
 from .cli.output import (
     format_output as _shared_format_output,
 )
-from .cli.search_commands import _iso_date, register_search_command
+from .cli.search_commands import register_search_command
 from .config import current_config_file, load_config
 from .exceptions import PyriteError, refusal_fields
 from .logging import configure_entry_point_logging, logging_epilog

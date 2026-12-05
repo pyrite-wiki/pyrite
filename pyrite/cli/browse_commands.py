@@ -15,13 +15,13 @@ from ..services.access_policy import UNSCOPED
 from ..services.read_shaping import parse_cli_fields, project_fields
 from .context import ROW_COUNT_MAX, cli_context, require_kb
 from .output import (
+    _iso_date,
     cli_console,
     output_format_choice,
     print_rich_entry_warnings,
     timeline_table,
     validate_output_format,
 )
-from .search_commands import _iso_date
 
 console = cli_console()
 

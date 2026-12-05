@@ -73,3 +73,31 @@ def test_a_real_date_range_still_filters(world, program):
     assert _ids(_timeline(world, program, "--to", "2026-03-04")) == ["big-meeting"]
     assert _ids(_timeline(world, program, "--to", "2026-03-03")) == []
     assert _ids(_timeline(world, program, "--from", "2026-03-05")) == []
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize("program", ["pyrite", "pyrite-read"])
+def test_a_from_after_the_to_is_allowed_and_matches_nothing(world, program):
+    assert _ids(_timeline(world, program, "--from", "2026-06-01", "--to", "2026-01-01")) == []
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize("program", ["pyrite", "pyrite-read"])
+def test_an_option_given_twice_uses_the_last_value_and_still_validates_it(world, program):
+    # The last --from wins, as for any click option, and it is checked like a single one.
+    assert _ids(_timeline(world, program, "--from", "2026-06-01", "--from", "2026-03-04")) == [
+        "big-meeting"
+    ]
+    res = _timeline(world, program, "--from", "2026-03-04", "--from", "bogus")
+    assert res.exit_code == 2, res.output
+    assert "--from" in unstyle(res.output)
+
+
+@pytest.mark.cli
+@pytest.mark.parametrize("program", ["pyrite", "pyrite-read"])
+def test_when_both_options_are_bad_the_first_one_parsed_is_named(world, program):
+    res = _timeline(world, program, "--from", "bogus", "--to", "also-bad")
+    assert res.exit_code == 2, res.output
+    plain = unstyle(res.output)
+    assert "--from" in plain
+    assert "--to" not in plain
