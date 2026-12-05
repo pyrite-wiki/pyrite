@@ -75,7 +75,8 @@ def test_the_anchors_other_docs_link_still_resolve(anchor):
 )
 def test_every_report_field_the_loop_reads_is_kept(field):
     report = _section("Finishing: the report")
-    assert re.search(rf"^{re.escape(field)}", report, re.M), field
+    # Anywhere on a line: the old report put `Worktree:` after `Branch:`.
+    assert re.search(rf"(^|\s){re.escape(field)}", report, re.M), field
 
 
 @pytest.mark.control(reason="pins wording that existed before #2129")
@@ -89,7 +90,9 @@ def test_before_you_build_keeps_the_groom_steps_the_loop_cites():
         'When the property says "every" or "all"',
         "Run the tests before you change anything.",
     ):
-        assert phrase in re.sub(r"\s+", " ", before) or phrase in before, phrase
+        # Wrapped and case-folded: the steps became conditional, so a
+        # sentence may now start mid-line ("If ..., test the groom's ...").
+        assert phrase.lower() in re.sub(r"\s+", " ", before).lower(), phrase
     assert HISTORY.exists()
 
 
