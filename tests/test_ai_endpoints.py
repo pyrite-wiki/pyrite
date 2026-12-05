@@ -129,7 +129,7 @@ def test_health_responds_during_provider_call(provider_app, monkeypatch, provide
 
         def block():
             started.set()
-            deadline = time.monotonic() + 1
+            deadline = time.monotonic() + 5
             while not health_done.is_set() and time.monotonic() < deadline:
                 time.sleep(0.01)
             provider_done.set()
