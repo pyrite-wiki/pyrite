@@ -141,6 +141,18 @@ def _parse_link_option(spec: str) -> tuple[str, str]:
     return target, relation
 
 
+def _parse_tags_option(value: str) -> list[str]:
+    """One ``--tags`` value as a list of tags, with empty items dropped (#2183).
+
+    The value splits on commas and each item is stripped; an item that is
+    empty after stripping is not a tag, so ``"a,,b"`` gives ``["a", "b"]``
+    and ``""`` gives ``[]``. The other comma-split options already drop
+    empty items this way (``extension_commands.py``, ``kb_commands.py``);
+    ``--tags`` was the one that did not, and wrote an empty-string tag.
+    """
+    return [t.strip() for t in value.split(",") if t.strip()]
+
+
 class _EntryBodySourceCommand(_BodySourceCommand):
     """``create``'s body sources, judged as the task commands' are (#1780).
 
@@ -597,7 +609,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         if status:
             extra["status"] = status
         if tags:
-            extra["tags"] = [t.strip() for t in tags.split(",")]
+            extra["tags"] = _parse_tags_option(tags)
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             kb_config = config.require_kb(kb_name)
@@ -820,7 +832,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         if lifecycle is not None:
             updates["lifecycle"] = lifecycle
         if tags is not None:
-            updates["tags"] = [t.strip() for t in tags.split(",")]
+            updates["tags"] = _parse_tags_option(tags)
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             # The read is kept for its refusals (an ambiguous id, an unnamed
