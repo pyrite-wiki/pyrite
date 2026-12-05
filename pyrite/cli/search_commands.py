@@ -7,7 +7,6 @@ Commands: search (with file-based fallback)
 import logging
 import os
 import re
-from datetime import date
 
 import typer
 from rich.markup import escape
@@ -31,7 +30,12 @@ from ..services.read_shaping import (
 )
 from ..utils.errors import exit_unless_whole
 from .context import ROW_COUNT_MAX, get_config_with_registered_kbs, require_kb
-from .output import cli_console, print_rich_entry_warnings, validate_output_format
+from .output import (
+    _iso_date,
+    cli_console,
+    print_rich_entry_warnings,
+    validate_output_format,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,24 +66,6 @@ def _warn_if_stale(config, db, kb_name: str | None) -> None:
         )
     except Exception:
         logger.debug("Staleness probe failed; continuing with search", exc_info=True)
-
-
-def _iso_date(value: str | None) -> str | None:
-    """Callback for ``--from``/``--to``: a real calendar date as ``YYYY-MM-DD`` (#2019).
-
-    The index compares entry dates as text, so any other string filtered as
-    text and answered wrongly with exit 0. Refused here, before the search runs.
-    """
-    if value is None:
-        return None
-    message = f"{value!r} is not a calendar date written YYYY-MM-DD"
-    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        raise typer.BadParameter(message)
-    try:
-        date.fromisoformat(value)
-    except ValueError:
-        raise typer.BadParameter(message) from None
-    return value
 
 
 def register_search_command(app: typer.Typer):
