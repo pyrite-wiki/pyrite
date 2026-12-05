@@ -306,7 +306,7 @@ def task_create(
             "A task title is required: `pyrite task create <title> ...` or `--title <title>`."
         )
 
-    from .entry_commands import _parse_link_option
+    from .entry_commands import _parse_link_option, _parse_tags_option
 
     resolved_body = _task_body(body, body_file, stdin_flag)
     link_specs = [_parse_link_option(spec) for spec in link or []]
@@ -322,7 +322,7 @@ def task_create(
             parent=parent or "",
             priority=priority,
             assignee=assignee or "",
-            tags=[t.strip() for t in tags.split(",")] if tags else None,
+            tags=_parse_tags_option(tags) if tags else None,
             fields=fields or None,
             due_date=due_date or "",
             links=links_payload,
