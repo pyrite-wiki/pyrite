@@ -102,6 +102,16 @@ def _fold(value: str) -> str:
     return unicodedata.normalize("NFC", kept)
 
 
+def _blank_title(value: Any) -> bool:
+    """Whether a title is absent or holds only whitespace (#2192).
+
+    The same values the create and update gates refuse (#2184): spaces, a tab
+    and a newline are no title at all. One predicate for the bulk SQL check
+    and the single-entry one.
+    """
+    return not value or (isinstance(value, str) and not value.strip())
+
+
 def _duplicate_tokens(value: str, prefixes: tuple[str, ...] = ()) -> set[str]:
     """Word tokens (see ``_fold`` for the scripts supported), with at most one matching
     id prefix removed. A word is a run of Unicode word characters; text in a
@@ -1115,7 +1125,8 @@ class QAService:
     ) -> None:
         sql = (
             "SELECT id, kb_name, entry_type FROM entry "
-            f"WHERE (title IS NULL OR title = '') AND {content_only()}"
+            "WHERE (title IS NULL OR TRIM(title, char(32, 9, 10, 13)) = '') "
+            f"AND {content_only()}"
         )
         params: dict[str, Any] = {}
         if kb_name:
@@ -1439,7 +1450,7 @@ class QAService:
         entry_type = entry.get("entry_type", "")
 
         # Missing title
-        if not entry.get("title"):
+        if _blank_title(entry.get("title")):
             issues.append(
                 {
                     "entry_id": entry_id,
