@@ -16,6 +16,7 @@ from pyrite.models.core_types import NoteEntry
 from pyrite.storage.entry_writer import create_entry_text
 from pyrite.storage.repository import new_entry_text
 from pyrite.utils.errors import PARTIAL_EXIT
+from tests.cli_help import plain
 
 runner = CliRunner()
 
@@ -177,8 +178,8 @@ class TestInitCommand:
         assert "0.28" in result.stderr
 
         help_result = world.cli("init", "--help")
-        assert "Deprecated" in help_result.stdout
-        assert "0.28" in help_result.stdout
+        assert "Deprecated" in plain(help_result.stdout)
+        assert "0.28" in plain(help_result.stdout)
 
     def test_init_json_output(self, init_env):
         """Init with --format json produces valid JSON."""
