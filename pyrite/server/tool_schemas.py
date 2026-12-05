@@ -125,7 +125,7 @@ READ_TOOLS = {
         },
     },
     "kb_get": {
-        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size.",
+        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -155,7 +155,10 @@ READ_TOOLS = {
         },
     },
     "kb_timeline": {
-        "description": "Get timeline events within a date range, optionally filtered by importance.",
+        "description": (
+            "Get dated timeline entries, optionally filtered by date range and importance. "
+            "Each row includes its entry_type and effective status."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {

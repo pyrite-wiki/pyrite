@@ -1529,24 +1529,50 @@ def test_malformed_operations_raise_only_operation_refused():
 # --- budget -------------------------------------------------------------------
 
 
-def test_budget_many_operations_and_a_long_list():
-    """Generous ceilings (measured 0.4 s and 0.1 s on a laptop, round 1; were
-    30 s and 3.2 s): one parse per batch of distinct keys, a list compared
-    by its common head and tail before any LCS."""
-    import time
+def test_budget_many_operations_and_a_long_list(monkeypatch):
+    """Bounded work, not wall clock: one parse per batch of distinct keys, a
+    list compared by its common head and tail before any LCS (the behaviours
+    the ceilings were measured on: 0.4 s and 0.1 s on a laptop against 30 s
+    and 3.2 s before). The wall-clock budgets (< 5 s) turned the gate red on
+    an unrelated pull request on a loaded shared runner (5.08 s, #2189)
+    while pinning no property; counting parses and LCS input sizes fails on
+    the unbounded behaviour (a parse per operation, an LCS over the whole
+    2000-item list) at any runner load."""
+    import pyrite.storage.file_operations as storage
+
+    parses = 0
+    real_parse = storage._parse
+
+    def counting_parse(*args, **kwargs):
+        nonlocal parses
+        parses += 1
+        return real_parse(*args, **kwargs)
+
+    monkeypatch.setattr(storage, "_parse", counting_parse)
+
+    lcs_sizes: list[tuple[int, int]] = []
+    real_lcs = storage._lcs
+
+    def recording_lcs(old, new):
+        lcs_sizes.append((len(old), len(new)))
+        return real_lcs(old, new)
+
+    monkeypatch.setattr(storage, "_lcs", recording_lcs)
 
     text = "---\n" + "".join(f"k{i}: v{i}\n" for i in range(500)) + "---\nx\n"
-    started = time.perf_counter()
     apply(text, [Set(f"k{i}", "w") for i in range(500)], span_of(text))
-    assert time.perf_counter() - started < 5
+    # One parse per batch of distinct keys (two today), not one per
+    # operation (500 before the batching).
+    assert parses <= 3, parses
 
     items = [f"item-{i}" for i in range(2000)]
     text = "---\ntags:\n" + "".join(f"- {x}\n" for x in items) + "---\nx\n"
     new = items[:]
     new[1000] = "changed"
-    started = time.perf_counter()
     apply(text, [Set("tags", new)], span_of(text))
-    assert time.perf_counter() - started < 5
+    # The common head and tail go first, so the LCS only ever sees the
+    # changed middle (one old against one new), never the whole list.
+    assert lcs_sizes and all(n <= 2 and m <= 2 for n, m in lcs_sizes), lcs_sizes
 
 
 # --- the sweep: every shape, every key, through the byte oracle ---------------

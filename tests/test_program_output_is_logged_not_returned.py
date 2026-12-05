@@ -73,18 +73,18 @@ PROGRAM_TEXT_MEMBERS = {
 #: (file, function or class, shape) -> why it stays. Only shrinks: a
 #: converted site is deleted here, and an entry that no longer violates fails.
 NOT_CONVERTED: dict[tuple[str, str, str], str] = {
-    (DOCUMENT_MANAGER, "DocumentManager._remove_old_file", "start"): (
+    ("pyrite/storage/document_manager.py", "DocumentManager._remove_old_file", "start"): (
         "two git starts (`rev-parse --is-inside-work-tree`, `git rm`) that read "
         "only the return code and answer nothing; storage may not import "
         "services (tests/test_layer_boundaries.py), where run_git lives"
     ),
-    (GIT_HARDENING, "_account_values", "start"): (
+    ("pyrite/utils/git_hardening.py", "_account_values", "start"): (
         "reads the account's own `git config` values (user.name/email, "
         "safe.directory) with the account's environment, once, to write "
         "Pyrite's own global config for network git (T1a, D-U5); "
         "git_hardening is imported by git_service, so it cannot use run_git"
     ),
-    (GIT_HARDENING, "_account_values", "stream"): (
+    ("pyrite/utils/git_hardening.py", "_account_values", "stream"): (
         "the config values it reads become lines of Pyrite's own gitconfig "
         "file (`_network_gitconfig`); they are never returned to a caller"
     ),

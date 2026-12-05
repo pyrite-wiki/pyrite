@@ -215,7 +215,8 @@ pyrite/
 │   ├── database.py  # PyriteDB: SQLAlchemy ORM + mixin-based modules
 │   ├── repository.py # KBRepository: markdown files with YAML frontmatter
 │   ├── index.py     # IndexManager: builds/syncs index from markdown
-│   ├── migrations.py # MigrationManager: custom schema versioning
+│   ├── migrations.py # SQLite migrations applied by MigrationManager
+│   ├── alembic/versions/ # Postgres revisions applied by ensure_schema
 │   └── backends/    # SearchBackend protocol + implementations
 │       ├── protocol.py        # SearchBackend structural protocol
 │       ├── sqlite_backend.py  # SQLiteBackend (default: FTS5 + sqlite-vec)
@@ -231,7 +232,15 @@ pyrite/
 └── utils/           # Shared utilities (yaml, markdown)
 ```
 
+For each SQLite migration, declare its version in one Postgres revision's
+`sqlite_versions` or explain it in `NO_REVISION`.
+`tests/test_alembic_upgrade_path.py` checks this correspondence. Follow the
+[migration checklist](kb/components/schema-migrations.md#adding-a-migration).
+
 ### Entry Points
+
+Follow the [checklists for adding a CLI command, MCP tool or REST endpoint](kb/maps/surfaces-and-output-contracts.md#adding-a-surface)
+for registration, access rules and the tests that cover each public interface.
 
 Imports flow `cli`/`server` → `services` → `storage`; storage never imports
 services. The allowed surface-to-storage exceptions are a ratchet whose count
@@ -444,12 +453,34 @@ no marker if its path is mapped; a new file for one needs a line in
 `tests/experimental_surface.py`.
 
 **Ratchets.** To remove a row from a list that may only shrink, delete its line:
-there is no count to edit, so two pull requests that remove different rows
-merge. A row is added only by a commit whose final paragraph carries
-`Ratchet-raise: <list> <reason>`; the CI step `scripts/check_ratchets_only_shrink.py
---range` refuses the pull request otherwise. This applies to `NOT_YET` in
-`tests/test_cli_numeric_options_declare_a_range.py` today; #1608 converts the
-other pinned lists.
+there is no pinned length to edit, so two pull requests that remove
+different rows merge. A row is added only by a commit whose final paragraph
+carries `Ratchet-raise: <list> <reason>`; the CI step
+`scripts/check_ratchets_only_shrink.py --range` refuses the pull request
+otherwise. The lists it guards are the `REGISTRY` in that script: every
+shrink-only allowlist, baseline and not-yet-migrated list in `tests/`, and the
+two text baselines (`tests/failure_shapes_baseline.txt` and
+`tests/production_wiring_baseline.txt`, where a line's count may fall but not
+rise, and a new line is a new row). Name a list in the trailer by its name
+(`NOT_YET`), or as `<path>:<name>` when several files share it (`ALLOWLIST`,
+`BASELINE`); the failure message prints the exact line to use. A dict's rows are
+its keys, so keys must be literals, and values may be named reasons. A dict
+value that carries a count (an int, or a `(count, reason)` pair, as in the layer
+allowlist, `ALLOWED`, `BASELINE`) is read as a count that may fall but not rise,
+like a text baseline's: raising it fails the check and names the row, and needs
+the trailer. The `*_SIZE` pins compare only the number of rows, so they do not
+guard a count.
+`tests/test_ratchet_lists_are_registered.py` fails when a test file defines a
+shrink-only list (named `ALLOWLIST`, `BASELINE`, `*NOT_YET*`, `*NOT_CONVERTED*`,
+`KNOWN_LEAKS`, `KNOWN_LIMITS`, `*_EXEMPT`, or with a `<NAME>_SIZE` beside it)
+that `REGISTRY` does not name: register it, or, if it is a table that
+legitimately grows with the code, add it to that test's short `EXEMPT` table
+with the reason. That rule is a tripwire, not a proof: it misses a list with a
+different name and no `_SIZE`, and one built by code rather than written as a
+literal (register such a list by hand, as `UNREAD`, whose name the rule misses, is). Read a new
+ratchet-style list as a reviewer would, and register it when in doubt.
+The characterization `PINNED_*_COUNT` values are not
+registered; they stay hand-edited (maintainer decision, 2026-11-21).
 
 **Each tree is tested once.** A `--run` that passes on a clean tree (nothing
 uncommitted in tracked files, no untracked `.py` file, and no untracked or
@@ -565,6 +596,12 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
   covered by [test_cli_color_environment.py](tests/test_cli_color_environment.py).
 
 - Tests live in `tests/`; extension tests in `extensions/<name>/tests/`
+- Keep the tests you did not come to change. A pull request that deletes or
+  rewrites an existing test outside its own fix will be sent back, even when the
+  suite still passes. If an existing test fails after your change, either your
+  change broke the behaviour it pins (fix the change), or the issue asks for that
+  behaviour to change (update that one test and say why in the PR body). Removing
+  a test because it is in the way is never the fix.
 - Name test files `test_*.py`
 - A `fix:` commit must include a test that fails without the fix (the local
   commit-msg hook checks that a `fix:` commit touches `tests/`). In CI, the pull

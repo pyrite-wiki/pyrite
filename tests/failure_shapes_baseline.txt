@@ -138,7 +138,6 @@ broad_except | pyrite/logging.py | _takes_a_value | swallow-to-default | 1 |
 broad_except | pyrite/migrations.py | load_plugin_migrations | swallow-to-default | 1 |
 broad_except | pyrite/models/base.py | _pristine_frontmatter | swallow-to-default | 1 |
 broad_except | pyrite/models/base.py | capture_extra_frontmatter | swallow-to-default | 1 |
-broad_except | pyrite/models/base.py | parse_datetime | swallow-to-default | 1 |
 broad_except | pyrite/models/core_types.py | entry_id_from_markdown | swallow-to-default | 1 |
 broad_except | pyrite/models/core_types.py | explicit_entry_id | swallow-to-default | 1 |
 broad_except | pyrite/models/core_types.py | get_entry_class | swallow-to-default | 1 |
@@ -287,4 +286,3 @@ broad_except | pyrite/utils/errors.py | _emit | boundary-backstop | 1 | the CLI 
 broad_except | pyrite/utils/errors.py | _flush | swallow-to-default | 1 |
 broad_except | pyrite/utils/errors.py | _flush_c_stdio | swallow-to-default | 1 |
 broad_except | pyrite/utils/errors.py | _named | swallow-to-default | 1 |
-broad_except | pyrite/utils/frontmatter.py | leaked_frontmatter_line | swallow-to-default | 1 |

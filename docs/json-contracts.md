@@ -948,7 +948,11 @@ plus a type's own `managed_fields` (a task's `status_change_log`,
 `VALIDATION_FAILED`; MCP `kb_update` sets them aside, along with
 `created_at`/`updated_at`, index columns other than `content_hash`, and `null`s for undeclared keys,
 and lists them in the result's `ignored` field, so a read result echoed
-back cannot rewrite them; a non-null `content_hash` (echoed from a read or sent explicitly) is checked against the file's bytes on disk as a precondition and never written to the file (#1900). Opt-in `content_hash` also guards field-level updates (`PATCH`, CLI `--content-hash`/`-f`, and MCP `kb_update`), and a non-echo `content_hash: null` or any value other than 64 lowercase hex characters is refused with `VALIDATION_FAILED`. In a request that echoes a read result (it
+back cannot rewrite them.
+
+### Update conflict guard
+
+A non-null `content_hash` (echoed from a read or sent explicitly) is checked against the file's bytes on disk as a precondition and never written to the file (#1900). Opt-in `content_hash` also guards field-level updates (`PATCH`, CLI `--content-hash`/`-f`, and MCP `kb_update`), and a non-echo `content_hash: null` or any value other than 64 lowercase hex characters is refused with `VALIDATION_FAILED`. In a request that echoes a read result (it
 carries `id`, `file_path` or an index column other than `content_hash`), a field whose value is still
 what the read returned is not a change: it is not written, and is listed
 in the result's `unchanged` field (apart from `ignored`, which names keys no
@@ -2317,10 +2321,16 @@ writes anything.
   (and `false` reads 0), and writing that back stores the number
   (`priority: 1`; earlier releases stored the quoted text `"1"`).
 
-`kb_timeline` returns `date` and `location` as stored text: its rows carry
-no `entry_type`, so no declaration applies. The type-specific tools
-(`task_*`, `sw_*` and the other plugin tools) return their own dicts, not
-index rows. (#1503)
+The `events` list from `pyrite timeline --format json`, `pyrite-read timeline
+--format json`, `kb_timeline`, and `GET /api/timeline` contains dated entries
+of every type. A row has a non-empty `date`, its `entry_type`, and its
+effective `status` (`null` for an index row with no status). For example, a
+task whose children are all resolved can appear as `done` while its file
+still says `open`. Date and location in the timeline projection use stored
+text. Rich CLI tables also show type and status. (#1505)
+
+The type-specific tools (`task_*`, `sw_*` and the other plugin tools) return
+their own dicts, not index rows. (#1503)
 
 ## Body truncation
 
@@ -2491,7 +2501,10 @@ migrates; until then `kb validate` drift exits `2` and `ids missing` `3`.
     already fine; `export collection` counts exported entries, `search --files`
     counts files scanned, `repo sync` repos synced): `index embed` and
     `pyrite-admin index embed` (`Errors: N`; the entries stay owed and a rerun
-    retries them, so offline with nothing embedded is `1`), `schema migrate`,
+    retries them, so offline with nothing embedded is `1`), `schema migrate`
+    (a file whose migrated result its type's loader would refuse is one of
+    the errors, named by its KB-relative path, and keeps its bytes; the
+    other files still migrate, and `--dry-run` reports it too),
     `index reconcile`, `import`, `links bulk-create`, `export collection`,
     `export site` (done = entries exported, a row that could not be loaded is
     named and counted as left out), `search --files`, `repo sync`, `batch-read`

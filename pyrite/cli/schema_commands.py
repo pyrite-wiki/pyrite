@@ -353,8 +353,10 @@ def schema_migrate(
     ``SchemaService.migrate_entries`` does the work: each entry whose
     ``_schema_version`` is behind its type's gets the registered migration
     chain's difference written onto the file's own bytes (#955, B6 P4).
-    A file that could not be read, judged or written is an error, logged
-    here, and counts as neither checked nor migrated.
+    A file that could not be read, judged or written, or whose migrated
+    result its type could not load (ADR-0042 8a point 4), is an error,
+    logged here, and counts as neither checked nor migrated; it keeps its
+    bytes, and `--dry-run` reports it too.
     """
     from ..services.schema_service import SchemaService
 
