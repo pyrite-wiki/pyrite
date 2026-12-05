@@ -463,11 +463,8 @@ def register_search_command(app: typer.Typer):
             cli_error(
                 str(e),
                 output_format,
-                error_code="QUERY_SYNTAX",
-                suggestion=(
-                    "quote tokens containing - : . yourself when your query "
-                    "uses AND/OR/NOT or phrase quotes"
-                ),
+                error_code=e.error_code,
+                suggestion=e.suggestion or e.quoting_suggestion,
                 retryable=False,
             )
         except StorageError as e:
@@ -582,10 +579,7 @@ def _error_fields(exc: PyriteError) -> dict:
         return build_error(
             str(exc),
             exc.error_code,
-            suggestion=(
-                "quote tokens containing - : . yourself when your query "
-                "uses AND/OR/NOT or phrase quotes"
-            ),
+            suggestion=exc.suggestion or exc.quoting_suggestion,
         )
     if isinstance(exc, QueryTooLongError):
         return build_error(str(exc), exc.error_code, suggestion="shorten the query")

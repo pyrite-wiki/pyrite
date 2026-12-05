@@ -1115,12 +1115,9 @@ class PyriteMCPServer:
             # agents into pointless retry loops on a query that will fail
             # identically every time. search-query-syntax-error-contract.
             return _error(
-                "QUERY_SYNTAX",
+                e.error_code,
                 str(e),
-                suggestion=(
-                    "quote tokens containing - : . yourself when your query "
-                    "uses AND/OR/NOT or phrase quotes"
-                ),
+                suggestion=e.suggestion or e.quoting_suggestion,
                 retryable=False,
             )
         results = response.pop("results")
