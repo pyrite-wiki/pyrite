@@ -323,7 +323,9 @@ class TestOneDefinition:
 
         assert release.ci_decision is vc.decide
         assert release.remote_slug is vc.remote_slug
-        assert release.DEFAULT_REQUIRED_CHECKS is vc.REQUIRED_CHECKS
+        # The release asks for more than "verified": the checks that only run
+        # after the merge. The hook's list stays the shared one (#1454).
+        assert release.DEFAULT_REQUIRED_CHECKS == (*vc.REQUIRED_CHECKS, "smoke")
 
     def test_the_hook_script_uses_the_same_module(self):
         module = self._load_test_affected()
