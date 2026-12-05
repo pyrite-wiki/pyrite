@@ -1,0 +1,1 @@
+- **`pyrite init --no-examples` is deprecated and will be removed in 0.28 (#2048).** The flag never selected anything: `init` creates no example entries. It is still accepted, warns on stderr, and the `--help` text says so. Remove it from scripts; no replacement is needed.

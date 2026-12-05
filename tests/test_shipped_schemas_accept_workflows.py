@@ -49,8 +49,7 @@ runner = CliRunner()
 
 @pytest.fixture
 def desk(tmp_path):
-    """`pyrite init -t empty -p <dir> -n <name> --schema-file tests/fixtures/desk-schema.yaml
-    --no-examples`, with the config writes kept in tmp_path."""
+    """`pyrite init -t empty -p <dir> -n <name> --schema-file tests/fixtures/desk-schema.yaml`, with the config writes kept in tmp_path."""
     desk_path = tmp_path / "desk"
     config = PyriteConfig(
         knowledge_bases=[], settings=Settings(index_path=tmp_path / "index.db", auto_embed=False)
@@ -76,7 +75,6 @@ def desk(tmp_path):
                 "proj-desk",
                 "--schema-file",
                 str(DESK_SCHEMA),
-                "--no-examples",
             ],
         )
     assert result.exit_code == 0, result.output
