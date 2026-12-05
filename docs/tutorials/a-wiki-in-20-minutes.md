@@ -66,7 +66,7 @@ pyrite index build --no-embed
 Index build complete.
 ```
 
-Registering takes about a second; indexing takes under a minute or two (`--no-embed` skips the vectors for semantic search, which this page does not need). If `kb discover` lists nothing, check that you ran it from `wiki-tutorial`, the folder that holds `pyrite-kb-demo`.
+`kb discover --add` registers each knowledge base and indexes its files, which takes under a minute or two; `pyrite index build` then rebuilds the whole index once more (`--no-embed` skips the vectors for semantic search, which this page does not need). If `kb discover` lists nothing, check that you ran it from `wiki-tutorial`, the folder that holds `pyrite-kb-demo`.
 
 **Why this works ([`kb/design.md`](../../kb/design.md), Principles 1 and 4: *The files are the KB*; *Derive; do not write*):** every knowledge base is a folder of Markdown files with a `kb.yaml`. The index in `~/.pyrite` is derived from them: delete it and `pyrite index build` makes it again.
 

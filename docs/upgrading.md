@@ -14,6 +14,29 @@ repeat.
   former human-readable output should pass `--format text` (or `--format rich`).
   The JSON answer and exit codes are documented under
   [KB commit answer](json-contracts.md#kb-commit-answer).
+- **`pyrite init` writes `kb_type` into `kb.yaml` (#1861).** A KB made from a
+  plugin's template (`pyrite init -t software`) now records its type in the
+  committed file, where `pyrite kb discover` reads it, so a clone registers it
+  as `software` rather than `generic`. A KB made before this change has no
+  `kb_type` line: add `kb_type: software` (or the plugin's type) to its
+  `kb.yaml` by hand and commit it. A KB already registered on your machine
+  keeps its registered type; this matters for clones.
+- **`pyrite kb discover --add` indexes what it registers (#1861).** Each KB it
+  added carries `entries_indexed` in the output; a KB it could not index
+  carries `indexing_error`, is named on stderr with `pyrite index sync -k
+  <kb>`, and the exit code is 3. A `pyrite sw` list that finds nothing on a
+  KB whose index is behind its files still prints `[]` (or its "No ...
+  found." line) and adds a `Warning: index may be stale` line on stderr
+  naming `pyrite index sync`, as `pyrite search` does.
+- **A clone the old `discover --add` registered as `generic` (#1861).**
+  Re-running `discover --add` skips a KB that is already registered, so that
+  registration stays `generic` and unindexed. Add `kb_type: software` (or the
+  plugin's type) to the KB's `kb.yaml` if it has none, then re-register it:
+
+  ```bash
+  pyrite kb remove <name> --force   # the registry row only; no file is deleted
+  pyrite kb discover --add
+  ```
 
 ## Upgrading from 0.26.4 to 0.26.5
 
