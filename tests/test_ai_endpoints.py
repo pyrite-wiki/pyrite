@@ -109,10 +109,10 @@ def _inject_sync_provider(provider_app, monkeypatch, provider, block, tokens):
 
     if provider == "anthropic":
         client = SimpleNamespace(messages=SimpleNamespace(create=create, stream=stream))
-        monkeypatch.setattr(llm, "_get_anthropic_client", lambda: client)
+        monkeypatch.setattr("anthropic.Anthropic", lambda **kwargs: client)
     else:
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        monkeypatch.setattr(llm, "_get_openai_client", lambda: client)
+        monkeypatch.setattr("openai.OpenAI", lambda **kwargs: client)
     _inject_llm(provider_app, llm)
 
 
@@ -123,13 +123,12 @@ def _inject_sync_provider(provider_app, monkeypatch, provider, block, tokens):
 @pytest.mark.parametrize("operation", ["complete", "stream"])
 def test_health_responds_during_provider_call(provider_app, monkeypatch, provider, operation):
     async def exercise():
-        loop = asyncio.get_running_loop()
-        started = asyncio.Event()
+        started = Event()
         health_done = Event()
         provider_done = Event()
 
         def block():
-            loop.call_soon_threadsafe(started.set)
+            started.set()
             deadline = time.monotonic() + 1
             while not health_done.is_set() and time.monotonic() < deadline:
                 time.sleep(0.01)
@@ -146,7 +145,10 @@ def test_health_responds_during_provider_call(provider_app, monkeypatch, provide
                 payload = {"messages": [{"role": "user", "content": "?"}]}
             request = asyncio.create_task(client.post(path, json=payload))
             try:
-                await asyncio.wait_for(started.wait(), timeout=5)
+                wait_until = time.monotonic() + 5
+                while not started.is_set():
+                    assert time.monotonic() < wait_until, "provider call never started"
+                    await asyncio.sleep(0.01)
                 health = await client.get("/health")
                 assert health.status_code == 200
                 assert not provider_done.is_set()
