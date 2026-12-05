@@ -205,7 +205,9 @@ and makes anyway.
   already off the list unchanged still succeeds and reports it, and
   `pyrite index health` lists every off-list value under `off_list_values`.
 - Every other check (a value of the wrong type, a number outside `min`/`max`,
-  a `range` or `format` rule, an entry of a type not in `types`) is a warning by default:
+  a `range` or `format` rule, an entry of a type not in `types` on a file
+  already on disk; a create of one is refused, see `types`) is a warning by
+  default:
   `validation.enforce: true` makes it an error.
 
 | Key | Type | Default | What it does |
