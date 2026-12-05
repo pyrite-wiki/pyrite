@@ -41,7 +41,7 @@ cd ~/my-kb
 
 This creates:
 
-- **`kb.yaml`** — your KB configuration: name, entry types, field schemas
+- **`kb.yaml`** — your KB configuration: name, entry types, field schemas (every key is in the [`kb.yaml` reference](kb-yaml.md))
 - Template subdirectories (e.g. `people/`, `organizations/`, `events/`, `notes/`) for the `research` template
 
 The SQLite search index lives outside the KB directory, at `~/.pyrite/index.db` — it's derived from your files and rebuildable anytime (`pyrite index build`), so it's fine to leave out of version control.
