@@ -244,6 +244,15 @@ def kb_discover(
         console.print("[yellow]No KB configurations found.[/yellow]")
         return
 
+    # "Already registered" means this machine's registry holds the name: its
+    # config.yaml or its index's KB table, where `discover --add` and `kb add`
+    # register. load_config() reads only the file, so a second `discover --add`
+    # answered false for the KB the first one registered (#2204). Only an
+    # existing index is read: a plain discover on a fresh machine creates none.
+    if config.settings.index_path.exists():
+        for kb in discovered:
+            config = get_config_with_registered_kbs(config, name=kb.name)
+
     # Snapshot discovery before registration so output keeps its original status.
     data = {
         "discovered": [
