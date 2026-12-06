@@ -1861,7 +1861,13 @@ def test_real_claude_code_reads_back_the_entry(env, monkeypatch):
     )
     assert "Args: mcp --tier write" in got.stdout, got.stdout + got.stderr
     assert "User config" in got.stdout, got.stdout
-    assert "Connected" in got.stdout, got.stdout
+    # Claude Code checks the connection only in a folder it trusts. A cloud
+    # container's real `claude` does not trust the temp work folder and answers
+    # "Not checked (folder not trusted ...)" (#2201): the entry's args and scope,
+    # asserted above, are what this test pins; the connection is checked
+    # wherever the client reports one.
+    if "folder not trusted" not in got.stdout:
+        assert "Connected" in got.stdout, got.stdout
 
     again = setup("--client", "claude-code", "--tier", "read")
 
