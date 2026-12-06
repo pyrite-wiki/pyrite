@@ -1479,11 +1479,14 @@ as `push_error`, the push's `message`.
 | `AUTH_REQUIRED`, `REPO_NOT_FOUND`, `BRANCH_NOT_FOUND`, `REMOTE_REDIRECTED`, `REMOTE_NOT_ALLOWED` | push, pull, clone | as in [Repo endpoint errors](#repo-endpoint-errors) |
 
 `NOT_A_GIT_REPO` is also an error code, not only a push outcome: `kb commit` (CLI, REST
-`POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`) and a per-user worktree refuse a KB whose
+`POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`), `kb push` (CLI, REST
+`POST /api/kbs/{kb}/push` 400, MCP `kb_push`) and a per-user worktree refuse a KB whose
 directory is not in a git repository with the error shape, not an outcome. It carries a
 `suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
-REST and MCP never do. Run `git init` in the KB directory, or point the KB at a path inside an
-existing repository. See [KB commit answer](#kb-commit-answer).
+REST and MCP never do. The CLI exits `1`; MCP also carries `legacy_error_code`
+`OPERATION_FAILED` until 0.27 (REST answered `PUSH_FAILED` for push before). Run `git init` in
+the KB directory, or point the KB at a path inside an existing repository. See
+[KB commit answer](#kb-commit-answer).
 
 A GitHub API refusal (fork, pull request) answers `GitHub API error: <status>`;
 the provider's own message text is logged, not returned.
