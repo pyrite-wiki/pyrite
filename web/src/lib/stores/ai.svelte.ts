@@ -1,5 +1,6 @@
 /** AI chat store: manages chat messages and SSE streaming */
 
+import { api } from '$lib/api/client';
 import type { ChatMessage, ChatSourceEntry } from '$lib/api/types';
 
 interface EntryContext {
@@ -16,7 +17,34 @@ class AIChatStore {
 	entryContext = $state<EntryContext | null>(null);
 	private abortController: AbortController | null = null;
 
+	private processLine(line: string) {
+		const trimmed = line.endsWith('\r') ? line.slice(0, -1) : line;
+		if (!trimmed.startsWith('data: ')) return;
+		const jsonStr = trimmed.slice(6);
+		try {
+			const event = JSON.parse(jsonStr);
+			if (event.type === 'token') {
+				const msgs = [...this.messages];
+				if (msgs.length === 0) return;
+				const last = msgs[msgs.length - 1];
+				msgs[msgs.length - 1] = { ...last, content: last.content + event.content };
+				this.messages = msgs;
+			} else if (event.type === 'sources') {
+				this.sources = event.entries ?? [];
+			} else if (event.type === 'error') {
+				this.error = event.message;
+			}
+		} catch {
+			// skip malformed events
+		}
+	}
+
 	async send(content: string, kb?: string) {
+		// Abort any in-flight stream before starting a new request (#2151).
+		this.abortController?.abort();
+		const controller = new AbortController();
+		this.abortController = controller;
+
 		this.error = null;
 		this.sources = [];
 
@@ -26,8 +54,8 @@ class AIChatStore {
 		this.messages = [...this.messages, { role: 'assistant', content: '' }];
 		this.loading = true;
 
+		let onAbort: (() => void) | null = null;
 		try {
-			this.abortController = new AbortController();
 			const body: Record<string, unknown> = {
 				messages: this.messages.slice(0, -1) // exclude the empty assistant msg
 			};
@@ -37,26 +65,26 @@ class AIChatStore {
 				if (!kb) body.kb = this.entryContext.kb;
 			}
 
-			const res = await fetch('/api/ai/chat', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(body),
-				signal: this.abortController.signal
-			});
-
-			if (!res.ok) {
-				const err = await res.json().catch(() => ({ detail: res.statusText }));
-				throw new Error(err.detail?.message ?? err.detail ?? res.statusText);
+			const res = await api.aiChatStream(body, controller.signal);
+			if (this.abortController !== controller || controller.signal.aborted) {
+				res.body?.cancel().catch(() => {});
+				return;
 			}
 
 			const reader = res.body?.getReader();
 			if (!reader) throw new Error('No response body');
+
+			onAbort = () => {
+				reader.cancel().catch(() => {});
+			};
+			controller.signal.addEventListener('abort', onAbort, { once: true });
 
 			const decoder = new TextDecoder();
 			let buffer = '';
 
 			while (true) {
 				const { done, value } = await reader.read();
+				if (this.abortController !== controller || controller.signal.aborted) return;
 				if (done) break;
 
 				buffer += decoder.decode(value, { stream: true });
@@ -64,27 +92,19 @@ class AIChatStore {
 				buffer = lines.pop() ?? '';
 
 				for (const line of lines) {
-					if (!line.startsWith('data: ')) continue;
-					const jsonStr = line.slice(6);
-					try {
-						const event = JSON.parse(jsonStr);
-						if (event.type === 'token') {
-							// Update the last message (assistant) content
-							const msgs = [...this.messages];
-							const last = msgs[msgs.length - 1];
-							msgs[msgs.length - 1] = { ...last, content: last.content + event.content };
-							this.messages = msgs;
-						} else if (event.type === 'sources') {
-							this.sources = event.entries ?? [];
-						} else if (event.type === 'error') {
-							this.error = event.message;
-						}
-					} catch {
-						// skip malformed events
-					}
+					this.processLine(line);
+				}
+			}
+
+			if (this.abortController !== controller || controller.signal.aborted) return;
+			buffer += decoder.decode();
+			if (buffer) {
+				for (const line of buffer.split('\n')) {
+					this.processLine(line);
 				}
 			}
 		} catch (e) {
+			if (controller.signal.aborted || this.abortController !== controller) return;
 			if (e instanceof DOMException && e.name === 'AbortError') return;
 			this.error = e instanceof Error ? e.message : 'Chat failed';
 			// Remove the empty assistant message on error
@@ -92,8 +112,11 @@ class AIChatStore {
 				this.messages = this.messages.slice(0, -1);
 			}
 		} finally {
-			this.loading = false;
-			this.abortController = null;
+			if (onAbort) controller.signal.removeEventListener('abort', onAbort);
+			if (this.abortController === controller) {
+				this.loading = false;
+				this.abortController = null;
+			}
 		}
 	}
 
@@ -102,6 +125,9 @@ class AIChatStore {
 	}
 
 	clear() {
+		this.abortController?.abort();
+		this.abortController = null;
+		this.loading = false;
 		this.messages = [];
 		this.sources = [];
 		this.error = null;
