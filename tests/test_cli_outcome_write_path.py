@@ -392,6 +392,102 @@ def test_rename_dry_run_and_link_report(env):
     assert "Would rename" in plan.stdout and "Dry run" in plan.stdout
 
 
+@pytest.mark.parametrize("output_format", ["json", "rich"])
+def test_rename_non_slug_id_warns_and_dry_run_shows_final_id_and_path(env, output_format):
+    # #1271 Theme 2: rename keeps the requested id, warns with the slug, and
+    # dry-run still prints the final id and retained path.
+    seed(env)
+    (path,) = env["notes"].rglob("hello.md")
+    before = path.read_bytes()
+    relative = str(path.relative_to(env["notes"]))
+    new_id = "Note On Skimming"
+
+    plan = run(
+        env,
+        "rename",
+        "hello",
+        new_id,
+        "-k",
+        "notes",
+        "--dry-run",
+        "--format",
+        output_format,
+    )
+    assert plan.exit_code == 0, plan.output
+    if output_format == "json":
+        payload = doc(plan)
+        assert payload["new_id"] == new_id
+        assert payload["file_path"] == relative
+        assert payload["dry_run"] is True
+        assert payload["renamed"] is False
+        assert payload["warnings"] == [
+            {"code": "NON_SLUG_ID", "id": new_id, "slug": "note-on-skimming"}
+        ]
+    else:
+        assert f"Would rename: hello -> {new_id}" in plan.stdout
+        assert f"File: {relative}" in plan.stdout
+        assert "NON_SLUG_ID" in plan.stdout
+        assert "note-on-skimming" in plan.stdout
+    assert path.read_bytes() == before
+
+    written = run(env, "rename", "hello", new_id, "-k", "notes", "--format", "json")
+    assert written.exit_code == 0, written.output
+    payload = doc(written)
+    assert payload["renamed"] is True
+    assert payload["new_id"] == new_id
+    assert payload["warnings"] == [
+        {"code": "NON_SLUG_ID", "id": new_id, "slug": "note-on-skimming"}
+    ]
+    assert "id: Note On Skimming" in path.read_text(encoding="utf-8")
+
+
+def test_create_explicit_non_slug_id_warns_like_rename(env):
+    # Same NON_SLUG_ID shape on create -f id=… (#1271).
+    out = run(
+        env,
+        "create",
+        "-k",
+        "notes",
+        "-t",
+        "note",
+        "--title",
+        "Has Space",
+        "-f",
+        "id=Has Space",
+        "--format",
+        "json",
+    )
+    assert out.exit_code == 0, out.output
+    payload = doc(out)
+    assert payload["created"] is True
+    assert payload["entry_id"] == "Has Space"
+    assert payload["warnings"] == [{"code": "NON_SLUG_ID", "id": "Has Space", "slug": "has-space"}]
+    assert len(list(env["notes"].rglob("Has Space.md"))) == 1
+
+
+def test_create_event_with_derived_id_never_warns(env):
+    # An id Pyrite derived itself (`<date>--<slug>` for an event) is not judged;
+    # only a caller-supplied id is (#1271).
+    out = run(
+        env,
+        "create",
+        "-k",
+        "notes",
+        "-t",
+        "event",
+        "--title",
+        "Senate Vote",
+        "-f",
+        "date=2026-01-15",
+        "--format",
+        "json",
+    )
+    assert out.exit_code == 0, out.output
+    payload = doc(out)
+    assert payload["created"] is True
+    assert not any(w.get("code") == "NON_SLUG_ID" for w in payload.get("warnings", []))
+
+
 def test_a_bidirectional_link_whose_inverse_fails_is_partial(env):
     seed(env)
     seed(env, "World")

@@ -625,6 +625,16 @@ triggers a new finding is still refused; create is always strict. **Limit:**
 a plugin validator finding with no `field` cannot be matched to a request
 key, so it still refuses an unrelated update.
 
+A caller-supplied entry id that is not a slug of itself (spaces, capitals,
+underscores, non-ASCII, longer than 80 characters after slugging) is still
+written as asked, on `create` (explicit `id`), `add` / `bulk-create` (an `id`
+the file or item names) and `rename` (`new_id`), and reported as `{"code": "NON_SLUG_ID", "id": "<as written>", "slug":
+"<generate_entry_id(id)>"}` in that write's `warnings` (#1271). A derived
+create id never warns, including the
+`<date>--<slug>` form an event derives. Path-unsafe ids (`a/b`, leading `.`) stay refused.
+`pyrite rename` prints the same `Warning:` lines in rich output; JSON omits
+`warnings` when empty.
+
 **`index health` → `off_list_values`.** One row per off-list value of a
 declared enum: `{kb, id, type, field, value, allowed, origin, severity}`.
 `origin` is `field` or `rule` (kb.yaml) or `plugin` (a plugin validator's
@@ -3011,7 +3021,10 @@ Renaming an entry changes its id while preserving its filename and folder.
 A subsequent update or delete resolves the new id in the existing file.
 A `pyrite rename --dry-run` preview reports the requested `new_id` and the
 retained `file_path` relative to the KB. Its JSON result has `dry_run: true`
-and `renamed: false`, and its rich output shows the retained path.
+and `renamed: false`, and its rich output shows the retained path. When
+`new_id` is not a slug of itself, both the dry-run preview and the real
+rename include the `NON_SLUG_ID` warning above and still use the requested
+id.
 Updates preserve deliberate placement, including the KB root; a schema with
 a templated subdirectory may still move the file when its folder fields change.
 The `file_path` reported by writes (in create replies, index rows, and update

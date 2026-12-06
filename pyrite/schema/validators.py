@@ -166,6 +166,24 @@ def generate_event_id(date: str, title: str) -> str:
 _ID_MAX_LEN = 80
 
 
+def non_slug_id_warning(entry_id: str) -> dict[str, str] | None:
+    """Warning when a caller-supplied id is not a slug of itself (#1271).
+
+    Derived ids from :func:`generate_entry_id` always equal their own slug, so
+    a create that omits ``id`` never warns. An explicit id (create ``-f id=…``,
+    ``rename``'s ``new_id``) that differs from ``generate_entry_id(id)`` is
+    still written (principle 3) and reported with the slug a caller can use
+    instead. Path-unsafe ids are refused earlier by
+    ``KBRepository._validate_entry_id``.
+    """
+    if not isinstance(entry_id, str):
+        return None
+    slug = generate_entry_id(entry_id)
+    if slug == entry_id:
+        return None
+    return {"code": "NON_SLUG_ID", "id": entry_id, "slug": slug}
+
+
 def generate_entry_id(title: Any) -> str:
     """Generate an entry id (and therefore a filename stem) from a title.
 
