@@ -2,82 +2,50 @@
 Tests for QA REST API endpoints.
 """
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
-fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-from fastapi.testclient import TestClient
-
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
+from tests._world import build_world
 from pyrite.models import EventEntry
-from pyrite.server.api import create_app
-from pyrite.storage.database import PyriteDB
-from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def qa_env():
+def qa_env(tmp_path):
     """Create test environment with sample data including entries with QA issues."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
-
-        events_path = tmpdir / "events"
-        events_path.mkdir()
-
-        events_kb = KBConfig(
-            name="test-events",
-            path=events_path,
-            kb_type=KBType.EVENTS,
+    pytest.importorskip("fastapi", reason="fastapi not installed")
+    events_kb = KBConfig(name="test-events", path=tmp_path / "events", kb_type=KBType.EVENTS)
+    world = build_world(tmp_path / "world", kbs=[events_kb], rest=True)
+    events_repo = KBRepository(world.config.get_kb("test-events"))
+    for i in range(3):
+        event = EventEntry.create(
+            date=f"2025-01-{10 + i:02d}",
+            title=f"Test Event {i}",
+            body=f"Body for event {i} about immigration policy.",
+            importance=5 + i,
         )
+        event.tags = ["test"]
+        events_repo.save(event)
 
-        config = PyriteConfig(knowledge_bases=[events_kb], settings=Settings(index_path=db_path))
+    empty_body_event = EventEntry.create(
+        date="2025-02-01",
+        title="Empty Body Event",
+        body="",
+        importance=3,
+    )
+    empty_body_event.tags = ["test"]
+    events_repo.save(empty_body_event)
 
-        # Create some good entries
-        events_repo = KBRepository(events_kb)
-        for i in range(3):
-            event = EventEntry.create(
-                date=f"2025-01-{10 + i:02d}",
-                title=f"Test Event {i}",
-                body=f"Body for event {i} about immigration policy.",
-                importance=5 + i,
-            )
-            event.tags = ["test"]
-            events_repo.save(event)
-
-        # Create an entry with an empty body (will trigger empty_body warning)
-        empty_body_event = EventEntry.create(
-            date="2025-02-01",
-            title="Empty Body Event",
-            body="",
-            importance=3,
-        )
-        empty_body_event.tags = ["test"]
-        events_repo.save(empty_body_event)
-
-        db = PyriteDB(db_path)
-        index_mgr = IndexManager(db, config)
-        index_mgr.index_all()
-
-        from pyrite.server.api import get_config, get_db, get_index_mgr
-
-        app = create_app(config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-        app.dependency_overrides[get_index_mgr] = lambda: index_mgr
-        client = TestClient(app)
-
+    world.index("test-events")
+    try:
         yield {
-            "client": client,
-            "config": config,
-            "db": db,
-            "events_kb": events_kb,
+            "client": world.client,
+            "config": world.config,
+            "db": world.db,
+            "events_kb": world.config.get_kb("test-events"),
         }
-
-        db.close()
+    finally:
+        world.close()
 
 
 class TestQAStatusEndpoint:
