@@ -6,7 +6,7 @@ hung behind them. One connect probe per session decides between skip and
 fail; a server that answers and then misbehaves is still a failure.
 """
 
-import re
+import ast
 import socket
 from pathlib import Path
 
@@ -112,20 +112,86 @@ def test_a_host_query_names_a_socket_directory(monkeypatch, tmp_path):
     assert str(tmp_path) not in "localhost"  # probed the socket dir, not localhost:5432
 
 
+def _names_the_probe_variable(path: Path) -> bool:
+    """Whether ``path``'s code names ``PYRITE_TEST_PG_URL``.
+
+    Comments and docstrings are prose, not reads: a module or test docstring
+    may name the variable. A string constant anywhere else is code -- a read,
+    a copy of the skip, or an assertion about CI's output (#2169).
+    """
+
+    class Visitor(ast.NodeVisitor):
+        found = False
+
+        def visit_Expr(self, node):
+            # A bare string is a docstring (or a no-op), not a read.
+            if not (isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
+                self.generic_visit(node)
+
+        def visit_Constant(self, node):
+            if isinstance(node.value, str) and "PYRITE_TEST_PG_URL" in node.value:
+                self.found = True
+
+    visitor = Visitor()
+    visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
+    return visitor.found
+
+
+def _probe_readers(root: Path, allowed: set[str], *, base: Path) -> list[str]:
+    """The files under ``root`` whose code names the probe variable."""
+    return [
+        path.relative_to(base).as_posix()
+        for path in root.rglob("*.py")
+        if path.relative_to(base).as_posix() not in allowed and _names_the_probe_variable(path)
+    ]
+
+
 def test_every_postgres_test_goes_through_the_one_probe():
-    """No test file reads PYRITE_TEST_PG_URL itself: a copy of the unset-URL
-    skip is a test that errors on a dead server (alembic, schema scoping,
-    link_target ...)."""
+    """No test file reads PYRITE_TEST_PG_URL itself, in any spelling, under
+    tests/ or an extension's tests (#2169). A copy of the unset-URL skip is a
+    test that errors on a dead server (alembic, schema scoping, link_target
+    ...)."""
     tests = Path(__file__).resolve().parent.parent
+    repo = tests.parent
     allowed = {
         "backends/conftest.py",
         "backends/test_postgres_probe.py",
         "test_dev_process_config.py",  # reads CI's workflow text, not the database
     }
-    read = re.compile(r"os\.environ(\.get\(|\[)\s*[\"']PYRITE_TEST_PG_URL")
-    offenders = [
-        str(p.relative_to(tests))
-        for p in tests.rglob("*.py")
-        if str(p.relative_to(tests)) not in allowed and read.search(p.read_text())
-    ]
+    offenders = _probe_readers(tests, allowed, base=tests)
+    for extension_tests in sorted((repo / "extensions").glob("*/tests")):
+        offenders += _probe_readers(extension_tests, allowed, base=repo)
     assert offenders == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'import os\nURL = os.getenv("PYRITE_TEST_PG_URL")\n',
+        'from os import environ\nURL = environ.get("PYRITE_TEST_PG_URL")\n',
+    ],
+)
+def test_each_spelling_of_a_copy_is_caught(tmp_path, body):
+    path = tmp_path / "test_copy.py"
+    path.write_text(body, encoding="utf-8")
+    assert _names_the_probe_variable(path)
+
+
+def test_a_copy_under_an_extensions_tests_is_caught(tmp_path):
+    path = tmp_path / "extensions" / "example" / "tests" / "test_copy.py"
+    path.parent.mkdir(parents=True)
+    path.write_text('import os\nURL = os.getenv("PYRITE_TEST_PG_URL")\n', encoding="utf-8")
+    assert _probe_readers(path.parent, set(), base=tmp_path) == [
+        "extensions/example/tests/test_copy.py"
+    ]
+
+
+def test_a_comment_or_a_docstring_is_not_a_reader(tmp_path):
+    path = tmp_path / "test_copy.py"
+    path.write_text(
+        '"""The docstring names PYRITE_TEST_PG_URL."""\n'
+        '# os.getenv("PYRITE_TEST_PG_URL") in a comment\n'
+        "VALUE = 1\n",
+        encoding="utf-8",
+    )
+    assert not _names_the_probe_variable(path)
