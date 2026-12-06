@@ -306,13 +306,19 @@ def schema_diff(
             raise typer.Exit(1)
 
         schema = kb_config.kb_schema
+        if entry_type is not None and entry_type not in schema.types:
+            declared_types = ", ".join(schema.types) or "none"
+            cli_error(
+                f"Type '{entry_type}' not found in KB '{kb_name}'. "
+                f"Declared types: {declared_types}.",
+                error_code="VALIDATION_FAILED",
+            )
+
         console.print(f"[bold]Schema for KB '{kb_name}'[/bold]")
         console.print(f"[dim]Schema version: {schema.schema_version}[/dim]\n")
 
         types_to_show = (
-            {entry_type: schema.types[entry_type]}
-            if entry_type and entry_type in schema.types
-            else schema.types
+            {entry_type: schema.types[entry_type]} if entry_type is not None else schema.types
         )
 
         for type_name, type_schema in types_to_show.items():
