@@ -102,6 +102,16 @@ def _fold(value: str) -> str:
     return unicodedata.normalize("NFC", kept)
 
 
+def _blank_title(value: Any) -> bool:
+    """Whether a title is absent or holds only whitespace (#2192).
+
+    The same values the create and update gates refuse (#2184): spaces, a tab
+    and a newline are no title at all. One predicate for the bulk SQL check
+    and the single-entry one.
+    """
+    return not value or (isinstance(value, str) and not value.strip())
+
+
 def _duplicate_tokens(value: str, prefixes: tuple[str, ...] = ()) -> set[str]:
     """Word tokens (see ``_fold`` for the scripts supported), with at most one matching
     id prefix removed. A word is a run of Unicode word characters; text in a
@@ -1113,16 +1123,19 @@ class QAService:
     def _check_missing_titles(
         self, issues: list[dict[str, Any]], kb_name: str | None = None
     ) -> None:
-        sql = (
-            "SELECT id, kb_name, entry_type FROM entry "
-            f"WHERE (title IS NULL OR title = '') AND {content_only()}"
-        )
+        # The decision is Python's, so the whole-KB run and the single-entry
+        # run share one predicate: SQL's TRIM takes an explicit character set
+        # and would disagree with `str.strip()` on other Unicode whitespace
+        # (#2192).
+        sql = f"SELECT id, kb_name, entry_type, title FROM entry WHERE {content_only()}"
         params: dict[str, Any] = {}
         if kb_name:
             sql += " AND kb_name = :kb_name"
             params["kb_name"] = kb_name
 
         for row in self.db.execute_sql(sql, params):
+            if not _blank_title(row["title"]):
+                continue
             issues.append(
                 {
                     "entry_id": row["id"],
@@ -1439,7 +1452,7 @@ class QAService:
         entry_type = entry.get("entry_type", "")
 
         # Missing title
-        if not entry.get("title"):
+        if _blank_title(entry.get("title")):
             issues.append(
                 {
                     "entry_id": entry_id,
