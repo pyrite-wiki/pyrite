@@ -1123,17 +1123,19 @@ class QAService:
     def _check_missing_titles(
         self, issues: list[dict[str, Any]], kb_name: str | None = None
     ) -> None:
-        sql = (
-            "SELECT id, kb_name, entry_type FROM entry "
-            "WHERE (title IS NULL OR TRIM(title, char(32, 9, 10, 13)) = '') "
-            f"AND {content_only()}"
-        )
+        # The decision is Python's, so the whole-KB run and the single-entry
+        # run share one predicate: SQL's TRIM takes an explicit character set
+        # and would disagree with `str.strip()` on other Unicode whitespace
+        # (#2192).
+        sql = f"SELECT id, kb_name, entry_type, title FROM entry WHERE {content_only()}"
         params: dict[str, Any] = {}
         if kb_name:
             sql += " AND kb_name = :kb_name"
             params["kb_name"] = kb_name
 
         for row in self.db.execute_sql(sql, params):
+            if not _blank_title(row["title"]):
+                continue
             issues.append(
                 {
                     "entry_id": row["id"],

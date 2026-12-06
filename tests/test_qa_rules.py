@@ -135,7 +135,7 @@ class TestCheckMissingTitles:
     def test_flags_whitespace_only_title(self, qa):
         """A title of only spaces, a tab or a newline is no title (#2192)."""
         svc, db, _, _ = qa
-        for index, blank in enumerate(("   ", "\t", "\n")):
+        for index, blank in enumerate(("   ", "\t", "\n", "\xa0")):
             entry_id = f"ws-title-{index}"
             _insert_entry(db, id=entry_id, title=blank)
             issues: list[dict[str, Any]] = []
@@ -513,7 +513,7 @@ class TestCheckEntryFields:
     def test_whitespace_only_title(self, qa):
         """A title of only spaces, a tab or a newline is no title (#2192)."""
         svc, _, _, _ = qa
-        for blank in ("   ", "\t", "\n"):
+        for blank in ("   ", "\t", "\n", "\xa0"):
             issues: list[dict[str, Any]] = []
             svc._check_entry_fields(self._make_entry(title=blank), issues)
             assert any(i["rule"] == "missing_title" for i in issues), repr(blank)
