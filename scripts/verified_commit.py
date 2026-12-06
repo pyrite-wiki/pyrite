@@ -489,16 +489,16 @@ def verdict_for(
         state = decide(checks, required, post_merge)
         if state == UNKNOWN:
             return verdict(UNKNOWN, _why_unknown(checks, required, post_merge), checks)
+        if state == MISSING:
+            absent = [n for n in required if counted_runs(checks, (n,), post_merge) is None]
+            detail = f"no run of {', '.join(absent)} on {sha[:12]}"
+            if set(absent) & set(post_merge):
+                detail += " (a skipped run does not count)"
+            return verdict(MISSING, detail, checks)
     except UnreadableAnswerError as exc:
         return verdict(UNKNOWN, str(exc))
     except Exception as exc:  # noqa: BLE001 - a bug in reading is not a green light
         return verdict(UNKNOWN, f"the answer could not be read ({type(exc).__name__}: {exc})")
-    if state == MISSING:
-        absent = [n for n in required if counted_runs(checks, (n,), post_merge) is None]
-        detail = f"no run of {', '.join(absent)} on {sha[:12]}"
-        if set(absent) & set(post_merge):
-            detail += " (a skipped run does not count)"
-        return verdict(MISSING, detail, checks)
     counted = counted_runs(checks, required, post_merge) or []
     not_green = tuple(
         (str(run.get("name")), str(run.get("conclusion") or run.get("status")), *_where(run, slug))

@@ -145,6 +145,16 @@ class TestVerified:
         runs = answer(run_of(), run_of("e2e", conclusion="failure"))
         assert vc.verdict_for(SHA, SLUG, gh(runs)).verified
 
+    def test_a_missing_name_beside_an_unreadable_run_is_unknown_not_a_traceback(self):
+        """`gate` has no run and `smoke` has one with no check suite: the scan for
+        the missing names reads `smoke` too, and must not raise."""
+        runs = answer(run_of("smoke", check_suite={}))
+        verdict = vc.verdict_for(
+            SHA, SLUG, gh(runs), required=("gate", "smoke"), post_merge=("smoke",)
+        )
+        assert verdict.state == vc.UNKNOWN
+        assert "does not say which workflow run" in verdict.detail
+
     def test_every_required_check_must_be_green(self):
         runs = answer(run_of(), run_of("kb", conclusion="failure"))
         assert vc.verdict_for(SHA, SLUG, gh(runs), required=("gate", "kb")).state == vc.FAILED
