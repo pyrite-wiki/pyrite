@@ -452,7 +452,10 @@ pyrite index health | grep -m1 '"links_stale_kb"'
   `orient` → `notices` paragraph of [JSON contracts](json-contracts.md)
   describes. For investigative types install journalism-investigation and set
   `kb_type: journalism-investigation`; to keep a type's folder, declare
-  `subdirectory:` for it in `kb.yaml`.
+  `subdirectory:` for it in `kb.yaml`. Declaring the former cascade types
+  under `types:` in `kb.yaml` also clears the warning for them; a KB whose
+  `kb_type` is `cascade-*` keeps it whatever it declares. See
+  [Types a removed extension owned](kb-yaml.md#types-a-removed-extension-owned).
 
 The [changelog](../CHANGELOG.md) lists every removed route and option.
 
