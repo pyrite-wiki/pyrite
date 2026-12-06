@@ -57,6 +57,13 @@ def test_getting_started_and_contributing_have_next_steps():
     assert (ROOT / "kb/design.md").resolve() in set(relative_links(ROOT / "CONTRIBUTING.md"))
 
 
+def test_intro_tutorial_links_to_the_wiki_tutorial():
+    tutorials = ROOT / "docs/tutorials"
+    assert (tutorials / "a-wiki-in-20-minutes.md").resolve() in set(
+        relative_links(tutorials / "pyrite-in-20-minutes.md")
+    )
+
+
 @pytest.mark.control(reason="pins existing local links as well as future documentation additions")
 def test_relative_links_resolve():
     paths = [ROOT / p for p in ("README.md", "CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md")]
