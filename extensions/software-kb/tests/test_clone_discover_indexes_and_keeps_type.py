@@ -114,6 +114,26 @@ def test_clone_discover_add_registers_software_indexes_and_lists_the_adr(tmp_pat
     assert [a["id"] for a in adrs] == ["adr-0001"]
 
 
+def test_discover_add_already_registered_only_when_this_machine_holds_the_kb(tmp_path, monkeypatch):
+    """#2204: on a machine whose config and data dir never registered the KB,
+    discover --add in the clone answers already_registered false and indexes;
+    it answers true only once this machine's own registry holds the KB. A KB
+    that sits in the working directory is not "registered" by being there."""
+    _machine(tmp_path / "original", monkeypatch)
+    repo = tmp_path / "repo"
+    _ok(["init", "-t", "software", "--path", str(repo / "kb")])
+
+    _machine(tmp_path / "teammate", monkeypatch)
+    monkeypatch.chdir(repo)
+    first = json.loads(_ok(["kb", "discover", "--add"]).output)["discovered"][0]
+    assert first["already_registered"] is False
+    assert "entries_indexed" in first
+
+    again = json.loads(_ok(["kb", "discover", "--add"]).output)["discovered"][0]
+    assert again["already_registered"] is True
+    assert "entries_indexed" not in again
+
+
 def test_discover_add_rich_reports_what_it_indexed(tmp_path, monkeypatch):
     _machine(tmp_path / "clone", monkeypatch)
     repo = tmp_path / "repo"
