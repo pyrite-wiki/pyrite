@@ -19,6 +19,7 @@ real index: red for a tool that reaches its handler with ``kb_name`` blank.
 
 from __future__ import annotations
 
+import itertools
 import re
 import sqlite3
 
@@ -186,6 +187,62 @@ def server():
         yield ctx
 
 
+def _snapshot_index(ctx):
+    """Every row of every table in the world's index, as comparable text.
+
+    Virtual tables are skipped: this connection does not load the ``vec0``
+    extension, so the ``vec_entry`` tables cannot be read here. They mirror
+    the entry rows (a write that reaches them also changes ``entry``,
+    ``block`` and the FTS shadow tables, which are read), so skipping them
+    loses no signal.
+    """
+    path = ctx["config"].settings.index_path
+    conn = sqlite3.connect(path)
+    try:
+        tables = [
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+                "AND sql NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name"
+            )
+        ]
+        return {t: sorted(map(repr, conn.execute(f"SELECT * FROM {t}"))) for t in tables}
+    finally:
+        conn.close()
+
+
+def _snapshot(ctx):
+    """The world's files and index: what a read-only case must leave alone."""
+    return _files(ctx), _snapshot_index(ctx)
+
+
+@pytest.fixture(scope="module")
+def shared_server():
+    """One plugin-loaded MCP server for the read-only cases (part B of #2119).
+
+    The server build is ~1 s per id; the read-only cases share one server
+    instead of building one each. The world is snapshotted at setup and
+    compared in teardown, after the ``yield``: the check runs once per
+    worker, after every shared case on that worker, so it does not depend
+    on test order. A case that starts writing fails the fixture teardown
+    instead of silently changing a later case's world. Cases that write
+    keep the function-scoped ``server`` fixture.
+    """
+    kbs = [{"name": KB_A, "kb_type": "generic"}, {"name": KB_B, "kb_type": "generic"}]
+    with mcp_server(kbs, tier="admin", extra_setup=_seed) as ctx:
+        files, index = _snapshot(ctx)
+        yield ctx
+        assert _files(ctx) == files
+        after = _snapshot_index(ctx)
+        changed = {
+            t: (len(index.get(t, [])), len(after.get(t, [])))
+            for t in sorted(set(index) | set(after))
+            if index.get(t) != after.get(t)
+        }
+        assert not changed, f"the read-only cases changed the shared world: {changed}"
+
+
 def _id_params(schema: dict) -> set[str]:
     props = schema.get("inputSchema", {}).get("properties", {})
     return {
@@ -217,8 +274,8 @@ def _plugin_id_tools(srv) -> dict[str, dict]:
 
 
 @pytest.mark.control(reason="inventory: fails on a tool added later with no case, not on this fix")
-def test_every_plugin_id_tool_has_a_case(server):
-    found = set(_plugin_id_tools(server["server"]))
+def test_every_plugin_id_tool_has_a_case(shared_server):
+    found = set(_plugin_id_tools(shared_server["server"]))
     known = set(CASES) | set(EXCLUDED)
     assert found == known, (
         f"plugin tools taking an entry id with no case: {sorted(found - known)}; "
@@ -249,8 +306,8 @@ def test_the_walk_sees_ids_by_description_and_kbs_by_any_name():
     assert set(_plugin_id_tools(Srv)) == {"probe_tool"}
 
 
-def test_every_plugin_id_tool_declares_locates_entry(server):
-    for name, schema in _plugin_id_tools(server["server"]).items():
+def test_every_plugin_id_tool_declares_locates_entry(shared_server):
+    for name, schema in _plugin_id_tools(shared_server["server"]).items():
         if name in EXCLUDED:
             continue
         spec = schema.get("locates_entry")
@@ -265,6 +322,12 @@ def test_every_plugin_id_tool_declares_locates_entry(server):
 # -- behaviour -------------------------------------------------------------
 
 
+#: A fresh client per call: the rate limit runs first, by design, and the
+#: hundreds of calls this file makes from one shared server would hit it
+#: (the blank-id test below already does the same per call).
+_CALL_CLIENT = itertools.count()
+
+
 def _call(ctx, tool, args, *, readable=None, writable=None):
     """A scoped call is an operator key's: scoped by its role, with no
     account, so a person argument is the label it names. A scoped
@@ -273,7 +336,12 @@ def _call(ctx, tool, args, *, readable=None, writable=None):
 
     principal = Principal.from_api_key("write") if readable is not None else None
     return ctx["server"]._dispatch_tool(
-        tool, args, readable_kbs=readable, writable_kbs=writable or readable, principal=principal
+        tool,
+        args,
+        readable_kbs=readable,
+        writable_kbs=writable or readable,
+        principal=principal,
+        client_id=f"locate-ids-{next(_CALL_CLIENT)}",
     )
 
 
@@ -317,38 +385,38 @@ def _with_kb(args: dict, kb) -> dict:
 
 @pytest.mark.parametrize("kb", BLANKS, ids=["absent", "empty", "spaces"])
 @pytest.mark.parametrize("tool", sorted(CASES))
-def test_an_id_in_two_kbs_is_refused_without_a_kb(server, tool, kb):
+def test_an_id_in_two_kbs_is_refused_without_a_kb(shared_server, tool, kb):
     case, ids = CASES[tool], _ids(tool)
-    files, rows = _files(server), _rows(server, case.table)
-    result = _call(server, tool, _with_kb(case.args(ids["dup"]), kb))
+    files, rows = _files(shared_server), _rows(shared_server, case.table)
+    result = _call(shared_server, tool, _with_kb(case.args(ids["dup"]), kb))
     assert result.get("error_code") == "AMBIGUOUS", result
     assert result["candidate_kbs"] == [KB_A, KB_B], result
-    assert _files(server) == files
-    assert _rows(server, case.table) == rows
+    assert _files(shared_server) == files
+    assert _rows(shared_server, case.table) == rows
 
 
 @pytest.mark.parametrize("kb", BLANKS, ids=["absent", "empty", "spaces"])
 @pytest.mark.parametrize("tool", sorted(CASES))
-def test_an_id_in_no_kb_is_not_found_and_writes_nothing(server, tool, kb):
+def test_an_id_in_no_kb_is_not_found_and_writes_nothing(shared_server, tool, kb):
     case, ids = CASES[tool], _ids(tool)
-    files = _files(server)
-    result = _call(server, tool, _with_kb(case.args(ids["none"]), kb))
+    files = _files(shared_server)
+    result = _call(shared_server, tool, _with_kb(case.args(ids["none"]), kb))
     assert result.get("error_code") == "ENTRY_NOT_FOUND", result
     assert result.get("legacy_error_code") == "NOT_FOUND", result
-    assert _files(server) == files
+    assert _files(shared_server) == files
     if case.table:
-        assert _rows(server, case.table) == []
+        assert _rows(shared_server, case.table) == []
 
 
 @pytest.mark.parametrize("tool", sorted(CASES))
-def test_a_kb_that_lacks_the_id_is_not_found_and_writes_nothing(server, tool):
+def test_a_kb_that_lacks_the_id_is_not_found_and_writes_nothing(shared_server, tool):
     case, ids = CASES[tool], _ids(tool)
-    files = _files(server)
-    result = _call(server, tool, {**case.args(ids["one"]), "kb_name": KB_A})
+    files = _files(shared_server)
+    result = _call(shared_server, tool, {**case.args(ids["one"]), "kb_name": KB_A})
     assert result.get("error_code") == "ENTRY_NOT_FOUND", result
-    assert _files(server) == files
+    assert _files(shared_server) == files
     if case.table:
-        assert _rows(server, case.table) == []
+        assert _rows(shared_server, case.table) == []
 
 
 #: Tools that already "resolved" a lone id with no KB before #1310, so their
@@ -440,16 +508,16 @@ def test_a_tool_counts_only_entries_of_its_type(server, tool):
 
 @pytest.mark.parametrize("kb", [None, "", "  "], ids=["absent", "empty", "spaces"])
 @pytest.mark.parametrize("tool", ["social_vote", "wiki_submit_review"])
-def test_the_row_writers_refuse_a_blank_kb_even_called_directly(server, tool, kb):
+def test_the_row_writers_refuse_a_blank_kb_even_called_directly(shared_server, tool, kb):
     """Defence behind the dispatcher: a handler reached without it (the CLI's
     plugin calls, a future caller) still writes no row for KB ''."""
     from pyrite.exceptions import PyriteError
 
-    handler = server["server"].tools[tool]["handler"]
+    handler = shared_server["server"].tools[tool]["handler"]
     args = _with_kb(CASES[tool].args(_ids(tool)["one"]), kb)
     with pytest.raises(PyriteError):
         handler(args)
-    assert _rows(server, CASES[tool].table) == []
+    assert _rows(shared_server, CASES[tool].table) == []
 
 
 # -- sw_prioritize's anchors are ids too -------------------------------------
@@ -539,14 +607,16 @@ def _named(arg: str, kb: str):
 )
 @pytest.mark.parametrize("arg", _other_kb_args())
 @pytest.mark.parametrize("tool", sorted(CASES))
-def test_the_handler_acts_only_in_a_kb_the_checks_ran_on(server, monkeypatch, tool, arg, named):
+def test_the_handler_acts_only_in_a_kb_the_checks_ran_on(
+    shared_server, monkeypatch, tool, arg, named
+):
     """Readable {A, B}, writable {A}; the id lives in B only; ``kb_name`` is
     blank and a KB is named under another KB argument. The KB the handler
     works in is one the dispatcher's KB checks ran on, and a write tool never
     changes B (the caller may only read it)."""
     from pyrite.server import mcp_server as mod
 
-    srv = server["server"]
+    srv = shared_server["server"]
     case, ids = CASES[tool], _ids(tool)
     checked: list[object] = []
     real_refusal = mod._kb_refusal
@@ -565,16 +635,16 @@ def test_the_handler_acts_only_in_a_kb_the_checks_ran_on(server, monkeypatch, to
 
     monkeypatch.setitem(srv.tools[tool], "handler", spy)
 
-    files, rows = _files(server), _rows(server, case.table)
+    files, rows = _files(shared_server), _rows(shared_server, case.table)
     args = {**case.args(ids["one"]), arg: _named(arg, named)}
-    result = _call(server, tool, args, readable={KB_A, KB_B}, writable={KB_A})
+    result = _call(shared_server, tool, args, readable={KB_A, KB_B}, writable={KB_A})
 
     for kb in seen:
         assert kb in checked, f"{tool} worked in {kb!r}; the checks ran on {checked}: {result}"
     if srv._tool_tiers.get(tool, "read") != "read":
         assert "error" in result, result
-        assert _files(server) == files, result
-        assert _rows(server, case.table) == rows, result
+        assert _files(shared_server) == files, result
+        assert _rows(shared_server, case.table) == rows, result
 
 
 #: Every way an id argument names nothing: missing, empty, whitespace; for a
@@ -591,14 +661,14 @@ def _locating_tools(srv) -> dict[str, dict]:
     return {name: tool for name, tool in srv.tools.items() if tool.get("locates_entry")}
 
 
-def test_a_call_with_every_id_blank_is_refused_before_anything_runs(server, monkeypatch):
+def test_a_call_with_every_id_blank_is_refused_before_anything_runs(shared_server, monkeypatch):
     """No handler is called with an id the dispatcher has not resolved: a
     ``locates_entry`` call whose id arguments are all blank is VALIDATION_FAILED
     (not retryable) before any KB check or handler, whether it names no KB, a
     KB it may write, a KB it may only read, or no KB that exists, and for a
     scoped caller and an unscoped one alike. Nothing is written in any KB.
     Every such tool in the registry, not a list."""
-    srv = server["server"]
+    srv = shared_server["server"]
     tools = _locating_tools(srv)
     assert set(tools) == set(CASES), sorted(set(tools) ^ set(CASES))
     reached: list[str] = []
@@ -606,8 +676,8 @@ def test_a_call_with_every_id_blank_is_refused_before_anything_runs(server, monk
         monkeypatch.setitem(
             tool, "handler", lambda args, _n=name, **kw: reached.append(_n) or {"ok": True}
         )
-    files = _files(server)
-    rows = {t: _rows(server, c.table) for t, c in CASES.items() if c.table}
+    files = _files(shared_server)
+    rows = {t: _rows(shared_server, c.table) for t, c in CASES.items() if c.table}
 
     for name, tool in sorted(tools.items()):
         props = tool["inputSchema"]["properties"]
@@ -634,8 +704,8 @@ def test_a_call_with_every_id_blank_is_refused_before_anything_runs(server, monk
                     assert result.get("error_code") == "VALIDATION_FAILED", where
                     assert result.get("retryable") is False, where
     assert reached == []
-    assert _files(server) == files
-    assert {t: _rows(server, c.table) for t, c in CASES.items() if c.table} == rows
+    assert _files(shared_server) == files
+    assert {t: _rows(shared_server, c.table) for t, c in CASES.items() if c.table} == rows
 
 
 @pytest.mark.parametrize(
@@ -644,9 +714,11 @@ def test_a_call_with_every_id_blank_is_refused_before_anything_runs(server, monk
     ids=["empty", "spaces", "null", "number", "boolean", "list", "mapping"],
 )
 @pytest.mark.parametrize("position", [0, 1], ids=["before-id", "after-id"])
-def test_a_mixed_id_list_is_refused_before_anything_runs(server, monkeypatch, invalid, position):
+def test_a_mixed_id_list_is_refused_before_anything_runs(
+    shared_server, monkeypatch, invalid, position
+):
     """A valid id beside a blank or non-string must not let a malformed list through."""
-    srv = server["server"]
+    srv = shared_server["server"]
     reached = []
     cases = []
     for name, tool in _locating_tools(srv).items():
@@ -658,8 +730,8 @@ def test_a_mixed_id_list_is_refused_before_anything_runs(server, monkeypatch, in
                     tool, "handler", lambda args, _n=name, **kw: reached.append(_n) or {"ok": True}
                 )
     assert cases, "No locating tool exercises list ids"
-    files = _files(server)
-    rows = {t: _rows(server, c.table) for t, c in CASES.items() if c.table}
+    files = _files(shared_server)
+    rows = {t: _rows(shared_server, c.table) for t, c in CASES.items() if c.table}
 
     for name, arg in cases:
         args = CASES[name].args(_ids(name)["one"])
@@ -679,14 +751,14 @@ def test_a_mixed_id_list_is_refused_before_anything_runs(server, monkeypatch, in
                 assert result.get("retryable") is False, where
                 assert f"{arg}[{position}]" in result["error"], where
     assert reached == []
-    assert _files(server) == files
-    assert {t: _rows(server, c.table) for t, c in CASES.items() if c.table} == rows
+    assert _files(shared_server) == files
+    assert {t: _rows(shared_server, c.table) for t, c in CASES.items() if c.table} == rows
 
 
 # -- over the wire: the SDK validates arguments against the schema first -----
 
 
-def test_every_locating_tool_leaves_kb_name_optional(server):
+def test_every_locating_tool_leaves_kb_name_optional(shared_server):
     """The MCP SDK checks a call's arguments against the tool's inputSchema
     before ``_dispatch_tool`` sees it, so a schema that requires ``kb_name``
     refuses the very call the lookup exists for. Every ``locates_entry`` tool,
@@ -695,7 +767,7 @@ def test_every_locating_tool_leaves_kb_name_optional(server):
 
     from mcp.shared.memory import create_connected_server_and_client_session
 
-    srv = server["server"]
+    srv = shared_server["server"]
     # The case tools as well as the declared ones, so the check never runs
     # over an empty set (a tool that stopped declaring is still checked).
     tools = {**_locating_tools(srv), **{n: srv.tools[n] for n in CASES}}
@@ -733,18 +805,18 @@ def _sdk_call(srv, tool: str, arguments: dict) -> dict:
 
 @pytest.mark.parametrize("invalid", ["", " \t\n"], ids=["empty", "spaces"])
 @pytest.mark.parametrize("position", [0, 1], ids=["before-id", "after-id"])
-def test_a_mixed_id_list_over_the_sdk_is_refused_without_writing(server, invalid, position):
+def test_a_mixed_id_list_over_the_sdk_is_refused_without_writing(shared_server, invalid, position):
     """Blank strings pass the SDK's string schema but must never reach a writer."""
     values = [_ids("sw_prioritize")["one"]]
     values.insert(position, invalid)
-    before = _files(server)
+    before = _files(shared_server)
 
-    result = _sdk_call(server["server"], "sw_prioritize", {"item_ids": values})
+    result = _sdk_call(shared_server["server"], "sw_prioritize", {"item_ids": values})
 
     assert result.get("error_code") == "VALIDATION_FAILED", result
     assert result.get("retryable") is False, result
     assert f"item_ids[{position}]" in result["error"], result
-    assert _files(server) == before
+    assert _files(shared_server) == before
 
 
 @pytest.mark.control(

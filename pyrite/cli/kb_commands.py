@@ -4,6 +4,7 @@ KB management commands for pyrite CLI.
 Commands: list, add, remove, discover, validate, create, reindex, health, commit, push, gc
 """
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from .output import (
 
 kb_app = typer.Typer(help="Knowledge base management")
 console = cli_console()
+logger = logging.getLogger(__name__)
 
 
 def _format_output(data: dict, fmt: str) -> str | None:
@@ -216,7 +218,9 @@ def kb_remove(
 @kb_app.command("discover")
 def kb_discover(
     search_path: Path | None = typer.Argument(None, help="Path to search for KBs"),
-    add: bool = typer.Option(False, "--add", "-a", help="Add discovered KBs to registry"),
+    add: bool = typer.Option(
+        False, "--add", "-a", help="Add discovered KBs to the registry and index them"
+    ),
     output_format: str = typer.Option(
         "json",
         "--format",
@@ -224,7 +228,13 @@ def kb_discover(
         help="Output format: json, rich, markdown, csv, yaml",
     ),
 ):
-    """Auto-discover knowledge bases by finding kb.yaml files."""
+    """Auto-discover knowledge bases by finding kb.yaml files.
+
+    The type comes from each kb.yaml's `kb_type` (generic when it has none).
+    With --add, each KB not yet registered is registered and then indexed, so
+    a fresh clone is ready to read; a KB it could not index is named on
+    stderr with `pyrite index sync -k <kb>`, and the exit code is 3.
+    """
     config = load_config()
 
     search_paths = [search_path] if search_path else [Path.cwd()]
@@ -248,11 +258,18 @@ def kb_discover(
     }
 
     added = 0
+    # Each KB this run registered, by row: its entry count, or why it was not
+    # indexed. Registering without indexing left every read answering "none"
+    # for files on disk (#1861), so --add indexes what it adds, as `init` does.
+    not_indexed: list[tuple[str, str]] = []
+    indexed_counts: list[tuple[str, int]] = []
     if add:
+        from sqlalchemy.exc import SQLAlchemyError
+
         from ..exceptions import KBAlreadyExistsError
 
-        with cli_registry_context() as (_, _, _, registry):
-            for kb in discovered:
+        with cli_registry_context() as (_, _, svc, registry):
+            for kb, row in zip(discovered, data["discovered"], strict=True):
                 if not config.get_kb(kb.name):
                     try:
                         registry.add_kb(
@@ -263,14 +280,28 @@ def kb_discover(
                         )
                         added += 1
                     except KBAlreadyExistsError:
-                        pass  # Already registered, including duplicate discovered names.
+                        continue  # Already registered, including duplicate discovered names.
                     except (PyriteError, ValueError) as exc:
                         _kb_error(exc, output_format)
+                    # The KB is registered; a failure here leaves only the index missing,
+                    # which the row, stderr and the exit code say (#1861).
+                    try:
+                        count = svc.index_kb(kb.name)
+                    except (PyriteError, OSError, SQLAlchemyError) as exc:
+                        logger.warning("Indexing failed for %s", kb.name, exc_info=True)
+                        reason = str(exc) or type(exc).__name__
+                        row["entries_indexed"] = 0
+                        row["indexing_error"] = reason
+                        not_indexed.append((kb.name, reason))
+                    else:
+                        row["entries_indexed"] = count
+                        indexed_counts.append((kb.name, count))
 
     # The requested write must finish before any presentation branch can return.
     formatted = _format_output(data, output_format)
     if formatted is not None:
         typer.echo(formatted)
+        _exit_if_not_indexed(not_indexed)
         return
 
     table = Table(title="Discovered Knowledge Bases")
@@ -291,6 +322,25 @@ def kb_discover(
 
     if added:
         console.print(f"[green]Added {added} KB(s) to registry.[/green]")
+    for kb_name, count in indexed_counts:
+        console.print(f"Indexed {kb_name}: {count} entries")
+    _exit_if_not_indexed(not_indexed)
+
+
+def _exit_if_not_indexed(not_indexed: list[tuple[str, str]]) -> None:
+    """Name each KB `discover --add` registered but could not index, and the
+    command that indexes it; exit PARTIAL_EXIT, as `init` does (#526)."""
+    if not not_indexed:
+        return
+    from ..utils.errors import PARTIAL_EXIT
+
+    for kb_name, error in not_indexed:
+        typer.echo(
+            f"KB '{kb_name}' was registered, but indexing it failed: {error}\n"
+            f"Run `pyrite index sync -k {kb_name}` to index it.",
+            err=True,
+        )
+    raise typer.Exit(PARTIAL_EXIT)
 
 
 @kb_app.command("validate")

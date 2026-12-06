@@ -428,6 +428,36 @@ class TestWorkflowStillParses:
         assert "gate" in ci["jobs"]
 
 
+class TestPullRequestComparisonBase:
+    def test_changelog_check_uses_the_merge_ref_parent(self, ci):
+        steps = ci["jobs"]["test"]["steps"]
+        checkout = next(
+            step for step in steps if step.get("uses", "").startswith("actions/checkout")
+        )
+        check = next(
+            step for step in steps if "scripts/check_changelog_fragment.py" in step.get("run", "")
+        )
+        depth = checkout["with"]["fetch-depth"]
+
+        assert depth == 0 or depth >= 2
+        assert '--base "HEAD^1"' in check["run"]
+
+    def test_experimental_ratchet_uses_the_correct_base_for_each_event(self, ci):
+        steps = ci["jobs"]["experimental"]["steps"]
+        checkout = next(
+            step for step in steps if step.get("uses", "").startswith("actions/checkout")
+        )
+        check = next(
+            step for step in steps if step.get("name", "").startswith("Compare with the known")
+        )
+
+        assert checkout["with"]["fetch-depth"] == 0
+        assert check["env"]["BASE_REF"] == (
+            "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}"
+        )
+        assert 'git show "$BASE_REF:tests/experimental_known_failures.txt"' in check["run"]
+
+
 class TestMatrixEvaluatorRefusesCode:
     @pytest.mark.parametrize("expr", ["__import__('os').getcwd()", "x", "1 < 2", "'a'.upper()"])
     def test_anything_beyond_literals_and_equality_raises(self, expr):

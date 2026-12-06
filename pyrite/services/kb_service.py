@@ -5627,12 +5627,15 @@ class KBService:
         """Compare the index with the files (``IndexManager.check_health``)."""
         return self._index_mgr.check_health(kb_name)
 
-    def stale_kbs(self, kb_name: str | None = None) -> list[str]:
+    def stale_kbs(
+        self, kb_name: str | None = None, *, kb_names: list[str] | None = None
+    ) -> list[str]:
         """Names of KBs with a file on disk newer than the index (cheap mtime probe).
 
-        Scoped to ``kb_name`` when given.
+        Scoped to ``kb_name``, or to the KBs ``kb_names`` lists, when given.
         """
-        stale = self._index_mgr.check_staleness([kb_name] if kb_name else None)
+        scope = kb_names if kb_names is not None else ([kb_name] if kb_name else None)
+        stale = self._index_mgr.check_staleness(scope)
         return [s["kb"] for s in stale]
 
     def get_index_stats(self) -> dict[str, Any]:

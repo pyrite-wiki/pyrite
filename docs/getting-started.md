@@ -166,17 +166,19 @@ git clone ~/my-kb ~/my-kb-clone
 
 ### After cloning a repository that has a `kb/`
 
-The SQLite search index lives outside the repository (`~/.pyrite/index.db`), so a fresh clone has the Markdown files on disk but no local index rows yet. An empty answer (`[]`) from a search or list command before indexing means "not indexed yet", not "nothing there". Because `my-kb` is already registered in this walkthrough's single shell, give the local clone its own name before registering it (on another machine, skip renaming because `my-kb` is not registered there yet):
+The registry and the SQLite search index live outside the repository (`~/.pyrite/`), so a fresh clone has the Markdown files on disk but no local registration or index rows yet. `pyrite kb discover --add` bridges both: it finds `kb.yaml`, registers the KB with the type its `kb_type` names (`generic` when it names none), and indexes its files. Because `my-kb` is already registered in this walkthrough's single shell, give the local clone its own name before registering it (on another machine, skip renaming because `my-kb` is not registered there yet):
 
 ```bash
 cd ~/my-kb-clone
 python3 -c 'from pathlib import Path; p = Path("kb.yaml"); p.write_text(p.read_text().replace("name: my-kb", "name: my-kb-clone", 1))'
 pyrite kb discover --add
+cd ~/my-kb
 ```
 <!-- runner: expect-text "name": "my-kb-clone" -->
 <!-- runner: expect-text "already_registered": false -->
+<!-- runner: expect-text "entries_indexed" -->
 
-`pyrite kb discover --add` finds `kb.yaml` and registers the KB:
+Each KB it added carries `entries_indexed` (in this walkthrough the clone holds the 4 entries created above; counts vary with the KB):
 
 ```json
 {
@@ -185,26 +187,16 @@ pyrite kb discover --add
       "name": "my-kb-clone",
       "type": "generic",
       "path": "/path/to/my-kb-clone",
-      "already_registered": false
+      "already_registered": false,
+      "entries_indexed": 4
     }
   ]
 }
 ```
 
-`pyrite index sync` indexes the files on disk (in this walkthrough the clone holds the 4 entries created above; counts vary with the KB, and an `Embedded: N` line follows when `PYRITE_AUTO_EMBED` is enabled):
+If indexing a KB fails, its row carries `indexing_error`, stderr names `pyrite index sync -k <kb>`, and the exit code is 3; the KB stays registered. Run `pyrite index sync` after that, and after pulling changes others made. Until a KB is indexed, a `pyrite sw` list that finds nothing still prints `[]`, and adds a `Warning: index may be stale` line on stderr naming `pyrite index sync`, as `pyrite search` does.
 
-```bash
-pyrite index sync
-cd ~/my-kb
-```
-<!-- runner: expect-text Sync complete -->
-
-```text
-Sync complete:
-  Added: 4
-  Updated: 0
-  Removed: 0
-```
+A KB made with `pyrite init -t software` before 0.27 has no `kb_type` in its `kb.yaml`, so a clone registers it as `generic`; add `kb_type: software` to the file once and commit it (see [Upgrading](upgrading.md)).
 
 For a KB outside Git, copy the whole folder to a new destination:
 

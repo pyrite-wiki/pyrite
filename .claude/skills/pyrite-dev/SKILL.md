@@ -273,8 +273,12 @@ Done means the whole theme, with evidence for every claim. Then, in order:
    spend a task rediscovering a recorded cloud-only failure. Do not waive a
    changed test or CI. Keep newly observed failures distinct.
    (CONTRIBUTING, "Branches, hooks and pull requests"). A red
-   pre-push in a test your change touches is yours to fix. If you push past an
-   unrelated flake as that section allows, name the test in the report.
+   pre-push in a test your change touches is yours to fix. Never `--no-verify`:
+   if the hook fails in a test your change does not touch, re-run that test
+   alone and push again once it passes, and name the test in the report. The
+   hook hands off to CI by itself when it cannot finish locally. If it still
+   cannot pass for a reason unrelated to your change, say so on the PR and
+   stop.
 4. **Report with the pushed SHA**, in the PR body. Then mark the PR ready
    when you think it is done (CONTRIBUTING), unless whoever dispatched you
    marks it ready; in that case it stays a draft.

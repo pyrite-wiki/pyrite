@@ -64,9 +64,7 @@ def test_research_queue_init_lifecycle_and_health(cli_world, tmp_path: Path):
     q_path = tmp_path / "research-tracker"
 
     # 1. Initialize research-queue KB
-    init_res = world.cli(
-        "init", "-t", "research-queue", "-p", str(q_path), "-n", "tracker", "--no-examples"
-    )
+    init_res = world.cli("init", "-t", "research-queue", "-p", str(q_path), "-n", "tracker")
     assert init_res.exit_code == 0, init_res.output
 
     kb_yaml_path = q_path / "kb.yaml"
@@ -142,9 +140,7 @@ def test_research_queue_orient_shows_ticket_fields_with_descriptions(cli_world, 
     world = cli_world()
     q_path = tmp_path / "research-queue-orient"
 
-    init_res = world.cli(
-        "init", "-t", "research-queue", "-p", str(q_path), "-n", "queue-kb", "--no-examples"
-    )
+    init_res = world.cli("init", "-t", "research-queue", "-p", str(q_path), "-n", "queue-kb")
     assert init_res.exit_code == 0, init_res.output
 
     orient_res = world.cli("orient", "-k", "queue-kb", "--format", "json")

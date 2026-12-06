@@ -6,7 +6,7 @@ Local runs are a fast feedback loop, not the gate. CI on the pull request
 runs the full suite and the full matrix runs on `dev` after the merge, so a
 local miss costs one red PR run -- which is why this selector is static and
 lean rather than coverage-based. What it must not do is quietly skip a test
-that imports what changed, and it falls back to the full suite when the
+that imports what changed, and it falls back to a reduced set (collection, core, selection) when the
 branch touches something every test depends on.
 
 Selection
@@ -30,11 +30,16 @@ Selection
              files are always selected. A changed non-Python file selects
              the modules and tests that name it (its basename, else its
              directory's name).
-  full suite when the branch touches conftest.py, a pyproject.toml,
+  reduced set (#2166) when the branch touches conftest.py, a pyproject.toml,
              pytest.ini / setup.cfg / tox.ini, .pre-commit-config.yaml,
              .github/workflows/, anything under a tests' fixtures/
              directory, or a test helper module imported by at least
-             ``--helper-threshold`` test files.
+             ``--helper-threshold`` test files. The local check never runs
+             the full suite for these: it collects every test module
+             (``pytest --collect-only -q``, which proves each conftest.py and
+             test file still imports), runs the core set and the selection,
+             and prints one line saying the rest is left to CI.
+             ``--full`` / PYRITE_PUSH_FULL=1 still run everything.
 
 A change under extensions/*/src/ also selects every test that mentions
 ``get_registry``, ``entry_points`` or ``PluginRegistry``, directly or through
@@ -72,7 +77,9 @@ Usage
 
 Under the pre-push hook (PRE_COMMIT_FROM_REF / PRE_COMMIT_TO_REF set) the
 changed paths are those of the pushed range, not the working tree. Selection
-uses a two-dot diff; pre-commit's trigger uses a three-dot diff. A history-only
+uses a two-dot diff limited to the branch's own change (files that differ
+from the merge base with the base, so a merge of dev is judged by what the
+branch itself changed, #2166); pre-commit's trigger uses a three-dot diff. A history-only
 force-push can therefore trigger a run that selects core only. pre-commit
 checks only the first non-deletion ref in a multi-ref push: push one branch
 at a time when relying on the local hook.
@@ -239,10 +246,18 @@ def pushed_files(root: Path, from_ref: str | None, to_ref: str, base: str) -> li
     """Paths changed by a push of ``from_ref..to_ref`` (pre-commit's
     PRE_COMMIT_FROM_REF / PRE_COMMIT_TO_REF). With no usable ``from_ref``
     (a new branch, all zeros), from the merge base of ``base`` and ``to_ref``."""
+    merge_base = _git(root, "merge-base", base, to_ref).strip()
     if not from_ref or not from_ref.strip("0"):
-        from_ref = _git(root, "merge-base", base, to_ref).strip()
+        from_ref = merge_base
     out = _git(root, "diff", "-z", "--name-only", "--no-renames", from_ref, to_ref)
-    return sorted({path for path in out.split("\0") if path.strip()})
+    pushed = {path for path in out.split("\0") if path.strip()}
+    # #2166: a merge of dev brings dev's files into the two-dot range. Judge
+    # the push by the branch's own change: what differs from the merge base
+    # with ``base`` (after merging dev, that is the merged dev commit).
+    if _git(root, "rev-parse", "--verify", f"{to_ref}^{{commit}}").strip() == merge_base:
+        return sorted(pushed)  # the tip is on ``base`` itself (a push of dev): no own side
+    own = _git(root, "diff", "-z", "--name-only", "--no-renames", merge_base, to_ref)
+    return sorted(pushed & {path for path in own.split("\0") if path.strip()})
 
 
 # --------------------------------------------------------------------------
@@ -666,7 +681,12 @@ class Graph:
 class Selection:
     files: dict[str, str]  # test path -> why
     core: list[str]
-    full: str | None = None  # the reason the full suite runs, if it does
+    full: str | None = None  # the reason the full suite runs, if it does (--full only)
+    # #2166: a change every test depends on (conftest, pyproject, hook/CI
+    # config, fixtures, a widely imported helper) no longer means the full
+    # suite locally: collection of every module, the core set and the
+    # selection run, and the rest is left to CI.
+    reduced: str | None = None
     # Guards scan test sources, so they run when a test path changed (#1075).
     guards: list[str] = field(default_factory=list)
     guard_why: str = ""  # the changed test path that selected them
@@ -729,8 +749,8 @@ def select(
     for rel in changed:
         reason = _full_suite_reason(graph, rel)
         if reason:
-            selection.full = reason
-            return selection
+            selection.reduced = reason
+            break
 
     trigger = next((r for r in changed if graph.in_test_root(r)), None)
     if trigger:
@@ -812,12 +832,10 @@ def select(
     for rel in helpers:
         users = _tests_reaching(graph, graph.module_names_for(rel))
         if len(users) >= helper_threshold:
-            selection.full = (
+            selection.reduced = selection.reduced or (
                 f"{rel} (test helper imported by {len(users)} test files, "
                 f"threshold {helper_threshold})"
             )
-            selection.files = {}
-            return selection
 
     return selection
 
@@ -1282,6 +1300,8 @@ def main(argv: list[str] | None = None) -> int:
         if selection.full is not None:
             print(f"full suite: {selection.full}")
             return 0
+        if selection.reduced is not None:
+            print(f"reduced set (collection, core, selection): {selection.reduced}")
         print(f"core ({len(selection.core)}):")
         for node in selection.core:
             print(f"  {node}")
@@ -1309,6 +1329,19 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
         print(f"test-affected: {label}", file=sys.stderr)
+        collect_all = (
+            [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
+            + ["tests/", "extensions/", *scope]
+            if selection.reduced is not None
+            else None
+        )
+        if selection.reduced is not None:
+            print(
+                f"test-affected: {selection.reduced}: ran collection of every test module, "
+                "the core set and the selected tests; the rest of the suite is left to CI "
+                "(the gate). Everything locally: --full or PYRITE_PUSH_FULL=1.",
+                file=sys.stderr,
+            )
         left_out = None if with_experimental else experimental_left_out(root, args[2:])
         if left_out and left_out[0]:
             tests, files = left_out
@@ -1319,6 +1352,8 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
         if opts.dry_run and not opts.preflight:
+            if collect_all:
+                print(shlex.join(collect_all))
             print(shlex.join(cmd))
             return 0
         needed: str | list[str] = "full" if selection.full is not None else args[2:]
@@ -1375,6 +1410,11 @@ def main(argv: list[str] | None = None) -> int:
         # SIGTERM/SIGHUP on to pytest and lets the lock go only once pytest
         # has ended, so a stopped test-affected never frees the machine for
         # a second suite while this one still runs. 75: the wait timed out.
+        if collect_all:
+            # Proves every conftest.py and test module still imports.
+            code = heavy_lock.run(collect_all, "scripts/test-affected collection", cwd=root)
+            if code != 0:
+                return code
         code = heavy_lock.run(cmd, f"scripts/test-affected --run ({label})", cwd=root)
         if code == 0 and not own_venv:
             print("test-affected: passed; not stamped (no .venv in this worktree)", file=sys.stderr)
