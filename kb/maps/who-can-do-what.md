@@ -68,7 +68,7 @@ Multi-user is experimental; local use by one operator comes first.
 ## ADRs in reading order
 
 [[adr-0037]] first. ADR-0043 (accepted; amends [[adr-0037]], [[adr-0006]],
-[[adr-0004]]), [[adr-0036]], [[adr-0031]] (withdrawn, replaced by ADR-0043; read for the reasoning).
+[[adr-0004]]), [[adr-0036]], [[adr-0031]] (withdrawn, status `superseded` by ADR-0043; read for the reasoning).
 History only: [[adr-0006]] (tier contents are stale), [[adr-0004]]
 (folder-per-author, inert at the app layer), [[adr-0024]] (its V1 permissions
 are contradicted by [[adr-0037]]).
