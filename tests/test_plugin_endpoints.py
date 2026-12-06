@@ -46,6 +46,84 @@ class TestPluginEndpoints:
         assert resp.status_code == 404
 
 
+class _MixedTierPlugin:
+    """One read, one write and one admin tool, registered cumulatively."""
+
+    name = "mixed_tiers"
+
+    _TOOLS = (
+        ("mixed_read", "read"),
+        ("mixed_write", "write"),
+        ("mixed_admin", "admin"),
+    )
+
+    def get_mcp_tools(self, tier: str) -> dict:
+        order = ("read", "write", "admin")
+        return {
+            name: {"description": f"{name} tool", "handler": lambda **kw: {}}
+            for name, lowest in self._TOOLS
+            if order.index(lowest) <= order.index(tier)
+        }
+
+
+class _SharedNamePlugin:
+    """Offers `mixed_read`, a name `_MixedTierPlugin` registers first."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def get_mcp_tools(self, tier: str) -> dict:
+        return {
+            "mixed_read": {"description": f"{self.name} copy", "handler": lambda **kw: {}},
+            "late_only": {"description": "only here", "handler": lambda **kw: {}},
+        }
+
+
+class TestPluginToolTiers:
+    """Tool counts and tier labels come from the registry, once per tool (#2147)."""
+
+    @pytest.fixture
+    def mixed_registry(self, monkeypatch):
+        import pyrite.plugins as plugins_pkg
+        from pyrite.plugins.registry import PluginRegistry
+
+        registry = PluginRegistry()
+        registry.register(_MixedTierPlugin())
+        monkeypatch.setattr(plugins_pkg, "get_registry", lambda: registry)
+        return registry
+
+    def test_list_plugins_names_each_tool_once(self, test_env, mixed_registry):
+        resp = test_env["client"].get("/api/plugins")
+        assert resp.status_code == 200
+        plugin = next(p for p in resp.json()["plugins"] if p["name"] == "mixed_tiers")
+        assert sorted(plugin["tools"]) == ["mixed_admin", "mixed_read", "mixed_write"]
+
+    def test_plugin_detail_labels_lowest_tier(self, test_env, mixed_registry):
+        resp = test_env["client"].get("/api/plugins/mixed_tiers")
+        assert resp.status_code == 200
+        tools = resp.json()["tools"]
+        assert {n: t["tier"] for n, t in tools.items()} == {
+            "mixed_read": "read",
+            "mixed_write": "write",
+            "mixed_admin": "admin",
+        }
+        tiers = [t["tier"] for t in tools.values()]
+        assert [tiers.count(t) for t in ("read", "write", "admin")] == [1, 1, 1]
+
+    def test_a_refused_duplicate_tool_is_not_attributed_to_the_later_plugin(
+        self, test_env, mixed_registry
+    ):
+        mixed_registry.register(_SharedNamePlugin("late_plugin"))
+        client = test_env["client"]
+        listed = {p["name"]: p["tools"] for p in client.get("/api/plugins").json()["plugins"]}
+        assert sorted(listed["mixed_tiers"]) == ["mixed_admin", "mixed_read", "mixed_write"]
+        assert listed["late_plugin"] == ["late_only"]
+        detail = client.get("/api/plugins/late_plugin").json()["tools"]
+        assert detail == {"late_only": {"tier": "read", "description": "only here"}}
+        first = client.get("/api/plugins/mixed_tiers").json()["tools"]
+        assert first["mixed_read"] == {"tier": "read", "description": "mixed_read tool"}
+
+
 class TestImportExportEndpoints:
     def test_export_json(self, test_env):
         resp = test_env["client"].get("/api/entries/export?kb=test-kb&format=json")

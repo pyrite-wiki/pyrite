@@ -1,0 +1,1 @@
+`GET /api/plugins` listed each plugin tool once per tier it is served at (a read tool three times), and `GET /api/plugins/{name}` labelled every tool `admin`. Both now read `PluginRegistry.mcp_tools_by_tier()`: each tool appears once, labelled with the lowest tier that exposes it (#2147).
