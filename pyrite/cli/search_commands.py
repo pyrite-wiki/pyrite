@@ -13,6 +13,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
+from ..arguments import SEARCH_LIMIT
 from ..config import load_config
 from ..exceptions import (
     PyriteError,
@@ -30,7 +31,8 @@ from ..services.read_shaping import (
     unmatched_search_fields,
 )
 from ..utils.errors import exit_unless_whole
-from .context import ROW_COUNT_MAX, get_config_with_registered_kbs, require_kb
+from .arguments import typer_bounds
+from .context import get_config_with_registered_kbs, require_kb
 from .output import cli_console, print_rich_entry_warnings, validate_output_format
 
 logger = logging.getLogger(__name__)
@@ -120,7 +122,7 @@ def register_search_command(app: typer.Typer):
             ),
         ),
         limit: int = typer.Option(
-            20, "--limit", "-n", min=1, max=ROW_COUNT_MAX, help="Max results"
+            20, "--limit", "-n", **typer_bounds(SEARCH_LIMIT), help="Max results"
         ),
         mode: str = typer.Option(
             None, "--mode", "-m", help="Search mode: keyword, semantic, hybrid"

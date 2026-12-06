@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..arguments import ROW_COUNT_MAX as _ROW_COUNT_MAX
 from ..config import PyriteConfig, load_config
 from ..exceptions import PyriteError, StorageError
 
@@ -49,7 +50,8 @@ def _ensure_lazy(*names: str) -> None:
 logger = logging.getLogger(__name__)
 
 #: SQLite 64-bit signed integer max (2**63 - 1) — upper bound for CLI limit/offset (#1800).
-ROW_COUNT_MAX: int = 9223372036854775807
+#: Declared once in the argument spec (#2046); re-exported here for its callers.
+ROW_COUNT_MAX: int = _ROW_COUNT_MAX
 
 
 def require_kb(
