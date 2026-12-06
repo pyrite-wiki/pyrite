@@ -98,7 +98,28 @@ class TestTheWarningIsNotNoise:
         _search(db_with_entries_but_no_embeddings, "keyword", warnings)
         assert not any("embed" in w.lower() for w in warnings), warnings
 
-    def test_no_warning_once_the_kb_has_embeddings(self, db_with_entries_but_no_embeddings):
+    def test_no_warning_once_the_kb_has_embeddings(
+        self, db_with_entries_but_no_embeddings, monkeypatch
+    ):
+        # The query is embedded by the real EmbeddingService on top of a stub
+        # model, installed at the model load (#2210): no weights, no network, on
+        # any xdist placement. The same edge other search tests stub.
+        import pyrite.services.embedding_service as es
+
+        class _Vec(list):
+            def tolist(self):
+                return list(self)
+
+        class _StubModel:
+            def encode(self, text, **kwargs):
+                if isinstance(text, list):
+                    return [_Vec([0.01] * 384) for _ in text]
+                return _Vec([0.01] * 384)
+
+        monkeypatch.setattr(es, "is_available", lambda: True)
+        monkeypatch.setattr(es, "_load_model", lambda name: _StubModel())
+        monkeypatch.setattr(es, "_MODEL_CACHE", {})
+
         db = db_with_entries_but_no_embeddings
         if not db.vec_available:
             pytest.skip("sqlite-vec unavailable; cannot create an embedding")
