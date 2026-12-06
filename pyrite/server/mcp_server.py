@@ -767,7 +767,12 @@ class PyriteMCPServer:
 
     VALID_TIERS = ROLES
 
-    def __init__(self, config: PyriteConfig | None = None, tier: str = "read"):
+    def __init__(
+        self,
+        config: PyriteConfig | None = None,
+        tier: str = "read",
+        db: PyriteDB | None = None,
+    ):
         if tier not in self.VALID_TIERS:
             raise ConfigError(f"Invalid tier '{tier}'. Must be one of {self.VALID_TIERS}")
 
@@ -777,7 +782,11 @@ class PyriteMCPServer:
         # PYRITE_BODY_* to stop the server at start, not to be discovered by
         # the first oversized read.
         self.body_bounds: BodyBounds = load_body_bounds()
-        self.db = PyriteDB(self.config.settings.index_path)
+        # A server built by the REST app shares its database, so the tiers
+        # leave one connection pool and the plugin context names the database
+        # the calls actually use (#2146). A standalone server opens its own.
+        self._owns_db = db is None
+        self.db = db or PyriteDB(self.config.settings.index_path)
         self.db.merge_registered_kbs(self.config)
         self.index_mgr = IndexManager(self.db, self.config)
 
@@ -4055,7 +4064,9 @@ class PyriteMCPServer:
 
     def close(self):
         """Clean up resources."""
-        self.db.close()
+        # A database the app owns outlives the server it lent it to (#2146).
+        if self._owns_db:
+            self.db.close()
 
 
 def main():
