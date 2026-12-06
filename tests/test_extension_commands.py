@@ -115,6 +115,47 @@ class TestExtensionInit:
 
 
 @pytest.mark.cli
+class TestExtensionInitRegisters:
+    """The scaffold must contribute to a PluginRegistry, not only import (#2138)."""
+
+    @pytest.mark.parametrize("types", [[], ["widget"], ["widget", "gadget"]])
+    def test_scaffolded_plugin_registers_what_it_scaffolds(self, tmp_path, monkeypatch, types):
+        import importlib
+        import sys
+
+        from pyrite.models import Entry
+        from pyrite.plugins.registry import PluginRegistry
+
+        out_path = tmp_path / "demo-ext"
+        args = ["extension", "init", "demo-ext", "--path", str(out_path)]
+        if types:
+            args += ["--types", ",".join(types)]
+        result = runner.invoke(test_app, args)
+        assert result.exit_code == 0, result.output
+
+        monkeypatch.syspath_prepend(str(out_path / "src"))
+        try:
+            plugin = importlib.import_module("pyrite_demo_ext.plugin").DemoExtPlugin()
+            baseline = PluginRegistry()
+            registry = PluginRegistry()
+            registry.register(plugin)
+
+            entry_types = registry.get_all_entry_types()
+            assert set(entry_types) - set(baseline.get_all_entry_types()) == set(types)
+            for name in types:
+                assert issubclass(entry_types[name], Entry)
+                assert entry_types[name](id="x", title="X").entry_type == name
+
+            assert "demo_ext" in registry.get_all_kb_presets()
+            assert "demo_ext" not in baseline.get_all_kb_presets()
+            added = len(registry.get_all_validators()) - len(baseline.get_all_validators())
+            assert added == (1 if types else 0)
+        finally:
+            for mod in [m for m in sys.modules if m.startswith("pyrite_demo_ext")]:
+                del sys.modules[mod]
+
+
+@pytest.mark.cli
 class TestExtensionInstall:
     def test_install_rejects_missing_pyproject(self):
         """Install rejects path without pyproject.toml."""
