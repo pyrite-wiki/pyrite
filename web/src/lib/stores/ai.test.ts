@@ -254,3 +254,168 @@ describe('AIChatStore (#2151)', () => {
 		});
 	});
 });
+
+describe('empty assistant placeholder (#2228)', () => {
+	const isEmptyReply = (m: { role: string; content: string }) =>
+		m.role === 'assistant' && m.content === '';
+
+	/** Body of the n-th fetch call, parsed. */
+	function sentBody(n: number): { messages: Array<{ role: string; content: string }> } {
+		const init = mockFetch.mock.calls[n][1] as RequestInit;
+		return JSON.parse(init.body as string);
+	}
+
+	/** Start a send() whose stream we control; resolves once fetch was called. */
+	async function startControlled(question: string) {
+		const stream = controlledStreamResponse();
+		const callsBefore = mockFetch.mock.calls.length;
+		mockFetch.mockImplementationOnce(() => Promise.resolve(stream.response));
+		const done = aiChatStore.send(question);
+		await vi.waitFor(() => expect(mockFetch.mock.calls.length).toBe(callsBefore + 1));
+		return { stream, done };
+	}
+
+	const endings: Array<[string, () => Promise<void>]> = [
+		[
+			'done, with tokens',
+			async () => {
+				mockFetch.mockResolvedValueOnce(
+					streamResponse(['data: {"type":"token","content":"Hi"}\n'])
+				);
+				await aiChatStore.send('q');
+			}
+		],
+		[
+			'done, zero tokens (server error event only)',
+			async () => {
+				mockFetch.mockResolvedValueOnce(
+					streamResponse(['data: {"type":"error","message":"model down"}\n'])
+				);
+				await aiChatStore.send('q');
+				expect(aiChatStore.error).toBe('model down');
+			}
+		],
+		[
+			'thrown error / non-OK response',
+			async () => {
+				mockFetch.mockResolvedValueOnce(
+					new Response(JSON.stringify({ detail: 'boom' }), {
+						status: 500,
+						headers: { 'Content-Type': 'application/json' }
+					})
+				);
+				await aiChatStore.send('q');
+			}
+		],
+		[
+			'stop() before any token',
+			async () => {
+				const { stream, done } = await startControlled('q');
+				aiChatStore.stop();
+				stream.close();
+				await done;
+			}
+		],
+		[
+			'superseded by a new send() before any token',
+			async () => {
+				const first = await startControlled('first');
+				const second = await startControlled('second');
+				first.stream.close();
+				await first.done;
+				second.stream.push('data: {"type":"token","content":"Answer"}\n');
+				second.stream.close();
+				await second.done;
+			}
+		],
+		[
+			'clear()',
+			async () => {
+				const { stream, done } = await startControlled('q');
+				aiChatStore.clear();
+				stream.close();
+				await done;
+			}
+		]
+	];
+
+	it.each(endings)('leaves no empty assistant message after: %s', async (_name, end) => {
+		await end();
+		expect(aiChatStore.messages.filter(isEmptyReply)).toEqual([]);
+		expect(aiChatStore.loading).toBe(false);
+	});
+
+	it('does not send the superseded empty placeholder as history', async () => {
+		const first = await startControlled('first');
+		const second = await startControlled('second');
+
+		expect(sentBody(1).messages).toEqual([
+			{ role: 'user', content: 'first' },
+			{ role: 'user', content: 'second' }
+		]);
+
+		first.stream.close();
+		second.stream.close();
+		await Promise.all([first.done, second.done]);
+	});
+
+	it("does not remove the newer turn's placeholder when a superseded turn ends", async () => {
+		const first = await startControlled('first');
+		const second = await startControlled('second');
+
+		// The first turn finishes while the second is still waiting for its first token.
+		first.stream.close();
+		await first.done;
+		expect(aiChatStore.messages[aiChatStore.messages.length - 1]).toEqual({
+			role: 'assistant',
+			content: ''
+		});
+		expect(aiChatStore.loading).toBe(true);
+
+		second.stream.push('data: {"type":"token","content":"Fresh"}\n');
+		second.stream.close();
+		await second.done;
+		expect(aiChatStore.messages).toEqual([
+			{ role: 'user', content: 'first' },
+			{ role: 'user', content: 'second' },
+			{ role: 'assistant', content: 'Fresh' }
+		]);
+	});
+
+	it('keeps partial text after stop()', async () => {
+		const { stream, done } = await startControlled('q');
+		stream.push('data: {"type":"token","content":"Partial"}\n');
+		await vi.waitFor(() => expect(aiChatStore.messages[1].content).toBe('Partial'));
+		aiChatStore.stop();
+		stream.close();
+		await done;
+		expect(aiChatStore.messages).toEqual([
+			{ role: 'user', content: 'q' },
+			{ role: 'assistant', content: 'Partial' }
+		]);
+	});
+
+	it('keeps partial text when a new send() supersedes the turn', async () => {
+		const first = await startControlled('first');
+		first.stream.push('data: {"type":"token","content":"Partial"}\n');
+		await vi.waitFor(() => expect(aiChatStore.messages[1].content).toBe('Partial'));
+
+		const second = await startControlled('second');
+		expect(sentBody(1).messages).toEqual([
+			{ role: 'user', content: 'first' },
+			{ role: 'assistant', content: 'Partial' },
+			{ role: 'user', content: 'second' }
+		]);
+
+		first.stream.close();
+		second.stream.push('data: {"type":"token","content":"Next"}\n');
+		second.stream.close();
+		await Promise.all([first.done, second.done]);
+		expect(aiChatStore.messages.map((m) => m.content)).toEqual([
+			'first',
+			'Partial',
+			'second',
+			'Next'
+		]);
+	});
+});

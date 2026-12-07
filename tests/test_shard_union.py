@@ -136,3 +136,148 @@ class TestGzippedDurations:
         bad = tmp_path / "d.gz"
         bad.write_bytes(b"not gzip")
         assert durations._load(bad) == {}
+
+
+class TestCost:
+    def test_cost_reports_added_removed_seconds_and_net_change(self, tmp_path):
+        base_cases = [
+            ("tests.test_a", "test_plain", 1.5),
+            ("tests.test_a.TestCls", "test_method[one]", 2.0),
+            ("extensions.social.tests.test_social", "test_removed[old]", 3.0),
+        ]
+        head_cases = [
+            ("tests.test_a", "test_plain", 1.0),
+            ("tests.test_a.TestCls", "test_method[one]", 2.0),
+            ("tests.test_a.TestCls", "test_method[two]", 4.5),
+            ("extensions.social.tests.test_social", "test_added[new]", 2.5),
+        ]
+        base_shards, _ = union.load(_tree(tmp_path / "base", {1: base_cases}, None))
+        head_shards, _ = union.load(_tree(tmp_path / "head", {1: head_cases}, None))
+
+        report = union.cost(head_shards, base_shards, base_label="run 12345 (abc1234)")
+        assert "run 12345 (abc1234)" in report
+        assert "+2" in report  # test_method[two] and test_added[new]
+        assert "-1" in report  # test_removed[old]
+        assert "+7.0s" in report or "7.0s" in report  # 4.5 + 2.5 added seconds
+        assert "+3.5s" in report  # net: 10.0 - 6.5 = +3.5s
+        assert "over 200" not in report.lower() or "none" in report.lower()
+
+    def test_cost_counts_renamed_parameter_ids_as_removed_and_added_and_reports_pairs(
+        self, tmp_path
+    ):
+        base_cases = [
+            ("tests.test_p", "test_case[old-1]", 1.0),
+            ("tests.test_p", "test_case[old-2]", 1.0),
+        ]
+        head_cases = [
+            ("tests.test_p", "test_case[new-1]", 1.2),
+            ("tests.test_p", "test_case[new-2]", 1.3),
+        ]
+        base_shards, _ = union.load(_tree(tmp_path / "base", {1: base_cases}, None))
+        head_shards, _ = union.load(_tree(tmp_path / "head", {1: head_cases}, None))
+
+        report = union.cost(head_shards, base_shards)
+        assert "+2" in report
+        assert "-2" in report
+        assert "renamed" in report.lower()
+        assert "2" in report
+
+    def test_cost_flags_functions_over_200_ids_added_or_grown_for_core_and_extensions(
+        self, tmp_path
+    ):
+        def _many(cls: str, fn: str, count: int, sec: float = 0.1):
+            return [(cls, f"{fn}[p{i}]", sec) for i in range(count)]
+
+        base_cases = [
+            *_many("tests.test_big", "test_grown", 190),
+            *_many("tests.test_big", "test_already_big_grown", 205),
+            *_many("tests.test_big", "test_unchanged_big", 205),
+            *_many("tests.test_big", "test_shrunk_big", 210),
+        ]
+        head_cases = [
+            *_many("tests.test_big", "test_new_big", 201),
+            *_many("tests.test_big", "test_grown", 210),
+            *_many("tests.test_big", "test_already_big_grown", 206),
+            *_many("tests.test_big", "test_unchanged_big", 205),
+            *_many("tests.test_big", "test_shrunk_big", 205),
+            *_many("extensions.social.tests.test_social", "test_ext_big", 202),
+        ]
+        base_shards, _ = union.load(_tree(tmp_path / "base", {1: base_cases}, None))
+        head_shards, _ = union.load(_tree(tmp_path / "head", {1: head_cases}, None))
+
+        report = union.cost(head_shards, base_shards)
+        assert "tests.test_big::test_new_big" in report
+        assert "tests.test_big::test_grown" in report
+        assert "tests.test_big::test_already_big_grown" in report
+        assert "extensions.social.tests.test_social::test_ext_big" in report
+        assert "test_unchanged_big" not in report
+        assert "test_shrunk_big" not in report
+
+    def test_cost_with_missing_base_prints_pr_totals_only_and_never_fails(self, tmp_path, capsys):
+        head_dir = _tree(tmp_path / "head", {1: [A, B], 2: [C]}, None)
+        rc = union.main(["check_shard_union.py", "cost", str(head_dir)])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "3" in out
+        assert "3.0s" in out
+        assert "no base" in out.lower() or "unavailable" in out.lower()
+
+    def test_cost_falls_back_to_available_base_interpreter_with_note(self, tmp_path):
+        base_shards, _ = union.load(_tree(tmp_path / "base", {1: [A]}, None, py="3.13"))
+        head_shards, _ = union.load(_tree(tmp_path / "head", {1: [A, B]}, None, py="3.12"))
+
+        report = union.cost(head_shards, base_shards, base_label="run 99")
+        assert "3.12" in report and "3.13" in report
+        assert "+1" in report
+
+
+class TestFindBaseRun:
+    def test_selects_most_recent_ancestor_run_with_junit_artifacts(self):
+        runs = [
+            {"id": 300, "head_sha": "future", "head_branch": "dev"},
+            {"id": 200, "head_sha": "docs_only", "head_branch": "dev"},
+            {"id": 150, "head_sha": "expired_sha", "head_branch": "dev"},
+            {"id": 100, "head_sha": "good_sha", "head_branch": "dev"},
+            {"id": 50, "head_sha": "older_sha", "head_branch": "dev"},
+        ]
+        ancestors = {"docs_only", "expired_sha", "good_sha", "older_sha"}
+        artifacts = {
+            200: [{"name": "kb-check", "expired": False}],
+            150: [{"name": "junit-test-3.12-1", "expired": True}],
+            100: [{"name": "junit-test-3.12-1", "expired": False}],
+            50: [{"name": "junit-test-3.12-1", "expired": False}],
+        }
+        chosen = union.select_base_run(
+            runs,
+            is_ancestor=lambda sha: sha in ancestors,
+            list_artifacts=lambda run_id: artifacts.get(run_id, []),
+        )
+        assert chosen == {"id": 100, "head_sha": "good_sha", "head_branch": "dev"}
+
+    def test_returns_none_when_no_ancestor_run_has_non_expired_junit(self):
+        runs = [{"id": 10, "head_sha": "sha1", "head_branch": "dev"}]
+        chosen = union.select_base_run(
+            runs,
+            is_ancestor=lambda _sha: True,
+            list_artifacts=lambda _run_id: [{"name": "junit-test-3.12-1", "expired": True}],
+        )
+        assert chosen is None
+
+
+class TestCostWorkflowWiring:
+    def test_shard_report_grants_actions_read_and_runs_advisory_cost_step(self):
+        import yaml
+
+        text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        ci = yaml.safe_load(text)
+        job = ci["jobs"]["shard-report"]
+        assert job.get("permissions", {}).get("actions") == "read"
+        assert job.get("permissions", {}).get("contents") == "read"
+
+        step = next(
+            (s for s in job["steps"] if "check_shard_union.py cost" in str(s.get("run", ""))),
+            None,
+        )
+        assert step is not None, "shard-report has no `check_shard_union.py cost` step"
+        assert step.get("continue-on-error") is True
+        assert "pull_request" in str(step.get("if", ""))

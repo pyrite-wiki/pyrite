@@ -196,10 +196,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         12,
         "behind CliRunner: id_pin_service._rename, id_pin_service._write_pin ...",
     ),
-    "tests/test_json_stdout.py": (
-        2,
-        "behind CliRunner: url_checker.URLChecker.check_url, url_checker.URLChecker.collect_urls",
-    ),
     "tests/test_kb_export_read_scoping.py": (
         3,
         "behind TestClient: export_service.ExportService.export_kb_to_repo; and, through "
@@ -227,7 +223,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         8,
         "behind CliRunner, PyriteMCPServer: pyrite.cli.context.PyriteDB, qa_service.QAService._maybe_create_task ...",
     ),
-    "tests/test_qa_commands_run.py": (1, "behind CliRunner: url_checker.URLChecker.check_url"),
     "tests/test_repo_subscribe_never_adopts_existing_kb.py": (
         1,
         "behind TestClient: git_service.GitService.clone_with_code, git_service.GitService.fork_repo",

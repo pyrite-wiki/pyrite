@@ -32,9 +32,9 @@ default_install_hook_types: [pre-commit, commit-msg, pre-push]
 default_stages: [pre-commit]
 
 repos:
-  # Ruff - fast Python linter and formatter
+  # Ruff - fast Python linter and formatter (pinned to match uv.lock, #2142)
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: a27a2e47c7751b639d2b5badf0ef6ff11fee893f  # v0.15.4
+    rev: 2700fd5671c633760d912769c041bfcde2b9a01b  # v0.15.22
     hooks:
       # Linter
       - id: ruff

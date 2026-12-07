@@ -127,6 +127,19 @@ def resolve_search_fields(
     return list(SEARCH_DEFAULT_FIELDS) + (["body"] if include_body else [])
 
 
+def unmatched_fields(
+    rows: list[dict[str, Any]], named: list[str] | None, known: tuple[str, ...] = SEARCH_ROW_FIELDS
+) -> list[str]:
+    """Requested names no returned row carries and no known column names.
+
+    The lenient rule every ``--fields`` command shares: a name that is neither a
+    known column nor present in any row is a typo or a case slip, skipped and
+    named on stderr; nothing is refused. A known name a row merely lacks
+    (``status`` on an entry with none) is fine.
+    """
+    return [f for f in named or () if f not in known and not any(f in r for r in rows)]
+
+
 def unmatched_search_fields(rows: list[dict[str, Any]], named: list[str] | None) -> list[str]:
     """Requested names no returned row carries and no search row is known to.
 
@@ -134,4 +147,12 @@ def unmatched_search_fields(rows: list[dict[str, Any]], named: list[str] | None)
     row is simply without it. A name that is neither a known column nor present
     in any row is a typo or a case slip (``Title``), and the caller says so.
     """
-    return [f for f in named or () if f not in SEARCH_ROW_FIELDS and not any(f in r for r in rows)]
+    return unmatched_fields(rows, named, SEARCH_ROW_FIELDS)
+
+
+def missing_fields_warning(missing: list[str], what: str = "result") -> str:
+    """The stderr line naming requested fields that no returned row carries."""
+    return (
+        f"warning: no {what} carries: {', '.join(missing)} "
+        "(field names are case-sensitive; '*' returns every field)"
+    )

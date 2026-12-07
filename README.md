@@ -227,7 +227,7 @@ Tracked issues: [#92](https://github.com/pyrite-wiki/pyrite/issues/92), [#93](ht
 
 ## Web UI
 
-Optional SvelteKit 2 + Svelte 5 frontend for browsing, visualization, and oversight:
+Optional SvelteKit 3 + Svelte 5 frontend for browsing, visualization, and oversight:
 
 - WYSIWYG + markdown editor (Tiptap + CodeMirror dual mode)
 - `[[wikilinks]]` with autocomplete, alias resolution, and pill decorations
@@ -268,7 +268,7 @@ pyrite/
 └── formats/         # Content negotiation (JSON, Markdown, CSV, YAML)
 
 extensions/          # Domain-specific plugins (software-kb, zettelkasten [example], encyclopedia [example], social [example], journalism-investigation)
-web/                 # SvelteKit 2 + Svelte 5 frontend (TypeScript + Tailwind)
+web/                 # SvelteKit 3 + Svelte 5 frontend (TypeScript + Tailwind)
 kb/                  # Pyrite's own KB (ADRs, backlog, components, standards)
 ```
 

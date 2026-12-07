@@ -51,7 +51,10 @@ class _NeverRaised(Exception):  # noqa: N818 - never raised; a stand-in
 FileChanged = getattr(aw, "FileChanged", _NeverRaised)
 ABSENT = getattr(aw, "ABSENT", None)
 
-pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git as the reference")
+pytestmark = [
+    pytest.mark.filesystem,
+    pytest.mark.skipif(shutil.which("git") is None, reason="needs git as the reference"),
+]
 
 _GROUP_DEADLINE = 180.0
 _BARRIER_TIMEOUT = 150.0
