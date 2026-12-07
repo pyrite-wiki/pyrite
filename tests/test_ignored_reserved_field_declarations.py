@@ -1,6 +1,7 @@
 """Tests for ignored reserved field declarations in KBSchema, kb validate, set_schema, and add_type (#1756)."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -497,3 +498,57 @@ def test_refused_mcp_kb_manage_leaves_kb_yaml_byte_identical(tmp_path):
     )
     assert "error" in res_add and "error" in res_set
     assert kb_yaml.read_bytes() == before
+
+
+def _validate_two_kbs(tmp_path: Path, sabotage):
+    """A KB whose kb.yaml `sabotage` makes unreadable, next to a valid one."""
+    config = _world(
+        tmp_path,
+        {
+            "a-refused": {"name": "a-refused"},
+            "b-valid": {"name": "b-valid", "types": {"note": {}}},
+        },
+    )
+    sabotage(tmp_path / "a-refused" / "kb.yaml")
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    with pointed(config_dir):
+        save_config(config)
+        result = runner.invoke(app, ["kb", "validate", "--format", "json"])
+    data = json.loads(result.output)  # the JSON envelope is kept
+    return result, {k["name"]: k for k in data["kbs"]}, data
+
+
+def _link_out_of_the_kb(kb_yaml: Path) -> None:
+    outside = kb_yaml.parent.parent / "outside.yaml"
+    outside.write_text("name: a-refused\n", encoding="utf-8")
+    kb_yaml.unlink()
+    kb_yaml.symlink_to(outside)
+
+
+def test_kb_validate_reports_every_kb_when_one_kb_yaml_links_outside_the_kb(tmp_path):
+    result, by_name, data = _validate_two_kbs(tmp_path, _link_out_of_the_kb)
+    assert result.exit_code == 1, result.output
+    assert set(by_name) == {"a-refused", "b-valid"}
+    assert by_name["a-refused"]["valid"] is False
+    assert any("OUTSIDE_KB_ROOT" in str(e) for e in by_name["a-refused"]["errors"])
+    assert by_name["b-valid"]["valid"] is True
+    assert data["all_valid"] is False
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="chmod 000 does not deny a read to root",
+)
+def test_kb_validate_reports_every_kb_when_one_kb_yaml_is_unreadable(tmp_path):
+    def deny(kb_yaml: Path) -> None:
+        kb_yaml.chmod(0o000)
+
+    try:
+        result, by_name, data = _validate_two_kbs(tmp_path, deny)
+    finally:
+        (tmp_path / "a-refused" / "kb.yaml").chmod(0o644)
+    assert result.exit_code == 1, result.output
+    assert set(by_name) == {"a-refused", "b-valid"}
+    assert any("KB_UNREADABLE" in str(e) for e in by_name["a-refused"]["errors"])
+    assert by_name["b-valid"]["valid"] is True

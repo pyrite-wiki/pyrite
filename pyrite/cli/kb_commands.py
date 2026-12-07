@@ -374,7 +374,8 @@ def kb_validate(
     for CI gating — `pyrite kb validate && deploy` blocks on structural
     errors; scripts that want to gate on drift too can check for exit code 2.
     """
-    from ..exceptions import KBConfigInvalidError, public_text
+    from ..exceptions import public_text
+    from ..utils.kb_files import KB_YAML_REFUSALS
 
     config = load_config()
     require_kb(config, name, output_format=output_format)
@@ -416,8 +417,9 @@ def kb_validate(
         if kb.path.is_dir():
             try:
                 schema = kb.kb_schema
-            except KBConfigInvalidError as exc:
-                # One KB's unloadable kb.yaml is that KB's structural error;
+            except KB_YAML_REFUSALS as exc:
+                # One KB's kb.yaml that cannot be read or loaded (KB_UNREADABLE,
+                # KB_CONFIG_INVALID, OUTSIDE_KB_ROOT) is that KB's structural error;
                 # the other KBs are still reported.
                 errors.append(f"{exc.error_code}: {public_text(exc)}")
                 schema = None
