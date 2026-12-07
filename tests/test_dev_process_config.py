@@ -552,6 +552,49 @@ class TestEveryTestIsBounded:
         timeout = opts["timeout"]
         assert isinstance(timeout, int | float) and 0 < timeout <= self.CEILING, timeout
 
+    @pytest.mark.control(
+        reason=(
+            "the @pytest.mark.timeout(300) fix lives in tests/test_roundtrip_identity.py, "
+            "a test file that verify-red overlays onto the base alongside this contract test"
+        )
+    )
+    def test_every_real_kb_walk_test_carries_a_timeout_budget(self):
+        """#2236: whichever test requests ``real_kb_walk`` first under xdist pays
+        the full-corpus fixture setup cost (~1010+ files in ``kb/``), so every
+        test requesting it must carry ``@pytest.mark.timeout(N)`` >= 300 covering
+        fixture setup (not ``func_only=True``)."""
+        import inspect
+
+        from tests import test_roundtrip_identity
+
+        walkers: list[tuple[str, list[pytest.Mark]]] = []
+        for name, obj in inspect.getmembers(test_roundtrip_identity):
+            if inspect.isfunction(obj) and name.startswith("test_"):
+                if "real_kb_walk" in inspect.signature(obj).parameters:
+                    walkers.append((name, list(getattr(obj, "pytestmark", []))))
+            elif inspect.isclass(obj) and name.startswith("Test"):
+                class_marks = list(getattr(obj, "pytestmark", []))
+                for mname, fn in inspect.getmembers(obj, predicate=inspect.isfunction):
+                    if (
+                        mname.startswith("test_")
+                        and "real_kb_walk" in inspect.signature(fn).parameters
+                    ):
+                        fn_marks = list(getattr(fn, "pytestmark", []))
+                        walkers.append((f"{name}.{mname}", [*class_marks, *fn_marks]))
+        assert len(walkers) >= 3, f"expected the 3 TestRealKBRoundTrip tests, found {walkers}"
+        for qualname, marks in walkers:
+            timeout_marks = [m for m in marks if m.name == "timeout" and m.args]
+            assert timeout_marks, (
+                f"{qualname} requests real_kb_walk without an explicit @pytest.mark.timeout(N)"
+            )
+            mark = timeout_marks[-1]
+            assert mark.args[0] >= 300, (
+                f"{qualname} timeout is {mark.args[0]}s; real_kb_walk needs >= 300s"
+            )
+            assert not mark.kwargs.get("func_only"), (
+                f"{qualname} sets func_only=True, leaving real_kb_walk fixture setup under the 120s default"
+            )
+
 
 class TestChangeClassifier:
     """Docs/KB-only pushes must not wait for the Python suite (ADR-0032 §2).
@@ -1326,6 +1369,46 @@ class TestSmokeLayer:
         assert script.exists(), "docs-as-tests runner for docs/getting-started.md"
         assert os.access(script, os.X_OK), "must be executable"
         subprocess.run(["bash", "-n", str(script)], check=True, timeout=120)
+
+
+class TestMacOSFilesystemLayer:
+    """Case-insensitive filesystem CI layer (#2073, item 1).
+
+    Ubuntu CI runs on a case-sensitive volume, so real-filesystem tests in
+    tests/test_folder_case_preservation.py skip there. An advisory macos job
+    runs them plus tests/test_writes_land_where_the_walk_lists.py and the
+    `filesystem`-marked suite on macos-latest on pushes to dev, failing if any
+    test skips for "case-sensitive".
+    """
+
+    def test_filesystem_marker_is_declared(self, pyproject):
+        markers = pyproject["tool"]["pytest"]["ini_options"]["markers"]
+        assert any(m.startswith("filesystem:") for m in markers), markers
+
+    def test_macos_job_runs_on_macos_latest_one_interpreter(self, ci):
+        job = ci["jobs"]["macos"]
+        assert job["runs-on"] == "macos-latest", job
+        assert "strategy" not in job, "macos job should run one interpreter, not a matrix"
+
+    def test_macos_job_is_gated_on_dev_or_dispatch(self, ci):
+        cond = str(ci["jobs"]["macos"]["if"])
+        assert "refs/heads/dev" in cond, cond
+        assert "workflow_dispatch" in cond, cond
+        assert "pull_request" not in cond, "macos job runs on push to dev / dispatch only"
+
+    def test_macos_job_is_advisory_and_not_in_gate(self, ci):
+        assert "macos" not in ci["jobs"]["gate"]["needs"]
+        assert ci["jobs"]["macos"].get("continue-on-error") is True
+
+    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, ci):
+        steps = ci["jobs"]["macos"]["steps"]
+        runs = "\n".join(str(s.get("run", "")) for s in steps)
+        assert "tests/test_folder_case_preservation.py" in runs, runs
+        assert "tests/test_writes_land_where_the_walk_lists.py" in runs, runs
+        assert "filesystem" in runs, runs
+        assert "case-sensitive" in runs, runs
+        envs = {k for s in steps for k in (s.get("env") or {})}
+        assert "PYRITE_REQUIRE_CASE_INSENSITIVE" in envs, envs
 
 
 class TestNoTrackedFileIsGitignored:

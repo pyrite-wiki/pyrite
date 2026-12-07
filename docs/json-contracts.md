@@ -1760,6 +1760,9 @@ as before #54 (`body` still needs `--include-body`), a named list
 lenient as the flag: a name that no returned row carries and no search row is
 known to have (`Title`, a typo) is skipped, and a warning naming it goes to
 stderr. A name a row merely lacks (`status` on an entry with none) is silent, and an empty result page gives no warning.
+The same rule holds on every other CLI command that takes `--fields` (`get`,
+`list-entries`, `recent`, `batch-read`): a name no returned entry carries and no
+known column names is skipped and named on stderr, and nothing is refused.
 `--fields '*'` means every field on every CLI command that takes `--fields`
 (`search`, `get`, `list-entries`, `recent`, `batch-read`); on REST and MCP `*`
 is not special. `search --files` ignores both and says so on stderr.

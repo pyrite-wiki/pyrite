@@ -12,7 +12,12 @@ from rich.table import Table
 from ..exceptions import PyriteError, ValidationError
 from ..schema import parse_since
 from ..services.access_policy import UNSCOPED
-from ..services.read_shaping import parse_cli_fields, project_fields
+from ..services.read_shaping import (
+    missing_fields_warning,
+    parse_cli_fields,
+    project_fields,
+    unmatched_fields,
+)
 from .context import ROW_COUNT_MAX, cli_context, require_kb
 from .output import (
     _iso_date,
@@ -114,6 +119,9 @@ def register_browse_commands(app: typer.Typer) -> None:
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(entries, fields_list) if entries else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 entries = [project_fields(record, fields_list) for record in entries]
 
             resp_data = {
@@ -193,6 +201,9 @@ def register_browse_commands(app: typer.Typer) -> None:
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(results, fields_list) if results else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 results = [project_fields(record, fields_list) for record in results]
 
             found_ids = {(r.get("id"), r.get("kb_name")) for r in results}
@@ -468,6 +479,9 @@ def register_browse_commands(app: typer.Typer) -> None:
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(entries, fields_list) if entries else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 entries = [project_fields(record, fields_list) for record in entries]
 
             resp_data = {

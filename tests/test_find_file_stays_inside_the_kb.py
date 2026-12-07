@@ -14,6 +14,8 @@ import pytest
 from pyrite.config import KBConfig, PyriteConfig, Settings
 from pyrite.storage.repository import KBRepository
 
+pytestmark = pytest.mark.filesystem
+
 OUTSIDE = "---\ntitle: outside\n---\nprecious\n"
 
 
