@@ -3,11 +3,12 @@
 `scripts/run_tutorial.py` runs every block with ``PYRITE_DATA_DIR`` pinned to
 the first temp HOME's ``.pyrite``. The teammate step gives the clone its own
 ``HOME`` and ``PYRITE_CONFIG_DIR``; if it does not also give it its own
-``PYRITE_DATA_DIR``, the clone opens the first machine's ``index.db``, where
-the KB is already registered (at the original path), so ``kb discover --add``
-honestly answers ``"already_registered": true`` and indexes nothing. That is
-what turned the dev ``smoke`` job red after #2158 stopped running
-``pyrite index sync`` in this step.
+``PYRITE_DATA_DIR``, the clone reads the first machine's ``config.yaml``
+(``PYRITE_DATA_DIR`` wins when Pyrite picks its config file), where the KB is
+already registered, so ``kb discover --add`` honestly answers
+``"already_registered": true`` and indexes nothing. That is what turned the
+dev ``smoke`` job red after #2158 stopped running ``pyrite index sync`` in this
+step.
 
 The runner checks ``expect-text "already_registered": false`` word by word,
 and ``false`` matched git's detached-HEAD advice, so the check could not see
@@ -66,28 +67,6 @@ def _teammate_items(run_tutorial, scratch: Path) -> list[tuple[str, str]]:
     return run_tutorial.extract_items(section)
 
 
-def _runner_env(home: Path) -> dict[str, str]:
-    """The environment run_tutorial.py gives every block (main())."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYRITE_")}
-    env.pop("CLAUDE_CONFIG_DIR", None)
-    env.update(
-        {
-            "HOME": str(home),
-            "PYRITE_DATA_DIR": str(home / ".pyrite"),
-            "PYRITE_CONFIG_DIR": str(home / ".pyrite"),
-            "PYRITE_AUTO_EMBED": "0",
-            "HF_HUB_OFFLINE": "1",
-            "NO_COLOR": "1",
-            "GIT_AUTHOR_NAME": "Tutorial",
-            "GIT_AUTHOR_EMAIL": "tutorial@example.invalid",
-            "GIT_COMMITTER_NAME": "Tutorial",
-            "GIT_COMMITTER_EMAIL": "tutorial@example.invalid",
-            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
-        }
-    )
-    return env
-
-
 def _sh(args: list[str], cwd: Path, env: dict[str, str]) -> str:
     done = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, f"{args}: {done.stdout}\n{done.stderr}"
@@ -97,7 +76,7 @@ def _sh(args: list[str], cwd: Path, env: dict[str, str]) -> str:
 def test_teammate_clone_step_registers_and_indexes_on_a_fresh_machine(tmp_path, run_tutorial):
     home = tmp_path / "pyrite-tutorial-home"
     home.mkdir()
-    env = _runner_env(home)
+    env = run_tutorial.tutorial_env(home)
 
     # Act 1 on the first machine: a committed software KB named itsdangerous,
     # registered and indexed in the runner's ~/.pyrite.
