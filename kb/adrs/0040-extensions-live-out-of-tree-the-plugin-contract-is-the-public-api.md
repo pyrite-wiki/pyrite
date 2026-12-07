@@ -199,6 +199,7 @@ fails a plugin that imports any other `pyrite.*` module outside its tests.
 | Errors | `PyriteError`, `QueryTooLongError`. An MCP handler returns `{"error": ...}` or raises `PyriteError`, and ADR-0037's error contract shapes what the caller sees. |
 | Scoping | `kb_scope_clause` and `UNSCOPED`. |
 | Person arguments (**alpha**) | `PERSON_ARGUMENTS`, `CALLER`, `OPTIONAL`, `ACTING_KEYWORD`, `person_key`, `resolve_person_arguments` (`pyrite.plugins.identity`). Alpha: may change when the multi-user design is settled. |
+| Argument bounds (**alpha**) | `Arg`, `Bounds`, `SURFACES`, `ROW_COUNT_MAX` and `Arg.json_schema()` (`pyrite.arguments`), `typer_bounds` (`pyrite.cli.arguments`): declare a bounded CLI option or MCP argument once and derive each surface's declaration from it (#2046; maintainer decision 2026-12-02). Alpha: may change before the contract freezes. |
 | CLI helpers | `cli_error`, plus a new `plugin_context()` that gives a CLI command a context from the runtime #382 builds. |
 | Testing | `pyrite.plugins.testing` (section 6). |
 
