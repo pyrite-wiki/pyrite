@@ -47,11 +47,15 @@ def _json_payload(result) -> dict:
     return json.loads(text[text.index("{") :])
 
 
-def _file_tags(kb_path: Path) -> list:
+def _file_frontmatter(kb_path: Path) -> dict:
     files = list(kb_path.rglob("*.md"))
     assert len(files) == 1, files
     frontmatter = files[0].read_text(encoding="utf-8").split("---", 2)[1]
-    return load_yaml(frontmatter).get("tags") or []
+    return load_yaml(frontmatter)
+
+
+def _file_tags(kb_path: Path) -> list:
+    return _file_frontmatter(kb_path).get("tags") or []
 
 
 def _entry_id(kb_path: Path) -> str:
@@ -77,7 +81,9 @@ def test_create_drops_empty_tag_items(tmp_path):
 def test_create_with_only_blank_items_writes_no_tags(tmp_path):
     world, kb_path = _make_env(tmp_path)
     _create_note(world, tags=" , ")
-    assert _file_tags(kb_path) == []
+    # Blank items are dropped before the writer, so the key never appears.
+    # `tags: []` and no key are different files and must stay different (#2243).
+    assert "tags" not in _file_frontmatter(kb_path)
 
 
 def test_update_drops_empty_tag_items(tmp_path):
@@ -102,7 +108,9 @@ def test_update_with_empty_tags_value_leaves_no_tags(tmp_path):
 
     payload = _json_payload(_invoke(world, ["get", entry_id, "-k", "notes", "--format", "json"]))
     assert payload["tags"] == [], payload
-    assert _file_tags(kb_path) == []
+    # The empty value did reach the writer here, so the key exists and is empty.
+    # That is the other half of the distinction the old `_file_tags` hid (#2243).
+    assert _file_frontmatter(kb_path)["tags"] == []
 
 
 def test_task_create_drops_empty_tag_items(tmp_path):
