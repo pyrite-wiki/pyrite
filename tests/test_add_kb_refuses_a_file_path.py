@@ -28,9 +28,7 @@ def _as_the_local_operator():
 
 @pytest.fixture
 def service(tmp_path: Path):
-    config = PyriteConfig(
-        knowledge_bases=[], settings=Settings(index_path=tmp_path / "index.db")
-    )
+    config = PyriteConfig(knowledge_bases=[], settings=Settings(index_path=tmp_path / "index.db"))
     db = PyriteDB(config.settings.index_path)
     return KBRegistryService(config, db)
 
