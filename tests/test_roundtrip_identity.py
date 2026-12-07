@@ -416,6 +416,12 @@ class TestPristineProbeIsolation:
         assert "status: done" in with_status.read_text(encoding="utf-8")
 
 
+@pytest.mark.control(
+    reason=(
+        "the @pytest.mark.timeout(300) fix lives in this same test file, so "
+        "verify-red overlays both the fix and this contract test onto the base"
+    )
+)
 def test_every_real_kb_walk_test_carries_a_timeout_budget():
     """#2236: whichever test requests ``real_kb_walk`` first under xdist pays
     the full-corpus fixture setup cost (~1010+ files in ``kb/``), so every
