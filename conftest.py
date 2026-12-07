@@ -134,8 +134,10 @@ def pytest_collection_modifyitems(config, items):
     collection_modifyitems), whichever order plugins registered in.
     """
     from tests.experimental_surface import is_experimental
+    from tests.tooling_surface import is_tooling
 
     marker = pytest.mark.experimental
+    tooling = pytest.mark.tooling
     # ADR-0054: slack in a ratchet list is the weekly tighten job's, not the PR's.
     # Read the variable here, not through tests._ratchet: a sandboxed pytest run
     # (tests/test_experimental_surface.py) loads this conftest without the tests package.
@@ -147,6 +149,9 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if is_experimental(item.nodeid):
             item.add_marker(marker)
+        # #2066: process-tooling tests, from tests/tooling_surface.py.
+        if is_tooling(item.nodeid):
+            item.add_marker(tooling)
         if not tightening and item.get_closest_marker("ratchet_slack"):
             item.add_marker(slack_skip)
 

@@ -1537,13 +1537,17 @@ class TestExperimentalLayer:
     the job summary only.
     """
 
-    NOT_EXPERIMENTAL = '-m "not slow and not e2e and not experimental"'
+    # #2066: the -m is built in a `marks` variable so the `changes` job's
+    # `select` step can append the process-tooling deselection to a PR run.
+    NOT_EXPERIMENTAL = 'marks="not slow and not e2e and not experimental"'
 
     def _runs(self, job: dict) -> str:
         return "\n".join(str(s.get("run", "")) for s in job["steps"])
 
     def test_the_gating_job_deselects_experimental_tests(self, ci):
-        assert self.NOT_EXPERIMENTAL in self._runs(ci["jobs"]["test"])
+        runs = self._runs(ci["jobs"]["test"])
+        assert self.NOT_EXPERIMENTAL in runs
+        assert '-m "$marks"' in runs
 
     @pytest.mark.control(reason="a still-true guard: #657 must not change it")
     def test_the_gating_matrix_is_unchanged(self, ci):
