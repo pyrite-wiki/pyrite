@@ -133,14 +133,14 @@ class TestCheckMissingTitles:
         assert matched[0]["field"] == "title"
 
     def test_flags_whitespace_only_title(self, qa):
-        """Title that is whitespace-only is stored but effectively empty."""
+        """A title of spaces or a tab is not a usable title (#2192)."""
         svc, db, _, _ = qa
         _insert_entry(db, id="ws-title", title="   ")
+        _insert_entry(db, id="tab-title", title="\t")
         issues: list[dict[str, Any]] = []
         svc._check_missing_titles(issues, "test")
-        # SQL check is `title IS NULL OR title = ''` — whitespace passes SQL
-        # but _check_entry_fields catches it via `not entry.get("title")`
-        # The bulk SQL check won't flag whitespace-only, which is acceptable
+        flagged = {i["entry_id"] for i in issues if i["rule"] == "missing_title"}
+        assert flagged == {"ws-title", "tab-title"}
 
     def test_scoped_to_kb(self, qa):
         svc, db, _, _ = qa
@@ -505,6 +505,14 @@ class TestCheckEntryFields:
         issues: list[dict[str, Any]] = []
         svc._check_entry_fields(self._make_entry(title=None), issues)
         assert any(i["rule"] == "missing_title" for i in issues)
+
+    def test_whitespace_only_title(self, qa):
+        """The single-entry run must agree with the whole-KB one (#2192)."""
+        svc, _, _, _ = qa
+        for title in ("   ", "\t"):
+            issues: list[dict[str, Any]] = []
+            svc._check_entry_fields(self._make_entry(title=title), issues)
+            assert any(i["rule"] == "missing_title" for i in issues), title
 
     def test_empty_body_warning(self, qa):
         svc, _, _, _ = qa

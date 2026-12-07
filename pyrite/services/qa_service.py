@@ -1114,8 +1114,8 @@ class QAService:
         self, issues: list[dict[str, Any]], kb_name: str | None = None
     ) -> None:
         sql = (
-            "SELECT id, kb_name, entry_type FROM entry "
-            f"WHERE (title IS NULL OR title = '') AND {content_only()}"
+            "SELECT id, kb_name, entry_type, title FROM entry "
+            f"WHERE {content_only()}"
         )
         params: dict[str, Any] = {}
         if kb_name:
@@ -1123,6 +1123,10 @@ class QAService:
             params["kb_name"] = kb_name
 
         for row in self.db.execute_sql(sql, params):
+            # Whitespace is checked here rather than in SQL: TRIM() only strips
+            # spaces in SQLite, so a tab-only title would still pass (#2192).
+            if (row.get("title") or "").strip():
+                continue
             issues.append(
                 {
                     "entry_id": row["id"],
@@ -1439,7 +1443,7 @@ class QAService:
         entry_type = entry.get("entry_type", "")
 
         # Missing title
-        if not entry.get("title"):
+        if not (entry.get("title") or "").strip():
             issues.append(
                 {
                     "entry_id": entry_id,
