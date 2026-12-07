@@ -418,28 +418,13 @@ def check_index_health(kb_name: str, cwd: Path, env: dict[str, str]) -> None:
         print(f"  index health: {status} (no {kb_name} rows in any failing check)")
 
 
-def main(argv: list[str]) -> int:
-    doc = Path(argv[1]).resolve() if len(argv) > 1 else DEFAULT_DOC
-    if not doc.exists():
-        print(f"no such doc: {doc}", file=sys.stderr)
-        return 1
+def tutorial_env(home: Path) -> dict[str, str]:
+    """The environment every block runs in, for a machine whose HOME is `home`.
 
-    if not shutil.which("pyrite"):
-        print(
-            "`pyrite` is not on PATH. The tutorial runner drives the INSTALLED "
-            "package, the way a reader of the doc would: install it first "
-            '(`pip install -e ".[all]"`).',
-            file=sys.stderr,
-        )
-        return 1
-
-    items = extract_items(doc)
-    blocks = [text for kind, text in items if kind == "block"]
-    if not blocks:
-        print(f"no bash blocks found in {doc}", file=sys.stderr)
-        return 1
-
-    home = Path(tempfile.mkdtemp(prefix="pyrite-tutorial-home-"))
+    One home for it: main() and tests/test_doc_agentic_teammate_clone.py both
+    call this, so neither hand-copies the runner's environment. Creates the
+    stub `claude` directory and `.gitconfig` under `home`.
+    """
     env = dict(os.environ)
     # Claude Code's file is $CLAUDE_CONFIG_DIR/.claude.json when that is set.
     # Unset, so mcp-setup and the stub `claude` both use the temp HOME's and
@@ -483,6 +468,32 @@ def main(argv: list[str]) -> int:
     (home / ".gitconfig").write_text(
         "[user]\n\tname = Pyrite Tutorial\n\temail = tutorial@example.invalid\n"
     )
+    return env
+
+
+def main(argv: list[str]) -> int:
+    doc = Path(argv[1]).resolve() if len(argv) > 1 else DEFAULT_DOC
+    if not doc.exists():
+        print(f"no such doc: {doc}", file=sys.stderr)
+        return 1
+
+    if not shutil.which("pyrite"):
+        print(
+            "`pyrite` is not on PATH. The tutorial runner drives the INSTALLED "
+            "package, the way a reader of the doc would: install it first "
+            '(`pip install -e ".[all]"`).',
+            file=sys.stderr,
+        )
+        return 1
+
+    items = extract_items(doc)
+    blocks = [text for kind, text in items if kind == "block"]
+    if not blocks:
+        print(f"no bash blocks found in {doc}", file=sys.stderr)
+        return 1
+
+    home = Path(tempfile.mkdtemp(prefix="pyrite-tutorial-home-"))
+    env = tutorial_env(home)
 
     print(f"running {doc.relative_to(REPO) if doc.is_relative_to(REPO) else doc}")
     print(f"  HOME={home}")

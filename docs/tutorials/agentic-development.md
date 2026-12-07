@@ -452,7 +452,7 @@ git commit -m "kb: seed project memory and complete fallback-signer-verification
 
 ### 1. A teammate or cloud session clones the repository
 
-When a teammate or a cloud worker clones the repository, `kb/` is on disk, but `~/.pyrite/index.db` on that machine has not indexed the clone yet (until they register and index the clone, Pyrite does not know about its `kb/` yet). Give the clone its own fresh `HOME` (simulating a teammate's machine), and register the KB with `pyrite kb discover --add`. It reads the type from `kb/kb.yaml` (`kb_type: software`, which the `init` step in Act 1 wrote) and indexes the files, so no separate `pyrite index sync` is needed:
+When a teammate or a cloud worker clones the repository, `kb/` is on disk, but `~/.pyrite/index.db` on that machine has not indexed the clone yet (until they register and index the clone, Pyrite does not know about its `kb/` yet). Give the clone its own fresh `HOME`, config directory and data directory (simulating a teammate's machine; if `PYRITE_DATA_DIR` still named your own `~/.pyrite`, the clone would read your `config.yaml`, where the KB is already registered, and `discover` would answer `"already_registered": true`), and register the KB with `pyrite kb discover --add`. It reads the type from `kb/kb.yaml` (`kb_type: software`, which the `init` step in Act 1 wrote) and indexes the files, so no separate `pyrite index sync` is needed:
 
 ```bash
 cd ..
@@ -462,6 +462,7 @@ OLD_HOME="$HOME"
 mkdir -p ../teammate-home
 export HOME="$PWD/../teammate-home"
 export PYRITE_CONFIG_DIR="$HOME/.pyrite"
+export PYRITE_DATA_DIR="$HOME/.pyrite"
 pyrite kb discover --add
 ```
 
@@ -475,6 +476,7 @@ Now query the ADR from the clone's own index:
 ```bash
 export HOME="$PWD/../teammate-home"
 export PYRITE_CONFIG_DIR="$HOME/.pyrite"
+export PYRITE_DATA_DIR="$HOME/.pyrite"
 pyrite search "TimestampSigner" -k itsdangerous --fields id,title
 ```
 
@@ -489,6 +491,7 @@ If your coding agent uses MCP tools (`kb_orient`, `sw_pull_next`, `sw_context_fo
 ```bash
 export HOME="${OLD_HOME:-$HOME}"
 export PYRITE_CONFIG_DIR="$HOME/.pyrite"
+export PYRITE_DATA_DIR="$HOME/.pyrite"
 pyrite mcp-setup
 pyrite mcp-setup --project
 ```
