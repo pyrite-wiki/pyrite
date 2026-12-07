@@ -137,14 +137,14 @@ include = ["pyrite", "pyrite.*"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "extensions"]
 python_files = ["test_*.py"]
-# Per-test ceiling in seconds (#766); TestEveryTestIsBounded pins it <= 600.
+# Per-test ceiling in seconds (#766, #2068); TestEveryTestIsBounded pins it <= 120.
 # A test that needs longer is marked @pytest.mark.timeout(N) with a reason.
-timeout = 600
+timeout = 120
 # No `timeout_func_only`: the ceiling also covers fixture setup and teardown, so a
 # hanging fixture is killed too (tests/test_test_rules.py proves it).
 # A test still running after this many seconds dumps every thread's stack to
 # stderr, so a hang names its culprit (#372) even before the ceiling kills it.
-faulthandler_timeout = 300
+faulthandler_timeout = 60
 addopts = "-v --tb=short -m 'not slow and not e2e'"
 markers = [
     "integration: tests requiring full environment setup (DB, indexing, network)",

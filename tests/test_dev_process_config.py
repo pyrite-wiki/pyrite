@@ -482,17 +482,17 @@ class TestPinnedTestRunner:
 
 
 class TestEveryTestIsBounded:
-    """A hung test must end by itself (#766).
+    """A hung test must end by itself (#766, #2068).
 
     On #752 a local verify-red run of tests/test_file_lock.py spun for 2h01m:
     with the guard removed a retry loop never ended, and nothing bounded it.
     pytest-timeout with a default in pyproject.toml bounds every test, on
-    every machine, without a flag anyone has to remember. 600 s is the ceiling
-    (CI's slowest single test is ~40 s); a test that really needs longer says
+    every machine, without a flag anyone has to remember. 120 s is the ceiling
+    (CI's slowest non-marked test is ~53 s); a test that really needs longer says
     so with `@pytest.mark.timeout(N)` and a reason.
     """
 
-    CEILING = 600
+    CEILING = 120
 
     def test_pytest_timeout_is_a_dev_dependency(self, pyproject):
         specs = pyproject["project"]["optional-dependencies"]["dev"]
