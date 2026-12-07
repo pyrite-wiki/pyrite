@@ -47,6 +47,7 @@ from ..utils.kb_files import (
     KBFileReadOutsideRootError,
     KBFiles,
     KBFilesUnreadableError,
+    location_for_caller,
 )
 from ..utils.metadata import parse_metadata
 from .importance_reading import row_importance_warning
@@ -119,6 +120,19 @@ def _jaccard(left: set[str], right: set[str]) -> float:
         return 0.0
     union = left | right
     return len(left & right) / len(union)
+
+
+def _shown(root: Path, file_path: Path) -> str | Path:
+    """A QA issue's ``path``: the file relative to its KB root, as every
+    check has always shown it. A file whose path does not start with the
+    root's spelling (a root registered through a link) is placed by
+    ``kb_files.location_for_caller``: absolute for the local process,
+    KB-relative or "" (nothing to name) for a network caller."""
+    try:
+        return file_path.relative_to(root)
+    except ValueError:
+        location = location_for_caller(root, file_path)
+        return location if location is not None else ""
 
 
 class QAService:
@@ -1607,7 +1621,10 @@ class QAService:
                     "rule": "frontmatter_unmodellable",
                     "severity": "warning",
                     "field": "frontmatter",
-                    "path": row["path"],
+                    # As the caller may see it: absolute for the local
+                    # process, as before; inside its KB for a network caller
+                    # (the walk never reached here before).
+                    "path": location_for_caller(kb_config.path, row["path"]) or "",
                     "line": row["line"],
                     "message": (
                         f"frontmatter Pyrite cannot model at line {row['line']}: "
@@ -1698,10 +1715,7 @@ class QAService:
                 return sources
 
         for entry, file_path in entries:
-            try:
-                shown = file_path.relative_to(kb_config.path)
-            except ValueError:
-                shown = file_path
+            shown = _shown(kb_config.path, file_path)
             self._check_reserved_key_collisions(issues, kb_name, entry, shown)
             self._check_task_priority(issues, kb_name, entry, shown)
             self._check_task_park(issues, kb_name, entry, shown)
@@ -2011,10 +2025,7 @@ class QAService:
                 kind = "NaN"
             else:
                 continue
-            try:
-                shown = file_path.relative_to(kb_config.path)
-            except ValueError:
-                shown = file_path
+            shown = _shown(kb_config.path, file_path)
             issues.append(
                 {
                     "entry_id": "",

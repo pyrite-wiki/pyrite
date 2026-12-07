@@ -16,7 +16,7 @@ The extension needs Pyrite itself. Install that first
 Without a clone, pinned to the release tag:
 
 ```bash
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/software-kb"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
 ```
 
 From a clone of this repository:
@@ -46,7 +46,7 @@ from inside the directory.
 An ADR (numbered for you, starts `proposed`):
 
 ```bash
-pyrite sw new-adr "Use PostgreSQL" -k my-project
+pyrite sw new-adr "Use PostgreSQL" -k my-project --context "Need ACID transactions" --decision "Use PG 16"
 ```
 
 ```text
@@ -317,12 +317,12 @@ change the KB.
 | Command | What it does | MCP tool |
 |---|---|---|
 | `adrs` | List ADRs | `sw_adrs` |
-| `new-adr <title>` | Create the next numbered ADR | `sw_create_adr` |
+| `new-adr <title>` | Create the next numbered ADR (`--body-file`, `--stdin`, `--context`, `--decision`, `--consequences`, `--deciders`) | `sw_create_adr` |
 | `backlog` | List backlog items (`--status`, `--priority`, `--kind`, `--epic`, `--sort` by `priority`, `rank` or `created`, `--group-by epic`, `--limit`, `--offset`); 50 by default, `--limit 0` for all | `sw_backlog` |
 | `epics` | List epics with subtask progress | `sw_epics` |
 | `epic <epic-id>` | Show an epic's subtasks by status | `sw_epic_detail` |
 | `prioritize <ids...>` | Set rank order, highest first (or `--after`/`--before` one id) | `sw_prioritize` |
-| `standards` | List all standard types | `sw_standards` |
+| `standards` | List all standard types *(deprecated, removed in 0.28.0: use `validations`/`conventions`)* | `sw_standards` |
 | `validations` | List programmatic validations | `sw_validations` |
 | `conventions` | List development conventions | `sw_conventions` |
 | `migrate-standards` | Move `standard` entries to validation or convention types (`--apply` to write; dry run by default) | none |

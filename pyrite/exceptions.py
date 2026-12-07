@@ -63,6 +63,7 @@ text, on every transport. Only the local operator's own process (the CLI,
 import datetime
 import logging
 import math
+import shlex
 
 logger = logging.getLogger(__name__)
 
@@ -360,10 +361,12 @@ class AmbiguousEntryError(PyriteError):
 #: that adds one (#777's unreadable candidates) is mapped on REST, MCP and the
 #: CLI by naming it here. ``errors`` (#1284) is the structured half of a
 #: validation refusal -- one row per refused field -- and reaches the same
-#: three surfaces by being named here. Not every extra goes through it yet:
+#: three surfaces by being named here. ``skipped`` is a refused worktree
+#: submission's changes left out (``[{path, reason}]``, KB-relative). Not every
+#: extra goes through it yet:
 #: ``UndeclaredTypeError.declared_types`` is still copied by MCP's ``_refusal``
 #: and REST's write-refusal path themselves, with their own suggestion text.
-REFUSAL_FIELDS: tuple[str, ...] = ("candidate_kbs", "did_you_mean", "errors")
+REFUSAL_FIELDS: tuple[str, ...] = ("candidate_kbs", "did_you_mean", "errors", "skipped")
 
 
 def refusal_fields(exc: BaseException) -> dict:
@@ -566,6 +569,44 @@ class TruncatedBodyError(ValidationError):
     def __init__(self, message: str, suggestion: str | None = None):
         super().__init__(message)
         self.suggestion = suggestion
+
+
+class NotAGitRepoError(ValidationError):
+    """A git operation was asked of a KB whose directory is not in a git
+    repository (#2054). ``pyrite init`` does not run ``git init``, so a new
+    user reaches this on the tutorial's commit step.
+
+    Carries ``error_code`` ``NOT_A_GIT_REPO`` (the code push already documents)
+    and a ``suggestion`` naming ``git init`` and the KB by name, so REST, MCP
+    and the CLI answer the same code and fix. The suggestion carries no path:
+    REST and MCP return it verbatim to a network caller, who is never given a
+    server path. ``local_suggestion`` adds the KB's path for the local CLI,
+    which is not a ``PUBLIC_ATTRIBUTES`` member and so never leaves the
+    process by the network. Never retryable.
+
+    ``path`` is the KB's location as the current caller may be told it
+    (``kb_files.location_for_caller``): the real path for the local process,
+    ``None`` for a network caller, so this class never holds a server path it
+    could leak.
+    """
+
+    error_code = "NOT_A_GIT_REPO"
+    retryable = False
+
+    def __init__(self, kb_name: str, path: object | None):
+        super().__init__(
+            f"KB '{kb_name}' is not in a git repository",
+            suggestion=(
+                f"Ask the operator to run `git init` in the directory of KB '{kb_name}' "
+                "(`pyrite kb list` shows it), or to point the KB at a path inside an "
+                "existing repository."
+            ),
+        )
+        where = f" {shlex.quote(str(path))}" if path else ""
+        self.local_suggestion = (
+            f"Run `git init{where}` to make the KB directory a repository, "
+            "or point the KB at a path inside an existing repository."
+        )
 
 
 class InvalidGitRefError(ValidationError):
@@ -1030,6 +1071,23 @@ class QueryTooLongError(ValidationError):
     error_code = "QUERY_TOO_LONG"
 
 
+class InvalidParameterError(ValidationError):
+    """A tool argument's value cannot be read as its declared type.
+
+    Raised by the MCP dispatcher when a declared-boolean argument is
+    neither a JSON bool nor the string "true"/"false" (#1744). MCP
+    answered this refusal with the ``INVALID_PARAMETER`` literal at each
+    handler before the class existed; the class carries that same code,
+    so the answer a client sees is unchanged. It bases on
+    ``ValidationError``, not ``PyriteError``, so REST maps it to 422, not
+    500: the caller's argument is wrong, not the server. Deterministic
+    and not retryable: the value needs to change, retrying unchanged
+    will fail identically.
+    """
+
+    error_code = "INVALID_PARAMETER"
+
+
 class ClipperBlockedHostError(PyriteError):
     """Raised when the web clipper refuses to fetch a URL because the
     resolved host is on the SSRF blocklist (loopback, link-local,
@@ -1127,8 +1185,9 @@ class KBPathNotAllowedError(Forbidden):
     """A network caller asked to register a KB at a path outside the
     configured ``settings.kb_roots`` (``KBRegistryService.add_kb``). The local
     operator registers any path; over the network (REST, MCP with a
-    principal) only a folder under a root. The message names the roots, so
-    the caller knows where a KB may go; it names nothing else on the server.
+    principal) only a folder under a root. The message is fixed text naming
+    no root and no other server path: it is only ever raised to a network
+    caller, and no network caller receives a server path.
     """
 
     error_code = "KB_PATH_NOT_ALLOWED"

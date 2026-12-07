@@ -262,6 +262,16 @@ def _timestamp_instant(value: Any) -> datetime | None:
     return None
 
 
+def _is_blank_title(value: Any) -> bool:
+    """Whether ``value`` is a title with nothing in it (#2184).
+
+    An absent title and a whitespace-only one (spaces, tab, newline) are the
+    same refusal at both gates: the model's ``validation_errors`` and
+    ``_prepare``'s create check. One predicate so the rule lives in one place.
+    """
+    return not value or (isinstance(value, str) and not value.strip())
+
+
 @dataclass
 class Entry(ABC):
     """
@@ -440,7 +450,7 @@ class Entry(ABC):
     # DEPRECATED (#697, ADR-0045 decision 8): a bare set of alias names has no
     # target. Declare `field_aliases: {alias: target}` in the type's schema
     # (core metadata, a plugin's get_type_metadata(), or kb.yaml) instead; see
-    # pyrite/schema/field_aliases.py. Still honoured until 0.27, with a
+    # pyrite/schema/field_aliases.py. Still honoured until 0.28, with a
     # warning per class, so a third-party plugin keeps loading.
     FRONTMATTER_ALIASES: ClassVar[frozenset[str]] = frozenset()
 
@@ -777,7 +787,7 @@ class Entry(ABC):
         errors: list[dict[str, Any]] = []
         if not self.id:
             errors.append({"field": "id", "rule": "required", "message": "Entry must have an ID"})
-        if not self.title:
+        if _is_blank_title(self.title):
             errors.append(
                 {"field": "title", "rule": "required", "message": "Entry must have a title"}
             )
@@ -896,7 +906,7 @@ def parse_datetime(s: Any) -> datetime:
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=UTC)
             return parsed
-    except Exception:
+    except ValueError:
         logger.warning("Failed to parse datetime: %s", s, exc_info=True)
     return _utcnow()
 

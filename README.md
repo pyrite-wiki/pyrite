@@ -27,7 +27,7 @@ Your AI agents have no memory. Your knowledge is trapped in platform silos. Ever
 ## Quick Start
 
 ```bash
-# Install (no PyPI wheel yet -- from source). Needs Python 3.11+ (3.11.5 or newer for the patched `soupsieve`).
+# Install (no PyPI wheel yet -- from source). Needs Python 3.11.5 or newer (the patched `soupsieve` needs it).
 git clone https://github.com/pyrite-wiki/pyrite.git && cd pyrite
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[all]"
@@ -209,7 +209,7 @@ Five extensions ship:
 
 | Extension | Purpose | Key Types |
 |-----------|---------|-----------|
-| **software-kb** | Software project management ([guide](extensions/software-kb/README.md)) | ADRs, components, backlog items, standards, runbooks |
+| **software-kb** | Software project management ([guide](extensions/software-kb/README.md), [tutorial](docs/tutorials/agentic-development.md)) | ADRs, components, backlog items, standards, runbooks |
 | **zettelkasten** *(example plugin)* | CEQRC maturity workflow | Notes with maturity progression |
 | **encyclopedia** *(example plugin)* | Articles with review workflow | Articles, reviews, voting |
 | **social** *(example plugin)* | Engagement tracking | Social interactions |
@@ -357,7 +357,7 @@ Building the web UI needs Node.js 22.17 or later.
 Or straight from a release tag, no clone:
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
 ```
 
 That gives you the CLI, the REST API and the MCP server, but **not the web
@@ -386,11 +386,11 @@ No clone (you installed from a release tag)? Install the extension from the same
 tag, with the same version as Pyrite itself:
 
 ```bash
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/software-kb"
-pip install "pyrite-zettelkasten @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/zettelkasten"
-pip install "pyrite-encyclopedia @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/encyclopedia"
-pip install "pyrite-social @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/social"
-pip install "pyrite-journalism-investigation @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/journalism-investigation"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+pip install "pyrite-zettelkasten @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/zettelkasten"
+pip install "pyrite-encyclopedia @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/encyclopedia"
+pip install "pyrite-social @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/social"
+pip install "pyrite-journalism-investigation @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/journalism-investigation"
 ```
 
 (`zettelkasten`, `encyclopedia` and `social` are example plugins — see
@@ -426,13 +426,15 @@ Pyrite's own backlog and architecture docs live in `kb/`:
 pyrite sw backlog        # Prioritized backlog
 pyrite sw adrs           # Architecture Decision Records
 pyrite sw components     # Module documentation
-pyrite sw standards      # Coding conventions
+pyrite sw validations    # Coding validations
+pyrite sw conventions    # Coding conventions
 ```
 
 ## Documentation
 
 - [Getting Started](docs/getting-started.md) — install, create a KB, connect an AI
-- [Pyrite in 20 minutes](docs/tutorials/pyrite-in-20-minutes.md) — a hands-on first tutorial
+- [Pyrite in 20 minutes](docs/tutorials/pyrite-in-20-minutes.md) — ask Pyrite about itself from the terminal or with Claude Code
+- [A wiki in 20 minutes, at AI speed](docs/tutorials/a-wiki-in-20-minutes.md) — add a KB to a collection and run its research as tickets
 - [Upgrading](docs/upgrading.md) — changes to check before updating an existing install
 - [How Pyrite edits your files](docs/how-pyrite-edits-your-files.md) — the file-editing contract
 - [Configuration](docs/configuration.md) — `config.yaml` and every `PYRITE_*` environment variable

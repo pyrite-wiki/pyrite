@@ -1344,6 +1344,9 @@ def test_task_service_update_task_changes_only_what_it_names(tmp_path: Path):
     _crlf_kept(after)
 
 
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
 def test_task_service_reset_task_changes_only_what_it_names(tmp_path: Path):
     from pyrite.services.task_service import TaskService
 
@@ -1354,7 +1357,11 @@ def test_task_service_reset_task_changes_only_what_it_names(tmp_path: Path):
     path = folder / "t1.md"
     before = _text(path)
     try:
-        TaskService(config, db).reset_task("t1", "tasks", reason="stale")
+        # Reset is the operator's command: the CLI binds the operator.
+        from pyrite.services.acting import OPERATOR, acting_as
+
+        with acting_as(OPERATOR):
+            TaskService(config, db).reset_task("t1", "tasks", reason="stale")
     finally:
         db.close()
     after = _text(path)

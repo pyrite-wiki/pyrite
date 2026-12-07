@@ -421,3 +421,223 @@ class TestOfflineEmbeddingModel:
             patch("pyrite.services.embedding_service._load_model", return_value=MagicMock()),
         ):
             assert worker.model_unavailable() is None
+
+
+# =============================================================================
+# Raw-connection locking & per-row commit semantics (#2144)
+# =============================================================================
+
+
+class TestEmbeddingWorkerRawLock:
+    """EmbeddingWorker serializes every raw SQLite call through `_raw_cursor()`
+    and commits each row's queue change deliberately after its vector write."""
+
+    @pytest.mark.parametrize(
+        "operation",
+        ["enqueue", "get_status", "has_pending", "queued_ids", "process_batch"],
+    )
+    def test_worker_operations_wait_for_raw_lock(self, tmp_db, monkeypatch, operation):
+        """Every EmbeddingWorker SQL call must block while another thread holds `_raw_lock`."""
+        import threading
+
+        from pyrite.services.embedding_worker import EmbeddingWorker
+        from tests.search_verdict_seed import install_fake_model
+
+        install_fake_model(monkeypatch)
+        db, _, _ = tmp_db
+        worker = EmbeddingWorker(db)
+        # Keep the queue empty for process_batch so it hits only its own
+        # SELECT on embed_queue without reaching upsert_embedding (which
+        # already takes _raw_lock).
+        if operation != "process_batch":
+            worker.enqueue("entry-1", "test-kb")
+
+        started = threading.Event()
+        finished = threading.Event()
+        errors: list[BaseException] = []
+
+        def _run():
+            started.set()
+            try:
+                if operation == "enqueue":
+                    worker.enqueue("entry-2", "test-kb")
+                elif operation == "get_status":
+                    worker.get_status()
+                elif operation == "has_pending":
+                    worker.has_pending()
+                elif operation == "queued_ids":
+                    worker.queued_ids("test-kb")
+                elif operation == "process_batch":
+                    worker.process_batch(batch_size=1)
+            except BaseException as exc:  # pragma: no cover - surfaced in assertion
+                errors.append(exc)
+            finally:
+                finished.set()
+
+        # Hold `_raw_lock` on this thread via the canonical `_raw_cursor()` path.
+        with db._raw_cursor():
+            t = threading.Thread(target=_run, daemon=True)
+            t.start()
+            assert started.wait(timeout=5.0)
+            # While `_raw_lock` is held, the worker must NOT execute on `_raw_conn`.
+            assert not finished.wait(timeout=0.15), (
+                f"EmbeddingWorker.{operation}() completed while another thread held "
+                "_raw_lock — it bypassed _raw_cursor()"
+            )
+
+        assert finished.wait(timeout=5.0), f"EmbeddingWorker.{operation}() did not finish"
+        t.join(timeout=5.0)
+        assert not errors, f"Unexpected errors during {operation}: {errors}"
+
+    def test_process_batch_commits_each_row_after_its_vector_write(self, tmp_path, monkeypatch):
+        """Each row's queue delete commits immediately after its own vector write,
+        never before and never deferred until a later row or end-of-batch."""
+        import sqlite3
+
+        from pyrite.services.embedding_worker import EmbeddingWorker
+        from tests.search_verdict_seed import FakeModel, add_entry, install_fake_model, make_db
+
+        db = make_db(tmp_path)
+        try:
+            db.register_kb(name="test-kb", kb_type="generic", path=str(tmp_path / "kb"))
+            add_entry(db, "entry-1", kb="test-kb", title="Alpha", body="First body")
+            add_entry(db, "entry-2", kb="test-kb", title="Beta", body="Second body")
+
+            worker = EmbeddingWorker(db)
+            worker.enqueue("entry-1", "test-kb")
+            worker.enqueue("entry-2", "test-kb")
+
+            observations: list[tuple[str, set[str], int]] = []
+
+            class ObservingModel(FakeModel):
+                def encode(self, text, **kwargs):
+                    if isinstance(text, str):
+                        # Separate WAL reader connection sees only *committed* queue rows.
+                        reader = sqlite3.connect(str(db.db_path))
+                        try:
+                            queued = {
+                                r[0]
+                                for r in reader.execute(
+                                    "SELECT entry_id FROM embed_queue WHERE kb_name = 'test-kb'"
+                                ).fetchall()
+                            }
+                        finally:
+                            reader.close()
+                        vec_count = len(db.backend.get_embedded_rowids())
+                        observations.append((text, queued, vec_count))
+                    return super().encode(text, **kwargs)
+
+            install_fake_model(monkeypatch, model=ObservingModel())
+
+            processed = worker.process_batch(batch_size=10)
+            assert processed == 2
+            assert len(observations) == 2
+
+            # While encoding entry-1: neither row has been deleted or embedded yet.
+            _, queued_during_1, vecs_during_1 = observations[0]
+            assert queued_during_1 == {"entry-1", "entry-2"}
+            assert vecs_during_1 == 0
+
+            # By the time entry-2 starts encoding: entry-1's vector write AND its
+            # queue deletion must BOTH already be committed (visible to WAL readers).
+            _, queued_during_2, vecs_during_2 = observations[1]
+            assert vecs_during_2 == 1
+            assert queued_during_2 == {"entry-2"}, (
+                f"Expected entry-1 to be committed-deleted before entry-2 started, "
+                f"but WAL reader still saw {queued_during_2}"
+            )
+            assert worker.get_status()["total"] == 0
+        finally:
+            db.close()
+
+    def test_concurrent_process_batch_enqueue_and_get_status(self, tmp_path, monkeypatch):
+        """Running process_batch in one thread while another enqueues and polls
+        get_status in a loop produces no sqlite3 errors and no lost or duplicate rows."""
+        import threading
+
+        from pyrite.services.embedding_worker import EmbeddingWorker
+        from tests.search_verdict_seed import FakeModel, add_entry, install_fake_model, make_db
+
+        db = make_db(tmp_path)
+        try:
+            db.register_kb(name="test-kb", kb_type="generic", path=str(tmp_path / "kb"))
+            total_entries = 120
+            initial_queued = 60
+            for i in range(total_entries):
+                add_entry(
+                    db,
+                    f"entry-{i:03d}",
+                    kb="test-kb",
+                    title=f"Entry {i:03d}",
+                    body=f"Unique content {i:03d}",
+                )
+
+            worker = EmbeddingWorker(db)
+            for i in range(initial_queued):
+                worker.enqueue(f"entry-{i:03d}", "test-kb")
+
+            encoded_lock = threading.Lock()
+            encoded_texts: list[str] = []
+
+            class CountingModel(FakeModel):
+                def encode(self, text, **kwargs):
+                    if isinstance(text, str):
+                        with encoded_lock:
+                            encoded_texts.append(text)
+                    return super().encode(text, **kwargs)
+
+            install_fake_model(monkeypatch, model=CountingModel())
+            assert worker.model_unavailable() is None
+
+            start_gate = threading.Barrier(2, timeout=5.0)
+            errors: list[tuple[str, BaseException]] = []
+            writer_done = threading.Event()
+            statuses_seen: list[dict] = []
+
+            def writer():
+                try:
+                    start_gate.wait()
+                    for i in range(initial_queued, total_entries):
+                        worker.enqueue(f"entry-{i:03d}", "test-kb")
+                        statuses_seen.append(worker.get_status())
+                    for _ in range(40):
+                        statuses_seen.append(worker.get_status())
+                except BaseException as exc:
+                    errors.append(("writer", exc))
+                finally:
+                    writer_done.set()
+
+            def processor():
+                try:
+                    start_gate.wait()
+                    while not writer_done.is_set() or worker.has_pending():
+                        worker.process_batch(batch_size=5)
+                except BaseException as exc:
+                    errors.append(("processor", exc))
+
+            t_proc = threading.Thread(target=processor, daemon=True)
+            t_write = threading.Thread(target=writer, daemon=True)
+            t_proc.start()
+            t_write.start()
+            t_write.join(timeout=15.0)
+            t_proc.join(timeout=15.0)
+
+            assert not t_write.is_alive(), "writer thread timed out"
+            assert not t_proc.is_alive(), "processor thread timed out"
+            assert not errors, f"Concurrent sqlite3/worker errors: {errors}"
+
+            # Every enqueued entry was embedded once and removed from the queue.
+            assert worker.get_status() == {
+                "pending": 0,
+                "processing": 0,
+                "failed": 0,
+                "total": 0,
+            }
+            assert len(db.backend.get_embedded_rowids()) == total_entries
+            assert len(encoded_texts) == total_entries
+            assert len(set(encoded_texts)) == total_entries
+            assert all(
+                s["total"] == s["pending"] + s["processing"] + s["failed"] for s in statuses_seen
+            )
+        finally:
+            db.close()

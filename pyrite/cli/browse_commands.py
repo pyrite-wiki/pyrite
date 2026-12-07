@@ -15,9 +15,11 @@ from ..services.access_policy import UNSCOPED
 from ..services.read_shaping import parse_cli_fields, project_fields
 from .context import ROW_COUNT_MAX, cli_context, require_kb
 from .output import (
+    _iso_date,
     cli_console,
     output_format_choice,
     print_rich_entry_warnings,
+    timeline_table,
     validate_output_format,
 )
 
@@ -513,8 +515,10 @@ def register_browse_commands(app: typer.Typer) -> None:
     @app.command("timeline")
     def timeline(
         kb_name: str = typer.Option(None, "--kb", "-k", help="Filter to a specific knowledge base"),
-        date_from: str = typer.Option(None, "--from", help="Start date (YYYY-MM-DD)"),
-        date_to: str = typer.Option(None, "--to", help="End date (YYYY-MM-DD)"),
+        date_from: str = typer.Option(
+            None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"
+        ),
+        date_to: str = typer.Option(None, "--to", callback=_iso_date, help="End date (YYYY-MM-DD)"),
         min_importance: int = typer.Option(
             1, "--min-importance", min=1, max=10, help="Minimum importance (1-10)"
         ),
@@ -533,7 +537,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             help="Output format: json, rich, markdown, csv, yaml",
         ),
     ):
-        """Query timeline events."""
+        """Query dated timeline entries with their types and statuses."""
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             results = svc.get_timeline(
                 date_from=date_from,
@@ -553,21 +557,7 @@ def register_browse_commands(app: typer.Typer) -> None:
                 typer.echo(formatted)
                 return
 
-            table = Table(title="Timeline Events")
-            table.add_column("Date", style="cyan")
-            table.add_column("Title")
-            table.add_column("Imp", justify="right", style="dim")
-            table.add_column("KB", style="dim")
-
-            for evt in results:
-                table.add_row(
-                    evt.get("date", ""),
-                    evt.get("title", ""),
-                    str(evt.get("importance", "")),
-                    evt.get("kb_name", ""),
-                )
-
-            console.print(table)
+            console.print(timeline_table(results))
 
     @app.command("tags")
     def tags_cmd(
@@ -585,19 +575,15 @@ def register_browse_commands(app: typer.Typer) -> None:
     ):
         """List tags with counts."""
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
-            tag_list = svc.get_tags(kb_name=kb_name, limit=limit)
-
-            # Apply prefix filter
-            if prefix:
-                tag_list = [t for t in tag_list if t.get("name", "").startswith(prefix)]
-
-            if not tag_list:
-                console.print("[yellow]No tags found.[/yellow]")
-                return
+            tag_list = svc.get_tags(kb_name=kb_name, limit=limit, prefix=prefix)
 
             formatted = _format_output({"tags": tag_list, "count": len(tag_list)}, output_format)
             if formatted is not None:
-                typer.echo(formatted)
+                typer.echo(formatted, nl=bool(formatted))
+                return
+
+            if not tag_list:
+                console.print("[yellow]No tags found.[/yellow]")
                 return
 
             title = f"Tags (prefix: {prefix})" if prefix else "Tags"

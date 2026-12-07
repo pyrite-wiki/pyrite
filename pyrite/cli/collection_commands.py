@@ -27,10 +27,6 @@ def list_collections(
     with cli_context(kbs=(kb,), output_format=output_format) as (config, db, svc):
         results = svc.list_collections(kb_name=kb)
 
-        if not results:
-            console.print("[yellow]No collections found.[/yellow]")
-            return
-
         if output_format != "rich":
             from ..formats import format_response
 
@@ -38,6 +34,10 @@ def list_collections(
                 {"collections": results, "total": len(results)}, output_format
             )
             typer.echo(content)
+            return
+
+        if not results:
+            console.print("[yellow]No collections found.[/yellow]")
             return
 
         table = Table(title="Collections")
@@ -106,10 +106,6 @@ def query_entries(
 
         entries, total = evaluate_query(query, db, readable_kbs=UNSCOPED)
 
-        if not entries:
-            console.print("[yellow]No entries matched the query.[/yellow]")
-            return
-
         if output_format != "rich":
             from ..formats import format_response
 
@@ -117,6 +113,10 @@ def query_entries(
                 {"entries": entries, "total": total, "query": query_str}, output_format
             )
             typer.echo(content)
+            return
+
+        if not entries:
+            console.print("[yellow]No entries matched the query.[/yellow]")
             return
 
         table = Table(title=f"Query Results ({total} total)")

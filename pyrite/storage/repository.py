@@ -37,6 +37,7 @@ from ..models.core_types import (
 )
 from ..schema import CORE_TYPES, expand_subdirectory_template
 from ..utils.atomic_write import HardLinked
+from ..utils.file_lock import LOCK_TIMEOUT
 from ..utils.frontmatter import Frontmatter, describe, split_frontmatter
 from ..utils.kb_files import KBFileReadOutsideRootError, KBFiles, KBPresenceUnknownError
 from ..utils.yaml import load_yaml
@@ -44,9 +45,10 @@ from . import entry_paths
 from .entry_writer import (
     FileChanged,
     create_entry_text,
+    entry_file_state,
     publish_entry_text,
     raw_scalar,
-    remove_entry_file,
+    remove_entry_files,
     updated_at_stamp,
 )
 
@@ -350,10 +352,10 @@ def load_problem(field_path: str, error: str) -> dict[str, str]:
     }
 
 
-def _loader_refuses(fm: dict) -> str | None:
+def _loader_refuses(fm: dict, body: str = "") -> str | None:
     """The loader's message when the type ``fm`` declares refuses it, else None."""
     try:
-        entry_from_frontmatter(fm, "")
+        entry_from_frontmatter(fm, body)
     except Exception as e:  # noqa: BLE001 - a probe of the type's own loader
         # A loader's text (a plugin's, a library's) reaches the refusal's
         # message and its fields: a network caller gets Pyrite's own text
@@ -380,14 +382,14 @@ def _without(fm: dict, refused: Mapping[str, str]) -> dict:
 
 def _refused_fields(fm: dict, body: str) -> dict[str, str]:
     """``{file key: loader message}`` for each key the declared type's loader
-    refuses on its own, or ``{}`` when the refusal is not isolated to fields.
+    refuses with the other kept fields present, or ``{}`` for an unisolated error.
 
-    A key is refused when the loader raises on the base keys (``type``,
+    A key is a candidate when the loader raises on the base keys (``type``,
     ``id``, ``title``) plus that key alone; a ``metadata:`` mapping is probed
-    key by key, so ``metadata.rank`` is named as such. Isolated means the base
-    keys load alone and the file loads without the refused keys; otherwise
-    (a base field, a cross-field rule, a key the loader requires) it is
-    ``{}``. Runs only for a file that already failed to load.
+    key by key, so ``metadata.rank`` is named as such. If the base and the file
+    without the candidates both load, put back any candidate that loads in
+    context, one at a time and in file order. Runs only for a file that
+    already failed to load.
     """
     base = {k: fm[k] for k in ("type", "id", "title") if k in fm}
     if _loader_refuses(base) is not None:
@@ -411,10 +413,21 @@ def _refused_fields(fm: dict, body: str) -> dict[str, str]:
         refused[str(key)] = whole
     if not refused:
         return {}
-    try:
-        entry_from_frontmatter(_without(fm, refused), body)
-    except Exception:  # noqa: BLE001 - the rest still does not load: not isolated
+    if _loader_refuses(_without(fm, refused), body) is not None:
         return {}
+
+    # Restoring a field can make an earlier candidate load on the next pass.
+    # Each successful pass shrinks the set, in deterministic file order.
+    while refused:
+        count = len(refused)
+        for key in tuple(refused):
+            remaining = refused.copy()
+            del remaining[key]
+            if _loader_refuses(_without(fm, remaining), body) is not None:
+                continue
+            refused = remaining
+        if len(refused) == count:
+            break
     return refused
 
 
@@ -1458,11 +1471,22 @@ class KBRepository:
         *,
         indexed_path: Path | None = None,
         holders: list[Path] | None = None,
+        judge: Callable[[Entry], None] | None = None,
+        lock_timeout: float = LOCK_TIMEOUT,
     ) -> bool:
         """Delete the files that are certainly ``entry_id`` (``files_to_delete``;
         refuses when that is not certain). Returns True if any was deleted.
         ``indexed_path`` is the index row's file, a candidate checked first;
-        ``holders`` the files the reconcile found holding the id."""
+        ``holders`` the files the reconcile found holding the id. ``judge``
+        is called with each file's entry, loaded from its bytes, before any
+        file is removed; whatever it raises refuses the delete with every
+        file in place (the service passes the holder rule for a removal).
+        The files are then removed only if each still holds the bytes it was
+        judged on, compared and removed as one write under the momentary lock
+        (``remove_entry_files``), waited for at most ``lock_timeout`` seconds
+        (``LockTimeout`` after that; a lock directory that cannot be used is
+        ``LockDirError``); one that changed is ``ConflictError``. Nothing is
+        removed in any of these."""
         self.config.refuse_writes()
 
         files = self.files_to_delete(entry_id, indexed_path, holders)
@@ -1472,18 +1496,41 @@ class KBRepository:
             KBFiles(self.path).require_removable(file_path)
         # Removing a file is a write to it (ADR-0042 decision 8a): the service
         # loaded one holder of the id, and this removes every holder, so each
-        # is judged here, before the first goes. A file that cannot be parsed
-        # at all is not this rule's cause (#777) and is removed as before.
+        # is read once (``entry_file_state``), loaded from those bytes and
+        # handed to ``judge`` here, before the first goes; a refusal leaves
+        # every file. A file its declared type cannot load refuses the delete
+        # (EntryLoadError). A file that cannot be parsed at all names nothing a
+        # judge reads (no assignee) and is not judged (#777); a name that is
+        # not a one-name regular file (a link, a hard-linked file) is judged
+        # as a load reads it, which never reads past the KB.
+        judged = []
         for file_path in files:
-            if file_path.suffix == ".md":
-                try:
-                    self._load_entry(file_path)
-                except EntryLoadError:
-                    raise
-                except Exception:  # noqa: BLE001 - not this rule's cause
-                    pass
-        for file_path in files:
-            remove_entry_file(file_path, root=self.path)
+            state = entry_file_state(file_path, root=self.path)
+            judged.append((file_path, state))
+            if file_path.suffix != ".md":
+                continue
+            try:
+                if state is not None and state[0] == "bytes":
+                    entry = self._load_entry(file_path, text=_text_of(state[1]))
+                else:
+                    entry = self._load_entry(file_path)
+            except EntryLoadError:
+                raise
+            except Exception:  # noqa: BLE001 - names nothing a judge reads
+                continue
+            if judge is not None:
+                judge(entry)
+        # The bytes removed are the bytes judged: every file is compared with
+        # the state read above and removed in one write under the momentary
+        # lock of all of them; a write that landed on any of them since makes
+        # the delete refuse with every file in place.
+        try:
+            remove_entry_files(judged, root=self.path, lock_timeout=lock_timeout)
+        except FileChanged as e:
+            raise ConflictError(
+                f"'{entry_id}' in KB '{self.name}' changed while the delete ran; "
+                "nothing was removed. Read it again and retry."
+            ) from e
         return bool(files)
 
     # ---------------------------------------------------------------

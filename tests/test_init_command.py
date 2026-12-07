@@ -16,6 +16,7 @@ from pyrite.models.core_types import NoteEntry
 from pyrite.storage.entry_writer import create_entry_text
 from pyrite.storage.repository import new_entry_text
 from pyrite.utils.errors import PARTIAL_EXIT
+from tests.cli_help import plain
 
 runner = CliRunner()
 
@@ -121,6 +122,64 @@ class TestInitCommand:
 
         assert result.exit_code == 0, result.output
         assert "custom-name" in result.output
+
+    def test_init_refuses_a_name_registered_to_another_path(self, cli_world, tmp_path):
+        """A second path cannot take a KB name that is already registered (#2052)."""
+        world = cli_world(kbs=[])
+        first_path = tmp_path / "kb-a"
+        second_path = tmp_path / "kb-b"
+
+        first = world.cli(
+            "init",
+            "--template",
+            "research",
+            "--path",
+            str(first_path),
+            "--name",
+            "alpha",
+        )
+        assert first.exit_code == 0, first.output
+
+        second = world.cli(
+            "init",
+            "--template",
+            "research",
+            "--path",
+            str(second_path),
+            "--name",
+            "alpha",
+        )
+
+        assert second.exit_code == 1, second.output
+        payload = json.loads(second.output)
+        assert payload["error_code"] == "CONFLICT"
+        assert "alpha" in payload["error"]
+        assert not second_path.exists()
+
+    def test_init_warns_that_no_examples_is_deprecated(self, cli_world, tmp_path):
+        """--no-examples does nothing and is removed in 0.28 (#2048)."""
+        world = cli_world(kbs=[])
+        kb_path = tmp_path / "kb"
+
+        result = world.cli(
+            "init",
+            "--template",
+            "research",
+            "--path",
+            str(kb_path),
+            "--name",
+            "alpha",
+            "--no-examples",
+        )
+
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout)["status"] == "created"
+        assert "deprecated" in result.stderr
+        assert "0.28" in result.stderr
+
+        help_result = world.cli("init", "--help")
+        assert "Deprecated" in plain(help_result.stdout)
+        assert "0.28" in plain(help_result.stdout)
 
     def test_init_json_output(self, init_env):
         """Init with --format json produces valid JSON."""
@@ -433,9 +492,7 @@ def test_init_registers_the_plugin_template_kb_type_through_the_cli(
     cli_world, tmp_path, template, expected
 ):
     world = cli_world()
-    result = world.cli(
-        "init", "-t", template, "-p", str(tmp_path / "made"), "-n", "made", "--no-examples"
-    )
+    result = world.cli("init", "-t", template, "-p", str(tmp_path / "made"), "-n", "made")
     assert result.exit_code == 0, result.output
     assert _registered_type(world, "made") == expected
 
@@ -444,9 +501,7 @@ def test_init_registers_the_plugin_template_kb_type_through_the_cli(
 @pytest.mark.control(reason="built-in templates register generic before and after #1405")
 def test_init_builtin_template_registers_generic_through_the_cli(cli_world, tmp_path):
     world = cli_world()
-    result = world.cli(
-        "init", "-t", "research", "-p", str(tmp_path / "made"), "-n", "made", "--no-examples"
-    )
+    result = world.cli("init", "-t", "research", "-p", str(tmp_path / "made"), "-n", "made")
     assert result.exit_code == 0, result.output
     assert _registered_type(world, "made") == "generic"
 
@@ -472,7 +527,7 @@ def test_schema_file_keeps_generic_even_for_a_plugin_template_name(cli_world, tm
     schema.write_text("name: custom\ntypes:\n  note:\n    description: n\n")
     result = world.cli(
         "init", "-t", "software", "-p", str(tmp_path / "made"), "-n", "made",
-        "--schema-file", str(schema), "--no-examples",
+        "--schema-file", str(schema),
     )  # fmt: skip
     assert result.exit_code == 0, result.output
     assert _registered_type(world, "made") == "generic"
@@ -499,9 +554,7 @@ def test_init_made_software_kb_answers_like_one_added_with_kb_add_type(
             plugin.ctx = None
 
     world = cli_world()
-    made = world.cli(
-        "init", "-t", "software", "-p", str(tmp_path / "sw"), "-n", "sw", "--no-examples"
-    )
+    made = world.cli("init", "-t", "software", "-p", str(tmp_path / "sw"), "-n", "sw")
     assert made.exit_code == 0, made.output
     shutil.copytree(tmp_path / "sw", tmp_path / "sw2")
     kb_yaml = tmp_path / "sw2" / "kb.yaml"

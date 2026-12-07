@@ -18,7 +18,9 @@ class KBInfo(BaseModel):
 
     name: str
     type: str
-    path: str
+    #: The KB's root: the local process's to see. Left out of the answer
+    #: (absent, not null) for every network caller.
+    path: str | None = Field(default=None, exclude_if=lambda v: v is None)
     entries: int
     indexed: bool
     source: str = "user"
@@ -60,8 +62,10 @@ class KBHealthResponse(BaseModel):
 
     name: str
     healthy: bool
+    #: Whether the root the operator configured exists; names no path.
     path_exists: bool
-    path: str
+    #: The KB's root: absent for every network caller, as in ``KBInfo``.
+    path: str | None = Field(default=None, exclude_if=lambda v: v is None)
     file_count: int
     entry_count: int
     last_indexed: str | None = None
@@ -153,6 +157,14 @@ class SearchResult(BaseModel):
     entry_warnings: list[str] | None = None
 
 
+class TagMatch(BaseModel):
+    """A tag the whole search query equals, in one KB, with its entry count (#2055)."""
+
+    tag: str
+    kb: str
+    count: int
+
+
 class SearchResponse(BaseModel):
     """Response for search queries.
 
@@ -183,6 +195,12 @@ class SearchResponse(BaseModel):
     #: With ``searched`` holding ``body_prefix`` (only the vector leg ran): how many
     #: characters of each body its vectors were built from. Omitted otherwise.
     body_prefix_chars: int | None = None
+    #: With ``body_prefix_chars``: present and true when the embedding model's
+    #: token window cut a returned entry's body before that many characters,
+    #: derived from the entry as it reads now, so the number is an upper
+    #: bound on what the vectors saw. Omitted otherwise; its absence claims
+    #: nothing either way (#1785).
+    body_truncated_by_model: bool | None = None
     #: The keyword leg's signal, when one ran: ``all_terms``, ``some_terms``
     #: or ``none``.
     keyword_match: str | None = None
@@ -194,6 +212,11 @@ class SearchResponse(BaseModel):
     #: ``SearchService.search``'s docstring, "what a search response owes its
     #: caller", for the convention this follows (#56).
     warnings: list[str] | None = None
+    #: A keyword miss whose whole query is a tag in the KBs searched (#2055):
+    #: one ``{tag, kb, count}`` per KB. Omitted otherwise.
+    tag_matches: list[TagMatch] | None = None
+    #: With ``tag_matches``: the same in words, naming ``GET /api/entries?tag=``.
+    hint: str | None = None
 
 
 # =============================================================================
@@ -250,7 +273,9 @@ class EntryResponse(BaseModel):
     sources: list[dict] = []
     outlinks: list[dict] = []
     backlinks: list[dict] = []
-    file_path: str | None = None
+    #: The entry's location: its KB-relative path for a network caller (the
+    #: only caller REST has), absent when it lies outside its KB root.
+    file_path: str | None = Field(default=None, exclude_if=lambda v: v is None)
     metadata: dict = {}
     created_at: str | None = None
     updated_at: str | None = None
@@ -271,13 +296,15 @@ class SingleEntryResponse(EntryResponse):
 
 
 class TimelineEvent(BaseModel):
-    """Timeline event."""
+    """A dated timeline entry."""
 
     id: str
     kb_name: str = ""
     date: str
     title: str
     importance: int
+    entry_type: str
+    status: str | None
     participants: list[str] = []
     tags: list[str] = []
 
@@ -576,6 +603,7 @@ class UpdateEntryRequest(BaseModel):
     importance: Any = Field(None, json_schema_extra=_IMPORTANCE_SCHEMA)
     tags: list[str] | None = None
     metadata: dict[str, Any] | None = None
+    content_hash: Any = Field(None, json_schema_extra={"type": "string"})
 
 
 class PatchEntryRequest(BaseModel):
@@ -593,6 +621,7 @@ class PatchEntryRequest(BaseModel):
     field: str
     value: Any = None
     op: Literal["set", "append", "remove", "unset"] = "set"
+    content_hash: Any = Field(None, json_schema_extra={"type": "string"})
 
 
 class EntryListResponse(BaseModel):

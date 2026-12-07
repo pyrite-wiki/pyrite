@@ -148,6 +148,7 @@ the bound.
 | Input | Bound | Where |
 |---|---|---|
 | YAML aliases in one document | 1,000 aliases, or an expanded size of 1,000,000 nodes (measured from parse events, without building the expansion) | `pyrite/utils/yaml.py` (`MAX_YAML_ALIASES`, `MAX_YAML_EXPANDED_NODES`); refused as `INVALID_FRONTMATTER` (import: `400 PARSE_ERROR`; index sync: the file is listed as malformed) |
+| YAML nesting depth in one document | 200 nested mappings/sequences (checked iteratively from parse events before `load()` recurses) | `pyrite/utils/yaml.py` (`MAX_YAML_DEPTH`); raises `RecursionError` (`kb.yaml`: `KB_CONFIG_INVALID`; `board.yaml`: `VALIDATION_FAILED`) |
 | A page fetched by the web clipper | 5 MiB counted after decoding, memory bounded at every decoding step (one gzip or deflate coding is decoded in 64 KiB steps; a stack of codings, br and zstd are refused), and twice the request timeout in all | `pyrite/services/clipper.py` (`MAX_CLIP_BYTES`); `413 CLIP_TOO_LARGE` |
 | Anonymous WebSocket sockets | 100 in all, 5 per client; a client is its IPv4 address or its IPv6 /64 (below) | `pyrite/server/websocket.py`, `pyrite/server/client_key.py` |
 | A lookup of an id the index lacks | reads at most 200 files, only those the index is behind on | `pyrite/services/kb_service.py` (`MISS_SCAN_MAX_FILES`) |
@@ -289,9 +290,10 @@ the requested path is resolved too (symbolic links and `..` followed), so
 neither a link nor `..` leads outside a root. `PYRITE_KB_ROOTS` separates
 roots with the platform's path separator (`:` on Linux and macOS, `;` on
 Windows), as `PATH` does. A path outside every root is refused with
-`KB_PATH_NOT_ALLOWED` (HTTP 403), naming the configured roots, and nothing is
-created. An operator API key used over the network is held to the roots too:
-the rule is about where the request comes from, not its role.
+`KB_PATH_NOT_ALLOWED` (HTTP 403), whose message names no folder (the operator
+tells an admin where KBs may go), and nothing is created. An operator API key
+used over the network is held to the roots too: the rule is about where the
+request comes from, not its role.
 
 ### Git hosts Pyrite may clone from and push to
 
@@ -313,10 +315,14 @@ settings:
 ```
 
 An entry is a bare hostname, or `host:port` for a URL that names a port;
-case and surrounding spaces are normalised. The setting is checked when the
+case and surrounding ASCII spaces are normalised. Hosts are written in ASCII, here,
+in `git_credentials` and in a remote's URL: an internationalised name uses its
+punycode `xn--` form (`xn--bcher-kva.example`), and a host with any non-ASCII
+character is refused. The setting is checked when the
 configuration loads: a value that is not a list, or an entry that could never
-match a host (a scheme or path, a wildcard, a space, an empty value), is one
-error naming the setting and the entry. `[]` allows no host, and a refusal
+match a host (a scheme or path, a wildcard, a space, a port outside 1 to
+65535, an empty value), is one error naming the setting, the entry and that
+fault; the `xn--` form is named only when nothing else is wrong with the entry. `[]` allows no host, and a refusal
 then says the setting is empty.
 
 Subscribe and fork work with GitHub repositories only (`https://github.com/<owner>/<repo>`,
@@ -406,11 +412,15 @@ whole path segments: `https://github.com/our-team/` covers
 A prefix without the trailing `/` (`https://github.com/our-team/notes`) also
 covers that one repository. A prefix must name a path: `https://github.com/`
 covers nothing and is refused when the configuration loads (omit
-`url_prefixes` for an entry that serves only KB remotes), as is a prefix with
-a `.`/`..` segment or any `%` in its path. A remote whose path holds any `%`
-is never under a prefix: a server could decode it (once, twice, or as
-overlong UTF-8) into a different path than the one compared, so Pyrite does
-not decode it and does not match it. Write repository paths plainly.
+`url_prefixes` for an entry that serves only KB remotes). A prefix's path,
+and the path of a remote matched against it, must be plain printable ASCII
+with no `%`, `\`, `;` or `.`/`..` segment: a prefix that is not is refused
+when the configuration loads, with an error naming the setting, and a remote
+whose path is not is never under a prefix. Pyrite compares the path exactly as
+written and does not normalise it. Write repository paths in plain ASCII. A prefix's
+host and user name are ASCII too: a non-ASCII character there is refused at
+load with an error saying which part holds it (the host, written in its
+`xn--` form, or the user name before the `@`).
 
 ```yaml
 settings:
@@ -490,7 +500,7 @@ email, unless the KB's repository sets its own `user.name`/`user.email` in
 operator's own git (Pyrite writes `git_identity` into its own global git
 config, which repository config ranks above). Unset, they carry the
 `user.name` and `user.email` of the account's global git config, as before;
-**that fallback is removed in 0.27.0**, and Pyrite logs a warning once per
+**that fallback is removed in 0.28.0**, and Pyrite logs a warning once per
 process while it is in use. The operator's own commits at the CLI keep their
 own git setup.
 
@@ -532,7 +542,7 @@ the account's environment: the operator chose that destination.
   `ssh_key` entry with `known_hosts`; for https, a token entry.
 - **Set `git_identity`** if worktree submits, merges or exports over the
   network should not rely on the account's global identity (required from
-  0.27.0).
+  0.28.0).
 - **Signed commits:** commits made for network callers are no longer signed
   through a global `commit.gpgsign`; the global config is not read.
 - **Behind a proxy:** network git, the GitHub API calls made for network
@@ -680,8 +690,14 @@ caller, the local operator included. Refused, with `KB_READ_ONLY`:
 - `pyrite ids pin` (a `--dry-run` still plans), `pyrite sw migrate-standards
   --apply` (each entry of a read-only KB is skipped and said so) and
   `pyrite readme --write`;
-- the admin merge of a user's change set into the KB
-  (`POST /api/admin/merge-queue/{user}/merge`).
+- a change set for the KB: a user's worktree is neither made nor reopened
+  for it (so a granted user's write to a read-only `landing: review` KB is
+  refused before any branch, worktree or record exists), a worktree
+  submission (`POST /api/worktree/submit`) is refused before anything is
+  staged or recorded, and so is the admin merge of a change set into the KB
+  (`POST /api/admin/merge-queue/{user}/merge`). A worktree made before the KB
+  was marked read-only can still be reset, deleted, or its submission
+  rejected: each only discards the user's own unmerged work.
 
 Reading, searching, indexing and exporting a read-only KB are unchanged. A
 link stored in a writable KB may point into a read-only one. To change a

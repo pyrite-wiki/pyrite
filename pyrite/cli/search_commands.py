@@ -30,7 +30,12 @@ from ..services.read_shaping import (
 )
 from ..utils.errors import exit_unless_whole
 from .context import ROW_COUNT_MAX, get_config_with_registered_kbs, require_kb
-from .output import cli_console, print_rich_entry_warnings, validate_output_format
+from .output import (
+    _iso_date,
+    cli_console,
+    print_rich_entry_warnings,
+    validate_output_format,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,17 +53,12 @@ def _warn_if_stale(config, db, kb_name: str | None) -> None:
     never break a search). Scoped to ``kb_name`` when the caller passed ``-k``.
     """
     try:
-        from ..services.kb_service import KBService
+        from .context import stale_index_message, stale_kb_names
 
-        stale = KBService(config, db).stale_kbs(kb_name)
+        stale = stale_kb_names(config, db, [kb_name] if kb_name else None)
         if not stale:
             return
-        kbs = ", ".join(stale)
-        err_console.print(
-            f"[yellow]Warning:[/yellow] index may be stale for: {kbs} "
-            f"(a file on disk is newer than the index). Results could be out "
-            f"of date — run [cyan]pyrite index sync[/cyan] to refresh."
-        )
+        err_console.print(stale_index_message(stale))
     except Exception:
         logger.debug("Staleness probe failed; continuing with search", exc_info=True)
 
@@ -84,8 +84,12 @@ def register_search_command(app: typer.Typer):
             help=("Remove this type from the results; repeat to exclude several"),
         ),
         tag: str | None = typer.Option(None, "--tag", help="Filter by tag"),
-        date_from: str | None = typer.Option(None, "--from", help="Events from date (YYYY-MM-DD)"),
-        date_to: str | None = typer.Option(None, "--to", help="Events until date (YYYY-MM-DD)"),
+        date_from: str | None = typer.Option(
+            None, "--from", callback=_iso_date, help="Events from date (YYYY-MM-DD)"
+        ),
+        date_to: str | None = typer.Option(
+            None, "--to", callback=_iso_date, help="Events until date (YYYY-MM-DD)"
+        ),
         fips: str | None = typer.Option(
             None, "--fips", help="Filter by county FIPS code (e.g. 12086)"
         ),
@@ -359,6 +363,8 @@ def register_search_command(app: typer.Typer):
                     typer.echo(content)
                 else:
                     console.print("[yellow]No results found.[/yellow]")
+                    if "hint" in response:
+                        console.print(escape(response["hint"]), soft_wrap=True)
                 return
 
             # Apply field projection. One rule for every read surface (#193).
@@ -454,6 +460,25 @@ def register_search_command(app: typer.Typer):
             # corrupt index from a bad query from a locked DB — the one-line
             # messages below are not enough to troubleshoot from.
             logger.debug("Index search failed for query %r", query, exc_info=True)
+            if isinstance(e, ValidationError):
+                # A refused request (an unknown --mode) is not an index
+                # failure: falling back to file search answered a question
+                # the caller did not ask, with exit 0 (#1006). Refuse on
+                # every format in the standard error shape (#1969): the
+                # ad-hoc object below is off-contract for a classified
+                # error. cli_error carries the shape for the other formats;
+                # YAML goes through the format's own serializer, as this
+                # command's results do, because cli_error prints JSON
+                # under --format yaml.
+                from ..utils.errors import build_error, cli_error
+
+                if output_format == "yaml":
+                    from ..formats import format_response
+
+                    payload = build_error(str(e), "VALIDATION_FAILED", retryable=False)
+                    typer.echo(format_response(payload, output_format)[0])
+                    raise typer.Exit(1)
+                cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             if output_format != "rich":
                 import json
 
@@ -469,14 +494,6 @@ def register_search_command(app: typer.Typer):
                     )
                 )
                 raise typer.Exit(1)
-            if isinstance(e, ValidationError):
-                # A refused request (an unknown --mode) is not an index
-                # failure: falling back to file search answered a question the
-                # caller did not ask, with exit 0 (#1006). Refuse on every
-                # format, as the machine formats already did.
-                from ..utils.errors import cli_error
-
-                cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             console.print(f"[red]Search error ({type(e).__name__}):[/red] {e}")
             console.print("[dim]Falling back to file search...[/dim]")
             _warn_fields_not_applied(fields)
@@ -811,6 +828,8 @@ def _print_batch(data: dict, output_format: str) -> None:
             continue
         if not slot["results"]:
             console.print("  [yellow]No results found.[/yellow]")
+            if "hint" in slot:
+                console.print(f"  {escape(_safe_rich(slot['hint']))}", soft_wrap=True)
         for r in slot["results"]:
             kb = _safe_rich(r.get("kb_name", ""))
             rid = _safe_rich(r.get("id", ""))

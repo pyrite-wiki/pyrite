@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrite-mcp"
-version = "0.26.4"
+version = "0.26.5"
 description = "Standalone MCP server for Pyrite knowledge bases"
 readme = "README.md"
 license = {text = "MIT"}
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 classifiers = [
     "Development Status :: 4 - Beta",
     "License :: OSI Approved :: MIT License",
@@ -23,7 +23,7 @@ keywords = ["mcp", "knowledge-base", "ai", "agent"]
 # direct reference, so this package is installed from the tag, not from PyPI
 # (tests/test_pyrite_mcp_install.py keeps the tag in step with the README).
 dependencies = [
-    "pyrite @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4",
+    "pyrite @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5",
 ]
 
 [project.scripts]

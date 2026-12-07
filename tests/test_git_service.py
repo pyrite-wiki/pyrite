@@ -504,15 +504,28 @@ class TestGitArgumentInjection:
         assert not ok
         run.assert_not_called()
 
-    def test_commit_stages_paths_after_double_dash(self, tmp_path):
-        with (
-            patch.object(GitService, "is_git_repo", return_value=True),
-            patch("pyrite.services.git_service.subprocess.run") as run,
-        ):
-            run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-            GitService.commit(tmp_path, "msg", paths=["--force"])
-        add_cmd = next(c[0][0] for c in run.call_args_list if c[0][0][:2] == ["git", "add"])
-        assert add_cmd == ["git", "add", "--", "--force"]
+    def test_a_caller_path_never_reaches_a_git_command_line(self, tmp_path):
+        """A caller's path is a KB-relative name: an option-shaped one is
+        committed as the file it names, and travels in the list of names git
+        reads from a file, never in argv."""
+        from tests.test_worktree_service import _init_git_repo
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _init_git_repo(repo)
+        (repo / "--force").write_text("a file named like an option\n")
+        argvs = []
+        real = subprocess.run
+
+        def spy(argv, *a, **kw):
+            argvs.append(list(argv))
+            return real(argv, *a, **kw)
+
+        with patch("pyrite.services.git_service.subprocess.run", side_effect=spy):
+            ok, result = GitService.commit(repo, "msg", paths=["--force"])
+        assert ok, result
+        assert result["files"] == ["--force"]
+        assert not [a for a in argvs if "--force" in a]
 
 
 class TestShow:

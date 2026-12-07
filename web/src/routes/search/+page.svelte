@@ -27,15 +27,23 @@
 	let saveName = $state('');
 
 	function highlightSnippet(snippet: string, query: string): string {
-		// Escape HTML first to prevent XSS from snippet content
-		const safe = escapeHtml(snippet);
-		if (!query.trim()) return safe;
+		if (!query.trim()) return escapeHtml(snippet);
 		// Escape regex special characters
 		const escaped = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 		const words = escaped.split(/\s+/).filter(Boolean);
-		if (words.length === 0) return safe;
+		if (words.length === 0) return escapeHtml(snippet);
 		const pattern = new RegExp(`(${words.join('|')})`, 'gi');
-		return safe.replace(pattern, '<mark class="bg-gold-500/30 text-gold-300 rounded px-0.5">$1</mark>');
+		// Match on the raw text, then escape each piece (against XSS), so a query
+		// like "amp" cannot land inside an entity such as &amp; (#2151). With one
+		// capturing group, split() puts the matches at the odd indexes.
+		return snippet
+			.split(pattern)
+			.map((part, i) =>
+				i % 2 === 1
+					? `<mark class="bg-gold-500/30 text-gold-300 rounded px-0.5">${escapeHtml(part)}</mark>`
+					: escapeHtml(part)
+			)
+			.join('');
 	}
 
 	function formatRelativeDate(value: string | number | boolean): string {
@@ -370,6 +378,16 @@
 				</svg>
 				<p class="mb-1 text-lg font-medium text-zinc-300">No results found</p>
 				<p class="text-sm text-zinc-500">No results for "{searchStore.query}"</p>
+				{#each searchStore.tagMatches as m (`${m.kb}:${m.tag}`)}
+					<!-- Search does not read tags; the entries list filters by one (#2055). -->
+					<p class="mt-2 text-sm text-zinc-500" data-testid="search-tag-hint">
+						<a
+							class="text-gold-400 hover:underline"
+							href={`/entries?${new URLSearchParams({ kb: m.kb, tag: m.tag })}`}
+						>Filter by tag {m.tag}</a>
+						in {m.kb} ({m.count} {m.count === 1 ? 'entry' : 'entries'})
+					</p>
+				{/each}
 				{#if searchStore.mode === 'keyword'}
 					<p class="mt-2 text-xs text-zinc-600">Try switching to <button class="text-gold-400 hover:underline" onclick={() => setMode('hybrid')}>hybrid</button> or <button class="text-gold-400 hover:underline" onclick={() => setMode('semantic')}>semantic</button> mode</p>
 				{/if}

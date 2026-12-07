@@ -69,10 +69,11 @@ def _error_detail(result: dict, default_code: str, svc: object = None) -> dict:
     """Build a 400 detail body from a service result without disclosing the
     server's filesystem layout.
 
-    A service `error` string may still be raw git stderr (an operator-facing
-    message with absolute paths in it), so every one of them goes through
-    `GitService.sanitize_error` on the way out — CodeQL py/stack-trace-exposure
-    #51 (subscribe), #52 (fork), #53 (pr). The raw text is logged, not sent.
+    A git outcome's text is already Pyrite's sentence for a network caller
+    (`GitOutcome`, ADR-0052 N3; git's words reach the local process only).
+    Every `error` still goes through `GitService.sanitize_error` on the way
+    out, as a second layer over service text that is not git's -- CodeQL
+    py/stack-trace-exposure #51 (subscribe), #52 (fork), #53 (pr).
     """
     message = _sanitized_message(
         result.get("error", "Unknown error"), _service_token(svc), default_code
@@ -85,10 +86,11 @@ def _error_detail(result: dict, default_code: str, svc: object = None) -> dict:
 
 
 def _sanitize_sync_result(result: dict, svc: object) -> dict:
-    """`RepoService.sync` reports per-repo outcomes nested under `repos`, and
-    a failed repo's `error` is whatever `GitService.pull` returned — now git's
-    own words, which can carry an absolute path. That nesting means a 200 body
-    never reaches `_error_detail`, so redact it here."""
+    """`RepoService.sync` reports per-repo outcomes nested under `repos`; a
+    failed repo's `error` is the pull's `GitOutcome.shown()`, Pyrite's
+    sentence for a network caller, with its code in `error_code`. That
+    nesting means a 200 body never reaches `_error_detail`, so the same
+    second-layer redaction is applied here."""
     repos = result.get("repos")
     if not isinstance(repos, dict):
         return result

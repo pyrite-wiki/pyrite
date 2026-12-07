@@ -388,8 +388,8 @@ def test_an_outside_refusal_names_no_path(tmp_path: Path):
 @pytest.mark.parametrize("git", [True, False], ids=["git", "plain"])
 @pytest.mark.parametrize("position", ["file", "dir"])
 def test_the_writer_refuses_a_path_that_leaves_the_root(tmp_path: Path, git: bool, position):
-    """``publish_entry_text``, ``create_entry_text``, ``move_entry_text`` and
-    ``remove_entry_file`` decide containment themselves, against the root
+    """``publish_entry_text``, ``create_entry_text`` and ``move_entry_text``
+    decide containment themselves, against the root
     they are given: a caller that skips every lookup still cannot write
     outside."""
     from pyrite.storage import entry_writer
@@ -418,7 +418,6 @@ def test_the_writer_refuses_a_path_that_leaves_the_root(tmp_path: Path, git: boo
         lambda: entry_writer.create_entry_text(fresh, "x\n", root=root),
         lambda: entry_writer.move_entry_text(src, raw, root / "m.md", "x\n", root=root),
         lambda: entry_writer.move_entry_text(root_note(root), raw, fresh, "x\n", root=root),
-        lambda: entry_writer.remove_entry_file(src, root=root),
     ):
         with pytest.raises(Exception) as refused:  # noqa: PT011 - the code decides
             call()

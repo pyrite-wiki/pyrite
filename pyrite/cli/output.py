@@ -1,5 +1,7 @@
 """CLI output formatting utilities."""
 
+import re
+from datetime import date
 from typing import Any
 
 import typer
@@ -123,12 +125,25 @@ UNASKED_OUTCOME_FORMAT = "rich"
 UNASKED_REFUSAL_FORMAT = "rich"
 
 
+def _command_path(ctx: typer.Context) -> str:
+    """The command's path under the root (``kb commit``), whatever the program name."""
+    names = []
+    while ctx.parent is not None:
+        names.append(ctx.info_name or "")
+        ctx = ctx.parent
+    return " ".join(reversed(names))
+
+
 def _record_format(ctx: typer.Context, param: typer.CallbackParam, value: str | None) -> str | None:
     if value is None:
         # Only OUTPUT_FORMAT_UNASKED has no default, and only when neither
         # --format nor PYRITE_FORMAT gave one (click reads the variable first).
         ctx.meta[UNASKED_META_KEY] = True
     else:
+        # The old human-readable spelling remains available for this command
+        # only. Keep validation and rendering shared with all other commands.
+        if value == "text" and _command_path(ctx) == "kb commit":
+            value = "rich"
         value = validate_shared_format(value)
         ctx.meta.pop(UNASKED_META_KEY, None)
     if _given_on_the_command_line(ctx, param):
@@ -315,3 +330,45 @@ def backlinks_table(entry_id: str, links: list[dict]):
             "\n".join(escape(r.get("forward_relation") or "") for r in rows),
         )
     return table
+
+
+def timeline_table(entries: list[dict]):
+    """Render dated entries in both CLI variants."""
+    from rich.table import Table
+
+    table = Table(title="Timeline Events")
+    table.add_column("Date", style="cyan")
+    table.add_column("Title")
+    table.add_column("Type", style="dim")
+    table.add_column("Status")
+    table.add_column("Imp", justify="right", style="dim")
+    table.add_column("KB", style="dim")
+
+    for entry in entries:
+        table.add_row(
+            entry.get("date", ""),
+            entry.get("title", ""),
+            Text(entry["entry_type"]),
+            Text(entry["status"] or ""),
+            str(entry.get("importance", "")),
+            entry.get("kb_name", ""),
+        )
+    return table
+
+
+def _iso_date(value: str | None) -> str | None:
+    """Callback for ``--from``/``--to``: a real calendar date as ``YYYY-MM-DD`` (#2019).
+
+    The index compares entry dates as text, so any other string filtered as
+    text and answered wrongly with exit 0. Refused here, before the search runs.
+    """
+    if value is None:
+        return None
+    message = f"{value!r} is not a calendar date written YYYY-MM-DD"
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise typer.BadParameter(message)
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise typer.BadParameter(message) from None
+    return value

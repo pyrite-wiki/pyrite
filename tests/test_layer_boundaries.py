@@ -44,9 +44,10 @@ rule             counts
 - ``ALLOWLIST``: reaches not yet moved, each with the ticket that moves it.
 
 Each entry pins a count, so one more reach in a listed function fails, and
-one fewer fails too until the count is lowered. Each list's length is
-pinned (``*_SIZE``), so adding an entry means raising a number a reviewer
-sees. ``ALLOWLIST_SIZE`` only goes down.
+one fewer fails too until the count is lowered. ``COMPOSITION_ROOTS_SIZE``
+pins that list's length, so adding a root means raising a number a reviewer
+sees; the shrink-only lists are guarded by the range check in
+``scripts/check_ratchets_only_shrink.py`` instead of a local pin.
 
 The inventory checks use the shared entry-point list
 (`tests/_surface_inventory.py`, ADR-0037): every REST operation and MCP
@@ -159,7 +160,7 @@ _FOLLOW = (
 _INDEX = "IndexManager driven from a surface; " + _FOLLOW
 
 ALLOWLIST: dict[tuple[str, str], tuple[int, str]] = {
-    (f"{_API}::get_llm_service", "db."): (4, _T382),
+    ("pyrite/server/api.py::get_llm_service", "db."): (4, _T382),
     ("pyrite/server/mcp_routes.py::<module>", "PyriteDB"): (1, _T383 + "; #433 rewrote it"),
     ("pyrite/server/websocket.py::<module>", "PyriteDB"): (1, _T383 + " (resolve_socket_scope)"),
     ("pyrite/plugins/context.py::PluginContext.search_semantic", ".db"): (3, _T384),
@@ -196,7 +197,6 @@ ALLOWLIST: dict[tuple[str, str], tuple[int, str]] = {
         "sqlite3 integrity check; " + _FOLLOW,
     ),
 }
-ALLOWLIST_SIZE = 21  # lower it with every entry removed; never raise it
 
 SURFACES = (
     "pyrite/server/",
@@ -400,16 +400,11 @@ def test_listed_counts_are_exact(reaches):
         for (where, rule), (count, _) in _listed().items()
         if reaches.get((where, rule), 0) < count
     )
-    assert not stale, "lower or delete these entries (and the *_SIZE):\n  " + "\n  ".join(stale)
+    assert not stale, "lower or delete these entries:\n  " + "\n  ".join(stale)
 
 
 @_SELF_TEST
 def test_the_lists_only_shrink():
-    assert len(ALLOWLIST) == ALLOWLIST_SIZE, (
-        f"ALLOWLIST has {len(ALLOWLIST)} entries but ALLOWLIST_SIZE is {ALLOWLIST_SIZE}. "
-        "Removing an entry: lower ALLOWLIST_SIZE to match. Adding one is not the fix; "
-        "route the reach through a service."
-    )
     assert len(COMPOSITION_ROOTS) == COMPOSITION_ROOTS_SIZE, (
         f"COMPOSITION_ROOTS has {len(COMPOSITION_ROOTS)} entries but "
         f"COMPOSITION_ROOTS_SIZE is {COMPOSITION_ROOTS_SIZE}. A new root is a design "

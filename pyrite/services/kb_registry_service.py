@@ -23,7 +23,7 @@ from ..exceptions import (
 )
 from ..storage.database import PyriteDB
 from ..storage.index import IndexManager
-from ..utils.kb_files import KBFiles
+from ..utils.kb_files import KBFiles, kb_path_for_caller, placed
 from .credential_events import announce_kb_policy_change
 from .qa_cache import index_fingerprint
 
@@ -54,6 +54,15 @@ KB_TYPE_REQUIRED = (
     "kb_type cannot be cleared: a KB always has a type. "
     "Omit kb_type to keep it, or send the type to change it to."
 )
+
+
+def _health_for_caller(report: dict[str, Any]) -> dict[str, Any]:
+    """A KB health report as the current caller may see it (a copy): the
+    root is the local process's to see, left out for a network caller.
+    ``path_exists`` stays: it says whether the root the operator
+    configured exists, and names no path."""
+    shaped = dict(report)
+    return placed(shaped, "path", kb_path_for_caller(report.get("path")))
 
 
 class KBRegistryService:
@@ -214,7 +223,7 @@ class KBRegistryService:
             kb_info = {
                 "name": r["name"],
                 "type": r.get("kb_type", "generic"),
-                "path": r.get("path", ""),
+                "path": None,  # placed below: the local process's to see
                 "description": r.get("description", ""),
                 "source": r.get("source", "user"),
                 "read_only": cfg.read_only if cfg else False,
@@ -228,7 +237,7 @@ class KBRegistryService:
                 kb_info["default_role_editable"] = (
                     self._yaml_origin(r["name"], r.get("repo_id")) != "hand"
                 )
-            result.append(kb_info)
+            result.append(placed(kb_info, "path", kb_path_for_caller(r.get("path", ""))))
         return result
 
     def get_kb(self, name: str) -> dict[str, Any] | None:
@@ -240,10 +249,10 @@ class KBRegistryService:
             return None
         cfg = self.config.get_kb(name)
         stats = self.db.get_kb_stats(name) or {}
-        return {
+        info = {
             "name": kb.name,
             "type": kb.kb_type,
-            "path": kb.path,
+            "path": None,  # placed below: the local process's to see
             "description": kb.description or "",
             "source": kb.source or "user",
             "read_only": cfg.read_only if cfg else False,
@@ -254,6 +263,7 @@ class KBRegistryService:
             "default_role": kb.default_role,
             "default_role_editable": self._yaml_origin(name, kb.repo_id) != "hand",
         }
+        return placed(info, "path", kb_path_for_caller(kb.path))
 
     def add_kb(
         self,
@@ -321,8 +331,12 @@ class KBRegistryService:
 
     def _refuse_outside_kb_roots(self, resolved: Path) -> None:
         """A network caller registers a KB only in a folder under one of
-        ``settings.kb_roots`` (``KBPathNotAllowedError`` otherwise, naming the
-        roots); the local operator (``is_local_process``) registers any path.
+        ``settings.kb_roots`` (``KBPathNotAllowedError`` otherwise); the local
+        operator (``is_local_process``) registers any path.
+
+        The refusal is raised to a network caller only, so its text names no
+        root: a server path reaches no network caller, an admin's refusal
+        included (the operator tells an admin where KBs may go).
 
         ``resolved`` is the requested path fully resolved (symbolic links and
         ``..`` followed, as far as the path exists), and each root is resolved
@@ -344,7 +358,8 @@ class KBRegistryService:
             )
         raise KBPathNotAllowedError(
             "A KB registered over the network must be in a folder under one of the "
-            f"configured kb_roots: {', '.join(str(r) for r in roots)}"
+            "configured kb_roots. The operator can tell you which folders those are, "
+            "or register this path with `pyrite kb add`."
         )
 
     def _apply_preset(self, kb_path: Path, name: str, kb_type: str, description: str) -> None:
@@ -658,7 +673,7 @@ class KBRegistryService:
         the shared config or written back.
         """
         if max_age <= 0:
-            return self._health_kb(name)
+            return _health_for_caller(self._health_kb(name))
         key = (str(self.db.db_path), name)
         with _health_lock(key):
             # Reused only while the index of this KB is unchanged, so an
@@ -666,12 +681,12 @@ class KBRegistryService:
             fingerprint = index_fingerprint(self.db, [name])
             hit = _HEALTH_CACHE.get(key)
             if hit is not None and hit[1] == fingerprint and time.monotonic() - hit[0] < max_age:
-                return dict(hit[2])
+                return _health_for_caller(hit[2])
             result = self._health_kb(name)
             if len(_HEALTH_CACHE) >= _HEALTH_CACHE_MAX:
                 _HEALTH_CACHE.clear()
             _HEALTH_CACHE[key] = (time.monotonic(), fingerprint, result)
-            return dict(result)
+            return _health_for_caller(result)
 
     def _health_kb(self, name: str) -> dict[str, Any]:
         from ..storage.models import KB
@@ -718,6 +733,8 @@ class KBRegistryService:
         # results give them to a network caller, through the one function.
         drift["unreadable_folders"] = network_shape(health)["unreadable_folders"]
 
+        # The report as computed, the root included: ``health_kb`` caches it
+        # for every caller and places the root per caller on the way out.
         return {
             "name": name,
             "healthy": healthy,

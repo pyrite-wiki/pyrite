@@ -1,6 +1,7 @@
 """Schema provisioning service — programmatic management of kb.yaml type
 schemas, and the schema migration of a KB's entry files."""
 
+from pathlib import Path
 from typing import Any
 
 from pyrite.config import KBConfig, PyriteConfig
@@ -24,6 +25,15 @@ def migration_operations(before: dict[str, Any], after: dict[str, Any]) -> list[
         if key not in after:
             ops.append(Unset(key))
     return ops
+
+
+def _kb_relative(file_path: Path, root: Path) -> str:
+    """``file_path`` relative to the KB's root, as the report names a file
+    (never the machine's absolute path); the path itself if it is outside."""
+    try:
+        return file_path.relative_to(root).as_posix()
+    except ValueError:
+        return str(file_path)
 
 
 class SchemaService:
@@ -194,7 +204,10 @@ class SchemaService:
         ``Unset`` per key it dropped, ``_schema_version`` set to the type's
         version) is written onto the file's own bytes with ``apply`` and
         published with compare-and-replace (#955, B6 P4). Every other byte
-        stays as written. ``dry_run`` counts and writes nothing.
+        stays as written. A migration whose result its type's loader refuses
+        is an error for that file, which keeps its bytes (ADR-0042 8a point
+        4); ``dry_run`` counts and writes nothing, and reports that refusal
+        too, so it predicts the real run.
 
         Returns ``checked`` (files read and judged), ``migrated`` (files
         behind, written unless ``dry_run``) and ``errors`` (``path`` and
@@ -248,7 +261,7 @@ class SchemaService:
                 entry_sv = int(values.get("_schema_version", 0))
                 needs_save = target > 0 and entry_sv != target
 
-                if needs_save and not dry_run:
+                if needs_save:
                     # The registry's chain runs on a deep copy, so a
                     # migration that changes its input in place cannot
                     # change `before` too (the shallow copy lost such a
@@ -264,14 +277,21 @@ class SchemaService:
                     ops = migration_operations(before, after)
                     span = FrontmatterSpan(split.yaml_start, split.close_start, split.close_end)
                     new_text, _report = apply(text, ops, span)
-                    publish_entry_text(file_path, new_text, expect=raw, root=kb.path)
+                    # The result must load as its type (ADR-0042 8a point 4),
+                    # as `KBService._update` checks before it writes: a
+                    # migration that leaves a file its loader refuses is an
+                    # error for this file, which keeps its bytes. A dry run
+                    # asks the same, so it predicts the real run.
+                    repo.load_entry_from_bytes(file_path, new_text.encode("utf-8"))
+                    if not dry_run:
+                        publish_entry_text(file_path, new_text, expect=raw, root=kb.path)
                 # Counted after the write: a file that failed to write was
                 # neither checked nor migrated.
                 checked += 1
                 if needs_save:
                     migrated += 1
             except Exception as e:
-                errors.append({"path": str(file_path), "error": outside_text(e)})
+                errors.append({"path": _kb_relative(file_path, kb.path), "error": outside_text(e)})
 
         return {
             "kb_name": kb_name,

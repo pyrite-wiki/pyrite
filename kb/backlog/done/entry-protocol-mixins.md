@@ -12,7 +12,7 @@ tags:
   - type-system
   - core
 links:
-  - target: "0017-entry-protocol-mixins"
+  - target: "adr-0017"
     relation: "implements"
   - target: "extension-type-protocols"
     relation: "prerequisite_for"

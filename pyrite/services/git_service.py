@@ -6,26 +6,41 @@ A token reaches git only through an inline credential helper (never argv, a remo
 a config file).
 """
 
+import contextlib
 import logging
 import os
+import posixpath
 import re
 import subprocess
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple, TypedDict
-from urllib.parse import urlparse, urlsplit, urlunsplit
+from urllib.parse import ParseResult, SplitResult, urlparse, urlsplit, urlunsplit
 
-from ..config import DEFAULT_GIT_ALLOWED_HOSTS, GitCredential, GitIdentity
+from ..config import DEFAULT_GIT_ALLOWED_HOSTS, GitCredential, GitIdentity, url_path_is_plain
 from ..exceptions import InvalidGitRefError, RemoteNotAllowedError, outside_text
 from ..utils.egress import github_client
 from ..utils.git_hardening import CLOSED_SSH_OPTIONS, compose_git_env, git_env, ssh_command
 from .acting import is_local_process
 
-__all__ = ["GitService", "RemoteNotAllowedError"]
+__all__ = ["GitOutcome", "GitRun", "GitService", "RemoteNotAllowedError", "run_git"]
 
 logger = logging.getLogger(__name__)
 
 _GITHUB_HOSTS = frozenset({"github.com", "www.github.com"})
+
+
+def _is_github_host(parts: SplitResult | ParseResult) -> bool:
+    """Whether a parsed https URL's host is GitHub's. The host text in the
+    netloc (after any userinfo) must be ASCII, checked before lower-casing,
+    which folds some non-ASCII letters into ASCII ("\u212a" to "k"): the
+    one-ASCII-form rule holds here by construction."""
+    return parts.netloc.rpartition("@")[2].isascii() and (
+        (parts.hostname or "").lower() in _GITHUB_HOSTS
+    )
+
+
 _GITHUB_SSH_PREFIX = "git@github.com:"
 
 # The environment variable that carries a token to the inline helper.
@@ -201,6 +216,292 @@ _GIT_ERROR_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
 )
 _GIT_ERROR_FALLBACK = ("CLONE_FAILED", "Git operation failed — see the server log for details")
 
+# Outcome shapes a caller acts on differently, read from git's output (both
+# streams: a pull's conflicts are on stdout). Checked before the shared
+# patterns above, for the operations that name them.
+#: git's own words for a folder outside any repository: the one positive
+#: "not a repository" answer (``GitService.in_repository``).
+_NOT_A_REPOSITORY = re.compile(r"\bnot a git repository\b")
+
+_NON_FAST_FORWARD = (
+    "PUSH_REJECTED_NON_FAST_FORWARD",
+    re.compile(
+        r"\[rejected\].*\((non-fast-forward|fetch first)\)|tip of your current branch is behind",
+        re.IGNORECASE,
+    ),
+    "The remote rejected the push: this branch is behind the remote's (not a "
+    "fast-forward). Pull, then push again.",
+)
+_LOCAL_CHANGES = (
+    "LOCAL_CHANGES_WOULD_BE_OVERWRITTEN",
+    re.compile(
+        r"would be overwritten by (merge|checkout)|Please commit your changes or stash them",
+        re.IGNORECASE,
+    ),
+    "Local changes would be overwritten; commit or discard them, then try again.",
+)
+_PULL_CONFLICT = (
+    "MERGE_CONFLICT",
+    re.compile(r"^CONFLICT \(|Automatic merge failed", re.MULTILINE),
+    "The pull's merge conflicts with local commits; resolve it in a local checkout.",
+)
+_DIVERGED = (
+    "BRANCHES_DIVERGED",
+    re.compile(r"divergent branches|Not possible to fast-forward", re.IGNORECASE),
+    "The local and remote branches have diverged; reconcile them in a local checkout.",
+)
+
+
+def _see_log(sentence: str) -> str:
+    return f"{sentence} {_GIT_SEE_LOG}"
+
+
+# =============================================================================
+# Program output: the one constructor (ADR-0052 N3, at the source)
+# =============================================================================
+#
+# A subprocess's stdout and stderr are the program's words, written for the
+# operator at a terminal. Pyrite logs them or parses them; it never hands them
+# to a network caller. `run_git` is the one place a git subprocess starts in
+# services, storage and server code, and its `GitRun` keeps both streams
+# private: the public members are the return code, a value parsed by a
+# registered parser, a classification (a code and Pyrite's sentence), a log
+# line, and `local_text()`, git's words for the local process only.
+# ``tests/test_program_output_is_logged_not_returned.py`` fails on any read of
+# ``.stdout``/``.stderr`` outside this block and on any ``subprocess.run``
+# outside `run_git`.
+
+#: The functions `GitRun.parsed` accepts. A parser turns a command's stdout
+#: into a value Pyrite chose (a hash, a list of paths, a blob's text); it is
+#: registered with `@_git_parser` beside the command that uses it.
+_GIT_PARSERS: set = set()
+
+
+def _git_parser(fn):
+    """Register `fn` as a parser of one command's stdout (see `GitRun.parsed`)."""
+    _GIT_PARSERS.add(fn)
+    return fn
+
+
+@_git_parser
+def _parse_stripped(out: str) -> str:
+    """The whole output, stripped: one value (a hash, a URL, a branch name,
+    a path git resolved)."""
+    return out.strip()
+
+
+@_git_parser
+def _parse_lines(out: str) -> list[str]:
+    """One value per non-empty line (paths, remote names)."""
+    return [line for line in out.strip().split("\n") if line]
+
+
+@_git_parser
+def _parse_one_line(out: str) -> str:
+    """One line with only git's line terminator removed: a directory name
+    may begin or end with whitespace (`rev-parse --show-prefix`)."""
+    return out.rstrip("\n")
+
+
+@_git_parser
+def _parse_words(out: str) -> list[str]:
+    """Whitespace-separated values (URLs, which hold no whitespace)."""
+    return out.split()
+
+
+@_git_parser
+def _parse_raw(out):
+    """The bytes or text as given, for a command whose stdout is the data
+    itself, never prose: a blob (`cat-file blob`), a NUL-separated listing,
+    `status --porcelain`, `worktree list --porcelain`, `config --get-regexp`,
+    or a diff of the KB's own files (its content, in git's diff format)."""
+    return out
+
+
+@dataclass(frozen=True)
+class GitOutcome:
+    """What a git operation answers a caller: `ok`, a stable `code`, and
+    Pyrite's own `message`. Git's words ride along privately and are
+    returned by `local_text()` only to the local process (the CLI, stdio
+    MCP), where the operator needs them; a network caller gets `message`.
+
+    `shown()` is the text for whoever is calling. Iterating or indexing
+    gives the legacy ``(success, text)`` pair with that text."""
+
+    ok: bool
+    code: str
+    message: str
+    _git_words: str | None = field(default=None, repr=False, compare=False)
+
+    def local_text(self) -> str | None:
+        """Git's words (token removed), for the local process only."""
+        if self._git_words and is_local_process():
+            return self._git_words
+        return None
+
+    def shown(self) -> str:
+        """`local_text()` for the local process, else Pyrite's `message`."""
+        return self.local_text() or self.message
+
+    def __iter__(self):
+        yield self.ok
+        yield self.shown()
+
+    def __getitem__(self, index):
+        return tuple(self)[index]
+
+
+class GitRun:
+    """The result of one `run_git`. stdout and stderr are private: read
+    them through `parsed`, `classify`, `log` or `local_text`."""
+
+    __slots__ = ("_err", "_error_text", "_out", "_token", "argv", "returncode", "timed_out")
+
+    def __init__(
+        self,
+        argv: Sequence[str],
+        returncode: int | None,
+        out,
+        err,
+        token: str | None,
+        *,
+        timed_out: bool = False,
+        error_text: str | None = None,
+    ):
+        self.argv = tuple(argv)
+        self.returncode = returncode
+        self._out = out
+        self._err = err
+        self._token = token
+        self.timed_out = timed_out
+        #: `outside_text` of the OSError/SubprocessError that stopped git, if any.
+        self._error_text = error_text
+
+    @property
+    def ok(self) -> bool:
+        return self.returncode == 0
+
+    @property
+    def ran(self) -> bool:
+        """git started and exited (any code): not a timeout or an OS error."""
+        return self.returncode is not None
+
+    def parsed(self, parser):
+        """`parser(stdout)`, for a parser registered with `@_git_parser`."""
+        if parser not in _GIT_PARSERS:
+            raise TypeError("GitRun.parsed takes a parser registered with @_git_parser")
+        return parser(self._out)
+
+    def _text(self) -> str:
+        parts = []
+        for stream in (self._err, self._out):
+            if isinstance(stream, bytes):
+                stream = stream.decode("utf-8", errors="replace")
+            if isinstance(stream, str) and stream.strip():
+                parts.append(stream.strip())
+        if self._error_text:
+            parts.append(self._error_text)
+        text = "\n".join(parts)
+        if self._token and self._token in text:
+            text = text.replace(self._token, "***")
+        return text
+
+    def matches(self, pattern: re.Pattern[str]) -> bool:
+        """Whether git's output (either stream) matches `pattern`."""
+        return bool(pattern.search(self._text()))
+
+    def classify(
+        self,
+        patterns: Sequence[tuple[str, re.Pattern[str], str]],
+        fallback: tuple[str, str],
+    ) -> tuple[str, str]:
+        """`(code, Pyrite's sentence)` for a failure: the first of `patterns`,
+        then the shared ones (redirect, branch, credentials, repository) that
+        git's output matches, else `fallback`."""
+        text = self._text()
+        for code, pattern, message in (*patterns, *_GIT_ERROR_PATTERNS):
+            if pattern.search(text):
+                return code, message
+        return fallback
+
+    def log(self, what: str, where: Path | str | None = None) -> None:
+        """Log git's words for the operator, token removed (never paths: the
+        log is the operator's)."""
+        logger.warning(
+            "%s %s in %s (rc=%s): %s",
+            what,
+            "timed out" if self.timed_out else "failed",
+            where if where is not None else "-",
+            self.returncode,
+            self._text(),
+        )
+
+    def local_text(self) -> str | None:
+        """Git's words, token removed, for the local process only."""
+        if not is_local_process():
+            return None
+        return self._text() or None
+
+    def outcome(
+        self,
+        *,
+        ok: tuple[str, str],
+        failed: tuple[str, str],
+        timed_out: tuple[str, str] | None = None,
+        patterns: Sequence[tuple[str, re.Pattern[str], str]] = (),
+        local_label: str | None = None,
+        what: str = "git",
+        where: Path | str | None = None,
+    ) -> GitOutcome:
+        """This run as a `GitOutcome`. A failure is logged; its code and
+        message come from `classify`. The local process also gets git's
+        words (after `local_label: ` on a failure)."""
+        words = self.local_text()
+        if self.ok:
+            return GitOutcome(True, ok[0], ok[1], words)
+        self.log(what, where)
+        if self.timed_out and timed_out is not None:
+            code, message = timed_out
+        else:
+            code, message = self.classify(patterns, failed)
+        if words and local_label:
+            words = f"{local_label}: {words}"
+        return GitOutcome(False, code, message, words)
+
+
+def run_git(
+    argv: Sequence[str],
+    *,
+    env: dict[str, str],
+    cwd: Path | str | None = None,
+    timeout: float | None = None,
+    text: bool = True,
+    token: str | None = None,
+) -> GitRun:
+    """Run one git command; the one subprocess start for program output in
+    services, storage and server code. Never raises for git's own failure, a
+    timeout or an OS error: the `GitRun` says which (`ok`, `timed_out`,
+    `ran`). `env` is required: the caller passes the environment its reach
+    decided (`_git_env`, `_network_git_env`, ``git_hardening.git_env``).
+    `token`, if any, is removed from every text the run gives back."""
+    try:
+        result = subprocess.run(
+            list(argv),
+            cwd=str(cwd) if cwd is not None else None,
+            capture_output=True,
+            text=text,
+            timeout=timeout,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        empty = "" if text else b""
+        return GitRun(argv, None, empty, empty, token, timed_out=True)
+    except (subprocess.SubprocessError, OSError) as e:
+        logger.warning("git could not run in %s", cwd, exc_info=True)
+        empty = "" if text else b""
+        return GitRun(argv, None, empty, empty, token, error_text=outside_text(e))
+    return GitRun(argv, result.returncode, result.stdout, result.stderr, token)
+
 
 def _git_env(*, hooks: bool = False, identity: GitIdentity | None = None) -> dict[str, str]:
     """Environment for a git subprocess: decided by the reach and hardened
@@ -222,14 +523,14 @@ def _network_git_env(plan: _NetworkPlan) -> dict[str, str]:
 
 def _warn_identity_fallback() -> None:
     """Once per process: a network caller's commit with no `git_identity`
-    falls back to the account's global identity, until 0.27.0."""
+    falls back to the account's global identity, until 0.28.0."""
     global _IDENTITY_FALLBACK_WARNED
     if not _IDENTITY_FALLBACK_WARNED:
         _IDENTITY_FALLBACK_WARNED = True
         logger.warning(
             "settings.git_identity is unset: commits made for network callers use "
             "the server account's global git user.name/user.email. That fallback "
-            "is removed in 0.27.0; set git_identity in config.yaml."
+            "is removed in 0.28.0; set git_identity in config.yaml."
         )
 
 
@@ -247,6 +548,17 @@ UNKNOWN = "unknown"
 # exit code is the fact; stderr is never classified, because git words
 # "path absent from a readable commit" and "commit unreadable" alike (#453).
 READ_BLOB_ARGV = ("git", "cat-file", "blob", "--end-of-options")
+# The tree entry at a path, read before its blob: `ls-tree -z` names the
+# entry's mode, so a link (120000, whose blob is its target string), a
+# gitlink (160000) or a folder (040000) is told from a file. ls-tree reads its paths literally (no
+# wildcards) and relative to cwd, as `<rev>:./<path>` does.
+LIST_TREE_ENTRY_ARGV = ("git", "ls-tree", "-z", "--end-of-options")
+# The only modes whose blob is a file's text.
+_REGULAR_FILE_MODES = (b"100644", b"100755")
+# Modes that are never a file at that path: a positive fact (REFUSED). A link
+# (120000), a gitlink (160000), a folder (040000: `ls-tree` on a folder's own
+# path names the folder's entry, one record, not its contents).
+_NOT_A_FILE_MODES = (b"120000", b"160000", b"040000")
 
 
 class GitWorkingTreeStatus(TypedDict):
@@ -285,22 +597,13 @@ class GitService:
         directory name may begin or end with whitespace, and " kb/" is not
         "kb/".
         """
-        try:
-            result = subprocess.run(
-                ["git", "rev-parse", "--show-prefix"],
-                cwd=str(kb_path),
-                capture_output=True,
-                text=True,
-                timeout=10,
-                env=_git_env(),
-            )
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to get KB prefix for %s", kb_path, exc_info=True)
+        run = run_git(
+            ["git", "rev-parse", "--show-prefix"], cwd=kb_path, timeout=10, env=_git_env()
+        )
+        if not run.ok:
+            run.log("git rev-parse --show-prefix", kb_path)
             return None
-        if result.returncode != 0:
-            logger.warning("Failed to get KB prefix for %s: %s", kb_path, result.stderr.strip())
-            return None
-        return result.stdout.rstrip("\n")
+        return run.parsed(_parse_one_line)
 
     @staticmethod
     def _kb_relative_path(repo_relative_path: str, kb_prefix: str | None) -> str | None:
@@ -334,38 +637,70 @@ class GitService:
     @staticmethod
     def show(repo_path: Path, path: str, rev: str = "HEAD") -> str | None:
         """The text of `path` at `rev` in `repo_path`'s tree, or None when the
-        path is unsafe or git did not hand back a UTF-8 blob (absent, an
-        unreadable object, a timeout, an OSError, a decode error). The one
-        version read: never raises for a file it cannot serve.
+        path is unsafe, holds no regular file (a link, a gitlink or a folder,
+        all REFUSED; or nothing), or git did not hand back a UTF-8 blob (an unreadable object,
+        a timeout, an OSError, a decode error). The one version read: never
+        raises for a file it cannot serve. Its verdict is `_read_version`'s.
 
-        `<rev>:<path>` is resolved against the repo root unless anchored, so
-        the path is read as `./<path>` from `repo_path`: a KB that is a
-        subdirectory of its repo is found (#415), and a caller that already
-        ran `git show HEAD:<path>` gets the same text with one home for the
-        subprocess (#1049)."""
+        Only a regular file's blob is text: a link's blob is its target string
+        (a path, possibly outside the KB), never the entry's text."""
+        verdict, text = GitService._read_version(repo_path, path, rev)
+        return text if verdict == SERVABLE else None
+
+    @staticmethod
+    def _read_version(repo_path: Path, path: str, rev: str) -> tuple[str, str | None]:
+        """`(verdict, text)` of the file at `path` in `rev`'s tree.
+
+        SERVABLE with the text only for a regular file (mode 100644/100755)
+        whose blob was read and is UTF-8. REFUSED on a positive fact: the path
+        is unsafe, or the tree entry there is a link, a gitlink or a folder
+        (the path holds no file). UNKNOWN for everything else: no entry there,
+        a commit, tree object or blob git could not read, a timeout, a decode
+        error.
+
+        The path is read as `./<path>` from `repo_path` (a KB that is a
+        subdirectory of its repo, #415). The blob read is the object the tree
+        entry named, so the mode checked is the mode of the bytes served."""
         if not GitService.is_safe_kb_relative_path(path):
-            return None
+            return REFUSED, None
+        listing = run_git(
+            [*LIST_TREE_ENTRY_ARGV, rev, "--", f"./{path}"],
+            cwd=repo_path,
+            timeout=10,
+            env=_git_env(),
+            text=False,
+        )
+        if not listing.ok:
+            return UNKNOWN, None
+        records = [r for r in listing.parsed(_parse_raw).split(b"\0") if r]
+        if len(records) != 1:
+            return UNKNOWN, None  # nothing there, or a folder's contents ("a/")
+        meta, _, name = records[0].partition(b"\t")
+        mode, _, rest = meta.partition(b" ")
+        _kind, _, oid = rest.partition(b" ")
+        if name != posixpath.normpath(path).encode("utf-8", "surrogateescape"):
+            return UNKNOWN, None
+        if mode in _NOT_A_FILE_MODES:
+            return REFUSED, None
+        if mode not in _REGULAR_FILE_MODES or not re.fullmatch(rb"[0-9a-f]{40,64}", oid):
+            return UNKNOWN, None
+        run = run_git(
+            [*READ_BLOB_ARGV, oid.decode("ascii")],
+            cwd=repo_path,
+            timeout=10,
+            env=_git_env(),
+            text=False,
+        )
+        if not run.ok:
+            return UNKNOWN, None
         try:
-            result = subprocess.run(
-                [*READ_BLOB_ARGV, f"{rev}:./{path}"],
-                cwd=str(repo_path),
-                capture_output=True,
-                timeout=10,
-                env=_git_env(),
-            )
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("git cat-file failed for %s", repo_path, exc_info=True)
-            return None
-        if result.returncode != 0:
-            return None
-        try:
-            text = result.stdout.decode("utf-8")
+            text = run.parsed(_parse_raw).decode("utf-8")
         except UnicodeDecodeError:
             logger.warning("Version of %s at %s is not UTF-8", path, rev)
-            return None
+            return UNKNOWN, None
         # Universal newlines, as the `text=True` read before #453 returned:
         # "\r\n" and a lone "\r" become "\n", so a CRLF file reads as it did.
-        return text.replace("\r\n", "\n").replace("\r", "\n")
+        return SERVABLE, text.replace("\r\n", "\n").replace("\r", "\n")
 
     @staticmethod
     def read_file_at(local_path: Path, commit: str, kb_relative_path: str) -> str | None:
@@ -387,10 +722,10 @@ class GitService:
 
         Read at the path that version recorded (`versioned_path`, else the
         entry's current one). REFUSED only on a positive fact: the path is
-        unsafe, or the file was read and holds another entry. No path to
-        read, or no text from `read_file_at` (absent from the commit, the
-        commit or blob unreadable, a shallow boundary, a timeout, a decode
-        error): UNKNOWN. A path absent from a readable commit is UNKNOWN too:
+        unsafe, the tree entry there is a link, a gitlink or a folder (no
+        file), or the file was read and holds another entry. No path to read, or no text
+        from `_read_version` (absent from the commit, the commit or blob
+        unreadable, a shallow boundary, a timeout, a decode error): UNKNOWN. A path absent from a readable commit is UNKNOWN too:
         the read refuses it either way, and keeping a row is the safe side.
         """
         from ..models.core_types import entry_id_from_markdown, explicit_entry_id
@@ -415,9 +750,11 @@ class GitService:
         if not GitService.is_safe_kb_relative_path(rel_path):
             return REFUSED, None
 
-        text = GitService.read_file_at(local_path, commit, rel_path)
+        verdict, text = GitService._read_version(local_path, rel_path, commit)
         if text is None:
-            return UNKNOWN, None
+            # A link, a gitlink or a folder at the path is REFUSED (the path
+            # held no entry file); anything git did not hand back is UNKNOWN.
+            return verdict, None
         if rel_path != current_rel_path:
             # A path other than the current one (a rename): git pairs renames
             # by similarity and entries share boilerplate, so only the id says
@@ -510,8 +847,14 @@ class GitService:
 
     @staticmethod
     def _allowed_set(allowed_hosts: Sequence[str] | None) -> set[str]:
+        """The comparison keys of an allowed-host list. A non-ASCII entry is
+        dropped here, before lower-casing (which folds "\u212a" into "k"), so
+        the one-ASCII-form rule holds even for a list that never went through
+        Settings load."""
         hosts = list(DEFAULT_GIT_ALLOWED_HOSTS if allowed_hosts is None else allowed_hosts)
-        return {h.strip().lower() for h in hosts if isinstance(h, str) and h.strip()}
+        return {
+            h.strip().lower() for h in hosts if isinstance(h, str) and h.isascii() and h.strip()
+        }
 
     @staticmethod
     def _refusal(
@@ -564,6 +907,12 @@ class GitService:
             return None
         if parts.scheme != "https" or not parts.hostname:
             return None
+        # A host compares in one form, ASCII (an internationalised name in its
+        # xn-- form), as the ssh branch of `_endpoint` and config load hold.
+        # Read before `hostname` lower-cases it, which folds some non-ASCII
+        # letters into ASCII.
+        if not parts.netloc.rpartition("@")[2].isascii():
+            return None
         if not allow_userinfo and (parts.username is not None or parts.password is not None):
             return None
         if _DOT_SEGMENT_RE.search(parts.path):
@@ -591,14 +940,14 @@ class GitService:
             except ValueError:
                 return None
             user, host, path = parts.username, parts.hostname, parts.path
-            if parts.password is not None:
+            if parts.password is not None or not parts.netloc.rpartition("@")[2].isascii():
                 return None
         elif "://" not in url and ":" in url.split("/", 1)[0]:
             login, _, path = url.partition(":")
             user, _, host = login.rpartition("@") if "@" in login else (None, "", login)
             port = None
-            if "[" in login or not host:
-                return None
+            if "[" in login or not host or not host.isascii():
+                return None  # ASCII only, checked before lower-casing (above)
             host = host.lower()
         else:
             return None
@@ -616,21 +965,15 @@ class GitService:
         url.<base>.insteadOf rules of the config this reach reads (the
         account's for the local operator; for a network caller, none but the
         repository's own)."""
-        try:
-            result = subprocess.run(
-                ["git", "ls-remote", "--get-url", "--", url],
-                cwd=str(cwd) if cwd else None,
-                capture_output=True,
-                text=True,
-                # The same config the network command will read.
-                env=_git_env(),
-                timeout=10,
-            )
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Could not expand a git URL", exc_info=True)
-            return None
-        effective = result.stdout.strip()
-        return effective if result.returncode == 0 and effective else None
+        run = run_git(
+            ["git", "ls-remote", "--get-url", "--", url],
+            cwd=cwd or None,
+            # The same config the network command will read.
+            env=_git_env(),
+            timeout=10,
+        )
+        effective = run.parsed(_parse_stripped)
+        return effective if run.ok and effective else None
 
     @staticmethod
     def _remote_plan(
@@ -657,30 +1000,21 @@ class GitService:
         if push:
             get_url.append("--push")
         configured = [f"remote.{remote}.url"] + ([f"remote.{remote}.pushurl"] if push else [])
-        try:
-            effective = subprocess.run(
-                [*get_url, "--", remote],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
+        effective = run_git([*get_url, "--", remote], cwd=local_path, env=_git_env(), timeout=10)
+        readings = [
+            run_git(
+                ["git", "config", "--get-all", "--", key],
+                cwd=local_path,
                 env=_git_env(),
                 timeout=10,
             )
-            raw = [
-                subprocess.run(
-                    ["git", "config", "--get-all", "--", key],
-                    cwd=str(local_path),
-                    capture_output=True,
-                    text=True,
-                    env=_git_env(),
-                    timeout=10,
-                ).stdout.split()
-                for key in configured
-            ]
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Could not read the URLs of remote %s", remote, exc_info=True)
+            for key in configured
+        ]
+        if not effective.ran or not all(r.ran for r in readings):
+            logger.warning("Could not read the URLs of remote %s", remote)
             raise GitService._refusal(allowed) from None
-        urls = effective.stdout.split() if effective.returncode == 0 else []
+        raw = [r.parsed(_parse_words) for r in readings]
+        urls = effective.parsed(_parse_words) if effective.ok else []
         try:
             return GitService._network_plan(
                 urls,
@@ -724,7 +1058,7 @@ class GitService:
         credentials: Sequence[GitCredential] | None = None,
         kb_name: str | None = None,
         proxy: str | None = None,
-    ) -> tuple[bool, str]:
+    ) -> GitOutcome:
         """
         Clone a repository.
 
@@ -742,11 +1076,9 @@ class GitService:
             proxy: the operator's `git_proxy` (None: no proxy for a network caller)
 
         Returns:
-            (success, message) — the message is caller-safe (no tokens, no
-            filesystem paths). Callers that need to branch on *why* it failed
-            should use `clone_with_code`.
+            a `GitOutcome`; see `clone_with_code` for the codes.
         """
-        success, _code, message = GitService.clone_with_code(
+        return GitService._clone(
             remote_url,
             local_path,
             branch=branch,
@@ -757,7 +1089,6 @@ class GitService:
             kb_name=kb_name,
             proxy=proxy,
         )
-        return success, message
 
     @staticmethod
     def clone_with_code(
@@ -771,7 +1102,35 @@ class GitService:
         kb_name: str | None = None,
         proxy: str | None = None,
     ) -> tuple[bool, str, str]:
-        """Clone a repository, returning `(success, code, message)`.
+        """Clone a repository, returning `(success, code, text)`: `clone`'s
+        outcome, with `text` its `shown()` (Pyrite's sentence for a network
+        caller, git's words for the local process)."""
+        outcome = GitService._clone(
+            remote_url,
+            local_path,
+            branch=branch,
+            depth=depth,
+            token=token,
+            allowed_hosts=allowed_hosts,
+            credentials=credentials,
+            kb_name=kb_name,
+            proxy=proxy,
+        )
+        return outcome.ok, outcome.code, outcome.shown()
+
+    @staticmethod
+    def _clone(
+        remote_url: str,
+        local_path: Path,
+        branch: str = "main",
+        depth: int | None = 1,
+        token: str | None = None,
+        allowed_hosts: Sequence[str] | None = None,
+        credentials: Sequence[GitCredential] | None = None,
+        kb_name: str | None = None,
+        proxy: str | None = None,
+    ) -> GitOutcome:
+        """Clone a repository.
 
         The remote must be on a host in `allowed_hosts` (the operator's
         `git_allowed_hosts`; None means github.com), over https, or over ssh
@@ -782,15 +1141,15 @@ class GitService:
         `code` is a stable identifier a caller can branch on (REPO_NOT_FOUND /
         AUTH_REQUIRED / BRANCH_NOT_FOUND / CLONE_FAILED / CLONE_TIMEOUT /
         REMOTE_NOT_ALLOWED), and
-        `message` never carries a filesystem path or a token. The full,
-        unredacted stderr goes to the log at WARNING so the operator loses
-        nothing (CodeQL py/stack-trace-exposure #51).
+        `message` is Pyrite's sentence. Git's output goes to the log at
+        WARNING so the operator loses nothing (CodeQL py/stack-trace-exposure
+        #51), and to the local process (`local_text`).
         """
         # A value beginning with "-" would be parsed by git as an option
         # (--upload-pack=<cmd> is code execution). "--" below covers the
         # positionals; --branch's value is an option argument, so refuse it.
         if remote_url.startswith("-") or branch.startswith("-"):
-            return False, "INVALID_REQUEST", "Invalid repository URL or branch"
+            return GitOutcome(False, "INVALID_REQUEST", "Invalid repository URL or branch")
         plan_args = {
             "token": token,
             "allowed_hosts": allowed_hosts,
@@ -818,42 +1177,22 @@ class GitService:
                         GitService._allowed_set(allowed_hosts), rewritten=effective is not None
                     ) from None
         except RemoteNotAllowedError as e:
-            return False, RemoteNotAllowedError.error_code, str(e)
+            return GitOutcome(False, RemoteNotAllowedError.error_code, str(e))
 
         cmd = ["git", "-c", "http.followRedirects=false", "clone", "--branch", branch]
         if depth is not None:
             cmd.extend(["--depth", str(depth)])
         cmd.extend(["--", url, str(local_path)])
 
-        try:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=120,
-                env=_network_git_env(plan),
-            )
-            if result.returncode == 0:
-                return True, "OK", f"Cloned to {local_path}"
-            logger.warning(
-                "git clone of %s into %s failed (rc=%s): %s",
-                remote_url,
-                local_path,
-                result.returncode,
-                GitService._sanitize_output(result.stderr, token).strip(),
-            )
-            code, message = GitService.classify_git_error(result.stderr, token)
-            return False, code, message
-        except subprocess.TimeoutExpired:
-            logger.warning("git clone of %s into %s timed out", remote_url, local_path)
-            return False, "CLONE_TIMEOUT", "Clone timed out"
-        except (subprocess.SubprocessError, OSError) as e:
-            logger.warning("git clone of %s into %s raised", remote_url, local_path, exc_info=True)
-            return (
-                False,
-                "CLONE_FAILED",
-                f"Clone failed: {GitService.sanitize_error(outside_text(e), token)}",
-            )
+        run = run_git(cmd, timeout=120, env=_network_git_env(plan), token=token)
+        return run.outcome(
+            ok=("OK", "Cloned the repository"),
+            failed=_GIT_ERROR_FALLBACK,
+            timed_out=("CLONE_TIMEOUT", "Clone timed out"),
+            local_label="Clone failed",
+            what=f"git clone of {remote_url}",
+            where=local_path,
+        )
 
     @staticmethod
     def pull(
@@ -864,8 +1203,11 @@ class GitService:
         kb_name: str | None = None,
         registered_remote: bool = False,
         proxy: str | None = None,
-    ) -> tuple[bool, str]:
-        """Pull latest changes. Returns (success, message).
+    ) -> GitOutcome:
+        """Pull latest changes. Returns a `GitOutcome` (PULLED, MERGE_CONFLICT,
+        LOCAL_CHANGES_WOULD_BE_OVERWRITTEN, BRANCHES_DIVERGED, AUTH_REQUIRED,
+        REPO_NOT_FOUND, REMOTE_REDIRECTED, REMOTE_NOT_ALLOWED, PULL_TIMEOUT,
+        PULL_FAILED).
 
         `registered_remote`: `local_path` is a registered KB's repository (a
         subscribed clone) and its remote is the one already configured there,
@@ -893,41 +1235,28 @@ class GitService:
                 proxy=proxy,
             )
         except RemoteNotAllowedError as e:
-            return False, f"Pull refused: {e}"
+            return GitOutcome(False, RemoteNotAllowedError.error_code, f"Pull refused: {e}")
 
-        try:
-            result = subprocess.run(
-                ["git", "-c", "http.followRedirects=false", "pull"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_network_git_env(plan),
-                timeout=60,
-            )
-            if result.returncode == 0:
-                return True, result.stdout.strip() or "Already up to date"
-            logger.warning(
-                "git pull in %s failed (rc=%s): %s",
-                local_path,
-                result.returncode,
-                GitService._sanitize_output(result.stderr, token).strip(),
-            )
-            # Git's own words, token- and path-redacted — NOT classified.
-            # `classify_git_error` knows four clone-shaped patterns; routing
-            # pull through it answered a merge conflict ("Your local changes
-            # ... would be overwritten by merge") with a canned "see the
-            # server log", which the CLI user — who *is* the operator, with
-            # no server log — cannot act on, and which the web UI renders
-            # verbatim (web/src/routes/changes/+page.svelte).
-            if _REDIRECT_RE.search(result.stderr):
-                return False, f"Pull failed: {_REDIRECT_MESSAGE}"
-            message = GitService.sanitize_error(result.stderr, token)
-            return False, f"Pull failed: {message}" if message else "Pull failed"
-        except subprocess.TimeoutExpired:
-            return False, "Pull timed out"
-        except (subprocess.SubprocessError, OSError) as e:
-            logger.warning("git pull in %s raised", local_path, exc_info=True)
-            return False, f"Pull failed: {GitService.sanitize_error(outside_text(e), token)}"
+        run = run_git(
+            ["git", "-c", "http.followRedirects=false", "pull"],
+            cwd=local_path,
+            env=_network_git_env(plan),
+            timeout=60,
+            token=token,
+        )
+        # The local process gets git's words (the CLI user is the operator,
+        # with no server log to read: "Your local changes ... would be
+        # overwritten by merge"); a network caller gets the classification,
+        # which names the outcomes a caller acts on differently.
+        return run.outcome(
+            ok=("PULLED", "The pull from the remote succeeded"),
+            failed=("PULL_FAILED", _see_log("The pull failed.")),
+            timed_out=("PULL_TIMEOUT", "Pull timed out"),
+            patterns=(_LOCAL_CHANGES, _PULL_CONFLICT, _DIVERGED),
+            local_label="Pull failed",
+            what="git pull",
+            where=local_path,
+        )
 
     @staticmethod
     def _pull_remote(local_path: Path) -> str:
@@ -936,52 +1265,25 @@ class GitService:
         branch = GitService._checked_out_branch(local_path)
         if not branch:
             return "origin"
-        try:
-            configured = subprocess.run(
-                ["git", "config", "--get", "--", f"branch.{branch}.remote"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-                timeout=10,
-            ).stdout.strip()
-        except (subprocess.SubprocessError, OSError):
-            configured = ""
+        configured = run_git(
+            ["git", "config", "--get", "--", f"branch.{branch}.remote"],
+            cwd=local_path,
+            env=_git_env(),
+            timeout=10,
+        ).parsed(_parse_stripped)
         return configured or "origin"
 
     @staticmethod
     def get_remote_url(local_path: Path) -> str | None:
         """Get the 'origin' remote URL."""
-        try:
-            result = subprocess.run(
-                ["git", "remote", "get-url", "origin"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return result.stdout.strip()
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to get remote URL for %s", local_path, exc_info=True)
-        return None
+        run = run_git(["git", "remote", "get-url", "origin"], cwd=local_path, env=_git_env())
+        return run.parsed(_parse_stripped) if run.ok else None
 
     @staticmethod
     def get_current_branch(local_path: Path) -> str:
         """Get the current branch name."""
-        try:
-            result = subprocess.run(
-                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return result.stdout.strip()
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to get current branch for %s", local_path, exc_info=True)
-        return "main"
+        run = run_git(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=local_path, env=_git_env())
+        return run.parsed(_parse_stripped) if run.ok else "main"
 
     @staticmethod
     def _checked_out_branch(local_path: Path) -> str | None:
@@ -990,36 +1292,17 @@ class GitService:
         Unlike `get_current_branch`, which answers "HEAD" (detached) or
         "main" (on error), this never invents a name to push.
         """
-        try:
-            result = subprocess.run(
-                ["git", "symbolic-ref", "--short", "-q", "HEAD"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to read the current branch of %s", local_path, exc_info=True)
-            return None
-        name = result.stdout.strip()
-        return name if result.returncode == 0 and name else None
+        run = run_git(
+            ["git", "symbolic-ref", "--short", "-q", "HEAD"], cwd=local_path, env=_git_env()
+        )
+        name = run.parsed(_parse_stripped)
+        return name if run.ok and name else None
 
     @staticmethod
     def get_head_commit(local_path: Path) -> str:
         """Get HEAD commit hash."""
-        try:
-            result = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return result.stdout.strip()
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to get HEAD commit for %s", local_path, exc_info=True)
-        return ""
+        run = run_git(["git", "rev-parse", "HEAD"], cwd=local_path, env=_git_env())
+        return run.parsed(_parse_stripped) if run.ok else ""
 
     @staticmethod
     def get_file_log(
@@ -1075,55 +1358,44 @@ class GitService:
             cmd.extend(["--end-of-options", f"{since_commit}..HEAD"])
         cmd.extend(["--", file_path])
 
-        try:
-            result = subprocess.run(
-                cmd,
-                cwd=str(local_path),
-                capture_output=True,
-                timeout=30,
-                env=_git_env(),
-            )
-            if result.returncode != 0:
-                return []
-
-            entries = []
-            for block in GitService._parse_nul_separated_name_status(result.stdout):
-                header = block["header"]
-                parts = header.split("|", 4)
-                if len(parts) < 5:
-                    continue
-                # The status line(s) for this commit: for a plain change,
-                # one ("M", [path]); for a rename/copy, ("R100", [old,
-                # new]) -- the path that existed in *this* commit's tree is
-                # always the last path (the new name on a rename, the only
-                # name otherwise).
-                repo_relative_path = None
-                status = ""
-                if block["statuses"]:
-                    status, paths = block["statuses"][0]
-                    if paths:
-                        repo_relative_path = paths[-1]
-                if repo_relative_path is None:
-                    continue
-                kb_relative_path = GitService._kb_relative_path(repo_relative_path, kb_prefix)
-                if kb_relative_path is None:
-                    # Outside this KB's subtree -- never resolve to it.
-                    continue
-                entries.append(
-                    {
-                        "hash": parts[0],
-                        "author_name": parts[1],
-                        "author_email": parts[2],
-                        "date": parts[3],
-                        "message": parts[4],
-                        "file_path": kb_relative_path,
-                        "status": status,
-                    }
-                )
-            return entries
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to parse git log for %s", file_path, exc_info=True)
+        run = run_git(cmd, cwd=local_path, timeout=30, env=_git_env(), text=False)
+        if not run.ok:
             return []
+        entries = []
+        for block in GitService._parse_nul_separated_name_status(run.parsed(_parse_raw)):
+            header = block["header"]
+            parts = header.split("|", 4)
+            if len(parts) < 5:
+                continue
+            # The status line(s) for this commit: for a plain change,
+            # one ("M", [path]); for a rename/copy, ("R100", [old,
+            # new]) -- the path that existed in *this* commit's tree is
+            # always the last path (the new name on a rename, the only
+            # name otherwise).
+            repo_relative_path = None
+            status = ""
+            if block["statuses"]:
+                status, paths = block["statuses"][0]
+                if paths:
+                    repo_relative_path = paths[-1]
+            if repo_relative_path is None:
+                continue
+            kb_relative_path = GitService._kb_relative_path(repo_relative_path, kb_prefix)
+            if kb_relative_path is None:
+                # Outside this KB's subtree -- never resolve to it.
+                continue
+            entries.append(
+                {
+                    "hash": parts[0],
+                    "author_name": parts[1],
+                    "author_email": parts[2],
+                    "date": parts[3],
+                    "message": parts[4],
+                    "file_path": kb_relative_path,
+                    "status": status,
+                }
+            )
+        return entries
 
     @staticmethod
     def get_commit_info(local_path: Path, commit_hash: str) -> dict | None:
@@ -1133,42 +1405,33 @@ class GitService:
         `get_commit_file_changes` to record entry_version rows for a commit the
         server just made (#432), without a full `get_file_log` walk.
         """
-        try:
-            result = subprocess.run(
-                [
-                    "git",
-                    "show",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--no-patch",
-                    "--format=%H|%an|%ae|%aI|%s",
-                    "--end-of-options",
-                    commit_hash,
-                ],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=_git_env(),
-            )
-            if result.returncode != 0:
-                return None
-            line = result.stdout.strip()
-            parts = line.split("|", 4)
-            if len(parts) < 5:
-                return None
-            return {
-                "hash": parts[0],
-                "author_name": parts[1],
-                "author_email": parts[2],
-                "date": parts[3],
-                "message": parts[4],
-            }
-        except (subprocess.SubprocessError, OSError):
-            logger.warning(
-                "Failed to get commit info for %s at %s", local_path, commit_hash, exc_info=True
-            )
+        run = run_git(
+            [
+                "git",
+                "show",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-patch",
+                "--format=%H|%an|%ae|%aI|%s",
+                "--end-of-options",
+                commit_hash,
+            ],
+            cwd=local_path,
+            timeout=30,
+            env=_git_env(),
+        )
+        if not run.ok:
             return None
+        parts = run.parsed(_parse_stripped).split("|", 4)
+        if len(parts) < 5:
+            return None
+        return {
+            "hash": parts[0],
+            "author_name": parts[1],
+            "author_email": parts[2],
+            "date": parts[3],
+            "message": parts[4],
+        }
 
     @staticmethod
     def get_commit_file_changes(
@@ -1183,43 +1446,38 @@ class GitService:
         """
         # None (git could not say) refuses every path in _kb_relative_path.
         kb_prefix = GitService.get_kb_prefix(local_path)
-        try:
-            result = subprocess.run(
-                [
-                    "git",
-                    "show",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--name-status",
-                    "--format=",
-                    "-z",
-                    "--end-of-options",
-                    commit_hash,
-                ],
-                cwd=str(local_path),
-                capture_output=True,
-                timeout=30,
-                env=_git_env(),
-            )
-            if result.returncode != 0:
-                return []
-            out: list[tuple[str, str, str | None]] = []
-            for status, paths in GitService._parse_nul_separated_name_only_statuses(result.stdout):
-                if not paths:
-                    continue
-                kb_relative_path = GitService._kb_relative_path(paths[-1], kb_prefix)
-                if kb_relative_path is None:
-                    continue
-                source = None
-                if len(paths) == 2:
-                    source = GitService._kb_relative_path(paths[0], kb_prefix)
-                out.append((status, kb_relative_path, source))
-            return out
-        except (subprocess.SubprocessError, OSError):
-            logger.warning(
-                "Failed to get commit files for %s at %s", local_path, commit_hash, exc_info=True
-            )
+        run = run_git(
+            [
+                "git",
+                "show",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--name-status",
+                "--format=",
+                "-z",
+                "--end-of-options",
+                commit_hash,
+            ],
+            cwd=local_path,
+            timeout=30,
+            env=_git_env(),
+            text=False,
+        )
+        if not run.ok:
             return []
+        out: list[tuple[str, str, str | None]] = []
+        raw = run.parsed(_parse_raw)
+        for status, paths in GitService._parse_nul_separated_name_only_statuses(raw):
+            if not paths:
+                continue
+            kb_relative_path = GitService._kb_relative_path(paths[-1], kb_prefix)
+            if kb_relative_path is None:
+                continue
+            source = None
+            if len(paths) == 2:
+                source = GitService._kb_relative_path(paths[0], kb_prefix)
+            out.append((status, kb_relative_path, source))
+        return out
 
     @staticmethod
     def _parse_nul_separated_name_only_statuses(raw: bytes) -> list[tuple[str, list[str]]]:
@@ -1272,36 +1530,32 @@ class GitService:
         else:
             cmd = ["git", "ls-files", "*.md"]
 
-        try:
-            result = subprocess.run(
-                cmd,
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return [f for f in result.stdout.strip().split("\n") if f]
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to get changed files for %s", local_path, exc_info=True)
-        return []
+        run = run_git(cmd, cwd=local_path, timeout=30, env=_git_env())
+        return run.parsed(_parse_lines) if run.ok else []
 
     @staticmethod
     def is_git_repo(path: Path) -> bool:
         """Check if a path is inside a git repository."""
-        try:
-            result = subprocess.run(
-                ["git", "rev-parse", "--git-dir"],
-                cwd=str(path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            return result.returncode == 0
-        except (subprocess.SubprocessError, OSError):
-            logger.debug("Not a git repo: %s", path)
+        return run_git(["git", "rev-parse", "--git-dir"], cwd=path, env=_git_env()).ok
+
+    @staticmethod
+    def in_repository(path: Path) -> bool | None:
+        """Whether ``path`` is inside a git repository: True; False only when
+        git positively answers that it is not ("not a git repository"); None
+        when the check itself fails any other way (git cannot read the
+        repository, cannot start, or times out), logged. None is never "no
+        repository": a caller that reads git changes refuses on it.
+
+        git's answer is matched in its own words, so a git that answers in
+        another language reads as None (a refusal), never as no repository.
+        """
+        run = run_git(["git", "rev-parse", "--git-dir"], cwd=path, env=_git_env())
+        if run.ok:
+            return True
+        if run.ran and run.matches(_NOT_A_REPOSITORY):
             return False
+        run.log("git rev-parse (repository check)", path)
+        return None
 
     @staticmethod
     def add_remote(
@@ -1309,7 +1563,7 @@ class GitService:
         name: str,
         url: str,
         allowed_hosts: Sequence[str] | None = None,
-    ) -> tuple[bool, str]:
+    ) -> GitOutcome:
         """Add a git remote.
 
         The URL must be https on a host in `allowed_hosts` (the operator's
@@ -1318,24 +1572,19 @@ class GitService:
         option.
         """
         if not isinstance(name, str) or not name or name.startswith("-"):
-            return False, "Invalid remote name"
+            return GitOutcome(False, "INVALID_REMOTE", "Invalid remote name")
         try:
             GitService.check_remote_allowed(url, allowed_hosts)
         except RemoteNotAllowedError as e:
-            return False, str(e)
-        try:
-            result = subprocess.run(
-                ["git", "remote", "add", "--", name, url],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return True, f"Added remote '{name}'"
-            return False, result.stderr.strip()
-        except (subprocess.SubprocessError, OSError) as e:
-            return False, outside_text(e)
+            return GitOutcome(False, RemoteNotAllowedError.error_code, str(e))
+        run = run_git(["git", "remote", "add", "--", name, url], cwd=local_path, env=_git_env())
+        return run.outcome(
+            ok=("REMOTE_ADDED", f"Added remote '{name}'"),
+            failed=("REMOTE_ADD_FAILED", _see_log(f"Could not add remote '{name}'.")),
+            local_label="Could not add the remote",
+            what="git remote add",
+            where=local_path,
+        )
 
     @staticmethod
     def fork_repo(owner: str, repo: str, token: str, proxy: str | None = None) -> tuple[bool, dict]:
@@ -1343,7 +1592,9 @@ class GitService:
         Fork a repo on GitHub via the API, with the caller's `token`; `proxy`
         is the operator's `git_proxy` (``egress.github_client``).
 
-        Returns (success, response_dict).
+        Returns (success, dict): on success ``clone_url`` and ``full_name``;
+        on failure ``error`` (Pyrite's sentence with the HTTP status). The
+        provider's own text is logged, never returned.
         """
         try:
             import httpx  # noqa: F401 (only to say it is missing)
@@ -1361,11 +1612,13 @@ class GitService:
                     timeout=30,
                 )
                 if response.status_code in (200, 202):
-                    return True, response.json()
-                return False, {
-                    "error": f"GitHub API error: {response.status_code}",
-                    "message": response.text,
-                }
+                    data = response.json()
+                    # Only the fields Pyrite uses, never the provider's text.
+                    return True, {
+                        "clone_url": data.get("clone_url"),
+                        "full_name": data.get("full_name"),
+                    }
+                return False, GitService._provider_refusal("fork", response)
         except (subprocess.SubprocessError, OSError) as e:
             return False, {"error": outside_text(e)}
 
@@ -1423,12 +1676,18 @@ class GitService:
                         "pr_url": data.get("html_url"),
                         "pr_number": data.get("number"),
                     }
-                return False, {
-                    "error": f"GitHub API error: {response.status_code}",
-                    "message": response.text,
-                }
+                return False, GitService._provider_refusal("pull request", response)
         except (subprocess.SubprocessError, OSError) as e:
             return False, {"error": outside_text(e)}
+
+    @staticmethod
+    def _provider_refusal(what: str, response) -> dict:
+        """A GitHub API refusal as Pyrite says it: the status, never the
+        provider's message text (logged for the operator)."""
+        logger.warning(
+            "GitHub API %s request answered %s: %s", what, response.status_code, response.text
+        )
+        return {"error": f"GitHub API error: {response.status_code}"}
 
     @staticmethod
     def parse_github_url(url: str) -> tuple[str, str] | None:
@@ -1478,9 +1737,344 @@ class GitService:
         # hostname evil.example, and a legitimate caller never supplies it.
         if parsed.username is not None or parsed.password is not None:
             return None
-        if (parsed.hostname or "").lower() not in _GITHUB_HOSTS:
+        if not _is_github_host(parsed):
             return None
         return parsed.path
+
+    @staticmethod
+    def _commit_failure(
+        error: str,
+        skipped: list[dict[str, str]] | None = None,
+        code: str | None = "COMMIT_FAILED",
+    ) -> dict:
+        """A commit's failure answer: ``error``, ``error_code`` (``COMMIT_FAILED``:
+        git could not list, stage or commit the changes), and ``skipped`` once
+        the KB's changes were judged (the one shape for every failure below).
+        Nothing to commit is not a failure of git's and carries no code
+        (``code=None``), so a caller tells the two apart without the text."""
+        out: dict = {"error": error}
+        if code is not None:
+            out["error_code"] = code
+        if skipped is not None:
+            out["skipped"] = skipped
+        return out
+
+    #: The answer that nothing the rule accepts changed (no ``error_code``).
+    NOTHING_TO_COMMIT = "No changes to commit"
+
+    #: ``_kb_commit_reason``'s answer for a tracked name whose folder is now a
+    #: link or a file: a deletion, never staged by name.
+    _FOLDER_REPLACED = "folder_replaced"
+
+    #: Files in the git directory that mark an operation the operator has not
+    #: finished. Pyrite does not commit into one: its commit would land inside
+    #: the operator's merge, rebase, cherry-pick or revert.
+    _IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
+
+    @staticmethod
+    def _kb_commit_candidates(
+        kb_path: Path, paths: list[str] | None
+    ) -> tuple[str, dict[str, tuple[str, bool]], list[dict[str, str]]] | dict[str, str]:
+        """What a commit of the KB at ``kb_path`` may take: (the KB's prefix,
+        accepted, skipped), names KB-relative; or a refusal dict (``error``, and
+        ``error_code`` for a caller path that leaves the KB). ``accepted`` maps
+        each name to (its kind: ``file``, ``link`` or ``gone``; whether the
+        work tree differs from the index, so it needs staging).
+
+        The candidates are the KB's entries ``git status`` reports (limited to
+        the KB, ``-z`` for any name). Each is judged by the rule
+        ``KBFiles.read_bytes`` applies to a read, so the commit and the readers
+        agree on what is the KB's: a regular file with one name, read inside
+        the root; an in-KB link whose stored target is relative and resolves
+        inside the root (an alias, committed as a link); a name that is gone
+        (its deletion). Anything else is skipped with its reason: ``link_out``
+        (a link that resolves outside the root, or a path that leaves it
+        through a linked folder), ``link_absolute`` (an in-KB link that stores
+        an absolute target: a server path), ``hard_link`` (a second name,
+        which may be outside the KB), ``not_a_file`` (a folder where git
+        tracks one name, as a submodule's, a device, a socket) and ``nested_repository`` (the one entry git lists for a
+        nested repository: what is inside it is that repository's). A tracked
+        name whose folder is now a link or a file is gone from the KB's files
+        (kind ``replaced``): its deletion is the KB's, but it is never staged
+        or committed by name, because ``git commit --only`` reads such a name
+        through the link; its deletion goes in only when what took the
+        folder's place is committed. So it is accepted only when that
+        replacement is accepted too; otherwise (git ignores the replacement,
+        it is itself skipped, or ``paths`` does not name it) the name is
+        skipped as ``folder_replaced``. Nothing here reads a file
+        outside the KB: ``lstat`` of names under the root, and ``realpath`` of
+        links, as ``KBFiles.resolved`` does.
+
+        ``paths``, if given, narrows the candidates to those names and what is
+        under them; a name that names no change is skipped as ``no_change``. A
+        name inside a nested repository is answered by the repository's own
+        entry, once, as ``nested_repository``.
+        An absolute or empty name, one with a NUL byte, or one with a ``..``
+        segment or that resolves outside the root, refuses the whole call
+        (``OUTSIDE_KB_ROOT``, with a message true for that name).
+        """
+        from ..utils.kb_files import KBFiles
+
+        files = KBFiles(kb_path)
+        wanted: list[str] | None = None
+        if paths:  # an empty list names nothing: every change, as None does
+            wanted = []
+            for p in paths:
+                if isinstance(p, str) and "\0" in p:
+                    logger.warning("Refusing to commit %r in %s: a NUL byte", p, kb_path)
+                    return {
+                        "error_code": "OUTSIDE_KB_ROOT",
+                        "error": "Commit paths are file names; a name containing a NUL "
+                        "byte names no file; nothing was committed",
+                    }
+                if not isinstance(p, str) or not p or p.startswith("/"):
+                    logger.warning("Refusing to commit %r in %s: not KB-relative", p, kb_path)
+                    return {
+                        "error_code": "OUTSIDE_KB_ROOT",
+                        "error": "Commit paths are names relative to the KB's folder; an "
+                        "absolute or empty path is not accepted; nothing was committed",
+                    }
+                norm = os.path.normpath(p)
+                if ".." in p.split("/") or files.resolved(norm) is None:
+                    logger.warning("Refusing to commit %r in %s: it leaves the KB", p, kb_path)
+                    return {
+                        "error_code": "OUTSIDE_KB_ROOT",
+                        "error": "Refusing to commit a path that leaves the KB's folder (a "
+                        "'..' or a symbolic link leading outside the KB); nothing was "
+                        "committed",
+                    }
+                # ".", "./" and "" (after normpath) all name the whole KB.
+                wanted.append("" if norm == "." else norm)
+
+        listing = GitService._kb_status_run(kb_path)
+        if isinstance(listing, dict):
+            return listing
+        prefix, status = listing
+        entries = GitService._kb_status_records(status.parsed(_parse_raw), prefix, kb_path)
+        if isinstance(entries, dict):
+            return entries
+        accepted: dict[str, tuple[str, bool]] = {}
+        skipped: list[dict[str, str]] = []
+        matched: set[str] = set()
+        replaced_by: dict[str, str] = {}
+        for xy, rel in entries:
+            # An untracked nested repository is listed as its folder ("inner/"):
+            # one entry, matched by its name, or by a caller's name inside it,
+            # so a caller hears of it once, by the repository's name, as
+            # nested_repository, never also as no_change.
+            folder = rel.endswith("/")
+            rel = rel.rstrip("/")
+            if wanted is not None:
+                hits = [
+                    w
+                    for w in wanted
+                    if not w
+                    or rel == w
+                    or rel.startswith(w + "/")
+                    or (folder and w.startswith(rel + "/"))
+                ]
+                if not hits:
+                    continue
+                matched.update(hits)
+            if folder:
+                skipped.append({"path": rel, "reason": "nested_repository"})
+                continue
+            reason = GitService._kb_commit_reason(files, kb_path, rel)
+            if reason == GitService._FOLDER_REPLACED:
+                accepted[rel] = ("replaced", False)
+                replaced_by[rel] = GitService._replacement_of(kb_path, rel)
+                continue
+            if reason is not None:
+                skipped.append({"path": rel, "reason": reason})
+                continue
+            path = kb_path / rel
+            kind = "link" if path.is_symlink() else "file" if os.path.lexists(path) else "gone"
+            # Y (the work tree against the index) is " " when the index already
+            # holds what the work tree does: nothing to stage, and `git add`
+            # would refuse a name that is in neither.
+            accepted[rel] = (kind, xy[1:2] != b" ")
+        # A replaced name's deletion goes in only with what took its folder's
+        # place: when that is not accepted (git ignores it, so it is never
+        # listed; it is itself skipped; paths do not name it), the deletion
+        # stays uncommitted, and the answer says so.
+        for rel, replacement in replaced_by.items():
+            if accepted.get(replacement, ("",))[0] not in ("file", "link"):
+                del accepted[rel]
+                skipped.append({"path": rel, "reason": "folder_replaced"})
+        # A caller's name that names no change (names are literal, so a glob
+        # such as "*.md" names a file of that name) is answered, not dropped.
+        skipped += [
+            {"path": w or ".", "reason": "no_change"}
+            for w in dict.fromkeys(wanted or [])
+            if w not in matched
+        ]
+        return prefix, accepted, skipped
+
+    @staticmethod
+    def _kb_status_run(kb_path: Path) -> tuple[str, GitRun] | dict[str, str]:
+        """The KB's one ``git status`` run: (the KB's prefix, the run, whose
+        output ``_kb_status_records`` reads), or a ``_commit_failure`` dict
+        (``COMMIT_FAILED``) when the prefix cannot be read or git cannot give
+        the listing.
+
+        The one status read of the KB, shared by the commit
+        (``_kb_commit_candidates``) and ``get_status`` (the pending-changes
+        read and publish). ``-z``, so a name is its bytes, never git's quoted
+        spelling of it (a space, a quote, a backslash, a non-ASCII name);
+        ``--untracked-files=all``, so a new folder's files are listed one by
+        one; limited to the KB (``-- .``). A failure is never an empty
+        listing, which would read as a clean tree.
+        """
+        prefix = GitService.get_kb_prefix(kb_path)
+        if prefix is None:
+            return GitService._commit_failure(
+                f"Could not read the KB's place in its repository. {_GIT_SEE_LOG}"
+            )
+        status = run_git(
+            ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]
+            + ["--", "."],
+            cwd=kb_path,
+            env=_git_env(),
+            text=False,
+        )
+        if not status.ok:
+            status.log("git status", kb_path)
+            return GitService._commit_failure(f"Could not list the KB's changes. {_GIT_SEE_LOG}")
+        return prefix, status
+
+    @staticmethod
+    def _kb_status_records(
+        raw: bytes, prefix: str, kb_path: Path
+    ) -> list[tuple[bytes, str]] | dict[str, str]:
+        """``_kb_status_run``'s listing as ``[(XY, name)]``, each name
+        KB-relative, with a trailing ``/`` for the one folder entry git lists
+        for an untracked nested repository; or a ``_commit_failure`` dict when
+        a record is not ``XY name`` or names a path outside the prefix the
+        listing was limited to: a record that cannot be placed fails the
+        read, never drops out of it."""
+        entries: list[tuple[bytes, str]] = []
+        for record in raw.split(b"\0"):
+            if not record:
+                continue  # the listing ends with a NUL
+            rel = None
+            if len(record) >= 4 and record[2:3] == b" ":
+                rel = GitService._kb_relative_path(os.fsdecode(record[3:]), prefix)
+            if rel is None:
+                logger.error(
+                    "git status in %s listed a record Pyrite cannot place in the KB "
+                    "(prefix %r): %r",
+                    kb_path,
+                    prefix,
+                    record,
+                )
+                return GitService._commit_failure(
+                    f"Could not read the KB's changes. {_GIT_SEE_LOG}"
+                )
+            entries.append((record[:2], rel))
+        return entries
+
+    @staticmethod
+    def _replacement_of(kb_path: Path, rel: str) -> str:
+        """The KB-relative name of the link or file that took the place of a
+        folder on ``rel``'s path: its first ancestor that is not a folder
+        (``_kb_commit_reason`` answered ``_FOLDER_REPLACED`` for ``rel``)."""
+        import stat as _stat
+
+        parts = rel.split("/")
+        for i in range(1, len(parts)):
+            name = "/".join(parts[:i])
+            try:
+                if not _stat.S_ISDIR(os.lstat(kb_path / name).st_mode):
+                    return name
+            except OSError:
+                return name
+        return rel  # pragma: no cover - the caller saw a replaced folder
+
+    @staticmethod
+    def _kb_commit_reason(files, kb_path: Path, rel: str) -> str | None:
+        """Why the KB-relative ``rel`` may not be committed, or None when it
+        may (see ``_kb_commit_candidates``); ``_FOLDER_REPLACED`` for a name
+        whose folder is now a link or a file."""
+        import stat as _stat
+
+        parts = rel.split("/")
+        here = kb_path
+        for part in parts[:-1]:
+            here = here / part
+            try:
+                st = os.lstat(here)
+            except FileNotFoundError:
+                return None  # the folder is gone: a deletion
+            except OSError:
+                return "not_a_file"
+            if not _stat.S_ISDIR(st.st_mode):  # a link (in or out) or a file
+                return GitService._FOLDER_REPLACED
+        path = kb_path / rel
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            return None  # gone: its deletion is the KB's
+        except OSError:
+            return "not_a_file"
+        if _stat.S_ISLNK(st.st_mode):
+            if files.resolved(path) is None:
+                return "link_out"
+            try:
+                target = os.readlink(path)
+            except OSError:
+                return "not_a_file"
+            return "link_absolute" if os.path.isabs(target) else None
+        if not _stat.S_ISREG(st.st_mode):
+            return "not_a_file"
+        if st.st_nlink > 1:
+            return "hard_link"
+        return None
+
+    @staticmethod
+    def _commit_tripwire(
+        kb_path: Path, commit_hash: str, prefix: str, accepted: dict[str, tuple[str, bool]]
+    ) -> list[str] | None:
+        """The KB-relative paths the commit just made changed (None when git
+        cannot say), and a log line (never a refusal: the commit is made) for
+        each path outside ``accepted`` or of another kind than accepted (a link
+        where a regular file was): a file swapped between the check and git's
+        read of it. The swap needs write access to the KB's folder on the
+        server."""
+        run = run_git(
+            ["git", "show", "--no-ext-diff", "--no-textconv", "--raw", "-z", "--no-renames"]
+            # The repository's own diff.relative and log.showSignature would
+            # change what is listed: both are turned off here.
+            + ["--no-relative", "--no-show-signature", "--format="]
+            + ["--end-of-options", commit_hash],
+            cwd=kb_path,
+            env=_git_env(),
+            text=False,
+        )
+        if not run.ok:
+            run.log("git show (commit check)", kb_path)
+            return None
+        held: list[str] = []
+        fields = run.parsed(_parse_raw).split(b"\0")
+        for meta, name in zip(fields[::2], fields[1::2], strict=False):
+            meta = meta.lstrip(b"\n")
+            if not meta.startswith(b":"):
+                continue
+            new_mode = meta[1:].split(b" ")[1]
+            rel = GitService._kb_relative_path(os.fsdecode(name), prefix)
+            if rel:
+                held.append(rel)
+            kind = accepted[rel][0] if rel in accepted else None
+            kind = "gone" if kind == "replaced" else kind
+            committed = {b"120000": "link", b"000000": "gone"}.get(new_mode, "file")
+            if kind != committed or new_mode == b"160000":
+                logger.error(
+                    "Commit %s in %s holds %r, which the KB's commit did not accept "
+                    "(a file changed while it was committed)",
+                    commit_hash,
+                    kb_path,
+                    os.fsdecode(name),
+                )
+        return sorted(held)
 
     @staticmethod
     def commit(
@@ -1490,14 +2084,26 @@ class GitService:
         sign_off: bool = False,
         run_hooks: bool = False,
         identity: GitIdentity | None = None,
+        all_or_nothing: bool = False,
     ) -> tuple[bool, dict]:
-        """
-        Stage and commit changes in a git repository.
+        """Commit the KB at ``local_path``: its own content and nothing else.
+
+        The one commit every surface reaches (CLI ``kb commit``, MCP
+        ``kb_commit``, REST commit and publish, worktree submit, export). It
+        holds only paths under the KB's prefix that ``_kb_commit_candidates``
+        accepts (regular files with one name, in-KB relative links,
+        deletions); the rest under the KB is left as it is and answered in
+        ``skipped``. The repository's index outside the KB is left exactly as
+        the operator left it, staged or not: the accepted paths are staged by
+        name and committed with ``--only``, which commits those paths alone.
+        Every name in the answer is KB-relative.
 
         Args:
-            local_path: Path to the git repository
+            local_path: the KB's folder (inside its repository)
             message: Commit message
-            paths: Specific file paths to stage (stages all if None)
+            paths: KB-relative names to commit (and what is under them); every
+                change of the KB if None. One that leaves the KB refuses the
+                call with ``error_code`` ``OUTSIDE_KB_ROOT``.
             sign_off: Add Signed-off-by line
             run_hooks: run the repository's own commit hooks. Off unless the
                 caller is the operator's own command: a hook is a program the
@@ -1506,86 +2112,132 @@ class GitService:
                 a network caller carries unless the repository sets its own
                 ``user.*`` (it is written into Pyrite's own global config,
                 D-U5).
+            all_or_nothing: commit nothing when any change would be left out
+                (a worktree submission). The changes are judged once, here,
+                before anything is staged: on a skip the answer is a failure
+                with ``skipped``, and HEAD, the index and the work tree are as
+                they were.
 
         Returns:
-            (success, result_dict) where result_dict contains
-            commit_hash, files_changed, message on success
-            or error on failure.
+            (success, result). On success: ``commit_hash``, ``files_changed``,
+            ``files`` (KB-relative), ``skipped`` (``[{path, reason}]``),
+            ``message``. On failure: ``error``, with ``skipped`` once the
+            KB's changes were judged, and ``error_code``: ``OUTSIDE_KB_ROOT``
+            for a refused path, ``VALIDATION_FAILED`` for an all-or-nothing
+            commit that would leave a change out, ``COMMIT_FAILED`` when git
+            could not list, stage or commit the changes; none for
+            ``NOTHING_TO_COMMIT``.
         """
+        import tempfile
+
         if not GitService.is_git_repo(local_path):
-            return False, {"error": "Not a git repository"}
+            return False, GitService._commit_failure("Not a git repository")
         if identity is None and not is_local_process():
             _warn_identity_fallback()
 
-        try:
-            # Stage files
-            if paths:
-                for p in paths:
-                    result = subprocess.run(
-                        ["git", "add", "--", p],
-                        cwd=str(local_path),
-                        capture_output=True,
-                        text=True,
-                        env=_git_env(hooks=run_hooks),
-                    )
-                    if result.returncode != 0:
-                        _log_git_failure("git add", local_path, result.stderr)
-                        return False, {"error": f"Failed to stage {p}. {_GIT_SEE_LOG}"}
-            else:
-                result = subprocess.run(
-                    ["git", "add", "-A"],
-                    cwd=str(local_path),
-                    capture_output=True,
-                    text=True,
-                    env=_git_env(hooks=run_hooks),
-                )
-                if result.returncode != 0:
-                    _log_git_failure("git add", local_path, result.stderr)
-                    return False, {"error": f"Failed to stage the changes. {_GIT_SEE_LOG}"}
-
-            # Check if there's anything to commit
-            status_result = subprocess.run(
-                ["git", "diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-only"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(hooks=run_hooks),
+        markers = run_git(
+            ["git", "rev-parse"]
+            + [arg for name in GitService._IN_PROGRESS for arg in ("--git-path", name)],
+            cwd=local_path,
+            env=_git_env(),
+        )
+        if not markers.ok:
+            markers.log("git rev-parse --git-path", local_path)
+            return False, GitService._commit_failure(f"Commit failed. {_GIT_SEE_LOG}")
+        if any(os.path.lexists(Path(local_path, m)) for m in markers.parsed(_parse_lines)):
+            return False, GitService._commit_failure(
+                "A merge, rebase, cherry-pick or revert is in progress in the KB's "
+                "repository; finish or abort it, then commit"
             )
-            staged_files = [f for f in status_result.stdout.strip().split("\n") if f]
-            if not staged_files:
-                return False, {"error": "No changes to commit"}
 
-            # Build commit command
-            cmd = ["git", "commit", "-m", message]
+        judged = GitService._kb_commit_candidates(local_path, paths)
+        if isinstance(judged, dict):
+            return False, judged
+        prefix, accepted, skipped = judged
+        if all_or_nothing and skipped:
+            return False, GitService._commit_failure(
+                "Changes of the KB cannot be committed; nothing was committed",
+                skipped,
+                code="VALIDATION_FAILED",
+            )
+        if not accepted:
+            return False, GitService._commit_failure(
+                GitService.NOTHING_TO_COMMIT, skipped, code=None
+            )
+        to_stage = [p for p, (_kind, unstaged) in accepted.items() if unstaged]
+        # The names are names, never patterns (":(literal)"): a "*" in a file
+        # name matches only that file.
+
+        fd, listing = tempfile.mkstemp(prefix="pyrite-commit-", suffix=".paths")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(b"".join(b":(literal)" + os.fsencode(p) + b"\0" for p in to_stage))
+            pathspec = ["--pathspec-from-file=" + listing, "--pathspec-file-nul"]
+            run = None
+            if to_stage:
+                run = run_git(
+                    ["git", "add", *pathspec], cwd=local_path, env=_git_env(hooks=run_hooks)
+                )
+            if run is not None and not run.ok:
+                run.log("git add", local_path)
+                return False, GitService._commit_failure(
+                    f"Failed to stage the changes. {_GIT_SEE_LOG}", skipped
+                )
+
+            # What the accepted names change against HEAD, now that they are staged.
+            staged = run_git(
+                ["git", "diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-only"]
+                + ["-z", "--no-renames", "--relative"],
+                cwd=local_path,
+                env=_git_env(hooks=run_hooks),
+                text=False,
+            )
+            if not staged.ok:
+                staged.log("git diff --cached", local_path)
+                return False, GitService._commit_failure(f"Commit failed. {_GIT_SEE_LOG}", skipped)
+            in_kb = {os.fsdecode(n) for n in staged.parsed(_parse_raw).split(b"\0") if n}
+            # A name under a replaced folder is never on the list: --only would
+            # read it through the link. It goes with its replacement.
+            changed = sorted(n for n in in_kb & set(accepted) if accepted[n][0] != "replaced")
+            if not changed:
+                return False, GitService._commit_failure(
+                    GitService.NOTHING_TO_COMMIT, skipped, code=None
+                )
+            with open(listing, "wb") as f:
+                f.write(b"".join(b":(literal)" + os.fsencode(p) + b"\0" for p in changed))
+
+            cmd = ["git", "commit", "--only", "-m", message]
             if sign_off:
                 cmd.append("--signoff")
-
-            result = subprocess.run(
-                cmd,
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
+            run = run_git(
+                [*cmd, *pathspec],
+                cwd=local_path,
                 timeout=30,
                 env=_git_env(hooks=run_hooks, identity=identity),
             )
-            if result.returncode != 0:
-                _log_git_failure("git commit", local_path, result.stderr)
-                return False, {"error": f"Commit failed. {_GIT_SEE_LOG}"}
-
-            # Get the commit hash
-            commit_hash = GitService.get_head_commit(local_path)
-
-            return True, {
-                "commit_hash": commit_hash,
-                "files_changed": len(staged_files),
-                "files": staged_files,
-                "message": message,
-            }
-        except subprocess.TimeoutExpired:
-            return False, {"error": "Commit timed out"}
-        except (subprocess.SubprocessError, OSError) as e:
+            if run.timed_out:
+                return False, GitService._commit_failure("Commit timed out", skipped)
+            if not run.ok:
+                run.log("git commit", local_path)
+                return False, GitService._commit_failure(f"Commit failed. {_GIT_SEE_LOG}", skipped)
+        except OSError as e:
             _log_git_failure("git commit", local_path, str(e))
-            return False, {"error": f"Commit failed. {_GIT_SEE_LOG}"}
+            return False, GitService._commit_failure(f"Commit failed. {_GIT_SEE_LOG}", skipped)
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(listing)
+
+        commit_hash = GitService.get_head_commit(local_path)
+        if commit_hash:
+            held = GitService._commit_tripwire(local_path, commit_hash, prefix, accepted)
+            changed = held if held is not None else changed
+        return True, {
+            "commit_hash": commit_hash,
+            "files_changed": len(changed),
+            "files": changed,
+            "skipped": skipped,
+            "message": message,
+        }
 
     # =========================================================================
     # Caller-supplied ref and remote names
@@ -1611,16 +2263,7 @@ class GitService:
         # above; it rejects whitespace, control characters, "..", "@{" and
         # the other forms a ref name may not take. The argument starts with
         # "refs/", so git cannot read it as an option either.
-        try:
-            result = subprocess.run(
-                ["git", "check-ref-format", f"refs/heads/{name}"],
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-        except (subprocess.SubprocessError, OSError):
-            return False
-        return result.returncode == 0
+        return run_git(["git", "check-ref-format", f"refs/heads/{name}"], env=_git_env()).ok
 
     @staticmethod
     def validate_branch_name(name: object) -> str:
@@ -1632,20 +2275,10 @@ class GitService:
     @staticmethod
     def list_remotes(local_path: Path) -> set[str]:
         """The names of the repository's configured remotes."""
-        try:
-            result = subprocess.run(
-                ["git", "remote"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to list remotes for %s", local_path, exc_info=True)
+        run = run_git(["git", "remote"], cwd=local_path, env=_git_env())
+        if not run.ok:
             return set()
-        if result.returncode != 0:
-            return set()
-        return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+        return {line.strip() for line in run.parsed(_parse_lines) if line.strip()}
 
     @staticmethod
     def validate_remote_name(local_path: Path, name: object) -> str:
@@ -1670,7 +2303,7 @@ class GitService:
         operator_push: bool = False,
         registered_remote: bool = False,
         proxy: str | None = None,
-    ) -> tuple[bool, str]:
+    ) -> GitOutcome:
         """
         Push commits to a remote repository.
 
@@ -1698,25 +2331,32 @@ class GitService:
                 no exemption for operator-configured remotes).
 
         Returns:
-            (success, message)
+            a `GitOutcome`: PUSHED, PUSH_REJECTED_NON_FAST_FORWARD,
+            AUTH_REQUIRED, REPO_NOT_FOUND, REMOTE_REDIRECTED,
+            REMOTE_NOT_ALLOWED, NO_REMOTE, DETACHED_HEAD, NOT_A_GIT_REPO,
+            PUSH_TIMEOUT or PUSH_FAILED, with Pyrite's sentence; git's words
+            for the local process only (`local_text`).
 
         Raises:
             InvalidGitRefError: `remote` is not a configured remote, or
                 `branch` is not a valid branch name. Git is not run.
         """
         if not GitService.is_git_repo(local_path):
-            return False, "Not a git repository"
+            return GitOutcome(False, "NOT_A_GIT_REPO", "Not a git repository")
 
         if not GitService.list_remotes(local_path):
             # Nothing can be pushed anywhere: an ordinary push failure, not a
             # rejected value, reported with its real cause.
-            return False, "Push failed: this repository has no remotes configured"
+            return GitOutcome(
+                False, "NO_REMOTE", "Push failed: this repository has no remotes configured"
+            )
         if branch is None:
             branch = GitService._checked_out_branch(local_path)
             if branch is None:
                 # Not a rejected value: there is nothing to default to.
-                return (
+                return GitOutcome(
                     False,
+                    "DETACHED_HEAD",
                     "Push failed: the repository has no current branch "
                     "(detached HEAD); name the branch to push",
                 )
@@ -1746,7 +2386,7 @@ class GitService:
                     proxy=proxy,
                 )
         except RemoteNotAllowedError as e:
-            return False, f"Push failed: {e}"
+            return GitOutcome(False, RemoteNotAllowedError.error_code, f"Push failed: {e}")
         if plan.credential == "operator-exempt":
             cmd = ["git", "push", "-u", "--end-of-options", remote, refspec]
         else:
@@ -1761,41 +2401,32 @@ class GitService:
                 refspec,
             ]
 
-        try:
-            result = subprocess.run(
-                cmd,
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_network_git_env(plan),
-                timeout=60,
-            )
-            if result.returncode == 0:
-                return True, result.stderr.strip() or result.stdout.strip() or "Pushed successfully"
-            logger.warning(
-                "git push to %s/%s failed (rc=%s): %s",
-                remote,
-                branch,
-                result.returncode,
-                GitService._sanitize_output(result.stderr, token).strip(),
-            )
-            # Git's own words, token- and path-redacted — see the note in
-            # `pull`. A rejected push ("the tip of your current branch is
-            # behind") must reach the user as git wrote it.
-            message = GitService.sanitize_error(result.stderr, token)
-            return False, f"Push failed: {message}" if message else "Push failed"
-        except subprocess.TimeoutExpired:
-            return False, "Push timed out"
-        except (subprocess.SubprocessError, OSError) as e:
-            logger.warning("git push to %s/%s raised", remote, branch, exc_info=True)
-            return False, f"Push failed: {GitService.sanitize_error(outside_text(e), token)}"
+        run = run_git(cmd, cwd=local_path, env=_network_git_env(plan), timeout=60, token=token)
+        # A rejected push ("the tip of your current branch is behind")
+        # reaches the local process as git wrote it; a network caller gets
+        # its classification (PUSH_REJECTED_NON_FAST_FORWARD).
+        return run.outcome(
+            ok=("PUSHED", f"Pushed {branch} to {remote}"),
+            failed=("PUSH_FAILED", _see_log("The push failed.")),
+            timed_out=("PUSH_TIMEOUT", "Push timed out"),
+            patterns=(_NON_FAST_FORWARD,),
+            local_label="Push failed",
+            what=f"git push to {remote}/{branch}",
+            where=local_path,
+        )
 
     @staticmethod
-    def get_status(local_path: Path) -> GitWorkingTreeStatus:
-        """
-        Get git working tree status.
+    def get_status(local_path: Path) -> GitWorkingTreeStatus | None:
+        """The KB's working tree status: clean (bool) and the KB-relative
+        names staged, unstaged and untracked; or None when it cannot be
+        read (logged), which a caller must never take for a clean tree.
 
-        Returns dict with: clean (bool), staged (list), unstaged (list), untracked (list)
+        A folder git positively answers is outside any repository is clean
+        (it has no git changes); a repository check that fails otherwise is
+        None (``in_repository``). Otherwise the names come from ``_kb_status_run``, the
+        commit's own ``-z`` listing: every name as its bytes, a new folder's
+        files one by one. The folder entry of an untracked nested repository
+        makes the tree not clean and is in no list (it is not the KB's file).
         """
         result: GitWorkingTreeStatus = {
             "clean": True,
@@ -1804,49 +2435,32 @@ class GitService:
             "untracked": [],
         }
 
-        if not GitService.is_git_repo(local_path):
+        repository = GitService.in_repository(local_path)
+        if repository is None:
+            return None
+        if not repository:
             return result
 
-        kb_prefix = GitService.get_kb_prefix(local_path)
-        if kb_prefix is None:
-            return result
+        listing = GitService._kb_status_run(local_path)
+        if isinstance(listing, dict):
+            return None
+        prefix, status = listing
+        entries = GitService._kb_status_records(status.parsed(_parse_raw), prefix, local_path)
+        if isinstance(entries, dict):
+            return None
+        for xy, rel_name in entries:
+            result["clean"] = False
+            if rel_name.endswith("/"):
+                continue
+            index_status, work_status = xy[0:1], xy[1:2]
+            if index_status == b"?":
+                result["untracked"].append(rel_name)
+            elif index_status != b" ":
+                result["staged"].append(rel_name)
+            if work_status not in (b" ", b"?"):
+                result["unstaged"].append(rel_name)
 
-        try:
-            status = subprocess.run(
-                ["git", "status", "--porcelain"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if status.returncode != 0:
-                return result
-
-            for line in status.stdout.rstrip("\n").split("\n"):
-                if not line:
-                    continue
-                if len(line) < 4:
-                    continue
-                index_status = line[0]
-                work_status = line[1]
-                filename = line[3:]
-
-                rel_name = GitService._kb_relative_path(filename, kb_prefix)
-                if not rel_name:
-                    continue
-
-                result["clean"] = False
-                if index_status == "?":
-                    result["untracked"].append(rel_name)
-                elif index_status != " ":
-                    result["staged"].append(rel_name)
-                if work_status not in (" ", "?"):
-                    result["unstaged"].append(rel_name)
-
-            return result
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Failed to get git status for repo", exc_info=True)
-            return result
+        return result
 
     @staticmethod
     def _is_github_url(url: str) -> bool:
@@ -1854,7 +2468,7 @@ class GitService:
             parts = urlsplit(url)
         except ValueError:
             return False
-        return parts.scheme == "https" and (parts.hostname or "").lower() in _GITHUB_HOSTS
+        return parts.scheme == "https" and _is_github_host(parts)
 
     @staticmethod
     def _remote_path(url: str) -> str:
@@ -1880,10 +2494,13 @@ class GitService:
         here, there = GitService._endpoint(url, True), GitService._endpoint(prefix, True)
         if here is None or there is None or here != there:
             return False
-        # Any "%" in either path: a server may decode it once, twice, or as
-        # overlong UTF-8 into a separator or a dot segment, so the path
-        # compared here would not be the path served. Not decoded, refused.
-        if "%" in GitService._remote_path(url) or "%" in GitService._remote_path(prefix):
+        # Both paths must be plain (`url_path_is_plain`): printable ASCII with
+        # no "%", backslash or ";". Only a plain path is compared, exactly as
+        # written and never normalised; any other path is under no prefix.
+        if not (
+            url_path_is_plain(GitService._remote_path(url))
+            and url_path_is_plain(GitService._remote_path(prefix))
+        ):
             return False
         url_segments = GitService._repo_segments(url)
         prefix_segments = GitService._repo_segments(prefix)
@@ -2065,14 +2682,41 @@ class GitService:
             parts = urlsplit(url)
         except ValueError:
             return url
-        if (
-            parts.scheme != "https"
-            or "@" not in parts.netloc
-            or (parts.hostname or "").lower() not in _GITHUB_HOSTS
-        ):
+        if parts.scheme != "https" or "@" not in parts.netloc or not _is_github_host(parts):
             return url
         netloc = parts.netloc.rpartition("@")[2]
         return urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
+
+    @staticmethod
+    def repository_top_level(path: Path) -> Path | None:
+        """The top level of the repository `path` is in, or None."""
+        run = run_git(["git", "rev-parse", "--show-toplevel"], cwd=path, env=_git_env())
+        top = run.parsed(_parse_stripped)
+        return Path(top) if run.ok and top else None
+
+    @staticmethod
+    def reset_to_main(worktree_path: Path) -> bool:
+        """`git reset --hard main` in a worktree Pyrite manages; whether it
+        succeeded (a failure is logged)."""
+        run = run_git(["git", "reset", "--hard", "main"], cwd=worktree_path, env=_git_env())
+        if not run.ok:
+            run.log("git reset --hard", worktree_path)
+        return run.ok
+
+    @staticmethod
+    def resolve_commit(repo_path: Path, rev: str) -> str | None:
+        """`git rev-parse --verify --quiet <rev>`: the object id `rev` names,
+        or None. Raises OSError when git did not run (a timeout, an OS
+        error), so a caller can tell "names nothing" from "not asked"."""
+        run = run_git(
+            ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", rev],
+            cwd=repo_path,
+            timeout=10,
+            env=_git_env(),
+        )
+        if not run.ran:
+            raise OSError("git rev-parse did not run")
+        return run.parsed(_parse_stripped) if run.ok else None
 
     @staticmethod
     def _is_repository_root(local_path: Path) -> bool:
@@ -2083,22 +2727,18 @@ class GitService:
         try:
             if not (Path(local_path) / ".git").exists():
                 return False
-            out = subprocess.run(
-                ["git", "rev-parse", "--show-toplevel"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-                timeout=10,
-            )
-        except (subprocess.SubprocessError, OSError):
+        except OSError:
             return False
-        if out.returncode != 0 or not out.stdout.strip():
+        run = run_git(
+            ["git", "rev-parse", "--show-toplevel"], cwd=local_path, env=_git_env(), timeout=10
+        )
+        top = run.parsed(_parse_stripped)
+        if not run.ok or not top:
             return False
         # The same folder, however it is spelled (letter case on a
         # case-insensitive filesystem, a link on the way): compared by identity.
         try:
-            return os.path.samefile(out.stdout.strip(), local_path)
+            return os.path.samefile(top, local_path)
         except OSError:
             return False
 
@@ -2123,51 +2763,35 @@ class GitService:
         scrubbed = 0
         if not GitService._is_repository_root(local_path):
             return 0
-        try:
-            listing = subprocess.run(
-                ["git", "config", "--local", "--get-regexp", r"^remote\..*\.(push)?url$"],
-                cwd=str(local_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-                timeout=10,
-            )
-        except (subprocess.SubprocessError, OSError):
-            logger.warning("Could not read the remotes of a repository", exc_info=True)
+        listing = run_git(
+            ["git", "config", "--local", "--get-regexp", r"^remote\..*\.(push)?url$"],
+            cwd=local_path,
+            env=_git_env(),
+            timeout=10,
+        )
+        if not listing.ran:
+            logger.warning("Could not read the remotes of a repository")
             return 0
         urls_by_key: dict[str, list[str]] = {}
-        for line in listing.stdout.splitlines():
+        for line in listing.parsed(_parse_raw).splitlines():
             key, _, url = line.partition(" ")
             urls_by_key.setdefault(key, []).append(url)
         for key, urls in urls_by_key.items():
             clean_urls = [GitService._without_userinfo(u) for u in urls]
             if clean_urls == urls:
                 continue
-            try:
-                # Replaced, not unset then added: the key holds a URL at every
-                # step, so a failed command leaves the old value or the new one.
-                subprocess.run(
-                    ["git", "config", "--local", "--replace-all", "--", key, clean_urls[0]],
-                    cwd=str(local_path),
-                    capture_output=True,
-                    text=True,
-                    env=_git_env(),
-                    timeout=10,
-                    check=True,
-                )
-                for url in clean_urls[1:]:
-                    subprocess.run(
-                        ["git", "config", "--local", "--add", "--", key, url],
-                        cwd=str(local_path),
-                        capture_output=True,
-                        text=True,
-                        env=_git_env(),
-                        timeout=10,
-                        check=True,
-                    )
+            # Replaced, not unset then added: the key holds a URL at every
+            # step, so a failed command leaves the old value or the new one.
+            commands = [["git", "config", "--local", "--replace-all", "--", key, clean_urls[0]]]
+            commands += [
+                ["git", "config", "--local", "--add", "--", key, u] for u in clean_urls[1:]
+            ]
+            for argv in commands:
+                if not run_git(argv, cwd=local_path, env=_git_env(), timeout=10).ok:
+                    logger.warning("Could not remove credentials from a remote URL")
+                    break
+            else:
                 scrubbed += len(urls)
-            except (subprocess.SubprocessError, OSError):
-                logger.warning("Could not remove credentials from a remote URL", exc_info=True)
         return scrubbed
 
     @staticmethod
@@ -2193,8 +2817,9 @@ class GitService:
 
     @staticmethod
     def sanitize_error(output: str, token: str | None = None) -> str:
-        """Everything that may be shown to a caller: tokens removed (the
-        existing behaviour) *and* absolute paths redacted (new)."""
+        """Tokens removed and absolute paths redacted: for a log line. It is a
+        deny list, so it never decides what a network caller sees (git's
+        words reach the local process only, `GitRun`/`GitOutcome`)."""
         return GitService.redact_paths(GitService._sanitize_output(output, token))
 
     @staticmethod
@@ -2221,7 +2846,7 @@ class GitService:
     # =========================================================================
 
     @staticmethod
-    def worktree_add(repo_path: Path, worktree_path: Path, branch: str) -> tuple[bool, str]:
+    def worktree_add(repo_path: Path, worktree_path: Path, branch: str) -> GitOutcome:
         """Create a git worktree with a new branch.
 
         Args:
@@ -2230,36 +2855,33 @@ class GitService:
             branch: Branch name for the worktree (created if not exists).
 
         Returns:
-            (success, message) tuple.
+            a `GitOutcome` (WORKTREE_CREATED, INVALID_BRANCH, WORKTREE_FAILED).
         """
         if not GitService.is_valid_branch_name(branch):
-            return False, "Invalid branch name"
+            return GitOutcome(False, "INVALID_BRANCH", "Invalid branch name")
         worktree_path = Path(worktree_path)
         worktree_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            # Try creating with new branch first
-            result = subprocess.run(
-                ["git", "worktree", "add", "-b", branch, "--end-of-options", str(worktree_path)],
-                cwd=str(repo_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return True, f"Created worktree at {worktree_path} on branch {branch}"
-            # Branch may already exist — try without -b
-            result = subprocess.run(
-                ["git", "worktree", "add", "--end-of-options", str(worktree_path), branch],
-                cwd=str(repo_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return True, f"Created worktree at {worktree_path} on existing branch {branch}"
-            return False, result.stderr.strip()
-        except (subprocess.SubprocessError, OSError) as e:
-            return False, outside_text(e)
+        # Try creating with new branch first
+        run = run_git(
+            ["git", "worktree", "add", "-b", branch, "--end-of-options", str(worktree_path)],
+            cwd=repo_path,
+            env=_git_env(),
+        )
+        if run.ok:
+            return GitOutcome(True, "WORKTREE_CREATED", f"Created worktree on branch {branch}")
+        # Branch may already exist — try without -b
+        run = run_git(
+            ["git", "worktree", "add", "--end-of-options", str(worktree_path), branch],
+            cwd=repo_path,
+            env=_git_env(),
+        )
+        return run.outcome(
+            ok=("WORKTREE_CREATED", f"Created worktree on existing branch {branch}"),
+            failed=("WORKTREE_FAILED", _see_log("Could not create the worktree.")),
+            local_label="git worktree add failed",
+            what="git worktree add",
+            where=repo_path,
+        )
 
     @staticmethod
     def worktree_list(repo_path: Path) -> list[dict[str, str]]:
@@ -2267,108 +2889,105 @@ class GitService:
 
         Returns list of dicts with 'worktree', 'HEAD', 'branch' keys.
         """
-        try:
-            result = subprocess.run(
-                ["git", "worktree", "list", "--porcelain"],
-                cwd=str(repo_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if result.returncode != 0:
-                return []
-            worktrees = []
-            current: dict[str, str] = {}
-            for line in result.stdout.splitlines():
-                if line.startswith("worktree "):
-                    if current:
-                        worktrees.append(current)
-                    current = {"worktree": line[9:]}
-                elif line.startswith("HEAD "):
-                    current["HEAD"] = line[5:]
-                elif line.startswith("branch "):
-                    current["branch"] = line[7:]
-                elif line == "bare":
-                    current["bare"] = "true"
-                elif line == "detached":
-                    current["detached"] = "true"
-            if current:
-                worktrees.append(current)
-            return worktrees
-        except (subprocess.SubprocessError, OSError):
+        run = run_git(["git", "worktree", "list", "--porcelain"], cwd=repo_path, env=_git_env())
+        if not run.ok:
             return []
+        worktrees = []
+        current: dict[str, str] = {}
+        for line in run.parsed(_parse_raw).splitlines():
+            if line.startswith("worktree "):
+                if current:
+                    worktrees.append(current)
+                current = {"worktree": line[9:]}
+            elif line.startswith("HEAD "):
+                current["HEAD"] = line[5:]
+            elif line.startswith("branch "):
+                current["branch"] = line[7:]
+            elif line == "bare":
+                current["bare"] = "true"
+            elif line == "detached":
+                current["detached"] = "true"
+        if current:
+            worktrees.append(current)
+        return worktrees
 
     @staticmethod
-    def worktree_remove(
-        repo_path: Path, worktree_path: Path, force: bool = False
-    ) -> tuple[bool, str]:
-        """Remove a git worktree."""
+    def worktree_remove(repo_path: Path, worktree_path: Path, force: bool = False) -> GitOutcome:
+        """Remove a git worktree (WORKTREE_REMOVED, WORKTREE_FAILED).
+
+        The path follows ``--`` so git never reads it as an option."""
         cmd = ["git", "worktree", "remove"]
         if force:
             cmd.append("--force")
         cmd.extend(["--", str(worktree_path)])
-        try:
-            result = subprocess.run(
-                cmd,
-                cwd=str(repo_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return True, f"Removed worktree at {worktree_path}"
-            return False, result.stderr.strip()
-        except (subprocess.SubprocessError, OSError) as e:
-            return False, outside_text(e)
+        return run_git(cmd, cwd=repo_path, env=_git_env()).outcome(
+            ok=("WORKTREE_REMOVED", "Removed the worktree"),
+            failed=("WORKTREE_FAILED", _see_log("Could not remove the worktree.")),
+            local_label="git worktree remove failed",
+            what="git worktree remove",
+            where=repo_path,
+        )
 
     @staticmethod
     def merge_branch(
         repo_path: Path, branch: str, into: str = "main", identity: GitIdentity | None = None
-    ) -> tuple[bool, str]:
+    ) -> GitOutcome:
         """Merge a branch into another (typically main).
 
-        Performs checkout + merge in the repo_path working directory.
-        Returns (success, message). On conflict, returns (False, conflict_info).
+        Performs checkout + merge in the repo_path working directory. Returns
+        a `GitOutcome`: MERGED, INVALID_BRANCH, CHECKOUT_FAILED (with
+        LOCAL_CHANGES_WOULD_BE_OVERWRITTEN when that is why), MERGE_CONFLICT
+        (the merge is aborted) or MERGE_FAILED. A network caller is not told
+        which files conflict (that list is git's output); the local process
+        gets git's words, the list included.
         """
         if not (GitService.is_valid_branch_name(branch) and GitService.is_valid_branch_name(into)):
-            return False, "Invalid branch name"
-        try:
-            # Checkout target branch
-            result = subprocess.run(
-                ["git", "checkout", into],
-                cwd=str(repo_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
+            return GitOutcome(False, "INVALID_BRANCH", "Invalid branch name")
+        # Checkout target branch
+        run = run_git(["git", "checkout", into], cwd=repo_path, env=_git_env())
+        if not run.ok:
+            return run.outcome(
+                ok=("MERGED", ""),
+                failed=("CHECKOUT_FAILED", _see_log(f"Could not check out {into}.")),
+                patterns=(_LOCAL_CHANGES,),
+                local_label=f"Failed to checkout {into}",
+                what=f"git checkout {into}",
+                where=repo_path,
             )
-            if result.returncode != 0:
-                return False, f"Failed to checkout {into}: {result.stderr.strip()}"
 
-            # Merge
-            if identity is None and not is_local_process():
-                _warn_identity_fallback()
-            result = subprocess.run(
-                ["git", "merge", "--no-edit", "--end-of-options", branch],
-                cwd=str(repo_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(identity=identity),
+        # Merge
+        if identity is None and not is_local_process():
+            _warn_identity_fallback()
+        run = run_git(
+            ["git", "merge", "--no-edit", "--end-of-options", branch],
+            cwd=repo_path,
+            env=_git_env(identity=identity),
+        )
+        if run.ok or not run.ran:
+            return run.outcome(
+                ok=("MERGED", f"Merged {branch} into {into}"),
+                failed=("MERGE_FAILED", _see_log(f"Could not merge {branch} into {into}.")),
+                local_label="Merge failed",
+                what="git merge",
+                where=repo_path,
             )
-            if result.returncode == 0:
-                return True, f"Merged {branch} into {into}"
 
-            # Merge conflict — abort and report
-            conflict_info = result.stdout.strip()
-            subprocess.run(
-                ["git", "merge", "--abort"],
-                cwd=str(repo_path),
-                capture_output=True,
-                text=True,
-                env=_git_env(),
-            )
-            return False, f"Merge conflict: {conflict_info}"
-        except (subprocess.SubprocessError, OSError) as e:
-            return False, outside_text(e)
+        # Merge conflict (or another refusal) — abort and report
+        abort = run_git(["git", "merge", "--abort"], cwd=repo_path, env=_git_env())
+        if not abort.ok:
+            abort.log("git merge --abort", repo_path)
+        return run.outcome(
+            ok=("MERGED", ""),
+            failed=(
+                "MERGE_CONFLICT",
+                f"Merging {branch} into {into} conflicts; the merge was aborted. "
+                "Resolve the conflict in the branch, then submit again.",
+            ),
+            patterns=(_LOCAL_CHANGES,),
+            local_label="Merge conflict",
+            what="git merge",
+            where=repo_path,
+        )
 
     @staticmethod
     def diff_branches(
@@ -2391,21 +3010,11 @@ class GitService:
         if stat_only:
             cmd.append("--stat")
         cmd.extend(["--end-of-options", f"{base}...{head}"])
-        try:
-            result = subprocess.run(
-                cmd,
-                cwd=str(repo_path),
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env=_git_env(),
-            )
-            if result.returncode == 0:
-                return True, result.stdout
-            _log_git_failure("git diff", repo_path, result.stderr)
-            return False, f"Diff failed. {_GIT_SEE_LOG}"
-        except subprocess.TimeoutExpired:
+        run = run_git(cmd, cwd=repo_path, timeout=30, env=_git_env())
+        if run.ok:
+            # The diff of the branch's own files: KB content, not git's prose.
+            return True, run.parsed(_parse_raw)
+        run.log("git diff", repo_path)
+        if run.timed_out:
             return False, "Diff timed out"
-        except (subprocess.SubprocessError, OSError) as e:
-            _log_git_failure("git diff", repo_path, str(e))
-            return False, f"Diff failed. {_GIT_SEE_LOG}"
+        return False, f"Diff failed. {_GIT_SEE_LOG}"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
@@ -84,6 +85,26 @@ def _json_output(items: list[dict]) -> None:
     print(json.dumps(items, separators=(",", ":"), default=str))
 
 
+def _answer_none(kb_name: str | None, fmt: str, message: str, entry_types: tuple[str, ...]) -> None:
+    """Every `sw` list read that found nothing answers through here (#1861).
+
+    The answer keeps its shape: ``[]`` in JSON, ``message`` in rich. An empty
+    answer is a claim that none exist, so it is then checked against the files
+    (``warn_if_empty_answer_is_stale``, the probe `search` runs): when the
+    index is behind the files of a KB the read covered (``kb_name``, else the
+    KBs that hold ``entry_types``), a warning naming `pyrite index sync` goes
+    to stderr. ``test_clone_discover_indexes_and_keeps_type.py`` fails when a
+    verb prints an empty answer of its own.
+    """
+    from pyrite.cli.context import warn_if_empty_answer_is_stale
+
+    if fmt == "json":
+        _json_output([])
+    else:
+        console.print(f"[dim]{message}[/dim]")
+    warn_if_empty_answer_is_stale(kb_name, entry_types)
+
+
 @sw_app.command("adrs")
 def sw_adrs(
     status: str | None = typer.Option(None, "--status", "-s", help="Filter by status"),
@@ -131,10 +152,7 @@ def sw_adrs(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No ADRs found.[/dim]")
+            _answer_none(kb_name, fmt, "No ADRs found.", ("adr",))
             return
 
         if fmt == "json":
@@ -188,6 +206,25 @@ def sw_new_adr(
     status: str = typer.Option("proposed", "--status", "-s", help="Initial status"),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
     tags: str = typer.Option("", "--tags", help="Comma-separated tags"),
+    deciders: str = typer.Option(
+        "", "--deciders", help="Comma-separated deciders (e.g. alice,bob)"
+    ),
+    body_file: Path | None = typer.Option(
+        None, "--body-file", help="Read the decision text from a file (- for stdin)"
+    ),
+    stdin_flag: bool = typer.Option(False, "--stdin", help="Read the decision text from stdin"),
+    context: str | None = typer.Option(None, "--context", help="Context section text"),
+    decision: str | None = typer.Option(None, "--decision", help="Decision section text"),
+    consequences: str | None = typer.Option(
+        None, "--consequences", help="Consequences section text"
+    ),
+    fmt: str = typer.Option(
+        "rich",
+        "--format",
+        "-f",
+        callback=output_format_choice("json", "rich"),
+        help="Output format: json, rich",
+    ),
 ):
     """Create a new ADR with the next sequential number, through the write
     pipeline."""
@@ -199,6 +236,21 @@ def sw_new_adr(
     # the software-kb `adr` type's `file_pattern`
     # (``{adr_number:04d}-{title}.md``) keeps the `NNNN-slug.md` filename and
     # `adr-NNNN` id this command has always produced.
+    dash = body_file is not None and str(body_file) == "-"
+    has_body_file = body_file is not None and not dash
+    has_stdin = stdin_flag or dash
+    context = context or None
+    decision = decision or None
+    consequences = consequences or None
+    has_sections = any(s is not None for s in (context, decision, consequences))
+
+    if has_body_file and has_stdin:
+        raise typer.BadParameter("Cannot combine --body-file and --stdin.")
+    if (has_body_file or has_stdin) and has_sections:
+        raise typer.BadParameter(
+            "Cannot combine --body-file or --stdin with section flags (--context, --decision, --consequences)."
+        )
+
     from datetime import date
 
     from pyrite.exceptions import PyriteError
@@ -207,9 +259,30 @@ def sw_new_adr(
     from pyrite.storage.database import PyriteDB
     from pyrite.utils.errors import cli_error
 
+    body_content: str | None = None
+    if has_stdin:
+        from pyrite.cli.entry_commands import _read_stdin
+
+        body_content = _read_stdin()
+    elif has_body_file:
+        from pyrite.cli.context import input_file_or_exit
+
+        resolved_file = input_file_or_exit(body_file, "Body file", output_format=fmt)
+        body_content = resolved_file.read_text(encoding="utf-8")
+
+    if body_content is not None:
+        from pyrite.utils.frontmatter import Frontmatter, split_frontmatter
+
+        if isinstance(split_frontmatter(body_content), Frontmatter):
+            cli_error(
+                "--body-file/--stdin: the text opens with a frontmatter block, and ADR bodies do not read frontmatter.",
+                error_code="VALIDATION_FAILED",
+                output_format=fmt,
+            )
+
     config = load_config()
 
-    require_kb(config, kb_name, output_format="rich")
+    require_kb(config, kb_name, output_format=fmt)
     # Resolve the KB up front: with none resolved, refuse -- do NOT fall back
     # to writing into the cwd, where the ADR is never indexed and the
     # numbering query (scoped to KBs) would never see it again.
@@ -225,21 +298,18 @@ def sw_new_adr(
         next_num = next_adr_number(kb_conf)
         today = date.today().isoformat()
 
-        body = (
-            f"# ADR-{next_num:04d}: {title}\n"
-            "\n"
-            "## Context\n"
-            "\n"
-            "TODO: What is the issue that we're seeing that is motivating this decision or change?\n"
-            "\n"
-            "## Decision\n"
-            "\n"
-            "TODO: What is the change that we're proposing and/or doing?\n"
-            "\n"
-            "## Consequences\n"
-            "\n"
-            "TODO: What becomes easier or more difficult to do because of this change?\n"
+        from .adr_listing import build_adr_body
+
+        body = build_adr_body(
+            next_num,
+            title,
+            body_content=body_content,
+            context=context,
+            decision=decision,
+            consequences=consequences,
         )
+
+        deciders_list = [d.strip() for d in deciders.split(",") if d.strip()] if deciders else []
 
         svc = KBService(config, db)
         try:
@@ -254,6 +324,7 @@ def sw_new_adr(
                 tags=[tag.strip() for tag in tags.split(",")] if tags else None,
                 status=status,
                 date=today,
+                deciders=deciders_list,
             )
         except PyriteError as e:
             code = getattr(e, "error_code", None) or "CREATE_FAILED"
@@ -262,16 +333,27 @@ def sw_new_adr(
             # path, a driver's own text) out of REST/MCP responses, but
             # masking it here hides that same detail from the person who
             # would read the server log anyway (#506 item 3). Always str(e).
-            cli_error(str(e), error_code=code)
+            cli_error(str(e), error_code=code, output_format=fmt)
 
         from pyrite.storage.repository import KBRepository
 
         repo = KBRepository(kb_conf)
         file_path = repo._resolve_file_path(entry, repo._infer_subdir(entry))
 
-        console.print(f"[green]Created {entry.id} (ADR-{next_num:04d}):[/green] {title}")
-        console.print(path_line("  File: ", file_path, path_style="cyan"))
-        console.print(f"  Status: [yellow]{status}[/yellow]")
+        if fmt == "json":
+            cli_console().print_json(
+                data={
+                    "id": entry.id,
+                    "adr_number": next_num,
+                    "title": title,
+                    "status": status,
+                    "file": str(file_path),
+                }
+            )
+        else:
+            console.print(f"[green]Created {entry.id} (ADR-{next_num:04d}):[/green] {title}")
+            console.print(path_line("  File: ", file_path, path_style="cyan"))
+            console.print(f"  Status: [yellow]{status}[/yellow]")
     finally:
         db.close()
 
@@ -360,10 +442,7 @@ def sw_backlog(
 
     items = result.get("items", [])
     if not items:
-        if fmt == "json":
-            _json_output([])
-        else:
-            console.print("[dim]No backlog items found.[/dim]")
+        _answer_none(kb_name, fmt, "No backlog items found.", ("backlog_item",))
         return
 
     if fmt == "json":
@@ -417,10 +496,7 @@ def sw_epics(
     epics = result.get("epics", [])
 
     if not epics:
-        if fmt == "json":
-            _json_output([])
-        else:
-            console.print("[dim]No epics found.[/dim]")
+        _answer_none(kb_name, fmt, "No epics found.", ("backlog_item",))
         return
 
     if fmt == "json":
@@ -555,10 +631,16 @@ def sw_standards(
         help="Output format: json, rich",
     ),
 ):
-    """List all standards (standard + programmatic_validation + development_convention). [deprecated, removed in 0.27.0: use validations/conventions]"""
+    """List all standards (standard + programmatic_validation + development_convention). [deprecated, removed in 0.28.0: use validations/conventions]"""
     from pyrite.storage.database import PyriteDB
 
     from .plugin import DEFAULT_LIST_LIMIT
+
+    typer.echo(
+        "Warning: 'pyrite sw standards' is deprecated and will be removed in 0.28.0; "
+        "use 'pyrite sw validations' or 'pyrite sw conventions'.",
+        err=True,
+    )
 
     effective_limit = DEFAULT_LIST_LIMIT if limit is None else (None if limit <= 0 else limit)
     config = load_config()
@@ -577,10 +659,12 @@ def sw_standards(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No standards found.[/dim]")
+            _answer_none(
+                kb_name,
+                fmt,
+                "No standards found.",
+                ("standard", "programmatic_validation", "development_convention"),
+            )
             return
 
         if fmt == "json":
@@ -639,10 +723,9 @@ def sw_validations(
             rows = [r for r in rows if r["_meta"].get("category", "") == category]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No programmatic validations found.[/dim]")
+            _answer_none(
+                kb_name, fmt, "No programmatic validations found.", ("programmatic_validation",)
+            )
             return
 
         if fmt == "json":
@@ -699,10 +782,9 @@ def sw_conventions(
             rows = [r for r in rows if r["_meta"].get("category", "") == category]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No development conventions found.[/dim]")
+            _answer_none(
+                kb_name, fmt, "No development conventions found.", ("development_convention",)
+            )
             return
 
         if fmt == "json":
@@ -949,10 +1031,7 @@ def sw_milestones(
             rows = [r for r in rows if r["_meta"].get("status", "open") == status]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No milestones found.[/dim]")
+            _answer_none(kb_name, fmt, "No milestones found.", ("milestone",))
             return
 
         # Compute completion for each milestone
@@ -1165,10 +1244,7 @@ def sw_review_queue(
         review_items.sort(key=lambda r: r.get("updated_at", "") or "")
 
         if not review_items:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No items in review.[/dim]")
+            _answer_none(kb_name, fmt, "No items in review.", ("backlog_item",))
             return
 
         if fmt == "json":
@@ -1561,10 +1637,7 @@ def sw_components(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No components found.[/dim]")
+            _answer_none(kb_name, fmt, "No components found.", ("component",))
             return
 
         if fmt == "json":
@@ -1682,7 +1755,7 @@ def sw_refine_cmd(
     ready = summary.get("ready", 0)
 
     if not_ready == 0 and ready == 0:
-        console.print("[dim]No proposed/accepted items found.[/dim]")
+        _answer_none(kb_name, fmt, "No proposed/accepted items found.", ("backlog_item",))
         return
 
     if not_ready > 0:

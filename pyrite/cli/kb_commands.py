@@ -4,6 +4,7 @@ KB management commands for pyrite CLI.
 Commands: list, add, remove, discover, validate, create, reindex, health, commit, push, gc
 """
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from ..config import (
     auto_discover_kbs,
     load_config,
 )
-from ..exceptions import PyriteError
+from ..exceptions import NotAGitRepoError, PyriteError, ValidationError
 from .context import (
     cli_context,
     cli_registry_context,
@@ -23,10 +24,17 @@ from .context import (
     open_index_for_validation,
     require_kb,
 )
-from .output import cli_console, path_line, validate_output_format
+from .outcome import Outcome
+from .output import (
+    OUTPUT_FORMAT,
+    cli_console,
+    path_line,
+    validate_output_format,
+)
 
 kb_app = typer.Typer(help="Knowledge base management")
 console = cli_console()
+logger = logging.getLogger(__name__)
 
 
 def _format_output(data: dict, fmt: str) -> str | None:
@@ -210,7 +218,9 @@ def kb_remove(
 @kb_app.command("discover")
 def kb_discover(
     search_path: Path | None = typer.Argument(None, help="Path to search for KBs"),
-    add: bool = typer.Option(False, "--add", "-a", help="Add discovered KBs to registry"),
+    add: bool = typer.Option(
+        False, "--add", "-a", help="Add discovered KBs to the registry and index them"
+    ),
     output_format: str = typer.Option(
         "json",
         "--format",
@@ -218,7 +228,13 @@ def kb_discover(
         help="Output format: json, rich, markdown, csv, yaml",
     ),
 ):
-    """Auto-discover knowledge bases by finding kb.yaml files."""
+    """Auto-discover knowledge bases by finding kb.yaml files.
+
+    The type comes from each kb.yaml's `kb_type` (generic when it has none).
+    With --add, each KB not yet registered is registered and then indexed, so
+    a fresh clone is ready to read; a KB it could not index is named on
+    stderr with `pyrite index sync -k <kb>`, and the exit code is 3.
+    """
     config = load_config()
 
     search_paths = [search_path] if search_path else [Path.cwd()]
@@ -227,6 +243,15 @@ def kb_discover(
     if not discovered:
         console.print("[yellow]No KB configurations found.[/yellow]")
         return
+
+    # "Already registered" means this machine's registry holds the name: its
+    # config.yaml or its index's KB table, where `discover --add` and `kb add`
+    # register. load_config() reads only the file, so a second `discover --add`
+    # answered false for the KB the first one registered (#2204). Only an
+    # existing index is read: a plain discover on a fresh machine creates none.
+    if config.settings.index_path.exists():
+        for kb in discovered:
+            config = get_config_with_registered_kbs(config, name=kb.name)
 
     # Snapshot discovery before registration so output keeps its original status.
     data = {
@@ -242,11 +267,18 @@ def kb_discover(
     }
 
     added = 0
+    # Each KB this run registered, by row: its entry count, or why it was not
+    # indexed. Registering without indexing left every read answering "none"
+    # for files on disk (#1861), so --add indexes what it adds, as `init` does.
+    not_indexed: list[tuple[str, str]] = []
+    indexed_counts: list[tuple[str, int]] = []
     if add:
+        from sqlalchemy.exc import SQLAlchemyError
+
         from ..exceptions import KBAlreadyExistsError
 
-        with cli_registry_context() as (_, _, _, registry):
-            for kb in discovered:
+        with cli_registry_context() as (_, _, svc, registry):
+            for kb, row in zip(discovered, data["discovered"], strict=True):
                 if not config.get_kb(kb.name):
                     try:
                         registry.add_kb(
@@ -257,14 +289,28 @@ def kb_discover(
                         )
                         added += 1
                     except KBAlreadyExistsError:
-                        pass  # Already registered, including duplicate discovered names.
+                        continue  # Already registered, including duplicate discovered names.
                     except (PyriteError, ValueError) as exc:
                         _kb_error(exc, output_format)
+                    # The KB is registered; a failure here leaves only the index missing,
+                    # which the row, stderr and the exit code say (#1861).
+                    try:
+                        count = svc.index_kb(kb.name)
+                    except (PyriteError, OSError, SQLAlchemyError) as exc:
+                        logger.warning("Indexing failed for %s", kb.name, exc_info=True)
+                        reason = str(exc) or type(exc).__name__
+                        row["entries_indexed"] = 0
+                        row["indexing_error"] = reason
+                        not_indexed.append((kb.name, reason))
+                    else:
+                        row["entries_indexed"] = count
+                        indexed_counts.append((kb.name, count))
 
     # The requested write must finish before any presentation branch can return.
     formatted = _format_output(data, output_format)
     if formatted is not None:
         typer.echo(formatted)
+        _exit_if_not_indexed(not_indexed)
         return
 
     table = Table(title="Discovered Knowledge Bases")
@@ -285,6 +331,25 @@ def kb_discover(
 
     if added:
         console.print(f"[green]Added {added} KB(s) to registry.[/green]")
+    for kb_name, count in indexed_counts:
+        console.print(f"Indexed {kb_name}: {count} entries")
+    _exit_if_not_indexed(not_indexed)
+
+
+def _exit_if_not_indexed(not_indexed: list[tuple[str, str]]) -> None:
+    """Name each KB `discover --add` registered but could not index, and the
+    command that indexes it; exit PARTIAL_EXIT, as `init` does (#526)."""
+    if not not_indexed:
+        return
+    from ..utils.errors import PARTIAL_EXIT
+
+    for kb_name, error in not_indexed:
+        typer.echo(
+            f"KB '{kb_name}' was registered, but indexing it failed: {error}\n"
+            f"Run `pyrite index sync -k {kb_name}` to index it.",
+            err=True,
+        )
+    raise typer.Exit(PARTIAL_EXIT)
 
 
 @kb_app.command("validate")
@@ -642,46 +707,100 @@ def kb_health(
             )
 
 
+def _print_left_out(console, skipped: list[dict] | None) -> None:
+    """The changes a commit left uncommitted, each as ``path (reason)``
+    (docs/json-contracts.md, "KB commit answer")."""
+    if not skipped:
+        return
+    console.print(f"[yellow]Left uncommitted:[/yellow] {len(skipped)}")
+    for entry in skipped:
+        console.print(path_line("  ", entry["path"], f" ({entry['reason']})", style="dim"))
+
+
+class _CommitFailedError(PyriteError):
+    """The commit was asked for and git did not make it: a hook rejected it,
+    another commit held the index, staging failed, or a merge is in progress.
+    The message is the commit's own fixed text (git's is in the log)."""
+
+    error_code = "COMMIT_FAILED"
+
+
+class _CommitPathRefusedError(ValidationError):
+    """A caller's commit path was refused before anything was staged (absolute,
+    empty, a NUL byte, or leaving the KB); the message says which."""
+
+    error_code = "OUTSIDE_KB_ROOT"
+
+
 @kb_app.command("commit")
 def kb_commit(
     kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
     message: str = typer.Option(..., "--message", "-m", help="Commit message"),
     paths: list[str] | None = typer.Option(
-        None, "--path", "-p", help="Specific file paths to commit"
+        None,
+        "--path",
+        "-p",
+        help="A KB-relative name to commit, with everything under it (repeatable; "
+        "every change of the KB if omitted). Literal, not a pattern",
     ),
     sign_off: bool = typer.Option(False, "--signoff", "-s", help="Add Signed-off-by line"),
-):
-    """Commit changes in a KB's git repository."""
-    from ..utils.errors import cli_error
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
+    """Commit changes in a KB's git repository.
 
-    with cli_context(kbs=(kb_name,), output_format="rich") as (config, db, svc):
+    The answer is the commit answer REST and MCP give (docs/json-contracts.md,
+    "KB commit answer"): files committed and skipped (each change left
+    out, with its reason). The exit code follows what happened (ADR-0046):
+    0 when every change was committed or there was nothing to commit, 3 when
+    a commit was made and a change was left out, 1 when changes were left out
+    and nothing could be committed, and 1 with the error shape when the
+    commit was refused or failed. A --path that names no change is left
+    out (no_change), so kb commit -p <unchanged file> alone exits 1.
+
+    JSON is the default. Pass --format text (also known as rich) for human output.
+    """
+    with cli_context(kbs=(kb_name,)) as (config, db, svc):
         from ..services.export_service import ExportService
 
-        export_svc = ExportService(config, db)
         try:
-            result = export_svc.commit_kb(
+            result = ExportService(config, db).commit_kb(
                 kb_name, message=message, paths=paths, sign_off=sign_off, run_hooks=True
             )
-            if result["success"]:
-                console.print(f"[green]Committed:[/green] {result['commit_hash'][:8]}")
-                console.print(f"  {result['files_changed']} file(s) changed")
-                if result.get("files"):
-                    for f in result["files"]:
-                        console.print(path_line("  ", f, style="dim"))
-            elif result.get("error") == "No changes to commit":
-                # Nothing to do is the asked-for end state, not a failure.
-                console.print("[yellow]No commit:[/yellow] No changes to commit")
-            else:
-                # A hook rejected it, staging failed, ...: the commit was asked for
-                # and did not happen (#526).
-                cli_error(
-                    result.get("error", "Unknown error"),
-                    error_code="COMMIT_FAILED",
-                )
-        except typer.Exit:
+        except NotAGitRepoError as e:
+            # The local CLI may show the KB's path; REST and MCP may not (#2054).
+            e.suggestion = e.local_suggestion
             raise
-        except Exception as e:
-            _kb_error(e)
+
+    skipped = result.get("skipped") or []
+    if result["success"]:
+
+        def rich(console, data: dict) -> None:
+            console.print(f"[green]Committed:[/green] {data['commit_hash'][:8]}")
+            console.print(f"  {data['files_changed']} file(s) changed")
+            for f in data.get("files") or []:
+                console.print(path_line("  ", f, style="dim"))
+            _print_left_out(console, data.get("skipped"))
+
+        # A commit with a change left out did part of what was asked.
+        return Outcome.from_counts(1, len(skipped), result, rich=rich)
+
+    if result.get("error") == "No changes to commit" and "error_code" not in result:
+
+        def rich_none(console, data: dict) -> None:
+            console.print("[yellow]No commit:[/yellow] No changes to commit")
+            _print_left_out(console, data.get("skipped"))
+
+        # Nothing to commit is the asked-for end state (done); changes left
+        # out with nothing committed is none of what was asked (nothing).
+        return Outcome.from_counts(0, len(skipped), result, rich=rich_none)
+
+    # A path was refused (its code kept), a hook rejected the commit, the index
+    # was locked: the commit was asked for and did not happen (#526). The
+    # cause is the commit's error, whatever was also left out.
+    error = result.get("error", "Unknown error")
+    if result.get("error_code") == "OUTSIDE_KB_ROOT":
+        raise _CommitPathRefusedError(error)
+    raise _CommitFailedError(error)
 
 
 @kb_app.command("push")

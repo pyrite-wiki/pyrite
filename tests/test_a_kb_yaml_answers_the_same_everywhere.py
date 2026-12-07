@@ -481,6 +481,32 @@ def _walk_mcp(world) -> dict[str, tuple[str | None, bool]]:
     return answers
 
 
+#: The control walk's answers, cached once per slice (CLI) and once per
+#: module (MCP): the control world is built the same way for every case, so
+#: its answers depend only on the slice (``part``), not on the kind (#2119,
+#: part A). The broken walk still runs per case, so a regression in how a
+#: refused kb.yaml is handled still fails the case.
+_CONTROL_CLI: dict[int, dict[str, tuple[str | None, bool]]] = {}
+_CONTROL_MCP: dict[str, tuple[str | None, bool]] | None = None
+
+
+def _control_cli_walk(control_factory, part: int) -> dict[str, tuple[str | None, bool]]:
+    """The control side of the CLI walk, run once per slice: every case of a
+    slice shares the same control world, so the answers are the same. The
+    world is built only on the first call for a slice."""
+    if part not in _CONTROL_CLI:
+        _CONTROL_CLI[part] = _walk_cli(control_factory(), None, restore=lambda: None, part=part)
+    return _CONTROL_CLI[part]
+
+
+def _control_mcp_walk(control_factory) -> dict[str, tuple[str | None, bool]]:
+    """The control side of the MCP walk, run once: it has no slice."""
+    global _CONTROL_MCP
+    if _CONTROL_MCP is None:
+        _CONTROL_MCP = _walk_mcp(control_factory())
+    return _CONTROL_MCP
+
+
 def _differences(control: dict, broken: dict) -> list[tuple[str, object, object]]:
     """Where the broken world answered otherwise than the control world: a
     different top-level error code (any code, the KB's refusal or another), or
@@ -498,7 +524,11 @@ def _differences(control: dict, broken: dict) -> list[tuple[str, object, object]
 @pytest.fixture
 def two_worlds(tmp_path, monkeypatch):
     """A control world and a broken one, built alike, so the commands each
-    walk runs change both the same way; only bad's kb.yaml differs."""
+    walk runs change both the same way; only bad's kb.yaml differs.
+
+    The control world is built lazily, on the first control walk: the
+    control answers are cached per slice (``_CONTROL_CLI``/``_CONTROL_MCP``),
+    so most cases never need a control world at all."""
     # The walks run commands that write relative to the working directory
     # (an export's default folder): run them where nothing is kept.
     (tmp_path / "cwd").mkdir()
@@ -507,12 +537,19 @@ def two_worlds(tmp_path, monkeypatch):
     (tmp_path / "broken").mkdir()
     # bad's entry has an id no placeholder (``x``) names: a command looking
     # up an id compares the same lookup in both worlds.
-    control, _, _ = _two_kbs(tmp_path / "control", bad_id="only-in-bad")
     broken, _, bad = _two_kbs(tmp_path / "broken", bad_id="only-in-bad")
+    control_holder: list = []
+
+    def _control():
+        if not control_holder:
+            control_holder.append(_two_kbs(tmp_path / "control", bad_id="only-in-bad")[0])
+        return control_holder[0]
+
     try:
-        yield control, broken, bad
+        yield _control, broken, bad
     finally:
-        control.close()
+        if control_holder:
+            control_holder[0].close()
         broken.close()
 
 
@@ -522,9 +559,9 @@ def test_no_cli_command_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, part, two
     """Every CLI command that spans the KBs answers with one KB's kb.yaml
     refused as it answers with that kb.yaml good: the control run is the
     expected side. One slice of the command list per case (``CLI_SLICES``)."""
-    control_world, broken_world, bad = two_worlds
+    control_factory, broken_world, bad = two_worlds
     _make(kind, bad)
-    control = _walk_cli(control_world, None, restore=lambda: None, part=part)
+    control = _control_cli_walk(control_factory, part)
     broken = _walk_cli(broken_world, bad, restore=lambda: None, part=part)
     assert len(control) > 20, sorted(control)  # the slice found its commands
     assert _differences(control, broken) == []
@@ -534,9 +571,9 @@ def test_no_cli_command_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, part, two
 @pytest.mark.parametrize("kind", REFUSED_KINDS)
 def test_no_mcp_tool_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, two_worlds):
     """The same for every MCP tool that does not require ``kb_name``."""
-    control_world, broken_world, bad = two_worlds
+    control_factory, broken_world, bad = two_worlds
     _make(kind, bad)
-    control = _walk_mcp(control_world)
+    control = _control_mcp_walk(control_factory)
     broken = _walk_mcp(broken_world)
     assert len(control) > 50, sorted(control)
     assert _differences(control, broken) == []
@@ -789,3 +826,53 @@ def test_a_kb_yaml_that_leads_outside_keeps_its_rows_through_every_reconcile(kin
         assert _json_doc(health)["status"] == "unhealthy"
     finally:
         world.close()
+
+
+@pytest.mark.parametrize("kind", ["deep-block", "deep-flow"])
+def test_deep_yaml_refusal_leaves_no_unraisable_exception_or_deep_traceback(
+    kind, tmp_path, monkeypatch
+):
+    """Refusing deep-block / deep-flow kb.yaml is deterministic (#1899): no
+    deep traceback chain or retained ``__context__`` outlives ``read_kb_yaml``."""
+    from pyrite.exceptions import KBConfigInvalidError
+    from pyrite.utils import yaml as yaml_utils
+
+    kb_dir = tmp_path / "deep-kb"
+    kb_dir.mkdir()
+    (kb_dir / "kb.yaml").write_text("", encoding="utf-8")
+    _make(kind, kb_dir)
+
+    def _tb_depth(tb) -> int:
+        depth = 0
+        while tb is not None:
+            depth += 1
+            tb = tb.tb_next
+        return depth
+
+    with pytest.raises(KBConfigInvalidError) as exc_info:
+        yaml_utils.read_kb_yaml(kb_dir)
+    assert exc_info.value.error_code == "KB_CONFIG_INVALID"
+    assert exc_info.value.__context__ is None
+    cause = exc_info.value.__cause__
+    assert isinstance(cause, RecursionError)
+    assert cause.__traceback__ is None
+    assert _tb_depth(exc_info.value.__traceback__) <= 10
+
+    # Also prove that if load_yaml_file itself raises RecursionError from a deep
+    # call stack, read_kb_yaml strips both __context__ and __cause__ frames.
+    def _deep_recurse(depth: int) -> None:
+        if depth > 0:
+            _deep_recurse(depth - 1)
+        raise RecursionError("simulated deep recursion")
+
+    def _failing_load(*_args, **_kwargs):
+        _deep_recurse(50)
+
+    monkeypatch.setattr(yaml_utils, "load_yaml_file", _failing_load)
+    with pytest.raises(KBConfigInvalidError) as fallback_exc:
+        yaml_utils.read_kb_yaml(kb_dir)
+    assert fallback_exc.value.error_code == "KB_CONFIG_INVALID"
+    assert fallback_exc.value.__context__ is None
+    assert isinstance(fallback_exc.value.__cause__, RecursionError)
+    assert str(fallback_exc.value.__cause__) == "simulated deep recursion"
+    assert fallback_exc.value.__cause__.__traceback__ is None

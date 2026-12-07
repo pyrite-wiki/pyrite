@@ -22,6 +22,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pyrite.services.acting import local_process
 from pyrite.config import AuthConfig, PyriteConfig, Settings
 from pyrite.services.git_service import GitService
 from tests._git_plans import allowed_remote_plan
@@ -358,10 +359,11 @@ class TestCloneLogsFullStderr:
 
 @pytest.mark.usefixtures("git_url_lookups_answered_directly")
 class TestPullAndPushReturnGitsOwnWords:
-    """Finding 1: `pull`/`push` must return git's own text (token- and
-    path-redacted), not a canned "Git operation failed — see the server log"
-    that the CLI operator, who *is* the operator, cannot act on. The web UI
-    renders `push_error` verbatim (web/src/routes/changes/+page.svelte:50)."""
+    """Finding 1, as ADR-0052 N3 now holds it: `pull`/`push` give the local
+    process (the CLI operator, who has no server log to read) git's own text,
+    token removed, not a canned "see the server log". A network caller gets
+    Pyrite's classification instead: a code and Pyrite's sentence, never
+    git's words (``tests/test_git_output_reaches_only_the_local_process.py``)."""
 
     def _repo(self, tmp_path):
         path = tmp_path / "repo"
@@ -369,8 +371,27 @@ class TestPullAndPushReturnGitsOwnWords:
         (path / ".git").mkdir()
         return path
 
-    def test_pull_surfaces_merge_conflict_stderr(self, tmp_path):
-        with patch("subprocess.run", _fake_failing_run(STDERR_PULL_MERGE_CONFLICT)):
+    def _push(self, repo, stderr):
+        with (
+            patch.object(GitService, "is_git_repo", return_value=True),
+            patch.object(GitService, "_checked_out_branch", return_value="main"),
+            # push checks its remote against `git remote` and its branch
+            # with `git check-ref-format` first; this test is about what
+            # it reports when the push itself fails.
+            patch.object(GitService, "list_remotes", return_value={"origin"}),
+            patch.object(GitService, "is_valid_branch_name", return_value=True),
+            patch("subprocess.run", _fake_failing_run(stderr)),
+        ):
+            return GitService.push(repo)
+
+    @pytest.mark.control(
+        reason="the local process kept git's words before; pinned so it still does"
+    )
+    def test_pull_surfaces_merge_conflict_stderr_locally(self, tmp_path):
+        with (
+            local_process(True),
+            patch("subprocess.run", _fake_failing_run(STDERR_PULL_MERGE_CONFLICT)),
+        ):
             success, message = GitService.pull(self._repo(tmp_path))
 
         assert success is False
@@ -378,65 +399,70 @@ class TestPullAndPushReturnGitsOwnWords:
             f"the real git error must surface, not a canned string: {message!r}"
         )
         assert "see the server log" not in message
-        assert str(tmp_path) not in message
 
-    def test_push_surfaces_rejected_stderr(self, tmp_path):
-        repo = self._repo(tmp_path)
-        with (
-            patch.object(GitService, "is_git_repo", return_value=True),
-            patch.object(GitService, "_checked_out_branch", return_value="main"),
-            # push checks its remote against `git remote` and its branch
-            # with `git check-ref-format` first; this test is about what
-            # it reports when the push itself fails.
-            patch.object(GitService, "list_remotes", return_value={"origin"}),
-            patch.object(GitService, "is_valid_branch_name", return_value=True),
-            patch("subprocess.run", _fake_failing_run(STDERR_PUSH_REJECTED)),
-        ):
-            success, message = GitService.push(repo)
+    def test_pull_classifies_merge_conflict_for_a_network_caller(self, tmp_path):
+        with patch("subprocess.run", _fake_failing_run(STDERR_PULL_MERGE_CONFLICT)):
+            outcome = GitService.pull(self._repo(tmp_path))
+
+        assert outcome.ok is False
+        assert outcome.code == "LOCAL_CHANGES_WOULD_BE_OVERWRITTEN"
+        assert "would be overwritten by merge" not in outcome.shown()
+        assert str(tmp_path) not in outcome.shown()
+
+    @pytest.mark.control(
+        reason="the local process kept git's words before; pinned so it still does"
+    )
+    def test_push_surfaces_rejected_stderr_locally(self, tmp_path):
+        with local_process(True):
+            success, message = self._push(self._repo(tmp_path), STDERR_PUSH_REJECTED)
 
         assert success is False
         assert "tip of your current branch is behind" in message, (
             f"the real git error must surface, not a canned string: {message!r}"
         )
         assert "see the server log" not in message
-        assert "https://github.com/owner/repo.git" in message, (
-            "the remote URL must survive path redaction"
-        )
-        assert str(tmp_path) not in message
+        assert "https://github.com/owner/repo.git" in message
+
+    def test_push_rejection_is_classified_for_a_network_caller(self, tmp_path):
+        outcome = self._push(self._repo(tmp_path), STDERR_PUSH_REJECTED)
+
+        assert outcome.ok is False
+        assert outcome.code == "PUSH_REJECTED_NON_FAST_FORWARD"
+        assert "tip of your current branch is behind" not in outcome.shown()
+        assert str(tmp_path) not in outcome.shown()
 
     def test_push_with_no_remote_says_so(self, tmp_path):
         """Finding 2, end to end: a push from a KB with no remote must not be
         reported as "Repository not found, or the configured credentials
-        cannot see it"."""
+        cannot see it", to either reader."""
         repo = self._repo(tmp_path)
-        with (
-            patch.object(GitService, "is_git_repo", return_value=True),
-            patch.object(GitService, "_checked_out_branch", return_value="main"),
-            # push checks its remote against `git remote` and its branch
-            # with `git check-ref-format` first; this test is about what
-            # it reports when the push itself fails.
-            patch.object(GitService, "list_remotes", return_value={"origin"}),
-            patch.object(GitService, "is_valid_branch_name", return_value=True),
-            patch("subprocess.run", _fake_failing_run(STDERR_NO_REMOTE)),
-        ):
-            success, message = GitService.push(repo)
-
+        with local_process(True):
+            success, message = self._push(repo, STDERR_NO_REMOTE)
         assert success is False
         assert "does not appear to be a git repository" in message
         assert "credentials cannot see it" not in message
 
-    def test_pull_still_redacts_tokens_and_paths(self, tmp_path):
+        outcome = self._push(repo, STDERR_NO_REMOTE)
+        assert outcome.code == "PUSH_FAILED"
+        assert "credentials cannot see it" not in outcome.shown()
+
+    def test_pull_still_removes_tokens(self, tmp_path):
         stderr = (
             f"fatal: unable to access 'https://oauth2:ghp_secret123@github.com/o/r/': "
             f"could not lock config file {tmp_path}/repo/.git/config\n"
         )
+        repo = self._repo(tmp_path)
         with patch("subprocess.run", _fake_failing_run(stderr)):
-            success, message = GitService.pull(self._repo(tmp_path), token="ghp_secret123")
+            network = GitService.pull(repo, token="ghp_secret123")
+            with local_process(True):
+                success, message = GitService.pull(repo, token="ghp_secret123")
 
         assert success is False
         assert "ghp_secret123" not in message
-        assert str(tmp_path) not in message
         assert "could not lock config file" in message
+        assert "ghp_secret123" not in network.shown()
+        assert str(tmp_path) not in network.shown()
+        assert "could not lock config file" not in network.shown()
 
 
 @pytest.mark.usefixtures("git_url_lookups_answered_directly")

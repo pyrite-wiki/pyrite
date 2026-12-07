@@ -6,6 +6,7 @@ from typing import Any, ClassVar
 
 from pyrite.exceptions import public_text
 from pyrite.plugins.capabilities import Capability
+from pyrite.services.body_bounds import MARKER_SCHEMAS
 
 from .entry_types import (
     AccountEntry,
@@ -475,6 +476,7 @@ class JournalismInvestigationPlugin:
                         },
                         "direction": {
                             "type": "string",
+                            "enum": ["outbound", "inbound", "both"],
                             "description": "Flow direction: outbound, inbound, or both (default both)",
                         },
                         "max_hops": {
@@ -657,6 +659,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entity_type": {
                             "type": "string",
                             "description": "Type: person, organization, asset, account",
@@ -691,6 +694,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "event_type": {
                             "type": "string",
                             "description": "Type: investigation_event, transaction, legal_action",
@@ -726,6 +730,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "title": {"type": "string", "description": "Claim title"},
                         "assertion": {
                             "type": "string",
@@ -761,6 +766,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "title": {"type": "string", "description": "Investigation title"},
                         "scope": {
                             "type": "string",
@@ -800,6 +806,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "claim_id": {
                             "type": "string",
                             "description": "ID of the claim entry to promote",
@@ -853,6 +860,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "title": {"type": "string", "description": "Source document title"},
                         "url": {"type": "string", "description": "Source URL"},
                         "reliability": {
@@ -892,6 +900,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "edges": {
                             "type": "array",
                             "items": {
@@ -933,6 +942,7 @@ class JournalismInvestigationPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "entities": {
                             "type": "array",
                             "items": {"type": "object"},
@@ -1358,6 +1368,8 @@ class JournalismInvestigationPlugin:
         ones among them that are readable. `None` still means every KB for an
         unscoped caller (global admin, operator API key, local stdio).
         """
+        from pyrite.utils.kb_files import config_roots, entries_for_caller
+
         from .cross_kb_search import correlate_results, cross_kb_search
 
         kb_names = self._scoped_kb_names(args.get("kb_names"), readable_kbs)
@@ -1373,6 +1385,11 @@ class JournalismInvestigationPlugin:
                 entry_type=args.get("entry_type"),
                 limit=args.get("limit", 50),
             )
+            # Each row's location as the caller may see it: inside its KB for
+            # a network caller (``kb_files.entries_for_caller``).
+            roots = config_roots(self._get_config())
+            for group in result.get("groups", []):
+                group["results"] = entries_for_caller(group.get("results", []), roots)
 
             if args.get("correlate"):
                 flat = [r for g in result["groups"] for r in g["results"]]

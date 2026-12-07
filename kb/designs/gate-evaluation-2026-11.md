@@ -1,6 +1,6 @@
 ---
 id: gate-evaluation-2026-11
-type: design
+type: design_doc
 title: "Gate evaluation, 2026-11: friction against payback"
 status: draft
 author: 'pyrite-architect (Claude Fable 5.2), for markr'

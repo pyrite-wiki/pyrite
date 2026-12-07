@@ -7,12 +7,16 @@ Used by API, CLI, and UI layers.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
+import shlex
 import sqlite3
 import time
+from collections.abc import Callable
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlencode
 
 from ..exceptions import (
     QuerySyntaxError,
@@ -24,6 +28,7 @@ from ..exceptions import (
 )
 from ..storage.errors import storage_error_from
 from ..storage.virtual_tables import EMBEDDED_PARTS, KEYWORD_SEARCHED_PARTS
+from ..utils.kb_files import entries_for_caller
 from .importance_reading import attach_importance_warnings
 
 if TYPE_CHECKING:
@@ -33,6 +38,16 @@ logger = logging.getLogger(__name__)
 
 #: The longest search query, in characters, that any surface accepts.
 MAX_SEARCH_QUERY_LENGTH = 1000
+
+#: How each surface lists the entries carrying a tag, ``(kb, tag) -> text``:
+#: the listing a tag hint names (#2055). Search does not read tags (#1776).
+TAG_LISTINGS: dict[str, Callable[[str, str], str]] = {
+    "cli": lambda kb, tag: f"pyrite list-entries -k {shlex.quote(kb)} --tag {shlex.quote(tag)}",
+    "mcp": lambda kb, tag: (
+        f"kb_list_entries with kb_name={json.dumps(kb)} and tag={json.dumps(tag)}"
+    ),
+    "rest": lambda kb, tag: f"GET /api/entries?{urlencode({'kb': kb, 'tag': tag})}",
+}
 
 #: Substrings SQLite/FTS5 actually use for a *parse* failure -- as opposed to
 #: a storage failure ("database is locked", a disk I/O error, a missing
@@ -785,7 +800,11 @@ class SearchService:
            and ``body_prefix``, with ``body_prefix_chars`` giving the length the
            body is cut to before it is embedded (a character count: the model's
            token window may cut sooner), so a word past that point is not
-           searched. Declared field values and tags are in no leg's index,
+           searched. When the window cut the body of an entry the response
+           returns, derived from that entry as it reads now, the response
+           also carries ``body_truncated_by_model: true``, which marks the
+           number as an upper bound (#1785); its absence claims nothing
+           either way. Declared field values and tags are in no leg's index,
            so they are never listed: a keyword search does not find a word that
            appears only in one yet (#1776).
         7. Every row the vector leg returned carries ``similarity``: cosine
@@ -798,8 +817,16 @@ class SearchService:
            model that has no row in ``_MODEL_MATCH_THRESHOLDS`` the vector leg
            is not judged: ``match_basis`` says ``uncalibrated model <name>``,
            and ``match`` is ``strong`` only from the keyword leg.
+        12. ``tag_matches`` and ``hint`` (#2055) are present only when the
+           keyword leg alone ran, returned nothing, no tag filter was given,
+           and the whole query (trimmed, compared case-insensitively) is a
+           tag in the KBs searched (the caller's readable KBs).
+           ``tag_matches`` is ``[{tag, kb, count}]``, one per KB; ``hint``
+           says so in words and names the surface's listing of that tag
+           (CLI ``pyrite list-entries -k <kb> --tag <tag>``, MCP
+           ``kb_list_entries``, REST ``GET /api/entries?kb=&tag=``).
 
-        Items 4 to 11 are attached by ``search_response``, which the CLI, MCP
+        Items 4 to 12 are attached by ``search_response``, which the CLI, MCP
         and REST all return; this method returns the rows alone, for callers
         that gather context and show no page.
 
@@ -1011,7 +1038,9 @@ class SearchService:
             tr["relaxed"],
         )
 
-        return results
+        # Each row's location as the caller may see it (KB-relative for a
+        # network caller): the rows leave this service placed, whoever reads them.
+        return entries_for_caller(results, self._kb_roots())
 
     def _keyword_signal(
         self, query: str, ran_query: str, sanitize: bool, hits: Any
@@ -1030,14 +1059,15 @@ class SearchService:
         own = self.sanitize_fts_query(query) if sanitize else query
         return ("all_terms", None) if hits(own) else ("some_terms", "expansion")
 
-    def search_response(self, query: str, **kwargs: Any) -> dict[str, Any]:
+    def search_response(self, query: str, *, listing: str = "cli", **kwargs: Any) -> dict[str, Any]:
         """The response every agent-facing surface returns for a search (#668).
 
         Takes what ``search`` takes. Returns a mapping with ``results`` (the
         rows ``search`` returns), ``match`` and ``match_basis``, ``legs_run`` (the
-        legs that ran), ``searched`` (the entry parts searched; not tags or field values), ``keyword_match`` when a keyword leg ran, and ``warnings`` when there
+        legs that ran), ``searched`` (the entry parts searched; not tags or field values), ``body_prefix_chars`` when only the vector leg ran (with ``body_truncated_by_model`` when the model's token window cut a returned entry's body short of that cut), ``keyword_match`` when a keyword leg ran, ``tag_matches`` and ``hint`` when a keyword miss's whole query is a tag (#2055), and ``warnings`` when there
         are any (absent otherwise; see ``search``'s docstring, which states
-        what each key means).
+        what each key means). ``listing`` (``cli``, ``mcp`` or ``rest``) is
+        the surface whose tag listing the ``hint`` names.
 
         The CLI, MCP ``kb_search`` and REST ``GET /api/search`` build their
         payload from this mapping and add only their envelope (``query``,
@@ -1078,7 +1108,9 @@ class SearchService:
         # A refused importance keeps its legacy reading in the row; say so (#1761, #1805).
         attach_importance_warnings(self.db, results)
         response: dict[str, Any] = {
-            "results": results,
+            # Each row's location as the caller may see it: measured
+            # against the KB root the index records, as the reading above is.
+            "results": entries_for_caller(results, self._kb_roots()),
             "match": match,
             "match_basis": basis,
             # Not `legs`: that is the per-row key (which legs returned the row).
@@ -1088,11 +1120,109 @@ class SearchService:
         response["searched"] = searched
         if body_chars is not None:
             response["body_prefix_chars"] = body_chars
+            if self._a_returned_hit_was_cut(results):
+                response["body_truncated_by_model"] = True
         if "keyword_match" in signal:
             response["keyword_match"] = signal["keyword_match"]
+        if not results and legs_run == ["keyword"] and not kwargs.get("tags"):
+            self._add_tag_hint(response, query, kwargs, listing)
         if warnings:
             response["warnings"] = warnings
         return response
+
+    def _add_tag_hint(
+        self, response: dict[str, Any], query: str, kwargs: dict[str, Any], listing: str
+    ) -> None:
+        """Add ``tag_matches`` and ``hint`` when the whole query is a tag (#2055).
+
+        Called for a keyword miss with no tag filter. The query, trimmed and
+        compared case-insensitively, is looked up in the index's tag counts
+        for the KBs searched: ``kb_name`` when given, else ``kb_names`` (the
+        caller's readable KBs; ``None`` is every KB), so a tag in a KB the
+        caller cannot read is never named. The hint names ``listing``'s way
+        to list the entries carrying the tag, which search does not read.
+        """
+        # Imported here: the backend module pulls in sqlalchemy, which the CLI
+        # entry points must not load (tests/test_cli_import_performance.py).
+        from ..storage.backends.base_backend import kb_names_clause
+
+        name = query.strip()
+        if not name:
+            return
+        params: dict[str, Any] = {"name": name}
+        conditions = ["lower(t.name) = lower(:name)"]
+        if kwargs.get("kb_name"):
+            conditions.append("et.kb_name = :kb_name")
+            params["kb_name"] = kwargs["kb_name"]
+        scope = kb_names_clause("et.kb_name", kwargs.get("kb_names"), params)
+        if scope:
+            conditions.append(scope)
+        rows = self.db.execute_sql(
+            f"""SELECT t.name AS tag, et.kb_name AS kb, COUNT(*) AS count
+                FROM tag t JOIN entry_tag et ON t.id = et.tag_id
+                WHERE {" AND ".join(conditions)}
+                GROUP BY t.name, et.kb_name ORDER BY et.kb_name, t.name""",
+            params,
+        )
+        if not rows:
+            return
+        matches = [{"tag": r["tag"], "kb": r["kb"], "count": r["count"]} for r in rows]
+        first = matches[0]["tag"]
+        places = []
+        for m in matches:
+            where = f"in {m['kb']} ({m['count']} {'entry' if m['count'] == 1 else 'entries'})"
+            places.append(where if m["tag"] == first else f'"{m["tag"]}" {where}')
+        to_list = TAG_LISTINGS[listing]
+        tries = " or ".join(to_list(m["kb"], m["tag"]) for m in matches)
+        response["tag_matches"] = matches
+        response["hint"] = f'"{first}" is a tag {" and ".join(places)}. Try: {tries}'
+
+    def _kb_roots(self):
+        """``root_of`` for ``entries_for_caller``: the root the index records
+        for a KB (None when it has none), looked up once per KB."""
+        seen: dict[str, Any] = {}
+
+        def root_of(kb_name: str | None) -> Any:
+            if not kb_name:
+                return None
+            if kb_name not in seen:
+                rows = self.db.execute_sql(
+                    "SELECT path FROM kb WHERE name = :name", {"name": kb_name}
+                )
+                seen[kb_name] = rows[0]["path"] if rows else None
+            return seen[kb_name]
+
+        return root_of
+
+    def _a_returned_hit_was_cut(self, results: list[dict[str, Any]]) -> bool:
+        """Whether the model's token window cut any returned hit's body (#1785).
+
+        Derived at response time from the rows being returned, as they
+        read now (a vector can be older than its row; #688 tracks that
+        lag, and the contracts say "as the entry reads now"): the flag is
+        true only for a cut in an entry this response is about, never
+        for one in another KB, one not returned, or one edited since.
+        The model is already loaded: the semantic leg ran.
+        """
+        if not results:
+            return False
+        svc = self._embedder()
+        return any(svc.body_cut_by_window(row) for row in results)
+
+    def narrow_body_truncated_to(
+        self, response: dict[str, Any], results: list[dict[str, Any]]
+    ) -> None:
+        """Narrow ``body_truncated_by_model`` in ``response`` to ``results``.
+
+        ``search_response`` derives the flag from every row it fetched. A
+        caller that returns only some of those rows (REST ``group_by_kb``
+        fetches five pages and keeps one) must narrow the flag to the rows
+        it actually returns: the flag is a fact about the entries returned,
+        not about the query, so a cut in a row the caller dropped must not
+        mark the response. A cut in a row the caller keeps keeps the flag.
+        """
+        if "body_truncated_by_model" in response and not self._a_returned_hit_was_cut(results):
+            del response["body_truncated_by_model"]
 
     def _searched(
         self, query: str, kwargs: dict[str, Any], legs_run: list[str], signal: dict[str, Any]
@@ -1547,4 +1677,4 @@ class SearchService:
         """Search entries by tag."""
         if kb_name == "All KBs":
             kb_name = None
-        return self.db.search_by_tag(tag, kb_name, limit)
+        return entries_for_caller(self.db.search_by_tag(tag, kb_name, limit), self._kb_roots())

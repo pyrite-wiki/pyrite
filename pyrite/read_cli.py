@@ -13,9 +13,11 @@ from rich.table import Table
 
 from .cli.context import ROW_COUNT_MAX, open_index_db, require_kb
 from .cli.output import (
+    _iso_date,
     cli_console,
     path_line,
     print_rich_entry_warnings,
+    timeline_table,
     validate_output_format,
 )
 from .cli.output import (
@@ -39,6 +41,21 @@ app = typer.Typer(
 console = cli_console()
 # Errors/status print here so machine formats keep stdout clean and parseable.
 err_console = cli_console(stderr=True)
+
+
+@app.callback()
+def _root(ctx: typer.Context) -> None:
+    """Every pyrite-read command is the operator's own process
+    (``services.acting``) and the local process
+    (``services.acting.is_local_process``), as ``pyrite``'s and
+    ``pyrite-admin``'s roots bind them: it sees the server's own paths (an
+    entry's absolute file path, a KB's path). Bound here so an in-process
+    invocation is the operator and the local process too, not only one that
+    went through ``main``. Unbound, a caller is treated as a network caller."""
+    from .services.acting import OPERATOR, acting_as, local_process
+
+    ctx.with_resource(acting_as(OPERATOR))
+    ctx.with_resource(local_process(True))
 
 
 def _emit_error(
@@ -226,8 +243,10 @@ register_search_command(app)
 
 @app.command("timeline")
 def timeline(
-    date_from: str = typer.Option(None, "--from", help="Start date (YYYY-MM-DD)"),
-    date_to: str = typer.Option(None, "--to", help="End date (YYYY-MM-DD)"),
+    date_from: str = typer.Option(
+        None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"
+    ),
+    date_to: str = typer.Option(None, "--to", callback=_iso_date, help="End date (YYYY-MM-DD)"),
     min_importance: int = typer.Option(
         1, "--min-importance", min=1, max=10, help="Minimum importance (1-10)"
     ),
@@ -239,7 +258,7 @@ def timeline(
         help="Output format: rich, json, markdown, csv, yaml",
     ),
 ):
-    """Query timeline events."""
+    """Query dated timeline entries with their types and statuses."""
     svc, db = _get_svc()
     try:
         results = svc.get_timeline(
@@ -258,21 +277,7 @@ def timeline(
             typer.echo(formatted)
             return
 
-        table = Table(title="Timeline Events")
-        table.add_column("Date", style="cyan")
-        table.add_column("Title")
-        table.add_column("Imp", justify="right", style="dim")
-        table.add_column("KB", style="dim")
-
-        for evt in results:
-            table.add_row(
-                evt.get("date", ""),
-                evt.get("title", ""),
-                str(evt.get("importance", "")),
-                evt.get("kb_name", ""),
-            )
-
-        console.print(table)
+        console.print(timeline_table(results))
     except (PyriteError, ValueError) as e:
         _emit_error(str(e), output_format)
         raise typer.Exit(1) from None
@@ -302,18 +307,15 @@ def tags_cmd(
     """List tags with counts."""
     svc, db = _get_svc(kb_name, output_format=output_format)
     try:
-        tag_list = svc.get_tags(kb_name=kb_name, limit=limit)
-
-        if prefix:
-            tag_list = [t for t in tag_list if t.get("name", "").startswith(prefix)]
-
-        if not tag_list:
-            console.print("[yellow]No tags found.[/yellow]")
-            return
+        tag_list = svc.get_tags(kb_name=kb_name, limit=limit, prefix=prefix)
 
         formatted = _format_output({"tags": tag_list, "count": len(tag_list)}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            typer.echo(formatted, nl=bool(formatted))
+            return
+
+        if not tag_list:
+            console.print("[yellow]No tags found.[/yellow]")
             return
 
         title = f"Tags (prefix: {prefix})" if prefix else "Tags"

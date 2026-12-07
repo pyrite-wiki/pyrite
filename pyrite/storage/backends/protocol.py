@@ -293,27 +293,6 @@ class SearchBackend(Protocol):
         """In which readable KBs does each id exist? ``{id: [kb, ...]}``, one query."""
         ...
 
-    def get_all_backlinks_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL backlinks targeting entries in a KB, keyed by target entry_id.
-
-        Returns the same per-entry data as get_backlinks() but in a single query.
-        """
-        ...
-
-    def get_all_outlinks_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL outlinks from entries in a KB, keyed by source entry_id.
-
-        Returns the same per-entry data as get_outlinks() but in a single query.
-        """
-        ...
-
-    def get_all_sources_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL sources for entries in a KB, keyed by entry_id.
-
-        Returns the same per-entry data as _get_entry_sources() but in a single query.
-        """
-        ...
-
     def get_graph_data(
         self,
         center: str | None = None,
@@ -360,8 +339,10 @@ class SearchBackend(Protocol):
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
-        """Get tags with counts as dicts."""
+        """Get tag counts, using literal matching or SQL LIKE for the prefix."""
         ...
 
     # ── timeline ─────────────────────────────────────────────────────

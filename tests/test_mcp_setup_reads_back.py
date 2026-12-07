@@ -1861,7 +1861,11 @@ def test_real_claude_code_reads_back_the_entry(env, monkeypatch):
     )
     assert "Args: mcp --tier write" in got.stdout, got.stdout + got.stderr
     assert "User config" in got.stdout, got.stdout
-    assert "Connected" in got.stdout, got.stdout
+    # A client that does not trust the work folder (Claude Code in a cloud
+    # container) reads the entry but does not start it, so it reports "Not
+    # checked" instead of "Connected" (#2201). The args and the scope above
+    # are what this test pins; that the command starts is _verify_starts'.
+    assert "Connected" in got.stdout or "Not checked (folder not trusted" in got.stdout, got.stdout
 
     again = setup("--client", "claude-code", "--tier", "read")
 
@@ -2476,7 +2480,9 @@ def test_tutorial_reads_back_what_was_asked_of_claude(tmp_path):
     assert "claude mcp add" in proc.stderr and "absolute" in proc.stderr
 
 
-@pytest.mark.parametrize("doc", ["docs/getting-started.md", "scripts/run_tutorial.py"])
+@pytest.mark.parametrize(
+    "doc", ["docs/getting-started.md", "docs/mcp-setup.md", "scripts/run_tutorial.py"]
+)
 def test_docs_name_no_path_that_no_client_reads(doc):
     text = (REPO / doc).read_text()
 
@@ -3443,19 +3449,19 @@ def test_real_claude_code_prefers_the_local_scope_entry(env, monkeypatch):
     assert "USER-SCOPE" in get(elsewhere)
 
 
-# -- docs/getting-started.md shows a failed report -----------------------------------
+# -- docs/mcp-setup.md shows a failed report -----------------------------------------
 
-GETTING_STARTED = REPO / "docs" / "getting-started.md"
+MCP_SETUP_DOC = REPO / "docs" / "mcp-setup.md"
 
 
-def test_the_failed_report_in_getting_started_is_what_a_failed_run_prints(env, monkeypatch):
+def test_the_failed_report_in_mcp_setup_doc_is_what_a_failed_run_prints(env, monkeypatch):
     """Acceptance 5 of #690. The page shows what a `failed` client looks like;
     this is that run, with the page's stand-ins for this machine's paths and
     for `claude`'s own words. Following the page (run `by_hand`) puts the
     previous entry back."""
-    text = GETTING_STARTED.read_text()
+    text = MCP_SETUP_DOC.read_text()
     marker = "<!-- mcp-setup: a failed client -->\n```json\n"
-    assert marker in text, "the failed-report example is missing from getting-started.md"
+    assert marker in text, "the failed-report example is missing from mcp-setup.md"
     documented = json.loads(text.split(marker, 1)[1].split("\n```", 1)[0])
     install_fake_claude(env)
     config = seed_claude_json(env, mcpServers={"pyrite": OLD_ENTRY})

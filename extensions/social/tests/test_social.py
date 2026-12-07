@@ -719,3 +719,38 @@ def test_social_limit_accepts_one(command):
     )
 
     assert result.exit_code == 0, result.output
+
+
+# CLI --period validation (#1978)
+
+
+@pytest.mark.parametrize("period", ["bogus", "WEEK"])
+def test_social_top_rejects_unknown_period(period):
+    result = CliRunner().invoke(
+        social_app,
+        ["top", "--period", period],
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "--period" in plain(result.output)
+    assert "week" in plain(result.output)
+    assert "month" in plain(result.output)
+    assert "all" in plain(result.output)
+
+
+def test_social_top_rejects_unknown_period_short_flag():
+    result = CliRunner().invoke(social_app, ["top", "-p", "bogus"])
+
+    assert result.exit_code == 2, result.output
+    assert "--period" in plain(result.output)
+
+
+@pytest.mark.control(reason="Valid periods already work before the fix; preserve valid input.")
+@pytest.mark.parametrize("period", ["week", "month", "all"])
+def test_social_top_accepts_valid_period(period):
+    result = CliRunner().invoke(
+        social_app,
+        ["top", "--period", period],
+    )
+
+    assert result.exit_code == 0, result.output
