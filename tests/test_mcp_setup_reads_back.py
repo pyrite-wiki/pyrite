@@ -1865,7 +1865,7 @@ def test_real_claude_code_reads_back_the_entry(env, monkeypatch):
     # container) reads the entry but does not start it, so it reports "Not
     # checked" instead of "Connected" (#2201). The args and the scope above
     # are what this test pins; that the command starts is _verify_starts'.
-    assert "Connected" in got.stdout or "Not checked (folder not trusted)" in got.stdout, got.stdout
+    assert "Connected" in got.stdout or "Not checked (folder not trusted" in got.stdout, got.stdout
 
     again = setup("--client", "claude-code", "--tier", "read")
 
