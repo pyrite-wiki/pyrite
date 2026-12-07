@@ -1,0 +1,1 @@
+- Web AI chat: stopping an answer before its first token, or asking a new question while one is still waiting, no longer leaves an empty assistant bubble on screen or sends it to the model as an empty reply in the next request's history. (#2228)

@@ -48,6 +48,11 @@ class AIChatStore {
 		this.error = null;
 		this.sources = [];
 
+		// A turn that ended before its first token (stopped, superseded, or a
+		// stream with no tokens) can leave its empty placeholder behind. Drop it
+		// so it is neither shown nor sent as history (#2228).
+		this.dropEmptyReplies();
+
 		// Add user message
 		this.messages = [...this.messages, { role: 'user', content }];
 		// Add empty assistant message to stream into
@@ -107,16 +112,23 @@ class AIChatStore {
 			if (controller.signal.aborted || this.abortController !== controller) return;
 			if (e instanceof DOMException && e.name === 'AbortError') return;
 			this.error = e instanceof Error ? e.message : 'Chat failed';
-			// Remove the empty assistant message on error
-			if (this.messages.length > 0 && this.messages[this.messages.length - 1].content === '') {
-				this.messages = this.messages.slice(0, -1);
-			}
 		} finally {
 			if (onAbort) controller.signal.removeEventListener('abort', onAbort);
+			// Only the current turn may edit messages here. A superseded turn's
+			// placeholder was already dropped by the newer send(), and the last
+			// message now belongs to that newer turn (#2228).
 			if (this.abortController === controller) {
+				this.dropEmptyReplies();
 				this.loading = false;
 				this.abortController = null;
 			}
+		}
+	}
+
+	/** Remove assistant messages that never received a token. */
+	private dropEmptyReplies() {
+		if (this.messages.some(isEmptyReply)) {
+			this.messages = this.messages.filter((m) => !isEmptyReply(m));
 		}
 	}
 
@@ -133,6 +145,10 @@ class AIChatStore {
 		this.error = null;
 		this.entryContext = null;
 	}
+}
+
+function isEmptyReply(m: ChatMessage): boolean {
+	return m.role === 'assistant' && m.content === '';
 }
 
 export const aiChatStore = new AIChatStore();
