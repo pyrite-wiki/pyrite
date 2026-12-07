@@ -589,13 +589,19 @@ jobs:
   # balance, to the step summary. (3) Diff coverage on a PR, from the three
   # shards' coverage files (advisory, as before), kept for verify-red. (4) The
   # merged durations as an artifact: committing it as `.test_durations.gz`
-  # refreshes the balance; nothing depends on that for correctness.
+  # refreshes the balance; nothing depends on that for correctness. (5) Test
+  # cost added by a pull request vs the latest successful `dev` junit at or
+  # before the merge base (advisory, to the step summary; #2117).
   # ===========================================================================
   shard-report:
     needs: [changes, test, collect]
     if: ${{ !cancelled() && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # Read dev CI workflow runs and download base junit artifacts for the PR test-cost summary (#2117).
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -617,6 +623,21 @@ jobs:
       - name: Shard balance
         if: ${{ !cancelled() }}
         run: python scripts/check_shard_union.py balance reports >> "$GITHUB_STEP_SUMMARY" || true
+      - name: PR test cost vs dev base (advisory)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          base_args=()
+          read -r base_run base_sha < <(python scripts/check_shard_union.py base-run --repo "$GH_REPO" --merge-base "HEAD^1" || true) || true
+          if [ -n "${base_run:-}" ]; then
+            if gh run download "$base_run" --pattern 'junit-test-*' --dir base-reports 2>/dev/null; then
+              base_args=(--base base-reports --base-label "dev CI run ${base_run} (${base_sha})")
+            fi
+          fi
+          python scripts/check_shard_union.py cost reports "${base_args[@]}" >> "$GITHUB_STEP_SUMMARY" || true
       - name: Merge the durations
         if: ${{ !cancelled() }}
         run: python scripts/merge_test_durations.py --old .test_durations.gz --out test_durations.gz reports/junit-test-*/.test_durations || true
