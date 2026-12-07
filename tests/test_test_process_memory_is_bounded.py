@@ -118,6 +118,7 @@ def _build_and_drop_app(tmp_path, n):
     return ref
 
 
+@pytest.mark.timeout(600)  # builds and tears down 30 full FastAPI apps (~416 s on CI; #2068)
 def test_apps_a_test_builds_are_freed_after_its_teardown(request, tmp_path):
     # Counts weakrefs to the apps THIS test built, not every FastAPI in the
     # process: another module may hold one of its own apps in a module-level
