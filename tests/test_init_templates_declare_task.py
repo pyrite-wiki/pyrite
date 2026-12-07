@@ -62,7 +62,7 @@ def _init_kb(template: str, tmpdir: Path, config: PyriteConfig, *, builtin_only:
     ):
         result = runner.invoke(
             init_app,
-            ["--template", template, "--path", str(kb_path), "--name", kb_name, "--no-examples"],
+            ["--template", template, "--path", str(kb_path), "--name", kb_name],
         )
     assert result.exit_code == 0, result.output
     return kb_path, kb_name

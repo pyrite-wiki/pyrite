@@ -1732,7 +1732,11 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "optional plugin preset resolution: falls back to built-in templates if plugin loading fails",
     ),
-    ("pyrite/cli/kb_commands.py", "kb_discover"): ("safe", "already registered is not a failure"),
+    ("pyrite/cli/kb_commands.py", "kb_discover"): (
+        "safe",
+        "already registered is not a failure; a KB registered but not indexed is "
+        "named on stderr and exits PARTIAL_EXIT (#1861)",
+    ),
     ("pyrite/cli/mcp_setup_command.py", "_restore_unavailable_reason"): (
         "safe",
         "a probe: malformed entries become a restoration reason, not a successful effect",
@@ -1805,6 +1809,14 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("pyrite/services/file_search.py", "search_kb_files"): ("fixed", "TestSearchFiles"),
     ("pyrite/cli/search_commands.py", "_warn_if_stale"): ("safe", "a probe for a warning"),
+    ("pyrite/cli/context.py", "warn_if_empty_answer_is_stale"): (
+        "safe",
+        "a probe for a warning after an empty answer; the answer is printed already (#1861)",
+    ),
+    ("pyrite/cli/context.py", "_kbs_that_hold"): (
+        "safe",
+        "a KB whose kb.yaml cannot be read is left out of a warning's scope; `kb list` names it",
+    ),
     ("pyrite/cli/search_commands.py", "_run_batch"): (
         "safe",
         "a refused query fills its own slot; exit_unless_whole exits 3 or 1 on any slot",

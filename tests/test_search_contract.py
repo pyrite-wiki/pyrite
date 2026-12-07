@@ -969,6 +969,7 @@ class TestLeanSearchRows:
         out = run_search("immigration", "--format", "json", "--fields", "title,status")
         assert "warning" not in out.stderr
 
+    @pytest.mark.embeddings
     def test_a_variable_key_only_the_rows_carry_is_accepted(self, run_search, vector_leg):
         """Semantic rows from a KB index carry keys (`fips`) no fixed list names."""
         out = run_search(
@@ -1034,6 +1035,7 @@ class TestLeanSearchRows:
 
 
 @pytest.mark.cli
+@pytest.mark.embeddings
 class TestLeanRowsPerMode:
     """The score keys differ per mode; the lean row carries the ones the mode made."""
 

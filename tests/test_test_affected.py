@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_help import plain
+
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "test-affected"
 
 
@@ -367,13 +369,16 @@ class TestFullSuiteFallback:
             "tox.ini",
         ],
     )
-    def test_infrastructure_changes_run_everything(self, repo, path):
+    def test_infrastructure_changes_take_the_reduced_set(self, repo, path):
+        # #2166: the trigger never means the full suite locally; CI has it.
         sel = _select(repo, path)
-        assert sel.full is not None and path in sel.full
+        assert sel.full is None
+        assert sel.reduced is not None and path in sel.reduced
 
-    def test_helper_imported_by_many_tests_runs_everything(self, repo):
+    def test_helper_imported_by_many_tests_takes_the_reduced_set(self, repo):
         sel = _select(repo, "tests/helpers.py", helper_threshold=1)
-        assert sel.full is not None and "tests/helpers.py" in sel.full
+        assert sel.full is None
+        assert sel.reduced is not None and "tests/helpers.py" in sel.reduced
 
     def test_helper_imported_by_few_tests_selects_its_importers(self, repo):
         sel = _select(repo, "tests/helpers.py", helper_threshold=5)
@@ -505,7 +510,7 @@ class TestPytestArgs:
         assert "tests/test_core_module.py" in args
 
     def test_full_run_is_tests_and_extensions(self, repo):
-        sel = _select(repo, "conftest.py")
+        sel = ta.Selection(files={}, core=[], full="--full")
         args = ta.pytest_args(sel, workers=2)
         assert args[:2] == ["-n", "2"]
         assert "tests/" in args and "extensions/" in args
@@ -703,7 +708,7 @@ class TestCLI:
 
     def test_explain_names_the_fallback(self, repo):
         out = self._run(repo, "--explain", "--files", "tests/conftest.py")
-        assert "full suite" in out.stdout and "tests/conftest.py" in out.stdout
+        assert "reduced set" in out.stdout and "tests/conftest.py" in out.stdout
 
     def test_run_dry_run_shows_the_pytest_command_with_four_workers(self, repo):
         out = self._run(repo, "--run", "--dry-run", "--files", "pyrite/b.py")
@@ -782,6 +787,102 @@ class TestCLI:
         out = self._run(repo, "--run", "--dry-run", "--full", "-n", "3", "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
         assert "pytest -n 3 tests/ extensions/" in out.stdout
+
+
+class TestReducedFallback:
+    """#2166: the local check finishes or hands off to CI; it is never the
+    full suite unless asked for."""
+
+    def _run(self, repo: Path, *args: str, **env) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(repo), *args],
+            capture_output=True,
+            text=True,
+            env={**os.environ, **env},
+            timeout=120,
+        )
+
+    def test_own_conftest_change_runs_collection_core_and_selection(self, repo):
+        out = self._run(repo, "--run", "--dry-run", "--files", "tests/conftest.py", "pyrite/b.py")
+        assert out.returncode == 0, out.stderr
+        commands = out.stdout.strip().splitlines()
+        assert len(commands) == 2, out.stdout
+        collect, run = commands
+        assert (
+            "--collect-only" in plain(collect) and "tests/" in collect and "extensions/" in collect
+        )
+        assert "--collect-only" not in plain(run)
+        assert "tests/test_b.py" in run and "tests/test_core_module.py" in run
+        assert "tests/ extensions/" not in run
+
+    def test_the_left_to_ci_line_is_printed(self, repo):
+        out = self._run(repo, "--run", "--dry-run", "--files", "tests/conftest.py")
+        assert "left to CI" in out.stderr
+        assert "tests/conftest.py" in out.stderr
+
+    def test_push_full_env_still_selects_everything(self, repo):
+        out = self._run(repo, "--run", "--dry-run", "--files", "pyrite/b.py", PYRITE_PUSH_FULL="1")
+        assert out.returncode == 0, out.stderr
+        assert "tests/ extensions/" in out.stdout
+        assert "--collect-only" not in plain(out.stdout)
+        assert "left to CI" not in out.stderr
+
+    def test_a_plain_selection_prints_no_left_to_ci_line(self, repo):
+        out = self._run(repo, "--run", "--dry-run", "--files", "pyrite/b.py")
+        assert "left to CI" not in out.stderr
+        assert "--collect-only" not in plain(out.stdout)
+
+
+class TestMergeFromDev:
+    """A merge of dev into a branch is judged by the branch's own change."""
+
+    @pytest.fixture
+    def merged(self, repo):
+        _git(repo, "init", "-q", "-b", "dev")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", "base")
+        _git(repo, "checkout", "-qb", "feature/x")
+        (repo / "pyrite" / "b.py").write_text("def func():\n    return 2\n")
+        _git(repo, "commit", "-qam", "own change")
+        old_tip = _git(repo, "rev-parse", "HEAD").strip()
+        _git(repo, "checkout", "-q", "dev")
+        (repo / "tests" / "conftest.py").write_text(
+            (repo / "tests" / "conftest.py").read_text() + "\n# dev changed this\n"
+        )
+        _git(repo, "commit", "-qam", "dev changes conftest")
+        _git(repo, "checkout", "-q", "feature/x")
+        _git(repo, "merge", "-q", "--no-edit", "dev")
+        return repo, old_tip, _git(repo, "rev-parse", "HEAD").strip()
+
+    def _hook_run(self, repo, from_ref, to_ref, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(repo), "--run", "--dry-run", *args],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PRE_COMMIT_FROM_REF": from_ref,
+                "PRE_COMMIT_TO_REF": to_ref,
+            },
+            timeout=120,
+        )
+
+    def test_conftest_that_came_from_dev_runs_no_full_suite(self, merged):
+        repo, old_tip, tip = merged
+        out = self._hook_run(repo, old_tip, tip)
+        assert out.returncode == 0, out.stderr
+        assert "--collect-only" not in plain(out.stdout)
+        assert "tests/ extensions/" not in out.stdout
+        assert "left to CI" not in out.stderr
+
+    def test_conftest_changed_by_the_branch_itself_still_triggers(self, merged):
+        repo, _, _ = merged
+        conftest = repo / "tests" / "conftest.py"
+        conftest.write_text(conftest.read_text() + "\n# branch edit\n")
+        _git(repo, "commit", "-qam", "own conftest change")
+        tip = _git(repo, "rev-parse", "HEAD").strip()
+        out = self._hook_run(repo, _git(repo, "rev-parse", "HEAD~1").strip(), tip)
+        assert "left to CI" in out.stderr
 
 
 class TestThisRepository:

@@ -1065,7 +1065,7 @@ A refusal is JSON by default and one `ERROR [CODE]: message` line under `--forma
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./notes --name notes --no-examples
+pyrite init -t empty -p ./notes --name notes
 mkdir typed && printf 'name: typed\ntypes:\n  ticket:\n    description: A ticket\n    fields:\n      kind:\n        type: select\n        options: [bug, feature]\n' > typed/kb.yaml
 pyrite kb add ./typed --name typed
 pyrite create -k notes -t note --title "Hello" --body "First."
@@ -1103,7 +1103,7 @@ pyrite link hello nope -k notes
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./more --name more --no-examples
+pyrite init -t empty -p ./more --name more
 pyrite create -k more -t note --title "Hello" --body "Elsewhere."
 ```
 
@@ -1633,6 +1633,31 @@ pending changes. A REST write by a granted user to a read-only
 `landing: review` KB is `403` `KB_READ_ONLY` too, and makes no worktree,
 branch or worktree record on the way. Resetting a read-only KB's worktree
 (`POST /api/worktree/reset`) and rejecting its submission stay possible.
+
+## An index that has not read the files: `kb discover --add` and empty `sw` lists
+
+The registry and the index are per machine; `kb.yaml` and the entry files are
+in git (#1861).
+
+- **`pyrite kb discover --add`** registers each KB it found that is not yet
+  registered, with the type its `kb.yaml` `kb_type` names (`generic` when it
+  names none), and then indexes it. The answer keeps its one key,
+  `discovered`. A row for a KB this run added also carries `entries_indexed`
+  (an integer). When indexing that KB failed, the row carries
+  `entries_indexed: 0` and `indexing_error` (the reason), stderr names
+  `pyrite index sync -k <kb>`, and the exit code is `3` (partial): the KB stays
+  registered. Rows for KBs already registered are unchanged.
+- **An empty `pyrite sw` list** (`adrs`, `backlog`, `epics`, `standards`,
+  `validations`, `conventions`, `milestones`, `review-queue`, `components`)
+  keeps its shape: `[]` in JSON, its "No ... found." line in rich. It is
+  then checked with the staleness probe `pyrite search` runs, over the KBs
+  the read covered (the `-k` KB; without `-k`, the KBs whose `kb.yaml`
+  declares, or whose KB type's plugin supplies, the listed type). When a file
+  of one of them is newer than its index (a KB registered and never indexed,
+  or edited since), stderr carries `Warning: index may be stale for: <kb>
+  ... run pyrite index sync to refresh.`, the line `search` prints. A KB with
+  no entry files, or a fresh index, adds nothing. (Maintainer decision on
+  #2158: stdout never changes shape.)
 
 ## Repo endpoint success bodies
 

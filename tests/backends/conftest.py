@@ -20,6 +20,7 @@ and it needs no second container.
 """
 
 import os
+import socket
 import tempfile
 from pathlib import Path
 
@@ -97,10 +98,66 @@ def _teardown_postgres(engine, session):
     engine.dispose()
 
 
-def _require_pg():
-    """Skip only when Postgres was never configured for this run."""
-    if not _pg_url():
+_PG_PROBE: dict[str, str | None] = {}
+_PG_PROBE_SECONDS = 3
+
+
+def _pg_probe(url: str) -> str | None:
+    """One connect probe per session: why nothing answers at ``url``, or None.
+
+    Only "refused / unreachable / silent for a few seconds" is caught, at the
+    socket. A server that answers and then misbehaves is not this function's
+    business: that stays a failure in the test (see ``_setup_pg_backend``).
+    """
+    if url in _PG_PROBE:
+        return _PG_PROBE[url]
+    from sqlalchemy.engine import make_url
+
+    parsed = make_url(url)
+    # libpq's own order: the URL, then ?host=/?port= (a socket directory
+    # lives there), then PGHOST/PGPORT, then localhost:5432.
+    host = parsed.host or parsed.query.get("host") or os.environ.get("PGHOST") or "localhost"
+    port = parsed.port or int(parsed.query.get("port") or os.environ.get("PGPORT") or 5432)
+    if isinstance(host, tuple):
+        host = host[0]
+    try:
+        if host.startswith("/"):  # unix socket directory
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(_PG_PROBE_SECONDS)
+                sock.connect(f"{host}/.s.PGSQL.{port}")
+        else:
+            socket.create_connection((host, port), timeout=_PG_PROBE_SECONDS).close()
+        reason = None
+    except TimeoutError:
+        reason = "timed out"
+    except OSError as exc:
+        reason = "connection refused" if isinstance(exc, ConnectionRefusedError) else str(exc)
+    _PG_PROBE[url] = reason
+    return reason
+
+
+def _pg_required() -> bool:
+    """CI, or PYRITE_REQUIRE_PG=1, says Postgres tests must run: a dead
+    server there is a failure, never a skip (a green gate with none run)."""
+    return os.environ.get("CI", "").lower() in {"1", "true", "yes"} or os.environ.get(
+        "PYRITE_REQUIRE_PG", ""
+    ).lower() in {"1", "true", "yes"}
+
+
+def _require_pg() -> str:
+    """The Postgres test URL, after the one probe every Postgres test goes
+    through. Unset: skip. Set but nothing answers: skip locally with the
+    reason, fail where Postgres is required."""
+    url = _pg_url()
+    if not url:
         pytest.skip("PYRITE_TEST_PG_URL not set")
+    reason = _pg_probe(url)
+    if reason:
+        message = f"Postgres at PYRITE_TEST_PG_URL is not answering ({reason})"
+        if _pg_required():
+            pytest.fail(message + "; Postgres is required in this run (CI), so this fails")
+        pytest.skip(message)
+    return url
 
 
 def _setup_pg_backend(*kbs):

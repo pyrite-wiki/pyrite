@@ -31,16 +31,20 @@ change the world come after every check:
                        labelled `release-blocker`; the private fixes
                        repository's `dev` (`--private-remote`, default
                        `security`) holds no change the SHA lacks
-  b. ci             -- the commit is VERIFIED: the REQUIRED checks for that
-                       exact SHA concluded `success` (default `gate`;
-                       `--require-check` to change it; exact names, runs
-                       from the GitHub Actions app only, `skipped` is not
-                       success, and every workflow run that ran the check
-                       on this SHA must be green). The definition is
+  b. ci             -- the commit is VERIFIED, and smoke tested: the
+                       REQUIRED checks for that exact SHA concluded `success`
+                       (default `gate, smoke`; `--require-check` to change it;
+                       exact names, runs from the GitHub Actions app only,
+                       `skipped` is not success, and every workflow run that
+                       ran the check on this SHA must be green). `smoke` runs
+                       only after the merge to `dev`, so the merge queue's
+                       skipped `smoke` on the same SHA counts as no run: one
+                       must still have run, and passed. The definition is
                        scripts/verified_commit.py, shared with the pre-push
-                       hook. Checks not named are advisory and never block --
-                       the breadth jobs that run after the merge gate must not
-                       hold a tag. Never starts a run; waits, with `--wait-ci`.
+                       hook, which requires `gate` alone. Checks not named are
+                       advisory and never block -- the other breadth jobs must
+                       not hold a tag. Never starts a run; waits, with
+                       `--wait-ci`.
   b2. push rehearsal -- what THIS MACHINE's pre-push hook will do for the
                        pushes step d makes, asked of the hook's own decision
                        (`scripts/test-affected --preflight`) with the hook's
@@ -133,11 +137,17 @@ MAINTAINER = "markramm"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$")
 
-# The checks a release waits on, by name -- the ones that make a commit
-# VERIFIED. The definition is scripts/verified_commit.py and nowhere else: the
-# pre-push hook reads the same one, so the hook and this script cannot
-# disagree about whether the commit being pushed has been tested.
-DEFAULT_REQUIRED_CHECKS = verified_commit.REQUIRED_CHECKS
+# Checks CI runs only after the merge to `dev` (ci.yml: `smoke`'s `if`). A
+# release waits on them too (#1454); the pre-push hook cannot, because the
+# commit being pushed has none yet.
+POST_MERGE_CHECKS = ("smoke",)
+
+# The checks a release waits on, by name: the ones that make a commit VERIFIED,
+# plus the post-merge ones. The definition of verified is
+# scripts/verified_commit.py and nowhere else: the pre-push hook reads the same
+# one, so the hook and this script cannot disagree about whether the commit
+# being pushed has been tested.
+DEFAULT_REQUIRED_CHECKS = (*verified_commit.REQUIRED_CHECKS, *POST_MERGE_CHECKS)
 
 # The commonest case is "I just merged to dev, CI is running". Defaulting to no
 # wait made that an immediate failure and a re-run, which teaches the
@@ -852,7 +862,9 @@ def commit_verdict(
 ) -> verified_commit.Verdict:
     """Is this commit verified? Asked of GitHub through this module's one
     subprocess seam, so the tests' `_check_output` answers it."""
-    return verified_commit.verdict_for(sha, slug, lambda cmd: _check_output(cmd), required)
+    return verified_commit.verdict_for(
+        sha, slug, lambda cmd: _check_output(cmd), required, post_merge=POST_MERGE_CHECKS
+    )
 
 
 def check_no_release_blockers(prs: list[dict]) -> None:
@@ -1339,10 +1351,9 @@ def step_ci(ctx: Context) -> None:
             raise ReleaseError(_not_green_message(ctx.sha, verdict))
         if verdict.state == CI_MISSING:
             raise ReleaseError(
-                f"no run of {', '.join(required)} exists for {ctx.sha[:12]} "
-                f"({verdict.detail}). Push the "
-                "commit to dev and let CI run -- this script never starts one, because "
-                "a run it started is not the run the merge gate saw."
+                f"{verdict.detail}. Push the commit to dev and let CI run (if that "
+                "run has only just started, run this again) -- this script never "
+                "starts one, because a run it started is not the run the merge gate saw."
             )
         if verdict.state != CI_PENDING:
             # The lookup failed, or answered with something that cannot be
@@ -1989,8 +2000,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="a check that must be green before the tag, by its exact name "
         "(a matrix leg is `test (3.12)`, not `test`). Repeatable. "
         f"Default: {', '.join(DEFAULT_REQUIRED_CHECKS)}. Checks NOT named here are "
-        "advisory and never block the release -- that is deliberate for the breadth "
-        "jobs that run after the merge gate.",
+        "advisory and never block the release -- that is deliberate for the other "
+        "breadth jobs.",
     )
     parser.add_argument(
         "--wait-ci",

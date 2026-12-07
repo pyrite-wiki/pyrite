@@ -12,6 +12,10 @@ import pytest
 
 st = pytest.importorskip("sentence_transformers")
 
+# Every test here exercises the real model; the suite's autouse guard lets a
+# marked test load it, and the test job lifts HF_HUB_OFFLINE for it (#2065).
+pytestmark = pytest.mark.embeddings
+
 
 from pyrite.config import KBType  # noqa: E402
 from pyrite.services.embedding_service import (  # noqa: E402
