@@ -267,6 +267,16 @@ wrong.
 `scripts/test-affected` picks tests by what a change can reach, not by size.
 Tests carry no size marker yet.
 
+**User-KB compatibility fixtures (`tests/fixtures/user-kbs/`)**
+
+`tests/fixtures/user-kbs/<release-or-shape>/` holds on-disk `kb.yaml` and entry
+files written by earlier releases or by hand (`#2073`).
+`tests/test_user_kb_upgrade_fixtures.py` discovers every subdirectory
+containing a `kb.yaml` and exercises `index sync`, `index health`, `orient`,
+schema export (`kb schema show` and MCP `kb_schema`), `search`, and `get`
+through the real wiring. When fixing a bug caused by an existing user file
+shape, add a fixture directory there rather than writing a one-off test.
+
 **Everything**
 
 Measured gate snapshots are recorded in [#1045](https://github.com/pyrite-wiki/pyrite/issues/1045)
