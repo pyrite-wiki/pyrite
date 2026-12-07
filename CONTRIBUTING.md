@@ -652,8 +652,14 @@ you before CI does. A source-only change selects none of them. See why with
 | `TestNoTestReadsAFragmentByName` (`tests/test_changelog_fragments.py`) | reads a `changelog.d/` fragment by name | fragments are deleted at release; build the text in the test |
 | `test_no_file_adds_a_site` and `test_the_baseline_only_comes_down_from_the_merge_base` (`tests/test_production_wiring_guard.py`) | overrides `get_db` in `dependency_overrides` or patches `load_config` more than `tests/production_wiring_baseline.txt` allows for that file; or a baseline line is added or raised against the merge base with `origin/dev` | use the world (`make_client`, `rest_api_env`, `cli_world`, `tests/_world.py`); never raise a line. A file that dropped below its line passes; the weekly tighten job lowers it (ADR-0054) |
 
-Adding a guard: mark each scanning function `@pytest.mark.guard`, add its row
-here, and keep it cheap (these run on every push that touches a test).
+Adding a guard: mark each scanning function `@pytest.mark.guard`, add it to
+`tests/pins_surface.py` and the table above, and keep it cheap (these run on
+every push that touches a test).
+
+`tests/pins_surface.py` is the complete list of protected tests and baseline
+files across all four kinds — guards, ratchet tables (and their shrink-only
+baselines), goldens and schema snapshots, and source-reading contract tests —
+along with the edit each kind allows.
 
 ### Regenerating goldens
 
