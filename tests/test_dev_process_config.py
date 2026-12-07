@@ -211,18 +211,18 @@ class TestExtensionsLintParity:
 
     The commit-stage ruff hook already covers extensions/ -- the first person
     to touch one file there inherited the whole extension's lint debt in an
-    unrelated commit (2026-09-17). CI's ruff step covered pyrite/ tests/ only,
+    unrelated commit (2026-09-17). CI's ruff step (now the `lint` job, #2071) covered pyrite/ tests/ only,
     so a PR could go green with extensions/ lint errors a local commit would
     have blocked. See
     kb/backlog/done/ci-parity-lint-extensions-and-enforce-the-fix-needs-a-test-rule.md.
     """
 
     def test_ruff_check_covers_extensions(self, ci):
-        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["test"]["steps"])
+        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
         assert "ruff check pyrite/ tests/ extensions/" in runs, runs
 
     def test_ruff_format_check_covers_extensions(self, ci):
-        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["test"]["steps"])
+        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
         assert "ruff format --check pyrite/ tests/ extensions/" in runs, runs
 
 
@@ -791,9 +791,20 @@ class TestCloudSessionSetup:
     def test_the_repo_ships_only_the_contributor_skills_and_no_loop_agents(self):
         # The maintainer's orchestration loop (conductor, meta-conductor, the
         # loop agents) lives outside the repo; a second copy here drifted from
-        # the real one (#244). What stays is what a contributor's agent loads.
+        # the real one (#244). What stays is what a contributor's agent loads,
+        # plus the two public research skills the tutorial teaches (#1661,
+        # Decision 2; #1665): worked examples written for it, not a copy of
+        # the maintainer's loop.
         skills = {p.name for p in (REPO / ".claude" / "skills").iterdir() if p.is_dir()}
-        assert skills == {"pyrite-dev", "kb", "software-kb", "extension-builder", "kb-lifecycle"}
+        assert skills == {
+            "pyrite-dev",
+            "kb",
+            "software-kb",
+            "extension-builder",
+            "kb-lifecycle",
+            "kb-research-worker",
+            "kb-research-conductor",
+        }
         assert not (REPO / ".claude" / "agents").exists()
 
     def test_the_external_loops_default_log_dir_stays_gitignored(self):
@@ -1857,6 +1868,7 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
             "changes",
             "kb",
             "lock",
+            "lint",
             "test",
             "shard-report",
             "frontend",

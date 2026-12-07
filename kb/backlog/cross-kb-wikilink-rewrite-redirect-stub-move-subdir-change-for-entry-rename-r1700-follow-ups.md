@@ -18,11 +18,11 @@ Follow-up from r1700 rename-move-support, which landed the same-KB slice: file r
 
 Remaining ticket asks for this fire to cover:
 
-1. **Cross-KB wikilink rewrite.** Today's same-KB slice only rewrites links in the renaming KB. The ticket calls out cross-KB wikilinks ('rewrite all [[old-id]] wikilinks across every KB in the pyrite index'). Implementation: iterate every KBConfig in config.knowledge_bases and run the rewrite. Add a flag --cross-kb that defaults to True (the point of the feature) but is bypassable.
+1. **Cross-KB wikilink rewrite.** Today's same-KB slice only rewrites links in the renaming KB. The ticket calls out cross-KB wikilinks ('rewrite all `[[old-id]]` wikilinks across every KB in the pyrite index'). Implementation: iterate every KBConfig in config.knowledge_bases and run the rewrite. Add a flag --cross-kb that defaults to True (the point of the feature) but is bypassable.
 
 2. **Redirect-stub creation.** Ticket spec: when --redirect (default true), leave a stub at the old path with frontmatter:
      id: <old-id>
-     title: Redirected: see [[new-id]]
+     title: Redirected: see `[[new-id]]`
      type: redirect
      status: redirect
      redirect_to: <new-id>

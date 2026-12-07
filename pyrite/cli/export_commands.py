@@ -1,6 +1,8 @@
 """Export commands — export KB entries to external formats."""
 
+import contextlib
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,29 +12,64 @@ from rich.markup import escape
 from pyrite.cli.output import cli_console, path_line
 
 from ..cli.context import cli_context
-from ..exceptions import EntryLoadError
+from ..exceptions import EntryLoadError, UnsafeDestinationError
 from ..services.access_policy import UNSCOPED
-from ..utils.errors import exit_unless_whole
+from ..utils.errors import cli_error_from, exit_unless_whole
 from ..utils.frontmatter import Frontmatter, split_frontmatter
 
 if TYPE_CHECKING:
     from ..models.base import Entry
 
 logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _refused_destination_exits() -> Iterator[None]:
+    """A link at an output path (UNSAFE_DESTINATION) ends the command as the
+    CLI's error shape, not a traceback."""
+    try:
+        yield
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, "rich")
+
+
 console = cli_console()
 
 export_app = typer.Typer(help="Export KB entries to external formats")
 
 
-def _resolve_target(target: str | None, valid: tuple[str, ...]) -> str:
-    """The export target from ``--target``.
+def _legacy_format_option():
+    """`--format`/`-f` named the export target until #873 gave `--format` to the
+    shared output option (ADR-0046). Kept as a hidden alias until 0.27."""
+    return typer.Option(None, "--format", "-f", hidden=True)
 
-    A value the command cannot produce is a usage error (exit 2), before
-    anything is written. The first of ``valid`` is the default.
+
+def _resolve_target(target: str | None, legacy_format: str | None, valid: tuple[str, ...]) -> str:
+    """The export target, from `--target` or its deprecated alias `--format`/`-f`.
+
+    Both given with different values is a usage error (exit 2); the old spelling
+    alone warns once on stderr (the deprecation pattern of #303). A value the
+    command cannot produce is a usage error too, before anything is written.
+    The first of ``valid`` is the default.
     """
-    if target is not None and target not in valid:
-        raise typer.BadParameter(f"unknown target {target!r}; valid targets: {', '.join(valid)}.")
-    return target if target is not None else valid[0]
+    if legacy_format is not None and target is not None and target != legacy_format:
+        raise typer.BadParameter(
+            f"--target {target} and --format {legacy_format} disagree; "
+            "use --target only (--format is deprecated)."
+        )
+    for given in (target, legacy_format):
+        if given is not None and given not in valid:
+            raise typer.BadParameter(
+                f"unknown target {given!r}; valid targets: {', '.join(valid)}."
+            )
+    if legacy_format is None:
+        return target if target is not None else valid[0]
+    typer.echo(
+        "Warning: --format/-f on `pyrite export` is deprecated and will be removed in "
+        f"0.27; use --target {legacy_format}.",
+        err=True,
+    )
+    return legacy_format
 
 
 @export_app.command("collection")
@@ -53,6 +90,7 @@ def export_collection(
     target: str = typer.Option(
         None, "--target", help="Export target (currently: notebooklm; the default)"
     ),
+    legacy_format: str = _legacy_format_option(),
 ):
     """Export a collection of KB entries for NotebookLM.
 
@@ -70,7 +108,7 @@ def export_collection(
         # Bundle into fewer files for large collections
         pyrite export collection my-collection --bundle by-type
     """
-    _resolve_target(target, ("notebooklm",))
+    _resolve_target(target, legacy_format, ("notebooklm",))
 
     from ..models.base import Entry
     from ..renderers.notebooklm import BundleStrategy, SourceMode
@@ -206,13 +244,14 @@ def export_collection(
 
         # Export
         export_title = title or f"Export: {collection_id}"
-        result = ExportService.export_collection_entries(
-            entries=entries,
-            output_dir=output,
-            bundle_strategy=bundle_strategy,
-            source_mode=source_mode,
-            title=export_title,
-        )
+        with _refused_destination_exits():
+            result = ExportService.export_collection_entries(
+                entries=entries,
+                output_dir=output,
+                bundle_strategy=bundle_strategy,
+                source_mode=source_mode,
+                title=export_title,
+            )
 
         console.print(
             f"[green]Exported {_count(result['entries_exported'], 'entry', 'entries')}[/green]"
@@ -230,6 +269,7 @@ def export_site(
     target: str = typer.Option(
         None, "--target", help="Site target (currently: quartz; the default)"
     ),
+    legacy_format: str = _legacy_format_option(),
     exclude_types: str = typer.Option(
         None, "--exclude-types", help="Comma-separated entry types to exclude"
     ),
@@ -261,7 +301,7 @@ def export_site(
         pyrite export site -k my-kb -o ./my-site \\
             --exclude-types backlog_item,note --exclude-status draft,done
     """
-    _resolve_target(target, ("quartz",))
+    _resolve_target(target, legacy_format, ("quartz",))
 
     from ..renderers.quartz import export_site as quartz_export
     from ..renderers.quartz import scaffold_quartz_project
@@ -279,7 +319,8 @@ def export_site(
 
         # Scaffold project if --init
         if init:
-            scaffolded = scaffold_quartz_project(output, kb_name=kb_config.name)
+            with _refused_destination_exits():
+                scaffolded = scaffold_quartz_project(output, kb_name=kb_config.name)
             for f in scaffolded:
                 console.print(path_line("  Created ", f, style="dim"))
 
@@ -316,14 +357,17 @@ def export_site(
         content_dir = (
             output / "content" if init or (output / "quartz.config.ts").exists() else output
         )
-        result = quartz_export(
-            entries=entries,
-            output_dir=content_dir,
-            kb_name=kb_config.name,
-            kb_description=kb_config.description,
-            exclude_types=type_filter,
-            exclude_statuses=status_filter,
-        )
+        with _refused_destination_exits():
+            result = quartz_export(
+                entries=entries,
+                output_dir=content_dir,
+                kb_name=kb_config.name,
+                kb_description=kb_config.description,
+                exclude_types=type_filter,
+                exclude_statuses=status_filter,
+                # The folder the operator chose: a link at content/ is refused.
+                inside=output,
+            )
 
         console.print(
             f"[green]Exported {_count(result['entries_exported'], 'entry', 'entries')}[/green]"

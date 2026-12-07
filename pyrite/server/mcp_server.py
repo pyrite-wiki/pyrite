@@ -23,6 +23,7 @@ from pydantic import AnyUrl
 from ..config import PyriteConfig, load_config
 from ..exceptions import (
     AccessDenied,
+    BrandingInvalidError,
     ConfigError,
     ConflictError,
     EntryLoadError,
@@ -34,8 +35,10 @@ from ..exceptions import (
     KBProtectedError,
     KBReadOnlyError,
     KBUnreadableError,
+    NotAGitRepoError,
     PyriteError,
     QuerySyntaxError,
+    QueryTooLongError,
     StorageError,
     ValidationError,
     public_attribute,
@@ -75,7 +78,13 @@ from ..services.read_shaping import project_fields
 from ..services.write_target import binding, current_target, session_for_call
 from ..storage.database import PyriteDB
 from ..storage.index import IndexManager
-from ..utils.kb_files import KB_YAML_REFUSALS
+from ..utils.kb_files import (
+    KB_YAML_REFUSALS,
+    config_roots,
+    kb_path_for_caller,
+    location_for_caller,
+    placed,
+)
 from .mcp_rate_limiter import MCPRateLimiter
 from .tool_schemas import CORE_TOOL_NAMES
 
@@ -123,6 +132,95 @@ def _project_fields(entry: dict, fields: list[str] | None) -> dict:
             if key in entry:
                 out[key] = entry[key]
     return out
+
+
+# ADR-0037 theme 2 (maintainer decision, 2026-09-25): "one code per
+# exception, and REST's code wins. For one release, MCP keeps emitting its
+# current code in a legacy_error_code field, then switches." (Removal: 0.27.)
+# Codes now live on the exception classes (``pyrite.exceptions``) -- REST's spelling, since
+# REST's is the more specific one where the two transports used to disagree.
+#
+# This table and _legacy_mcp_code() below reproduce *exactly* what this
+# module computed before this theme (the old _DOMAIN_ERROR_CODES lookup,
+# most-specific-first via isinstance, falling back to the class's own old
+# error_code attribute, and finally to "REQUEST_REFUSED") -- kept only to
+# detect where that disagrees with the class's new code and populate
+# ``legacy_error_code`` until 0.27. It is not consulted for the code
+# MCP reports going forward (``exc.error_code`` is). A hand-picked list of
+# "the codes that changed" was tried first and missed cases (FrontmatterError,
+# TruncatedBodyError, PluginError, StorageError -- anything that used to fall
+# through to the REQUEST_REFUSED fallback or inherit a base class's old
+# literal); replaying the actual old algorithm cannot miss one.
+_LEGACY_DOMAIN_ERROR_CODES: tuple[tuple[type[PyriteError], str], ...] = (
+    (EntryNotFoundError, "NOT_FOUND"),
+    (KBNotFoundError, "NOT_FOUND"),
+    (KBReadOnlyError, "READ_ONLY"),
+    (KBProtectedError, "KB_PROTECTED"),
+    (QuerySyntaxError, "QUERY_SYNTAX"),
+    (QueryTooLongError, "QUERY_TOO_LONG"),
+    (ValidationError, "VALIDATION_FAILED"),
+    (ConfigError, "CONFIG_ERROR"),
+    (BrandingInvalidError, "BRANDING_INVALID"),
+)
+#: The literal ``error_code`` every ``PyriteError`` subclass carried before
+#: this theme gave classes without their own a code at all (ADR-0037 theme
+#: 2). Anything not listed here had no class-level code pre-theme.
+_LEGACY_OWN_ERROR_CODE: dict[str, str] = {
+    "ValidationError": "VALIDATION_FAILED",
+    "UndeclaredTypeError": "UNDECLARED_TYPE",
+    "EntryExistsError": "ENTRY_EXISTS",
+    "SchemaViolationError": "SCHEMA_VIOLATION",
+    "InvalidGitRefError": "INVALID_REF",
+    "QuerySyntaxError": "QUERY_SYNTAX",
+    "QueryTooLongError": "QUERY_TOO_LONG",
+    "ClipperBlockedHostError": "CLIPPER_BLOCKED_HOST",
+    "LastAdminError": "LAST_ADMIN",
+}
+
+
+#: Classes ADR-0037 theme 2 introduces (``exceptions.AccessDenied`` and its
+#: subclasses). Never raised by any surface before this theme -- theme 1/3b's
+#: job -- so there is no old MCP behaviour to disagree with, and no
+#: ``legacy_error_code`` should be reported for them even though they are
+#: not explicitly in the tables above either.
+_NEW_IN_THIS_THEME = frozenset(
+    {
+        "AccessDenied",
+        "NotAuthenticated",
+        "Forbidden",
+        "AmbiguousEntryError",
+        # #795: QA refusals no MCP surface raised before, so there is no old
+        # code to carry either.
+        "InvalidQATierError",
+        "AINotConfiguredError",
+        "EvaluationFailedError",
+        "KBUnreadableError",
+        # ADR-0044 §1 (2026-10-20): a refusal no surface raised before.
+        "LandingRefusedError",
+    }
+)
+
+
+def _legacy_mcp_code(exc: PyriteError) -> str | None:
+    """What this module would have reported for ``exc`` before this theme,
+    or ``None`` for a class this theme introduces (see ``_NEW_IN_THIS_THEME``).
+
+    Walks the exception's own MRO up to (and including) ``PyriteError`` so a
+    subclass with no code of its own inherits its nearest ancestor's old
+    literal, exactly as plain attribute lookup did before this theme.
+    """
+    for klass in type(exc).__mro__:
+        name = klass.__name__
+        if name in _NEW_IN_THIS_THEME:
+            return None
+        if name in _LEGACY_OWN_ERROR_CODE:
+            return _LEGACY_OWN_ERROR_CODE[name]
+        if klass is PyriteError:
+            break
+    for t, c in _LEGACY_DOMAIN_ERROR_CODES:
+        if isinstance(exc, t):
+            return c
+    return "REQUEST_REFUSED"
 
 
 def _safe_message(exc: Exception) -> str:
@@ -238,19 +336,45 @@ def _error(
     *,
     suggestion: str | None = None,
     retryable: bool = False,
+    legacy_error_code: str | None = None,
 ) -> dict:
     """Build a structured error response for MCP tools."""
     r: dict = {"error": message, "error_code": code, "retryable": retryable}
     if suggestion:
         r["suggestion"] = suggestion
+    if legacy_error_code is not None:
+        r["legacy_error_code"] = legacy_error_code
     return r
+
+
+def _with_old_kb_update_code(refusal: dict) -> dict:
+    """``kb_update``'s ``legacy_error_code`` for a class its old handler never
+    named: ``UPDATE_FAILED``, the one code it answered every such failure
+    with (its ``except PyriteError`` catch-all), kept until 0.27 (ADR-0037
+    theme 2). ``_refusal`` alone would carry the module-wide fallback
+    ``REQUEST_REFUSED``, a code ``kb_update`` never gave (#990)."""
+    refusal["legacy_error_code"] = "UPDATE_FAILED"
+    return refusal
 
 
 def _refusal(exc: PyriteError, *, already_logged: bool = False) -> dict:
     """Map a service refusal to the MCP envelope.
 
     The code is the exception class's own (``exc.error_code`` -- every
-    ``PyriteError`` carries one; see ``pyrite.exceptions``).
+    ``PyriteError`` carries one; see ``pyrite.exceptions``) -- REST's more
+    specific spelling where REST and MCP used to disagree (``ENTRY_NOT_FOUND``
+    replacing ``NOT_FOUND``, etc.), or the one spelling REST, MCP and the CLI
+    already agreed on where they did not (the base ``ValidationError``:
+    conductor decision, fix round 1 -- the write pipeline's documented
+    ``VALIDATION_FAILED`` wins over the central handler's less-visited
+    ``VALIDATION_ERROR``). Where the class's code differs from what MCP used
+    to report for this class (``_legacy_mcp_code``, replaying the old
+    ``_LEGACY_DOMAIN_ERROR_CODES``/``_LEGACY_OWN_ERROR_CODE`` lookup), the old
+    code is carried until 0.27 in ``legacy_error_code`` so an existing
+    MCP caller matching on the old string is not broken outright (ADR-0037
+    theme 2, maintainer decision 2026-09-25). A class MCP and REST already
+    agreed on gets no ``legacy_error_code`` key at all -- there is nothing
+    legacy to report.
 
     Not retryable -- the same call fails the same way -- except a class
     that says otherwise: a locked or busy database (``StorageBusyError``)
@@ -259,6 +383,9 @@ def _refusal(exc: PyriteError, *, already_logged: bool = False) -> dict:
     cannot (#431).
     """
     code = exc.error_code
+    legacy_code = _legacy_mcp_code(exc)
+    if legacy_code == code:
+        legacy_code = None
     # A class that says it is retryable (a busy database, a write that lost
     # the race for its file and asks for a re-read) is reported so.
     retryable = bool(getattr(exc, "retryable", False))
@@ -275,6 +402,7 @@ def _refusal(exc: PyriteError, *, already_logged: bool = False) -> dict:
         message,
         suggestion=public_attribute(exc, "suggestion"),
         retryable=retryable,
+        legacy_error_code=legacy_code,
     )
     # A refusal's public extras (AMBIGUOUS's candidate_kbs, #528), mapped
     # once for every class from REFUSAL_FIELDS in pyrite.exceptions.
@@ -412,6 +540,12 @@ NON_KB_CONTENT_TOOLS = frozenset(
     {
         "kb_index_job_status",  # background job state, keyed by job id
         "kb_registry_remove",  # admin: registration, not content
+        # Admin tier only, unscoped callers only. These two read the KB they
+        # name (reindex its files, health parses every one) through `name`,
+        # which the per-KB check does not read, so "reads nothing from any
+        # KB" is true only because no per-KB principal is ever served the
+        # admin tier: pinned by test_no_per_kb_principal_is_bound_to_the_admin_tier
+        # in tests/test_mcp_tool_registry_is_scoped.py.
         "kb_registry_reindex",
         "kb_registry_health",
         "kb_registry_add",
@@ -606,9 +740,10 @@ def _kb_refusal(svc: KBService, kb_name: object, readable_kbs: set[str] | None) 
     `KBNotFoundError` -- deliberately not a "forbidden": a private KB's
     existence is itself private, so a caller cannot tell "you may not read
     this" from "there is no such KB". The envelope is `_refusal`'s: the class
-    code `KB_NOT_FOUND`, the resolver's suggestion, and `did_you_mean`. A
-    handler's own not-found answer is only ever reached for a name the caller
-    may read.
+    code `KB_NOT_FOUND`, the resolver's suggestion, `did_you_mean` and the
+    old `NOT_FOUND` in `legacy_error_code` until 0.27 (#66, ADR-0037
+    theme 2). A handler's own not-found answer is only ever reached for a
+    name the caller may read.
     """
     try:
         svc.resolve_kb(kb_name, readable_kbs=readable_kbs)
@@ -913,15 +1048,21 @@ class PyriteMCPServer:
         if readable_kbs is not None:
             kbs_data = [k for k in kbs_data if k.get("name") in readable_kbs]
         kbs = [
-            {
-                "name": kb["name"],
-                "type": kb["type"],
-                "path": kb["path"],
-                "description": kb.get("description", ""),
-                "entry_count": kb["entries"],
-                "read_only": kb.get("read_only", False),
-                "source": kb.get("source", "user"),
-            }
+            placed(
+                {
+                    "name": kb["name"],
+                    "type": kb["type"],
+                    # The registry already placed the root for this caller:
+                    # absent for a network caller.
+                    "path": kb.get("path"),
+                    "description": kb.get("description", ""),
+                    "entry_count": kb["entries"],
+                    "read_only": kb.get("read_only", False),
+                    "source": kb.get("source", "user"),
+                },
+                "path",
+                kb.get("path"),
+            )
             for kb in kbs_data
         ]
         return {"knowledge_bases": kbs}
@@ -951,6 +1092,7 @@ class PyriteMCPServer:
             # but `results` goes into the payload as it is.
             response = self.search_svc.search_response(
                 query=query,
+                listing="mcp",  # a tag hint names kb_list_entries (#2055)
                 caller_wrote_query=True,  # the caller's own words, as written
                 kb_name=args.get("kb_name"),
                 kb_names=None if args.get("kb_name") else readable_kbs,
@@ -1722,6 +1864,13 @@ class PyriteMCPServer:
     # Write handlers
     # =========================================================================
 
+    def _entry_location(self, kb_name: str | None, file_path: Any) -> str | None:
+        """A written entry's location as the caller may see it
+        (``kb_files.location_for_caller``): "" for no file, as before."""
+        if not file_path:
+            return ""
+        return location_for_caller(config_roots(self.config)(kb_name), file_path)
+
     def _kb_create(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
     ) -> dict[str, Any]:
@@ -1752,8 +1901,9 @@ class PyriteMCPServer:
         result = {
             "created": True,
             "entry_id": entry.id,
-            "file_path": str(entry.file_path) if entry.file_path else "",
+            "file_path": None,  # placed below
         }
+        placed(result, "file_path", self._entry_location(kb_name, entry.file_path))
         if written.warnings:
             result["warnings"] = written.warnings
         qa_issues = self._maybe_validate(entry.id, kb_name, args, readable_kbs=readable_kbs)
@@ -1838,15 +1988,22 @@ class PyriteMCPServer:
         except ValidationError as e:
             return _refusal(e)
         except ConflictError as e:
-            return _refusal(e)
+            # A write that lost the race for its file (#955): the class's
+            # own code, with the old code this handler gave everything it
+            # did not name (ADR-0037, removal in 0.27).
+            return _with_old_kb_update_code(_refusal(e))
         except StorageError as e:
             # A storage fault on the write (a hard-linked file, the lock
             # directory, a lock held too long): the class's own code and
             # `retryable`, its public text, the detail logged once (#431).
             logger.error("Tool kb_update failed: %s", e, exc_info=e)
-            return _refusal(e, already_logged=True)
+            return _with_old_kb_update_code(_refusal(e, already_logged=True))
         except (EntryNotFoundError, KBNotFoundError) as e:
-            return _refusal(e)
+            # Keep the old handler-level spelling until 0.27 while the
+            # class code becomes the primary contract (ADR-0037).
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "UPDATE_FAILED"
+            return refusal
         except AccessDenied as e:
             return _refusal(e)
         except PyriteError as e:
@@ -1856,8 +2013,9 @@ class PyriteMCPServer:
         result: dict[str, Any] = {
             "updated": True,
             "entry_id": entry.id,
-            "file_path": str(entry.file_path) if entry.file_path else "",
+            "file_path": None,  # placed below
         }
+        placed(result, "file_path", self._entry_location(kb_name, entry.file_path))
         # ADR-0042 (#955): said only when not the usual: a request that
         # changed nothing wrote nothing; a KB outside git was written with
         # no lock; a templated-folder field did not move an unpinned file.
@@ -1891,6 +2049,16 @@ class PyriteMCPServer:
             return _refusal(e)  # ENTRY_UNREADABLE: nothing deleted (ADR-0042 8a)
         except KBUnreadableError as e:
             return _refusal(e)  # KB_UNREADABLE, never retryable: nothing deleted (#1542)
+        except AccessDenied as e:
+            return _refusal(e)  # FORBIDDEN (the holder rule): nothing deleted
+        except ConflictError as e:
+            return _refusal(e)  # CONFLICT, retryable: a file changed; nothing deleted
+        except StorageError as e:
+            # A storage fault on the removal (the lock held too long, the lock
+            # directory, the filesystem): the class's own code and
+            # `retryable`, as kb_update answers it; nothing deleted.
+            logger.error("Tool kb_delete failed: %s", e, exc_info=e)
+            return _refusal(e, already_logged=True)
         except PyriteError as e:
             return _error("DELETE_FAILED", _safe_message(e), retryable=True)
 
@@ -1980,7 +2148,9 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
         listing: dict[str, Any] = self.task_svc.task_listing(
             kb_name=kb_name,
-            kb_names=None if kb_name else readable_kbs,
+            # The caller's read scope, whether or not a KB is named: it
+            # bounds the listing and every `kb:id` dependency it resolves.
+            readable_kbs=readable_kbs,
             status=args.get("status"),
             assignee=args.get("assignee"),
             parent=args.get("parent"),
@@ -2326,13 +2496,14 @@ class PyriteMCPServer:
             results["confirm"] = confirm_entries(self.index_mgr, resolved, confirm, results)
         # What a network caller gets of the result (#1546, #1552), the confirm
         # block included: one place decides it.
-        shaped = network_shape(results)
+        shaped = network_shape(results, [kb.path for kb in self.config.all_kbs()])
         answer = {
             "synced": True,
             "added": results["added"],
             "updated": results["updated"],
             "removed": results["removed"],
-            "skipped": results["skipped"],
+            # Each skipped file named inside its KB (``network_shape``).
+            "skipped": shaped["skipped"],
             # Not synced, rows kept (#1542); a sync of one named KB that
             # cannot be read is a KB_UNREADABLE refusal instead.
             "unreadable_kbs": results.get("unreadable_kbs", []),
@@ -2392,9 +2563,15 @@ class PyriteMCPServer:
             else:
                 roots = list(self.config.settings.kb_roots)
                 discovered = auto_discover_kbs(roots) if roots else []
+            # A found KB's folder is a server path: the local operator gets
+            # it; a network caller gets the KB's name only. A network
+            # admin registers under kb_roots by a path the operator gave it.
             return {
                 "discovered": len(discovered),
-                "kbs": [{"name": kb.name, "path": str(kb.path)} for kb in discovered],
+                "kbs": [
+                    placed({"name": kb.name, "path": None}, "path", kb_path_for_caller(kb.path))
+                    for kb in discovered
+                ],
             }
         elif action == "validate":
             kb_name = args.get("kb_name")
@@ -2474,6 +2651,12 @@ class PyriteMCPServer:
             )
         except KBReadOnlyError as e:
             return _refusal(e)
+        except NotAGitRepoError as e:
+            # This refusal used to answer OPERATION_FAILED (#2054); an MCP
+            # caller matching on it keeps working until 0.27.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except PyriteError as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
@@ -2537,7 +2720,9 @@ class PyriteMCPServer:
             from ..services.index_health import network_shape
 
             # Unreadable folders and files are reported as counts.
-            return {"reindexed": True, "name": name, **network_shape(result)}
+            kb = self.registry.get_kb_config(name)
+            roots = [kb.path] if kb is not None else []
+            return {"reindexed": True, "name": name, **network_shape(result, roots)}
         except KBNotFoundError as e:
             return _error("NOT_FOUND", str(e))
 
@@ -3486,6 +3671,15 @@ class PyriteMCPServer:
         for kb_name in named_kbs:
             refusal = _kb_refusal(self.svc, kb_name, readable_kbs)
             if refusal is not None:
+                # The one refusal, with the code the old algorithm gave this
+                # caller: an unscoped kb_update reached its handler, which
+                # answered a missing KB with UPDATE_FAILED (retryable: true)
+                # before #761 typed it; a scoped caller was refused here, with
+                # NOT_FOUND, as every other tool still is. kb_delete answered
+                # NOT_FOUND here for every caller (#984), so its legacy code is
+                # the resolver's, not the handler's DELETE_FAILED.
+                if name == "kb_update" and readable_kbs is None:
+                    refusal["legacy_error_code"] = "UPDATE_FAILED"
                 return refusal
 
         takes_readable = readable_kbs is not None and self._handler_takes_readable_kbs(name)

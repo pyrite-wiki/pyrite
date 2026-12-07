@@ -215,6 +215,38 @@ jobs:
           version-file: .github/uv.tool-versions
       - run: scripts/lock-deps.sh --check
 
+  # Lint in its own job (#2071). It used to be a step of shard 1, after the full
+  # dependency install: a format error stopped shard 1 at about 80 s while
+  # shards 2 and 3 ran their 15-26 minutes anyway. Now it installs only ruff,
+  # at the version uv.lock pins, and `test` needs it, so a lint failure is the
+  # first red thing on the PR and the shards never start. Like `lock` it has no
+  # `changes` condition: it takes seconds, a direct push to dev has no
+  # pre-commit hooks, and a docs-only PR passes it. `scripts/pr-preflight`
+  # runs the same two commands locally, on the changed files.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install ruff at the locked version
+        run: uv pip install --system -c "$(scripts/lock-constraints.sh)" ruff
+      - name: Lint with ruff
+        # extensions/ included: the commit-stage ruff hook already lints it
+        # (`.pre-commit-config.yaml`), so a PR that skipped extensions/ here
+        # could go green with lint debt a local commit would have blocked
+        # (hit 2026-09-17: two journalism-investigation files needed
+        # reformatting to land an unrelated three-line fix).
+        run: |
+          ruff check pyrite/ tests/ extensions/
+          ruff format --check pyrite/ tests/ extensions/
+
   # Fast check for KB-only changes: schema validation, seconds.
   kb:
     needs: changes
@@ -242,9 +274,14 @@ jobs:
         run: pyrite schema validate kb/
 
   test:
-    needs: changes
+    needs: [changes, lint]
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # #2065: a test that loads the embedding model says so with the
+      # `embeddings` marker, which lifts this; anything else fails fast in
+      # conftest.py instead of holding the runner on a hub download.
+      HF_HUB_OFFLINE: "1"
     # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
     # bounds each test; this bounds the job.
     timeout-minutes: 45
@@ -366,19 +403,8 @@ jobs:
             fi
           done
 
-      # Lint, import-cycle, KB and PR-hygiene checks run once per interpreter,
-      # on shard 1: they are not part of the split.
-      - name: Lint with ruff
-        if: matrix.shard == 1
-        # extensions/ included: the commit-stage ruff hook already lints it
-        # (`.pre-commit-config.yaml`), so a PR that skipped extensions/ here
-        # could go green with lint debt a local commit would have blocked
-        # (hit 2026-09-17: two journalism-investigation files needed
-        # reformatting to land an unrelated three-line fix).
-        run: |
-          ruff check pyrite/ tests/ extensions/
-          ruff format --check pyrite/ tests/ extensions/
-
+      # Import-cycle, KB and PR-hygiene checks run once per interpreter, on
+      # shard 1: they are not part of the split. Lint is the `lint` job.
       # The local commit hooks, re-run here: outside contributors' PRs never
       # run local hooks, and hooks can be skipped with --no-verify. CI can't.
       - name: Check for circular imports
@@ -432,7 +458,7 @@ jobs:
         run: |
           printf '%s' "$PR_BODY" > /tmp/pr-body.txt
           python scripts/check_changelog_fragment.py \
-            --base "${{ github.event.pull_request.base.sha }}" \
+            --base "HEAD^1" \
             --head "${{ github.sha }}" \
             --body-file /tmp/pr-body.txt
 
@@ -627,7 +653,7 @@ jobs:
         continue-on-error: true
         run: |
           status=0
-          diff-cover coverage/coverage-*/coverage-*.xml --compare-branch=${{ github.event.pull_request.base.sha }} \
+          diff-cover coverage/coverage-*/coverage-*.xml --compare-branch="HEAD^1" \
             --fail-under=80 --format json:diff-cover.json,markdown:diff-cover.md || status=$?
           cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" || true
           if [ "$status" -ne 0 ]; then
@@ -974,6 +1000,9 @@ jobs:
       - name: Agentic development tutorial (docs-as-tests)
         run: bash scripts/run_tutorial.sh docs/tutorials/agentic-development.md
 
+      - name: A wiki in 20 minutes tutorial (docs-as-tests)
+        run: bash scripts/run_tutorial.sh docs/tutorials/a-wiki-in-20-minutes.md
+
   # ===========================================================================
   # A live check of the recorded fixtures. The Hugo download stays outside gate.
   hugo-oracle:
@@ -1197,11 +1226,11 @@ jobs:
       - name: Compare with the known failures and the open issues
         if: ${{ !cancelled() }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          git show "$BASE_SHA:tests/experimental_known_failures.txt" > /tmp/base-known.txt 2>/dev/null \
+          git show "$BASE_REF:tests/experimental_known_failures.txt" > /tmp/base-known.txt 2>/dev/null \
             || rm -f /tmp/base-known.txt
           python scripts/experimental_ratchet.py check \
             --junit experimental.xml \
@@ -1366,7 +1395,7 @@ jobs:
   # is what the classifier means by it.
   # ===========================================================================
   gate:
-    needs: [changes, kb, lock, test, shard-report, frontend]
+    needs: [changes, kb, lock, lint, test, shard-report, frontend]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

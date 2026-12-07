@@ -213,10 +213,13 @@ def dependency_ids(value: Any) -> list[str]:
 def _dependency_resolved(
     dep: str, own_kb: str, derived: dict[str, dict[str, dict[str, Any]]]
 ) -> bool:
-    """A dependency is resolved when it names a task this listing reads and
+    """A dependency is resolved when it names a task the caller may read and
     that task's effective status resolves it. An id in the task's own KB
-    first; then ``kb:id`` in a KB the listing reads. Anything else -- no such
-    task, a KB the listing does not read -- is not resolved.
+    first; then ``kb:id`` in a KB the caller may read: ``derived`` holds such
+    a KB under the prefix as written (a full name or a shortname), and holds
+    nothing for a prefix the caller may not resolve. Anything else -- no such
+    task, a KB the caller may not read, a KB that does not exist -- is not
+    resolved, and the three are the same answer.
 
     This differs from ``TaskService.get_blocked_by``, which skips a
     dependency it cannot find (so ``task_blocked_by`` reports it as blocking
@@ -239,7 +242,8 @@ def classify_task(
     ``retest_after`` (read by :func:`parked_state` at ``today``),
     ``index_status`` (the index's
     own status column, which the claim compares), ``dependencies``,
-    ``file_present`` and ``file_loads`` (both default true). ``derived`` maps each KB this listing reads to its
+    ``file_present`` and ``file_loads`` (both default true). ``derived`` maps each listed KB, and
+    each ``kb:`` prefix naming a KB the caller may read, to its
     :func:`~pyrite.models.task_completion.derive_completion` result, which
     is how dependencies are resolved.
     """

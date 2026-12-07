@@ -231,6 +231,9 @@ REST_CASES: dict[str, Case] = {
         REFUSED, lambda s: {"url": f"/api/kbs/{NOTES}/push", "json": {}}
     ),
     "DELETE /api/repos/{name}": Case(REFUSED, lambda s: {"url": f"/api/repos/{NOTES}"}),
+    # The admin-only merge: docs/tasks.md says a `landing: review` task change
+    # waits for "an admin's review in the merge queue"; this cell (run by
+    # test_rest_user_write_lands_by_the_rule) is what holds a non-admin to it.
     "POST /api/admin/merge-queue/{username}/merge": Case(
         REFUSED, lambda s: {"url": f"/api/admin/merge-queue/{USER}/merge", "json": {"kb": NOTES}}
     ),
@@ -765,7 +768,22 @@ def _all_cases():
 HOLDER_KEYS = {"a": "user:1", "u": "user:2"}
 
 
+#: Task files for the removal cells, in NOTES: one held by root's account (the
+#: admin), one by alice's own.
+REMOVAL_SEEDS = {
+    "removal-held-by-root": HOLDER_KEYS["a"],
+    "removal-held-by-alice": HOLDER_KEYS["u"],
+}
+
+
 def _write_seeds(repos: dict[str, Path]) -> None:
+    for entry_id, holder in REMOVAL_SEEDS.items():
+        path = repos[NOTES] / "seeds" / f"{entry_id}.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(
+            f"---\nid: {entry_id}\ntype: task\ntitle: {entry_id}\n"
+            f"status: in_progress\nassignee: {holder}\n---\nseed body\n"
+        )
     for name, case in _all_cases():
         for who in ("a", "u"):
             seeds = Seeds(name, who, len(case.seeds))
@@ -1343,6 +1361,49 @@ def test_an_id_only_in_a_change_set_is_found_only_in_a_named_kb(world):
         assert reached == [SW], reached
     finally:
         server.close()
+
+
+def _delete_as_alice(world, entry_id):
+    world.client.cookies.clear()
+    world.client.cookies.set("pyrite_session", world.cookies["u"])
+    try:
+        return world.client.delete(f"/api/entries/{entry_id}", params={"kb": NOTES})
+    finally:
+        world.client.cookies.clear()
+
+
+def test_a_held_task_deleted_by_a_non_holder_is_refused_where_it_lands(world):
+    """Removing a task file follows the holder rule on the copy the write
+    lands on: on a `landing: review` KB, alice's own change set. A task held
+    by another account (root's) is refused to her, FORBIDDEN, and neither her
+    worktree, the main checkout nor the main index changes. (The canonical
+    world is the same rule on main.)"""
+    wt_before = world.worktree_trees()
+    before = world.main_trees()
+    index_before = world.main_index()
+    resp = _delete_as_alice(world, "removal-held-by-root")
+    assert resp.status_code == 403, (resp.status_code, resp.text)
+    assert "FORBIDDEN" in resp.text, resp.text
+    assert _main_changes(world, before) == {}, "a refused removal changed the main checkout"
+    assert _worktree_writes(world, wt_before) == {}, "a refused removal changed the worktree"
+    assert world.index_changes(index_before) == {}, "a refused removal wrote the main index"
+
+
+@pytest.mark.control(reason="the holder's own removal meets no refusal")
+def test_a_held_task_deleted_by_its_holder_is_removed_where_it_lands(world):
+    """The control: alice removes the task she holds, and it goes from the
+    copy her write lands on (her worktree on a review KB; main on canonical)."""
+    wt_before = world.worktree_trees()
+    before = world.main_trees()
+    resp = _delete_as_alice(world, "removal-held-by-alice")
+    assert resp.status_code == 200, (resp.status_code, resp.text)
+    seed = "seeds/removal-held-by-alice.md"
+    if world.landing == "review":
+        assert _main_changes(world, before) == {}, "a change-set removal reached main"
+        wt = world.worktree_trees()[NOTES]
+        assert wt and seed not in wt, "the holder's removal did not land in her worktree"
+    else:
+        assert seed in before[NOTES] and seed not in world.main_trees()[NOTES]
 
 
 # =============================================================================

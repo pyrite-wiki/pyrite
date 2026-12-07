@@ -17,20 +17,12 @@ import pytest
 from typer.testing import CliRunner
 
 from pyrite.cli import app
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
 from pyrite.models import EventEntry
-from pyrite.storage.database import PyriteDB
-from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
+from tests._world import build_world
 
 runner = CliRunner()
-
-
-def _patch_config(config):
-    """Patch load_config where the health command reads it."""
-    from unittest.mock import patch
-
-    return patch("pyrite.cli.context.load_config", return_value=config)
 
 
 def _make_kb(tmp_path, name, n_events=1):
@@ -50,14 +42,13 @@ def two_kb_env(tmp_path):
     """Two indexed KBs: 'clean' stays healthy, 'dirty' is broken per-test."""
     clean = _make_kb(tmp_path, "clean")
     dirty = _make_kb(tmp_path, "dirty")
-    config = PyriteConfig(
-        knowledge_bases=[clean, dirty],
-        settings=Settings(index_path=tmp_path / "index.db"),
-    )
-    db = PyriteDB(config.settings.index_path)
-    IndexManager(db, config).index_all()
-    db.close()
-    return {"config": config, "tmpdir": tmp_path, "clean": clean, "dirty": dirty}
+    world = build_world(tmp_path / "world", kbs=[clean, dirty], rest=False)
+    world.index()
+    try:
+        with world.pointed():
+            yield {"config": world.config, "tmpdir": tmp_path, "clean": clean, "dirty": dirty}
+    finally:
+        world.close()
 
 
 def _break_kb(env, kb_name):
@@ -66,9 +57,8 @@ def _break_kb(env, kb_name):
     target.unlink()
 
 
-def _run(config, *args):
-    with _patch_config(config):
-        return runner.invoke(app, ["index", "health", *args])
+def _run(_config, *args):
+    return runner.invoke(app, ["index", "health", *args])
 
 
 class TestEveryHealthKeyIsDocumented:
@@ -186,10 +176,7 @@ class TestOutputChannelsAreNotRegressed:
         and progress must not end up in the JSON stream."""
         _break_kb(two_kb_env, "dirty")
 
-        with _patch_config(two_kb_env["config"]):
-            result = runner.invoke(
-                app, ["index", "health", "--format", "json"], catch_exceptions=False
-            )
+        result = runner.invoke(app, ["index", "health", "--format", "json"], catch_exceptions=False)
         json.loads(result.stdout)  # raises if anything else was printed to stdout
 
 

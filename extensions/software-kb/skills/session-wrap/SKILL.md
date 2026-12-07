@@ -29,7 +29,8 @@ pyrite kb list
 ```
 
 - **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](../../../../README.md#install) and stop.
-- **If `./kb` is not registered:** run `pyrite kb discover --add` and `pyrite index sync`.
+- **If `./kb` is not registered:** run `pyrite kb discover --add` (it registers and indexes the KB).
+- **If a `pyrite sw` list prints `Warning: index may be stale` on stderr:** its empty answer may be missing entries; run `pyrite index sync` and retry.
 - **If a query returns `[]` unexpectedly:** run `pyrite index sync` and `pyrite index health -k <kb>` before continuing.
 - **If the session has no claimed item yet:** run `pyrite sw pull-next -k <kb>` and `pyrite sw claim <id> -k <kb> --assignee agent:<name>` first (if `pull-next` is empty or `claim` exits 1, follow the `session-start` skill).
 

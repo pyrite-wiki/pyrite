@@ -16,7 +16,7 @@ The momentary lock that `atomic_write_text(expect=...)` (`pyrite/utils/atomic_wr
 
 ## Where the lock is
 
-`lock_dir_for(path)` is the one answer: `<git-dir>/pyrite/locks` of the repository whose **work tree** holds `realpath(path)`, beside git's own `index.lock`. Nothing overrides it (no environment variable, no argument). It follows git's discovery rules without running git, and reads no environment: with `GIT_DIR` exported, `git rev-parse` names another repository for the same file, and two writers of one file must never resolve two lock dirs. A linked worktree locks in its own git dir (`.git/worktrees/<name>`). Refused with `NotInGitRepository`: a file outside any work tree, inside a git dir, or in a bare repository. Also refused (`LockDirError`): a git dir this user cannot write, a move between two repositories, and Windows. `tests/test_file_lock.py::TestWhereTheLockIs` checks agreement with `git rev-parse` on each layout.
+`lock_dir_for(path)` is the one answer: `<git-dir>/pyrite/locks` of the repository whose **work tree** holds `realpath(path)`, beside git's own `index.lock`. Nothing overrides it (no environment variable, no argument). It follows git's discovery rules without running git, and reads no environment: with `GIT_DIR` exported, `git rev-parse` names another repository for the same file, and two writers of one file must never resolve two lock dirs. A linked worktree locks in its own git dir (`.git/worktrees/<name>`). Refused with `NotInGitRepository`: a file outside any work tree, inside a git dir, or in a bare repository. Also refused (`LockDirError`): a git dir this user cannot write, a move or removal across two repositories, and Windows. `tests/test_file_lock.py::TestWhereTheLockIs` checks agreement with `git rev-parse` on each layout.
 
 ## Permissions
 
@@ -28,7 +28,7 @@ The lock key is the `(st_dev, st_ino)` of the entry's parent directory plus its 
 
 ## Stripes
 
-1024 stripe files, `sha256(lock_key) mod 1024`, never deleted. A move takes both stripes in ascending order. Each stripe has an OS `flock` and an in-process `threading.Lock`, reinitialised after fork. Every wait is bounded: `timeout`/`lock_timeout` default to `LOCK_TIMEOUT` (10 s), and `None`, zero, negative, infinite, NaN, a value above `threading.TIMEOUT_MAX` or one that cannot be converted to a float is a `ValueError`. An `flock` that is unsupported (ENOLCK/ENOTSUP on some network filesystems) fails at once.
+1024 stripe files, `sha256(lock_key) mod 1024`, never deleted. A move takes both stripes, and a removal of an id's files (`KBFiles.unlink_unchanged`) every file's stripe, in ascending order. Each stripe has an OS `flock` and an in-process `threading.Lock`, reinitialised after fork. Every wait is bounded: `timeout`/`lock_timeout` default to `LOCK_TIMEOUT` (10 s), and `None`, zero, negative, infinite, NaN, a value above `threading.TIMEOUT_MAX` or one that cannot be converted to a float is a `ValueError`. An `flock` that is unsupported (ENOLCK/ENOTSUP on some network filesystems) fails at once.
 
 ## Limits
 

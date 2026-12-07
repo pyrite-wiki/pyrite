@@ -247,14 +247,16 @@ Done means the whole theme, with evidence for every claim. Then, in order:
    origin/dev`). `git diff <noted-head> HEAD` must be empty: the rewrite
    changes history, never content. Then `git push --force-with-lease`. Only your own branch, and only before the PR
    is marked ready.
-3. **Push**: in a cloud container, first run
+3. **Push**: run `scripts/pr-preflight` before pushing (ruff, changelog fragment, goldens, Python 3.11 scan, about a minute). In a cloud container, first run
    `python3 scripts/known_cloud_failures.py`, the reading path for
    `scripts/known-cloud-failures.json`. Compare exact test nodes; do not
    spend a task rediscovering a recorded cloud-only failure. Do not waive a
    changed test or CI. Keep newly observed failures distinct.
    (CONTRIBUTING, "Branches, hooks and pull requests"). A red
-   pre-push in a test your change touches is yours to fix. If you push past an
-   unrelated flake as that section allows, name the test in the report.
+   pre-push in a test your change touches is yours to fix. Never `--no-verify`:
+   if the hook fails in a test your change does not touch, re-run that test
+   alone and push again once it passes, and name the test in the report. The
+   hook hands off to CI by itself when it cannot finish locally.
 4. **Report with the pushed SHA.** The PR stays a draft.
 
 ```

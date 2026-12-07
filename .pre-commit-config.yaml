@@ -9,7 +9,9 @@
 #   commit     fast checks only (seconds): ruff, file hygiene, import cycles,
 #              KB schema validation. No pytest.
 #   commit-msg `fix:` commits must touch tests/.
-#   pre-push   core + affected tests (scripts/test-affected), only when the
+#   pre-push   core + affected tests (scripts/test-affected; collection plus
+#              core plus the selection, never the full suite, when a change
+#              touches conftest or config: the rest is left to CI), only when the
 #              pushed range touches code, and not again on a tree whose run
 #              already passed or a tip commit CI already verified (`gate`
 #              green on that exact SHA; scripts/verified_commit.py);
@@ -114,9 +116,11 @@ repos:
         name: pytest core + affected tests (pre-push, code changes only)
         # Runs scripts/test-affected: the core set plus every test that
         # imports what the branch changed, on ${PYRITE_PUSH_WORKERS:-4}
-        # workers; the full suite when the branch touches conftest, pytest
-        # config, this file or CI. PYRITE_PUSH_FULL=1 (or true/yes; read by the
-        # script) forces the full suite.
+        # workers. When the branch touches conftest, pytest config, this file
+        # or CI, it runs collection of every module, the core set and the
+        # selection, and prints what it left to CI (#2166); it never blocks a
+        # push by being slower than CI. PYRITE_PUSH_FULL=1 (or true/yes; read
+        # by the script) forces the full suite.
         # The full suite at every push filled the disk and pushed load past 25
         # on 2026-09-24 with several worktrees pushing (#356); CI on the PR
         # runs everything, so this is feedback, not the gate.

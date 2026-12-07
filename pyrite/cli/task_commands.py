@@ -23,7 +23,7 @@ from typer.core import TyperCommand
 from ..exceptions import EntryNotFoundError, ValidationError
 from ..services.access_policy import UNSCOPED
 from .outcome import Outcome
-from .output import OUTPUT_FORMAT
+from .output import LEGACY_FORMAT_SHORT, OUTPUT_FORMAT, cli_console
 
 if TYPE_CHECKING:
     from ..services.task_service import TaskService
@@ -285,6 +285,7 @@ def task_create(
         None, "--field", help="Extra field as key=value (repeatable)"
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Create a new task.
 
@@ -294,7 +295,8 @@ def task_create(
 
     ``--field key=value`` (repeatable) sets any field a KB's schema requires
     or allows for ``task`` beyond the built-in options -- e.g. the desk
-    schema's ``project``/``kind`` (`-f` for `--format` left in 0.27; #1901).
+    schema's ``project``/``kind``. It has no short flag: ``-f`` was
+    ``--format`` on this command and is deprecated (#303).
     """
     if title_arg and title_opt:
         raise ValidationError("Provide the title either positionally or with --title, not both.")
@@ -304,7 +306,7 @@ def task_create(
             "A task title is required: `pyrite task create <title> ...` or `--title <title>`."
         )
 
-    from .entry_commands import _parse_link_option
+    from .entry_commands import _parse_link_option, _parse_tags_option
 
     resolved_body = _task_body(body, body_file, stdin_flag)
     link_specs = [_parse_link_option(spec) for spec in link or []]
@@ -320,7 +322,7 @@ def task_create(
             parent=parent or "",
             priority=priority,
             assignee=assignee or "",
-            tags=[t.strip() for t in tags.split(",")] if tags else None,
+            tags=_parse_tags_option(tags) if tags else None,
             fields=fields or None,
             due_date=due_date or "",
             links=links_payload,
@@ -405,13 +407,33 @@ def _render_list(console, data: dict) -> None:
     console.print(table)
 
 
+def _task_status_filter(value: str | None) -> str | None:
+    """Refuse a ``task list --status`` outside ``TASK_STATUSES`` (#2018).
+
+    The service matches the filter against each row's effective status, so an
+    unknown value matched nothing and the listing came back empty with exit 0.
+    A ``parser=`` function, not a callback: ``task list`` is on the Outcome
+    contract, where a parameter callback is forbidden and the body has no usage
+    errors (ADR-0046), so the value is checked while click parses, like
+    ``qa_commands``' ranges.
+    """
+    from ..models.task import TASK_STATUSES
+
+    if value is None or value in TASK_STATUSES:
+        return value
+    raise typer.BadParameter(f"unknown status {value!r}; choose one of: {', '.join(TASK_STATUSES)}")
+
+
 @task_app.command("list")
 def task_list(
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="Knowledge base name"),
-    status: str | None = typer.Option(None, "--status", "-s", help="Filter by status"),
+    status: str | None = typer.Option(
+        None, "--status", "-s", help="Filter by status", parser=_task_status_filter
+    ),
     assignee: str | None = typer.Option(None, "--assignee", "-a", help="Filter by assignee"),
     parent: str | None = typer.Option(None, "--parent", "-p", help="Filter by parent task"),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
     priority: int | None = typer.Option(
         None, "--priority", min=1, max=10, help="Filter by priority (1-10)"
     ),
@@ -447,6 +469,9 @@ def task_list(
             assignee=assignee,
             parent=parent,
             priority=priority,
+            # The local operator reads every registered KB, so a `kb:id`
+            # dependency resolves in any of them.
+            readable_kbs=UNSCOPED,
             dispatchable=dispatchable,
             parked=parked,
             fields=fields_list,
@@ -486,8 +511,26 @@ def task_get(
     task_id: str = typer.Argument(..., help="Task entry ID"),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="Knowledge base name"),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Show task details with children, dependencies, and evidence."""
+    return _task_get_impl(task_id, kb_name)
+
+
+@task_app.command("status")
+def task_status(
+    task_id: str = typer.Argument(..., help="Task entry ID"),
+    kb_name: str | None = typer.Option(None, "--kb", "-k", help="Knowledge base name"),
+    output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
+) -> Outcome:
+    """[Deprecated] Alias for `task get`. Use `task get` instead."""
+    # Deprecation notice goes to stderr so it never corrupts JSON on stdout.
+    cli_console(stderr=True).print(
+        "[yellow]Warning:[/yellow] `task status` is deprecated and will be "
+        "removed in 0.27; use `task get` instead.",
+        style="dim",
+    )
     return _task_get_impl(task_id, kb_name)
 
 
@@ -520,7 +563,7 @@ def _render_task(console, result: dict) -> None:
 
 
 def _task_get_impl(task_id: str, kb_name: str | None) -> Outcome:
-    """Implementation for `task get`."""
+    """Shared implementation for `task get` and the deprecated `task status`."""
     svc, db = _get_service(kb_name)
     try:
         task_detail = svc.get_task_detail(task_id, kb_name, readable_kbs=UNSCOPED)
@@ -570,6 +613,7 @@ def task_update(
         None, "--by", help="Who made the change, for the status_change_log entry"
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Update task fields (status, assignee, priority, body, reason)."""
     updates: dict[str, Any] = {}
@@ -621,6 +665,7 @@ def task_claim(
         ..., "--assignee", "-a", help="Assignee (e.g. agent:claude-code-7a3f)"
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Atomically claim an open task."""
     svc, db = _get_service(kb_name)
@@ -651,6 +696,7 @@ def task_start(
         ..., "--assignee", "-a", help="Assignee (e.g. agent:claude-code-7a3f)"
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Claim and start an open task in one atomic write.
 
@@ -710,6 +756,7 @@ def task_finish(
         help="As the operator, finish a task you do not hold; recorded as by: operator, override: true",
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Move a held task to done in one write.
 
@@ -750,6 +797,7 @@ def task_reset(
         "operator", "--operator", help="Who is performing the reset (e.g. conductor)"
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Release a stale in_progress/blocked claim back to `open`.
 
@@ -796,6 +844,7 @@ def task_park(
         help="As the operator, act on a task you do not hold",
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Park a task until a date, because of a reason. The status does not change.
 
@@ -845,6 +894,7 @@ def task_unpark(
         help="As the operator, act on a task you do not hold",
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Unpark a task: remove parked_awaiting, park_kind and retest_after.
 
@@ -884,6 +934,7 @@ def task_decompose(
     kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
     child: list[str] = typer.Option(..., "--child", "-c", help="Child task title (repeatable)"),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Decompose a parent task into child tasks."""
     children = [{"title": t} for t in child]
@@ -910,6 +961,7 @@ def task_migrate_relaxed_mode(
     kb_name: str = typer.Argument(..., help="Knowledge base to migrate"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show the plan without writing"),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Backfill status_reason='pre-relaxed-mode' for tasks of types
     that have opted into relaxed-reason mode but lack a reason.
@@ -947,6 +999,7 @@ def task_checkpoint(
         None, "--evidence", "-e", help="Evidence entry IDs (repeatable)"
     ),
     output_format: str = OUTPUT_FORMAT,
+    legacy_format: str | None = LEGACY_FORMAT_SHORT,
 ) -> Outcome:
     """Log a checkpoint on a task."""
     svc, db = _get_service(kb_name)

@@ -624,14 +624,29 @@ def test_park_a_missing_task_is_entry_not_found(wworld):
     assert data["error_code"] == "NOT_FOUND", data
 
 
-def _mcp(world, tool, **args):
-    return world.mcp("write")._dispatch_tool(tool, {"kb_name": KB, **args})
+def _mcp(world, tool, principal=None, **args):
+    return world.mcp("write")._dispatch_tool(tool, {"kb_name": KB, **args}, principal=principal)
 
 
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
 def test_cli_and_mcp_park_and_unpark_return_one_shape(wworld):
+    """The MCP side is the local (stdio) session naming the holder: the
+    operator, as the CLI is. With no principal it would be nobody, and the
+    write refuses nobody a park change on a held task."""
+    from pyrite.services.access_policy import Principal
+
+    local = Principal.local()
     _, cli_park = _cli(wworld, "park", "t", "--reason", "r", "--retest-after", "2026-12-10")
     mcp_park = _mcp(
-        wworld, "task_park", task_id="ip", reason="r", retest_after="2026-12-10", by="agent:x"
+        wworld,
+        "task_park",
+        principal=local,
+        task_id="ip",
+        reason="r",
+        retest_after="2026-12-10",
+        by="agent:x",
     )
     assert "error" not in mcp_park, mcp_park
     drop = {"outcome", "task_id", "status", "park_state"}
@@ -640,7 +655,7 @@ def test_cli_and_mcp_park_and_unpark_return_one_shape(wworld):
     }
     assert set(cli_park) - {"outcome"} == set(mcp_park)
     _, cli_un = _cli(wworld, "unpark", "t")
-    mcp_un = _mcp(wworld, "task_unpark", task_id="ip", by="agent:x")
+    mcp_un = _mcp(wworld, "task_unpark", principal=local, task_id="ip", by="agent:x")
     assert "error" not in mcp_un, mcp_un
     assert cli_un["removed"] == mcp_un["removed"] == ["parked_awaiting", "retest_after"]
     assert set(cli_un) - {"outcome"} == set(mcp_un)
@@ -864,11 +879,20 @@ def test_rest_has_no_park_route(hworld, verb):
     _no_rest_route(hworld, verb, "done", hworld.kb_path(KB) / "done.md")
 
 
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
 @pytest.mark.parametrize("verb", ["park", "unpark"])
 @pytest.mark.parametrize("surface", ["cli", "mcp"])
-def test_the_holder_parks_its_own_task(hworld, surface, verb):
+def test_the_operator_naming_the_label_holder_parks_and_unparks(hworld, surface, verb):
+    """A label holder is named by the operator: the CLI, or a local (stdio)
+    MCP session. No account holds a label, and nobody (no principal) is
+    refused by the write's holder rule."""
+    from pyrite.services.access_policy import Principal
+
     tid = "held" if verb == "park" else "held-parked"
-    code, data = _park_on(hworld, surface, verb, tid, by="agent:a")
+    local = {"principal": Principal.local()} if surface == "mcp" else {}
+    code, data = _park_on(hworld, surface, verb, tid, by="agent:a", **local)
     assert code is None, data
     front = _front(hworld.kb_path(KB) / f"{tid}.md")
     assert ("parked_awaiting" in front) is (verb == "park")

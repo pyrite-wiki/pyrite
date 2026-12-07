@@ -38,14 +38,14 @@ pyrite entry move <kb> <entry-id> <new-subdir>  # when the type/subdir should ch
    ```yaml
    ---
    id: <old-id>
-   title: "Redirected: see [[<new-id>]]"
+   title: "Redirected: see `[[<new-id>]]`"
    type: redirect
    status: redirect
    redirect_to: <new-id>
    redirect_reason: "Renamed YYYY-MM-DD — <reason>"
    ---
 
-   This entry has been renamed. See [[<new-id>]].
+   This entry has been renamed. See `[[<new-id>]]`.
    ```
    The stub is indexed as a real entry so external links (e.g., capturecascade.org public pages, Substack citations) still resolve. The URL path still works; the content is a one-line pointer.
 5. **Update the index**: old ID still searchable (resolves to the redirect); new ID resolves to the real entry.

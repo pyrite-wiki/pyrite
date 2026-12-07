@@ -23,8 +23,8 @@ See the [software-kb extension guide](../../extensions/software-kb/README.md) fo
 Install Pyrite and the `pyrite-software-kb` extension directly from the release tag (no clone of Pyrite required):
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4"
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4#subdirectory=extensions/software-kb"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
 ```
 
 ### 2. Enter your repository (or clone the pinned example)
@@ -452,7 +452,7 @@ git commit -m "kb: seed project memory and complete fallback-signer-verification
 
 ### 1. A teammate or cloud session clones the repository
 
-When a teammate or a cloud worker clones the repository, `kb/` is on disk, but `~/.pyrite/index.db` on that machine has not indexed the clone yet (until they register and index the clone, Pyrite does not know about its `kb/` yet). Give the clone its own fresh `HOME` (simulating a teammate's machine), register the KB with `pyrite kb discover --add`, and build its local index with `pyrite index sync`:
+When a teammate or a cloud worker clones the repository, `kb/` is on disk, but `~/.pyrite/index.db` on that machine has not indexed the clone yet (until they register and index the clone, Pyrite does not know about its `kb/` yet). Give the clone its own fresh `HOME` (simulating a teammate's machine), and register the KB with `pyrite kb discover --add`. It reads the type from `kb/kb.yaml` (`kb_type: software`, which the `init` step in Act 1 wrote) and indexes the files, so no separate `pyrite index sync` is needed:
 
 ```bash
 cd ..
@@ -463,12 +463,12 @@ mkdir -p ../teammate-home
 export HOME="$PWD/../teammate-home"
 export PYRITE_CONFIG_DIR="$HOME/.pyrite"
 pyrite kb discover --add
-pyrite index sync
 ```
 
 <!-- runner: expect-text "already_registered": false -->
 <!-- runner: expect-text itsdangerous-teammate -->
-<!-- runner: expect-text Sync complete -->
+<!-- runner: expect-text "type": "software" -->
+<!-- runner: expect-text "entries_indexed" -->
 
 Now query the ADR from the clone's own index:
 

@@ -1150,6 +1150,7 @@ READ_ONLY = [
     "pyrite tags",
     "pyrite task get",
     "pyrite task list",
+    "pyrite task status",
     "pyrite timeline",
     "pyrite wiki quality",
     "pyrite wiki stats",
@@ -1289,7 +1290,7 @@ LEGACY_DIR = Path(__file__).resolve().parent / "legacy_commands"
 # unnoticed. The files are the exact list, so a slice may leave this alone; a
 # reviewer lowers it when a slice migrates commands. Nothing enforces "only
 # goes down" but review.
-LEGACY_COMMANDS_CEILING = 167
+LEGACY_COMMANDS_CEILING = 166
 
 
 def _on_the_contract(cmd) -> bool:
@@ -1491,7 +1492,7 @@ def test_a_command_on_the_contract_is_declared_the_way_the_root_expects():
     """
     from pyrite.cli import output
 
-    shared = {output._record_format}
+    shared = {output._record_format, output._record_short_format}
     offences = []
     for name, cmd in sorted(_commands().items()):
         if not _on_the_contract(cmd):
@@ -1544,8 +1545,13 @@ def test_hint_a_module_on_the_contract_does_nothing_the_root_cannot_see():
     for name, cmd in _commands().items():
         if not _on_the_contract(cmd) or _location(cmd) is None:
             continue
-        # Only --format triggers the shared-option check (#1901); see tests/outcome_walk.py.
+        # `-f` is the deprecated format spelling only where it is the legacy option
+        # (found by its callback); on create/update it is --field.
+        from tests.outcome_walk import takes_short_format
+
         fmt_params = {p.name for p in cmd.params if "--format" in p.opts}
+        if takes_short_format(cmd):
+            fmt_params |= {p.name for p in cmd.params if "-f" in getattr(p, "opts", ())}
         func = ast.parse(textwrap.dedent(inspect.getsource(inspect.unwrap(cmd.callback))))
         for node in ast.walk(func):
             if isinstance(node, ast.Name) and node.id in fmt_params:
@@ -1726,7 +1732,11 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "optional plugin preset resolution: falls back to built-in templates if plugin loading fails",
     ),
-    ("pyrite/cli/kb_commands.py", "kb_discover"): ("safe", "already registered is not a failure"),
+    ("pyrite/cli/kb_commands.py", "kb_discover"): (
+        "safe",
+        "already registered is not a failure; a KB registered but not indexed is "
+        "named on stderr and exits PARTIAL_EXIT (#1861)",
+    ),
     ("pyrite/cli/mcp_setup_command.py", "_restore_unavailable_reason"): (
         "safe",
         "a probe: malformed entries become a restoration reason, not a successful effect",
@@ -1799,6 +1809,14 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
     ),
     ("pyrite/services/file_search.py", "search_kb_files"): ("fixed", "TestSearchFiles"),
     ("pyrite/cli/search_commands.py", "_warn_if_stale"): ("safe", "a probe for a warning"),
+    ("pyrite/cli/context.py", "warn_if_empty_answer_is_stale"): (
+        "safe",
+        "a probe for a warning after an empty answer; the answer is printed already (#1861)",
+    ),
+    ("pyrite/cli/context.py", "_kbs_that_hold"): (
+        "safe",
+        "a KB whose kb.yaml cannot be read is left out of a warning's scope; `kb list` names it",
+    ),
     ("pyrite/cli/search_commands.py", "_run_batch"): (
         "safe",
         "a refused query fills its own slot; exit_unless_whole exits 3 or 1 on any slot",

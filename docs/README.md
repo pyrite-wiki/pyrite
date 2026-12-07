@@ -7,6 +7,7 @@ guides solve a task; references describe contracts; explanations describe why.
 
 - [Getting started](getting-started.md) — how-to: how do I install Pyrite, create a KB, and connect an AI?
 - [Pyrite in 20 minutes](tutorials/pyrite-in-20-minutes.md) — tutorial: how do I use a KB from creation through querying and updates?
+- [A wiki in 20 minutes, at AI speed](tutorials/a-wiki-in-20-minutes.md) — tutorial: how do I start a KB in an existing collection, track its research as tickets and work one ticket the way an agent does?
 - [Agentic development: give your coding agent a project memory](tutorials/agentic-development.md) — tutorial: how do I seed a software KB in a code repository and run the backlog cycle with an agent?
 - [Troubleshooting](troubleshooting.md) — diagnose read/write and upgrade symptoms.
 
@@ -18,6 +19,7 @@ guides solve a task; references describe contracts; explanations describe why.
 ## Operators
 
 - [Web UI](web-ui.md) — how-to: how do I sign in and enable AI features?
+- [MCP setup reports](mcp-setup.md) — how-to: what did `pyrite mcp-setup` do, and what do I do when it stopped?
 - [Configuration](configuration.md) — reference: which config keys and environment variables control my installation?
 - [Upgrading](upgrading.md) — how-to: how do I upgrade Pyrite, and what stops working when I do?
 - [Pinning entry IDs](pinning-entry-ids.md) — how-to: how do I pin the identity of files before upgrading?

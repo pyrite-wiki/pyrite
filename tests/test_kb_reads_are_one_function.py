@@ -82,10 +82,23 @@ WHOLE_MODULES = frozenset(
         "pyrite/utils/file_lock.py",
         "pyrite/utils/atomic_write.py",
         "pyrite/utils/private_files.py",
+        "pyrite/utils/no_follow.py",
     }
 )
 
 DECIDED_INSIDE: dict[Site, Entry] = {
+    ("pyrite/services/git_service.py", "GitService._kb_commit_candidates"): (
+        {"KBFiles.resolved": 1, "path.is_symlink": 1, "os.path.lexists": 1},
+        "a commit's caller paths, refused unless KBFiles.resolved lands inside; the kind (link, file, gone) of a name _kb_commit_reason already accepted, under the root",
+    ),
+    ("pyrite/services/git_service.py", "GitService._kb_commit_reason"): (
+        {"os.lstat": 2, "KBFiles.resolved": 1},
+        "the KBFiles read rule for a commit: lstat of names under the root (no link followed), KBFiles.resolved for a link",
+    ),
+    ("pyrite/services/git_service.py", "GitService._replacement_of"): (
+        {"os.lstat": 1},
+        "the name that replaced a folder on a commit candidate's path: lstat of its ancestors under the root (no link followed), nothing read",
+    ),
     ("extensions/software-kb/src/pyrite_software_kb/adr_listing.py", "adr_numbers_in_files"): (
         {"repo._read_inside": 1},
         "_read_inside",
@@ -107,8 +120,8 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         "kb_yaml_present; kb.yaml through read_kb_yaml (#1547)",
     ),
     ("pyrite/services/export_service.py", "ExportService.export_kb_to_directory"): (
-        {"KBFiles.read_bytes": 1, "path.mkdir": 2},
-        "kb.yaml read through KBFiles; the mkdirs make the export destination, not a KB path",
+        {"KBFiles.read_bytes": 1},
+        "kb.yaml read through KBFiles; the export's writes go through NoFollowWriter",
     ),
     ("pyrite/services/file_search.py", "search_kb_files"): (
         {"path.exists": 1, "repo._read_inside": 1},
@@ -138,7 +151,11 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"KBFiles.read_bytes": 1},
         "KBFiles.read_bytes of a worktree overlay's file",
     ),
-    ("pyrite/services/kb_service.py", "KBService.get_pending_changes"): (
+    ("pyrite/services/kb_service.py", "KBService._index_published_row"): (
+        {"KBFiles.read_bytes": 1},
+        "KBFiles.read_bytes of the file an update just published, re-read under the index lock",
+    ),
+    ("pyrite/services/kb_service.py", "KBService._pending_from_status"): (
         {"KBFiles.present": 2},
         "KBFiles.present, bound once",
     ),
@@ -320,7 +337,7 @@ DECIDED_INSIDE: dict[Site, Entry] = {
             "os.path.isdir": 1,
             "os.path.samefile": 1,
             "os.stat": 3,
-            "path.lstat": 8,
+            "path.lstat": 9,
             "path.mkdir": 2,
         },
         "KBFiles itself: the root resolved once, folders opened beneath it O_NOFOLLOW, the file read by descriptor with one name; its probes decide containment",
@@ -427,6 +444,10 @@ SAME_ANSWER: dict[Site, Entry] = {
 }
 
 NOT_A_KB_FILE: dict[Site, Entry] = {
+    ("pyrite/services/git_service.py", "GitService.commit"): (
+        {"os.path.lexists": 1, "open": 1},
+        "the repository's in-progress markers in its git directory, and the commit's own temporary list of names",
+    ),
     ("pyrite/__init__.py", "_read_version"): (
         {"path.is_file": 1, "path.read_text": 1},
         "the source checkout's pyproject.toml",
@@ -503,14 +524,6 @@ NOT_A_KB_FILE: dict[Site, Entry] = {
         {"path.open": 1},
         "webbrowser.open, not a file",
     ),
-    ("pyrite/renderers/quartz.py", "export_site"): (
-        {"path.mkdir": 2},
-        "the site export's output folder",
-    ),
-    ("pyrite/renderers/quartz.py", "scaffold_quartz_project"): (
-        {"path.mkdir": 2},
-        "the Quartz project folder being made",
-    ),
     ("pyrite/server/api.py", "create_app"): (
         {"path.is_dir": 1},
         "the built web UI's folder",
@@ -550,14 +563,6 @@ NOT_A_KB_FILE: dict[Site, Entry] = {
     ("pyrite/services/ephemeral_service.py", "EphemeralKBService.create_ephemeral_kb"): (
         {"path.mkdir": 2},
         "the ephemeral root and a new folder in it, both Pyrite's",
-    ),
-    ("pyrite/services/export_service.py", "ExportService.export_collection_entries"): (
-        {"path.mkdir": 1},
-        "the export destination",
-    ),
-    ("pyrite/services/export_service.py", "ExportService.export_kb_to_repo"): (
-        {"path.mkdir": 1},
-        "the export destination",
     ),
     ("pyrite/services/git_service.py", "GitService._is_repository_root"): (
         {"os.path.samefile": 1, "path.exists": 1},
@@ -705,6 +710,10 @@ NOT_A_KB_FILE: dict[Site, Entry] = {
         {"os.mkdir": 1, "os.open": 2, "os.stat": 1, "path.exists": 1},
         "the GitHub token file, mode 0600",
     ),
+    ("pyrite/utils/no_follow.py", "*"): (
+        {"path.mkdir": 3, "os.open": 4, "os.mkdir": 1, "os.stat": 2},
+        "an export's (and init's kb.yaml) destination beneath the folder the operator chose, no link followed",
+    ),
     ("pyrite/utils/yaml.py", "dump_yaml_file"): (
         {"open": 1},
         "writes operator config",
@@ -743,9 +752,9 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 59,
+    "DECIDED_INSIDE": 63,
     "SAME_ANSWER": 22,
-    "NOT_A_KB_FILE": 68,
+    "NOT_A_KB_FILE": 66,
     "LOCAL_ONLY": 7,
 }
 

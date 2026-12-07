@@ -10,9 +10,10 @@ code from the class alone, with no external table keyed by type to keep in
 sync. Where REST and MCP used to disagree (``NOT_FOUND`` vs
 ``ENTRY_NOT_FOUND``/``KB_NOT_FOUND``, ``READ_ONLY`` vs ``KB_READ_ONLY``,
 ``CONFIG_ERROR`` vs ``CONFIG_CONFLICT``), the maintainer's decision
-(2026-09-25) is that REST's more specific code is the one on the class; all
-transports now emit that code directly (the transitional ``legacy_error_code``
-field was removed in 0.27; #1901).
+(2026-09-25) is that REST's more specific code is the one on the class; MCP
+keeps emitting its old code until 0.27 in a transitional
+``legacy_error_code`` field it builds itself (see
+``server/mcp_server._refusal``), never on the class.
 
 **The base ``ValidationError`` is the one exception, by conductor decision
 (fix round 1, cold read of #501):** REST itself used two different spellings
@@ -28,7 +29,8 @@ central handler's less-visited one, not the reverse -- so the base code is
 ``ValidationError`` that changes (previously ``VALIDATION_ERROR``, an
 under-used path few things exercise directly). MCP already said
 ``VALIDATION_FAILED`` too, so this is the one base class where REST, MCP and
-the CLI all already agreed, and continue to agree.
+the CLI all already agreed, and continue to agree -- no ``legacy_error_code``
+for it.
 
 **Messages are public or private by construction.** ``public_message`` is
 ``None`` by default -- every transport's ``public_text(exc)`` (which returns
@@ -61,6 +63,7 @@ text, on every transport. Only the local operator's own process (the CLI,
 import datetime
 import logging
 import math
+import shlex
 
 logger = logging.getLogger(__name__)
 
@@ -358,10 +361,12 @@ class AmbiguousEntryError(PyriteError):
 #: that adds one (#777's unreadable candidates) is mapped on REST, MCP and the
 #: CLI by naming it here. ``errors`` (#1284) is the structured half of a
 #: validation refusal -- one row per refused field -- and reaches the same
-#: three surfaces by being named here. Not every extra goes through it yet:
+#: three surfaces by being named here. ``skipped`` is a refused worktree
+#: submission's changes left out (``[{path, reason}]``, KB-relative). Not every
+#: extra goes through it yet:
 #: ``UndeclaredTypeError.declared_types`` is still copied by MCP's ``_refusal``
 #: and REST's write-refusal path themselves, with their own suggestion text.
-REFUSAL_FIELDS: tuple[str, ...] = ("candidate_kbs", "did_you_mean", "errors")
+REFUSAL_FIELDS: tuple[str, ...] = ("candidate_kbs", "did_you_mean", "errors", "skipped")
 
 
 def refusal_fields(exc: BaseException) -> dict:
@@ -564,6 +569,44 @@ class TruncatedBodyError(ValidationError):
     def __init__(self, message: str, suggestion: str | None = None):
         super().__init__(message)
         self.suggestion = suggestion
+
+
+class NotAGitRepoError(ValidationError):
+    """A git operation was asked of a KB whose directory is not in a git
+    repository (#2054). ``pyrite init`` does not run ``git init``, so a new
+    user reaches this on the tutorial's commit step.
+
+    Carries ``error_code`` ``NOT_A_GIT_REPO`` (the code push already documents)
+    and a ``suggestion`` naming ``git init`` and the KB by name, so REST, MCP
+    and the CLI answer the same code and fix. The suggestion carries no path:
+    REST and MCP return it verbatim to a network caller, who is never given a
+    server path. ``local_suggestion`` adds the KB's path for the local CLI,
+    which is not a ``PUBLIC_ATTRIBUTES`` member and so never leaves the
+    process by the network. Never retryable.
+
+    ``path`` is the KB's location as the current caller may be told it
+    (``kb_files.location_for_caller``): the real path for the local process,
+    ``None`` for a network caller, so this class never holds a server path it
+    could leak.
+    """
+
+    error_code = "NOT_A_GIT_REPO"
+    retryable = False
+
+    def __init__(self, kb_name: str, path: object | None):
+        super().__init__(
+            f"KB '{kb_name}' is not in a git repository",
+            suggestion=(
+                f"Ask the operator to run `git init` in the directory of KB '{kb_name}' "
+                "(`pyrite kb list` shows it), or to point the KB at a path inside an "
+                "existing repository."
+            ),
+        )
+        where = f" {shlex.quote(str(path))}" if path else ""
+        self.local_suggestion = (
+            f"Run `git init{where}` to make the KB directory a repository, "
+            "or point the KB at a path inside an existing repository."
+        )
 
 
 class InvalidGitRefError(ValidationError):
@@ -1142,8 +1185,9 @@ class KBPathNotAllowedError(Forbidden):
     """A network caller asked to register a KB at a path outside the
     configured ``settings.kb_roots`` (``KBRegistryService.add_kb``). The local
     operator registers any path; over the network (REST, MCP with a
-    principal) only a folder under a root. The message names the roots, so
-    the caller knows where a KB may go; it names nothing else on the server.
+    principal) only a folder under a root. The message is fixed text naming
+    no root and no other server path: it is only ever raised to a network
+    caller, and no network caller receives a server path.
     """
 
     error_code = "KB_PATH_NOT_ALLOWED"

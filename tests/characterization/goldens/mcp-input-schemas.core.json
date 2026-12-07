@@ -242,7 +242,7 @@
             "type": "string"
           },
           "paths": {
-            "description": "Specific file paths to commit (commits all changes if omitted)",
+            "description": "KB-relative names to commit, each with everything under it (every change of the KB if omitted). Names are literal, not patterns: '*.md' names a file called '*.md'. An absolute name, or one that leaves the KB, refuses the call (OUTSIDE_KB_ROOT). A change left out comes back in 'skipped' with its reason.",
             "items": {
               "type": "string"
             },
@@ -845,7 +845,7 @@
         "additionalProperties": false,
         "properties": {
           "detail": {
-            "description": "full (default; null is the same): everything. brief: omits kb_authored (the KB's own text) and pyrite_guidance (Pyrite's defaults).",
+            "description": "full (default; null is the same): everything. brief: omits ai_instructions, evaluation_rubric, guidelines and goals.",
             "enum": [
               "brief",
               "full",
@@ -2691,7 +2691,7 @@
         "additionalProperties": false,
         "properties": {
           "detail": {
-            "description": "full (default; null is the same): everything. brief: omits kb_authored (the KB's own text) and pyrite_guidance (Pyrite's defaults).",
+            "description": "full (default; null is the same): everything. brief: omits ai_instructions, evaluation_rubric, guidelines and goals.",
             "enum": [
               "brief",
               "full",
@@ -3907,7 +3907,7 @@
         "additionalProperties": false,
         "properties": {
           "detail": {
-            "description": "full (default; null is the same): everything. brief: omits kb_authored (the KB's own text) and pyrite_guidance (Pyrite's defaults).",
+            "description": "full (default; null is the same): everything. brief: omits ai_instructions, evaluation_rubric, guidelines and goals.",
             "enum": [
               "brief",
               "full",

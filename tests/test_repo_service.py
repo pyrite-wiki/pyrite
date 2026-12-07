@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-from pyrite.services.git_service import GitService
+from pyrite.services.git_service import GitOutcome, GitService
 from pyrite.services.repo_service import RepoService
 from pyrite.storage.database import PyriteDB
 
@@ -201,7 +201,7 @@ class TestSync:
         assert result["success"] is False
 
     @patch("pyrite.services.repo_service.get_github_token", return_value=None)
-    @patch.object(GitService, "pull", return_value=(True, "Already up to date"))
+    @patch.object(GitService, "pull", return_value=GitOutcome(True, "PULLED", "Already up to date"))
     @patch.object(GitService, "get_head_commit", return_value="abc123")
     def test_sync_up_to_date(
         self,

@@ -17,9 +17,11 @@ Each server instance runs at a single tier, which determines which tools are ava
 
 | Tier | Access Level | Tools |
 |------|-------------|-------|
-| **read** | Safe for any agent | kb_list, kb_search, kb_get, kb_timeline, kb_backlinks, kb_tags, kb_stats, kb_schema, kb_orient, kb_batch_read, kb_list_entries, kb_recent, kb_qa_validate, kb_qa_status |
-| **write** | Trusted agents | read + kb_create, kb_bulk_create, kb_update, kb_delete, kb_link, kb_qa_assess |
-| **admin** | Full control | write + kb_index_sync, kb_manage, kb_commit, kb_push |
+| **read** | Safe for any agent | 29 core tools (`READ_TOOLS`) |
+| **write** | Trusted agents | read + 15 core tools (`WRITE_TOOLS`) |
+| **admin** | Full control | write + 8 core tools (`ADMIN_TOOLS`) |
+
+The counts above are the core registries in `pyrite/server/tool_schemas.py`; plugin tools are added on top.
 
 Tier is set at construction time via the `tier` parameter and validated against `VALID_TIERS`. Invalid tiers raise `ConfigError`.
 
@@ -27,7 +29,7 @@ Tier is set at construction time via the `tier` parameter and validated against 
 
 `kb_orient` is the first call of a session. With no `kb_name` it answers from `KBService.orient_overview` with the KBs the caller may read in pages of 50 by default (maximum 100); use `offset` when `has_more` is true. The handler applies `readable_kbs` before paging, which also lets a scoped caller past the dispatcher's fail-closed rule for a call that names no KB. With a `kb_name` it answers from `KBService.orient`; `detail` is `full` by default and `brief` is opt-in; `detail="brief"` drops the write-side schema blocks (`ai_instructions`, `evaluation_rubric`, `guidelines`, `goals`, and the top-level `guidelines`) but keeps `relationship_types`, and blocks a plugin adds (`get_orient_supplement`) are returned whole.
 
-Every KB a call names goes through the one resolver (`services/kb_resolver.py`, #952) in `_kb_refusal`, at all three KB-content chokepoints (`_dispatch_tool`, `_get_prompt`, `_read_resource`) and for every caller: an unknown name, a KB outside a scoped caller's readable set and a shortname (link syntax only) are one `KB_NOT_FOUND` before a handler runs, so one caller cannot tell the three apart. The envelope is `_refusal`'s: `error_code: KB_NOT_FOUND`, the resolver's `suggestion`, and `did_you_mean` (near matches from the readable set; the full name for a readable KB's shortname). A handler's own not-found answer is only ever reached for a name the caller may read.
+Every KB a call names goes through the one resolver (`services/kb_resolver.py`, #952) in `_kb_refusal`, at all three KB-content chokepoints (`_dispatch_tool`, `_get_prompt`, `_read_resource`) and for every caller: an unknown name, a KB outside a scoped caller's readable set and a shortname (link syntax only) are one `KB_NOT_FOUND` before a handler runs, so one caller cannot tell the three apart. The envelope is `_refusal`'s: the resolver's `suggestion`, `did_you_mean` (near matches from the readable set; the full name for a readable KB's shortname) and `legacy_error_code: NOT_FOUND` for one release. A handler's own not-found answer is only ever reached for a name the caller may read.
 
 The types orient and `kb_schema` list come from `KBSchema.declared_types()`, the rule the write path's `UNDECLARED_TYPE` refusal uses.
 

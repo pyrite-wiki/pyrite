@@ -35,17 +35,12 @@
 		brandStore.init();
 		// Initialize auth before loading KBs — session cookie must be
 		// available before API calls or they'll 401 when anonymous_tier=none
+		// The redirect to /login is the $effect below, so it also runs when a
+		// session expires later (#2149).
 		authStore.init().then(() => {
-			const path = page.url.pathname;
-			const isAuthRoute = AUTH_ROUTES.includes(path);
-
-			if (authStore.authConfig.enabled && !authStore.isAuthenticated && !authStore.allowsAnonymous && !isAuthRoute) {
-				goto('/login');
-				return;
-			}
+			const isAuthRoute = AUTH_ROUTES.includes(page.url.pathname);
 			if (authStore.authConfig.enabled && authStore.isAuthenticated && isAuthRoute) {
 				goto('/');
-				return;
 			}
 		});
 
@@ -111,6 +106,21 @@
 			unregisterSidebar();
 			window.removeEventListener('keydown', handleQuestionMark);
 		};
+	});
+
+	// Signed out of a server that admits no anonymous reader: go to /login.
+	// An effect, not a one-time check after init, so a 401 that clears the
+	// user mid-session (authStore.handleUnauthorized) also navigates instead of
+	// leaving the "Redirecting to login..." message on screen (#2149).
+	const needsLogin = $derived(
+		!authStore.loading &&
+			authStore.authConfig.enabled &&
+			!authStore.isAuthenticated &&
+			!authStore.allowsAnonymous &&
+			!AUTH_ROUTES.includes(page.url.pathname)
+	);
+	$effect(() => {
+		if (needsLogin) untrack(() => goto('/login'));
 	});
 
 	// The live-update socket follows the signed-in user (#336). The server

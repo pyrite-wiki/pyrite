@@ -343,16 +343,16 @@ class TestReadmeInstallTag:
         assert not (repo / "extensions").exists()
         release.check_readme_install_tag(repo, "0.24.2")
 
-    def test_stale_tutorial_install_tag_raises(self, repo):
+    @pytest.mark.parametrize("page", ["agentic-development.md", "a-wiki-in-20-minutes.md"])
+    def test_stale_tutorial_install_tag_raises(self, repo, page):
         (repo / "docs" / "tutorials").mkdir(parents=True)
-        (repo / "docs" / "tutorials" / "agentic-development.md").write_text(
+        (repo / "docs" / "tutorials" / page).write_text(
             "git+https://github.com/pyrite-wiki/pyrite@v0.20.0\n"
         )
         with pytest.raises(release.ReleaseError) as excinfo:
             release.check_readme_install_tag(repo, "0.24.2")
         assert all(
-            part in str(excinfo.value)
-            for part in ("docs/tutorials/agentic-development.md", "0.20.0", "0.24.2")
+            part in str(excinfo.value) for part in (f"docs/tutorials/{page}", "0.20.0", "0.24.2")
         )
 
 
@@ -1818,7 +1818,7 @@ class TestInstallCheckMatchesTheTutorial:
             for c in installs
         ), installs
 
-    def test_the_execute_path_runs_all_three_tutorials(self, monkeypatch):
+    def test_the_execute_path_runs_every_tutorial(self, monkeypatch):
         cmds = []
 
         def fake(cmd, cwd=None, env=None):
@@ -1846,6 +1846,7 @@ class TestInstallCheckMatchesTheTutorial:
                 str(REPO / "scripts" / "run_tutorial.sh"),
                 "docs/tutorials/agentic-development.md",
             ],
+            [str(REPO / "scripts" / "run_tutorial.sh"), "docs/tutorials/a-wiki-in-20-minutes.md"],
         ]
 
 

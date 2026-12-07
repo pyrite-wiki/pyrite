@@ -39,6 +39,7 @@ def test_the_probe_answers_absent_without_importing_anything(monkeypatch):
     assert loaded == set(), loaded
 
 
+@pytest.mark.embeddings
 def test_a_broken_install_is_reported_when_the_model_first_loads(monkeypatch):
     """The trade the issue asks for: the finder may say "installed" for a broken
     install, so the first real import must say what is broken and how to fix it."""

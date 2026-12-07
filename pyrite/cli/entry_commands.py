@@ -29,11 +29,13 @@ from rich.console import Console
 
 from ..exceptions import (
     AmbiguousEntryError,
+    ConflictError,
     EntryLoadError,
     EntryNotFoundError,
     KBNotFoundError,
     KBUnreadableError,
     PyriteError,
+    StorageError,
     UndeclaredTypeError,
     ValidationError,
     refusal_row_text,
@@ -137,6 +139,18 @@ def _parse_link_option(spec: str) -> tuple[str, str]:
             suggestion=getattr(e, "suggestion", None),
         ) from None
     return target, relation
+
+
+def _parse_tags_option(value: str) -> list[str]:
+    """One ``--tags`` value as a list of tags, with empty items dropped (#2183).
+
+    The value splits on commas and each item is stripped; an item that is
+    empty after stripping is not a tag, so ``"a,,b"`` gives ``["a", "b"]``
+    and ``""`` gives ``[]``. The other comma-split options already drop
+    empty items this way (``extension_commands.py``, ``kb_commands.py``);
+    ``--tags`` was the one that did not, and wrote an empty-string tag.
+    """
+    return [t.strip() for t in value.split(",") if t.strip()]
 
 
 class _EntryBodySourceCommand(_BodySourceCommand):
@@ -595,7 +609,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         if status:
             extra["status"] = status
         if tags:
-            extra["tags"] = [t.strip() for t in tags.split(",")]
+            extra["tags"] = _parse_tags_option(tags)
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             kb_config = config.require_kb(kb_name)
@@ -818,7 +832,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         if lifecycle is not None:
             updates["lifecycle"] = lifecycle
         if tags is not None:
-            updates["tags"] = [t.strip() for t in tags.split(",")]
+            updates["tags"] = _parse_tags_option(tags)
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             # The read is kept for its refusals (an ambiguous id, an unnamed
@@ -966,6 +980,13 @@ def register_entry_commands(app: typer.Typer) -> None:
                 cli_error(str(e), output_format, error_code=e.error_code)
             except KBUnreadableError as e:
                 cli_error_from(e, output_format)  # KB_UNREADABLE: nothing deleted (#1542)
+            except (ConflictError, StorageError) as e:
+                # CONFLICT (a file changed between the judgment and the
+                # removal) or STORAGE_ERROR (the lock held too long,
+                # retryable; the lock directory; the filesystem): the class's
+                # code, `retryable` and public text, as on REST and MCP.
+                # Nothing deleted.
+                cli_error_from(e, output_format)
             except (PyriteError, ValueError) as e:
                 cli_error(str(e), output_format, error_code="ERROR")
 

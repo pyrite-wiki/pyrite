@@ -136,9 +136,19 @@ def pytest_collection_modifyitems(config, items):
     from tests.experimental_surface import is_experimental
 
     marker = pytest.mark.experimental
+    # ADR-0054: slack in a ratchet list is the weekly tighten job's, not the PR's.
+    # Read the variable here, not through tests._ratchet: a sandboxed pytest run
+    # (tests/test_experimental_surface.py) loads this conftest without the tests package.
+    tighten_env = "PYRITE_RATCHET_TIGHTEN"  # keep equal to tests._ratchet.TIGHTEN_ENV
+    slack_skip = pytest.mark.skip(
+        reason=f"ratchet slack is tightened by the weekly job (ADR-0054); set {tighten_env} to run"
+    )
+    tightening = bool(os.environ.get(tighten_env, "").strip())
     for item in items:
         if is_experimental(item.nodeid):
             item.add_marker(marker)
+        if not tightening and item.get_closest_marker("ratchet_slack"):
+            item.add_marker(slack_skip)
 
 
 def _deselects_experimental(config) -> bool:
@@ -209,6 +219,39 @@ def _no_auto_embed_unless_marked(request, monkeypatch):
 
     monkeypatch.setattr(KBService, "_get_embedding_svc", _no_model)
     monkeypatch.setenv("PYRITE_AUTO_EMBED", "0")
+
+
+@pytest.fixture(autouse=True)
+def _no_embedding_model_unless_marked(request, monkeypatch):
+    """A test that loads the embedding model says so with `@pytest.mark.embeddings` (#2065).
+
+    The autouse fixture above stops the KB service from loading one on the
+    write path; a CLI command that embeds (`index build`) reaches
+    ``EmbeddingService._load_model`` directly and used to try the network,
+    holding the runner until pytest's 600 s ceiling. The marker also lifts the
+    ``HF_HUB_OFFLINE`` the test job sets, for the tests that need the weights.
+    """
+    if request.node.get_closest_marker("embeddings"):
+        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+        try:
+            import huggingface_hub.constants as hf_constants
+        except ImportError:
+            pass
+        else:
+            # huggingface_hub reads this once at import; the env alone is not
+            # enough in an xdist worker that imported it for an earlier test.
+            monkeypatch.setattr(hf_constants, "HF_HUB_OFFLINE", False, raising=False)
+        return
+    from pyrite.services import embedding_service
+
+    def _refuse(name: str):
+        raise RuntimeError(
+            f"{request.node.nodeid} tried to load the embedding model {name!r}; "
+            "mark the test @pytest.mark.embeddings if it needs the model, or stub "
+            "_load_model"
+        )
+
+    monkeypatch.setattr(embedding_service, "_load_model", _refuse)
 
 
 @pytest.fixture(autouse=True)

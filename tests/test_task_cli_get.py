@@ -11,15 +11,14 @@ Regression coverage for
 """
 
 import json
-import tempfile
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.services.task_service import TaskService
 from pyrite.storage.database import PyriteDB
 
@@ -27,38 +26,30 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def task_cli_env():
-    """Temp task KB wired into a patched load_config for CLI invocation."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        tasks_path = tmpdir / "tasks-kb"
-        (tasks_path / "tasks").mkdir(parents=True)
+def task_cli_env(tmp_path):
+    """Temp task KB wired through a real world config for CLI invocation."""
+    tasks_path = tmp_path / "tasks-kb"
+    (tasks_path / "tasks").mkdir(parents=True)
 
-        kb_config = KBConfig(
-            name="test-tasks", path=tasks_path, kb_type="task", description="Test task KB"
-        )
-        config = PyriteConfig(
-            knowledge_bases=[kb_config],
-            settings=Settings(index_path=tmpdir / "index.db"),
-        )
-        db = PyriteDB(config.settings.index_path)
-        db.register_kb(
-            name="test-tasks", kb_type="task", path=str(tasks_path), description="Test task KB"
-        )
-        svc = TaskService(config, db)
+    kb_config = KBConfig(
+        name="test-tasks", path=tasks_path, kb_type="task", description="Test task KB"
+    )
+    world = build_world(tmp_path, kbs=[kb_config], rest=False)
+    try:
+        svc = TaskService(world.config, world.db)
         created = svc.create_task(kb_name="test-tasks", title="CLI lookup task")
         task_id = created["entry_id"]
-        db.close()
-
-        with patch("pyrite.cli.context.load_config", return_value=config):
-            yield {"config": config, "task_id": task_id}
+        with world.pointed():
+            yield {"config": world.config, "task_id": task_id}
+    finally:
+        world.close()
 
 
 @pytest.mark.cli
 def test_task_get_json_is_parseable(task_cli_env):
-    """`task get --format json` returns clean parseable JSON for the task."""
+    """`task get -f json` returns clean parseable JSON for the task."""
     result = runner.invoke(
-        app, ["task", "get", task_cli_env["task_id"], "-k", "test-tasks", "--format", "json"]
+        app, ["task", "get", task_cli_env["task_id"], "-k", "test-tasks", "-f", "json"]
     )
     assert result.exit_code == 0, result.stdout
     data = json.loads(result.stdout)
@@ -67,12 +58,18 @@ def test_task_get_json_is_parseable(task_cli_env):
 
 
 @pytest.mark.cli
-def test_task_status_alias_is_removed(task_cli_env):
-    """Removed `task status` is refused as an unknown command (#1901)."""
+def test_task_status_alias_warns_on_stderr_but_keeps_stdout_clean(task_cli_env):
+    """Deprecated `task status` still works; the deprecation notice goes to
+    stderr so stdout stays valid JSON."""
     result = runner.invoke(
         app, ["task", "status", task_cli_env["task_id"], "-k", "test-tasks", "--format", "json"]
     )
-    assert result.exit_code == 2
+    assert result.exit_code == 0, result.stdout
+    data = json.loads(result.stdout)  # stdout must be pure JSON
+    assert data["id"] == task_cli_env["task_id"]
+    warning = " ".join(result.stderr.split())
+    assert "`task status` is deprecated and will be removed in 0.27" in warning
+    assert "use `task get` instead" in warning
 
 
 @pytest.mark.cli
@@ -86,7 +83,7 @@ def test_task_get_reflects_claim_made_before_read(task_cli_env):
     TaskService(config, db).claim_task(task_id, "test-tasks", "agent:cli")
     db.close()
 
-    result = runner.invoke(app, ["task", "get", task_id, "-k", "test-tasks", "--format", "json"])
+    result = runner.invoke(app, ["task", "get", task_id, "-k", "test-tasks", "-f", "json"])
     assert result.exit_code == 0, result.stdout
     data = json.loads(result.stdout)
     assert data["status"] == "claimed"

@@ -1546,7 +1546,8 @@ def test_a_create_writes_the_bytes_the_doc_shows(
     )
     result = _call(config, "kb_create", {"kb_name": KB, **args})
     assert not _is_error(result), result
-    got = Path(result["file_path"]).read_text(encoding="utf-8")
+    # An embedded call is not the local process: the location is KB-relative.
+    got = (kb_path / result["file_path"]).read_text(encoding="utf-8")
     assert got == written, (
         f"doc line {line}:\nthe file is:\n{got}(end)\nthe doc says:\n{written}(end)"
     )
