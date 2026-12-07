@@ -1812,7 +1812,6 @@ class QAService:
                     "rule": "ignored_declaration",
                     "severity": "error",
                     "field": decl["field"],
-                    "path": "kb.yaml",
                     "message": decl["reason"],
                 }
             )
