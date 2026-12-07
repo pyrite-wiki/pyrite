@@ -581,8 +581,9 @@ NOT_A_KB_FILE: dict[Site, Entry] = {
         "the index database",
     ),
     ("pyrite/services/kb_registry_service.py", "KBRegistryService.add_kb"): (
-        {"path.mkdir": 1},
-        "the new KB's folder, under kb_roots for a network caller",
+        {"path.exists": 1, "path.is_dir": 1, "path.mkdir": 1},
+        "the new KB's folder, under kb_roots for a network caller; the two probes "
+        "are the typed refusal for a path that is a file (#2244)",
     ),
     ("pyrite/services/kb_service.py", "KBService.list_entry_files"): (
         {"path.exists": 1},
