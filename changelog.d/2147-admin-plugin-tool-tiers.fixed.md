@@ -1,0 +1,1 @@
+The admin plugin list (`GET /api/plugins`) names each MCP tool once instead of once per tier, and the plugin detail (`GET /api/plugins/{name}`) labels each tool with the lowest tier that exposes it instead of `admin` for every tool (#2147).

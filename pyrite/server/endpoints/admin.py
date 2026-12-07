@@ -588,15 +588,28 @@ def list_plugins(request: Request):
         except Exception:
             logger.warning("Failed to get hooks for plugin %s", name, exc_info=True)
         try:
-            for tier in ROLES:
-                if hasattr(plugin, "get_mcp_tools"):
-                    tools = plugin.get_mcp_tools(tier)
-                    if tools:
-                        info["tools"].extend(list(tools.keys()))
+            info["tools"] = list(_plugin_tools_by_lowest_tier(plugin))
         except Exception:
             logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
         plugins.append(info)
     return {"plugins": plugins, "total": len(plugins)}
+
+
+def _plugin_tools_by_lowest_tier(plugin: Any) -> dict[str, tuple[str, dict]]:
+    """Each MCP tool a plugin offers, once, with the lowest tier that exposes it.
+
+    Tiers are cumulative: a read tool is offered again at write and admin, so
+    walking the tiers and keeping every pass counted it three times and, keyed
+    by name, labelled it with the last tier (#2147). The first tier wins here,
+    as in ``PluginRegistry.mcp_tools_by_tier``.
+    """
+    tools: dict[str, tuple[str, dict]] = {}
+    if not hasattr(plugin, "get_mcp_tools"):
+        return tools
+    for tier in ROLES:
+        for name, tool_def in (plugin.get_mcp_tools(tier) or {}).items():
+            tools.setdefault(name, (tier, tool_def))
+    return tools
 
 
 @router.get("/plugins/{name}")
@@ -639,15 +652,8 @@ def get_plugin_detail(request: Request, name: str):
 
     tools_all: dict = {}
     try:
-        for tier in ROLES:
-            if hasattr(plugin, "get_mcp_tools"):
-                tools = plugin.get_mcp_tools(tier)
-                if tools:
-                    for tool_name, tool_def in tools.items():
-                        tools_all[tool_name] = {
-                            "tier": tier,
-                            "description": tool_def.get("description", ""),
-                        }
+        for tool_name, (tier, tool_def) in _plugin_tools_by_lowest_tier(plugin).items():
+            tools_all[tool_name] = {"tier": tier, "description": tool_def.get("description", "")}
     except Exception:
         logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
     info["tools"] = tools_all
