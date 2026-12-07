@@ -552,6 +552,49 @@ class TestEveryTestIsBounded:
         timeout = opts["timeout"]
         assert isinstance(timeout, int | float) and 0 < timeout <= self.CEILING, timeout
 
+    @pytest.mark.control(
+        reason=(
+            "the @pytest.mark.timeout(300) fix lives in tests/test_roundtrip_identity.py, "
+            "a test file that verify-red overlays onto the base alongside this contract test"
+        )
+    )
+    def test_every_real_kb_walk_test_carries_a_timeout_budget(self):
+        """#2236: whichever test requests ``real_kb_walk`` first under xdist pays
+        the full-corpus fixture setup cost (~1010+ files in ``kb/``), so every
+        test requesting it must carry ``@pytest.mark.timeout(N)`` >= 300 covering
+        fixture setup (not ``func_only=True``)."""
+        import inspect
+
+        from tests import test_roundtrip_identity
+
+        walkers: list[tuple[str, list[pytest.Mark]]] = []
+        for name, obj in inspect.getmembers(test_roundtrip_identity):
+            if inspect.isfunction(obj) and name.startswith("test_"):
+                if "real_kb_walk" in inspect.signature(obj).parameters:
+                    walkers.append((name, list(getattr(obj, "pytestmark", []))))
+            elif inspect.isclass(obj) and name.startswith("Test"):
+                class_marks = list(getattr(obj, "pytestmark", []))
+                for mname, fn in inspect.getmembers(obj, predicate=inspect.isfunction):
+                    if (
+                        mname.startswith("test_")
+                        and "real_kb_walk" in inspect.signature(fn).parameters
+                    ):
+                        fn_marks = list(getattr(fn, "pytestmark", []))
+                        walkers.append((f"{name}.{mname}", [*class_marks, *fn_marks]))
+        assert len(walkers) >= 3, f"expected the 3 TestRealKBRoundTrip tests, found {walkers}"
+        for qualname, marks in walkers:
+            timeout_marks = [m for m in marks if m.name == "timeout" and m.args]
+            assert timeout_marks, (
+                f"{qualname} requests real_kb_walk without an explicit @pytest.mark.timeout(N)"
+            )
+            mark = timeout_marks[-1]
+            assert mark.args[0] >= 300, (
+                f"{qualname} timeout is {mark.args[0]}s; real_kb_walk needs >= 300s"
+            )
+            assert not mark.kwargs.get("func_only"), (
+                f"{qualname} sets func_only=True, leaving real_kb_walk fixture setup under the 120s default"
+            )
+
 
 class TestChangeClassifier:
     """Docs/KB-only pushes must not wait for the Python suite (ADR-0032 §2).
