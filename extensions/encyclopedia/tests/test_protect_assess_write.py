@@ -10,7 +10,7 @@ import pytest
 from pyrite_encyclopedia.plugin import EncyclopediaPlugin
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
-from pyrite.exceptions import EntryNotFoundError
+from pyrite.exceptions import EntryNotFoundError, ValidationError
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 
@@ -100,8 +100,8 @@ class TestProtectWrites:
         db = PyriteDB(write_env["db_path"])
         plugin = EncyclopediaPlugin()
         plugin._get_db = lambda: (db, True)
-        out = plugin._mcp_protect({"entry_id": "a1", "kb_name": KB, "level": "semi"})
-        assert out == {"error": "wiki_protect needs a running server context"}
+        with pytest.raises(ValidationError, match="needs a running server context"):
+            plugin._mcp_protect({"entry_id": "a1", "kb_name": KB, "level": "semi"})
 
         # _get_db reported should_close=True, so the tool closed the db; verify
         # on a fresh connection that nothing was written.
@@ -167,8 +167,8 @@ class TestAssessQualityWrites:
         db = PyriteDB(write_env["db_path"])
         plugin = EncyclopediaPlugin()
         plugin._get_db = lambda: (db, True)
-        out = plugin._mcp_assess_quality({"entry_id": "a1", "kb_name": KB, "quality": "C"})
-        assert out == {"error": "wiki_assess_quality needs a running server context"}
+        with pytest.raises(ValidationError, match="needs a running server context"):
+            plugin._mcp_assess_quality({"entry_id": "a1", "kb_name": KB, "quality": "C"})
 
         # _get_db reported should_close=True, so the tool closed the db; verify
         # on a fresh connection that nothing was written.

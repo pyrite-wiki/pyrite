@@ -400,13 +400,13 @@ class EncyclopediaPlugin:
         if quality not in QUALITY_LEVELS:
             return {"error": f"Invalid quality: {quality}"}
 
-        from pyrite.exceptions import EntryNotFoundError
+        from pyrite.exceptions import EntryNotFoundError, ValidationError
 
         db, should_close = self._get_db()
         try:
             kb_service = self._writing_kb_service(db)
             if kb_service is None:
-                return {"error": "wiki_assess_quality needs a running server context"}
+                raise ValidationError("wiki_assess_quality needs a running server context")
             entry = kb_service.get_entry(args["entry_id"], args["kb_name"], readable_kbs=None)
             if entry is None:
                 raise EntryNotFoundError(args["entry_id"])
@@ -428,13 +428,13 @@ class EncyclopediaPlugin:
         if level not in PROTECTION_LEVELS:
             return {"error": f"Invalid protection level: {level}"}
 
-        from pyrite.exceptions import EntryNotFoundError
+        from pyrite.exceptions import EntryNotFoundError, ValidationError
 
         db, should_close = self._get_db()
         try:
             kb_service = self._writing_kb_service(db)
             if kb_service is None:
-                return {"error": "wiki_protect needs a running server context"}
+                raise ValidationError("wiki_protect needs a running server context")
             entry = kb_service.get_entry(args["entry_id"], args["kb_name"], readable_kbs=None)
             if entry is None:
                 raise EntryNotFoundError(args["entry_id"])
