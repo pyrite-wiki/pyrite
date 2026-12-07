@@ -58,9 +58,15 @@ def _kb_error(exc: Exception, fmt: str = "rich") -> None:
     )
     from ..utils.errors import cli_error
 
-    code = "ERROR"
     message = str(exc)
     from ..utils.kb_files import KB_YAML_REFUSALS
+
+    # Start from the class's own code: REST and MCP already answer with it, and
+    # this chain used to fall back to a generic ERROR for every class it did not
+    # name, so `kb add` on a duplicate answered ERROR instead of CONFLICT
+    # (#2239). The branches below keep the documented CLI spellings where they
+    # deliberately differ from the class attribute.
+    code = getattr(exc, "error_code", None) or "ERROR"
 
     if isinstance(exc, KB_YAML_REFUSALS):
         code = exc.error_code  # KB_UNREADABLE, as on every surface (#1542)
