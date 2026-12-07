@@ -4,7 +4,7 @@ Before this fix the schema actions answered no ``error_code`` at all
 (``remove_type``'s returned dict) or flattened every ``PyriteError`` to
 ``OPERATION_FAILED``. Each refusal now carries its own code, and the rows
 whose released code was ``OPERATION_FAILED`` keep it in
-``legacy_error_code`` until 0.27 (the ``_kb_commit`` precedent).
+``legacy_error_code`` until 0.28 (the ``_kb_commit`` precedent).
 """
 
 from __future__ import annotations
