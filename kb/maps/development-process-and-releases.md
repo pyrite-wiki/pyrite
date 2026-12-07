@@ -78,6 +78,7 @@ search vocabulary, not a second copy of the rules.
    *verified* when `gate` is green on that exact SHA on GitHub, and the
    pre-push hook skips a verified tip. One definition,
    `scripts/verified_commit.py`, read by the hook and by `scripts/release.py`.
+   A release also requires a green `smoke` on the SHA (#1454).
 5. `main` may move without a release; a tag is a release. **decided**
    [[adr-0032]] section 3a. Snapshot (`.dev0+sha`) versions between releases:
    **proposed** inside the accepted ADR (3b) and not what `scripts/release.py`
