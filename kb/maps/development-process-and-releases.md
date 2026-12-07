@@ -22,30 +22,29 @@ request, a process finding?", "what does a release require?". Layer 2 under
 `.claude/skills/pyrite-dev/` (the method); this map says which ADR each rests
 on. The release runbook is the maintainer's and lives outside this repository.
 
-## How the work is run: the agent loop
+## Who does the work: contributors and the maintainer's loop
 
 Pyrite is built by agents under one maintainer. A contributor's agent loads one
 skill from this repository, `pyrite-dev` (`.claude/skills/pyrite-dev/`), and the
 process facts in [CONTRIBUTING.md](../../CONTRIBUTING.md); `pyrite search` does
-not index the skill, so the table below says where each rule is. The
-maintainer's orchestration loop (the conductor that composes themes, dispatches
-workers and reviews branches, and its retro) runs outside this repository and
-is not part of the contributor surface. What it means for a contributor:
+not index the skill, so the table below says where each rule is. A GitHub issue
+or a local request is all a contributor needs. The maintainer's orchestration
+loop (the conductor that composes themes, dispatches workers and reviews
+branches, and its retro) runs outside this repository and is not part of the
+contributor surface. Its terms (groom, mission brief, cold read, Andon, tick)
+can appear on a ticket; the
+[pyrite-dev glossary](../../.claude/skills/pyrite-dev/SKILL.md#glossary) says
+what each means, and the skill's steps say what to do when a ticket has one and
+when it does not:
 
-- **The Andon cord.** Anyone can stop the work when it churns instead of
-  progressing: two themes fail review the same way, a decision is being
-  re-decided, a fix round would repeat the last one, or the work runs against
-  [[design]]. A contributor pulls it by commenting on the ticket with the
-  evidence and stopping (`pyrite-dev`, "Debugging"); security findings go to
-  the maintainer privately. (Named for the Toyota Production System's cord; see
-  the `tps` demo KB.)
-- **The groom.** A ticket's `## Groom` names the principle at stake, the
-  contracts that apply and a predicted footprint. Read it, and test its
-  riskiest assumption first (`pyrite-dev`, "Before you build").
-- **The cold read.** A reviewer that sees only the diff checks the claimed
-  property everywhere it must hold; a worker's report lists each instance it
-  covers (`pyrite-dev`, "Finishing: the report").
-- **A fix round states the property, not the instances.**
+- stopping when the work churns, with the evidence on the ticket
+  (`pyrite-dev`, "Debugging"); security findings go to the maintainer
+  privately;
+- testing the riskiest assumption first, the groom's or your own
+  (`pyrite-dev`, "Before you build");
+- listing each instance a property covers (`pyrite-dev`, "Finishing: the
+  report");
+- a fix round states the property, not the instances.
 
 ## Find an agent process rule
 
