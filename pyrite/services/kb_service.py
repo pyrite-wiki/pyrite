@@ -6081,7 +6081,7 @@ def _item_operations(
                 f"item), got {type(value).__name__}."
             )
         if any(not isinstance(k, str) for k in value):
-            raise ValidationError(f"`{name}` field names must be non-empty strings.")
+            raise ValidationError(f"`{name}` field names must be strings.")
         if any(not k for k in value):
             raise ValidationError(f"`{name}` has an empty field name.")
         return value
