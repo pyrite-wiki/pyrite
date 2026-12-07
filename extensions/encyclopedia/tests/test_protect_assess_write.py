@@ -71,10 +71,12 @@ def write_env(tmp_path):
 
 def _plugin_with(write_env):
     """A plugin whose handlers write through a KBService over the env."""
+    from pyrite.plugins.context import PluginContext
+
     db = PyriteDB(write_env["db_path"])
     plugin = EncyclopediaPlugin()
     plugin._get_db = lambda: (db, False)
-    plugin._get_config = lambda: write_env["config"]
+    plugin.set_context(PluginContext(config=write_env["config"], db=db))
     return plugin, db
 
 
@@ -91,6 +93,26 @@ class TestProtectWrites:
             assert entry["protection_level"] == "semi"
         finally:
             db.close()
+
+    def test_protect_without_a_context_refuses(self, write_env):
+        # ADR-0040: no load_config() fallback — without a server context the
+        # tool refuses instead of building its own service.
+        db = PyriteDB(write_env["db_path"])
+        plugin = EncyclopediaPlugin()
+        plugin._get_db = lambda: (db, True)
+        out = plugin._mcp_protect({"entry_id": "a1", "kb_name": KB, "level": "semi"})
+        assert out == {"error": "wiki_protect needs a running server context"}
+
+        # _get_db reported should_close=True, so the tool closed the db; verify
+        # on a fresh connection that nothing was written.
+        from pyrite.services.kb_service import KBService
+
+        verify = PyriteDB(write_env["db_path"])
+        try:
+            entry = KBService(write_env["config"], verify).get_entry("a1", KB, readable_kbs=None)
+            assert entry["protection_level"] == "none"
+        finally:
+            verify.close()
 
     def test_protect_on_a_missing_entry_raises(self, write_env):
         plugin, db = _plugin_with(write_env)
@@ -140,3 +162,21 @@ class TestAssessQualityWrites:
             assert out == {"error": "Invalid quality: SP"}
         finally:
             db.close()
+
+    def test_assess_without_a_context_refuses(self, write_env):
+        db = PyriteDB(write_env["db_path"])
+        plugin = EncyclopediaPlugin()
+        plugin._get_db = lambda: (db, True)
+        out = plugin._mcp_assess_quality({"entry_id": "a1", "kb_name": KB, "quality": "C"})
+        assert out == {"error": "wiki_assess_quality needs a running server context"}
+
+        # _get_db reported should_close=True, so the tool closed the db; verify
+        # on a fresh connection that nothing was written.
+        from pyrite.services.kb_service import KBService
+
+        verify = PyriteDB(write_env["db_path"])
+        try:
+            entry = KBService(write_env["config"], verify).get_entry("a1", KB, readable_kbs=None)
+            assert entry["quality"] == "stub"
+        finally:
+            verify.close()

@@ -376,25 +376,21 @@ class EncyclopediaPlugin:
                 db.close()
 
     def _writing_kb_service(self, db):
-        """A KBService for the write tools, which update every entry through
-        the service: the context's when it carries one, else one over the
-        process's own config and ``db`` (same shape as the
-        journalism-investigation plugin)."""
-        if self.ctx is not None and hasattr(self.ctx, "kb_service"):
-            if self.ctx.kb_service is not None:
-                return self.ctx.kb_service
+        """The service the write tools update through.
+
+        A context that carries a ``kb_service`` hands it over directly; any
+        other context provides its ``config`` — with ``db``, the bound write
+        target while an MCP call runs (ADR-0044 §1) — and the service is built
+        from those. With no context at all there is nothing to write through,
+        and the tool refuses instead of loading the process's own config
+        (ADR-0040)."""
+        if self.ctx is None:
+            return None
+        if getattr(self.ctx, "kb_service", None) is not None:
+            return self.ctx.kb_service
         from pyrite.services.kb_service import KBService
 
-        return KBService(self._get_config(), db)
-
-    def _get_config(self):
-        """The server's config from the injected context; the process's own
-        only when there is no context (the CLI)."""
-        if self.ctx is not None and hasattr(self.ctx, "config"):
-            return self.ctx.config
-        from pyrite.config import load_config
-
-        return load_config()
+        return KBService(self.ctx.config, db)
 
     def _mcp_assess_quality(self, args: dict[str, Any]) -> dict[str, Any]:
         """Assess article quality: set the stored entry's quality level."""
@@ -409,6 +405,8 @@ class EncyclopediaPlugin:
         db, should_close = self._get_db()
         try:
             kb_service = self._writing_kb_service(db)
+            if kb_service is None:
+                return {"error": "wiki_assess_quality needs a running server context"}
             entry = kb_service.get_entry(args["entry_id"], args["kb_name"], readable_kbs=None)
             if entry is None:
                 raise EntryNotFoundError(args["entry_id"])
@@ -435,6 +433,8 @@ class EncyclopediaPlugin:
         db, should_close = self._get_db()
         try:
             kb_service = self._writing_kb_service(db)
+            if kb_service is None:
+                return {"error": "wiki_protect needs a running server context"}
             entry = kb_service.get_entry(args["entry_id"], args["kb_name"], readable_kbs=None)
             if entry is None:
                 raise EntryNotFoundError(args["entry_id"])
