@@ -37,9 +37,10 @@ can appear on a ticket; the
 what each means, and the skill's steps say what to do when a ticket has one and
 when it does not:
 
-- stopping when the work churns, with the evidence on the ticket
-  (`pyrite-dev`, "Debugging"); security findings go to the maintainer
-  privately;
+- the Andon cord: anyone stops the work when it churns, with the evidence on
+  the ticket (`pyrite-dev`, "Debugging"); security findings go to the
+  maintainer privately (named for the Toyota Production System's cord; see
+  `andon` in the `tps` demo KB);
 - testing the riskiest assumption first, the groom's or your own
   (`pyrite-dev`, "Before you build");
 - listing each instance a property covers (`pyrite-dev`, "Finishing: the
