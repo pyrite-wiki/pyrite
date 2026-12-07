@@ -588,11 +588,18 @@ def list_plugins(request: Request):
         except Exception:
             logger.warning("Failed to get hooks for plugin %s", name, exc_info=True)
         try:
+            seen_tools: set[str] = set()
             for tier in ROLES:
                 if hasattr(plugin, "get_mcp_tools"):
                     tools = plugin.get_mcp_tools(tier)
                     if tools:
-                        info["tools"].extend(list(tools.keys()))
+                        # Tiers are cumulative, so a read tool is offered at every
+                        # tier: list each name once, in the order the lowest tier
+                        # offers it.
+                        for tool_name in tools:
+                            if tool_name not in seen_tools:
+                                seen_tools.add(tool_name)
+                                info["tools"].append(tool_name)
         except Exception:
             logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
         plugins.append(info)
@@ -644,6 +651,11 @@ def get_plugin_detail(request: Request, name: str):
                 tools = plugin.get_mcp_tools(tier)
                 if tools:
                     for tool_name, tool_def in tools.items():
+                        # ROLES runs read -> write -> admin and the tiers are
+                        # cumulative, so the first tier that offers a name is the
+                        # lowest one; later passes must not relabel it.
+                        if tool_name in tools_all:
+                            continue
                         tools_all[tool_name] = {
                             "tier": tier,
                             "description": tool_def.get("description", ""),
