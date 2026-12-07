@@ -192,7 +192,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         5,
         "behind TestClient: embedding_worker.EmbeddingWorker, embedding_worker.EmbeddingWorker._get_embedding_svc",
     ),
-    "tests/test_fields_single_entry.py": (2, "behind CliRunner: kb_service.KBService.get_entry"),
     "tests/test_ids_commands.py": (
         12,
         "behind CliRunner: id_pin_service._rename, id_pin_service._write_pin ...",
