@@ -46,6 +46,8 @@ from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
+pytestmark = pytest.mark.filesystem
+
 KB = "k"
 
 #: Every kind of path the walk skips below the KB root, as the groom counted

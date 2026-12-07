@@ -265,7 +265,9 @@ wrong.
 | Large | several processes or a browser | the release gate, standing in for the production monitoring a hosted service would have: live server + MCP smoke, the tutorial, Playwright, install from the tag, upgrade on a real KB | `dev` after merge, manual, release |
 
 `scripts/test-affected` picks tests by what a change can reach, not by size.
-Tests carry no size marker yet.
+Tests carry no size marker yet. File-operation, path, and case-sensitivity
+tests carry `@pytest.mark.filesystem` and run on `macos-latest` in CI's
+advisory `macos` job on pushes to `dev` (`#2073`).
 
 **User-KB compatibility fixtures (`tests/fixtures/user-kbs/`)**
 
