@@ -156,10 +156,6 @@ def sqlite_oracle(tmp_path_factory):
 # ---------------------------------------------------------------------------
 
 
-def _pg_url() -> str | None:
-    return os.environ.get("PYRITE_TEST_PG_URL")
-
-
 @pytest.fixture(params=["sqlite", "postgres"])
 def engine(request, tmp_path):
     """An empty database: a fresh SQLite file, or a fresh Postgres schema."""
@@ -168,9 +164,9 @@ def engine(request, tmp_path):
         yield eng
         eng.dispose()
         return
-    url = _pg_url()
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from tests.backends.conftest import _require_pg
+
+    url = _require_pg()  # the one probe: skip when unset or nothing answers, fail in CI
     from pyrite.storage.backends.postgres_backend import create_postgres_engine
 
     schema = f"pyrite_alembic_{os.environ.get('PYTEST_XDIST_WORKER', 'serial')}"
@@ -594,9 +590,9 @@ def two_schemas(monkeypatch):
     engine's search_path (``mine, other``), as an empty ``"$user"`` schema sits
     in front of ``public`` by default. Yields (admin, mine, other, first, second):
     ``first`` sees only ``other``; ``second`` sees ``mine`` then ``other``."""
-    url = _pg_url()
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from tests.backends.conftest import _require_pg
+
+    url = _require_pg()  # the one probe: skip when unset or nothing answers, fail in CI
     from pyrite.storage.backends.postgres_backend import create_postgres_engine
 
     monkeypatch.delenv(_ALLOW_NEW_INSTANCE, raising=False)
@@ -702,9 +698,9 @@ def test_an_existing_instance_in_the_current_schema_starts_whatever_is_behind_it
 
 def _fresh_pg_schema(name: str):
     """A new, empty schema and an engine whose search_path is only it."""
-    url = _pg_url()
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from tests.backends.conftest import _require_pg
+
+    url = _require_pg()  # the one probe: skip when unset or nothing answers, fail in CI
     from pyrite.storage.backends.postgres_backend import create_postgres_engine
 
     schema = f"{name}_{os.environ.get('PYTEST_XDIST_WORKER', 'serial')}"
@@ -886,9 +882,9 @@ def vector_schemas(monkeypatch):
     and a factory for engines whose search_path is ``<schemas...>, public``.
     The new-instance opt-in is set: ``public`` may hold another suite's
     instance in a serial run, and refusing that is not what these test."""
-    url = _pg_url()
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from tests.backends.conftest import _require_pg
+
+    url = _require_pg()  # the one probe: skip when unset or nothing answers, fail in CI
     from pyrite.storage.backends.postgres_backend import create_postgres_engine
 
     monkeypatch.setenv(_ALLOW_NEW_INSTANCE, "1")

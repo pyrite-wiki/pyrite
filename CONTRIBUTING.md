@@ -434,9 +434,20 @@ experimental tests it left out. A new test of an experimental surface needs
 no marker if its path is mapped; a new file for one needs a line in
 `tests/experimental_surface.py`.
 
-**Ratchets.** To remove a row from a list that may only shrink, delete its line:
-there is no pinned length to edit, so two pull requests that remove
-different rows merge. A row is added only by a commit whose final paragraph
+**Ratchets.** A pull request is held to an upper bound (ADR-0054, proposed):
+every site must be covered by its list, and the list may not gain a row or a
+higher count than at the merge base. A pull request that removes sites need not
+edit the list. Where a guard has been converted, its slack check (a row whose
+site is gone, a count above the tree) is marked `@pytest.mark.ratchet_slack`
+and skipped. The weekly `.github/workflows/ratchet-tighten.yml` runs those
+tests with `PYRITE_RATCHET_TIGHTEN=<file>`, applies what they report with
+`scripts/tighten_ratchets.py <file>` (it deletes rows and lowers counts, nothing
+else), and opens one pull request. Converted so far:
+`tests/production_wiring_baseline.txt`, shapes 1-3 of
+`tests/failure_shapes_baseline.txt`, and `BASELINE` in
+`tests/test_kb_names_resolve_once.py`. The other guards are still exact: delete
+the rows you emptied there. You may always delete your own rows: removing a
+row needs no other edit, so two pull requests that remove different rows merge. A row is added only by a commit whose final paragraph
 carries `Ratchet-raise: <list> <reason>`; the CI step
 `scripts/check_ratchets_only_shrink.py --range` refuses the pull request
 otherwise. The lists it guards are the `REGISTRY` in that script: every
@@ -490,7 +501,9 @@ set. When what changed is the environment, use `--force`.
 **A verified commit is not tested again at the push.** A commit is
 *verified* when the required check (`gate`) is green on that exact SHA on
 GitHub. That rule lives in one place, `scripts/verified_commit.py`, and
-`scripts/release.py` and the pre-push hook both use it. When the tip of the
+`scripts/release.py` and the pre-push hook both use it. A release asks for
+more: `scripts/release.py` also requires a green `smoke` on the SHA, which
+runs only after the merge to `dev`. When the tip of the
 ref you push is verified, the hook prints `<sha> is verified (gate=success,
 gate=success on <owner>/<repo>); not re-running the local suite` and exits 0
 (one `gate=` per workflow run that tested the commit: a `dev` tip has two,
@@ -535,10 +548,10 @@ and stamps it.
 |---|---|
 | While editing | the test file you are changing; `scripts/test-affected --run` |
 | Before a commit | nothing extra: the commit hooks run ruff and the fast checks in seconds |
-| Before a push | the pre-push hook runs `scripts/test-affected --run` on `PYRITE_PUSH_WORKERS` (default 4) workers, unless your own `--run` already passed on the tree being pushed (see *Each tree is tested once* above) or the commit being pushed is already verified by CI (see *A verified commit is not tested again at the push*). It already runs everything for conftest, fixtures, pyproject and config changes; set `PYRITE_PUSH_FULL=1` yourself for storage or migration changes and cross-cutting refactors |
-| On the pull request | nothing: CI runs the backend suite on one interpreter (Python 3.12) (a failure is the first thing in its log; the 25 slowest tests go to the step summary and a junit artifact is kept 30 days; mypy is its own advisory job: it fails only when a file has more type errors than the change's base commit (a PR's merge-ref parent, a push's previous tip; `.mypy-baseline.json` is the fallback when there is none), and after you fix errors you lower the baseline with `mypy pyrite/ --ignore-missing-imports > mypy.out; python scripts/mypy_ratchet.py mypy.out --update`); the backend suite runs as 3 parallel shards per interpreter balanced by `.test_durations.gz`, and `shard-report` proves they ran every test once) (all three Pythons (3.11, 3.12, 3.13) when test infrastructure changes), KB validation, the frontend job when `web/` changes, the advisory `verify-red` job (your new tests, without and with your change, graded against the merge commit's first parent; it is not in `gate` and never blocks a merge, and CI does not pass it `--enforce-fix`; its claim rule handles module-level tables on the test function itself, grades the whole function for an inline `parametrize` list, and selects nothing for class-level, fixture-params, generate-hook and imported tables; a `control` counts only when written on the test or one of its parameters, and one added another way (class or module `pytestmark`, a hook, a fixture, the test body) turns the job red; it runs on pull requests, not in the merge queue, and CI's environment, which has no Postgres, is the one it reports in; gating waits for #1104's model; see `docs/testing.md`) and diff coverage; the merge queue runs the backend suite on Python 3.13 on the exact commit about to land (#400); the push to `dev` after a verified queue run covers Python 3.11 and 3.12 on that same commit, plus the e2e smoke and the tutorial (a push without a verified queue run covers Python 3.11, 3.12 and 3.13); the frontend runs again only if the queue did not already pass that SHA. See [A verified commit is not tested again at the push](#running-the-tests) for the verification details |
+| Before a push | run `scripts/pr-preflight` (about a minute: ruff on your changed files, the changelog fragment check, the golden checks when their inputs changed, and a Python 3.11 compatibility scan; it prints the fix for each failure); the pre-push hook runs `scripts/test-affected --run` on `PYRITE_PUSH_WORKERS` (default 4) workers, unless your own `--run` already passed on the tree being pushed (see *Each tree is tested once* above) or the commit being pushed is already verified by CI (see *A verified commit is not tested again at the push*). It already runs everything for conftest, fixtures, pyproject and config changes; set `PYRITE_PUSH_FULL=1` yourself for storage or migration changes and cross-cutting refactors |
+| On the pull request | nothing: CI runs the `lint` job first (ruff check and ruff format --check on `pyrite/ tests/ extensions/`, ruff only, at the version `uv.lock` pins; the shards wait for it, so a lint failure is the first red thing and nothing else starts), then the backend suite on one interpreter (Python 3.12) (a failure is the first thing in its log; the 25 slowest tests go to the step summary and a junit artifact is kept 30 days; mypy is its own advisory job: it fails only when a file has more type errors than the change's base commit (a PR's merge-ref parent, a push's previous tip; `.mypy-baseline.json` is the fallback when there is none), and after you fix errors you lower the baseline with `mypy pyrite/ --ignore-missing-imports > mypy.out; python scripts/mypy_ratchet.py mypy.out --update`); the backend suite runs as 3 parallel shards per interpreter balanced by `.test_durations.gz`, and `shard-report` proves they ran every test once) (all three Pythons (3.11, 3.12, 3.13) when test infrastructure changes), KB validation, the frontend job when `web/` changes, the advisory `verify-red` job (your new tests, without and with your change, graded against the merge commit's first parent; it is not in `gate` and never blocks a merge, and CI does not pass it `--enforce-fix`; its claim rule handles module-level tables on the test function itself, grades the whole function for an inline `parametrize` list, and selects nothing for class-level, fixture-params, generate-hook and imported tables; a `control` counts only when written on the test or one of its parameters, and one added another way (class or module `pytestmark`, a hook, a fixture, the test body) turns the job red; it runs on pull requests, not in the merge queue, and CI's environment, which has no Postgres, is the one it reports in; gating waits for #1104's model; see `docs/testing.md`) and diff coverage; the merge queue runs the backend suite on Python 3.13 on the exact commit about to land (#400); the push to `dev` after a verified queue run covers Python 3.11 and 3.12 on that same commit, plus the e2e smoke and the tutorial (a push without a verified queue run covers Python 3.11, 3.12 and 3.13); the frontend runs again only if the queue did not already pass that SHA. See [A verified commit is not tested again at the push](#running-the-tests) for the verification details |
 | A frontend change | `cd web && npm run check && npm run test:unit && npm run build` |
-| A release | first the rehearsal: `scripts/release.py <version>` (a dry run) runs every check and names each one that would stop `--execute` on this machine -- files that must move together with the version (`pyproject.toml`, the README install tag and `extensions/software-kb/README.md`'s, `pyrite-mcp/pyproject.toml`'s version and its `pyrite @ git+...@v<tag>` dependency, the tags in `pyrite-mcp/README.md`; bump all of them on `dev` before the dry run), untracked files, the changelog section's date, the branch, whether the commit is verified, whether the private fixes repository (the `security` remote; `--private-remote`, or `--no-private-remote` for a project that keeps none) holds a change `dev` lacks, and what the pre-push hook will do for the pushes. Then the large tests: `scripts/release.py` installs the release commit into a fresh venv and runs the tutorial against it; Playwright and the smoke layer per the release runbook |
+| A release | first the rehearsal: `scripts/release.py <version>` (a dry run) runs every check and names each one that would stop `--execute` on this machine -- files that must move together with the version (`pyproject.toml`, the README install tag and `extensions/software-kb/README.md`'s, `pyrite-mcp/pyproject.toml`'s version and its `pyrite @ git+...@v<tag>` dependency, the tags in `pyrite-mcp/README.md`; bump all of them on `dev` before the dry run), untracked files, the changelog section's date, the branch, whether the commit is verified and `smoke` is green on it (wait for the push to `dev` to finish, or give `--wait-ci` enough minutes), whether the private fixes repository (the `security` remote; `--private-remote`, or `--no-private-remote` for a project that keeps none) holds a change `dev` lacks, and what the pre-push hook will do for the pushes. Then the large tests: `scripts/release.py` installs the release commit into a fresh venv and runs the tutorial against it; Playwright and the smoke layer per the release runbook |
 
 **What CI guarantees:** no pull request merges until the full backend suite
 has passed on top of current `dev`. Run the full suite locally to reproduce a
@@ -615,7 +628,7 @@ you before CI does. A source-only change selects none of them. See why with
 | `TestSecurityVocabularyNeedsAReason` (`tests/test_experimental_surface.py`) | is mapped experimental yet touches the security vocabulary, or a reviewed entry no longer matches | list it in `NEVER_EXPERIMENTAL`, or in `REVIEWED_EXPERIMENTAL` with the reason it is not a security test; delete a stale entry |
 | `test_cli_help_assertions_are_plain` (`tests/test_cli_help_assertions_are_plain.py`) | checks a CLI flag against raw help output | wrap it in `tests.cli_help.plain()` |
 | `TestNoTestReadsAFragmentByName` (`tests/test_changelog_fragments.py`) | reads a `changelog.d/` fragment by name | fragments are deleted at release; build the text in the test |
-| `test_no_file_adds_a_site`, `test_a_file_that_shrank_lowers_its_line` and `test_the_baseline_only_comes_down_from_the_merge_base` (`tests/test_production_wiring_guard.py`) | overrides `get_db` in `dependency_overrides` or patches `load_config` more than `tests/production_wiring_baseline.txt` allows for that file; or a file dropped below its line; or a baseline line is added or raised against the merge base with `origin/dev` | use the world (`make_client`, `rest_api_env`, `cli_world`, `tests/_world.py`); after removing sites, lower or remove that file's line; never raise one |
+| `test_no_file_adds_a_site` and `test_the_baseline_only_comes_down_from_the_merge_base` (`tests/test_production_wiring_guard.py`) | overrides `get_db` in `dependency_overrides` or patches `load_config` more than `tests/production_wiring_baseline.txt` allows for that file; or a baseline line is added or raised against the merge base with `origin/dev` | use the world (`make_client`, `rest_api_env`, `cli_world`, `tests/_world.py`); never raise a line. A file that dropped below its line passes; the weekly tighten job lowers it (ADR-0054) |
 
 Adding a guard: mark each scanning function `@pytest.mark.guard`, add its row
 here, and keep it cheap (these run on every push that touches a test).
@@ -710,12 +723,21 @@ push one branch at a time when relying on the local hook. CI remains the gate.
 
 
 CI runs the same checks plus the full Python matrix, Postgres, the frontend
-build (Playwright runs only by hand, via workflow_dispatch; run `scripts/e2e.sh` locally for a `web/` change), so the pre-push run does not have to be perfect. If it
-fails in a test your change does not touch, re-run that test alone
-(`scripts/test-affected --run -- --lf`); if it passes, push with `--no-verify`
-and say so in the PR, and CI will decide. Name the test in the PR; if CI fails it too, it is a real failure your change caused, even in a test you did not touch. A failure in a test your change
-touches is a real failure: fix it. File an issue for a flaky test only if it
-fails that way again.
+build (Playwright runs only by hand, via workflow_dispatch; run `scripts/e2e.sh` locally for a `web/` change), so the pre-push run does not have to be perfect.
+The local check finishes in less time than CI, or it hands off to CI: when a
+change touches `conftest.py`, pytest or hook config, CI workflows or shared
+fixtures, it runs collection of every test module, the core set and the
+selection (never the full suite) and prints one line saying what it left to
+CI; a merge of `dev` is judged by the branch's own change; Postgres tests skip
+when no server answers at `PYRITE_TEST_PG_URL`. `PYRITE_PUSH_FULL=1` still
+runs everything.
+
+Never push with `--no-verify`. If the hook fails in a test your change does not
+touch, re-run that test alone (`scripts/test-affected --run -- --lf`) and push
+again once it passes, naming the test in the PR; if CI fails it too, it is a
+real failure your change caused, even in a test you did not touch. A failure in
+a test your change touches is a real failure: fix it. File an issue for a flaky
+test only if it fails that way again.
 
 **Claiming an issue:** before you spend more than an hour on an issue, say so
 on the issue: two or three lines on how you'll fix it and what test proves

@@ -207,6 +207,76 @@ def cli_db_context(
         db.close()
 
 
+def stale_kb_names(config: PyriteConfig, db: PyriteDB, kb_names: list[str] | None) -> list[str]:
+    """The KBs, of ``kb_names`` (every KB when None), whose files are newer than the index.
+
+    The one staleness probe the CLI reads before it answers (#1861): `search`
+    and an empty `sw` list both ask here (``KBService.stale_kbs``, a cheap
+    mtime walk). A KB registered and never indexed, with files on disk, is
+    stale; a KB with no files never is. Failures propagate: each caller says
+    what a failed probe means for its answer.
+    """
+    _ensure_lazy("KBService")
+    if kb_names is not None and not kb_names:
+        return []
+    return KBService(config, db).stale_kbs(kb_names=kb_names)
+
+
+def stale_index_message(kb_names: list[str]) -> str:
+    """The stderr warning for KBs whose index is behind their files."""
+    return (
+        f"[yellow]Warning:[/yellow] index may be stale for: {', '.join(kb_names)} "
+        f"(a file on disk is newer than the index). Results could be out "
+        f"of date — run [cyan]pyrite index sync[/cyan] to refresh."
+    )
+
+
+def _kbs_that_hold(config: PyriteConfig, entry_types: tuple[str, ...]) -> list[str]:
+    """The KBs an unscoped read of ``entry_types`` reads: those whose kb.yaml
+    declares one of them, or whose KB type's plugins supply one. A KB whose
+    kb.yaml cannot be read is left out (`kb list` names it)."""
+    from ..plugins import get_registry
+
+    registry = get_registry()
+    wanted = set(entry_types)
+    names = []
+    for kb in config.all_kbs():
+        try:
+            schema = kb.kb_schema
+        except PyriteError:
+            continue
+        declared = set(schema.declared_types()) if schema else set()
+        supplied = set(registry.get_all_entry_types_for_kb(kb.kb_type or "generic"))
+        if wanted & (declared | supplied):
+            names.append(kb.name)
+    return names
+
+
+def warn_if_empty_answer_is_stale(kb_name: str | None, entry_types: tuple[str, ...]) -> None:
+    """After a read found nothing, warn on stderr when the index is behind the files.
+
+    An empty answer is a claim that none exist (#1861: a clone registered and
+    never indexed answered `[]` for files on disk). The answer itself is not
+    changed, so stdout keeps its shape (maintainer decision on #2158, option
+    B). Scoped to the KBs the read covered: ``kb_name`` when given, else the
+    KBs that hold ``entry_types``. A probe that cannot run adds no warning.
+    """
+    _ensure_lazy("SQLAlchemyError")
+    try:
+        # The CLI's provider (opens the index, merges DB-registered KBs) and
+        # the service's probe: a surface never reaches the index itself.
+        with cli_context() as (config, _db, svc):
+            scope = [kb_name] if kb_name else _kbs_that_hold(config, entry_types)
+            stale = svc.stale_kbs(kb_names=scope) if scope else []
+    except (OSError, SQLAlchemyError, PyriteError):  # StorageError: a corrupt index
+        logger.debug("Staleness probe failed after an empty answer", exc_info=True)
+        return
+    if stale:
+        from .output import cli_console
+
+        cli_console(stderr=True).print(stale_index_message(stale))
+
+
 def open_index_db(config: PyriteConfig) -> PyriteDB:
     """Open the index database for ``config`` exactly as configured.
 

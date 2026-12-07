@@ -1,8 +1,8 @@
 # tests/test_a_failure_is_never_a_success.py: four shrink-only baselines (T4-1, #1531).
-# Never add or raise a line: lower or delete it when a site is removed. One line per file (or
-# per handler group), so two honest pull requests never touch the same line (#1608).
-# Neighbouring lines can still conflict in git; the pull request that lands second
-# resolves by keeping dev's line and its own line.
+# Never add or raise a line. A pull request that removes a site of shapes 1-3 need not
+# edit this file: the weekly tighten job lowers or deletes the line (ADR-0054). One line
+# per file (or per handler group), so two honest pull requests never touch the same line
+# (#1608). On a conflict, take dev's copy and redo only your own lines.
 #
 # http_exception | <count> | <path>   HTTPException( calls outside server/errors.py and
 #                                     server/endpoints/write_refusal.py (target 0)
@@ -190,7 +190,7 @@ broad_except | pyrite/services/auth_service.py | AuthService.get_github_token_fo
 broad_except | pyrite/services/auth_service.py | AuthService.get_user_api_key | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_service.py | EmbeddingService.embed_all | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | pyrite/services/embedding_service.py | EmbeddingService.prewarm | swallow-to-default | 1 |
-broad_except | pyrite/services/embedding_service.py | EmbeddingService.body_cut_by_window | swallow-to-default | 1 |
+broad_except | pyrite/services/embedding_service.py | EmbeddingService.body_cut_by_window | swallow-to-default | 1 | a raising tokenizer only drops the body_truncated_by_model side note, so the search still answers (#2003)
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker._entry_is_gone | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker._get_embedding_svc | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker.has_pending | swallow-to-default | 1 |

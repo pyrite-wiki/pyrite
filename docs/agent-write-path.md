@@ -19,7 +19,7 @@ and REST `POST /api/entries` do the same; the success shape of each is in
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./notes --name notes --no-examples
+pyrite init -t empty -p ./notes --name notes
 cat << 'EOF' > ./notes/kb.yaml
 name: notes
 types:

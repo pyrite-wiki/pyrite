@@ -128,15 +128,16 @@ class ApiClient {
 		throw new ApiError(res.status, message, code, candidateKbs);
 	}
 
-	private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+	private async requestRaw(path: string, options: RequestInit = {}): Promise<Response> {
 		const url = `${this.baseUrl}${path}`;
+		// Caller headers add to the JSON default; `headers` goes after the
+		// `...options` spread so it is not replaced by `options.headers` (#2151).
+		const headers = new Headers(options.headers);
+		if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
 		const res = await fetch(url, {
-			headers: {
-				'Content-Type': 'application/json',
-				...options.headers
-			},
 			credentials: 'include',
-			...options
+			...options,
+			headers
 		});
 
 		if (!res.ok) {
@@ -144,6 +145,11 @@ class ApiClient {
 			this.handleErrorResponse(res, path, error);
 		}
 
+		return res;
+	}
+
+	private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+		const res = await this.requestRaw(path, options);
 		return res.json();
 	}
 
@@ -557,6 +563,14 @@ class ApiClient {
 
 	async testAIConnection(): Promise<{ ok: boolean; message: string }> {
 		return this.request('/api/ai/test', { method: 'POST' });
+	}
+
+	async aiChatStream(body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
+		return this.requestRaw('/api/ai/chat', {
+			method: 'POST',
+			body: JSON.stringify(body),
+			signal
+		});
 	}
 
 	// MCP connection info

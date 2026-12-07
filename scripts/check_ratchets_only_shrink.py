@@ -66,6 +66,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("tests/test_reader_reads_where_the_writer_writes.py", "UNREAD"),
     ("tests/test_read_scoping_is_structural.py", "ALLOWLIST"),
     ("tests/test_response_text_is_pyrites.py", "ALLOWED"),
+    ("tests/test_services_use_raw_cursor.py", "BASELINE"),
     ("tests/test_storage_never_imports_services.py", "ALLOWLIST"),
     ("tests/test_tests_drive_the_surface_not_the_mock.py", "ALLOWLIST"),
     ("tests/failure_shapes_baseline.txt", "failure_shapes_baseline.txt"),

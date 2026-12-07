@@ -1,6 +1,7 @@
 # tests/test_production_wiring_guard.py: get_db overrides and load_config patches
-# still in the suite after #1077, per file. Shrink only: lower or remove a line
-# when a file moves onto the world (tests/_world.py); never add or raise one.
+# still in the suite after #1077, per file. Shrink only: never add or raise a line.
+# A file that moves onto the world (tests/_world.py) need not edit this file: the
+# weekly tighten job lowers or removes its line (ADR-0054).
 # <kind> <count> <path>
 get_db 1 tests/test_ai_endpoints.py
 get_db 1 tests/test_ai_quota_enforcement.py
@@ -12,7 +13,6 @@ get_db 1 tests/test_auth_user_management.py
 get_db 1 tests/test_authz_authorize.py
 get_db 1 tests/test_blocks_api.py
 get_db 1 tests/test_collection_create_response.py
-get_db 1 tests/test_collection_views.py
 get_db 1 tests/test_collections.py
 get_db 1 tests/test_create_refuses_managed_fields.py
 get_db 1 tests/test_create_writes_through_apply.py
@@ -100,7 +100,6 @@ load_config 2 tests/test_import_drops_and_reports_managed.py
 load_config 2 tests/test_index_health_type_drift.py
 load_config 13 tests/test_init_command.py
 load_config 3 tests/test_init_templates_declare_task.py
-load_config 1 tests/test_install_hints.py
 load_config 1 tests/test_json_stdout.py
 load_config 3 tests/test_link_relation_distinct.py
 load_config 6 tests/test_link_writers_append_one_item.py
@@ -130,7 +129,6 @@ load_config 1 tests/test_shipped_schemas_accept_workflows.py
 load_config 1 tests/test_software_template_fields.py
 load_config 2 tests/test_task_cli_create_fields.py
 load_config 2 tests/test_task_commands_registered_kbs.py
-load_config 1 tests/test_task_list_priority.py
 load_config 2 tests/test_truncated_body_refused_on_cli_write.py
 load_config 2 tests/test_unmodellable_frontmatter_grid.py
 load_config 4 tests/test_unmodellable_frontmatter_is_reported.py

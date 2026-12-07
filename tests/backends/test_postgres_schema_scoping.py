@@ -28,10 +28,6 @@ from pyrite.storage.backends.postgres_backend import (  # noqa: E402
 from pyrite.storage.models import Base  # noqa: E402
 
 
-def _pg_url():
-    return os.environ.get("PYRITE_TEST_PG_URL")
-
-
 def _two_schema_names():
     """A private pair of schema names for this test in this worker.
 
@@ -48,9 +44,9 @@ def _two_schema_names():
 @pytest.fixture
 def two_schemas():
     """Two schemas on one database, each set up through the real ensure_schema()."""
-    url = _pg_url()
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from .conftest import _require_pg
+
+    url = _require_pg()  # skips when unset or when no server answers (#2166)
 
     schema_names = _two_schema_names()
 
