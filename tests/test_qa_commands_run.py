@@ -8,6 +8,7 @@ a stand-in. Here only the HTTP layer is replaced.
 
 import json
 import tempfile
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ from pyrite.cli import app
 from pyrite.cli import context as cli_context_module
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.models.core_types import NoteEntry
-from pyrite.services.url_checker import URLChecker, URLCheckResult
+from pyrite.services.url_checker import URLChecker
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
@@ -64,14 +65,12 @@ def real_context(monkeypatch):
 
             monkeypatch.setattr(cli_context_module, "PyriteDB", TrackingDB)
             monkeypatch.setattr(cli_context_module, "load_config", lambda: config)
-            monkeypatch.setattr(
-                URLChecker,
-                "check_url",
-                lambda self, u: (
-                    events.append("checked"),
-                    URLCheckResult(url=u, status_code=404, ok=False),
-                )[1],
-            )
+
+            def not_found(self, req):
+                events.append("checked")
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+            monkeypatch.setattr(URLChecker, "_urlopen", not_found)
             return events
 
         yield build
