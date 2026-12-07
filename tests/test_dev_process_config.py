@@ -226,6 +226,54 @@ class TestExtensionsLintParity:
         assert "ruff format --check pyrite/ tests/ extensions/" in runs, runs
 
 
+class TestLintScopeAndRuffPin:
+    """CI lint and pre-commit cover scripts/ and conftest.py at the locked ruff version (#2142)."""
+
+    REQUIRED_TARGETS = ("pyrite/", "tests/", "extensions/", "scripts/", "conftest.py")
+
+    def _lint_run(self, ci) -> str:
+        return "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
+
+    def _ruff_cmd_tokens(self, ci, prefix: str) -> list[str]:
+        for line in self._lint_run(ci).splitlines():
+            stripped = line.strip()
+            if stripped.startswith(prefix):
+                return stripped.split()
+        raise AssertionError(f"No {prefix!r} line in ci.yml lint job:\n{self._lint_run(ci)}")
+
+    def test_ruff_check_covers_scripts_and_conftest(self, ci):
+        tokens = self._ruff_cmd_tokens(ci, "ruff check ")
+        missing = [t for t in self.REQUIRED_TARGETS if t not in tokens]
+        assert not missing, f"CI ruff check missing {missing}: {tokens}"
+
+    def test_ruff_format_check_covers_scripts_and_conftest(self, ci):
+        tokens = self._ruff_cmd_tokens(ci, "ruff format --check ")
+        missing = [t for t in self.REQUIRED_TARGETS if t not in tokens]
+        assert not missing, f"CI ruff format --check missing {missing}: {tokens}"
+
+    def test_pre_commit_ruff_pin_matches_uv_lock(self):
+        lock_text = (REPO / "uv.lock").read_text(encoding="utf-8")
+        lock_match = re.search(
+            r'\[\[package\]\]\s*\nname = "ruff"\s*\nversion = "([^"]+)"',
+            lock_text,
+        )
+        assert lock_match, "Could not find ruff version in uv.lock"
+        locked_version = lock_match.group(1)
+
+        pre_commit_text = (REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        pin_match = re.search(
+            r"repo:\s*https://github\.com/astral-sh/ruff-pre-commit\s*\n"
+            r"\s*rev:\s*([0-9a-f]{40})\s*#\s*v([^\s]+)",
+            pre_commit_text,
+        )
+        assert pin_match, "Could not find SHA-pinned astral-sh/ruff-pre-commit rev with # vX.Y.Z"
+        pinned_version = pin_match.group(2)
+        assert pinned_version == locked_version, (
+            f".pre-commit-config.yaml pins ruff v{pinned_version}, "
+            f"but uv.lock locks ruff {locked_version}"
+        )
+
+
 class TestFixCommitCheckRunsInCI:
     """A `fix:` commit without a tests/ change must fail CI on a PR.
 

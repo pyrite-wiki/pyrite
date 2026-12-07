@@ -298,14 +298,14 @@ jobs:
       - name: Install ruff at the locked version
         run: uv pip install --system -c "$(scripts/lock-constraints.sh)" ruff
       - name: Lint with ruff
-        # extensions/ included: the commit-stage ruff hook already lints it
-        # (`.pre-commit-config.yaml`), so a PR that skipped extensions/ here
-        # could go green with lint debt a local commit would have blocked
-        # (hit 2026-09-17: two journalism-investigation files needed
-        # reformatting to land an unrelated three-line fix).
+        # extensions/, scripts/ and conftest.py included (#2142): the
+        # commit-stage ruff hook already lints them (`.pre-commit-config.yaml`),
+        # so a PR that skipped them here could go green with lint debt a local
+        # commit would have blocked (hit 2026-09-17: two journalism-investigation
+        # files needed reformatting to land an unrelated three-line fix).
         run: |
-          ruff check pyrite/ tests/ extensions/
-          ruff format --check pyrite/ tests/ extensions/
+          ruff check pyrite/ tests/ extensions/ scripts/ conftest.py
+          ruff format --check pyrite/ tests/ extensions/ scripts/ conftest.py
 
   # Fast check for KB-only changes: schema validation, seconds.
   kb:
