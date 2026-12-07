@@ -375,32 +375,77 @@ class EncyclopediaPlugin:
             if should_close:
                 db.close()
 
+    def _writing_kb_service(self, db):
+        """A KBService for the write tools, which update every entry through
+        the service: the context's when it carries one, else one over the
+        process's own config and ``db`` (same shape as the
+        journalism-investigation plugin)."""
+        if self.ctx is not None and hasattr(self.ctx, "kb_service"):
+            if self.ctx.kb_service is not None:
+                return self.ctx.kb_service
+        from pyrite.services.kb_service import KBService
+
+        return KBService(self._get_config(), db)
+
+    def _get_config(self):
+        """The server's config from the injected context; the process's own
+        only when there is no context (the CLI)."""
+        if self.ctx is not None and hasattr(self.ctx, "config"):
+            return self.ctx.config
+        from pyrite.config import load_config
+
+        return load_config()
+
     def _mcp_assess_quality(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Assess article quality."""
+        """Assess article quality: set the stored entry's quality level."""
         from .entry_types import QUALITY_LEVELS
 
         quality = args["quality"]
         if quality not in QUALITY_LEVELS:
             return {"error": f"Invalid quality: {quality}"}
 
-        return {
-            "assessed": True,
-            "entry_id": args["entry_id"],
-            "quality": quality,
-            "note": "Update the article's frontmatter to apply the quality change.",
-        }
+        from pyrite.exceptions import EntryNotFoundError
+
+        db, should_close = self._get_db()
+        try:
+            kb_service = self._writing_kb_service(db)
+            entry = kb_service.get_entry(args["entry_id"], args["kb_name"], readable_kbs=None)
+            if entry is None:
+                raise EntryNotFoundError(args["entry_id"])
+            stored = kb_service.update_entry(args["entry_id"], args["kb_name"], quality=quality)
+            return {
+                "assessed": True,
+                "entry_id": args["entry_id"],
+                "quality": stored.quality,
+            }
+        finally:
+            if should_close:
+                db.close()
 
     def _mcp_protect(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Set article protection level."""
+        """Set article protection level: write it on the stored entry."""
         from .entry_types import PROTECTION_LEVELS
 
         level = args["level"]
         if level not in PROTECTION_LEVELS:
             return {"error": f"Invalid protection level: {level}"}
 
-        return {
-            "protected": True,
-            "entry_id": args["entry_id"],
-            "level": level,
-            "note": "Update the article's frontmatter to apply protection.",
-        }
+        from pyrite.exceptions import EntryNotFoundError
+
+        db, should_close = self._get_db()
+        try:
+            kb_service = self._writing_kb_service(db)
+            entry = kb_service.get_entry(args["entry_id"], args["kb_name"], readable_kbs=None)
+            if entry is None:
+                raise EntryNotFoundError(args["entry_id"])
+            stored = kb_service.update_entry(
+                args["entry_id"], args["kb_name"], protection_level=level
+            )
+            return {
+                "protected": True,
+                "entry_id": args["entry_id"],
+                "level": stored.protection_level,
+            }
+        finally:
+            if should_close:
+                db.close()
