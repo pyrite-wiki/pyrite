@@ -860,7 +860,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                 _parse_field_flags(field or [], kb_config=kb_config, entry_type=entry_type)
             )
 
-            def items(pairs: list[str] | None) -> dict[str, Any]:
+            def items(pairs: list[str] | None, flag: str) -> dict[str, Any]:
                 # Every pair is kept, in the order given: a field named twice
                 # collects its items (a JSON list means each item), as the
                 # service's `{field: [items]}` form does (#1035).
@@ -870,7 +870,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                         message = f"expected key=value, got '{fv}'"
                         raise ValidationError(
                             message,
-                            errors=[{"field": "--field", "rule": "format", "message": message}],
+                            errors=[{"field": flag, "rule": "format", "message": message}],
                         )
                     k, v = fv.split("=", 1)
                     field_type = _field_type_for(kb_config, entry_type, k)
@@ -885,8 +885,8 @@ def register_entry_commands(app: typer.Typer) -> None:
                     entry_id,
                     kb_name,
                     updates,
-                    append=items(append) or None,
-                    remove=items(remove) or None,
+                    append=items(append, "--append") or None,
+                    remove=items(remove, "--remove") or None,
                     unset=list(unset) if unset else None,
                     content_hash=content_hash,
                 )
