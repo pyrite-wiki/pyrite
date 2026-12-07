@@ -6075,11 +6075,15 @@ def _item_operations(
     def mapping(name: str, value: Any) -> dict[str, Any]:
         if value is None:
             return {}
-        if not isinstance(value, dict) or any(not isinstance(k, str) or not k for k in value):
+        if not isinstance(value, dict):
             raise ValidationError(
                 f"`{name}` must be an object of {{field: item}} (a list value means each "
                 f"item), got {type(value).__name__}."
             )
+        if any(not isinstance(k, str) for k in value):
+            raise ValidationError(f"`{name}` field names must be non-empty strings.")
+        if any(not k for k in value):
+            raise ValidationError(f"`{name}` has an empty field name.")
         return value
 
     if unset is not None and (
