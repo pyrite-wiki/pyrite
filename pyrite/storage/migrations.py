@@ -576,11 +576,15 @@ def _split_statements(script: str) -> list[str]:
         if char == ";" and sqlite3.complete_statement(script[start : index + 1]):
             statements.append(script[start : index + 1].strip())
             start = index + 1
-    tail = script[start:]
-    if tail.strip() and not all(
-        not part.strip() or part.strip().startswith("--") for part in tail.splitlines()
-    ):
-        statements.append(tail.strip())
+    tail = script[start:].lstrip()
+    remainder = tail
+    while remainder.startswith(("--", "/*")):
+        if remainder == "/*":
+            break  # Let SQLite reject the bare opener as a syntax error.
+        delimiter = "\n" if remainder.startswith("--") else "*/"
+        remainder = remainder[2:].partition(delimiter)[2].lstrip()
+    if remainder:
+        statements.append(tail)
     return statements
 
 
@@ -1041,21 +1045,33 @@ class MigrationManager:
         return rolled_back
 
     def _rollback_migration(self, migration: Migration) -> None:
-        """Rollback a single migration."""
+        """Roll back a single migration and its version record in one transaction."""
         try:
+            # Settle the caller's pending work before taking the write lock.
+            # SQL transaction statements work in all sqlite3 autocommit modes.
+            if self.conn.in_transaction:
+                self.conn.execute("COMMIT")
+            self.conn.execute("BEGIN IMMEDIATE")
+
             # Execute the rollback SQL
             if migration.down.strip() and "Cannot rollback" not in migration.down:
-                self.conn.executescript(migration.down)
+                for statement in _split_statements(migration.down):
+                    self.conn.execute(statement)
 
             # Remove the migration record
             self.conn.execute("DELETE FROM schema_version WHERE version = ?", (migration.version,))
-            self.conn.commit()
+            self.conn.execute("COMMIT")
             logger.info("Rolled back migration v%d: %s", migration.version, migration.description)
         except Exception as e:
-            self.conn.rollback()
+            if self.conn.in_transaction:
+                self.conn.execute("ROLLBACK")
             raise MigrationError(
                 f"Failed to rollback migration v{migration.version}: {outside_text(e)}"
             ) from e
+        finally:
+            # In PEP 249 mode, sqlite3 normally keeps a transaction open.
+            if getattr(self.conn, "autocommit", None) is False and not self.conn.in_transaction:
+                self.conn.execute("BEGIN")
 
     def status(self) -> dict:
         """Get migration status summary."""
