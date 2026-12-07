@@ -732,8 +732,8 @@ would read as malformed against no schema). Any other row makes the status
 
 **`index health` → `double_spellings`; `qa validate` →
 `field_spelled_twice`.** `metadata` is not a field: `metadata.k` is a
-second spelling of field `k`, one level only, the same as an alias (Andon
-#994, decision A; ADR-0051, an accepted amendment to ADR-0042 decision 6). A
+second spelling of field `k`, one level only, the same as an alias (#994,
+decision A; ADR-0051, an accepted amendment to ADR-0042 decision 6). A
 file that spells one field twice (`k:` and `metadata.k`, a field and its
 alias, or either under `metadata:`) is read one way, the field's own
 top-level name first, in the model and the index row alike, and an update
@@ -965,7 +965,7 @@ every update surface.
 **How an update writes (ADR-0042, #955).** The request is applied as
 operations to the file's own text: each named field changes its own lines
 and nothing else (comments, key order, quoting, line endings and every
-other key keep their bytes). **`metadata` is not a field** (Andon #994,
+other key keep their bytes). **`metadata` is not a field** (#994,
 decision A): `metadata.k`, in a file or a request, is a second spelling of
 field `k`, one level only, the same as an alias. A field has one spelling
 per file: an update is written at the spelling the file uses (`k:`, an

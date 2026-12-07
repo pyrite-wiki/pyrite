@@ -8,6 +8,7 @@ repeating it. `CLAUDE.md` imports this file and adds only what is specific to
 Claude Code.
 
 The [documentation index](docs/README.md) groups guides and contracts by reader and task.
+In `.claude/skills/`, `pyrite-dev` is for contributing to this repository; `kb`, `kb-lifecycle`, `kb-research-*`, `software-kb` and `extension-builder` are for using Pyrite.
 
 ## Start here
 
