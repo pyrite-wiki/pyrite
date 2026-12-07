@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from pyrite.config import KBConfig
-from pyrite.exceptions import KBNotFoundError
+from pyrite.exceptions import KBNotFoundError, ValidationError
 from pyrite.services.schema_service import SchemaService
 from pyrite.utils.yaml import dump_yaml_file, load_yaml_file
 
@@ -152,9 +152,8 @@ class TestAddType:
         )
 
         svc = SchemaService(config)
-        result = svc.add_type("test", "task", {"description": "new"})
-        assert "error" in result
-        assert "already exists" in result["error"]
+        with pytest.raises(ValidationError, match="already exists"):
+            svc.add_type("test", "task", {"description": "new"})
 
 
 class TestRemoveType:
