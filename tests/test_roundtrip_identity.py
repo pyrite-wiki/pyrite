@@ -224,6 +224,12 @@ def real_kb_walk(tmp_path_factory, real_kb_walk_calls):
         db.close()
 
 
+@pytest.mark.timeout(
+    # real_kb_walk copies and echoes all ~1010+ real kb/ files during module
+    # fixture setup (~100-130 s under CI shard contention, growing with kb/; #2236).
+    # Placed on the class so whichever test runs first under xdist gets the budget.
+    300
+)
 class TestRealKBRoundTrip:
     """The full corpus: every file under the real ``kb/`` (a copy)."""
 
@@ -408,3 +414,37 @@ class TestPristineProbeIsolation:
 
         assert "status:" not in no_status.read_text(encoding="utf-8")
         assert "status: done" in with_status.read_text(encoding="utf-8")
+
+
+def test_every_real_kb_walk_test_carries_a_timeout_budget():
+    """#2236: whichever test requests ``real_kb_walk`` first under xdist pays
+    the full-corpus fixture setup cost (~1010+ files in ``kb/``), so every
+    test requesting it must carry ``@pytest.mark.timeout(N)`` >= 300 covering
+    fixture setup (not ``func_only=True``)."""
+    import inspect
+
+    module = sys.modules[__name__]
+    walkers: list[tuple[str, list[pytest.Mark]]] = []
+    for name, obj in inspect.getmembers(module):
+        if inspect.isfunction(obj) and name.startswith("test_"):
+            if "real_kb_walk" in inspect.signature(obj).parameters:
+                walkers.append((name, list(getattr(obj, "pytestmark", []))))
+        elif inspect.isclass(obj) and name.startswith("Test"):
+            class_marks = list(getattr(obj, "pytestmark", []))
+            for mname, fn in inspect.getmembers(obj, predicate=inspect.isfunction):
+                if mname.startswith("test_") and "real_kb_walk" in inspect.signature(fn).parameters:
+                    fn_marks = list(getattr(fn, "pytestmark", []))
+                    walkers.append((f"{name}.{mname}", [*class_marks, *fn_marks]))
+    assert len(walkers) >= 3, f"expected the 3 TestRealKBRoundTrip tests, found {walkers}"
+    for qualname, marks in walkers:
+        timeout_marks = [m for m in marks if m.name == "timeout" and m.args]
+        assert timeout_marks, (
+            f"{qualname} requests real_kb_walk without an explicit @pytest.mark.timeout(N)"
+        )
+        mark = timeout_marks[-1]
+        assert mark.args[0] >= 300, (
+            f"{qualname} timeout is {mark.args[0]}s; real_kb_walk needs >= 300s"
+        )
+        assert not mark.kwargs.get("func_only"), (
+            f"{qualname} sets func_only=True, leaving real_kb_walk fixture setup under the 120s default"
+        )
