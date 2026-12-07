@@ -224,6 +224,12 @@ def real_kb_walk(tmp_path_factory, real_kb_walk_calls):
         db.close()
 
 
+@pytest.mark.timeout(
+    # real_kb_walk copies and echoes all ~1010+ real kb/ files during module
+    # fixture setup (~100-130 s under CI shard contention, growing with kb/; #2236).
+    # Placed on the class so whichever test runs first under xdist gets the budget.
+    300
+)
 class TestRealKBRoundTrip:
     """The full corpus: every file under the real ``kb/`` (a copy)."""
 

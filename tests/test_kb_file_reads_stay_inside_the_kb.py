@@ -26,6 +26,8 @@ import pytest
 from pyrite.config import KBConfig
 from tests._world import build_world
 
+pytestmark = pytest.mark.filesystem
+
 SECRET = "secretoutsidethekb7d41"
 KB = "k"
 
