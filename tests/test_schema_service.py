@@ -183,9 +183,8 @@ class TestRemoveType:
         dump_yaml_file({"name": "test", "types": {}}, kb.kb_yaml_path)
 
         svc = SchemaService(config)
-        result = svc.remove_type("test", "nonexistent")
-        assert "error" in result
-        assert "not found" in result["error"]
+        with pytest.raises(ValidationError, match="not found"):
+            svc.remove_type("test", "nonexistent")
 
 
 class TestSetSchema:
