@@ -1086,6 +1086,83 @@ jobs:
         run: bash scripts/run_tutorial.sh docs/tutorials/a-wiki-in-20-minutes.md
 
   # ===========================================================================
+  # Advisory macOS case-insensitive filesystem layer (#2073, item 1).
+  # Ubuntu CI runs on a case-sensitive volume, so the real-filesystem cases in
+  # tests/test_folder_case_preservation.py skip there. This job runs the named
+  # case-sensitivity / path / file-operation selection on macos-latest on
+  # pushes to dev (and manual dispatch) and fails if any test skips for
+  # "case-sensitive". Advisory (not in `gate`) while its stability is observed.
+  # ===========================================================================
+  macos:
+    needs: changes
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+      || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            extensions/*/pyproject.toml
+            uv.lock
+
+      - name: Install dependencies
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then
+              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
+            fi
+          done
+
+      - name: Run filesystem and case-sensitivity tests on macOS
+        env:
+          HF_HUB_OFFLINE: "1"
+          PYRITE_REQUIRE_CASE_INSENSITIVE: "1"
+        run: |
+          pytest tests/test_folder_case_preservation.py \
+            tests/test_writes_land_where_the_walk_lists.py \
+            -m "not slow and not e2e" \
+            -o junit_family=xunit1 --junitxml=junit-macos-named.xml
+          pytest tests/ -m "filesystem and not slow and not e2e" -n auto \
+            -o junit_family=xunit1 --junitxml=junit-macos-fs.xml
+
+      - name: Assert no case-sensitive skips occurred
+        run: |
+          python - <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          bad = []
+          total = 0
+          for path in ("junit-macos-named.xml", "junit-macos-fs.xml"):
+              tree = ET.parse(path)
+              for tc in tree.findall(".//testcase"):
+                  total += 1
+                  for sk in tc.findall("skipped"):
+                      msg = (sk.attrib.get("message", "") + " " + (sk.text or "")).lower()
+                      if "case-sensitive" in msg:
+                          bad.append(
+                              f"{tc.attrib.get('classname')}::{tc.attrib.get('name')}: {msg.strip()}"
+                          )
+          if total == 0:
+              sys.exit("macos job ran 0 test cases")
+          if bad:
+              sys.exit("Unexpected case-sensitive skips on macos-latest:\n" + "\n".join(bad))
+          print(f"macos filesystem check: {total} test cases, 0 case-sensitive skips")
+          PY
+
+  # ===========================================================================
   # A live check of the recorded fixtures. The Hugo download stays outside gate.
   hugo-oracle:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
