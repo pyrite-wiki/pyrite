@@ -370,3 +370,130 @@ def test_cli_schema_set_refuses_reserved_field(tmp_path):
     assert result.exit_code != 0
     assert "title" in result.output
     assert "reserved name" in result.output
+
+
+# --- carry review items (#1769 review on 12d9fb41) ---------------------------
+
+
+def _world(tmp_path: Path, kbs: dict[str, str | dict]):
+    """Config for KBs written under tmp_path. A dict value is dumped as kb.yaml;
+    a str value is written verbatim (to make a kb.yaml that cannot be loaded)."""
+    configs = []
+    db_path = tmp_path / "index.sqlite"
+    db = PyriteDB(db_path)
+    for name, content in kbs.items():
+        kb_path = tmp_path / name
+        kb_path.mkdir(parents=True)
+        if isinstance(content, str):
+            (kb_path / "kb.yaml").write_text(content, encoding="utf-8")
+        else:
+            dump_yaml_file(content, kb_path / "kb.yaml")
+        db.register_kb(name, "generic", str(kb_path), "")
+        configs.append(KBConfig(name=name, path=kb_path, kb_type="generic"))
+    db.close()
+    return PyriteConfig(knowledge_bases=configs, settings=Settings(index_path=db_path))
+
+
+def test_cli_schema_add_type_twice_second_is_validation_failed(tmp_path):
+    """Adding a type that already exists exits non-zero with VALIDATION_FAILED,
+    and leaves kb.yaml as the first add wrote it."""
+    config = _world(tmp_path, {"dup-kb": {"name": "dup-kb", "types": {}}})
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    args = ["kb", "schema", "add-type", "dup-kb", "--type", "memo", "--format", "json"]
+    with pointed(config_dir):
+        save_config(config)
+        first = runner.invoke(app, args)
+        after_first = (tmp_path / "dup-kb" / "kb.yaml").read_bytes()
+        second = runner.invoke(app, args)
+
+    assert first.exit_code == 0, first.output
+    assert second.exit_code != 0, second.output
+    assert json.loads(second.output)["error_code"] == "VALIDATION_FAILED"
+    assert (tmp_path / "dup-kb" / "kb.yaml").read_bytes() == after_first
+
+
+def test_service_add_type_duplicate_raises_validation_error(tmp_path):
+    config = _world(tmp_path, {"dup-kb": {"name": "dup-kb", "types": {"memo": {}}}})
+    with pytest.raises(ValidationError, match="already exists"):
+        SchemaService(config).add_type("dup-kb", "memo", {})
+
+
+def test_kb_validate_reports_every_kb_when_one_kb_yaml_cannot_be_loaded(tmp_path):
+    """A broken kb.yaml is that KB's structural error (KB_CONFIG_INVALID, exit 1);
+    it does not stop the report for the other KBs."""
+    config = _world(
+        tmp_path,
+        {
+            "a-broken": "types: [unclosed\n  - : :\n",
+            "b-reserved": {
+                "name": "b-reserved",
+                "types": {"note": {"fields": {"tags": {"type": "list"}}}},
+            },
+        },
+    )
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    with pointed(config_dir):
+        save_config(config)
+        result = runner.invoke(app, ["kb", "validate", "--format", "json"])
+
+    assert result.exit_code == 1, result.output
+    data = json.loads(result.output)
+    by_name = {k["name"]: k for k in data["kbs"]}
+    assert set(by_name) == {"a-broken", "b-reserved"}
+    assert data["all_valid"] is False
+    broken = by_name["a-broken"]
+    assert broken["valid"] is False
+    assert any("KB_CONFIG_INVALID" in str(e) for e in broken["errors"])
+    reserved = by_name["b-reserved"]
+    assert reserved["valid"] is False
+    assert [d["field"] for d in reserved["ignored_declarations"]] == ["tags"]
+
+
+_BYTES_KB_YAML = "# keep this comment\nname: bytes-kb\ntypes:\n  note:   {description: 'x'}\n"
+
+
+def _bytes_config(tmp_path: Path):
+    config = _world(tmp_path, {"bytes-kb": {"name": "bytes-kb"}})
+    kb_yaml = tmp_path / "bytes-kb" / "kb.yaml"
+    kb_yaml.write_text(_BYTES_KB_YAML, encoding="utf-8")
+    return config, kb_yaml
+
+
+_BAD_FIELDS = {"fields": {"tags": {"type": "list"}}}
+
+
+def test_refused_set_schema_leaves_kb_yaml_byte_identical(tmp_path):
+    config, kb_yaml = _bytes_config(tmp_path)
+    before = kb_yaml.read_bytes()
+    with pytest.raises(ValidationError):
+        SchemaService(config).set_schema("bytes-kb", {"types": {"note": _BAD_FIELDS}})
+    assert kb_yaml.read_bytes() == before
+
+
+def test_refused_add_type_leaves_kb_yaml_byte_identical(tmp_path):
+    config, kb_yaml = _bytes_config(tmp_path)
+    before = kb_yaml.read_bytes()
+    with pytest.raises(ValidationError):
+        SchemaService(config).add_type("bytes-kb", "memo", _BAD_FIELDS)
+    assert kb_yaml.read_bytes() == before
+    with pytest.raises(ValidationError):  # duplicate refusal too
+        SchemaService(config).add_type("bytes-kb", "note", {})
+    assert kb_yaml.read_bytes() == before
+
+
+def test_refused_mcp_kb_manage_leaves_kb_yaml_byte_identical(tmp_path):
+    config, kb_yaml = _bytes_config(tmp_path)
+    before = kb_yaml.read_bytes()
+    server = PyriteMCPServer(config=config, tier="admin")
+    res_add = server._dispatch_tool(
+        "kb_manage",
+        {"action": "add_type", "kb_name": "bytes-kb", "type_name": "memo", "type_def": _BAD_FIELDS},
+    )
+    res_set = server._dispatch_tool(
+        "kb_manage",
+        {"action": "set_schema", "kb_name": "bytes-kb", "schema": {"types": {"note": _BAD_FIELDS}}},
+    )
+    assert "error" in res_add and "error" in res_set
+    assert kb_yaml.read_bytes() == before

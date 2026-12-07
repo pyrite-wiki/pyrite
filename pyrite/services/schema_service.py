@@ -113,7 +113,7 @@ class SchemaService:
 
         types = data.get("types") or {}
         if type_name in types:
-            return {"error": f"Type '{type_name}' already exists in KB '{kb_name}'"}
+            raise ValidationError(f"Type '{type_name}' already exists in KB '{kb_name}'")
 
         fields = type_def.get("fields", {})
         if isinstance(fields, dict):

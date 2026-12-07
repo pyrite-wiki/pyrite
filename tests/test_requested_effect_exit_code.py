@@ -1732,6 +1732,11 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "optional plugin preset resolution: falls back to built-in templates if plugin loading fails",
     ),
+    ("pyrite/cli/kb_commands.py", "kb_validate"): (
+        "safe",
+        "a kb.yaml that fails to load becomes that KB's KB_CONFIG_INVALID error, "
+        "which exits 1 (#1756)",
+    ),
     ("pyrite/cli/kb_commands.py", "kb_discover"): (
         "safe",
         "already registered is not a failure; a KB registered but not indexed is "

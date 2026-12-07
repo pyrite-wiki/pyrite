@@ -1,0 +1,1 @@
+`kb validate` now exits 1 when a kb.yaml declares a reserved name under `fields:`, and lists it under `ignored_declarations`. `kb schema set` and `kb schema add-type` (and MCP `kb_manage`) refuse such a declaration before writing. `qa validate` reports it as `ignored_declaration`. (#1756, carries #1769)
