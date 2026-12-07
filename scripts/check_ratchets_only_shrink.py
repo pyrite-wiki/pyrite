@@ -56,6 +56,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("tests/test_every_entry_point_passes_the_policy.py", "REST_WRITE_TIER_NOT_YET_MIGRATED"),
     ("tests/test_every_entry_point_passes_the_policy.py", "MCP_NOT_YET_MIGRATED"),
     ("tests/test_extension_boundary.py", "BASELINE"),
+    ("tests/test_extension_storage_imports.py", "ALLOWLIST"),
     ("tests/test_git_argv_values_follow_end_of_options.py", "ALLOWLIST"),
     ("tests/test_index_rows_have_one_shape.py", "STRUCTURAL_ALLOWLIST"),
     ("tests/test_kb_names_resolve_once.py", "BASELINE"),
