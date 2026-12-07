@@ -69,6 +69,11 @@ environment that intentionally uses non-editable installs may set
 
 #### The dependency lock
 
+CI's uv version is recorded once in `.github/uv.tool-versions`. Every locked
+CI install reads it; bump that file to change the version. The release script
+warns when local uv differs and still checks the lock. Local commands do not
+require that version. `unlocked.yml` deliberately uses the latest uv.
+
 `uv.lock` pins every dependency, transitive ones included, to one version for
 all of Python 3.11, 3.12 and 3.13 (#1357). CI and `scripts/setup-checkout.sh`
 install with `-c "$(scripts/lock-constraints.sh)"`, which exports the lock as

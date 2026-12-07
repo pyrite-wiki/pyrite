@@ -171,3 +171,42 @@ def test_uv_lock_is_tracked_not_ignored():
     )
     assert not ignored, ".gitignore hides uv.lock, so the lock could never be committed"
     assert LOCK.exists()
+
+
+class TestUvVersionPin:
+    def test_every_locked_ci_setup_reads_the_single_pin(self):
+        import yaml
+
+        pin = REPO / ".github" / "uv.tool-versions"
+        assert re.fullmatch(r"uv \d+\.\d+\.\d+\n", pin.read_text())
+        workflow = yaml.safe_load(CI.read_text())
+        steps = [
+            (name, step)
+            for name, job in workflow["jobs"].items()
+            for step in job.get("steps", [])
+            if step.get("uses", "").startswith("astral-sh/setup-uv@")
+        ]
+        assert len(steps) >= 12
+        for name, step in steps:
+            assert step.get("with", {}).get("version-file") == ".github/uv.tool-versions", name
+            assert "version" not in step.get("with", {}), name
+        filters = workflow["jobs"]["changes"]["steps"]
+        filters = next(step["with"]["filters"] for step in filters if step.get("id") == "filter")
+        filters = yaml.safe_load(filters)
+        assert ".github/uv.tool-versions" in filters["backend"]
+        assert ".github/uv.tool-versions" in filters["infra"]
+
+    def test_unlocked_job_deliberately_does_not_use_the_pin(self):
+        import yaml
+
+        workflow = yaml.safe_load(UNLOCKED.read_text())
+        steps = [
+            step
+            for job in workflow["jobs"].values()
+            for step in job.get("steps", [])
+            if step.get("uses", "").startswith("astral-sh/setup-uv@")
+        ]
+        assert steps
+        for step in steps:
+            assert not step.get("with", {}).get("version-file")
+            assert not step.get("with", {}).get("version")

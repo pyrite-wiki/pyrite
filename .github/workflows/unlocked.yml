@@ -1,5 +1,7 @@
 name: Unlocked dependencies
 
+# uv deliberately stays unpinned here so this job also sees new tool releases.
+
 # Every other job installs from uv.lock (#1357), so a new upstream
 # release cannot change what CI tests. Users installing from PyPI get the
 # newest versions pyproject.toml allows, so once a week we install exactly that
