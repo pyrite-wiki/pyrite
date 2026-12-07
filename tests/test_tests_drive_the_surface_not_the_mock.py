@@ -269,10 +269,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         2,
         "the console_width fixture sets Rich's terminal width on the CLI consoles (a terminal edge, unresolved by the walk)",
     ),
-    "tests/test_cli_surfaces_through_services.py": (
-        1,
-        "patch target held in a variable; unresolved",
-    ),
     "tests/test_doc_write_as_patch.py": (
         3,
         "patches a class held in a variable (cls.emit); unresolved",

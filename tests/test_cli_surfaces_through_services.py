@@ -54,33 +54,21 @@ def _config(tmp_path, *, indexed=True):
 
 @contextlib.contextmanager
 def _patched(config):
-    # Import every module that owns one of the patch targets below *before*
-    # any patch is entered (#510). `patch("a.b.c", ...)` imports `a.b` to
-    # resolve its target if it isn't already in sys.modules. If that import
-    # happens while an earlier patch in this same stack has already replaced
-    # `pyrite.config.load_config` with a Mock, a module that does
-    # `from .config import load_config` binds the Mock at import time, and
-    # `patch` then "restores" its attribute to that Mock on exit -- leaking
-    # it into every later test in the same worker. Importing up front means
-    # every module's `load_config` is already bound to the real function
-    # before any Mock exists, so each patch's own restore is the real thing.
-    import pyrite.admin_cli  # noqa: F401
-    import pyrite.cli  # noqa: F401
-    import pyrite.cli.context  # noqa: F401
-    import pyrite.cli.repo_commands  # noqa: F401
-    import pyrite.cli.search_commands  # noqa: F401
-    import pyrite.config  # noqa: F401
+    """Point the process at ``config`` written to disk, without mocking ``load_config``.
 
-    with contextlib.ExitStack() as stack:
-        for target in (
-            "pyrite.config.load_config",
-            "pyrite.cli.load_config",
-            "pyrite.cli.context.load_config",
-            "pyrite.cli.repo_commands.load_config",
-            "pyrite.cli.search_commands.load_config",
-            "pyrite.admin_cli.load_config",
-        ):
-            stack.enter_context(patch(target, return_value=config))
+    Patching ``pyrite.config.load_config`` leaked a ``MagicMock`` into any
+    module imported while the patch was active — first ``pyrite.admin_cli``
+    (#510), and later extension CLI modules such as ``pyrite_software_kb.cli``
+    imported during plugin discovery when ``runner.invoke(app, ...)`` runs.
+    Using ``tests._world.pointed`` keeps the real ``load_config`` function
+    untouched for every module in the worker.
+    """
+    from pyrite.config import save_config
+    from tests._world import pointed
+
+    config_dir = config.settings.index_path.parent / ".pyrite-config"
+    with pointed(config_dir):
+        save_config(config)
         yield
 
 
@@ -312,6 +300,39 @@ def test_patched_restores_the_real_load_config_even_when_admin_cli_is_unimported
         "    admin_cli_module.load_config\n"
         ")\n"
         "assert 'return_value' not in repr(admin_cli_module.load_config)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parent.parent,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_patched_does_not_poison_extension_cli_load_config():
+    """Driving the CLI inside _patched() must not leave extension CLI modules bound to a Mock.
+
+    When ``pyrite.cli.app`` runs, plugin discovery imports extension CLI modules
+    such as ``pyrite_software_kb.cli`` which do ``from pyrite.config import
+    load_config``. If ``_patched()`` has mocked ``pyrite.config.load_config`` at
+    that moment, the newly imported extension binds the temporary Mock forever,
+    breaking later tests in the same worker (e.g. ``test_doc_developer_skills.py``).
+    """
+    script = (
+        "import pathlib, tempfile\n"
+        "from typer.testing import CliRunner\n"
+        "from tests.test_cli_surfaces_through_services import _config, _patched\n"
+        "from pyrite.cli import app\n"
+        "with tempfile.TemporaryDirectory() as tmpdir:\n"
+        "    config = _config(pathlib.Path(tmpdir))\n"
+        "    with _patched(config):\n"
+        "        CliRunner().invoke(app, ['repo', 'list', '--format', 'json'])\n"
+        "import pyrite.config as config_module\n"
+        "import pyrite_software_kb.cli as sw_cli\n"
+        "assert sw_cli.load_config is config_module.load_config, sw_cli.load_config\n"
+        "assert 'return_value' not in repr(sw_cli.load_config)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", script],
