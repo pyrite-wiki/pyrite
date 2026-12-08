@@ -36,6 +36,7 @@ from ..exceptions import (
     IndexSyncRecoveryHintError,
     KBNotFoundError,
     KBReadOnlyError,
+    NotAGitRepoError,
     PyriteError,
     SchemaViolationError,
     StorageBusyError,
@@ -5785,6 +5786,11 @@ class KBService:
 
         Auto-generates a commit message from the change summary.
         Returns dict with success, commit_hash, entries_published.
+
+        Raises:
+            NotAGitRepoError: the KB's folder is not in a git repository
+                (``NOT_A_GIT_REPO``), as ``commit_kb`` and ``push_kb`` refuse
+                it -- the same code, suggestion and message on every surface.
         """
         from ..services.git_service import GitService
 
@@ -5793,7 +5799,7 @@ class KBService:
         kb_path = kb_config.path
         repository = GitService.in_repository(kb_path)
         if repository is False:
-            return {"success": False, "error": "Not a git repository"}
+            raise NotAGitRepoError(kb_name, kb_path_for_caller(kb_path))
 
         # Check what's pending. A repository or status that cannot be read is
         # the commit's own failure (COMMIT_FAILED, as the commit answers it),
