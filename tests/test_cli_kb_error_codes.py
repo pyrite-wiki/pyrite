@@ -124,11 +124,11 @@ def test_the_cli_refusal_answers_the_exceptions_code(cli_world, tmp_path, site, 
 # ---------------------------------------------------------------------------
 
 
-def test_kb_remove_of_a_config_kb_is_still_permission_denied(cli_world, tmp_path):
+def test_kb_remove_of_a_config_kb_is_still_kb_protected(cli_world, tmp_path):
     world = _world(cli_world, tmp_path)
     result = world.cli("kb", "remove", WRITABLE, "--force")
     assert result.exit_code == 1, result.output
-    assert _code(result) == "PERMISSION_DENIED"
+    assert _code(result) == "KB_PROTECTED"
 
 
 def test_a_missing_entry_is_still_not_found(cli_world, tmp_path):
@@ -152,7 +152,7 @@ def test_a_plain_value_error_is_still_error():
         ("PyriteError", "INTERNAL_ERROR"),
         # The documented CLI spellings in `_CLI_CODE_OVERRIDES`, not the class's.
         ("EntryNotFoundError", "NOT_FOUND"),
-        ("KBProtectedError", "PERMISSION_DENIED"),
+        ("KBProtectedError", "KB_PROTECTED"),
         ("KBAlreadyExistsError", "CONFLICT"),
     ],
 )

@@ -166,12 +166,9 @@ def cli_error_from(
 # Where the CLI spells a class's code differently (docs/json-contracts.md,
 # "Error codes"): a missing entry is NOT_FOUND, not the class's
 # ENTRY_NOT_FOUND (one override, here, until #610 settles the spelling for
-# every transport at once), and a config KB the registry refuses to remove is
-# PERMISSION_DENIED, not KB_PROTECTED, as it has answered since the command
-# shipped. One table, read by every CLI refusal helper.
+# every transport at once). One table, read by every CLI refusal helper.
 _CLI_CODE_OVERRIDES = {
     "ENTRY_NOT_FOUND": "NOT_FOUND",
-    "KB_PROTECTED": "PERMISSION_DENIED",
 }
 
 
