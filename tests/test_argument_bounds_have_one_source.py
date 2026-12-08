@@ -493,7 +493,6 @@ ALLOWLIST: dict[tuple[str, str, str, str], int] = {
     ('pyrite/server/tool_schemas.py', 'kb_orient', 'recent_limit', 'minimum'): 1,
     ('pyrite/server/tool_schemas.py', 'kb_qa_assess', 'tier', 'maximum'): 1,
     ('pyrite/server/tool_schemas.py', 'kb_qa_assess', 'tier', 'minimum'): 1,
-    ('pyrite/server/tool_schemas.py', 'kb_qa_validate', 'severity', 'enum'): 1,
     ('pyrite/server/tool_schemas.py', 'kb_recent', 'limit', 'maximum'): 1,
     ('pyrite/server/tool_schemas.py', 'kb_recent', 'limit', 'minimum'): 1,
     ('pyrite/server/tool_schemas.py', 'kb_recent', 'offset', 'minimum'): 1,

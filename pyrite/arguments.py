@@ -41,6 +41,7 @@ from types import MappingProxyType
 from typing import Any
 
 __all__ = [
+    "QA_SEVERITY",
     "ROW_COUNT_MAX",
     "SEARCH_LIMIT",
     "SURFACES",
@@ -241,3 +242,9 @@ SEARCH_LIMIT = Arg(
         "behaviour."
     ),
 )
+
+#: ``severity`` of QA validation, the least severe issue that counts: CLI
+#: ``pyrite qa validate --severity`` and ``pyrite ci --severity``, MCP
+#: ``kb_qa_validate``. Matched as written: ``ERROR`` is refused, not folded to
+#: ``error`` (#2301).
+QA_SEVERITY = Arg("QA severity", choices=("error", "warning", "info"))

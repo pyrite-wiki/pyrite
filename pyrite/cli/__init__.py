@@ -20,6 +20,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
+from ..arguments import QA_SEVERITY
 from ..config import (
     Repository,
     auto_discover_kbs,
@@ -37,6 +38,7 @@ from ..exceptions import (
 )
 from ..logging import configure_entry_point_logging
 from ..utils.errors import PyriteCLIGroup, cli_error, exit_unless_whole
+from .arguments import typer_bounds
 from .browse_commands import register_browse_commands
 from .collection_commands import collections_app
 from .context import cli_context, get_config_and_db, open_index_db, require_kb
@@ -286,7 +288,11 @@ def ci_command(
         help="Output format: text or json",
     ),
     severity: str = typer.Option(
-        "warning", "--severity", help="Minimum severity to fail on: error or warning"
+        "warning",
+        "--severity",
+        **typer_bounds(QA_SEVERITY),
+        help="Minimum severity to fail on: error or warning; info fails as warning does "
+        "and also lists info issues",
     ),
     tier: int = typer.Option(
         1,
@@ -357,9 +363,9 @@ def ci_command(
         else:
             result = qa.validate_all(readable_kbs=UNSCOPED, tier=tier)
 
-        # Aggregate results
+        # Aggregate results; the parser let through only a QA_SEVERITY value (#2301).
         severity_order = {"error": 0, "warning": 1, "info": 2}
-        fail_threshold = severity_order.get(severity, 1)
+        fail_threshold = severity_order[severity]
 
         kb_summaries = []
         total_entries = 0
