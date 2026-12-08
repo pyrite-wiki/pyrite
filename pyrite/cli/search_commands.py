@@ -7,12 +7,12 @@ Commands: search (with file-based fallback)
 import logging
 import os
 import re
-from datetime import date
 
 import typer
 from rich.markup import escape
 from rich.table import Table
 
+from ..arguments import SEARCH_LIMIT
 from ..config import load_config
 from ..exceptions import (
     PyriteError,
@@ -30,8 +30,14 @@ from ..services.read_shaping import (
     unmatched_search_fields,
 )
 from ..utils.errors import exit_unless_whole
-from .context import ROW_COUNT_MAX, get_config_with_registered_kbs, require_kb
-from .output import cli_console, print_rich_entry_warnings, validate_output_format
+from .arguments import typer_bounds
+from .context import get_config_with_registered_kbs, require_kb
+from .output import (
+    _iso_date,
+    cli_console,
+    print_rich_entry_warnings,
+    validate_output_format,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,37 +55,14 @@ def _warn_if_stale(config, db, kb_name: str | None) -> None:
     never break a search). Scoped to ``kb_name`` when the caller passed ``-k``.
     """
     try:
-        from ..services.kb_service import KBService
+        from .context import stale_index_message, stale_kb_names
 
-        stale = KBService(config, db).stale_kbs(kb_name)
+        stale = stale_kb_names(config, db, [kb_name] if kb_name else None)
         if not stale:
             return
-        kbs = ", ".join(stale)
-        err_console.print(
-            f"[yellow]Warning:[/yellow] index may be stale for: {kbs} "
-            f"(a file on disk is newer than the index). Results could be out "
-            f"of date — run [cyan]pyrite index sync[/cyan] to refresh."
-        )
+        err_console.print(stale_index_message(stale))
     except Exception:
         logger.debug("Staleness probe failed; continuing with search", exc_info=True)
-
-
-def _iso_date(value: str | None) -> str | None:
-    """Callback for ``--from``/``--to``: a real calendar date as ``YYYY-MM-DD`` (#2019).
-
-    The index compares entry dates as text, so any other string filtered as
-    text and answered wrongly with exit 0. Refused here, before the search runs.
-    """
-    if value is None:
-        return None
-    message = f"{value!r} is not a calendar date written YYYY-MM-DD"
-    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
-        raise typer.BadParameter(message)
-    try:
-        date.fromisoformat(value)
-    except ValueError:
-        raise typer.BadParameter(message) from None
-    return value
 
 
 def register_search_command(app: typer.Typer):
@@ -125,7 +108,7 @@ def register_search_command(app: typer.Typer):
             ),
         ),
         limit: int = typer.Option(
-            20, "--limit", "-n", min=1, max=ROW_COUNT_MAX, help="Max results"
+            20, "--limit", "-n", **typer_bounds(SEARCH_LIMIT), help="Max results"
         ),
         mode: str = typer.Option(
             None, "--mode", "-m", help="Search mode: keyword, semantic, hybrid"
@@ -463,11 +446,8 @@ def register_search_command(app: typer.Typer):
             cli_error(
                 str(e),
                 output_format,
-                error_code="QUERY_SYNTAX",
-                suggestion=(
-                    "quote tokens containing - : . yourself when your query "
-                    "uses AND/OR/NOT or phrase quotes"
-                ),
+                error_code=e.error_code,
+                suggestion=e.suggestion or e.quoting_suggestion,
                 retryable=False,
             )
         except StorageError as e:
@@ -582,10 +562,7 @@ def _error_fields(exc: PyriteError) -> dict:
         return build_error(
             str(exc),
             exc.error_code,
-            suggestion=(
-                "quote tokens containing - : . yourself when your query "
-                "uses AND/OR/NOT or phrase quotes"
-            ),
+            suggestion=exc.suggestion or exc.quoting_suggestion,
         )
     if isinstance(exc, QueryTooLongError):
         return build_error(str(exc), exc.error_code, suggestion="shorten the query")

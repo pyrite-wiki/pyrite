@@ -79,7 +79,7 @@ def test_health_reports_undeclared_core_type_through_the_cli(tmp_path):
         assert result.returncode == 0, result.stdout + result.stderr
         return result.stdout
 
-    run("init", "-t", "software", "-p", str(tmp_path / "kb"), "-n", "sw", "--no-examples")
+    run("init", "-t", "software", "-p", str(tmp_path / "kb"), "-n", "sw")
     run("create", "-k", "sw", "-t", "note", "--title", "Stray", "-b", "body", "--allow-undeclared")
     report = json.loads(run("index", "health", "--format", "json"))
 

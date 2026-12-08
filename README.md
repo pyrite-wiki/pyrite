@@ -227,7 +227,7 @@ Tracked issues: [#92](https://github.com/pyrite-wiki/pyrite/issues/92), [#93](ht
 
 ## Web UI
 
-Optional SvelteKit 2 + Svelte 5 frontend for browsing, visualization, and oversight:
+Optional SvelteKit 3 + Svelte 5 frontend for browsing, visualization, and oversight:
 
 - WYSIWYG + markdown editor (Tiptap + CodeMirror dual mode)
 - `[[wikilinks]]` with autocomplete, alias resolution, and pill decorations
@@ -268,7 +268,7 @@ pyrite/
 └── formats/         # Content negotiation (JSON, Markdown, CSV, YAML)
 
 extensions/          # Domain-specific plugins (software-kb, zettelkasten [example], encyclopedia [example], social [example], journalism-investigation)
-web/                 # SvelteKit 2 + Svelte 5 frontend (TypeScript + Tailwind)
+web/                 # SvelteKit 3 + Svelte 5 frontend (TypeScript + Tailwind)
 kb/                  # Pyrite's own KB (ADRs, backlog, components, standards)
 ```
 
@@ -433,7 +433,7 @@ pyrite sw conventions    # Coding conventions
 ## Documentation
 
 - [Getting Started](docs/getting-started.md) — install, create a KB, connect an AI
-- [Pyrite in 20 minutes](docs/tutorials/pyrite-in-20-minutes.md) — a hands-on first tutorial
+- [Pyrite in 20 minutes](docs/tutorials/pyrite-in-20-minutes.md) — ask Pyrite about itself from the terminal or with Claude Code
 - [A wiki in 20 minutes, at AI speed](docs/tutorials/a-wiki-in-20-minutes.md) — add a KB to a collection and run its research as tickets
 - [Upgrading](docs/upgrading.md) — changes to check before updating an existing install
 - [How Pyrite edits your files](docs/how-pyrite-edits-your-files.md) — the file-editing contract

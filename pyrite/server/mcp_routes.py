@@ -264,7 +264,10 @@ def mount_mcp_routes(
         """Get or create MCP server for the given tier."""
         if tier not in _mcp_servers:
             config = app_get_config()
-            _mcp_servers[tier] = PyriteMCPServer(config=config, tier=tier)
+            # Every tier shares the app's database: one connection pool, and
+            # the plugin registry's context names the database its tools use,
+            # instead of whichever tier was built last (#2146).
+            _mcp_servers[tier] = PyriteMCPServer(config=config, tier=tier, db=app_get_db())
         return _mcp_servers[tier]
 
     # -----------------------------------------------------------------

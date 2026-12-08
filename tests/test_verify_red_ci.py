@@ -1233,9 +1233,11 @@ class TestDiffCoverage:
         # runs diff-cover over the three files.
         steps = ci["jobs"]["shard-report"]["steps"]
         step = next(s for s in steps if "diff-cover coverage" in s.get("run", ""))
+        checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout"))
+        depth = checkout["with"]["fetch-depth"]
         assert "--fail-under=80" in step["run"]
-        assert "--compare-branch" in step["run"]
-        assert "github.event.pull_request.base.sha" in step["run"]
+        assert '--compare-branch="HEAD^1"' in step["run"]
+        assert depth == 0 or depth >= 2
         assert step.get("continue-on-error") is True
         assert "GITHUB_STEP_SUMMARY" in step["run"]
 

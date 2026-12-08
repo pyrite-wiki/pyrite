@@ -47,6 +47,7 @@ from pathlib import Path
 # tests/test_ratchet_lists_are_registered.py fails when a test file defines a
 # shrink-only list that is neither here nor in its small exemption table.
 REGISTRY: list[tuple[str, str]] = [
+    ("tests/test_argument_bounds_have_one_source.py", "ALLOWLIST"),
     ("tests/test_cli_numeric_options_declare_a_range.py", "NOT_YET"),
     ("tests/test_entry_file_writers_are_one_function.py", "ENTRY_FILE_WRITERS_NOT_YET_CONVERTED"),
     ("tests/test_every_entry_point_passes_the_policy.py", "PUBLIC_ENTRY_POINTS"),
@@ -55,6 +56,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("tests/test_every_entry_point_passes_the_policy.py", "REST_WRITE_TIER_NOT_YET_MIGRATED"),
     ("tests/test_every_entry_point_passes_the_policy.py", "MCP_NOT_YET_MIGRATED"),
     ("tests/test_extension_boundary.py", "BASELINE"),
+    ("tests/test_extension_storage_imports.py", "ALLOWLIST"),
     ("tests/test_git_argv_values_follow_end_of_options.py", "ALLOWLIST"),
     ("tests/test_index_rows_have_one_shape.py", "STRUCTURAL_ALLOWLIST"),
     ("tests/test_kb_names_resolve_once.py", "BASELINE"),
@@ -65,6 +67,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("tests/test_reader_reads_where_the_writer_writes.py", "UNREAD"),
     ("tests/test_read_scoping_is_structural.py", "ALLOWLIST"),
     ("tests/test_response_text_is_pyrites.py", "ALLOWED"),
+    ("tests/test_services_use_raw_cursor.py", "BASELINE"),
     ("tests/test_storage_never_imports_services.py", "ALLOWLIST"),
     ("tests/test_tests_drive_the_surface_not_the_mock.py", "ALLOWLIST"),
     ("tests/failure_shapes_baseline.txt", "failure_shapes_baseline.txt"),

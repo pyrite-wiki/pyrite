@@ -848,6 +848,11 @@ class SearchService:
         # Before expansion, mode selection or sanitizing: every mode refuses an
         # over-long query the same way.
         check_query_length(query)
+        if not query.strip():
+            raise QuerySyntaxError(
+                "Search query is empty or contains only whitespace.",
+                suggestion="provide at least one search term",
+            )
         if semantic_query is not None:
             check_query_length(semantic_query)
         semantic_text = query if semantic_query is None else semantic_query
