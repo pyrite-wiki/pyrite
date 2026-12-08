@@ -119,7 +119,13 @@ def test_write_refusal_reaches_the_boundary_with_its_code(world, monkeypatch, to
     from pyrite.utils.file_lock import file_lock
 
     # The entry lock lives in the KB repository's git dir, so the KB is one.
-    subprocess.run(["git", "init", "-q"], cwd=world.kb_path(KB), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "init", "-q"],
+        cwd=world.kb_path(KB),
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
     entry = world.kb_path(KB) / "sample-article.md"
     before = entry.read_bytes()
     monkeypatch.setattr(kb_service, "_LOCK_TIMEOUT", 0.2)
