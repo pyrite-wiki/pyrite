@@ -62,7 +62,7 @@ error_dict | 9 | pyrite/services/kb_service.py
 error_dict | 1 | pyrite/services/qa_analytics_service.py
 error_dict | 16 | pyrite/services/repo_service.py
 error_dict | 3 | pyrite/services/schema_service.py
-error_dict | 2 | pyrite/services/task_service.py
+error_dict | 1 | pyrite/services/task_service.py
 error_dict | 1 | pyrite/services/url_checker.py
 error_dict | 12 | pyrite/storage/index.py
 
