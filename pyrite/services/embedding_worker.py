@@ -137,30 +137,32 @@ class EmbeddingWorker:
 
     def _ensure_table(self):
         """Create the embed_queue table if it doesn't exist."""
-        self.db._raw_conn.execute("""
-            CREATE TABLE IF NOT EXISTS embed_queue (
-                entry_id TEXT NOT NULL,
-                kb_name TEXT NOT NULL,
-                queued_at TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending',
-                error TEXT,
-                attempts INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (entry_id, kb_name)
-            )
-        """)
-        self.db._raw_conn.commit()
+        with self.db._raw_cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS embed_queue (
+                    entry_id TEXT NOT NULL,
+                    kb_name TEXT NOT NULL,
+                    queued_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    error TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (entry_id, kb_name)
+                )
+            """)
+            cur.connection.commit()
 
     def enqueue(self, entry_id: str, kb_name: str) -> None:
         """Add an entry to the embedding queue. Idempotent — skips if already queued."""
         now = datetime.now(UTC).isoformat()
-        self.db._raw_conn.execute(
-            """
-            INSERT OR IGNORE INTO embed_queue (entry_id, kb_name, queued_at, status, attempts)
-            VALUES (?, ?, ?, 'pending', 0)
-            """,
-            (entry_id, kb_name, now),
-        )
-        self.db._raw_conn.commit()
+        with self.db._raw_cursor() as cur:
+            cur.execute(
+                """
+                INSERT OR IGNORE INTO embed_queue (entry_id, kb_name, queued_at, status, attempts)
+                VALUES (?, ?, ?, 'pending', 0)
+                """,
+                (entry_id, kb_name, now),
+            )
+            cur.connection.commit()
 
     def process_batch(self, batch_size: int = 10) -> int:
         """Process up to batch_size pending entries. Returns count of successfully embedded.
@@ -172,16 +174,26 @@ class EmbeddingWorker:
         counted an embedding that never happened. Under ADR-0035 the queue is
         the only record that the work is owed, so a false success is a silent
         data loss rather than a cosmetic miscount.
+
+        Each row's queue change is committed **deliberately after**
+        ``embed_entry`` returns, in its own ``_raw_cursor()`` critical section:
+        ``SQLiteBackend.upsert_embedding`` already commits the vector write
+        under ``_raw_lock``, so committing the queue delete immediately after
+        preserves at-least-once semantics (a crash in between only re-embeds
+        idempotently), avoids holding ``_raw_lock`` across model inference, and
+        prevents uncommitted queue DML from colliding with later rows or
+        concurrent ``enqueue()`` calls (#2144).
         """
-        rows = self.db._raw_conn.execute(
-            """
-            SELECT entry_id, kb_name, attempts FROM embed_queue
-            WHERE status = 'pending' AND attempts < ?
-            ORDER BY queued_at ASC
-            LIMIT ?
-            """,
-            (self.max_attempts, batch_size),
-        ).fetchall()
+        with self.db._raw_cursor() as cur:
+            rows = cur.execute(
+                """
+                SELECT entry_id, kb_name, attempts FROM embed_queue
+                WHERE status = 'pending' AND attempts < ?
+                ORDER BY queued_at ASC
+                LIMIT ?
+                """,
+                (self.max_attempts, batch_size),
+            ).fetchall()
 
         if not rows:
             return 0
@@ -206,10 +218,12 @@ class EmbeddingWorker:
                         kb_name,
                         entry_id,
                     )
-                    self.db._raw_conn.execute(
-                        "DELETE FROM embed_queue WHERE entry_id = ? AND kb_name = ?",
-                        (entry_id, kb_name),
-                    )
+                    with self.db._raw_cursor() as cur:
+                        cur.execute(
+                            "DELETE FROM embed_queue WHERE entry_id = ? AND kb_name = ?",
+                            (entry_id, kb_name),
+                        )
+                        cur.connection.commit()
                     retired_count += 1
                     continue
                 if not embedded:
@@ -217,24 +231,29 @@ class EmbeddingWorker:
                         f"embed_entry returned {embedded!r} for {kb_name}/{entry_id} "
                         "(empty body, or sqlite-vec unavailable)"
                     )
-                # Mark as done — delete from queue
-                self.db._raw_conn.execute(
-                    "DELETE FROM embed_queue WHERE entry_id = ? AND kb_name = ?",
-                    (entry_id, kb_name),
-                )
+                # Mark as done — delete from queue and commit immediately after
+                # the row's vector write committed in embed_entry().
+                with self.db._raw_cursor() as cur:
+                    cur.execute(
+                        "DELETE FROM embed_queue WHERE entry_id = ? AND kb_name = ?",
+                        (entry_id, kb_name),
+                    )
+                    cur.connection.commit()
                 success_count += 1
                 self.embedded_by_kb[kb_name] = self.embedded_by_kb.get(kb_name, 0) + 1
             except Exception as e:
                 new_attempts = attempts + 1
                 new_status = "failed" if new_attempts >= self.max_attempts else "pending"
-                self.db._raw_conn.execute(
-                    """
-                    UPDATE embed_queue
-                    SET attempts = ?, status = ?, error = ?
-                    WHERE entry_id = ? AND kb_name = ?
-                    """,
-                    (new_attempts, new_status, str(e), entry_id, kb_name),
-                )
+                with self.db._raw_cursor() as cur:
+                    cur.execute(
+                        """
+                        UPDATE embed_queue
+                        SET attempts = ?, status = ?, error = ?
+                        WHERE entry_id = ? AND kb_name = ?
+                        """,
+                        (new_attempts, new_status, str(e), entry_id, kb_name),
+                    )
+                    cur.connection.commit()
                 logger.warning(
                     "Embed failed for %s (attempt %d/%d): %s",
                     entry_id,
@@ -243,7 +262,6 @@ class EmbeddingWorker:
                     e,
                 )
 
-        self.db._raw_conn.commit()
         # Retiring a void row IS progress, even though nothing was embedded:
         # `drain` stops on a batch that returns 0, so a batch of nothing but
         # deleted entries must not read as "no progress" or every live row
@@ -341,9 +359,10 @@ class EmbeddingWorker:
         startup rather than only when ``prewarm_embeddings`` is on.
         """
         try:
-            row = self.db._raw_conn.execute(
-                "SELECT 1 FROM embed_queue WHERE status = 'pending' LIMIT 1"
-            ).fetchone()
+            with self.db._raw_cursor() as cur:
+                row = cur.execute(
+                    "SELECT 1 FROM embed_queue WHERE status = 'pending' LIMIT 1"
+                ).fetchone()
             return row is not None
         except Exception:
             logger.debug("embed_queue unreadable", exc_info=True)
@@ -353,19 +372,18 @@ class EmbeddingWorker:
         """The ids of ``kb_name`` with a queue row, whatever its status: each
         is owed an embedding of its current text (``index sync --confirm``
         reports it as ``queued``, #1691)."""
-        conn = self.db._raw_conn
-        if conn is None:  # no SQLite connection: no queue to read
-            return set()
-        rows = conn.execute(
-            "SELECT entry_id FROM embed_queue WHERE kb_name = ?", (kb_name,)
-        ).fetchall()
+        with self.db._raw_cursor() as cur:
+            rows = cur.execute(
+                "SELECT entry_id FROM embed_queue WHERE kb_name = ?", (kb_name,)
+            ).fetchall()
         return {r[0] for r in rows}
 
     def get_status(self) -> dict:
         """Get queue status: counts by status."""
-        rows = self.db._raw_conn.execute(
-            "SELECT status, COUNT(*) FROM embed_queue GROUP BY status"
-        ).fetchall()
+        with self.db._raw_cursor() as cur:
+            rows = cur.execute(
+                "SELECT status, COUNT(*) FROM embed_queue GROUP BY status"
+            ).fetchall()
         counts = {r[0]: r[1] for r in rows}
         return {
             "pending": counts.get("pending", 0),

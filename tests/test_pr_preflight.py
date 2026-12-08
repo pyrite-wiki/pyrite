@@ -168,3 +168,8 @@ def test_unreachable_base_exits_two_with_a_fix(repo, capsys):
     code = pf.main(["--no-run", "--base", "origin/nope"])
     assert code == 2
     assert "git fetch origin dev" in capsys.readouterr().err
+
+
+def test_lintable_includes_scripts_and_root_conftest():
+    got = pf.lintable(["scripts/helper.py", "conftest.py", "pyrite/a.py", "docs/readme.md"])
+    assert got == ["scripts/helper.py", "conftest.py", "pyrite/a.py"]

@@ -37,14 +37,10 @@ Check whether `./kb` is already registered:
 pyrite kb list
 ```
 
-- **If `./kb` exists on disk but is not listed:** register and index it:
+- **If `./kb` exists on disk but is not listed:** register and index it (`discover --add` does both; if indexing fails it says so, names `pyrite index sync -k <kb>` and exits 3):
 
 ```bash
 pyrite kb discover --add
-```
-
-```bash
-pyrite index sync
 ```
 
 - **If `./kb` does not exist yet:** initialize a software KB:

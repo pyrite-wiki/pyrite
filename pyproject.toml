@@ -137,14 +137,14 @@ include = ["pyrite", "pyrite.*"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "extensions"]
 python_files = ["test_*.py"]
-# Per-test ceiling in seconds (#766); TestEveryTestIsBounded pins it <= 600.
+# Per-test ceiling in seconds (#766, #2068); TestEveryTestIsBounded pins it <= 120.
 # A test that needs longer is marked @pytest.mark.timeout(N) with a reason.
-timeout = 600
+timeout = 120
 # No `timeout_func_only`: the ceiling also covers fixture setup and teardown, so a
 # hanging fixture is killed too (tests/test_test_rules.py proves it).
 # A test still running after this many seconds dumps every thread's stack to
 # stderr, so a hang names its culprit (#372) even before the ceiling kills it.
-faulthandler_timeout = 300
+faulthandler_timeout = 60
 addopts = "-v --tb=short -m 'not slow and not e2e'"
 markers = [
     "integration: tests requiring full environment setup (DB, indexing, network)",
@@ -176,6 +176,11 @@ markers = [
     # by hand). The gating CI job and the pre-push hook run -m "not
     # experimental"; the `experimental` CI job runs the rest against
     # tests/experimental_known_failures.txt and does not block a merge.
+    # #2066: a test of the process tooling (scripts/, .github/, hooks, test
+    # configuration). Applied by path from tests/tooling_surface.py (never by
+    # hand). Every run keeps them except a pull request's gating CI job when
+    # no tooling path changed (the `changes` job in ci.yml decides).
+    "tooling: tests the repository's process tooling; skipped on PRs that change no tooling path (tests/tooling_surface.py)",
     "experimental: tests an experimental surface; non-blocking, ratcheted (tests/experimental_surface.py)",
     # verify-red (scripts/verify_red_ci.py): a test the PR adds on purpose to
     # pass without the fix too (a "still works" guard), so it is not warned about.
@@ -183,6 +188,7 @@ markers = [
     # The root conftest hashes passwords at bcrypt cost 4 in tests (tests-t2a); a test
     # that asserts the stored hash's format or cost opts out and sees production cost 12.
     "production_bcrypt_cost: opt out of the cheap test bcrypt cost; the test sees the production cost",
+    "filesystem: file-operation, path, and case-sensitivity tests run on the advisory macos CI job (#2073)",
     "control(reason): a deliberate negative control; verify-red expects it to pass without the fix",
 ]
 

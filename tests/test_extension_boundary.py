@@ -28,6 +28,10 @@ grew, or an extension was added and reached into core), and a listed site
 that is gone or changed count without its entry being updated (a shrink
 that was not recorded). To shrink the ratchet, delete the call and its
 BASELINE entry together.
+
+See ``tests/test_extension_storage_imports.py`` (#2042) for the sibling ratchet
+pinning ``pyrite.storage`` imports and ``KBRepository``/``IndexManager``
+constructions under ``extensions/*/src``.
 """
 
 from __future__ import annotations

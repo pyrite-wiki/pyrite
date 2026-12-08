@@ -299,7 +299,7 @@ export function seedE2EWorld(): void {
 	rmSync(E2E_DATA_DIR, { recursive: true, force: true });
 	mkdirSync(E2E_DATA_DIR, { recursive: true });
 
-	pyrite(['init', '-t', 'research', '-p', E2E_KB_PATH, '-n', E2E_KB, '--no-examples']);
+	pyrite(['init', '-t', 'research', '-p', E2E_KB_PATH, '-n', E2E_KB]);
 
 	for (const p of SEEDED_PEOPLE) {
 		create([

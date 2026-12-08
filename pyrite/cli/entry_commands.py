@@ -42,7 +42,12 @@ from ..exceptions import (
 )
 from ..schema.field_aliases import METADATA, path_segments
 from ..services.access_policy import UNSCOPED
-from ..services.read_shaping import parse_cli_fields, project_fields
+from ..services.read_shaping import (
+    missing_fields_warning,
+    parse_cli_fields,
+    project_fields,
+    unmatched_fields,
+)
 from ..utils.errors import cli_error, cli_error_from
 from ..utils.frontmatter import (
     Frontmatter,
@@ -139,6 +144,18 @@ def _parse_link_option(spec: str) -> tuple[str, str]:
             suggestion=getattr(e, "suggestion", None),
         ) from None
     return target, relation
+
+
+def _parse_tags_option(value: str) -> list[str]:
+    """One ``--tags`` value as a list of tags, with empty items dropped (#2183).
+
+    The value splits on commas and each item is stripped; an item that is
+    empty after stripping is not a tag, so ``"a,,b"`` gives ``["a", "b"]``
+    and ``""`` gives ``[]``. The other comma-split options already drop
+    empty items this way (``extension_commands.py``, ``kb_commands.py``);
+    ``--tags`` was the one that did not, and wrote an empty-string tag.
+    """
+    return [t.strip() for t in value.split(",") if t.strip()]
 
 
 class _EntryBodySourceCommand(_BodySourceCommand):
@@ -418,6 +435,9 @@ def register_entry_commands(app: typer.Typer) -> None:
             # `--fields` keeps the identity pair, like the REST routes and MCP.
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields([result], fields_list) if result else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 result = project_fields(result, fields_list)
 
             formatted = _format_output(result, output_format, fields=fields_list, single_entry=True)
@@ -597,7 +617,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         if status:
             extra["status"] = status
         if tags:
-            extra["tags"] = [t.strip() for t in tags.split(",")]
+            extra["tags"] = _parse_tags_option(tags)
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             kb_config = config.require_kb(kb_name)
@@ -820,7 +840,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         if lifecycle is not None:
             updates["lifecycle"] = lifecycle
         if tags is not None:
-            updates["tags"] = [t.strip() for t in tags.split(",")]
+            updates["tags"] = _parse_tags_option(tags)
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             # The read is kept for its refusals (an ambiguous id, an unnamed
@@ -848,7 +868,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                 _parse_field_flags(field or [], kb_config=kb_config, entry_type=entry_type)
             )
 
-            def items(pairs: list[str] | None) -> dict[str, Any]:
+            def items(pairs: list[str] | None, flag: str) -> dict[str, Any]:
                 # Every pair is kept, in the order given: a field named twice
                 # collects its items (a JSON list means each item), as the
                 # service's `{field: [items]}` form does (#1035).
@@ -858,7 +878,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                         message = f"expected key=value, got '{fv}'"
                         raise ValidationError(
                             message,
-                            errors=[{"field": "--field", "rule": "format", "message": message}],
+                            errors=[{"field": flag, "rule": "format", "message": message}],
                         )
                     k, v = fv.split("=", 1)
                     field_type = _field_type_for(kb_config, entry_type, k)
@@ -873,8 +893,8 @@ def register_entry_commands(app: typer.Typer) -> None:
                     entry_id,
                     kb_name,
                     updates,
-                    append=items(append) or None,
-                    remove=items(remove) or None,
+                    append=items(append, "--append") or None,
+                    remove=items(remove, "--remove") or None,
                     unset=list(unset) if unset else None,
                     content_hash=content_hash,
                 )
