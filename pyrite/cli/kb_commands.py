@@ -986,11 +986,6 @@ def schema_remove_type(
     except (PyriteError, ValueError) as e:
         _kb_error(e, output_format)
 
-    if "error" in result:
-        from ..utils.errors import cli_error
-
-        cli_error(result["error"], output_format, error_code="VALIDATION_FAILED")
-
     formatted = _format_output(result, output_format)
     if formatted is not None:
         typer.echo(formatted)

@@ -2636,6 +2636,20 @@ class PyriteMCPServer:
             # KB_UNREADABLE (#1542), KB_CONFIG_INVALID (#1547) or
             # OUTSIDE_KB_ROOT keeps its own code, never retryable; nothing written.
             return _refusal(e)
+        except KBNotFoundError as e:
+            # This refusal used to answer OPERATION_FAILED (#2227); an MCP
+            # caller matching on it keeps working until 0.28.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
+        except ValidationError as e:
+            refusal = _refusal(e)
+            if action != "remove_type":
+                # add_type/set_schema refusals answered OPERATION_FAILED before
+                # #2227; remove_type's answered no code at all, so it gets no
+                # legacy key.
+                refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except (PyriteError, ValueError) as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
