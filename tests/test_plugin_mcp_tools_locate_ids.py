@@ -4,7 +4,7 @@ The MCP half of #911. The property, for every plugin MCP tool that takes an
 entry id (found in the tool registry, not listed by hand): with ``kb_name``
 absent or blank, an id in exactly one readable KB is that KB, an id in several
 is ``AMBIGUOUS`` with ``candidate_kbs``, an id in none is ``ENTRY_NOT_FOUND``
-(``legacy_error_code`` ``NOT_FOUND`` until 0.27, as ``kb_get``); a ``kb_name``
+(``legacy_error_code`` ``NOT_FOUND`` until 0.28, as ``kb_get``); a ``kb_name``
 naming a KB that lacks the id is ``ENTRY_NOT_FOUND``; one naming the KB that
 holds it resolves. Nothing is written with an empty KB name, and a refused call
 writes nothing at all.

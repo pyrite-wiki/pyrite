@@ -35,7 +35,7 @@ with no KB named it lists the KBs you can read. `schema.types` lists the
 types `create` accepts in that KB: only the declared ones when `kb.yaml`
 declares any, otherwise the core types. `--detail brief` drops the write-side
 blocks (`kb_authored`, `pyrite_guidance`, and the deprecated write-side blocks
-from `schema` (removed in 0.27)). `full` is the default and `--detail brief` is opt-in, so use
+from `schema` (removed in 0.28)). `full` is the default and `--detail brief` is opt-in, so use
 the default (or `--detail full`, the same) when you are about to write.
 
 <!-- expect-text: "note" -->

@@ -64,7 +64,7 @@ def test_removal_versions_follow_the_maintainer_decision(page, heading):
     ):
         matching = [bullet for bullet in bullets if name in bullet]
         assert matching, name
-        assert all("0.27" in bullet for bullet in matching), name
+        assert all("0.28" in bullet for bullet in matching), name
     # Re-dated to 0.28 (#1901): these stay through 0.27.
     for name in ("`db.conn`", "`FRONTMATTER_ALIASES`", "git identity"):
         matching = [bullet for bullet in bullets if name in bullet]
@@ -72,7 +72,7 @@ def test_removal_versions_follow_the_maintainer_decision(page, heading):
         assert all("0.28" in bullet for bullet in matching), name
     if page == "upgrading.md":
         paragraph = text.split("`legacy_error_code`", 1)[1].split("\n- ", 1)[0]
-        assert "0.27" in paragraph
+        assert "0.28" in paragraph
         assert "json-contracts.md#mcp-code-transitions" in paragraph
         assert not re.search(r"for one\s+release|a\s+later release", paragraph)
 
