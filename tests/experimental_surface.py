@@ -453,8 +453,6 @@ REVIEWED_EXPERIMENTAL: dict[str, str] = {
     "tests/test_export_service.py::TestExportKBToDirectory::*": _WRITABLE_MOCK,
     "tests/test_export_service.py::TestCommitKB::*": _WRITABLE_MOCK,
     "tests/test_export_service.py::TestPushKB::*": _WRITABLE_MOCK,
-    "tests/test_overlay_backend.py::TestOverlayLinks::test_relation_identity": "identity of a link relation, not of a principal; no security property",
-    "tests/test_overlay_backend.py::TestOverlayLinks::test_two_prefixes_of_one_link_survive_the_merge": "identity of a written link prefix in the overlay merge; no security property",
     "extensions/journalism-investigation/tests/test_claim_entry.py::TestClaimEntry::test_round_trip": _FIXTURE_LEAK,
     "extensions/journalism-investigation/tests/test_entity_types.py::TestDocumentSourceEntry::test_round_trip": _FIXTURE_LEAK,
     "extensions/journalism-investigation/tests/test_entity_types.py::TestDocumentSourceEntry::test_classification_values": _FIXTURE_LEAK,

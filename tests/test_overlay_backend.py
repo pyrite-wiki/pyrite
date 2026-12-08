@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from pyrite.services.access_policy import UNSCOPED
 from pyrite.storage.backends.overlay_backend import OverlaySearchBackend, WorktreeDB
 from pyrite.storage.database import PyriteDB
 
@@ -322,8 +323,8 @@ class TestOverlayLinks:
             diff_db.session.commit()
 
             overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
-            back = overlay.get_backlinks("target", "test", readable_kbs=None)
-            out = overlay.get_outlinks("source", "test", readable_kbs=None)
+            back = overlay.get_backlinks("target", "test", readable_kbs=UNSCOPED)
+            out = overlay.get_outlinks("source", "test", readable_kbs=UNSCOPED)
 
             assert sorted(row["prefix"] for row in back) == ["ops", "ops-kb"]
             assert sorted(row["note"] for row in back) == ["m", "o"]
@@ -399,11 +400,11 @@ class TestOverlayLinks:
 
             overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
             if direction == "backlinks":
-                rows = overlay.get_backlinks("target", "test", readable_kbs=None)
+                rows = overlay.get_backlinks("target", "test", readable_kbs=UNSCOPED)
                 relation_field = "forward_relation"
                 other_end = "source"
             else:
-                rows = overlay.get_outlinks("source", "test", readable_kbs=None)
+                rows = overlay.get_outlinks("source", "test", readable_kbs=UNSCOPED)
                 relation_field = "relation"
                 other_end = "target"
 
@@ -436,7 +437,7 @@ class TestOverlayResolved:
         db.session.commit()
 
     @staticmethod
-    def _row(overlay, target, readable_kbs=None):
+    def _row(overlay, target, readable_kbs=UNSCOPED):
         rows = overlay.get_outlinks("source", "test", readable_kbs=readable_kbs)
         return next(r for r in rows if r["id"] == target)
 
@@ -523,7 +524,7 @@ class TestOverlayResolved:
         row = self._row(overlay, "widget", readable_kbs={"test"})
         assert row["resolved"] is False
         assert row["resolved_in_kbs"] == [] and row["title"] is None
-        assert self._row(overlay, "widget", readable_kbs=None)["resolved"] is True
+        assert self._row(overlay, "widget", readable_kbs=UNSCOPED)["resolved"] is True
 
 
 class TestOverlayMergeHelper:
@@ -893,9 +894,12 @@ class TestOverlayDeleteTombstone:
 
     def test_orphans_and_most_linked_hide_tombstoned_entries(self, dbs):
         _main_db, _diff_db, overlay = dbs
-        assert {o["id"] for o in overlay.get_orphans("test", readable_kbs=None)} == {"keep", "gone"}
+        assert {o["id"] for o in overlay.get_orphans("test", readable_kbs=UNSCOPED)} == {
+            "keep",
+            "gone",
+        }
         overlay.delete_entry("gone", "test")
-        assert {o["id"] for o in overlay.get_orphans("test", readable_kbs=None)} == {"keep"}
+        assert {o["id"] for o in overlay.get_orphans("test", readable_kbs=UNSCOPED)} == {"keep"}
         assert [r["id"] for r in overlay.get_most_linked("test", limit=1)] == ["keep"]
 
 
