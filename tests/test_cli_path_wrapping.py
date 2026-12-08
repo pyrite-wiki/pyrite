@@ -409,7 +409,6 @@ Body
         assert value in proc.stdout, f"Value {value!r} dropped:\n{proc.stdout}"
 
 
-@pytest.mark.guard
 @pytest.mark.control(
     reason="AST guard pinning that no full-width Rich renderables exist in pyrite/ or extensions/ (#1866)"
 )
