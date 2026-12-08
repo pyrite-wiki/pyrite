@@ -35,7 +35,9 @@ AGENTS_MD = REPO / "AGENTS.md"
 
 def _cli_env(config_dir: Path) -> dict[str, str]:
     env = os.environ.copy()
-    env["PYRITE_CONFIG_PATH"] = str(config_dir / "config.yaml")
+    env["PYRITE_CONFIG_DIR"] = str(config_dir)
+    env.pop("PYRITE_DATA_DIR", None)
+    env.pop("PYRITE_CONFIG_PATH", None)
     env["HF_HUB_OFFLINE"] = "1"
     env.pop("PYRITE_FORMAT", None)
     return env
@@ -271,7 +273,7 @@ def test_docs_agent_instructions_quotes_the_canonical_block():
     assert match.group(1).rstrip("\n") == SOFTWARE_AGENT_INSTRUCTIONS_TEMPLATE
 
 
-def test_every_command_in_canonical_block_exists_in_cli_help(cli_world):
+def test_canonical_block_commands_exist_in_cli_help(cli_world):
     from pyrite.cli.agent_instructions import SOFTWARE_AGENT_INSTRUCTIONS_TEMPLATE
 
     extracted = list(commands(SOFTWARE_AGENT_INSTRUCTIONS_TEMPLATE))
