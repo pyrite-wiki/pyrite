@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import threading
+
 import pytest
 
 from pyrite.config import KBConfig
@@ -102,14 +105,40 @@ def test_an_invalid_value_is_refused_and_changes_nothing(world, tool, args, fiel
     [("wiki_protect", {"level": "full"}), ("wiki_assess_quality", {"quality": "C"})],
 )
 def test_write_refusal_reaches_the_boundary_with_its_code(world, monkeypatch, tool, args):
-    from pyrite.exceptions import StorageBusyError
-    from pyrite.services.kb_service import KBService
+    """A lock held too long is `StorageBusyError`, `retryable`: the same call
+    can succeed once the other writer lets go. The lock is the entry file's
+    own, held by another thread (as `tests/test_update_walks_every_surface.py`
+    holds it), and the wait is the service's own bound, shortened for the
+    test. A write refused this way changes nothing.
 
-    def busy(self, *a, **kw):
-        raise StorageBusyError("database is locked: /secret/path/index.db")
+    The public text carries no path (`StorageBusyError`'s message is the
+    lock's reason); `tests/test_mcp_missing_resource_codes.py` pins that with
+    a path-bearing storage fault.
+    """
+    from pyrite.services import kb_service
+    from pyrite.utils.file_lock import file_lock
 
-    monkeypatch.setattr(KBService, "update_entry", busy)
-    result = _call(world, tool, entry_id="sample-article", **args)
+    # The entry lock lives in the KB repository's git dir, so the KB is one.
+    subprocess.run(["git", "init", "-q"], cwd=world.kb_path(KB), check=True, capture_output=True)
+    entry = world.kb_path(KB) / "sample-article.md"
+    before = entry.read_bytes()
+    monkeypatch.setattr(kb_service, "_LOCK_TIMEOUT", 0.2)
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with file_lock(entry):
+            held.set()
+            release.wait(5)
+
+    other = threading.Thread(target=hold)
+    other.start()
+    try:
+        assert held.wait(5), "the other writer never took the lock"
+        result = _call(world, tool, entry_id="sample-article", **args)
+    finally:
+        release.set()
+        other.join(5)
+
     assert result["retryable"] is True, result
     assert result["error_code"] != "INTERNAL", result
-    assert "/secret/path" not in str(result), result
+    assert entry.read_bytes() == before, "a refused write changed the file"
