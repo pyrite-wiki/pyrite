@@ -101,7 +101,7 @@ Your files (git)  →  SQLite index (derived)  →  MCP server / CLI / REST API 
                                           Any AI connects here
 ```
 
-The web UI is experimental in 0.27; see [Web UI](#web-ui).
+The web UI and `pyrite serve` are experimental in 0.27; see [Web UI](#web-ui). The REST API is experimental in 0.27.
 
 ## MCP Server
 
@@ -280,7 +280,7 @@ kb/                  # Pyrite's own KB (ADRs, backlog, components, standards)
 
 **Content negotiation:** REST API responds in JSON, Markdown, CSV, or YAML via `Accept` header. CLI supports `--format`.
 
-**Access control:** REST API supports role-based tier enforcement (read/write/admin) with hashed API keys.
+**Access control:** REST API supports role-based tier enforcement (read/write/admin) with hashed API keys. The REST API is experimental in 0.27.
 
 ## Deploy
 

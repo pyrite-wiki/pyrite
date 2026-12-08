@@ -232,7 +232,7 @@ pyrite index sync
 ---
 type: backlog_item
 title: "Human-readable title"
-kind: feature | improvement | bug
+kind: feature | bug | tech_debt | improvement | spike | enhancement | documentation | docs | task | epic | refactor | chore | process
 status: proposed | planned | accepted | in_progress | review | done | retired | deferred | superseded | wont_do
 priority: high | medium | low
 effort: S | M | L | XL

@@ -1,6 +1,6 @@
 # Call the REST API
 
-> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+> **Experimental:** the web UI, `pyrite serve` and the REST API are experimental in 0.27.
 
 How to start the server, authenticate and read the API's own reference.
 Result and error shapes are in [JSON contracts](json-contracts.md); this page
