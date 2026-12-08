@@ -403,7 +403,40 @@ def test_a_kb_argument_is_the_dispatchers_on_every_tool(server, key):
         server.tools.pop(name)
         server._tool_tiers.pop(name)
     read = _call(server, "kb_list", {key: value})
-    assert "ignored_arguments" not in read, read
+    assert read.get("ignored_arguments") == [key], read
+
+
+def test_kb_orient_reports_undeclared_kb_argument(server):
+    result = _call(server, "kb_orient", {"kb": KB})
+    assert result.get("ignored_arguments") == ["kb"], result
+
+
+def test_every_read_tool_reports_undeclared_kb_arguments(server):
+    kb_names = {"kb_name", "kb", "source_kb", "target_kb", "center_kb", "kb_names", "kb_a", "kb_b"}
+    wrong = []
+    for name, meta in sorted(server.tools.items()):
+        if _is_write(server, name) or name in FREE_FORM:
+            continue
+        props = set(meta["inputSchema"].get("properties") or {})
+        base = _minimal_arguments(meta["inputSchema"])
+        for extra in sorted(kb_names - props):
+            val = [KB] if extra == "kb_names" else KB
+            res = _call(server, name, {**base, extra: val})
+            if extra not in res.get("ignored_arguments", []):
+                wrong.append(f"{name}: {extra} not in ignored_arguments: {str(res)[:200]}")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_read_tool_with_unreadable_kb_under_undeclared_name_is_refused(server):
+    result = server._dispatch_tool(
+        "kb_orient",
+        {"kb": "private-kb"},
+        client_id="stdio",
+        client_kind="local",
+        readable_kbs={KB},
+    )
+    assert "error_code" in result, result
+    assert result.get("ignored_arguments") == ["kb"], result
 
 
 @pytest.mark.parametrize(

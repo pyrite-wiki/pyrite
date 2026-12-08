@@ -78,6 +78,12 @@ wrong most often:
 This project has a knowledge base in `kb/`, indexed by Pyrite's own tools.
 The CLI is faster and cheaper than reading files by hand.
 
+On a fresh clone or checkout, register and index `kb/` first with
+`.venv/bin/pyrite kb discover --add kb` (and verify `.venv/bin/pyrite kb list`
+shows `pyrite` at *this* worktree's `kb/`). An empty list or `NOT_FOUND` can
+mean the index is missing or behind the files on disk: run
+`.venv/bin/pyrite index sync` and retry before concluding.
+
 ```bash
 .venv/bin/pyrite search "<topic>" -k pyrite                  # keyword
 .venv/bin/pyrite search "<question>" -k pyrite --mode semantic

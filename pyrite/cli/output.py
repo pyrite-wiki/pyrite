@@ -175,7 +175,7 @@ def _record_short_format(ctx: typer.Context, value: str | None) -> str | None:
         raise _two_answers()
     value = validate_shared_format(value)
     typer.echo(
-        f"Warning: -f is deprecated and will stop meaning --format in 0.27; "
+        f"Warning: -f is deprecated and will stop meaning --format in 0.28; "
         f"use --format {value} (or set PYRITE_FORMAT).",
         err=True,
     )
@@ -215,7 +215,7 @@ OUTPUT_FORMAT_UNASKED = typer.Option(
 )
 
 #: ``-f`` meant ``--format`` on the task commands. #303: it keeps working until
-#: 0.27, with a warning on stderr, then goes. Declared beside OUTPUT_FORMAT on
+#: 0.28, with a warning on stderr, then goes. Declared beside OUTPUT_FORMAT on
 #: a command that had ``-f``; hidden from help.
 LEGACY_FORMAT_SHORT = typer.Option(None, "-f", hidden=True, callback=_record_short_format)
 

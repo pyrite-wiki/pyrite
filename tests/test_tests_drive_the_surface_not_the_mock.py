@@ -183,7 +183,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         6,
         "behind CliRunner: search_service.SearchService.search, storage.database.PyriteDB.close ...",
     ),
-    "tests/test_cli_outcome_write_path.py": (2, "behind CliRunner: kb_service.KBService.add_link"),
     "tests/test_default_output_is_the_result.py": (
         13,
         "behind CliRunner, PyriteMCPServer, TestClient, _dispatch_tool: embedding_service.EmbeddingService._get_model, embedding_service.EmbeddingService.embed_all ...",
