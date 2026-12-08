@@ -147,9 +147,10 @@ def cli_error_from(
     release, per the maintainer's decision (2026-09-25); a CLI caller was
     never promised the old MCP spelling.
 
-    ``error_code`` replaces the class's code for one documented CLI spelling
-    (``NOT_FOUND``; see ``_CLI_CODE_OVERRIDES``), and ``extra`` adds keys as
-    ``cli_error``'s does. Always raises ``typer.Exit(1)`` (via ``cli_error``).
+    ``error_code`` replaces the class's code for a documented CLI spelling
+    (``NOT_FOUND``; see ``cli_error_code`` and ``_CLI_CODE_OVERRIDES``), and
+    ``extra`` adds keys as ``cli_error``'s does. Always raises
+    ``typer.Exit(1)`` (via ``cli_error``).
     """
     message = public_text(exc, log=logger)
     cli_error(
@@ -162,10 +163,26 @@ def cli_error_from(
     )
 
 
-# The CLI spells a missing entry NOT_FOUND (docs/json-contracts.md, "Error
-# codes"); the class says ENTRY_NOT_FOUND. One override, here, until #610 settles
-# the spelling for every transport at once.
-_CLI_CODE_OVERRIDES = {"ENTRY_NOT_FOUND": "NOT_FOUND"}
+# Where the CLI spells a class's code differently (docs/json-contracts.md,
+# "Error codes"): a missing entry is NOT_FOUND, not the class's
+# ENTRY_NOT_FOUND (one override, here, until #610 settles the spelling for
+# every transport at once), and a config KB the registry refuses to remove is
+# PERMISSION_DENIED, not KB_PROTECTED, as it has answered since the command
+# shipped. One table, read by every CLI refusal helper.
+_CLI_CODE_OVERRIDES = {
+    "ENTRY_NOT_FOUND": "NOT_FOUND",
+    "KB_PROTECTED": "PERMISSION_DENIED",
+}
+
+
+def cli_error_code(exc: BaseException) -> str:
+    """The code a CLI refusal answers for ``exc``: its class's own code, in the
+    CLI's spelling, and ``ERROR`` for an exception that carries none (a bare
+    ``ValueError``, a transitional case; see ``_refusal_payload``)."""
+    code = getattr(exc, "error_code", None)
+    if not isinstance(code, str) or not code:
+        return "ERROR"
+    return _CLI_CODE_OVERRIDES.get(code, code)
 
 
 def _refusal_payload(exc: BaseException) -> dict[str, Any]:
@@ -182,7 +199,7 @@ def _refusal_payload(exc: BaseException) -> dict[str, Any]:
     if not isinstance(exc, PyriteError):
         logger.debug("CLI command raised %s", type(exc).__name__, exc_info=exc)
         return {"outcome": REFUSED, **build_error(str(exc), "ERROR")}
-    code = _CLI_CODE_OVERRIDES.get(exc.error_code, exc.error_code)
+    code = cli_error_code(exc)
     return {
         "outcome": REFUSED,
         # A refusal's public extras (AMBIGUOUS's candidate_kbs, #528), from

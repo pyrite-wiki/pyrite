@@ -987,8 +987,15 @@ def register_entry_commands(app: typer.Typer) -> None:
                 # code, `retryable` and public text, as on REST and MCP.
                 # Nothing deleted.
                 cli_error_from(e, output_format)
-            except (PyriteError, ValueError) as e:
+            except ValueError as e:
                 cli_error(str(e), output_format, error_code="ERROR")
+            except PyriteError as e:
+                # The class's own code, in the CLI's spelling: a read-only KB
+                # answers KB_READ_ONLY, not the generic ERROR this fallback
+                # used to print (#2239). Nothing deleted.
+                from ..utils.errors import cli_error_code
+
+                cli_error(str(e), output_format, error_code=cli_error_code(e))
 
     @app.command("rename")
     def rename_entry(

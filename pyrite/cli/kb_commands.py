@@ -46,42 +46,21 @@ def _format_output(data: dict, fmt: str) -> str | None:
 def _kb_error(exc: Exception, fmt: str = "rich") -> None:
     """Emit a structured error for a caught KB-command exception and exit.
 
-    Maps the exception type to a machine code so scripts/agents get a stable
-    error_code, and routes through the shared cli_error so JSON callers get the
-    canonical shape (cli-error-shape-consistency)."""
-    from ..exceptions import (
-        EntryNotFoundError,
-        KBNotFoundError,
-        KBProtectedError,
-        ValidationError,
-        public_text,
-    )
-    from ..utils.errors import cli_error
-
-    message = str(exc)
+    The code is the exception's own, in the CLI's spelling (``cli_error_code``:
+    a duplicate `kb add` is ``CONFLICT``, a config KB `kb remove` refuses is
+    ``PERMISSION_DENIED``); a bare ``ValueError`` stays ``ERROR``. Routes
+    through the shared cli_error so JSON callers get the canonical shape
+    (cli-error-shape-consistency)."""
+    from ..exceptions import public_text
+    from ..utils.errors import cli_error, cli_error_code
     from ..utils.kb_files import KB_YAML_REFUSALS
 
-    # Start from the class's own code: REST and MCP already answer with it, and
-    # this chain used to fall back to a generic ERROR for every class it did not
-    # name, so `kb add` on a duplicate answered ERROR instead of CONFLICT
-    # (#2239). The branches below keep the documented CLI spellings where they
-    # deliberately differ from the class attribute.
-    code = getattr(exc, "error_code", None) or "ERROR"
-
+    message = str(exc)
     if isinstance(exc, KB_YAML_REFUSALS):
-        code = exc.error_code  # KB_UNREADABLE, as on every surface (#1542)
         # KB_CONFIG_INVALID's text names the file and the parser's words; it
         # shows its fixed public message, as on every surface (#1547).
         message = public_text(exc)
-    elif isinstance(exc, EntryNotFoundError):
-        code = "NOT_FOUND"
-    elif isinstance(exc, KBNotFoundError):
-        code = "KB_NOT_FOUND"
-    elif isinstance(exc, KBProtectedError):
-        code = "PERMISSION_DENIED"
-    elif isinstance(exc, ValidationError):
-        code = "VALIDATION_FAILED"
-    cli_error(message, fmt, error_code=code)
+    cli_error(message, fmt, error_code=cli_error_code(exc))
 
 
 @kb_app.command("list")
