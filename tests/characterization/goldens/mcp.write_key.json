@@ -4657,17 +4657,20 @@
   },
   "task_checkpoint | write_key | no-default-role-kb": {
     "error": "Task 'characterization-placeholder-id-task_checkpoint-write_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
-    "error_code": "OPERATION_FAILED",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "OPERATION_FAILED",
     "retryable": false
   },
   "task_checkpoint | write_key | private-kb": {
     "error": "Task 'characterization-placeholder-id-task_checkpoint-write_key-private-kb' not found in KB 'private-kb'",
-    "error_code": "OPERATION_FAILED",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "OPERATION_FAILED",
     "retryable": false
   },
   "task_checkpoint | write_key | readable-kb": {
     "error": "Task 'characterization-placeholder-id-task_checkpoint-write_key-readable-kb' not found in KB 'readable-kb'",
-    "error_code": "OPERATION_FAILED",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "OPERATION_FAILED",
     "retryable": false
   },
   "task_claim | write_key | missing-kb": {
@@ -4761,17 +4764,20 @@
   },
   "task_decompose | write_key | no-default-role-kb": {
     "error": "Parent task 'characterization-placeholder' not found in KB 'no-default-role-kb'",
-    "error_code": "OPERATION_FAILED",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "OPERATION_FAILED",
     "retryable": false
   },
   "task_decompose | write_key | private-kb": {
     "error": "Parent task 'characterization-placeholder' not found in KB 'private-kb'",
-    "error_code": "OPERATION_FAILED",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "OPERATION_FAILED",
     "retryable": false
   },
   "task_decompose | write_key | readable-kb": {
     "error": "Parent task 'characterization-placeholder' not found in KB 'readable-kb'",
-    "error_code": "OPERATION_FAILED",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "OPERATION_FAILED",
     "retryable": false
   },
   "task_finish | write_key | missing-kb": {
