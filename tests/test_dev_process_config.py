@@ -529,6 +529,178 @@ class TestPinnedTestRunner:
                     ), spec
 
 
+def _collect_items(path: Path) -> list[pytest.Item]:
+    """Collect `path` with pytest itself and return the collected items.
+
+    In-process, not a subprocess: collection only imports the module and
+    its conftest chain; no test body or fixture runs. ``-p no:cacheprovider``
+    keeps the run from writing ``.pytest_cache``, ``-p no:xdist`` keeps a
+    worker's ``-n`` out of the nested run, and ``-o addopts=`` drops the
+    repo's ``-v -m ...`` flags so the nested run is the same whatever the
+    outer run passed.
+    """
+    collected: list[pytest.Item] = []
+
+    class _Collector:
+        @staticmethod
+        def pytest_collection_finish(session: pytest.Session) -> None:
+            collected.extend(session.items)
+
+    rc = pytest.main(
+        [
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:xdist",
+            "-o",
+            "addopts=",
+            str(path),
+        ],
+        plugins=[_Collector()],
+    )
+    assert rc == 0, f"collection of {path} failed (exit {rc})"
+    return collected
+
+
+def _real_kb_walk_timeout_failures(items: list[pytest.Item]) -> list[str]:
+    """One failure string per collected test whose ``real_kb_walk`` budget is
+    short, naming the test; empty when every walker is covered.
+
+    The judgement follows pytest-timeout's own resolution: the closest
+    ``timeout`` marker wins (function, then class, then module), positional
+    or ``timeout=`` keyword, and it must cover fixture setup, so
+    ``func_only=True`` fails. Judging through ``item.get_closest_marker``
+    instead of reading ``pytestmark`` by hand is the whole fix: a keyword
+    mark and a module-level mark are marks pytest sees and the old reader
+    did not (#2263).
+    """
+    failures: list[str] = []
+    for item in items:
+        if "real_kb_walk" not in item.fixturenames:
+            continue
+        marker = item.get_closest_marker("timeout")
+        if marker is None:
+            failures.append(
+                f"{item.nodeid} requests real_kb_walk without an explicit @pytest.mark.timeout(N)"
+            )
+            continue
+        budget = marker.args[0] if marker.args else marker.kwargs.get("timeout")
+        if budget is None:
+            failures.append(f"{item.nodeid} carries a timeout mark with no value")
+            continue
+        if budget < 300:
+            failures.append(f"{item.nodeid} timeout is {budget}s; real_kb_walk needs >= 300s")
+            continue
+        if marker.kwargs.get("func_only"):
+            failures.append(
+                f"{item.nodeid} sets func_only=True, leaving real_kb_walk fixture setup under the 120s default"
+            )
+    return failures
+
+
+_SHAPE_CLASS_TIMEOUT = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+@pytest.mark.timeout(300)
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+
+    def test_b(self, real_kb_walk):
+        assert real_kb_walk
+
+    def test_c(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_KEYWORD_TIMEOUT = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+class TestWalk:
+    @pytest.mark.timeout(timeout=300)
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_MODULE_MARK = """\
+import pytest
+
+pytestmark = pytest.mark.timeout(300)
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_FUNCTION_OVERRIDE = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+@pytest.mark.timeout(300)
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+
+    @pytest.mark.timeout(60)
+    def test_short(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_FUNC_ONLY = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+@pytest.mark.timeout(300, func_only=True)
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_NO_MARK = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+
 class TestEveryTestIsBounded:
     """A hung test must end by itself (#766, #2068).
 
@@ -562,38 +734,52 @@ class TestEveryTestIsBounded:
         """#2236: whichever test requests ``real_kb_walk`` first under xdist pays
         the full-corpus fixture setup cost (~1010+ files in ``kb/``), so every
         test requesting it must carry ``@pytest.mark.timeout(N)`` >= 300 covering
-        fixture setup (not ``func_only=True``)."""
-        import inspect
+        fixture setup (not ``func_only=True``). #2263: judged the way pytest
+        resolves the mark, by collecting with pytest itself."""
+        items = _collect_items(REPO / "tests" / "test_roundtrip_identity.py")
+        walkers = [item for item in items if "real_kb_walk" in item.fixturenames]
+        assert walkers, (
+            "no test requests real_kb_walk; the guard would pass empty "
+            "(a rename of the fixture must not silently disarm it)"
+        )
+        failures = _real_kb_walk_timeout_failures(items)
+        assert not failures, "\n".join(failures)
 
-        from tests import test_roundtrip_identity
-
-        walkers: list[tuple[str, list[pytest.Mark]]] = []
-        for name, obj in inspect.getmembers(test_roundtrip_identity):
-            if inspect.isfunction(obj) and name.startswith("test_"):
-                if "real_kb_walk" in inspect.signature(obj).parameters:
-                    walkers.append((name, list(getattr(obj, "pytestmark", []))))
-            elif inspect.isclass(obj) and name.startswith("Test"):
-                class_marks = list(getattr(obj, "pytestmark", []))
-                for mname, fn in inspect.getmembers(obj, predicate=inspect.isfunction):
-                    if (
-                        mname.startswith("test_")
-                        and "real_kb_walk" in inspect.signature(fn).parameters
-                    ):
-                        fn_marks = list(getattr(fn, "pytestmark", []))
-                        walkers.append((f"{name}.{mname}", [*class_marks, *fn_marks]))
-        assert len(walkers) >= 3, f"expected the 3 TestRealKBRoundTrip tests, found {walkers}"
-        for qualname, marks in walkers:
-            timeout_marks = [m for m in marks if m.name == "timeout" and m.args]
-            assert timeout_marks, (
-                f"{qualname} requests real_kb_walk without an explicit @pytest.mark.timeout(N)"
-            )
-            mark = timeout_marks[-1]
-            assert mark.args[0] >= 300, (
-                f"{qualname} timeout is {mark.args[0]}s; real_kb_walk needs >= 300s"
-            )
-            assert not mark.kwargs.get("func_only"), (
-                f"{qualname} sets func_only=True, leaving real_kb_walk fixture setup under the 120s default"
-            )
+    @pytest.mark.parametrize(
+        ("stem", "module", "expected_bad"),
+        [
+            ("class_timeout", _SHAPE_CLASS_TIMEOUT, None),
+            ("keyword_timeout", _SHAPE_KEYWORD_TIMEOUT, None),
+            ("module_mark", _SHAPE_MODULE_MARK, None),
+            ("function_override", _SHAPE_FUNCTION_OVERRIDE, "test_short"),
+            ("func_only", _SHAPE_FUNC_ONLY, "test_a"),
+            ("no_mark", _SHAPE_NO_MARK, "test_a"),
+        ],
+        ids=[
+            "class-timeout-300",
+            "keyword-timeout-300",
+            "module-pytestmark-300",
+            "function-60-overrides-class-300",
+            "func-only-300",
+            "no-mark",
+        ],
+    )
+    def test_timeout_guard_judges_each_marker_shape(
+        self, tmp_path: Path, stem: str, module: str, expected_bad: str | None
+    ):
+        """#2263: the guard must judge the marker the way pytest does -- the
+        keyword form and the module-level mark pass, a narrower function mark
+        and ``func_only`` fail naming the test. The keyword and module-mark
+        shapes are the red cells: they fail on ``dev``'s inspect-based
+        reader."""
+        path = tmp_path / f"test_{stem}.py"
+        path.write_text(module)
+        failures = _real_kb_walk_timeout_failures(_collect_items(path))
+        if expected_bad is None:
+            assert failures == [], failures
+        else:
+            assert len(failures) == 1, failures
+            assert expected_bad in failures[0], failures
 
     @pytest.mark.control(
         reason=(
