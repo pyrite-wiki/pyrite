@@ -88,6 +88,8 @@ class TestPluginToolTiers:
         from pyrite.plugins.registry import PluginRegistry
 
         registry = PluginRegistry()
+        # Don't also load the installed entry-point plugins; this test is about these.
+        registry._discovered = True
         registry.register(_MixedTierPlugin())
         monkeypatch.setattr(plugins_pkg, "get_registry", lambda: registry)
         return registry
