@@ -595,6 +595,22 @@ class TestEveryTestIsBounded:
                 f"{qualname} sets func_only=True, leaving real_kb_walk fixture setup under the 120s default"
             )
 
+    @pytest.mark.control(
+        reason=(
+            "#2251: the full real-kb walk must run where it gates a release; "
+            "a PR run must walk only the sample"
+        )
+    )
+    def test_full_real_kb_walk_runs_in_merge_queue_and_dev_push(self, ci):
+        """#2251: the `test` job sets PYRITE_FULL_REAL_KB_WALK for the merge
+        queue and for pushes to dev/main -- the runs that gate a release --
+        and for no other event, so a PR run walks the sample."""
+        env = ci["jobs"]["test"].get("env", {})
+        value = str(env.get("PYRITE_FULL_REAL_KB_WALK", ""))
+        assert "merge_group" in value, value
+        assert "push" in value, value
+        assert "pull_request" not in value, value
+
 
 class TestChangeClassifier:
     """Docs/KB-only pushes must not wait for the Python suite (ADR-0032 §2).

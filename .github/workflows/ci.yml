@@ -341,6 +341,9 @@ jobs:
       # `embeddings` marker, which lifts this; anything else fails fast in
       # conftest.py instead of holding the runner on a hub download.
       HF_HUB_OFFLINE: "1"
+      # #2251: the real-kb round-trip walk runs its full corpus only where it
+      # gates a release (merge queue, dev push); PR runs walk a fixed sample.
+      PYRITE_FULL_REAL_KB_WALK: ${{ github.event_name == 'merge_group' || github.event_name == 'push' }}
     # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
     # bounds each test; this bounds the job.
     timeout-minutes: 45
