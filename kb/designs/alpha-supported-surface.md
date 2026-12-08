@@ -24,12 +24,13 @@ links:
 
 # The alpha's supported surface
 
-> **Proposed** (2026-10-02). The maintainer decided the principle: the alpha
+> **Approved** (2026-10-02). The maintainer decided the principle: the alpha
 > supports a small surface (files, the index, search, the CLI, a small core of
-> MCP tools) and marks the rest experimental. **The exact list below is a
-> proposal. Approving it is the maintainer's.** The principle is in the roadmap's
-> release line; this entry places every surface against it, with the evidence
-> for each placement.
+> MCP tools) and marks the rest experimental. The maintainer approved the list
+> below as written on 2026-10-02 (see "Questions for the maintainer"); a column
+> headed "Proposed" is the placement that was approved. The principle is in the
+> roadmap's release line; this entry places every surface against it, with the
+> evidence for each placement.
 
 ## What the words mean
 

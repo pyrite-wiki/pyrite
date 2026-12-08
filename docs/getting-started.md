@@ -337,7 +337,7 @@ The `zettelkasten` template gives note-maturity types; the extension behind it i
 
 ## Launch the Web UI
 
-> **Experimental:** `pyrite serve` and the web UI are experimental and outside the supported 0.27 single-operator CLI and MCP surface.
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
 
 Pyrite ships an optional web interface for browsing, editing, and visualizing your knowledge base. It is built from the `web/` directory of your clone, so from the repository root, once:
 

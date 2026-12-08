@@ -39,7 +39,7 @@ logger = logging.getLogger(__name__)
 # module's own logger would fall to the last-resort handler (#848).
 _masked_log = logging.getLogger("pyrite.ext.journalism_investigation")
 
-_EXPERIMENTAL_NOTICE = "EXPERIMENTAL: Unsupported until the 0.28 alpha plugin/API contract."
+_EXPERIMENTAL_NOTICE = "EXPERIMENTAL: Unsupported until the 0.29 alpha plugin/API contract."
 
 
 def _safe_error(e: Exception) -> str:

@@ -1212,3 +1212,14 @@ def test_prioritize_refuses_items_in_two_kbs_without_k(ext_world):
     assert result.exit_code == 1, result.output
     assert "AMBIGUOUS" in result.output and EXT_B in result.output and EXT_REG in result.output
     assert _ext_snapshot(ext_world, name) == before
+
+
+@pytest.mark.parametrize("tool", ["kb_get", "kb_read_body"])
+def test_mcp_kb_name_description_says_an_ambiguous_id_is_refused(tool):
+    """#941 row 10: the `kb_name` an agent reads must not promise a search of
+    every KB when the tool refuses an id two readable KBs hold (#528)."""
+    from pyrite.server.tool_schemas import READ_TOOLS
+
+    text = READ_TOOLS[tool]["inputSchema"]["properties"]["kb_name"]["description"]
+    assert "searches all KBs" not in text
+    assert "AMBIGUOUS" in text and "candidate_kbs" in text
