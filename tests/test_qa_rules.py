@@ -133,14 +133,18 @@ class TestCheckMissingTitles:
         assert matched[0]["field"] == "title"
 
     def test_flags_whitespace_only_title(self, qa):
-        """Title that is whitespace-only is stored but effectively empty."""
+        """A title of only spaces, a tab or a newline is no title (#2192)."""
         svc, db, _, _ = qa
-        _insert_entry(db, id="ws-title", title="   ")
-        issues: list[dict[str, Any]] = []
-        svc._check_missing_titles(issues, "test")
-        # SQL check is `title IS NULL OR title = ''` — whitespace passes SQL
-        # but _check_entry_fields catches it via `not entry.get("title")`
-        # The bulk SQL check won't flag whitespace-only, which is acceptable
+        for index, blank in enumerate(("   ", "\t", "\n", "\xa0")):
+            entry_id = f"ws-title-{index}"
+            _insert_entry(db, id=entry_id, title=blank)
+            issues: list[dict[str, Any]] = []
+            svc._check_missing_titles(issues, "test")
+            matched = [i for i in issues if i["entry_id"] == entry_id]
+            assert len(matched) == 1, repr(blank)
+            assert matched[0]["rule"] == "missing_title"
+            assert matched[0]["severity"] == "error"
+            assert matched[0]["field"] == "title"
 
     def test_scoped_to_kb(self, qa):
         svc, db, _, _ = qa
@@ -505,6 +509,20 @@ class TestCheckEntryFields:
         issues: list[dict[str, Any]] = []
         svc._check_entry_fields(self._make_entry(title=None), issues)
         assert any(i["rule"] == "missing_title" for i in issues)
+
+    def test_whitespace_only_title(self, qa):
+        """A title of only spaces, a tab or a newline is no title (#2192)."""
+        svc, _, _, _ = qa
+        for blank in ("   ", "\t", "\n", "\xa0"):
+            issues: list[dict[str, Any]] = []
+            svc._check_entry_fields(self._make_entry(title=blank), issues)
+            assert any(i["rule"] == "missing_title" for i in issues), repr(blank)
+
+    def test_padded_real_title_is_a_title(self, qa):
+        svc, _, _, _ = qa
+        issues: list[dict[str, Any]] = []
+        svc._check_entry_fields(self._make_entry(title="  Valid Title  "), issues)
+        assert not any(i["rule"] == "missing_title" for i in issues)
 
     def test_empty_body_warning(self, qa):
         svc, _, _, _ = qa
