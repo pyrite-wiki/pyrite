@@ -104,9 +104,9 @@ def _file_type(path: Path) -> str | None:
     split = split_frontmatter(path.read_text(encoding="utf-8"))
     if not isinstance(split, Frontmatter):
         return None
-    match = re.search(r"^type:\s*(\S+)", split.text, re.M)
+    match = re.search(r"^type:\s*(?:\"([^\"]+)\"|'([^']+)'|(\S+))", split.text, re.M)
     if match:
-        return match.group(1).strip("\"'")
+        return next(g for g in match.groups() if g is not None)
     values = load_yaml(split.text)
     if not isinstance(values, dict):
         return None
@@ -145,7 +145,10 @@ def _select_real_kb_files(paths: list[Path]) -> list[Path]:
 def _copy_kb_to(tmp_path: Path, source: Path, paths: list[Path] | None = None) -> Path:
     """Copy `source` into a temp dir the walk may write in. `paths` limits
     the copy to those files of `source` (#2251: a PR run copies only its
-    sample); None copies the whole tree."""
+    sample); None copies the whole tree. A limited copy still carries the
+    KB's own config (`kb.yaml`): the walk reads its schema from there, so a
+    sample without it would validate against plugin defaults instead of the
+    KB's own types (#2264 review)."""
     dest = tmp_path / "kb_copy"
     if paths is None:
         shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".git"))
@@ -155,6 +158,9 @@ def _copy_kb_to(tmp_path: Path, source: Path, paths: list[Path] | None = None) -
             target = dest / path.relative_to(source)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
+        kb_yaml = source / "kb.yaml"
+        if kb_yaml.is_file():
+            shutil.copyfile(kb_yaml, dest / "kb.yaml")
     subprocess.run(["git", "init", "-q"], cwd=dest, check=True, capture_output=True, timeout=30)
     return dest
 
@@ -293,7 +299,8 @@ def real_kb_walk(tmp_path_factory, real_kb_walk_calls):
     A PR run echoes a fixed deterministic sample of the corpus, not all
     ~1010 files (#2251); the full corpus echoes only where it gates a
     release (merge queue, dev push -- PYRITE_FULL_REAL_KB_WALK). The copy
-    holds only the sampled files, so the copy and the index stay cheap too."""
+    holds only the sampled files plus the KB's own kb.yaml, so the copy
+    and the index stay cheap too."""
     pytest.importorskip("pyrite_software_kb.plugin")
     from pyrite.plugins.registry import PluginRegistry
     from pyrite_software_kb.plugin import SoftwareKBPlugin
@@ -346,7 +353,12 @@ class TestRealKBSample:
             "the corpus"
         )
     )
-    def test_sample_is_deterministic_and_covers_every_type(self):
+    def test_sample_is_deterministic_and_covers_every_type(self, monkeypatch):
+        # The merge queue sets PYRITE_FULL_REAL_KB_WALK=true, under which
+        # the selection returns every path and the sample assertion below
+        # fails; this test is about the sample, so it pins the var off
+        # (#2264 review).
+        monkeypatch.delenv("PYRITE_FULL_REAL_KB_WALK", raising=False)
         paths = _real_kb_paths()
         first = _select_real_kb_files(paths)
         second = _select_real_kb_files(paths)
@@ -372,6 +384,45 @@ class TestRealKBSample:
         assert _select_real_kb_files(paths) == paths
         monkeypatch.setenv("PYRITE_FULL_REAL_KB_WALK", "false")
         assert len(_select_real_kb_files(paths)) < len(paths)
+
+    def test_sampled_copy_carries_kb_yaml(self, tmp_path):
+        """#2264 review: a sampled copy without kb.yaml walks against
+        plugin-default schema, not the KB's own types. A synthetic source
+        keeps this out of the module's real-corpus walk budget."""
+        source = tmp_path / "source"
+        source.mkdir()
+        (source / "kb.yaml").write_text("name: tiny\n", encoding="utf-8")
+        entry = source / "entry.md"
+        entry.write_text("---\ntype: note\n---\nbody\n", encoding="utf-8")
+        dest = _copy_kb_to(tmp_path, source, paths=[entry])
+        assert (dest / "kb.yaml").read_text(encoding="utf-8") == "name: tiny\n"
+        assert (dest / "entry.md").is_file()
+
+    def test_sampled_copy_without_kb_yaml_still_copies(self, tmp_path):
+        """A KB with no kb.yaml copies fine; the config is carried only
+        when the source has one."""
+        source = tmp_path / "source"
+        source.mkdir()
+        entry = source / "entry.md"
+        entry.write_text("---\ntype: note\n---\nbody\n", encoding="utf-8")
+        dest = _copy_kb_to(tmp_path, source, paths=[entry])
+        assert not (dest / "kb.yaml").exists()
+        assert (dest / "entry.md").is_file()
+
+    @pytest.mark.parametrize(
+        "type_line,expected",
+        [
+            ("type: component", "component"),
+            ('type: "my type"', "my type"),
+            ("type: 'my type'", "my type"),
+        ],
+    )
+    def test_file_type_reads_quoted_types_whole(self, tmp_path, type_line, expected):
+        """#2264 review (nit): the fast-path regex truncated a quoted type
+        containing a space (`"my` instead of `my type`)."""
+        path = tmp_path / "entry.md"
+        path.write_text(f"---\n{type_line}\n---\nbody\n", encoding="utf-8")
+        assert _file_type(path) == expected
 
 
 class TestAdversarialFixtures:
