@@ -1,0 +1,1 @@
+`sw_context_for_item` and `sw_review_queue` no longer answer as if an item had no reviews when the review read fails: a failed read now raises, so a damaged index surfaces instead of reporting `reviews: []` / `rework_count: 0` (#2293).
