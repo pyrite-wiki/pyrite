@@ -242,9 +242,11 @@ jobs:
               - 'tests/test_tooling_surface.py'
             tests_changed:
               - 'tests/**'
-            # #2214: paths the `smoke` job exercises. Runs `smoke` on a
-            # pull_request (advisory, out of `gate`) when any match; unrelated
-            # PRs skip it. Single source of truth pinned by
+            # #2214 (maintainer decision 2026-12-08: Option 1, wider scope):
+            # paths the `smoke` job exercises. Runs `smoke` on a pull_request
+            # (advisory, out of `gate`) when any match; unrelated PRs (web/,
+            # non-tutorial docs, unit tests, unrelated workflows) skip it.
+            # Single source of truth pinned by
             # tests/test_dev_process_config.py::TestSmokeLayer.
             smoke:
               # Default tutorial executed by scripts/run_tutorial.sh
@@ -253,19 +255,17 @@ jobs:
               - 'docs/tutorials/**'
               # Repo KB indexed and queried (expect-ids) by pyrite-in-20-minutes (#2197/#2216)
               - 'kb/**'
-              # Tutorial runner entry point and block/assertion driver
+              # Tutorial runner, lock-constraint install helper, and junit timing summary invoked by smoke
               - 'scripts/run_tutorial.sh'
               - 'scripts/run_tutorial.py'
+              - 'scripts/lock-constraints.sh'
+              - 'scripts/junit_slowest.py'
               # Live-process REST, MCP/SSE, MCP/stdio, fresh-install, and prewarm smoke tests
               - 'tests/e2e/**'
-              # CLI entry point and commands exercised by the tutorials (init, kb discover, create, search, index, orient, task, qa, export, mcp-setup, ci, serve)
-              - 'pyrite/cli/**'
-              # Server entry point (pyrite-server) and MCP stdio/SSE server surfaces driven by tests/e2e/
-              - 'pyrite/server/api.py'
-              - 'pyrite/server/mcp_server.py'
-              - 'pyrite/server/mcp_routes.py'
-              # software-kb CLI commands exercised by docs/tutorials/agentic-development.md
-              - 'extensions/software-kb/**'
+              # Core package (cli, services, storage, models, schema, plugins, formats, server entry points & endpoints) installed and exercised by smoke
+              - 'pyrite/**'
+              # All extension packages installed (`extensions/*/`) and loaded by pyrite/pyrite-server during smoke
+              - 'extensions/**'
               # Package metadata, console scripts, and locked deps installed by smoke
               - 'pyproject.toml'
               - 'uv.lock'

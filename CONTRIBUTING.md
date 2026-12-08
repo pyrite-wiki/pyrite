@@ -322,9 +322,9 @@ Six things to know about an executable page:
    relies on.
 2. CI runs the executable pages in the `smoke` job of `.github/workflows/ci.yml`,
    which runs on the push to `dev`, on manual dispatch, and (advisory, out of
-   `gate`) on matching PRs that touch tutorials, `kb/`, the tutorial runner,
-   `tests/e2e/`, CLI/server entry points, or `extensions/software-kb/` (#2214).
-   Unrelated PRs skip `smoke`. Run the page locally before you push.
+   `gate`) on matching PRs whose changed files match `changes.outputs.smoke` in
+   `.github/workflows/ci.yml` (#2214). Unrelated PRs skip `smoke`. Run the page
+   locally before you push.
 3. The whole page shares one temp `HOME` and one Pyrite configuration, so a
    "second machine" or "teammate" step that clones a repository and registers
    a KB under a name already registered is skipped by `kb discover --add`

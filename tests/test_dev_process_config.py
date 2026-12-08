@@ -1411,17 +1411,31 @@ class TestSmokeLayer:
             if "*" not in pat:
                 assert (REPO / pat).exists(), f"smoke filter path does not exist: {pat!r}"
 
-        # Dynamically verify every tutorial invoked by the smoke job is covered.
+        # Dynamically verify every tutorial and script invoked by the smoke job is covered.
         invoked_tutorials = {"docs/getting-started.md"}
+        invoked_scripts: set[str] = set()
         for step in ci["jobs"]["smoke"]["steps"]:
             for line in str(step.get("run", "")).splitlines():
                 match = re.search(r"scripts/run_tutorial\.sh[ \t]+([^\s]+)", line)
                 if match:
                     invoked_tutorials.add(match.group(1))
+                for script_match in re.finditer(r"scripts/[A-Za-z0-9_.-]+\.(?:sh|py)", line):
+                    invoked_scripts.add(script_match.group(0))
         assert len(invoked_tutorials) >= 4, invoked_tutorials
         for tutorial in sorted(invoked_tutorials):
             assert _matches(tutorial), f"smoke tutorial {tutorial!r} not covered by filters.smoke"
+        assert invoked_scripts >= {
+            "scripts/run_tutorial.sh",
+            "scripts/lock-constraints.sh",
+            "scripts/junit_slowest.py",
+        }, invoked_scripts
+        for script_path in sorted(invoked_scripts):
+            assert _matches(script_path), (
+                f"smoke script {script_path!r} not covered by filters.smoke"
+            )
 
+        # Wider scope (maintainer decision 2026-12-08): every backend/extension/
+        # tutorial/KB/e2e/packaging path that `smoke` installs or exercises.
         exercised = [
             "docs/getting-started.md",
             "docs/tutorials/pyrite-in-20-minutes.md",
@@ -1430,14 +1444,22 @@ class TestSmokeLayer:
             "kb/maps/development-process-and-releases.md",
             "scripts/run_tutorial.sh",
             "scripts/run_tutorial.py",
+            "scripts/lock-constraints.sh",
+            "scripts/junit_slowest.py",
             "tests/e2e/test_rest_flow.py",
             "tests/e2e/test_mcp_stdio.py",
             "pyrite/cli/init_command.py",
             "pyrite/cli/kb_commands.py",
+            "pyrite/services/kb_service.py",
+            "pyrite/storage/index.py",
+            "pyrite/models/entry.py",
+            "pyrite/schema/validators.py",
             "pyrite/server/api.py",
             "pyrite/server/mcp_server.py",
             "pyrite/server/mcp_routes.py",
+            "pyrite/server/endpoints/entries.py",
             "extensions/software-kb/src/pyrite_software_kb/cli.py",
+            "extensions/encyclopedia/pyproject.toml",
             "pyproject.toml",
             "uv.lock",
             ".github/workflows/ci.yml",
@@ -1447,10 +1469,11 @@ class TestSmokeLayer:
 
         unrelated = [
             "README.md",
+            "CHANGELOG.md",
             "web/src/routes/+page.svelte",
-            "pyrite/models/entry.py",
             "docs/architecture.md",
             "tests/test_search.py",
+            ".github/workflows/release.yml",
         ]
         for path in unrelated:
             assert not _matches(path), f"unrelated path {path!r} must not trigger smoke"
@@ -1483,8 +1506,42 @@ class TestSmokeLayer:
         )
 
     def test_smoke_if_evaluates_for_dev_dispatch_and_matching_pr_only(self, ci):
-        """Evaluate ci.yml's `jobs.smoke.if` expression directly (#2214)."""
+        """Parse and evaluate ci.yml's `jobs.smoke.if` boolean expression (#2214)."""
+        import ast
+
         expr = " ".join(str(ci["jobs"]["smoke"]["if"]).split())
+
+        def _eval_node(node: ast.AST, env: dict[str, str]) -> object:
+            if isinstance(node, ast.Expression):
+                return _eval_node(node.body, env)
+            if isinstance(node, ast.BoolOp):
+                if isinstance(node.op, ast.And):
+                    return all(_eval_node(v, env) for v in node.values)
+                if isinstance(node.op, ast.Or):
+                    return any(_eval_node(v, env) for v in node.values)
+            if isinstance(node, ast.Compare) and len(node.ops) == 1:
+                left = _eval_node(node.left, env)
+                right = _eval_node(node.comparators[0], env)
+                if isinstance(node.ops[0], ast.Eq):
+                    return left == right
+                if isinstance(node.ops[0], ast.NotEq):
+                    return left != right
+            if isinstance(node, ast.Constant):
+                return node.value
+            if isinstance(node, ast.Attribute):
+                parts: list[str] = []
+                cur: ast.AST = node
+                while isinstance(cur, ast.Attribute):
+                    parts.append(cur.attr)
+                    cur = cur.value
+                assert isinstance(cur, ast.Name), ast.dump(node)
+                parts.append(cur.id)
+                key = ".".join(reversed(parts))
+                assert key in env, f"unexpected expression variable {key!r} in {expr!r}"
+                return env[key]
+            raise AssertionError(f"unsupported expression node {ast.dump(node)} in {expr!r}")
+
+        tree = ast.parse(expr.replace("&&", " and ").replace("||", " or "), mode="eval")
         cases = [
             ("push", "refs/heads/dev", "false", True),
             ("workflow_dispatch", "refs/heads/feature/x", "false", True),
@@ -1494,28 +1551,33 @@ class TestSmokeLayer:
             ("push", "refs/heads/main", "false", False),
         ]
         for event, ref, smoke_out, expected in cases:
-            py_expr = (
-                expr.replace("&&", " and ")
-                .replace("||", " or ")
-                .replace("github.event_name", repr(event))
-                .replace("github.ref", repr(ref))
-                .replace("needs.changes.outputs.smoke", repr(smoke_out))
+            actual = bool(
+                _eval_node(
+                    tree,
+                    {
+                        "github.event_name": event,
+                        "github.ref": ref,
+                        "needs.changes.outputs.smoke": smoke_out,
+                    },
+                )
             )
-            actual = bool(eval(py_expr, {"__builtins__": {}}, {}))  # noqa: S307
             assert actual is expected, (
                 f"smoke.if evaluated to {actual} for {(event, ref, smoke_out)}, "
                 f"expected {expected}: {expr}"
             )
 
     def test_adr_0032_and_contributing_document_pr_smoke(self):
-        """#2214: ADR-0032 and CONTRIBUTING record that smoke runs on matching PRs."""
+        """#2214: ADR-0032 and CONTRIBUTING record advisory PR-time smoke and point at ci.yml."""
         adr = (REPO / "kb" / "adrs" / "0032-branch-flow-and-test-progression.md").read_text(
             encoding="utf-8"
         )
         contributing = (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8")
-        assert "#2214" in adr or ("smoke" in adr and "pull request" in adr.lower())
-        assert "matching pull request" in adr.lower() or "matching PR" in adr
-        assert "matching PR" in contributing or "matching pull request" in contributing.lower()
+        assert "#2214" in adr
+        assert "changes.outputs.smoke" in adr
+        assert "matching pull requests" in adr
+        assert "#2214" in contributing
+        assert "changes.outputs.smoke" in contributing
+        assert "matching PRs" in contributing
 
 
 class TestMacOSFilesystemLayer:
