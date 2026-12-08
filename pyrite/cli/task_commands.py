@@ -306,7 +306,7 @@ def task_create(
             "A task title is required: `pyrite task create <title> ...` or `--title <title>`."
         )
 
-    from .entry_commands import _parse_link_option
+    from .entry_commands import _parse_link_option, _parse_tags_option
 
     resolved_body = _task_body(body, body_file, stdin_flag)
     link_specs = [_parse_link_option(spec) for spec in link or []]
@@ -322,7 +322,7 @@ def task_create(
             parent=parent or "",
             priority=priority,
             assignee=assignee or "",
-            tags=[t.strip() for t in tags.split(",")] if tags else None,
+            tags=_parse_tags_option(tags) if tags else None,
             fields=fields or None,
             due_date=due_date or "",
             links=links_payload,
@@ -528,7 +528,7 @@ def task_status(
     # Deprecation notice goes to stderr so it never corrupts JSON on stdout.
     cli_console(stderr=True).print(
         "[yellow]Warning:[/yellow] `task status` is deprecated and will be "
-        "removed in 0.27; use `task get` instead.",
+        "removed in 0.28; use `task get` instead.",
         style="dim",
     )
     return _task_get_impl(task_id, kb_name)

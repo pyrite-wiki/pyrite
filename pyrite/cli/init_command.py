@@ -7,6 +7,7 @@ Creates a new knowledge base from a template with zero prompts.
 import copy
 import logging
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -634,7 +635,12 @@ def init_kb(
     name: str | None = typer.Option(
         None, "--name", "-n", help="KB name (defaults to directory name)"
     ),
-    no_examples: bool = typer.Option(False, "--no-examples", help="Skip creating example entries"),
+    no_examples: bool = typer.Option(
+        False,
+        "--no-examples",
+        help="Deprecated (removed in 0.28): accepted for compatibility; init creates no "
+        "example entries",
+    ),
     schema_file: Path | None = typer.Option(
         None, "--schema-file", help="Custom schema YAML file to use as preset override"
     ),
@@ -657,6 +663,13 @@ def init_kb(
     from ..utils.no_follow import NoFollowWriter, no_link
     from ..utils.yaml import dump_yaml_text, load_yaml_file
     from .context import open_index_db
+
+    if no_examples:
+        typer.echo(
+            "Warning: --no-examples is deprecated and does nothing; init creates no "
+            "example entries. It will be removed in 0.28.",
+            err=True,
+        )
 
     path = path.expanduser().resolve()
     kb_name = name or path.name
@@ -699,7 +712,7 @@ def init_kb(
 
     # Idempotency: if kb.yaml exists, warn and return
     if kb_yaml_path.exists():
-        result = {
+        result: dict[str, Any] = {
             "status": "exists",
             "name": kb_name,
             "path": str(path),
@@ -737,14 +750,20 @@ def init_kb(
     for subdir in preset.get("directories", []):
         (path / subdir).mkdir(parents=True, exist_ok=True)
 
-    # Write kb.yaml
-    kb_yaml_data = {
-        "name": kb_name,
-        "description": preset.get("description", ""),
-        "types": preset.get("types", {}),
-        "policies": preset.get("policies", {}),
-        "validation": preset.get("validation", {}),
-    }
+    # Write kb.yaml. A plugin preset's KB type goes into the file, not only
+    # into this machine's registry: kb.yaml is what a clone has, and
+    # `kb discover` reads the type from it (ADR-0039 amendment, #1861).
+    kb_yaml_data: dict = {"name": kb_name}
+    if kb_type != "generic":
+        kb_yaml_data["kb_type"] = kb_type
+    kb_yaml_data.update(
+        {
+            "description": preset.get("description", ""),
+            "types": preset.get("types", {}),
+            "policies": preset.get("policies", {}),
+            "validation": preset.get("validation", {}),
+        }
+    )
     try:
         NoFollowWriter(path).put_text("kb.yaml", dump_yaml_text(kb_yaml_data))
     except UnsafeDestinationError as exc:
@@ -789,6 +808,21 @@ def init_kb(
     if index_error:
         result["indexing_error"] = index_error
 
+    agent_instructions: dict[str, str] | None = None
+    if template == "software" and schema_file is None:
+        from .agent_instructions import (
+            AGENT_INSTRUCTIONS_DOCS_PATH,
+            AGENT_INSTRUCTIONS_DOCS_URL,
+            render_software_agent_instructions,
+        )
+
+        agent_instructions = {
+            "docs_path": AGENT_INSTRUCTIONS_DOCS_PATH,
+            "docs_url": AGENT_INSTRUCTIONS_DOCS_URL,
+            "block": render_software_agent_instructions(kb_name, path),
+        }
+        result["agent_instructions"] = agent_instructions
+
     formatted = _format_output(result, output_format)
     if formatted is not None:
         typer.echo(formatted)
@@ -799,6 +833,16 @@ def init_kb(
         if type_names:
             console.print(f"  Types: {', '.join(type_names)}")
         console.print(f"  Entries indexed: {entries_indexed}")
+        if agent_instructions is not None:
+            typer.echo("")
+            typer.echo("Add this block to your repository's AGENTS.md (or CLAUDE.md / GEMINI.md):")
+            typer.echo("")
+            typer.echo(agent_instructions["block"])
+            typer.echo("")
+            typer.echo(
+                f"Guide and developer skills: {agent_instructions['docs_path']} "
+                f"({agent_instructions['docs_url']})"
+            )
 
     _say_if_software_kb_is_missing(template)
 

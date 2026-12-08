@@ -285,6 +285,20 @@ describe('ApiClient', () => {
 			expect(handler).toHaveBeenCalledTimes(1);
 		});
 
+		it('calls the handler on a 401 from aiChatStream (#2151)', async () => {
+			const handler = vi.fn();
+			api.onUnauthorized(handler);
+			mockFetch.mockResolvedValueOnce({
+				ok: false,
+				status: 401,
+				statusText: 'Unauthorized',
+				json: () => Promise.resolve({ detail: 'Session expired' })
+			});
+
+			await expect(api.aiChatStream({ messages: [] })).rejects.toThrow(ApiError);
+			expect(handler).toHaveBeenCalledTimes(1);
+		});
+
 		it('does not call the handler for a 401 from login', async () => {
 			const handler = vi.fn();
 			api.onUnauthorized(handler);

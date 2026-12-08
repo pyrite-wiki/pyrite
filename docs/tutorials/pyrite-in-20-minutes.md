@@ -1,8 +1,8 @@
 # Pyrite in 20 minutes
 
-You will ask Pyrite about itself, then have an agent research a topic into a knowledge base of your own, then see how to build a third one. By the end you will know what Pyrite is for: **knowledge that agents write and that a person can trust**, kept as plain files you can read, diff and keep without Pyrite.
+You will ask Pyrite about itself, using its own project knowledge and a collection of demo knowledge bases. By the end you will know what Pyrite is for: **knowledge that agents write and that a person can trust**, kept as plain files you can read, diff and keep without Pyrite.
 
-Pyrite is alpha. This tutorial uses only what the project lists as supported: files, the index, search, the CLI and the core MCP tools. One step uses something experimental, and says so where it does.
+Pyrite is alpha. This tutorial uses only what the project lists as supported: files, the index, search, the CLI and the core MCP tools.
 
 <!-- This page is a test. scripts/run_tutorial.py runs every bash block below in order, in a throwaway HOME, and checks the answers the page promises (the "runner:" comments say which). Steps marked "Ask Claude" cannot run without a person and an agent; the commands after them check the result. -->
 
@@ -12,7 +12,7 @@ Pyrite is alpha. This tutorial uses only what the project lists as supported: fi
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) for the steps marked **Ask Claude**. Any MCP client works the same way, but only Claude Code is covered here. Without an agent you can still run every command; the page says what the agent would have found.
 - About 2 GB of disk. Most of it is the local embedding model's libraries.
 
-**How long it takes.** The aim is twenty minutes, reading included. What we measured, on a MacBook with a fast connection and nothing installed beforehand, is the waiting: about three and a half minutes for Act one's commands (the install and the index build are nearly all of it) and about two minutes for Claude's five answers, then about two and a half minutes for the agent's research in Act two. Reading and typing are on top, and yours will differ.
+**How long it takes.** On a MacBook with a fast connection and nothing installed beforehand, the commands took about three and a half minutes, mostly for the install and index build. Claude's five answers took about two more minutes. Allow time for reading and typing.
 
 Commands you type are in `bash` blocks. Things you say to Claude are in `text` blocks under an **Ask Claude** heading. Stay in one terminal tab, in the tutorial folder, until the page tells you to open a new one.
 
@@ -59,7 +59,7 @@ pyrite kb discover pyrite-kb-demo --add --format rich
 pyrite kb discover pyrite/kb --add --format rich
 ```
 
-You should see a table of KBs marked `New`, and `Added 26 KB(s) to registry` and then `Added 1 KB(s) to registry`.
+You should see a table of KBs marked `New`, `Added 26 KB(s) to registry` and an `Indexed <kb>: N entries` line for each, and then the same for the one KB in `pyrite/kb`.
 
 ### Build the index
 
@@ -222,160 +222,6 @@ pyrite search "14 points" -k deming --fields id,title
 
 That is the first thing Pyrite is for: an agent that answers from entries you can open and check, in KBs somebody wrote down on purpose.
 
-## Act two: your own knowledge base, with an agent doing the research
+## Next
 
-### Make it
-
-A new KB is a new folder. The `movement` template has the types this research needs: `practice`, `source`, `organization`, `person` and `note`. Put the folder next to the others and make it a git repository, so that everything the agent adds shows up as a diff.
-
-```bash
-pyrite init --template movement --path wip-research --name wip-research
-cd wip-research
-git init -q
-git add -A
-git commit -q -m "Start the WIP research KB"
-cd ..
-```
-
-<!-- runner: health-kb wip-research -->
-
-(`git` needs your name and email set, as always. If the commit complains, run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`.)
-
-### Ask Claude to research into it
-
-Start a new Claude Code session in the tutorial folder, or carry on in the one you have.
-
-**Ask Claude:**
-
-```text
-Research how teams use work-in-progress (WIP) limits and write what you find into the wip-research knowledge base. First look in the demo knowledge bases (reinertsen, poppendiecks, anderson, goldratt) for the concepts that already exist. Then use web search to find where the idea comes from, how teams choose a limit, and what goes wrong. Write short typed entries: practice entries for the ideas, source entries (with a url) for what you read, organization entries for teams that describe their own use. Every claim must trace to a source entry. Link to the demo concepts with [[kb:id]] wikilinks, for example [[reinertsen:wip-constraints]]. If you cannot verify a claim, say so in the entry.
-```
-
-Claude will ask permission to search the web and to create entries. Allow them. It searches your KBs first, which takes a few seconds, then searches the web and writes entries as it goes. Ours took two and a half minutes.
-
-This step uses web search, which is Claude Code's, not Pyrite's; and what comes back depends on what the web says today. Yours will not match anyone else's. The page's test stands in for this step with five small entries written for it, and checks everything after.
-
-<!-- runner: seed tests/fixtures/tutorials/pyrite-in-20-minutes/wip-research wip-research -->
-
-### See what it did
-
-The agent wrote files. Look at them as you would anyone else's work.
-
-```bash
-cd wip-research
-git status --short
-```
-
-You should see new `practices/`, `sources/` and maybe `organizations/` folders. Open one:
-
-```bash
-head -30 "$(ls practices/*.md | head -1)"
-```
-
-That is the whole entry: YAML, then Markdown, with `[[wikilinks]]` into the demo KBs. Open the folder in any editor and you can read and change all of it. Nothing about it needs Pyrite.
-
-See exactly what the agent added, and keep it:
-
-```bash
-git add -A
-git diff --cached --stat
-git commit -q -m "Research: WIP limits (agent)"
-git log --stat -1
-```
-
-From now on `git log` is the history of what was added and by whom, and `git diff` shows any later change line by line. If an agent changes a field you did not ask it to, you will see it there first.
-
-### A malformed entry is refused
-
-Each type in `kb.yaml` says what an entry may contain. `practice` has a `status` that must be `active`, `deprecated` or `evolved`. Ask for something else, as a careless agent or a typo would:
-
-<!-- runner: expect-exit 1 -->
-
-```bash
-pyrite create -k wip-research --type practice --title "Pull it all" --status bogus
-```
-
-<!-- runner: expect-text SCHEMA_VIOLATION -->
-
-You should see `SCHEMA_VIOLATION` and a message naming the field and the allowed values, and the command exits with status 1. The agent's `kb_create` tool goes through the same check, so a bad write comes back to it as an error it can read and correct. Nothing was written:
-
-```bash
-git status --short
-```
-
-That prints nothing.
-
-### Your research is now part of the others
-
-Links go both ways. The demo KBs did not change, but Pyrite can tell you what now links into them:
-
-```bash
-pyrite backlinks wip-constraints -k reinertsen --format csv
-```
-
-<!-- runner: expect-text wip-research -->
-
-The entries the agent wrote about WIP limits are in the list (the `wip-research` rows), next to the demo's own entries that link to Reinertsen's WIP constraints. The next agent that reads `wip-constraints` finds your research from there.
-
-### Come back in a new session
-
-Close Claude Code and the terminal. Open a new terminal and return to the tutorial folder:
-
-```bash
-cd ..
-source pyrite/.venv/bin/activate
-pyrite search "WIP" -k wip-research --fields id,title
-```
-
-<!-- runner: expect-ids wip-research:wip-limits-in-practice wip-research:choosing-a-wip-limit -->
-
-The index, the config and the files all outlived the session. Now start `claude` again in the tutorial folder, and:
-
-**Ask Claude:**
-
-```text
-What did we find out about choosing a WIP limit? Use the wip-research knowledge base, and tell me which claims it marks as unverified.
-```
-
-A good answer cites the entry about choosing a limit (in ours, `choosing-a-wip-limit`) and repeats its caveats. The agent has no memory of last time. The KB is the memory, and it is a folder in git.
-
-## Act three: make it yours
-
-**Fork it.** The demo repository is where this collection lives, and the place to put a KB of your own. Fork `pyrite-wiki/pyrite-kb-demo` with the Fork button on GitHub, then point your clone of it at your fork:
-
-```text
-$ cd pyrite-kb-demo
-$ git remote add mine https://github.com/YOUR-NAME/pyrite-kb-demo.git
-```
-
-(Not run by the page's test: a fork needs your GitHub account.) A new KB is a new folder in that clone, next to `tps` and `goldratt`, and `pyrite kb discover` registers it like the others.
-
-**Pick an idea.** One that you know and that has a shape: a thinker or practitioner you have read closely (an "intellectual biography"), a movement and its practices (`movement`, as in Act two), a tool's history, the decisions your team made. Thirty to fifty entries is where a KB starts to be dense enough to be worth searching.
-
-**Build it with the KB-builder skill.** Pyrite ships one for Claude Code, `kb-lifecycle`: it writes the `kb.yaml`, populates the KB in stages with research before writing, fact-checks, and links it to other KBs. Make it available to Claude Code once:
-
-```bash
-mkdir -p ~/.claude/skills
-cp -r pyrite/.claude/skills/kb-lifecycle ~/.claude/skills/
-```
-
-Then, from the clone of the demo repository:
-
-**Ask Claude:**
-
-```text
-Use the kb-lifecycle skill to create a knowledge base about <your idea>. Start with the kb.yaml and show it to me before you write any entries.
-```
-
-The skill is built around one hard-won rule: agents invent plausible details, so every claim needs a source and every KB needs a fact-checking pass. Read its `SKILL.md` before you let it write a hundred entries. This step is experimental: the skill is Pyrite's, but the agent that runs it is yours, and a full build takes much longer than this tutorial.
-
-**Share it.** Commit, push to your fork (`git push mine`) and open a pull request against `pyrite-kb-demo` if you would like it in the collection. A list of KBs made with Pyrite is planned; until it exists, a repository on GitHub with a `kb.yaml` at its root is all someone needs to clone it and run `pyrite kb discover`.
-
-## Where to read next
-
-- **The design, on one page:** `pyrite get design -k pyrite --format markdown`. What Pyrite is, eleven principles, and where the code is behind them.
-- **The topic maps:** one short page per area, from the write path to plugins, linked from the design page. They are the files in `pyrite/kb/maps/`; read one with `pyrite get map-write-read-path-and-identity -k pyrite --format markdown`.
-- **The decisions:** the architecture decision records are the files in `pyrite/kb/adrs/`. Ask Claude "which ADRs are still proposed, and what would each change?"
-- **Reference:** [Getting started](../getting-started.md), the [README](../../README.md), and [Writing a plugin](plugin-writing.md).
-
-Everything you did in Act one is also something an agent can do for you through Pyrite's MCP tools; and everything in Act two is a folder you can zip, commit and hand to someone who has never heard of Pyrite. That pairing is the point.
+Build a knowledge base of your own in [A wiki in 20 minutes, at AI speed](a-wiki-in-20-minutes.md). You already have Pyrite and the demo collection, so you can start at [Act 2](a-wiki-in-20-minutes.md#act-2-a-new-knowledge-base-for-ward-cunningham). Stay in `pyrite-tutorial` and reuse your `pyrite/` checkout when you reach the research-skills step.

@@ -1,62 +1,36 @@
 """Tests for Block References Phase 1 — API endpoint."""
 
-import tempfile
-from pathlib import Path
-
 import pytest
+
+from pyrite.models.core_types import NoteEntry
+from pyrite.storage.entry_writer import create_entry_text
+from pyrite.storage.index import IndexManager
+from pyrite.storage.repository import new_entry_text
 
 
 class TestBlocksAPI:
     """Tests for block reference REST endpoints."""
 
     @pytest.fixture
-    def client(self):
+    def client(self, make_client):
         """Create test client with entry and block data populated by indexer."""
-        pytest.importorskip("fastapi", reason="fastapi not installed")
-        from fastapi.testclient import TestClient
+        client, config, db = make_client(kb_name="test-kb")
+        kb_path = config.get_kb("test-kb").path
 
-        from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-        from pyrite.models.core_types import NoteEntry
-        from pyrite.storage.entry_writer import create_entry_text
-        from pyrite.storage.repository import new_entry_text
-        from pyrite.server.api import create_app
-        from pyrite.storage.database import PyriteDB
-        from pyrite.storage.index import IndexManager
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmpdir = Path(tmpdir)
-            db_path = tmpdir / "index.db"
-            kb_path = tmpdir / "kb"
-            kb_path.mkdir()
-
-            # Create a note — the indexer will auto-extract blocks from body
-            note = NoteEntry(
-                id="test-note",
-                title="Test Note",
-                body="# Introduction\nHello world\n\n## Details\nSome details here",
-                tags=["test"],
-            )
-            create_entry_text(
-                kb_path / "test-note.md",
-                new_entry_text(note),
-                root=(kb_path / "test-note.md").parent,
-            )
-
-            kb_config = KBConfig(name="test-kb", path=kb_path, kb_type=KBType.GENERIC)
-            config = PyriteConfig(
-                knowledge_bases=[kb_config],
-                settings=Settings(index_path=db_path),
-            )
-            db = PyriteDB(db_path)
-            IndexManager(db, config).index_all()
-
-            from pyrite.server.api import get_config, get_db
-
-            app = create_app(config)
-            app.dependency_overrides[get_config] = lambda: config
-            app.dependency_overrides[get_db] = lambda: db
-            yield TestClient(app)
-            db.close()
+        # Create a note — the indexer will auto-extract blocks from body
+        note = NoteEntry(
+            id="test-note",
+            title="Test Note",
+            body="# Introduction\nHello world\n\n## Details\nSome details here",
+            tags=["test"],
+        )
+        create_entry_text(
+            kb_path / "test-note.md",
+            new_entry_text(note),
+            root=kb_path,
+        )
+        IndexManager(db, config).index_all()
+        return client
 
     def test_get_entry_blocks_endpoint(self, client):
         """GET /entries/{id}/blocks returns blocks."""

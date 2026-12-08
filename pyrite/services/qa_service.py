@@ -38,6 +38,7 @@ from ..models.base import lifecycle_validation_error
 from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
 from ..schema.core_types import SYSTEM_INTENT, resolve_type_metadata, settled_statuses
+from ..schema.validators import metadata_shape_warning
 from ..storage import effective_status
 from ..storage.backends.base_backend import kb_names_clause
 from ..storage.database import PyriteDB
@@ -1749,6 +1750,15 @@ class QAService:
                     }
                 )
             if entry._source_frontmatter is not None:
+                if warning := metadata_shape_warning(entry._source_frontmatter.get("metadata")):
+                    issues.append(
+                        {
+                            **warning,
+                            "entry_id": entry.id,
+                            "kb_name": kb_name,
+                            "message": f"{shown}: {warning['message']}",
+                        }
+                    )
                 leaked = leaked_frontmatter_line(entry._source_frontmatter, entry.body or "")
                 if leaked is not None:
                     key, line = leaked
@@ -1785,6 +1795,7 @@ class QAService:
         kb_config = self.config.get_kb(kb_name)
         if not kb_config or not kb_config.kb_yaml_present:
             return
+        self._check_ignored_declarations(issues, kb_name, kb_config)
         for type_name, field_name, expected in _CORE_TYPED_FIELDS:
             type_schema = kb_config.kb_schema.types.get(type_name)
             field_schema = type_schema.fields.get(field_name) if type_schema else None
@@ -1806,6 +1817,25 @@ class QAService:
                         f"{field_name} is {expected} in Pyrite's model. Remove the "
                         f"field from kb.yaml or declare it a number."
                     ),
+                }
+            )
+
+    def _check_ignored_declarations(
+        self, issues: list[dict[str, Any]], kb_name: str, kb_config: Any
+    ) -> None:
+        """Report any declarations in kb.yaml that Pyrite does not honour because they use reserved names."""
+        schema = kb_config.kb_schema if kb_config else None
+        if schema is None or not getattr(schema, "ignored_declarations", None):
+            return
+        for decl in schema.ignored_declarations:
+            issues.append(
+                {
+                    "entry_id": "",
+                    "kb_name": kb_name,
+                    "rule": "ignored_declaration",
+                    "severity": "error",
+                    "field": decl["field"],
+                    "message": decl["reason"],
                 }
             )
 

@@ -421,15 +421,23 @@ class ExportService:
 
         Raises:
             KBNotFoundError: KB doesn't exist
-            PyriteError: KB is not in a git repository
+            NotAGitRepoError: KB is not in a git repository (``NOT_A_GIT_REPO``)
+            PyriteError: git could not answer whether it is (not NOT_A_GIT_REPO)
         """
+        from ..utils.kb_files import location_for_caller
         from .git_service import GitService
 
         kb = self.config.require_kb(kb_name, db=self.db)  # the one resolver (#952)
         kb.refuse_writes()  # a read-only KB takes no write, its git state included
 
-        if not GitService.is_git_repo(kb.path):
-            raise PyriteError(f"KB '{kb_name}' is not in a git repository")
+        # The same refusal as commit_kb, so push answers one coded error with
+        # a suggestion on every surface (#2098). Three-state, as there: only
+        # a git that positively says "no repository" is NOT_A_GIT_REPO.
+        in_repo = GitService.in_repository(kb.path)
+        if in_repo is False:
+            raise NotAGitRepoError(kb_name, location_for_caller(kb.path, kb.path))
+        if in_repo is None:
+            raise PyriteError(f"Could not check whether KB '{kb_name}' is in a git repository")
 
         # Held to git_allowed_hosts and the transport rule for every caller;
         # only the operator's own local process keeps an unrestricted push to

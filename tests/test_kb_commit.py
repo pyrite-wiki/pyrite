@@ -378,6 +378,41 @@ class TestExportServiceCommit:
         assert raised.value.error_code != "NOT_A_GIT_REPO"
         assert str(git_kb["kb_path"]) not in str(raised.value)
 
+    def test_push_kb_not_git_repo_is_coded_with_a_suggestion(self, non_git_kb):
+        """#2098: push answers the same NOT_A_GIT_REPO refusal as commit."""
+        from pyrite.services.acting import local_process
+
+        export_svc = non_git_kb["export_svc"]
+        with local_process(True):  # `pyrite kb push` at the operator's terminal
+            with pytest.raises(NotAGitRepoError) as raised:
+                export_svc.push_kb("no-git")
+        assert raised.value.error_code == "NOT_A_GIT_REPO"
+        assert not raised.value.retryable
+        assert "git init" in raised.value.suggestion
+        assert "'no-git'" in raised.value.suggestion
+        assert str(non_git_kb["kb_path"]) not in raised.value.suggestion
+        assert str(non_git_kb["kb_path"]) in raised.value.local_suggestion
+
+    def test_push_kb_not_git_repo_names_no_path_to_a_network_caller(self, non_git_kb):
+        """#2098: a network caller's push refusal holds no server path."""
+        export_svc = non_git_kb["export_svc"]
+        with pytest.raises(NotAGitRepoError) as raised:
+            export_svc.push_kb("no-git")
+        assert str(non_git_kb["kb_path"]) not in raised.value.suggestion
+        assert str(non_git_kb["kb_path"]) not in raised.value.local_suggestion
+
+    def test_push_kb_git_check_failure_is_not_not_a_git_repo(self, git_kb):
+        """#2098: a git that cannot answer is not "no repository" for push either."""
+        export_svc = git_kb["export_svc"]
+        shutil.rmtree(git_kb["kb_path"] / ".git")
+        (git_kb["kb_path"] / ".git").write_text("not a gitfile\n")
+        assert GitService.in_repository(git_kb["kb_path"]) is None
+        with pytest.raises(PyriteError) as raised:
+            export_svc.push_kb("test-kb")
+        assert not isinstance(raised.value, NotAGitRepoError)
+        assert raised.value.error_code != "NOT_A_GIT_REPO"
+        assert str(git_kb["kb_path"]) not in str(raised.value)
+
     def test_commit_kb_specific_paths(self, git_kb):
         export_svc = git_kb["export_svc"]
         kb_path = git_kb["kb_path"]
@@ -488,6 +523,22 @@ class TestMCPCommitTools:
         assert "git init" in result["suggestion"]
         assert str(non_git_kb["kb_path"]) not in json.dumps(result)
 
+    def test_push_tool_not_git_repo(self, non_git_kb):
+        """#2098: MCP kb_push answers NOT_A_GIT_REPO with a suggestion, not OPERATION_FAILED."""
+        from pyrite.server.mcp_server import PyriteMCPServer
+
+        server = PyriteMCPServer(config=non_git_kb["config"], tier="admin")
+        try:
+            handler = server.tools["kb_push"]["handler"]
+            result = handler({"kb": "no-git"})
+        finally:
+            server.close()
+        assert result["error_code"] == "NOT_A_GIT_REPO", result
+        assert result["retryable"] is False
+        assert result["legacy_error_code"] == "OPERATION_FAILED"
+        assert "git init" in result["suggestion"]
+        assert str(non_git_kb["kb_path"]) not in json.dumps(result)
+
 
 # =============================================================================
 # REST API tests
@@ -579,6 +630,20 @@ class TestRESTCommitEndpoints:
         assert "git init" in detail["hint"]
         assert str(non_git_kb["kb_path"]) not in resp.text
 
+    def test_push_endpoint_not_git_repo(self, non_git_kb):
+        """#2098: REST push answers 400 NOT_A_GIT_REPO with a hint, not PUSH_FAILED."""
+        from starlette.testclient import TestClient
+
+        app = self._make_app(non_git_kb["config"], non_git_kb["db"])
+        client = TestClient(app)
+        resp = client.post("/api/kbs/no-git/push")
+        assert resp.status_code == 400, resp.text
+        detail = resp.json()["detail"]
+        assert detail["code"] == "NOT_A_GIT_REPO", detail
+        assert detail["retryable"] is False
+        assert "git init" in detail["hint"]
+        assert str(non_git_kb["kb_path"]) not in resp.text
+
     def test_push_endpoint_no_remote(self, git_kb):
         from starlette.testclient import TestClient
 
@@ -623,7 +688,7 @@ def test_cli_commit_not_git_repo(tmp_path):
         )
 
     kb_path = tmp_path / "kb"
-    made = run("init", "-t", "research", "-p", str(kb_path), "-n", "alpha", "--no-examples")
+    made = run("init", "-t", "research", "-p", str(kb_path), "-n", "alpha")
     assert made.returncode == 0, made.stdout + made.stderr
 
     out = run("kb", "commit", "-k", "alpha", "-m", "x", "--format", "json")
@@ -633,3 +698,41 @@ def test_cli_commit_not_git_repo(tmp_path):
     assert body["retryable"] is False
     assert "git init" in body["suggestion"]
     assert str(kb_path) in body["suggestion"]
+
+
+def test_cli_push_not_git_repo(tmp_path):
+    """#2098: `pyrite kb push` outside a repository answers NOT_A_GIT_REPO, exit 1."""
+    import os
+    import sys
+
+    (tmp_path / "home").mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "PYRITE_FORMAT"}
+    env.update(
+        HOME=str(tmp_path / "home"),
+        PYRITE_CONFIG_DIR=str(tmp_path / "cfg"),
+        PYRITE_AUTO_EMBED="0",
+        HF_HUB_OFFLINE="1",
+        NO_COLOR="1",
+    )
+    code = "import sys; from pyrite.cli import app; sys.argv[0]='pyrite'; app()"
+
+    def run(*args):
+        return subprocess.run(
+            [sys.executable, "-c", code, *args],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=tmp_path,
+            timeout=120,
+        )
+
+    kb_path = tmp_path / "kb"
+    made = run("init", "-t", "research", "-p", str(kb_path), "-n", "alpha")
+    assert made.returncode == 0, made.stdout + made.stderr
+
+    out = run("kb", "push", "-k", "alpha")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "NOT_A_GIT_REPO" in out.stdout, out.stdout + out.stderr
+    assert "git init" in out.stdout
+    assert str(kb_path) in out.stdout
+    assert "Traceback" not in out.stdout + out.stderr

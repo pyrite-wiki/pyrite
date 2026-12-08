@@ -1,5 +1,7 @@
 """CLI output formatting utilities."""
 
+import re
+from datetime import date
 from typing import Any
 
 import typer
@@ -173,7 +175,7 @@ def _record_short_format(ctx: typer.Context, value: str | None) -> str | None:
         raise _two_answers()
     value = validate_shared_format(value)
     typer.echo(
-        f"Warning: -f is deprecated and will stop meaning --format in 0.27; "
+        f"Warning: -f is deprecated and will stop meaning --format in 0.28; "
         f"use --format {value} (or set PYRITE_FORMAT).",
         err=True,
     )
@@ -213,7 +215,7 @@ OUTPUT_FORMAT_UNASKED = typer.Option(
 )
 
 #: ``-f`` meant ``--format`` on the task commands. #303: it keeps working until
-#: 0.27, with a warning on stderr, then goes. Declared beside OUTPUT_FORMAT on
+#: 0.28, with a warning on stderr, then goes. Declared beside OUTPUT_FORMAT on
 #: a command that had ``-f``; hidden from help.
 LEGACY_FORMAT_SHORT = typer.Option(None, "-f", hidden=True, callback=_record_short_format)
 
@@ -352,3 +354,21 @@ def timeline_table(entries: list[dict]):
             entry.get("kb_name", ""),
         )
     return table
+
+
+def _iso_date(value: str | None) -> str | None:
+    """Callback for ``--from``/``--to``: a real calendar date as ``YYYY-MM-DD`` (#2019).
+
+    The index compares entry dates as text, so any other string filtered as
+    text and answered wrongly with exit 0. Refused here, before the search runs.
+    """
+    if value is None:
+        return None
+    message = f"{value!r} is not a calendar date written YYYY-MM-DD"
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise typer.BadParameter(message)
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise typer.BadParameter(message) from None
+    return value

@@ -11,7 +11,6 @@ get_db 1 tests/test_auth_endpoints.py
 get_db 1 tests/test_auth_event_loop_blocking.py
 get_db 1 tests/test_auth_user_management.py
 get_db 1 tests/test_authz_authorize.py
-get_db 1 tests/test_blocks_api.py
 get_db 1 tests/test_collection_create_response.py
 get_db 1 tests/test_collections.py
 get_db 1 tests/test_create_refuses_managed_fields.py
@@ -54,7 +53,6 @@ get_db 2 tests/test_server_write_embedding_debt.py
 get_db 1 tests/test_shortname_kb_scoped.py
 get_db 1 tests/test_starred_entries.py
 get_db 2 tests/test_stats_read_scoping.py
-get_db 1 tests/test_tag_hierarchy.py
 get_db 1 tests/test_task_claim_endpoint.py
 get_db 1 tests/test_type_schemas_declared.py
 get_db 1 tests/test_unmodellable_frontmatter_grid.py
@@ -100,7 +98,6 @@ load_config 2 tests/test_import_drops_and_reports_managed.py
 load_config 2 tests/test_index_health_type_drift.py
 load_config 13 tests/test_init_command.py
 load_config 3 tests/test_init_templates_declare_task.py
-load_config 1 tests/test_install_hints.py
 load_config 1 tests/test_json_stdout.py
 load_config 3 tests/test_link_relation_distinct.py
 load_config 6 tests/test_link_writers_append_one_item.py

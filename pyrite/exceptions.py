@@ -11,7 +11,7 @@ sync. Where REST and MCP used to disagree (``NOT_FOUND`` vs
 ``ENTRY_NOT_FOUND``/``KB_NOT_FOUND``, ``READ_ONLY`` vs ``KB_READ_ONLY``,
 ``CONFIG_ERROR`` vs ``CONFIG_CONFLICT``), the maintainer's decision
 (2026-09-25) is that REST's more specific code is the one on the class; MCP
-keeps emitting its old code until 0.27 in a transitional
+keeps emitting its old code until 0.28 in a transitional
 ``legacy_error_code`` field it builds itself (see
 ``server/mcp_server._refusal``), never on the class.
 
@@ -1047,9 +1047,7 @@ class ConfigFileUnreadableError(ConfigSaveRefusedError):
 
 
 class QuerySyntaxError(PyriteError):
-    """Raised when a search query cannot be parsed by the backend's query
-    engine (e.g. SQLite FTS5's ``no such column: ...`` when a bare
-    special-char token reaches MATCH unquoted).
+    """Raised for a blank search query or one the backend cannot parse.
 
     Deterministic and not retryable — the query needs to change, retrying
     unchanged will fail identically. Carries an ``error_code`` attribute
@@ -1058,6 +1056,13 @@ class QuerySyntaxError(PyriteError):
     """
 
     error_code = "QUERY_SYNTAX"
+    quoting_suggestion = (
+        "quote tokens containing - : . yourself when your query uses AND/OR/NOT or phrase quotes"
+    )
+
+    def __init__(self, message: str, *, suggestion: str | None = None) -> None:
+        super().__init__(message)
+        self.suggestion = suggestion
 
 
 class QueryTooLongError(ValidationError):

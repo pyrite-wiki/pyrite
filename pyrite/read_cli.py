@@ -13,6 +13,7 @@ from rich.table import Table
 
 from .cli.context import ROW_COUNT_MAX, open_index_db, require_kb
 from .cli.output import (
+    _iso_date,
     cli_console,
     path_line,
     print_rich_entry_warnings,
@@ -242,8 +243,10 @@ register_search_command(app)
 
 @app.command("timeline")
 def timeline(
-    date_from: str = typer.Option(None, "--from", help="Start date (YYYY-MM-DD)"),
-    date_to: str = typer.Option(None, "--to", help="End date (YYYY-MM-DD)"),
+    date_from: str = typer.Option(
+        None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"
+    ),
+    date_to: str = typer.Option(None, "--to", callback=_iso_date, help="End date (YYYY-MM-DD)"),
     min_importance: int = typer.Option(
         1, "--min-importance", min=1, max=10, help="Minimum importance (1-10)"
     ),

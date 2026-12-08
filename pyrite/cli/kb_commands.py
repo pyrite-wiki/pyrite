@@ -4,6 +4,7 @@ KB management commands for pyrite CLI.
 Commands: list, add, remove, discover, validate, create, reindex, health, commit, push, gc
 """
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from .output import (
 
 kb_app = typer.Typer(help="Knowledge base management")
 console = cli_console()
+logger = logging.getLogger(__name__)
 
 
 def _format_output(data: dict, fmt: str) -> str | None:
@@ -216,7 +218,9 @@ def kb_remove(
 @kb_app.command("discover")
 def kb_discover(
     search_path: Path | None = typer.Argument(None, help="Path to search for KBs"),
-    add: bool = typer.Option(False, "--add", "-a", help="Add discovered KBs to registry"),
+    add: bool = typer.Option(
+        False, "--add", "-a", help="Add discovered KBs to the registry and index them"
+    ),
     output_format: str = typer.Option(
         "json",
         "--format",
@@ -224,7 +228,13 @@ def kb_discover(
         help="Output format: json, rich, markdown, csv, yaml",
     ),
 ):
-    """Auto-discover knowledge bases by finding kb.yaml files."""
+    """Auto-discover knowledge bases by finding kb.yaml files.
+
+    The type comes from each kb.yaml's `kb_type` (generic when it has none).
+    With --add, each KB not yet registered is registered and then indexed, so
+    a fresh clone is ready to read; a KB it could not index is named on
+    stderr with `pyrite index sync -k <kb>`, and the exit code is 3.
+    """
     config = load_config()
 
     search_paths = [search_path] if search_path else [Path.cwd()]
@@ -233,6 +243,15 @@ def kb_discover(
     if not discovered:
         console.print("[yellow]No KB configurations found.[/yellow]")
         return
+
+    # "Already registered" means this machine's registry holds the name: its
+    # config.yaml or its index's KB table, where `discover --add` and `kb add`
+    # register. load_config() reads only the file, so a second `discover --add`
+    # answered false for the KB the first one registered (#2204). Only an
+    # existing index is read: a plain discover on a fresh machine creates none.
+    if config.settings.index_path.exists():
+        for kb in discovered:
+            config = get_config_with_registered_kbs(config, name=kb.name)
 
     # Snapshot discovery before registration so output keeps its original status.
     data = {
@@ -248,11 +267,18 @@ def kb_discover(
     }
 
     added = 0
+    # Each KB this run registered, by row: its entry count, or why it was not
+    # indexed. Registering without indexing left every read answering "none"
+    # for files on disk (#1861), so --add indexes what it adds, as `init` does.
+    not_indexed: list[tuple[str, str]] = []
+    indexed_counts: list[tuple[str, int]] = []
     if add:
+        from sqlalchemy.exc import SQLAlchemyError
+
         from ..exceptions import KBAlreadyExistsError
 
-        with cli_registry_context() as (_, _, _, registry):
-            for kb in discovered:
+        with cli_registry_context() as (_, _, svc, registry):
+            for kb, row in zip(discovered, data["discovered"], strict=True):
                 if not config.get_kb(kb.name):
                     try:
                         registry.add_kb(
@@ -263,14 +289,28 @@ def kb_discover(
                         )
                         added += 1
                     except KBAlreadyExistsError:
-                        pass  # Already registered, including duplicate discovered names.
+                        continue  # Already registered, including duplicate discovered names.
                     except (PyriteError, ValueError) as exc:
                         _kb_error(exc, output_format)
+                    # The KB is registered; a failure here leaves only the index missing,
+                    # which the row, stderr and the exit code say (#1861).
+                    try:
+                        count = svc.index_kb(kb.name)
+                    except (PyriteError, OSError, SQLAlchemyError) as exc:
+                        logger.warning("Indexing failed for %s", kb.name, exc_info=True)
+                        reason = str(exc) or type(exc).__name__
+                        row["entries_indexed"] = 0
+                        row["indexing_error"] = reason
+                        not_indexed.append((kb.name, reason))
+                    else:
+                        row["entries_indexed"] = count
+                        indexed_counts.append((kb.name, count))
 
     # The requested write must finish before any presentation branch can return.
     formatted = _format_output(data, output_format)
     if formatted is not None:
         typer.echo(formatted)
+        _exit_if_not_indexed(not_indexed)
         return
 
     table = Table(title="Discovered Knowledge Bases")
@@ -291,6 +331,25 @@ def kb_discover(
 
     if added:
         console.print(f"[green]Added {added} KB(s) to registry.[/green]")
+    for kb_name, count in indexed_counts:
+        console.print(f"Indexed {kb_name}: {count} entries")
+    _exit_if_not_indexed(not_indexed)
+
+
+def _exit_if_not_indexed(not_indexed: list[tuple[str, str]]) -> None:
+    """Name each KB `discover --add` registered but could not index, and the
+    command that indexes it; exit PARTIAL_EXIT, as `init` does (#526)."""
+    if not not_indexed:
+        return
+    from ..utils.errors import PARTIAL_EXIT
+
+    for kb_name, error in not_indexed:
+        typer.echo(
+            f"KB '{kb_name}' was registered, but indexing it failed: {error}\n"
+            f"Run `pyrite index sync -k {kb_name}` to index it.",
+            err=True,
+        )
+    raise typer.Exit(PARTIAL_EXIT)
 
 
 @kb_app.command("validate")
@@ -309,12 +368,15 @@ def kb_validate(
     frontmatter, undeclared types, missing required fields and subdirectory
     mismatches. A KB name limits the report to that KB.
 
-    Exit code: 0 clean, 1 if any KB has structural errors or the index is
-    corrupt (STORAGE_ERROR: the check cannot be made), 2 if only
-    content-drift warnings. Suitable for CI gating — `pyrite kb validate
-    && deploy` blocks on structural errors; scripts that want to gate on
-    drift too can check for exit code 2.
+    Exit code: 0 clean, 1 if any KB has structural errors, ignored field
+    declarations (reserved names), or the index is corrupt (STORAGE_ERROR:
+    the check cannot be made), 2 if only content-drift warnings. Suitable
+    for CI gating — `pyrite kb validate && deploy` blocks on structural
+    errors; scripts that want to gate on drift too can check for exit code 2.
     """
+    from ..exceptions import public_text
+    from ..utils.kb_files import KB_YAML_REFUSALS
+
     config = load_config()
     require_kb(config, name, output_format=output_format)
 
@@ -350,6 +412,24 @@ def kb_validate(
     any_drift = False
     for kb in kbs:
         errors = kb.validate()
+
+        ignored_decls = []
+        if kb.path.is_dir():
+            try:
+                schema = kb.kb_schema
+            except KB_YAML_REFUSALS as exc:
+                # One KB's kb.yaml that cannot be read or loaded (KB_UNREADABLE,
+                # KB_CONFIG_INVALID, OUTSIDE_KB_ROOT) is that KB's structural error;
+                # the other KBs are still reported.
+                errors.append(f"{exc.error_code}: {public_text(exc)}")
+                schema = None
+            if schema and getattr(schema, "ignored_declarations", None):
+                ignored_decls = schema.ignored_declarations
+
+        if ignored_decls:
+            for decl in ignored_decls:
+                errors.append(decl["reason"])
+
         if errors:
             any_structural_errors = True
 
@@ -368,6 +448,7 @@ def kb_validate(
                 "name": kb.name,
                 "valid": len(errors) == 0,
                 "errors": errors,
+                "ignored_declarations": ignored_decls,
                 "undeclared_types": undeclared,
                 "missing_required_fields": missing_req,
                 "subdirectory_mismatches": sub_mismatch,
@@ -745,6 +826,12 @@ def kb_push(
         export_svc = ExportService(config, db)
         try:
             result = export_svc.push_kb(kb_name, remote=remote, branch=branch)
+        except NotAGitRepoError as e:
+            # The local CLI may show the KB's path; REST and MCP may not (#2098).
+            from ..utils.errors import cli_error_from
+
+            e.suggestion = e.local_suggestion
+            cli_error_from(e)
         except Exception as e:
             _kb_error(e)
 
@@ -874,11 +961,6 @@ def schema_add_type(
     except (PyriteError, ValueError) as e:
         _kb_error(e, output_format)
 
-    if "error" in result:
-        from ..utils.errors import cli_error
-
-        cli_error(result["error"], output_format, error_code="VALIDATION_FAILED")
-
     formatted = _format_output(result, output_format)
     if formatted is not None:
         typer.echo(formatted)
@@ -909,11 +991,6 @@ def schema_remove_type(
         result = svc.remove_type(kb_name, type_name)
     except (PyriteError, ValueError) as e:
         _kb_error(e, output_format)
-
-    if "error" in result:
-        from ..utils.errors import cli_error
-
-        cli_error(result["error"], output_format, error_code="VALIDATION_FAILED")
 
     formatted = _format_output(result, output_format)
     if formatted is not None:

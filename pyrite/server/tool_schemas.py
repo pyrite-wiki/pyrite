@@ -16,6 +16,7 @@ deployment whose ceiling is 20,000 has been misled by its own tool schema.
 import copy
 from typing import Any
 
+from ..arguments import SEARCH_LIMIT
 from ..models.task import TASK_STATUSES
 from ..services.body_bounds import MARKER_SCHEMAS
 from ..services.search_service import HOW_TO_READ_MATCH
@@ -84,6 +85,7 @@ READ_TOOLS = {
                 },
                 "limit": {
                     "type": "integer",
+                    **SEARCH_LIMIT.json_schema("mcp"),
                     "description": "Maximum results to return (default 20)",
                 },
                 "offset": {
