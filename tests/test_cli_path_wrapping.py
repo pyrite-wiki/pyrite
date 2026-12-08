@@ -394,9 +394,68 @@ Body
     env.pop("COLUMNS", None)
     env.pop("PYRITE_FORMAT", None)
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
+    proc = subprocess.run(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=60,
+    )
     assert proc.returncode == 0, proc.stderr or proc.stdout
     for header in expected_headers:
         assert header in proc.stdout, f"Header {header!r} dropped:\n{proc.stdout}"
     for value in expected_values:
         assert value in proc.stdout, f"Value {value!r} dropped:\n{proc.stdout}"
+
+
+@pytest.mark.guard
+@pytest.mark.control(
+    reason="AST guard pinning that no full-width Rich renderables exist in pyrite/ or extensions/ (#1866)"
+)
+def test_no_full_width_rich_renderables_in_cli_code():
+    """Widening `cli_console()` to 10,000 columns off-terminal is safe only
+    while production code does not print full-width Rich renderables (`Rule`,
+    `Panel`, `Columns`, `Syntax`, `Markdown`, `console.rule()`, or
+    `Table(expand=True)`). Pin the #1866 audit so future additions bound width."""
+    import ast
+
+    root = Path(__file__).resolve().parent.parent
+    forbidden_imports = {"Rule", "Panel", "Columns", "Syntax", "Markdown"}
+    offenders: list[str] = []
+    scan_dirs = [
+        root / "pyrite",
+        *(p / "src" for p in (root / "extensions").iterdir() if p.is_dir()),
+    ]
+    for base in scan_dirs:
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            rel = path.relative_to(root).as_posix()
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.ImportFrom)
+                    and node.module
+                    and node.module.startswith("rich")
+                ):
+                    for alias in node.names:
+                        if alias.name in forbidden_imports:
+                            offenders.append(f"{rel}:{node.lineno}: import {alias.name}")
+                elif isinstance(node, ast.Call):
+                    if isinstance(node.func, ast.Attribute) and node.func.attr == "rule":
+                        offenders.append(f"{rel}:{node.lineno}: .rule() call")
+                    if (isinstance(node.func, ast.Name) and node.func.id == "Table") or (
+                        isinstance(node.func, ast.Attribute) and node.func.attr == "Table"
+                    ):
+                        for kw in node.keywords:
+                            if (
+                                kw.arg == "expand"
+                                and isinstance(kw.value, ast.Constant)
+                                and kw.value.value is True
+                            ):
+                                offenders.append(f"{rel}:{node.lineno}: Table(expand=True)")
+    assert not offenders, (
+        "Full-width Rich renderables would expand to 10,000 columns when piped (#1866); "
+        "pass an explicit width or keep them out of cli_console():\n" + "\n".join(offenders)
+    )
