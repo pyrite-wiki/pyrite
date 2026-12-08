@@ -182,43 +182,221 @@ class _FakeTTY:
         return True
 
 
-def _no_terminal_anywhere(monkeypatch):
+def _clear_terminal_streams(monkeypatch):
     import io
+    import sys
 
-    for name in ("stdin", "stdout", "stderr"):
-        monkeypatch.setattr(f"sys.{name}", io.StringIO())
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
     monkeypatch.delenv("COLUMNS", raising=False)
 
 
-def test_cli_console_leaves_width_to_rich_when_any_stream_is_a_terminal(monkeypatch):
-    """stdin, stdout or stderr being a terminal (``| less`` from an interactive
-    shell leaves stdin and stderr as the terminal while stdout is piped) must
-    keep passing through to Rich's own sizing, unchanged from before -- not
-    just land on some width other than the fallback (#1866)."""
+@pytest.mark.control(reason="interactive terminal sizing stays unchanged before and after #1866")
+def test_cli_console_leaves_width_to_rich_when_output_stream_is_a_terminal(monkeypatch):
+    """When the target output stream is a terminal, `cli_console` leaves sizing
+    to Rich unchanged (#1866)."""
+    import sys
+
     from rich.console import Console
 
     from pyrite.cli.output import cli_console
 
-    for which in ("stdin", "stdout", "stderr"):
-        _no_terminal_anywhere(monkeypatch)
-        monkeypatch.setattr(f"sys.{which}", _FakeTTY())
-        assert cli_console().width == Console().width, which
+    _clear_terminal_streams(monkeypatch)
+    monkeypatch.setattr(sys, "stdout", _FakeTTY())
+    assert cli_console().width == Console().width
+
+    _clear_terminal_streams(monkeypatch)
+    monkeypatch.setattr(sys, "stderr", _FakeTTY())
+    assert cli_console(stderr=True).width == Console(stderr=True).width
 
 
-def test_cli_console_still_respects_columns_with_no_terminal_reachable(monkeypatch):
-    """`COLUMNS` still overrides, even when no standard stream is a terminal:
-    that case must not be mistaken for the one this fixes (#1866)."""
+def test_cli_console_widens_when_stdout_is_piped_even_if_stdin_and_stderr_are_terminals(
+    monkeypatch,
+):
+    """Per the 2026-11-22 maintainer decision on #1866, piping stdout from an
+    interactive shell (`pyrite sw backlog | less` or `> out.txt`, where stdin
+    and stderr remain terminals) must render unbounded when `COLUMNS` is unset."""
+    import sys
+
     from pyrite.cli.output import cli_console
 
-    _no_terminal_anywhere(monkeypatch)
+    _clear_terminal_streams(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", _FakeTTY())
+    monkeypatch.setattr(sys, "stderr", _FakeTTY())
+    assert cli_console().width >= 10_000
+
+    _clear_terminal_streams(monkeypatch)
+    monkeypatch.setattr(sys, "stdin", _FakeTTY())
+    monkeypatch.setattr(sys, "stdout", _FakeTTY())
+    assert cli_console(stderr=True).width >= 10_000
+
+
+@pytest.mark.control(reason="explicit COLUMNS overrides console width before and after #1866")
+def test_cli_console_still_respects_columns_when_output_stream_is_not_a_terminal(monkeypatch):
+    """An explicit `COLUMNS` still overrides when stdout is not a terminal (#1866)."""
+    from pyrite.cli.output import cli_console
+
+    _clear_terminal_streams(monkeypatch)
     monkeypatch.setenv("COLUMNS", "120")
     assert cli_console().width == 120
 
 
 def test_cli_console_is_unbounded_with_no_terminal_and_no_columns(monkeypatch):
-    """Only the no-terminal, no-`COLUMNS` case -- Rich's own 80-column
-    fallback -- is widened, so a table sizes to its content (#1866)."""
-    from pyrite.cli.output import _UNBOUNDED_WIDTH, cli_console
+    """When stdout is not a terminal and `COLUMNS` is unset, `cli_console`
+    widens past Rich's 80-column fallback so tables size to their content (#1866)."""
+    from pyrite.cli.output import cli_console
 
-    _no_terminal_anywhere(monkeypatch)
-    assert cli_console().width == _UNBOUNDED_WIDTH
+    _clear_terminal_streams(monkeypatch)
+    assert cli_console().width >= 10_000
+
+
+def test_cli_console_progress_bar_stays_compact_off_terminal(monkeypatch):
+    """Widening `cli_console()` off-terminal must not blow up `Progress` bars
+    into 10,000-column lines (BarColumn defaults to bar_width=40; #1866)."""
+    import io
+
+    from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
+
+    from pyrite.cli.output import cli_console
+
+    _clear_terminal_streams(monkeypatch)
+    console = cli_console()
+    assert console.width >= 10_000
+
+    buf = io.StringIO()
+    console.file = buf
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.completed}/{task.total}"),
+        console=console,
+    ) as progress:
+        task = progress.add_task("Indexing kb...", total=10)
+        progress.update(task, completed=5)
+
+    lines = buf.getvalue().splitlines()
+    assert lines, "Expected Progress output"
+    assert max(len(line) for line in lines) < 120
+
+
+@pytest.mark.parametrize(
+    ("args", "expected_headers", "expected_values"),
+    [
+        (
+            ["sw", "backlog", "-k", "sw-kb", "--format", "rich"],
+            ["ID", "Title", "Status", "Priority", "Kind"],
+            ["Reject rotated signer tokens", "accepted", "high", "bug"],
+        ),
+        pytest.param(
+            ["sw", "board", "-k", "sw-kb", "--format", "rich"],
+            ["Lane", "Items", "WIP Limit", "Status"],
+            ["Ready", "In Progress"],
+            marks=pytest.mark.control(
+                reason="sw board is ~48 columns wide and fits at 80 columns before and after #1866"
+            ),
+        ),
+        (
+            ["sw", "adrs", "-k", "sw-kb", "--format", "rich"],
+            ["ID", "Title", "Status"],
+            ["Adopt distributed event bus", "accepted"],
+        ),
+        (
+            ["search", "rotated", "-k", "sw-kb", "--format", "rich"],
+            ["ID", "Title"],
+            ["Reject rotated signer tokens"],
+        ),
+        (
+            ["kb", "list", "--format", "rich"],
+            ["Name", "Type", "Path"],
+            [
+                "sw-kb",
+                "software",
+                "workspace-with-a-very-long-nested-directory-name-exceeding-eighty-columns-total",
+            ],
+        ),
+    ],
+)
+def test_piped_rich_tables_show_full_headers_and_cells_for_long_ids(
+    tmp_path, args, expected_headers, expected_values
+):
+    """Real subprocess with piped stdout and unset `COLUMNS` must show every
+    column header and cell value in full behind an 80-char id (#1866)."""
+    import os
+    import sys
+
+    from pyrite.config import KBConfig, save_config
+    from tests._world import build_world
+
+    long_backlog_id = (
+        "signer-should-reject-tokens-signed-with-a-rotated-key-after-the-grace-period-80ch"
+    )
+    long_adr_id = (
+        "adr-0001-signer-should-reject-tokens-signed-with-a-rotated-key-after-grace-period"
+    )
+    assert len(long_backlog_id) >= 80
+    assert len(long_adr_id) >= 80
+
+    kb_path = (
+        tmp_path
+        / "workspace-with-a-very-long-nested-directory-name-exceeding-eighty-columns-total"
+        / "sw-kb"
+    )
+    world = build_world(
+        tmp_path,
+        kbs=[KBConfig(name="sw-kb", path=kb_path, kb_type="software")],
+        rest=False,
+    )
+    try:
+        with world.pointed():
+            save_config(world.config)
+        world.add_entry(
+            "sw-kb",
+            f"""---
+id: {long_backlog_id}
+type: backlog_item
+title: Reject rotated signer tokens
+status: accepted
+priority: high
+kind: bug
+---
+Body
+""",
+        )
+        world.add_entry(
+            "sw-kb",
+            f"""---
+id: {long_adr_id}
+type: adr
+title: Adopt distributed event bus
+status: accepted
+adr_number: 1
+---
+Body
+""",
+        )
+    finally:
+        world.close()
+
+    pyrite_bin = Path(sys.executable).parent / "pyrite"
+    cmd = (
+        [str(pyrite_bin), *args]
+        if pyrite_bin.is_file()
+        else [sys.executable, "-m", "pyrite", *args]
+    )
+    env = os.environ.copy()
+    env["PYRITE_CONFIG_DIR"] = str(world.config_dir)
+    env.pop("PYRITE_DATA_DIR", None)
+    env.pop("PYRITE_CONFIG_PATH", None)
+    env["HF_HUB_OFFLINE"] = "1"
+    env["NO_COLOR"] = "1"
+    env.pop("COLUMNS", None)
+    env.pop("PYRITE_FORMAT", None)
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    for header in expected_headers:
+        assert header in proc.stdout, f"Header {header!r} dropped:\n{proc.stdout}"
+    for value in expected_values:
+        assert value in proc.stdout, f"Value {value!r} dropped:\n{proc.stdout}"

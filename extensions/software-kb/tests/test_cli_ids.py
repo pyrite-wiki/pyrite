@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -42,17 +43,21 @@ def _invoke_sw(world, args: list[str], columns: int = 80):
         return runner.invoke(cli.sw_app, args, env=env)
 
 
-def _rebuild_console_with_no_terminal_reachable(monkeypatch):
-    """Rebuild `cli.console` exactly as `cli_console()` would with no standard
-    stream a terminal and no `COLUMNS` -- independent of whatever this pytest
-    session pinned before `cli.console` was first built at import (running
-    alongside anything under `tests/` pins `COLUMNS=80` for the whole process,
-    tests/conftest.py's `pytest_configure`; `CliRunner(env=...)` cannot reach
-    the already-built console either way -- see `console_width`'s docstring).
+def _rebuild_console_with_piped_stdout(monkeypatch):
+    """Rebuild `cli.console` as `cli_console()` builds it when stdout is piped
+    and `COLUMNS` is unset (even if stdin/stderr are terminals), independent of
+    whatever this pytest session pinned before `cli.console` was first built at
+    import (tests/conftest.py pins `COLUMNS=80` for the whole process).
     """
+
+    class _FakeTTY:
+        def isatty(self):
+            return True
+
     monkeypatch.delenv("COLUMNS", raising=False)
-    for name in ("stdin", "stdout", "stderr"):
-        monkeypatch.setattr(f"sys.{name}", io.StringIO())
+    monkeypatch.setattr(sys, "stdin", _FakeTTY())
+    monkeypatch.setattr(sys, "stderr", _FakeTTY())
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
     monkeypatch.setattr(cli, "console", cli_console())
 
 
@@ -211,7 +216,7 @@ def test_sw_backlog_rich_off_terminal_keeps_all_columns_for_long_id(tmp_path: Pa
     render unbounded rather than at Rich's 80-column fallback (#1866)."""
     long_id = "signer-should-reject-tokens-signed-with-a-rotated-key-after-the-grace-period"
     assert len(long_id) > 70
-    _rebuild_console_with_no_terminal_reachable(monkeypatch)
+    _rebuild_console_with_piped_stdout(monkeypatch)
     world = _make_sw_world(tmp_path)
     try:
         world.add_entry(
@@ -315,7 +320,7 @@ def test_sw_rich_off_terminal_keeps_all_columns_for_a_long_id(
     standard stream is a terminal and `COLUMNS` is unset: the table must
     render unbounded rather than at Rich's 80-column fallback (#1866)."""
     assert len(long_id) > 70
-    _rebuild_console_with_no_terminal_reachable(monkeypatch)
+    _rebuild_console_with_piped_stdout(monkeypatch)
     world = _make_sw_world(tmp_path)
     try:
         if "epic-for-grouped-view-long-id" in entry:
@@ -343,6 +348,7 @@ Body
         world.close()
 
 
+@pytest.mark.control(reason="explicit COLUMNS=40 bounds the table before and after #1866")
 def test_sw_backlog_rich_still_bounded_by_an_explicit_columns(tmp_path: Path, monkeypatch):
     """`COLUMNS`, when set, is not discarded off a terminal: a value too
     narrow for the id still folds the id's own cell onto further lines
@@ -351,8 +357,9 @@ def test_sw_backlog_rich_still_bounded_by_an_explicit_columns(tmp_path: Path, mo
     """
     long_id = "signer-should-reject-tokens-signed-with-a-rotated-key-after-the-grace-period"
     assert len(long_id) > 70
-    for name in ("stdin", "stdout", "stderr"):
-        monkeypatch.setattr(f"sys.{name}", io.StringIO())
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
     monkeypatch.setenv("COLUMNS", "40")
     monkeypatch.setattr(cli, "console", cli_console())
     assert cli.console.width == 40

@@ -10,8 +10,8 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
-#: Rich's own fallback when it cannot size a renderable from a terminal or
-#: from ``COLUMNS``: comfortably wider than any real table, so that fallback
+#: Width used when the output stream is not a terminal and ``COLUMNS`` is
+#: unset: comfortably wider than any real table, so piped or captured output
 #: sizes to a table's content instead of squeezing columns blank behind a
 #: long id (#1866). Still finite: a table whose combined natural width
 #: exceeds this can still be squeezed; that is Rich's ordinary behaviour at
@@ -19,34 +19,34 @@ from rich.text import Text
 _UNBOUNDED_WIDTH = 10_000
 
 
-def _no_terminal_reachable() -> bool:
-    """Would Rich itself fall back to a hardcoded size (docs/json-contracts.md)?
+def _use_unbounded_width(*, stderr: bool) -> bool:
+    """Should ``cli_console`` widen past Rich's narrow default width (#1866)?
 
-    Rich takes the console's width from whichever of stdin, stdout or stderr
-    is a terminal, lets ``COLUMNS`` override that, and only then falls back to
-    a fixed default. True exactly when none of the three is a terminal and
-    ``COLUMNS`` is unset, so a real terminal -- even one reached through stdin
-    or stderr while stdout is piped, as in a command piped to ``less`` from an
-    interactive shell -- and an explicit ``COLUMNS`` both still take priority
-    over our override below.
+    Maintainer decision (2026-11-22): tables render unbounded when the output
+    stream is not a terminal, while interactive terminal sizing and an explicit
+    ``COLUMNS`` remain unchanged. Checking the target stream directly means a
+    command piped from an interactive shell (``pyrite sw backlog | less`` or
+    ``> out.txt``, where stdin or stderr is still a terminal) still renders
+    unbounded rather than squeezing columns against the terminal or 80-column
+    default.
     """
     if "COLUMNS" in os.environ:
         return False
-    streams = (sys.stdin, sys.stdout, sys.stderr)
-    return not any(hasattr(stream, "isatty") and stream.isatty() for stream in streams)
+    stream = sys.stderr if stderr else sys.stdout
+    return not (hasattr(stream, "isatty") and stream.isatty())
 
 
 def cli_console(*, stderr: bool = False, highlight: bool = True) -> Console:
     """Keep CLI text, including paths, whole when output is captured or copied.
 
-    A Rich renderable (a table, a panel) still sizes from a real terminal or
-    from ``COLUMNS`` exactly as before. Only when neither is available --
-    nothing is a terminal and ``COLUMNS`` is unset -- is it drawn far wider
-    than Rich's own 80-column fallback, which otherwise drops columns to
-    blank cells behind a long id (#1866). Strings retain their literal line
-    breaks instead of being folded or cropped.
+    A Rich renderable (a table) sizes from the terminal when the output stream
+    is a terminal, or from an explicit ``COLUMNS``. When the output stream is
+    not a terminal and ``COLUMNS`` is unset, the console widens past Rich's
+    80-column fallback so columns are never dropped to blank cells behind a
+    long id (#1866). Strings retain their literal line breaks instead of being
+    folded or cropped.
     """
-    width = _UNBOUNDED_WIDTH if _no_terminal_reachable() else None
+    width = _UNBOUNDED_WIDTH if _use_unbounded_width(stderr=stderr) else None
     return Console(soft_wrap=True, stderr=stderr, highlight=highlight, width=width)
 
 

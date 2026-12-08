@@ -94,16 +94,14 @@ class ProjectedRich:
     like a record boundary). Nothing is elided. Values are rendered literally,
     never as Rich markup.
 
-    The width is the console's, which Rich takes from the terminal even when
-    stdout is piped (any standard stream that is a terminal will do), and
-    ``COLUMNS`` overrides that. Only when neither applies -- no standard stream
-    is a terminal and ``COLUMNS`` is unset -- is Rich's own 80-column fallback
-    widened past any real table's width (#1866), so the stacked branch below is
-    reached only on a terminal (or an explicit ``COLUMNS``) too narrow for the
-    table, never merely because no terminal could be found. This is for people;
-    scripts take json, yaml or csv. At width 1 a stacked value made of wide
-    characters is dropped (a wide character needs 2 cells); from width 2 no value
-    is cut.
+    The width is the console's, which sizes from the terminal when stdout is a
+    terminal and lets ``COLUMNS`` override that. When stdout is not a terminal
+    and ``COLUMNS`` is unset, Pyrite widens the console past any real table's
+    width (#1866), so the stacked branch below is reached only on a terminal
+    (or an explicit ``COLUMNS``) too narrow for the table, never merely because
+    stdout was piped or captured. This is for people; scripts take json, yaml
+    or csv. At width 1 a stacked value made of wide characters is dropped (a
+    wide character needs 2 cells); from width 2 no value is cut.
     """
 
     def __init__(self, rows: list[dict], fields: list[str], title: str):
