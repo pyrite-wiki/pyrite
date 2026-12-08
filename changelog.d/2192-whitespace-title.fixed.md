@@ -1,0 +1,1 @@
+`pyrite qa validate` now reports `missing_title` for an entry whose title is only whitespace (spaces, a tab or a newline), in the whole-KB run and with `-e`, as it already did for an empty title (#2192).
