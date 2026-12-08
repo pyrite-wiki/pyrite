@@ -2448,7 +2448,11 @@ class PyriteMCPServer:
                 "children": results,
                 "parent_derived": self.task_svc.derived_for(args["kb_name"], args["parent_id"]),
             }
-        except (PyriteError, ValueError) as e:
+        except EntryNotFoundError as e:
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
+        except ValueError as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
     def _task_checkpoint(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -2463,7 +2467,11 @@ class PyriteMCPServer:
             )
         except EntryLoadError as e:
             return _refusal(e)  # ENTRY_UNREADABLE (ADR-0042 8a)
-        except (PyriteError, ValueError) as e:
+        except EntryNotFoundError as e:
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
+        except ValueError as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
     # =========================================================================
