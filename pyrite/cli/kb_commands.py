@@ -16,7 +16,7 @@ from ..config import (
     auto_discover_kbs,
     load_config,
 )
-from ..exceptions import NotAGitRepoError, PyriteError, ValidationError
+from ..exceptions import InvalidKBNameError, NotAGitRepoError, PyriteError, ValidationError
 from .context import (
     cli_context,
     cli_registry_context,
@@ -43,7 +43,7 @@ def _format_output(data: dict, fmt: str) -> str | None:
     return format_output(data, fmt)
 
 
-def _kb_error(exc: Exception, fmt: str = "rich") -> None:
+def _kb_error(exc: Exception, fmt: str = "rich", *, suggestion: str | None = None) -> None:
     """Emit a structured error for a caught KB-command exception and exit.
 
     Maps the exception type to a machine code so scripts/agents get a stable
@@ -75,7 +75,7 @@ def _kb_error(exc: Exception, fmt: str = "rich") -> None:
         code = "PERMISSION_DENIED"
     elif isinstance(exc, ValidationError):
         code = "VALIDATION_FAILED"
-    cli_error(message, fmt, error_code=code)
+    cli_error(message, fmt, error_code=code, suggestion=suggestion)
 
 
 @kb_app.command("list")
@@ -176,6 +176,13 @@ def kb_add(
                     f"[green]Added KB:[/green] {result['name']} ({result['type']}) at ",
                     result["path"],
                 )
+            )
+        except InvalidKBNameError as e:
+            # A directory called `My Notes` becomes this name when --name is
+            # omitted; the rule is the service's, the way out is the CLI's.
+            _kb_error(
+                e,
+                suggestion="Pass --name with a plain name, for example `--name my-kb`.",
             )
         except (PyriteError, ValueError) as e:
             _kb_error(e)

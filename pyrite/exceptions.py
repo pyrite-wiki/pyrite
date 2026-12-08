@@ -973,6 +973,22 @@ class KBNameReservedError(ConfigError):
     public_message = None
 
 
+class InvalidKBNameError(ConfigError):
+    """A new KB's name is not a plain name (#2244, finding 2).
+
+    ``KBRegistryService.add_kb`` refuses a name ``is_plain_kb_name`` rejects
+    with ``kb_names.refuse_non_plain_kb_name``, before the registry lookup
+    and before anything touches the disk. Only new registrations are checked:
+    KBs already written by hand in ``config.yaml`` keep their names.
+
+    The message names only the caller's own KB name and the plain-name rule,
+    so it is shown on every transport, unlike the base ``ConfigError``'s
+    fixed sentence; the code stays the base's, like ``KBNameReservedError``.
+    """
+
+    public_message = None
+
+
 class KBAlreadyExistsError(ConfigError):
     """`KBRegistryService.add_kb` refused: a KB with this name is already
     registered (#506, narrowing #501's fixed `ConfigError.public_message`).
