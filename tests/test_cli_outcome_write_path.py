@@ -461,6 +461,34 @@ def test_create_with_a_dangling_link_is_partial_with_the_finish_up_command(env):
     assert "pyrite link dangling2 gone -r informs -k notes" in rich.stdout
 
 
+def test_create_failed_link_carries_error_code(env):
+    out = run(
+        env,
+        "create",
+        "-k",
+        "notes",
+        "-t",
+        "note",
+        "--title",
+        "Dangling Code",
+        "--link",
+        "does-not-exist:informs",
+        "--format",
+        "json",
+    )
+    assert out.exit_code == 3, out.output
+    payload = doc(out)
+    assert payload["outcome"] == "partial"
+    assert payload["entry_id"] == "dangling-code"
+    assert len(payload["failed_links"]) == 1
+    failed = payload["failed_links"][0]
+    assert failed["target"] == "does-not-exist"
+    assert failed["relation"] == "informs"
+    assert failed["error_code"] == "ENTRY_NOT_FOUND"
+    assert failed["error"]
+    assert failed["finish_up"] == "pyrite link dangling-code does-not-exist -r informs -k notes"
+
+
 def test_create_whose_links_all_resolve_is_done(env):
     seed(env, "Target A")
     out = run(
