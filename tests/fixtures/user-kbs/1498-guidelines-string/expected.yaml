@@ -1,0 +1,12 @@
+entry_count: 2
+ids:
+  - ada-lovelace
+  - analytical-engine-lab
+types:
+  - organization
+  - person
+guideline_keys:
+  - completeness
+  - cross_linking
+  - general
+  - sourcing

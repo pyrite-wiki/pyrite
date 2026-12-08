@@ -1,0 +1,10 @@
+entry_count: 2
+ids:
+  - atomic-note
+  - hand-written-entry-without-explicit-id
+types:
+  - note
+guideline_keys:
+  - completeness
+  - cross_linking
+  - sourcing
