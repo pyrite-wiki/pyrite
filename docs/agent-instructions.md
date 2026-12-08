@@ -4,12 +4,12 @@ When a repository tracks its architecture decisions, components, and backlog in 
 
 ## The `AGENTS.md` block
 
-Paste this block into your repository's `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md`), replacing `<kb>` with your KB's name from `kb/kb.yaml`:
+`pyrite init -t software --path kb` prints this block with your KB's name and directory filled in (without writing to `AGENTS.md`). Paste it into your repository's `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md`), replacing `<kb>` with your KB's name from `kb.yaml` and `<kb-dir>` with its directory path:
 
 ```markdown
 ## Project memory (Pyrite)
 
-- The KB `<kb>` lives in `kb/`. It needs the pyrite-software-kb extension for `pyrite sw`.
+- The KB `<kb>` lives in `<kb-dir>`. It needs the pyrite-software-kb extension for `pyrite sw`.
 - First session on a fresh clone: `pyrite kb discover --add` (it registers and indexes the KB).
 - Start each session with the session-start skill, or: `pyrite orient -k <kb> --detail brief`, then `pyrite sw board -k <kb>`.
 - Before editing a module: `pyrite get <component> -k <kb>` and `pyrite backlinks <component> -k <kb>`; read every linked ADR.

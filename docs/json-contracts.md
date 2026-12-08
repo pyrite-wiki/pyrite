@@ -3211,3 +3211,36 @@ To bound common-word expansion, tokens occurring in more than
 coverage is incomplete. Identical nonempty id or title token sets are still
 paired, even in large clusters. Producing all pairs in a large identical cluster
 necessarily takes time proportional to that output.
+
+## `init` result
+
+`pyrite init` creates a KB from a template and prints a JSON document by default
+(`--format json`, `yaml`, `rich`, `markdown`, `csv`). When the target directory
+already holds `kb.yaml`, it returns `status: "exists"` with `name`, `path`, and
+`message`. When it creates a KB, it returns:
+
+```json
+{
+  "status": "created",
+  "name": "my-project",
+  "path": "/abs/path/to/kb",
+  "template": "software",
+  "types": ["adr", "backlog_item", "component", "..."],
+  "entries_indexed": 0,
+  "agent_instructions": {
+    "docs_path": "docs/agent-instructions.md",
+    "docs_url": "https://github.com/pyrite-wiki/pyrite/blob/dev/docs/agent-instructions.md",
+    "block": "## Project memory (Pyrite)\n..."
+  }
+}
+```
+
+- `indexing_error` — present only when initial indexing failed (exit `3`,
+  `PARTIAL_EXIT`).
+- `agent_instructions` — present only when `template` is `"software"` without
+  `--schema-file` and `status` is `"created"` (#1867). `block` carries the
+  canonical `AGENTS.md` project-memory block rendered with this KB's `name` and
+  directory path; `docs_path` and `docs_url` link `docs/agent-instructions.md`.
+  With `--format rich`, the same block and guide link are printed verbatim after
+  the creation summary. `init` never creates or modifies `AGENTS.md` or any file
+  outside the KB path. Other templates omit `agent_instructions`.

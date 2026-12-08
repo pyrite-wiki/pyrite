@@ -807,6 +807,21 @@ def init_kb(
     if index_error:
         result["indexing_error"] = index_error
 
+    agent_instructions: dict[str, str] | None = None
+    if template == "software" and schema_file is None:
+        from .agent_instructions import (
+            AGENT_INSTRUCTIONS_DOCS_PATH,
+            AGENT_INSTRUCTIONS_DOCS_URL,
+            render_software_agent_instructions,
+        )
+
+        agent_instructions = {
+            "docs_path": AGENT_INSTRUCTIONS_DOCS_PATH,
+            "docs_url": AGENT_INSTRUCTIONS_DOCS_URL,
+            "block": render_software_agent_instructions(kb_name, path),
+        }
+        result["agent_instructions"] = agent_instructions
+
     formatted = _format_output(result, output_format)
     if formatted is not None:
         typer.echo(formatted)
@@ -817,6 +832,16 @@ def init_kb(
         if type_names:
             console.print(f"  Types: {', '.join(type_names)}")
         console.print(f"  Entries indexed: {entries_indexed}")
+        if agent_instructions is not None:
+            typer.echo("")
+            typer.echo("Add this block to your repository's AGENTS.md (or CLAUDE.md / GEMINI.md):")
+            typer.echo("")
+            typer.echo(agent_instructions["block"])
+            typer.echo("")
+            typer.echo(
+                f"Guide and developer skills: {agent_instructions['docs_path']} "
+                f"({agent_instructions['docs_url']})"
+            )
 
     _say_if_software_kb_is_missing(template)
 
