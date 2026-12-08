@@ -35,6 +35,8 @@ checked-in KB no matter what the write path does.
 from __future__ import annotations
 
 import difflib
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -72,10 +74,87 @@ NOT_ECHOED = frozenset({"id", "type", "links", "sources"})
 #: gets as a warning, not a refusal.
 KNOWN_REFUSED: dict[str, str] = {}
 
+#: PR runs walk a fixed sample of the corpus instead of all ~1010 files
+#: (#2251): the full walk costs every PR ~2 min of shard time and grows
+#: with kb/. The full corpus still walks where it gates a release (the
+#: merge queue, the dev push); see PYRITE_FULL_REAL_KB_WALK in ci.yml.
+#: Stride 8 samples ~130 of ~1010 files: the sampled class costs ~7 s
+#: locally (setup 6.6 s, measured 2026-12-08), ~17 s under CI shard
+#: contention, inside the issue's 30 s budget; stride 5 cost ~17 s
+#: locally, ~38 s in CI.
+REAL_KB_SAMPLE_STRIDE = 8
 
-def _copy_kb_to(tmp_path: Path, source: Path) -> Path:
+
+def _full_real_kb_walk() -> bool:
+    """True only where the full walk gates a release (merge queue, dev push).
+
+    CI sets PYRITE_FULL_REAL_KB_WALK for those events (see ci.yml, `test`
+    job env); everywhere else -- local runs, PR runs -- the walk samples.
+    """
+    return os.environ.get("PYRITE_FULL_REAL_KB_WALK", "").lower() in ("1", "true", "yes")
+
+
+def _file_type(path: Path) -> str | None:
+    """The frontmatter `type:` of `path`, or None when it has none.
+
+    Fast path first: a top-level `type:` line in the frontmatter block is
+    the value the YAML parse would return, and reading it as text skips a
+    YAML parse per file (the selection pass reads every file in kb/). The
+    parse is the fallback for spellings the line match misses."""
+    split = split_frontmatter(path.read_text(encoding="utf-8"))
+    if not isinstance(split, Frontmatter):
+        return None
+    match = re.search(r"^type:\s*(\S+)", split.text, re.M)
+    if match:
+        return match.group(1).strip("\"'")
+    values = load_yaml(split.text)
+    if not isinstance(values, dict):
+        return None
+    entry_type = values.get("type")
+    return entry_type if isinstance(entry_type, str) else None
+
+
+def _real_kb_paths() -> list[Path]:
+    """The corpus as the walk sees it: every markdown entry file under the
+    real kb/, in sorted order. A lightweight repo over the source tree --
+    no DB, no index -- so the listing costs a directory walk, not a copy."""
+    source = KBRepository(KBConfig(name="roundtrip-test", path=REAL_KB_DIR, kb_type="software"))
+    return sorted(source.list_files())
+
+
+def _select_real_kb_files(paths: list[Path]) -> list[Path]:
+    """The files the round-trip walk echoes: every file when
+    ``_full_real_kb_walk()`` is true, otherwise a fixed deterministic sample.
+
+    The sample is every REAL_KB_SAMPLE_STRIDE-th file in sorted order, plus
+    the first file of each frontmatter type, so every type is covered even
+    when the stride skips it. Deterministic for a fixed tree: the same
+    commit samples the same files."""
+    if _full_real_kb_walk():
+        return list(paths)
+    sampled = set(paths[::REAL_KB_SAMPLE_STRIDE])
+    seen_types: set[str] = set()
+    for path in paths:
+        entry_type = _file_type(path)
+        if entry_type is not None and entry_type not in seen_types:
+            seen_types.add(entry_type)
+            sampled.add(path)
+    return sorted(sampled)
+
+
+def _copy_kb_to(tmp_path: Path, source: Path, paths: list[Path] | None = None) -> Path:
+    """Copy `source` into a temp dir the walk may write in. `paths` limits
+    the copy to those files of `source` (#2251: a PR run copies only its
+    sample); None copies the whole tree."""
     dest = tmp_path / "kb_copy"
-    shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".git"))
+    if paths is None:
+        shutil.copytree(source, dest, ignore=shutil.ignore_patterns(".git"))
+    else:
+        dest.mkdir(parents=True)
+        for path in paths:
+            target = dest / path.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
     subprocess.run(["git", "init", "-q"], cwd=dest, check=True, capture_output=True, timeout=30)
     return dest
 
@@ -184,8 +263,8 @@ def real_kb_walk_calls():
     original_copy = _copy_kb_to
     original_walk = _echo_diffs
 
-    def tracked_copy(tmp_path, source):
-        copied = original_copy(tmp_path, source)
+    def tracked_copy(tmp_path, source, paths=None):
+        copied = original_copy(tmp_path, source, paths)
         if source.resolve() == REAL_KB_DIR.resolve():
             real_copies.add(copied.resolve())
         return copied
@@ -209,14 +288,20 @@ def real_kb_walk_calls():
 @pytest.fixture(scope="module")
 def real_kb_walk(tmp_path_factory, real_kb_walk_calls):
     """Echo a temp copy of the real ``kb/`` once per module, as the software
-    KB it is (its plugin types validate the result, as in production)."""
+    KB it is (its plugin types validate the result, as in production).
+
+    A PR run echoes a fixed deterministic sample of the corpus, not all
+    ~1010 files (#2251); the full corpus echoes only where it gates a
+    release (merge queue, dev push -- PYRITE_FULL_REAL_KB_WALK). The copy
+    holds only the sampled files, so the copy and the index stay cheap too."""
     pytest.importorskip("pyrite_software_kb.plugin")
     from pyrite.plugins.registry import PluginRegistry
     from pyrite_software_kb.plugin import SoftwareKBPlugin
 
     PluginRegistry().register(SoftwareKBPlugin())
     tmp_path = tmp_path_factory.mktemp("real_kb_walk")
-    kb_copy = _copy_kb_to(tmp_path, REAL_KB_DIR)
+    selected = _select_real_kb_files(_real_kb_paths())
+    kb_copy = _copy_kb_to(tmp_path, REAL_KB_DIR, paths=selected)
     svc, db, repo = _service_for(tmp_path, kb_copy, kb_type="software")
     try:
         return _echo_diffs(svc, repo)
@@ -225,9 +310,9 @@ def real_kb_walk(tmp_path_factory, real_kb_walk_calls):
 
 
 @pytest.mark.timeout(
-    # real_kb_walk copies and echoes all ~1010+ real kb/ files during module
-    # fixture setup (~100-130 s under CI shard contention, growing with kb/; #2236).
-    # Placed on the class so whichever test runs first under xdist gets the budget.
+    # The full walk still runs in the merge queue under this mark, so the
+    # 300 s budget from #2237 stays even though a PR run now samples: the
+    # mark must cover the slowest run, not the common one.
     300
 )
 class TestRealKBRoundTrip:
@@ -248,6 +333,45 @@ class TestRealKBRoundTrip:
         assert set(refused) == set(KNOWN_REFUSED), refused
         for entry_id, reason in KNOWN_REFUSED.items():
             assert reason in refused[entry_id], refused[entry_id]
+
+
+class TestRealKBSample:
+    """#2251: the PR-run sample of the real corpus. Small tests: they call
+    the selection function on the checked-in tree, never the walk."""
+
+    @pytest.mark.control(
+        reason=(
+            "#2251: the sample must stay deterministic for a fixed tree and "
+            "cover every type, or a PR run silently stops checking part of "
+            "the corpus"
+        )
+    )
+    def test_sample_is_deterministic_and_covers_every_type(self):
+        paths = _real_kb_paths()
+        first = _select_real_kb_files(paths)
+        second = _select_real_kb_files(paths)
+        assert first == second, "same tree must sample the same files"
+        assert len(first) < len(paths) // 2, f"sample {len(first)} of {len(paths)} is not a sample"
+        # The stride itself: every Nth file is in the sample.
+        assert set(paths[::REAL_KB_SAMPLE_STRIDE]) <= set(first)
+        types_in_corpus = {_file_type(p) for p in paths} - {None}
+        types_in_sample = {_file_type(p) for p in first} - {None}
+        assert types_in_sample == types_in_corpus, (
+            f"sample misses types {types_in_corpus - types_in_sample}"
+        )
+
+    @pytest.mark.control(
+        reason=(
+            "#2251: the full walk must still run where it gates a release; "
+            "the env var is the only switch between the two"
+        )
+    )
+    def test_full_walk_is_selected_by_env(self, monkeypatch):
+        paths = _real_kb_paths()
+        monkeypatch.setenv("PYRITE_FULL_REAL_KB_WALK", "true")
+        assert _select_real_kb_files(paths) == paths
+        monkeypatch.setenv("PYRITE_FULL_REAL_KB_WALK", "false")
+        assert len(_select_real_kb_files(paths)) < len(paths)
 
 
 class TestAdversarialFixtures:
