@@ -29,7 +29,6 @@ def _init_software_kb(world, tmp_path):
             str(tmp_path / "proj"),
             "--name",
             "proj",
-            "--no-examples",
         ).exit_code
         == 0
     )

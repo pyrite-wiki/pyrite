@@ -634,7 +634,12 @@ def init_kb(
     name: str | None = typer.Option(
         None, "--name", "-n", help="KB name (defaults to directory name)"
     ),
-    no_examples: bool = typer.Option(False, "--no-examples", help="Skip creating example entries"),
+    no_examples: bool = typer.Option(
+        False,
+        "--no-examples",
+        help="Deprecated (removed in 0.28): accepted for compatibility; init creates no "
+        "example entries",
+    ),
     schema_file: Path | None = typer.Option(
         None, "--schema-file", help="Custom schema YAML file to use as preset override"
     ),
@@ -657,6 +662,13 @@ def init_kb(
     from ..utils.no_follow import NoFollowWriter, no_link
     from ..utils.yaml import dump_yaml_text, load_yaml_file
     from .context import open_index_db
+
+    if no_examples:
+        typer.echo(
+            "Warning: --no-examples is deprecated and does nothing; init creates no "
+            "example entries. It will be removed in 0.28.",
+            err=True,
+        )
 
     path = path.expanduser().resolve()
     kb_name = name or path.name
@@ -737,14 +749,20 @@ def init_kb(
     for subdir in preset.get("directories", []):
         (path / subdir).mkdir(parents=True, exist_ok=True)
 
-    # Write kb.yaml
-    kb_yaml_data = {
-        "name": kb_name,
-        "description": preset.get("description", ""),
-        "types": preset.get("types", {}),
-        "policies": preset.get("policies", {}),
-        "validation": preset.get("validation", {}),
-    }
+    # Write kb.yaml. A plugin preset's KB type goes into the file, not only
+    # into this machine's registry: kb.yaml is what a clone has, and
+    # `kb discover` reads the type from it (ADR-0039 amendment, #1861).
+    kb_yaml_data: dict = {"name": kb_name}
+    if kb_type != "generic":
+        kb_yaml_data["kb_type"] = kb_type
+    kb_yaml_data.update(
+        {
+            "description": preset.get("description", ""),
+            "types": preset.get("types", {}),
+            "policies": preset.get("policies", {}),
+            "validation": preset.get("validation", {}),
+        }
+    )
     try:
         NoFollowWriter(path).put_text("kb.yaml", dump_yaml_text(kb_yaml_data))
     except UnsafeDestinationError as exc:

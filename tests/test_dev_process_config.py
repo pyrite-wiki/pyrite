@@ -226,6 +226,54 @@ class TestExtensionsLintParity:
         assert "ruff format --check pyrite/ tests/ extensions/" in runs, runs
 
 
+class TestLintScopeAndRuffPin:
+    """CI lint and pre-commit cover scripts/ and conftest.py at the locked ruff version (#2142)."""
+
+    REQUIRED_TARGETS = ("pyrite/", "tests/", "extensions/", "scripts/", "conftest.py")
+
+    def _lint_run(self, ci) -> str:
+        return "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
+
+    def _ruff_cmd_tokens(self, ci, prefix: str) -> list[str]:
+        for line in self._lint_run(ci).splitlines():
+            stripped = line.strip()
+            if stripped.startswith(prefix):
+                return stripped.split()
+        raise AssertionError(f"No {prefix!r} line in ci.yml lint job:\n{self._lint_run(ci)}")
+
+    def test_ruff_check_covers_scripts_and_conftest(self, ci):
+        tokens = self._ruff_cmd_tokens(ci, "ruff check ")
+        missing = [t for t in self.REQUIRED_TARGETS if t not in tokens]
+        assert not missing, f"CI ruff check missing {missing}: {tokens}"
+
+    def test_ruff_format_check_covers_scripts_and_conftest(self, ci):
+        tokens = self._ruff_cmd_tokens(ci, "ruff format --check ")
+        missing = [t for t in self.REQUIRED_TARGETS if t not in tokens]
+        assert not missing, f"CI ruff format --check missing {missing}: {tokens}"
+
+    def test_pre_commit_ruff_pin_matches_uv_lock(self):
+        lock_text = (REPO / "uv.lock").read_text(encoding="utf-8")
+        lock_match = re.search(
+            r'\[\[package\]\]\s*\nname = "ruff"\s*\nversion = "([^"]+)"',
+            lock_text,
+        )
+        assert lock_match, "Could not find ruff version in uv.lock"
+        locked_version = lock_match.group(1)
+
+        pre_commit_text = (REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        pin_match = re.search(
+            r"repo:\s*https://github\.com/astral-sh/ruff-pre-commit\s*\n"
+            r"\s*rev:\s*([0-9a-f]{40})\s*#\s*v([^\s]+)",
+            pre_commit_text,
+        )
+        assert pin_match, "Could not find SHA-pinned astral-sh/ruff-pre-commit rev with # vX.Y.Z"
+        pinned_version = pin_match.group(2)
+        assert pinned_version == locked_version, (
+            f".pre-commit-config.yaml pins ruff v{pinned_version}, "
+            f"but uv.lock locks ruff {locked_version}"
+        )
+
+
 class TestFixCommitCheckRunsInCI:
     """A `fix:` commit without a tests/ change must fail CI on a PR.
 
@@ -482,17 +530,17 @@ class TestPinnedTestRunner:
 
 
 class TestEveryTestIsBounded:
-    """A hung test must end by itself (#766).
+    """A hung test must end by itself (#766, #2068).
 
     On #752 a local verify-red run of tests/test_file_lock.py spun for 2h01m:
     with the guard removed a retry loop never ended, and nothing bounded it.
     pytest-timeout with a default in pyproject.toml bounds every test, on
-    every machine, without a flag anyone has to remember. 600 s is the ceiling
-    (CI's slowest single test is ~40 s); a test that really needs longer says
+    every machine, without a flag anyone has to remember. 120 s is the ceiling
+    (CI's slowest non-marked test is ~53 s); a test that really needs longer says
     so with `@pytest.mark.timeout(N)` and a reason.
     """
 
-    CEILING = 600
+    CEILING = 120
 
     def test_pytest_timeout_is_a_dev_dependency(self, pyproject):
         specs = pyproject["project"]["optional-dependencies"]["dev"]
@@ -503,6 +551,49 @@ class TestEveryTestIsBounded:
         assert "timeout" in opts, "no default `timeout` in [tool.pytest.ini_options]"
         timeout = opts["timeout"]
         assert isinstance(timeout, int | float) and 0 < timeout <= self.CEILING, timeout
+
+    @pytest.mark.control(
+        reason=(
+            "the @pytest.mark.timeout(300) fix lives in tests/test_roundtrip_identity.py, "
+            "a test file that verify-red overlays onto the base alongside this contract test"
+        )
+    )
+    def test_every_real_kb_walk_test_carries_a_timeout_budget(self):
+        """#2236: whichever test requests ``real_kb_walk`` first under xdist pays
+        the full-corpus fixture setup cost (~1010+ files in ``kb/``), so every
+        test requesting it must carry ``@pytest.mark.timeout(N)`` >= 300 covering
+        fixture setup (not ``func_only=True``)."""
+        import inspect
+
+        from tests import test_roundtrip_identity
+
+        walkers: list[tuple[str, list[pytest.Mark]]] = []
+        for name, obj in inspect.getmembers(test_roundtrip_identity):
+            if inspect.isfunction(obj) and name.startswith("test_"):
+                if "real_kb_walk" in inspect.signature(obj).parameters:
+                    walkers.append((name, list(getattr(obj, "pytestmark", []))))
+            elif inspect.isclass(obj) and name.startswith("Test"):
+                class_marks = list(getattr(obj, "pytestmark", []))
+                for mname, fn in inspect.getmembers(obj, predicate=inspect.isfunction):
+                    if (
+                        mname.startswith("test_")
+                        and "real_kb_walk" in inspect.signature(fn).parameters
+                    ):
+                        fn_marks = list(getattr(fn, "pytestmark", []))
+                        walkers.append((f"{name}.{mname}", [*class_marks, *fn_marks]))
+        assert len(walkers) >= 3, f"expected the 3 TestRealKBRoundTrip tests, found {walkers}"
+        for qualname, marks in walkers:
+            timeout_marks = [m for m in marks if m.name == "timeout" and m.args]
+            assert timeout_marks, (
+                f"{qualname} requests real_kb_walk without an explicit @pytest.mark.timeout(N)"
+            )
+            mark = timeout_marks[-1]
+            assert mark.args[0] >= 300, (
+                f"{qualname} timeout is {mark.args[0]}s; real_kb_walk needs >= 300s"
+            )
+            assert not mark.kwargs.get("func_only"), (
+                f"{qualname} sets func_only=True, leaving real_kb_walk fixture setup under the 120s default"
+            )
 
 
 class TestChangeClassifier:
@@ -1280,6 +1371,46 @@ class TestSmokeLayer:
         subprocess.run(["bash", "-n", str(script)], check=True, timeout=120)
 
 
+class TestMacOSFilesystemLayer:
+    """Case-insensitive filesystem CI layer (#2073, item 1).
+
+    Ubuntu CI runs on a case-sensitive volume, so real-filesystem tests in
+    tests/test_folder_case_preservation.py skip there. An advisory macos job
+    runs them plus tests/test_writes_land_where_the_walk_lists.py and the
+    `filesystem`-marked suite on macos-latest on pushes to dev, failing if any
+    test skips for "case-sensitive".
+    """
+
+    def test_filesystem_marker_is_declared(self, pyproject):
+        markers = pyproject["tool"]["pytest"]["ini_options"]["markers"]
+        assert any(m.startswith("filesystem:") for m in markers), markers
+
+    def test_macos_job_runs_on_macos_latest_one_interpreter(self, ci):
+        job = ci["jobs"]["macos"]
+        assert job["runs-on"] == "macos-latest", job
+        assert "strategy" not in job, "macos job should run one interpreter, not a matrix"
+
+    def test_macos_job_is_gated_on_dev_or_dispatch(self, ci):
+        cond = str(ci["jobs"]["macos"]["if"])
+        assert "refs/heads/dev" in cond, cond
+        assert "workflow_dispatch" in cond, cond
+        assert "pull_request" not in cond, "macos job runs on push to dev / dispatch only"
+
+    def test_macos_job_is_advisory_and_not_in_gate(self, ci):
+        assert "macos" not in ci["jobs"]["gate"]["needs"]
+        assert ci["jobs"]["macos"].get("continue-on-error") is True
+
+    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, ci):
+        steps = ci["jobs"]["macos"]["steps"]
+        runs = "\n".join(str(s.get("run", "")) for s in steps)
+        assert "tests/test_folder_case_preservation.py" in runs, runs
+        assert "tests/test_writes_land_where_the_walk_lists.py" in runs, runs
+        assert "filesystem" in runs, runs
+        assert "case-sensitive" in runs, runs
+        envs = {k for s in steps for k in (s.get("env") or {})}
+        assert "PYRITE_REQUIRE_CASE_INSENSITIVE" in envs, envs
+
+
 class TestNoTrackedFileIsGitignored:
     """A file both tracked and gitignored produces add/add conflicts (#122/#107).
 
@@ -1537,13 +1668,17 @@ class TestExperimentalLayer:
     the job summary only.
     """
 
-    NOT_EXPERIMENTAL = '-m "not slow and not e2e and not experimental"'
+    # #2066: the -m is built in a `marks` variable so the `changes` job's
+    # `select` step can append the process-tooling deselection to a PR run.
+    NOT_EXPERIMENTAL = 'marks="not slow and not e2e and not experimental"'
 
     def _runs(self, job: dict) -> str:
         return "\n".join(str(s.get("run", "")) for s in job["steps"])
 
     def test_the_gating_job_deselects_experimental_tests(self, ci):
-        assert self.NOT_EXPERIMENTAL in self._runs(ci["jobs"]["test"])
+        runs = self._runs(ci["jobs"]["test"])
+        assert self.NOT_EXPERIMENTAL in runs
+        assert '-m "$marks"' in runs
 
     @pytest.mark.control(reason="a still-true guard: #657 must not change it")
     def test_the_gating_matrix_is_unchanged(self, ci):

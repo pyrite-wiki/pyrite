@@ -62,6 +62,7 @@ the commit that wrote this page.
 | `pyrite/logging.py` | foundation | Logging setup | none |
 | `pyrite/migrations.py` | foundation | Frontmatter migration registry (not the SQLite one, see below) | none |
 | `pyrite/github_auth.py` | foundation | GitHub token and auth helpers | none |
+| `pyrite/arguments.py` | foundation | The argument spec: one declaration per bounded CLI, MCP and REST argument, which each surface derives from (#2046; alpha plugin-facing, ADR-0040). Imports only the standard library | none (its adapters live in `cli/arguments.py` and `server/arguments.py`) |
 | `pyrite/__init__.py` | foundation | Package version | none |
 
 **Name clash.** `pyrite/migrations.py` is the frontmatter migration registry.

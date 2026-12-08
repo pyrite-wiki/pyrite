@@ -1,0 +1,1 @@
+- **`pyrite update --append/--remove` reports the argument that needs fixing (#2222).** An empty field name now gets a specific error, and a pair without `=` is attributed to the flag that received it.

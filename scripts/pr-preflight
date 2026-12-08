@@ -42,7 +42,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LINT_ROOTS = ("pyrite/", "tests/", "extensions/")
+LINT_ROOTS = ("pyrite/", "tests/", "extensions/", "scripts/")
+LINT_FILES = ("conftest.py",)
 
 # Mirrors scripts/release.py FRAGMENT_SECTIONS / FRAGMENT_NON_ENTRIES; a test
 # asserts they agree, so a section added there is not refused here.
@@ -124,7 +125,7 @@ def _ruff() -> list[str]:
 
 
 def lintable(files: list[str]) -> list[str]:
-    return [f for f in files if f.endswith(".py") and f.startswith(LINT_ROOTS)]
+    return [f for f in files if f in LINT_FILES or (f.endswith(".py") and f.startswith(LINT_ROOTS))]
 
 
 def check_ruff(files: list[str], cwd: Path | None = None) -> list[Result]:
@@ -132,7 +133,11 @@ def check_ruff(files: list[str], cwd: Path | None = None) -> list[Result]:
     py = [f for f in lintable(files) if (cwd / f).exists()]
     if not py:
         return [
-            Result("ruff", "skip", "no changed Python files under pyrite/, tests/, extensions/")
+            Result(
+                "ruff",
+                "skip",
+                "no changed Python files under pyrite/, tests/, extensions/, scripts/, or conftest.py",
+            )
         ]
     out = []
     for label, args, fix in (

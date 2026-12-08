@@ -1,0 +1,1 @@
+`pyrite create` and `pyrite update` now refuse a title that is only whitespace (spaces, tabs) the way they already refused an empty title, with the same `VALIDATION_FAILED` row (`title is required` on create, `Entry must have a title` on update) (#2184).

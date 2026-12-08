@@ -72,3 +72,27 @@ describe('layout KB loading follows the readable session', () => {
     render(LayoutHarness); await waitFor(() => expect(api.listKBs).toHaveBeenCalledTimes(1));
   });
 });
+describe('layout redirects to /login when the session ends (#2149)', () => {
+  it('navigates once when a 401 clears the signed-in user', async () => {
+    vi.mocked(api.getMe).mockResolvedValue(alice); render(LayoutHarness);
+    await waitFor(() => expect(authStore.isAuthenticated).toBe(true));
+    expect(goto).not.toHaveBeenCalled();
+    authStore.handleUnauthorized();
+    await waitFor(() => expect(goto).toHaveBeenCalledWith('/login'));
+    await Promise.resolve(); expect(goto).toHaveBeenCalledTimes(1);
+  });
+  it('does not navigate on an auth route or while loading', async () => {
+    route('/login'); render(LayoutHarness);
+    expect(goto).not.toHaveBeenCalled();
+    await waitFor(() => expect(authStore.loading).toBe(false));
+    authStore.handleUnauthorized(); await Promise.resolve();
+    expect(goto).not.toHaveBeenCalled();
+  });
+  it('does not navigate when anonymous readers are admitted', async () => {
+    vi.mocked(api.getAuthConfig).mockResolvedValue({ ...config, anonymous_tier: 'read' });
+    vi.mocked(api.getMe).mockResolvedValue(alice); render(LayoutHarness);
+    await waitFor(() => expect(authStore.isAuthenticated).toBe(true));
+    authStore.handleUnauthorized(); await Promise.resolve();
+    expect(goto).not.toHaveBeenCalled();
+  });
+});

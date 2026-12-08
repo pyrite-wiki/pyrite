@@ -486,7 +486,7 @@ is reproduced by a command in "Reproduce the codes" below, which CI runs.
 | `OUTSIDE_KB_ROOT` | a commit's caller `paths` entry that leaves the KB ([KB commit answer](#kb-commit-answer)); a write to a KB entry whose path leaves the KB root: the entry file, or a folder on its path, is a symbolic link to somewhere outside the KB's folder, or a configured path (a type's `subdirectory`, a `file_pattern`) leads outside it. The writer opens each folder beneath the KB root without following a link, so a folder swapped for a link while the write runs is refused the same way. Every write refuses it before anything is written: `create`, `update` (including `qa fix`'s), `rename`, `delete`, `schema migrate`, the reconcile move, software-kb's `migrate-standards`. A write **by id** (`update`, `rename`, `delete`) never reaches such a file: a file that is a link out of the KB, or has a second hard link, is not the KB's, so an id it holds matches nothing and the answer is `NOT_FOUND`, the same as for an id nothing holds, whatever that file holds. `OUTSIDE_KB_ROOT` is the answer where the path itself is the KB's name for the file (a `create` at that path, a folder on the way swapped for a link while the write runs). An update used to write through such a link to its target. A link whose target is inside the KB is still written through, and stays a link. The message names no path; the server log does. One neighbour keeps its code: a write whose own path is a file with more than one hard link (a write that does not look the file up by id) is `STORAGE_ERROR` (its other name may be outside the KB; the message names the KB-relative path only), in a KB under git or not; and `migrate-standards`, which moves the file, refuses an entry whose file is a symbolic link with `VALIDATION_FAILED` and the reason (the link's target is never removed). A `rename` moves nothing, so it is written through a link whose target is inside the KB, as an update is. | Replace the link with the file or folder it points to, inside the KB, then retry. |
 | `LANDING_REFUSED` | a write with no place to land under the KB's `landing` (ADR-0044 §1): the KB is `landing: review` and the writer's change set cannot be made (no git repository, no user to own it), a write that names several KBs one of which lands in a change set, or a database-only record asked of a change set (a review verdict: `sw_review`, `POST`/`DELETE /api/reviews` on a `landing: review` KB), which the change set could not carry through its merge; that one is available to the operator, or after the merge. Nothing is written to the KB's files or its index, and a write never falls back to them. The refusals above come before the working copy is made, so none leaves a worktree or branch behind. Two refusals after it is made are possible in principle (its config or its index cannot be opened); they leave the new working copy, unused, at main's commit. | Write to one KB at a time, or ask the operator about the KB's landing. |
 | `UNSAFE_DESTINATION` | export to a repository: a directory or file the export would create or write in its temporary clone does not resolve inside that clone (a link in the cloned repository, or a name leading out of it). Nothing is committed or pushed. | Remove the link from the target repository, or export to another one. |
-| `QUERY_SYNTAX` | (`search`, not a write, but what an agent hits right after a failed write) a token containing `-`, `:` or `.` used beside `AND`/`OR`/`NOT` or a quote, unquoted. | Quote the token yourself: `"bar-baz"`. |
+| `QUERY_SYNTAX` | An indexed search query is empty or whitespace-only, or the search parser rejects it. A common parse error is an unquoted token containing `-`, `:` or `.` used with `AND`/`OR`/`NOT` or a phrase quote. | Provide at least one search term for a blank query. For an unquoted token, quote it as in `"bar-baz"`. |
 
 All are `retryable: false` except `CONFLICT` (always `true`) and `STORAGE_ERROR`
 (`true` only for a locked database). REST reports a refusal as
@@ -732,8 +732,8 @@ would read as malformed against no schema). Any other row makes the status
 
 **`index health` → `double_spellings`; `qa validate` →
 `field_spelled_twice`.** `metadata` is not a field: `metadata.k` is a
-second spelling of field `k`, one level only, the same as an alias (Andon
-#994, decision A; ADR-0051, an accepted amendment to ADR-0042 decision 6). A
+second spelling of field `k`, one level only, the same as an alias (#994,
+decision A; ADR-0051, an accepted amendment to ADR-0042 decision 6). A
 file that spells one field twice (`k:` and `metadata.k`, a field and its
 alias, or either under `metadata:`) is read one way, the field's own
 top-level name first, in the model and the index row alike, and an update
@@ -965,7 +965,7 @@ every update surface.
 **How an update writes (ADR-0042, #955).** The request is applied as
 operations to the file's own text: each named field changes its own lines
 and nothing else (comments, key order, quoting, line endings and every
-other key keep their bytes). **`metadata` is not a field** (Andon #994,
+other key keep their bytes). **`metadata` is not a field** (#994,
 decision A): `metadata.k`, in a file or a request, is a second spelling of
 field `k`, one level only, the same as an alias. A field has one spelling
 per file: an update is written at the spelling the file uses (`k:`, an
@@ -1065,7 +1065,7 @@ A refusal is JSON by default and one `ERROR [CODE]: message` line under `--forma
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./notes --name notes --no-examples
+pyrite init -t empty -p ./notes --name notes
 mkdir typed && printf 'name: typed\ntypes:\n  ticket:\n    description: A ticket\n    fields:\n      kind:\n        type: select\n        options: [bug, feature]\n' > typed/kb.yaml
 pyrite kb add ./typed --name typed
 pyrite create -k notes -t note --title "Hello" --body "First."
@@ -1103,7 +1103,7 @@ pyrite link hello nope -k notes
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./more --name more --no-examples
+pyrite init -t empty -p ./more --name more
 pyrite create -k more -t note --title "Hello" --body "Elsewhere."
 ```
 
@@ -1634,6 +1634,31 @@ pending changes. A REST write by a granted user to a read-only
 branch or worktree record on the way. Resetting a read-only KB's worktree
 (`POST /api/worktree/reset`) and rejecting its submission stay possible.
 
+## An index that has not read the files: `kb discover --add` and empty `sw` lists
+
+The registry and the index are per machine; `kb.yaml` and the entry files are
+in git (#1861).
+
+- **`pyrite kb discover --add`** registers each KB it found that is not yet
+  registered, with the type its `kb.yaml` `kb_type` names (`generic` when it
+  names none), and then indexes it. The answer keeps its one key,
+  `discovered`. A row for a KB this run added also carries `entries_indexed`
+  (an integer). When indexing that KB failed, the row carries
+  `entries_indexed: 0` and `indexing_error` (the reason), stderr names
+  `pyrite index sync -k <kb>`, and the exit code is `3` (partial): the KB stays
+  registered. Rows for KBs already registered are unchanged.
+- **An empty `pyrite sw` list** (`adrs`, `backlog`, `epics`, `standards`,
+  `validations`, `conventions`, `milestones`, `review-queue`, `components`)
+  keeps its shape: `[]` in JSON, its "No ... found." line in rich. It is
+  then checked with the staleness probe `pyrite search` runs, over the KBs
+  the read covered (the `-k` KB; without `-k`, the KBs whose `kb.yaml`
+  declares, or whose KB type's plugin supplies, the listed type). When a file
+  of one of them is newer than its index (a KB registered and never indexed,
+  or edited since), stderr carries `Warning: index may be stale for: <kb>
+  ... run pyrite index sync to refresh.`, the line `search` prints. A KB with
+  no entry files, or a fresh index, adds nothing. (Maintainer decision on
+  #2158: stdout never changes shape.)
+
 ## Repo endpoint success bodies
 
 `RepoInfo.local_path` (`GET /repos`, `GET /repos/{name}`) and the `path` key
@@ -1735,6 +1760,9 @@ as before #54 (`body` still needs `--include-body`), a named list
 lenient as the flag: a name that no returned row carries and no search row is
 known to have (`Title`, a typo) is skipped, and a warning naming it goes to
 stderr. A name a row merely lacks (`status` on an entry with none) is silent, and an empty result page gives no warning.
+The same rule holds on every other CLI command that takes `--fields` (`get`,
+`list-entries`, `recent`, `batch-read`): a name no returned entry carries and no
+known column names is skipped and named on stderr, and nothing is refused.
 `--fields '*'` means every field on every CLI command that takes `--fields`
 (`search`, `get`, `list-entries`, `recent`, `batch-read`); on REST and MCP `*`
 is not special. `search --files` ignores both and says so on stderr.

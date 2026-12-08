@@ -12,9 +12,15 @@ from rich.table import Table
 from ..exceptions import PyriteError, ValidationError
 from ..schema import parse_since
 from ..services.access_policy import UNSCOPED
-from ..services.read_shaping import parse_cli_fields, project_fields
+from ..services.read_shaping import (
+    missing_fields_warning,
+    parse_cli_fields,
+    project_fields,
+    unmatched_fields,
+)
 from .context import ROW_COUNT_MAX, cli_context, require_kb
 from .output import (
+    _iso_date,
     cli_console,
     output_format_choice,
     print_rich_entry_warnings,
@@ -113,6 +119,9 @@ def register_browse_commands(app: typer.Typer) -> None:
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(entries, fields_list) if entries else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 entries = [project_fields(record, fields_list) for record in entries]
 
             resp_data = {
@@ -192,6 +201,9 @@ def register_browse_commands(app: typer.Typer) -> None:
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(results, fields_list) if results else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 results = [project_fields(record, fields_list) for record in results]
 
             found_ids = {(r.get("id"), r.get("kb_name")) for r in results}
@@ -467,6 +479,9 @@ def register_browse_commands(app: typer.Typer) -> None:
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(entries, fields_list) if entries else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 entries = [project_fields(record, fields_list) for record in entries]
 
             resp_data = {
@@ -514,8 +529,10 @@ def register_browse_commands(app: typer.Typer) -> None:
     @app.command("timeline")
     def timeline(
         kb_name: str = typer.Option(None, "--kb", "-k", help="Filter to a specific knowledge base"),
-        date_from: str = typer.Option(None, "--from", help="Start date (YYYY-MM-DD)"),
-        date_to: str = typer.Option(None, "--to", help="End date (YYYY-MM-DD)"),
+        date_from: str = typer.Option(
+            None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"
+        ),
+        date_to: str = typer.Option(None, "--to", callback=_iso_date, help="End date (YYYY-MM-DD)"),
         min_importance: int = typer.Option(
             1, "--min-importance", min=1, max=10, help="Minimum importance (1-10)"
         ),

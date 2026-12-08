@@ -1047,9 +1047,7 @@ class ConfigFileUnreadableError(ConfigSaveRefusedError):
 
 
 class QuerySyntaxError(PyriteError):
-    """Raised when a search query cannot be parsed by the backend's query
-    engine (e.g. SQLite FTS5's ``no such column: ...`` when a bare
-    special-char token reaches MATCH unquoted).
+    """Raised for a blank search query or one the backend cannot parse.
 
     Deterministic and not retryable — the query needs to change, retrying
     unchanged will fail identically. Carries an ``error_code`` attribute
@@ -1058,6 +1056,13 @@ class QuerySyntaxError(PyriteError):
     """
 
     error_code = "QUERY_SYNTAX"
+    quoting_suggestion = (
+        "quote tokens containing - : . yourself when your query uses AND/OR/NOT or phrase quotes"
+    )
+
+    def __init__(self, message: str, *, suggestion: str | None = None) -> None:
+        super().__init__(message)
+        self.suggestion = suggestion
 
 
 class QueryTooLongError(ValidationError):

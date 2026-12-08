@@ -177,7 +177,7 @@ export function seedAuthWorld(): void {
 
 	execFileSync(
 		PYRITE_BIN,
-		['init', '-t', 'research', '-p', AUTH_E2E_KB_PATH, '-n', AUTH_E2E_KB, '--no-examples'],
+		['init', '-t', 'research', '-p', AUTH_E2E_KB_PATH, '-n', AUTH_E2E_KB],
 		{
 			cwd: REPO_ROOT,
 			env: { ...process.env, ...AUTH_E2E_ENV },
