@@ -275,6 +275,42 @@ def test_kb_not_found_has_one_table_row_in_the_docs():
     assert len(rows) == 1, rows
 
 
+COMMAND_MENTION = re.compile(r"`(?:\.venv/bin/)?pyrite ([a-z][a-z-]+)(?: ([a-z][a-z-]+))?`")
+COMMAND_PAGES = ["agent-write-path.md", "json-contracts.md"]
+
+
+def _command_tree():
+    """Top-level command names mapped to their subcommand names, or None for a leaf."""
+    import typer.main
+
+    from pyrite.cli import app
+
+    tree = {}
+    for name, command in typer.main.get_command(app).commands.items():
+        tree[name] = set(getattr(command, "commands", {}) or {}) or None
+    return tree
+
+
+def test_every_documented_command_exists():
+    """A page that teaches a command is run as that command's test (#2261).
+
+    The second word is checked only when the first is a group: `pyrite get nope`
+    names a leaf command and an argument, not a subcommand.
+    """
+    tree = _command_tree()
+    missing = []
+    for page in COMMAND_PAGES:
+        text = (DOCS / page).read_text(encoding="utf-8")
+        for match in COMMAND_MENTION.finditer(text):
+            first, second = match.group(1), match.group(2)
+            where = f"docs/{page}:{text.count(chr(10), 0, match.start()) + 1}"
+            if first not in tree:
+                missing.append(f"{where}: `pyrite {first}` is not a command")
+            elif tree[first] is not None and second and second not in tree[first]:
+                missing.append(f"{where}: `pyrite {first} {second}` is not a subcommand")
+    assert not missing, "\n".join(missing)
+
+
 def test_the_pages_claim_no_verification_by_version():
     for page in PAGES:
         text = (DOCS / page).read_text(encoding="utf-8")

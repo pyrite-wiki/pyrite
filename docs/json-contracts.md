@@ -1900,7 +1900,8 @@ full or found nothing strong, not that the KB lacks an answer: read
   `weak` at worst, `match_basis` says which, and `legs_run` shows which legs ran.
   A `weak` page can be empty. One thing `none` does not account for: entries
   written since the last `pyrite index embed` and still in the embed queue are
-  not seen by the semantic leg (`pyrite index embed-status`).
+  not seen by the semantic leg (`pyrite index embed` drains the queue; a running
+  `pyrite-server` reports what is outstanding at `GET /api/index/embed-status`).
 - **It is computed only from entries you may read:** the rows of both legs,
   whether anything is embedded, and the warning are all asked of the readable
   KBs, and `match_basis` never quotes an entry outside them. The readable set
