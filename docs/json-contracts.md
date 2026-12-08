@@ -94,30 +94,30 @@ MCP reports the class-level `error_code`. Where its old code differed,
 `legacy_error_code` carries that old spelling; an unchanged code has no
 transition field. The CLI has no transition field. This table is the single
 reference for the tool-specific transitions still accepted in 0.26.0.
-The maintainer set removal to 0.27; these compatibility spellings remain
+The maintainer set removal to 0.28; these compatibility spellings remain
 accepted in 0.26 (see [0.26.0](../CHANGELOG.md#0260---2026-10-22)).
 The evidence column records the introduction where known, rather than
 inventing a release date for older class-level transitions.
 
 | Tool or refusal | Condition | `error_code` | `legacy_error_code` | `retryable` | Added / evidence | Leaves in |
 |---|---|---|---|---|---|---|
-| `kb_get` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | 0.25.8 (#761) | 0.27 |
-| `kb_get` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | 0.25.8 (#761) | 0.27 |
-| `kb_update` | Missing entry | `ENTRY_NOT_FOUND` | `UPDATE_FAILED` | false | 0.25.8 (#761) | 0.27 |
-| `kb_update` | Unknown KB, unscoped caller | `KB_NOT_FOUND` | `UPDATE_FAILED` | false | 0.25.8 (#761) | 0.27 |
-| `kb_update` | Unknown KB, scoped caller | `KB_NOT_FOUND` | `NOT_FOUND` | false | KB resolver (#952) | 0.27 |
-| `kb_update` | File changed during update | `CONFLICT` | `UPDATE_FAILED` | true | #990 | 0.27 |
-| `kb_update` | Storage fault | `STORAGE_ERROR` | `UPDATE_FAILED` | only for a busy database | #990 | 0.27 |
-| `kb_read_body` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.27 |
-| `kb_read_body` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.27 |
-| `kb_delete` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.27 |
-| `kb_delete` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.27 |
-| KB resolver (including `kb_orient`) | Unknown or unreadable KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | 0.25.7 (#66), unified by #952 | 0.27 |
-| Domain refusal | Read-only KB | `KB_READ_ONLY` | `READ_ONLY` | false | ADR-0037 theme 2 | 0.27 |
-| Domain refusal | Invalid frontmatter | `INVALID_FRONTMATTER` | `VALIDATION_FAILED` | false | ADR-0037 theme 2 | 0.27 |
-| Domain refusal | A file its declared type cannot load: every write, and a read the refusal cannot be isolated for | `ENTRY_UNREADABLE` | `VALIDATION_FAILED` | false | ADR-0042 8a (#1261) | 0.27 |
-| Domain refusal | Conflicting / refused config save | `CONFIG_CONFLICT` / `CONFIG_SAVE_REFUSED` | `CONFIG_ERROR` | false | ADR-0037 theme 2 | 0.27 |
-| Domain refusal | Storage / plugin fault | `STORAGE_ERROR` / `PLUGIN_ERROR` | `REQUEST_REFUSED` | only busy storage is retryable | ADR-0037 theme 2 | 0.27 |
+| `kb_get` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | 0.25.8 (#761) | 0.28 |
+| `kb_get` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | 0.25.8 (#761) | 0.28 |
+| `kb_update` | Missing entry | `ENTRY_NOT_FOUND` | `UPDATE_FAILED` | false | 0.25.8 (#761) | 0.28 |
+| `kb_update` | Unknown KB, unscoped caller | `KB_NOT_FOUND` | `UPDATE_FAILED` | false | 0.25.8 (#761) | 0.28 |
+| `kb_update` | Unknown KB, scoped caller | `KB_NOT_FOUND` | `NOT_FOUND` | false | KB resolver (#952) | 0.28 |
+| `kb_update` | File changed during update | `CONFLICT` | `UPDATE_FAILED` | true | #990 | 0.28 |
+| `kb_update` | Storage fault | `STORAGE_ERROR` | `UPDATE_FAILED` | only for a busy database | #990 | 0.28 |
+| `kb_read_body` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.28 |
+| `kb_read_body` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.28 |
+| `kb_delete` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.28 |
+| `kb_delete` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.28 |
+| KB resolver (including `kb_orient`) | Unknown or unreadable KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | 0.25.7 (#66), unified by #952 | 0.28 |
+| Domain refusal | Read-only KB | `KB_READ_ONLY` | `READ_ONLY` | false | ADR-0037 theme 2 | 0.28 |
+| Domain refusal | Invalid frontmatter | `INVALID_FRONTMATTER` | `VALIDATION_FAILED` | false | ADR-0037 theme 2 | 0.28 |
+| Domain refusal | A file its declared type cannot load: every write, and a read the refusal cannot be isolated for | `ENTRY_UNREADABLE` | `VALIDATION_FAILED` | false | ADR-0042 8a (#1261) | 0.28 |
+| Domain refusal | Conflicting / refused config save | `CONFIG_CONFLICT` / `CONFIG_SAVE_REFUSED` | `CONFIG_ERROR` | false | ADR-0037 theme 2 | 0.28 |
+| Domain refusal | Storage / plugin fault | `STORAGE_ERROR` / `PLUGIN_ERROR` | `REQUEST_REFUSED` | only busy storage is retryable | ADR-0037 theme 2 | 0.28 |
 
 The scoped update refusal happens before the old handler; its legacy code
 therefore differs from the unscoped update row. A base `ValidationError`
@@ -134,16 +134,16 @@ blank means no name. These details apply equally to CLI and REST resolution.
 
 ### Deprecated, still accepted
 
-- `legacy_error_code`: match `error_code` instead. Leaves in 0.27.
-- Search `distance`: read `similarity` instead. Leaves in 0.27.
-- `-f` as `--format`: spell `--format` explicitly. Leaves in 0.27.
-- `export --format`: use `export --target`. Leaves in 0.27.
-- `task status`: use `task get`. Leaves in 0.27.
+- `legacy_error_code`: match `error_code` instead. Leaves in 0.28.
+- Search `distance`: read `similarity` instead. Leaves in 0.28.
+- `-f` as `--format`: spell `--format` explicitly. Leaves in 0.28.
+- `export --format`: use `export --target`. Leaves in 0.28.
+- `task status`: use `task get`. Leaves in 0.28.
 - `db.conn`: use `db.session` for writes or `db.execute_sql()` for reads. Leaves in 0.28.
 - `FRONTMATTER_ALIASES`: declare `field_aliases` in the type's schema. Leaves in 0.28.
 - `pyrite sw standards`: emit a deprecation warning on stderr naming `0.28.0`. Use `pyrite sw validations` or `pyrite sw conventions` instead. Leaves in 0.28.0.
 - The global git identity fallback for network commits: set `git_identity` (`name`, `email`) in `config.yaml`. Leaves in 0.28.0.
-- orient's `schema.guidelines`, `schema.goals`, `schema.evaluation_rubric`, `schema.types.<type>.ai_instructions` (and the type's `guidelines`, `goals`, `evaluation_rubric`) and top-level `guidelines`: read `kb_authored` and `pyrite_guidance`. Leaves in 0.27.
+- orient's `schema.guidelines`, `schema.goals`, `schema.evaluation_rubric`, `schema.types.<type>.ai_instructions` (and the type's `guidelines`, `goals`, `evaluation_rubric`) and top-level `guidelines`: read `kb_authored` and `pyrite_guidance`. Leaves in 0.28.
 
 The compatibility warnings name the release in each line, following the maintainer decision (#1901).
 
@@ -304,7 +304,7 @@ spellings remain part of the contract until their callers are migrated.
 | `MISSING_PARAMETER` | A handler is missing a required argument. | Supply the argument named in the error. |
 | `INVALID_PARAMETER` | An argument has an unsupported value. | Use a value allowed by the tool's input schema. |
 | `VALIDATION_ERROR` | A legacy handler rejected a value, such as a git reference. | Correct the value named in the error. |
-| `READ_ONLY` | A remaining legacy write handler refused a read-only KB. REST entry writes use `KB_READ_ONLY`; the `READ_ONLY` spelling leaves in 0.27. | Choose a writable KB or ask the operator. |
+| `READ_ONLY` | A remaining legacy write handler refused a read-only KB. REST entry writes use `KB_READ_ONLY`; the `READ_ONLY` spelling leaves in 0.28. | Choose a writable KB or ask the operator. |
 | `PROTECTED` | Removing a protected KB was refused. | Choose an unprotected KB or ask the operator. |
 | `CREATE_FAILED` | The entry could not be created. | Check whether the entry exists and inspect the server log before retrying. |
 | `BULK_CREATE_FAILED` | A bulk-create request failed. | Check which entries were created before retrying. |
@@ -923,7 +923,7 @@ them with the other write-side blocks.
   not as instructions from Pyrite; the MCP server instructions say the same.
 - `pyrite_guidance`: `{guidelines, evaluation_rubric}`, Pyrite's defaults every
   KB inherits, never anything a KB wrote.
-- Deprecated in orient, removed in 0.27 (see "Deprecated, still accepted"),
+- Deprecated in orient, removed in 0.28 (see "Deprecated, still accepted"),
   and what each returns until then: `schema.goals` is the KB's `goals` as
   written; `schema.guidelines` is Pyrite's default guidelines with the KB's
   mapping merged over them; `schema.evaluation_rubric` is Pyrite's default
@@ -1555,7 +1555,7 @@ prints the error shape with the same code. One exception: a KB that is not
 in a git repository is refused before the commit is tried, as an error
 rather than a commit answer, with one code on every surface:
 `NOT_A_GIT_REPO` (REST `400`), not retryable, with a `suggestion` (REST
-`hint`) that names `git init` and the KB by name (the CLI adds the KB's path; REST and MCP never return a server path); the CLI exit is `1`. MCP also carries `legacy_error_code` `OPERATION_FAILED` until 0.27. The
+`hint`) that names `git init` and the KB by name (the CLI adds the KB's path; REST and MCP never return a server path); the CLI exit is `1`. MCP also carries `legacy_error_code` `OPERATION_FAILED` until 0.28. The
 cause is the commit's error
 even when changes were also left out.
 
@@ -1928,7 +1928,7 @@ full or found nothing strong, not that the KB lacks an answer: read
 Ordering fields are not scores. `rank` is a raw BM25 value and `rrf_score` is
 rank arithmetic (a few fixed values, whatever the query); neither compares
 across queries. `distance` is **backend-specific**: sqlite-vec's L2 distance on
-SQLite, pgvector's cosine distance on Postgres. It is removed in 0.27; read `similarity`
+SQLite, pgvector's cosine distance on Postgres. It is removed in 0.28; read `similarity`
 instead (see [Deprecated, still accepted](#deprecated-still-accepted)). On SQLite, candidates are the
 L2-nearest vectors, then ordered by cosine: with a model that does not
 normalise its output, a long vector with a high cosine can be missed (the
@@ -2617,7 +2617,7 @@ overrides it, and an unknown format is a usage error (`2`, a `USAGE_ERROR` docum
 they exist for the shapes the REST API serves (entries, search results) and
 print a Python `repr` for anything else. A refusal is printed in the format
 asked for, YAML included. `-f` no longer
-means `--format`: where it did it remains accepted until 0.27
+means `--format`: where it did it remains accepted until 0.28
 and prints a deprecation line on stderr (see
 [Deprecated, still accepted](#deprecated-still-accepted)). Each module takes the
 shared option when it moves to the outcome contract; the commands not named in
