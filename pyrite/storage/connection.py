@@ -16,7 +16,7 @@ import weakref
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import TypeGuard, cast
+from typing import Any, TypeGuard, cast
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import ExceptionContext
@@ -128,6 +128,140 @@ def index_file_problem(db_path: Path) -> str | None:
     if size % page_size != 0 or (in_header_pages > 0 and size < page_size * in_header_pages):
         return "database disk image is malformed"
     return None
+
+
+class _CorruptionAsStorageError:
+    """Re-raise corruption of the index as ``StorageError``; let every other error through.
+
+    A plain context manager, not ``@contextmanager``, so the per-row cost on a
+    cursor being iterated stays small.
+    """
+
+    __slots__ = ("db_path",)
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+
+    def __enter__(self) -> None:
+        return None
+
+    def __exit__(self, exc_type: object, exc: BaseException | None, tb: object) -> None:
+        if exc is not None and is_index_corruption(exc):
+            raise storage_error_from(
+                exc, f"Database error at {self.db_path}", suggestion=CORRUPT_INDEX_SUGGESTION
+            ) from exc
+
+
+class IndexCursor:
+    """A cursor from :class:`IndexConnection`.
+
+    SQLite reads pages as rows are stepped, so a corrupt page can surface in a
+    fetch or in iteration as well as in ``execute``; all of them translate.
+    """
+
+    __slots__ = ("_cursor", "_guard")
+    _cursor: sqlite3.Cursor
+    _guard: _CorruptionAsStorageError
+
+    def __init__(self, cursor: sqlite3.Cursor, guard: _CorruptionAsStorageError) -> None:
+        object.__setattr__(self, "_cursor", cursor)
+        object.__setattr__(self, "_guard", guard)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(object.__getattribute__(self, "_cursor"), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self._cursor, name, value)
+
+    def execute(self, *args: Any, **kwargs: Any) -> IndexCursor:
+        with self._guard:
+            self._cursor.execute(*args, **kwargs)
+        return self
+
+    def executemany(self, *args: Any, **kwargs: Any) -> IndexCursor:
+        with self._guard:
+            self._cursor.executemany(*args, **kwargs)
+        return self
+
+    def executescript(self, *args: Any, **kwargs: Any) -> IndexCursor:
+        with self._guard:
+            self._cursor.executescript(*args, **kwargs)
+        return self
+
+    def fetchone(self) -> Any:
+        with self._guard:
+            return self._cursor.fetchone()
+
+    def fetchmany(self, *args: Any, **kwargs: Any) -> list[Any]:
+        with self._guard:
+            return self._cursor.fetchmany(*args, **kwargs)
+
+    def fetchall(self) -> list[Any]:
+        with self._guard:
+            return self._cursor.fetchall()
+
+    def __iter__(self) -> IndexCursor:
+        return self
+
+    def __next__(self) -> Any:
+        with self._guard:
+            return next(self._cursor)
+
+
+class IndexConnection:
+    """The shared raw connection to the index, as ``PyriteDB._raw_conn`` holds it.
+
+    Callers that use ``db._raw_conn`` directly would otherwise see corruption as
+    a bare ``sqlite3.DatabaseError``. Corruption (``is_index_corruption``) is
+    raised as ``StorageError`` with the rebuild suggestion, like the engine's
+    ``handle_error`` listener does for sessions; locks, query errors and
+    constraint errors keep their sqlite3 type. Every other attribute is the
+    underlying connection's, and ``connection`` is that connection itself.
+    """
+
+    __slots__ = ("connection", "_guard")
+    connection: sqlite3.Connection
+    _guard: _CorruptionAsStorageError
+
+    def __init__(self, connection: sqlite3.Connection, db_path: Path) -> None:
+        object.__setattr__(self, "connection", connection)
+        object.__setattr__(self, "_guard", _CorruptionAsStorageError(db_path))
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(object.__getattribute__(self, "connection"), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        setattr(self.connection, name, value)
+
+    def cursor(self, *args: Any, **kwargs: Any) -> IndexCursor:
+        with self._guard:
+            return IndexCursor(self.connection.cursor(*args, **kwargs), self._guard)
+
+    def execute(self, *args: Any, **kwargs: Any) -> IndexCursor:
+        return self.cursor().execute(*args, **kwargs)
+
+    def executemany(self, *args: Any, **kwargs: Any) -> IndexCursor:
+        return self.cursor().executemany(*args, **kwargs)
+
+    def executescript(self, *args: Any, **kwargs: Any) -> IndexCursor:
+        return self.cursor().executescript(*args, **kwargs)
+
+    def commit(self) -> None:
+        with self._guard:
+            self.connection.commit()
+
+    def rollback(self) -> None:
+        with self._guard:
+            self.connection.rollback()
+
+    def __enter__(self) -> IndexConnection:
+        with self._guard:
+            self.connection.__enter__()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        with self._guard:
+            return bool(self.connection.__exit__(exc_type, exc, tb))
 
 
 class _FallbackSessionHolder:
@@ -246,12 +380,20 @@ class ConnectionMixin:
                 # below: a shared *cursor* is what is unsafe, so raw reads take their
                 # own cursor under a lock rather than sharing one (#131 criterion 7).
                 self._sa_conn = self.engine.connect()
-                self._raw_conn = self._sa_conn.connection.dbapi_connection
-                self._raw_conn.row_factory = sqlite3.Row
+                raw_conn = cast(sqlite3.Connection, self._sa_conn.connection.dbapi_connection)
+                raw_conn.row_factory = sqlite3.Row
+                self._raw_conn: sqlite3.Connection | IndexConnection = raw_conn
                 self._raw_lock = threading.RLock()
 
+                # The open works on the bare connection: sqlite-vec and the
+                # virtual tables need a real sqlite3.Connection, and the except
+                # clauses below already turn any failure into the refusal.
                 self._load_extensions()
                 self._prepare_schema()
+                # From here on, a direct `_raw_conn` caller sees corruption as
+                # StorageError. The backend below, the overlay and every
+                # request handle share this one object.
+                self._raw_conn = IndexConnection(raw_conn, self.db_path)
         except StorageError:
             # Already the error the user reads (the schema refusal, a busy
             # schema lock, corruption the handle_error listener translated);
@@ -616,8 +758,9 @@ class ConnectionMixin:
 
     @property
     def conn(self):
-        """Backward-compat: returns raw sqlite3 connection.
+        """Backward-compat: returns the ``IndexConnection`` proxy over the raw sqlite3 connection.
 
+        Use ``db._raw_conn.connection`` if the native ``sqlite3.Connection`` is required.
         Deprecated; removed in 0.28. Use ``session`` for writes and ``execute_sql()`` for
         read-only raw SQL queries.
         """
@@ -659,14 +802,14 @@ class ConnectionMixin:
         """Get current schema version."""
         from .migrations import MigrationManager
 
-        mgr = MigrationManager(self._raw_conn)
+        mgr = MigrationManager(cast(sqlite3.Connection, self._raw_conn))
         return mgr.get_current_version()
 
     def get_migration_status(self) -> dict:
         """Get migration status including pending migrations."""
         from .migrations import MigrationManager
 
-        mgr = MigrationManager(self._raw_conn)
+        mgr = MigrationManager(cast(sqlite3.Connection, self._raw_conn))
         return mgr.status()
 
     def close(self):

@@ -54,33 +54,21 @@ def _config(tmp_path, *, indexed=True):
 
 @contextlib.contextmanager
 def _patched(config):
-    # Import every module that owns one of the patch targets below *before*
-    # any patch is entered (#510). `patch("a.b.c", ...)` imports `a.b` to
-    # resolve its target if it isn't already in sys.modules. If that import
-    # happens while an earlier patch in this same stack has already replaced
-    # `pyrite.config.load_config` with a Mock, a module that does
-    # `from .config import load_config` binds the Mock at import time, and
-    # `patch` then "restores" its attribute to that Mock on exit -- leaking
-    # it into every later test in the same worker. Importing up front means
-    # every module's `load_config` is already bound to the real function
-    # before any Mock exists, so each patch's own restore is the real thing.
-    import pyrite.admin_cli  # noqa: F401
-    import pyrite.cli  # noqa: F401
-    import pyrite.cli.context  # noqa: F401
-    import pyrite.cli.repo_commands  # noqa: F401
-    import pyrite.cli.search_commands  # noqa: F401
-    import pyrite.config  # noqa: F401
+    """Point the process at ``config`` written to disk, without mocking ``load_config``.
 
-    with contextlib.ExitStack() as stack:
-        for target in (
-            "pyrite.config.load_config",
-            "pyrite.cli.load_config",
-            "pyrite.cli.context.load_config",
-            "pyrite.cli.repo_commands.load_config",
-            "pyrite.cli.search_commands.load_config",
-            "pyrite.admin_cli.load_config",
-        ):
-            stack.enter_context(patch(target, return_value=config))
+    Patching ``pyrite.config.load_config`` leaked a ``MagicMock`` into any
+    module imported while the patch was active — first ``pyrite.admin_cli``
+    (#510), and later extension CLI modules such as ``pyrite_software_kb.cli``
+    imported during plugin discovery when ``runner.invoke(app, ...)`` runs.
+    Using ``tests._world.pointed`` keeps the real ``load_config`` function
+    untouched for every module in the worker.
+    """
+    from pyrite.config import save_config
+    from tests._world import pointed
+
+    config_dir = config.settings.index_path.parent / ".pyrite-config"
+    with pointed(config_dir):
+        save_config(config)
         yield
 
 

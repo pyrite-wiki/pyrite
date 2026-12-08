@@ -2479,6 +2479,12 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
         background = args.get("background", False)
         confirm = _confirm_names(args.get("confirm"), kb_name=kb_name, background=background)
+        if confirm is not None:
+            # A blank kb_name names no KB: refused before any sync, with
+            # the one code every surface gives (#1747).
+            from ..services.index_confirm import refuse_blank_confirm_kb
+
+            refuse_blank_confirm_kb(kb_name)
 
         if background:
             worker = self._get_index_worker()
@@ -2497,7 +2503,7 @@ class PyriteMCPServer:
             # handler runs (fail closed; tests/test_mcp_tool_registry_is_scoped.py,
             # OPTIONAL_KB_TOOLS), and declaring a readable set here would turn
             # that refusal off. `_confirm_names` has refused an absent name;
-            # a blank one resolves to None, which the confirm refuses.
+            # a blank one was refused above, before the sync (#1747).
             resolved = self.svc.resolve_kb(kb_name, readable_kbs=None)
             results["confirm"] = confirm_entries(self.index_mgr, resolved, confirm, results)
         # What a network caller gets of the result (#1546, #1552), the confirm
@@ -2636,6 +2642,20 @@ class PyriteMCPServer:
             # KB_UNREADABLE (#1542), KB_CONFIG_INVALID (#1547) or
             # OUTSIDE_KB_ROOT keeps its own code, never retryable; nothing written.
             return _refusal(e)
+        except KBNotFoundError as e:
+            # This refusal used to answer OPERATION_FAILED (#2227); an MCP
+            # caller matching on it keeps working until 0.28.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
+        except ValidationError as e:
+            refusal = _refusal(e)
+            if action != "remove_type":
+                # add_type/set_schema refusals answered OPERATION_FAILED before
+                # #2227; remove_type's answered no code at all, so it gets no
+                # legacy key.
+                refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except (PyriteError, ValueError) as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
@@ -2679,6 +2699,12 @@ class PyriteMCPServer:
             return self.export_svc.push_kb(kb_name, remote=remote, branch=branch)
         except KBReadOnlyError as e:
             return _refusal(e)
+        except NotAGitRepoError as e:
+            # This refusal used to answer OPERATION_FAILED (#2098); an MCP
+            # caller matching on it keeps working until 0.27.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except InvalidGitRefError as e:
             return _error("VALIDATION_ERROR", str(e))
         except PyriteError as e:

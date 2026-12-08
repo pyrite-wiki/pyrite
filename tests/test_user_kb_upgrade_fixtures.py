@@ -5,9 +5,9 @@ Markdown entry files as written by earlier releases or by hand (including the
 three oldest release tags' ``kb.yaml`` files and the ``#1498`` non-mapping
 ``guidelines:`` shapes). Every subdirectory containing a ``kb.yaml`` is
 discovered automatically and exercised through the real CLI (``index sync``,
-``index health``, ``orient``, ``kb schema show``, ``search``, ``get``) and MCP
-``kb_schema`` export, asserting exit 0, a populated schema export, and no
-``INTERNAL`` error.
+``index health``, ``orient``, ``kb schema show``, ``search``, ``list-entries``,
+``get``) and MCP ``kb_schema`` export. Each ``expected.yaml`` pins the indexed
+entries and schema that Pyrite reads from those files.
 
 New user-file shape bugs add a fixture directory under
 ``tests/fixtures/user-kbs/``, not a new test.
@@ -129,6 +129,26 @@ def _check_orient(world, kb_name: str) -> dict[str, Any]:
     return _validate_orient_payload(orient)
 
 
+def _read_expectations(fixture_dir: Path) -> dict[str, Any]:
+    path = fixture_dir / "expected.yaml"
+    assert path.is_file(), f"Fixture {fixture_dir.name!r}: add an expected.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _list_entry_ids(world, kb_name: str) -> list[str]:
+    ids = []
+    offset = 0
+    while True:
+        page = _run_json_cli(
+            world, "list-entries", "-k", kb_name, "--offset", str(offset), "--format", "json"
+        )
+        ids.extend(entry["id"] for entry in page["entries"])
+        if not page["has_more"]:
+            return sorted(ids)
+        assert page["entries"], f"list-entries returned an empty page at offset {offset}"
+        offset += len(page["entries"])
+
+
 def _exercise_user_kb(fixture_dir: Path, tmp_path: Path) -> None:
     """Exercise a single on-disk user KB fixture through the real CLI and MCP schema export."""
     kb_copy = tmp_path / "kb"
@@ -153,6 +173,10 @@ def _exercise_user_kb(fixture_dir: Path, tmp_path: Path) -> None:
 
         # 3. Orient: exit 0, no INTERNAL, non-empty exported schema.
         orient = _check_orient(world, kb_name)
+        expected = _read_expectations(fixture_dir)
+        assert orient["total_entries"] == expected["entry_count"], "indexed entry count changed"
+        assert sorted(orient["schema"]["types"]) == sorted(expected["types"])
+        assert sorted(orient["schema"]["guidelines"]) == sorted(expected["guideline_keys"])
 
         # 4. Schema export via CLI (`kb schema show`) and MCP (`kb_schema`).
         cli_schema = _run_json_cli(world, "kb", "schema", "show", kb_name, "--format", "json")
@@ -178,9 +202,9 @@ def _exercise_user_kb(fixture_dir: Path, tmp_path: Path) -> None:
             f"search for {term!r} returned no results: {search!r}"
         )
 
-        # 6. Get every indexed entry through the real CLI.
-        for item in recent:
-            entry_id = item["id"]
+        # 6. List and read every expected entry through the real CLI.
+        assert _list_entry_ids(world, kb_name) == sorted(expected["ids"])
+        for entry_id in expected["ids"]:
             fetched = _run_json_cli(world, "get", entry_id, "-k", kb_name, "--format", "json")
             assert fetched.get("id") == entry_id, f"get {entry_id!r} returned: {fetched!r}"
             assert fetched.get("title"), f"get {entry_id!r} returned empty title: {fetched!r}"
@@ -196,6 +220,7 @@ def test_corpus_includes_oldest_releases_and_1498_shapes():
     for name, directory in found.items():
         md_files = [p for p in directory.rglob("*.md") if p.name != "README.md"]
         assert md_files, f"Fixture {name!r} has no .md entries"
+        assert (directory / "expected.yaml").is_file(), f"Fixture {name!r}: add an expected.yaml"
 
 
 @pytest.mark.parametrize(
@@ -206,6 +231,15 @@ def test_corpus_includes_oldest_releases_and_1498_shapes():
 def test_user_kb_fixture_works_across_cli_commands(fixture_dir: Path, tmp_path: Path):
     """Every user-KB fixture passes sync, health, orient, schema export, search, and get."""
     _exercise_user_kb(fixture_dir, tmp_path)
+
+
+def test_removing_a_fixture_entry_turns_the_check_red(tmp_path: Path):
+    fixture = tmp_path / "1498-guidelines-non-mapping"
+    shutil.copytree(USER_KBS_DIR / fixture.name, fixture)
+    (fixture / "notes" / "atomic-note.md").unlink()
+
+    with pytest.raises(AssertionError, match="indexed entry count changed"):
+        _exercise_user_kb(fixture, tmp_path / "run")
 
 
 def test_adding_a_fixture_that_breaks_orient_turns_the_check_red(tmp_path: Path):

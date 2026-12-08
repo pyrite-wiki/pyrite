@@ -294,6 +294,13 @@ class KBRegistryService:
         self.config.refuse_outside_tree(path, f"adding KB '{name}'")
         resolved = Path(path).expanduser().resolve()
         self._refuse_outside_kb_roots(resolved)
+        if resolved.exists() and not resolved.is_dir():
+            # mkdir(exist_ok=True) tolerates an existing directory, not an existing
+            # file: without this the caller got a FileExistsError traceback and no
+            # typed refusal, while every other refusal on this path is a PyriteError.
+            raise ValidationError(
+                f"'{path}' is a file, not a directory; adding KB '{name}' needs a directory"
+            )
         resolved.mkdir(parents=True, exist_ok=True)
 
         # Apply plugin preset if kb_type matches one
