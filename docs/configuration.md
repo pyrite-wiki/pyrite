@@ -382,7 +382,7 @@ credential helpers, `~/.netrc`, askpass programs, global or system git config,
 ssh agent or `~/.ssh` keys ([ADR-0052](../kb/adrs/0052-a-network-call-borrows-nothing-of-the-server-account-reach-is-decided-where-a.md), N2).
 It authenticates with exactly one of these, in order:
 
-1. the caller's own GitHub token (from `pyrite auth github`'s OAuth flow), for
+1. the caller's own GitHub token (from `pyrite auth github-login`'s OAuth flow), for
    an `https://` remote on GitHub;
 2. a `git_credentials` entry whose scope covers the remote (below): the same
    host, the same transport (a token for `https://`, an `ssh_key` for ssh),
