@@ -351,6 +351,16 @@ UNCLASSIFIED: dict[tuple[str, str], str] = {
         "in TASK_STATUSES unchanged and refuses any other at parse time (usage error, "
         "exit 2, #2018)"
     ),
+    ("pyrite sw backlog", "sort"): (
+        "a sort order, text, never a number; its ``parser=`` function (``typer_bounds`` of "
+        "SW_BACKLOG_SORT) returns a declared choice unchanged and refuses any other at "
+        "parse time (usage error, exit 2, #2302)"
+    ),
+    ("pyrite sw backlog", "group_by"): (
+        "a grouping, text, never a number; its ``parser=`` function (``typer_bounds`` of "
+        "SW_BACKLOG_GROUP_BY) returns a declared choice unchanged and refuses any other at "
+        "parse time (usage error, exit 2, #2302)"
+    ),
 }
 
 #: #1541: unbounded on ``dev`` today, grouped by the module that declares them.
