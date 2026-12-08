@@ -245,3 +245,40 @@ class TestProtocolCheckResult:
         )
         assert not r.satisfied
         assert len(r.missing_fields) == 2
+
+
+class TestProtocolListCli:
+    """`pyrite protocol list` relies on the registry's per-plugin isolation."""
+
+    def test_failing_plugin_get_protocols_still_lists_core_protocols(self):
+        from typer.testing import CliRunner
+
+        from pyrite.cli import app
+        from pyrite.plugins import get_registry
+        from pyrite.plugins.capabilities import Capability
+
+        calls = 0
+
+        class _BrokenProtocolsPlugin:
+            name = "test_broken_protocols_plugin_2279"
+            capabilities = {Capability.SCHEMA}
+
+            def get_protocols(self):
+                nonlocal calls
+                calls += 1
+                raise RuntimeError("plugin get_protocols boom")
+
+        registry = get_registry()
+        registry.discover()
+        registry.register(_BrokenProtocolsPlugin())
+        try:
+            result = CliRunner().invoke(app, ["protocol", "list"])
+        finally:
+            registry._plugins.pop(_BrokenProtocolsPlugin.name, None)
+            registry._conformance_cache.pop(_BrokenProtocolsPlugin.name, None)
+            registry._aliases_changed()
+
+        assert result.exit_code == 0, result.output
+        assert calls == 1
+        for protocol_name in PROTOCOL_REGISTRY:
+            assert protocol_name in result.output
