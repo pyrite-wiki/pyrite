@@ -2701,7 +2701,7 @@ class PyriteMCPServer:
             return _refusal(e)
         except NotAGitRepoError as e:
             # This refusal used to answer OPERATION_FAILED (#2098); an MCP
-            # caller matching on it keeps working until 0.27.
+            # caller matching on it keeps working until 0.28.
             refusal = _refusal(e)
             refusal["legacy_error_code"] = "OPERATION_FAILED"
             return refusal
