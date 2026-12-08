@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from ..config import PyriteConfig
-from ..exceptions import EntryLoadError, outside_text
+from ..exceptions import EntryLoadError, FrontmatterError, outside_text
 from ..storage.database import PyriteDB
 
 logger = logging.getLogger(__name__)
@@ -517,7 +517,7 @@ class QAFixService:
         _path, raw = found
         try:
             parsed = load_frontmatter(raw.decode("utf-8"))
-        except Exception:
+        except (FrontmatterError, ValueError):
             return None
         if parsed is None:
             return None
