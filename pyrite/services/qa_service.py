@@ -34,7 +34,7 @@ from ..exceptions import (
     public_attribute,
     public_text,
 )
-from ..models.base import lifecycle_validation_error
+from ..models.base import _is_blank_title, lifecycle_validation_error
 from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
 from ..schema.core_types import SYSTEM_INTENT, resolve_type_metadata, settled_statuses
@@ -101,16 +101,6 @@ def _fold(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", (value or "").casefold())
     kept = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
     return unicodedata.normalize("NFC", kept)
-
-
-def _blank_title(value: Any) -> bool:
-    """Whether a title is absent or holds only whitespace (#2192).
-
-    The same values the create and update gates refuse (#2184): spaces, a tab
-    and a newline are no title at all. One predicate for the bulk SQL check
-    and the single-entry one.
-    """
-    return not value or (isinstance(value, str) and not value.strip())
 
 
 def _duplicate_tokens(value: str, prefixes: tuple[str, ...] = ()) -> set[str]:
@@ -1135,7 +1125,7 @@ class QAService:
             params["kb_name"] = kb_name
 
         for row in self.db.execute_sql(sql, params):
-            if not _blank_title(row["title"]):
+            if not _is_blank_title(row["title"]):
                 continue
             issues.append(
                 {
@@ -1453,7 +1443,7 @@ class QAService:
         entry_type = entry.get("entry_type", "")
 
         # Missing title
-        if _blank_title(entry.get("title")):
+        if _is_blank_title(entry.get("title")):
             issues.append(
                 {
                     "entry_id": entry_id,
