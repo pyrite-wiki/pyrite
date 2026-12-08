@@ -67,7 +67,12 @@ pyrite init -t software -p ./kb --name itsdangerous
     "milestone",
     "task"
   ],
-  "entries_indexed": 0
+  "entries_indexed": 0,
+  "agent_instructions": {
+    "docs_path": "docs/agent-instructions.md",
+    "docs_url": "https://github.com/pyrite-wiki/pyrite/blob/dev/docs/agent-instructions.md",
+    "block": "## Project memory (Pyrite)\n\n- The KB `itsdangerous` lives in `kb`. ..."
+  }
 }
 ```
 

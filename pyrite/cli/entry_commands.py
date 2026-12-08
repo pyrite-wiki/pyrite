@@ -42,7 +42,12 @@ from ..exceptions import (
 )
 from ..schema.field_aliases import METADATA, path_segments
 from ..services.access_policy import UNSCOPED
-from ..services.read_shaping import parse_cli_fields, project_fields
+from ..services.read_shaping import (
+    missing_fields_warning,
+    parse_cli_fields,
+    project_fields,
+    unmatched_fields,
+)
 from ..utils.errors import cli_error, cli_error_from
 from ..utils.frontmatter import (
     Frontmatter,
@@ -430,6 +435,9 @@ def register_entry_commands(app: typer.Typer) -> None:
             # `--fields` keeps the identity pair, like the REST routes and MCP.
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields([result], fields_list) if result else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 result = project_fields(result, fields_list)
 
             formatted = _format_output(result, output_format, fields=fields_list, single_entry=True)

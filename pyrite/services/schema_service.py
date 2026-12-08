@@ -144,7 +144,7 @@ class SchemaService:
 
         types = data.get("types") or {}
         if type_name not in types:
-            return {"error": f"Type '{type_name}' not found in KB '{kb_name}'"}
+            raise ValidationError(f"Type '{type_name}' not found in KB '{kb_name}'")
 
         del types[type_name]
         data["types"] = types

@@ -18,6 +18,8 @@ from pyrite.storage.entry_paths import resolve_existing_folder_casing
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
+pytestmark = pytest.mark.filesystem
+
 
 def _is_case_insensitive_fs(path: Path) -> bool:
     probe = path / ".case_probe_test_dir"
@@ -28,6 +30,18 @@ def _is_case_insensitive_fs(path: Path) -> bool:
     finally:
         if probe.exists():
             probe.rmdir()
+
+
+def _require_case_insensitive_fs(path: Path) -> None:
+    """Skip on case-sensitive volumes unless PYRITE_REQUIRE_CASE_INSENSITIVE=1 (macOS CI)."""
+    if _is_case_insensitive_fs(path):
+        return
+    if os.environ.get("PYRITE_REQUIRE_CASE_INSENSITIVE") == "1":
+        pytest.fail(
+            "Expected a case-insensitive filesystem (PYRITE_REQUIRE_CASE_INSENSITIVE=1), "
+            "but this volume is case-sensitive"
+        )
+    pytest.skip("the filesystem here is case-sensitive")
 
 
 # -----------------------------------------------------------------------------
@@ -323,8 +337,7 @@ def test_create_preserves_existing_folder_casing_on_disk(tmp_path):
     (whose schema specifies 'Notes') reports 'notes/<id>.md' and indexes it."""
     env = CaseEnv(tmp_path)
     try:
-        if not _is_case_insensitive_fs(env.root):
-            pytest.skip("the filesystem here is case-sensitive")
+        _require_case_insensitive_fs(env.root)
 
         # Create folder 'notes' in lowercase on disk
         (env.root / "notes").mkdir(exist_ok=True)
@@ -356,8 +369,7 @@ def test_templated_move_preserves_existing_folder_casing(tmp_path):
     'items/Archive/'."""
     env = CaseEnv(tmp_path)
     try:
-        if not _is_case_insensitive_fs(env.root):
-            pytest.skip("the filesystem here is case-sensitive")
+        _require_case_insensitive_fs(env.root)
 
         # A folder made by hand with capitals, while the template lowercases
         # the category to 'items/archive'.
@@ -391,8 +403,7 @@ def test_reconcile_preserves_existing_folder_casing(tmp_path):
     that an entry in existing 'notes/' is correctly placed."""
     env = CaseEnv(tmp_path)
     try:
-        if not _is_case_insensitive_fs(env.root):
-            pytest.skip("the filesystem here is case-sensitive")
+        _require_case_insensitive_fs(env.root)
 
         (env.root / "notes").mkdir(exist_ok=True)
         res = env.svc.create(
@@ -473,3 +484,14 @@ def test_update_entry_templated_move_simulated_case_insensitive_disk(tmp_path, m
         assert new_rel == "items/Archive/i1.md", f"Expected 'items/Archive/i1.md', got: {new_rel}"
     finally:
         env.close()
+
+
+def test_require_case_insensitive_env_fails_on_case_sensitive_disk(tmp_path, monkeypatch):
+    """Under PYRITE_REQUIRE_CASE_INSENSITIVE=1 (macOS CI), a case-sensitive volume fails
+    loudly instead of silently skipping the real-filesystem checks (#2073)."""
+    monkeypatch.setenv("PYRITE_REQUIRE_CASE_INSENSITIVE", "1")
+    monkeypatch.setattr(
+        "tests.test_folder_case_preservation._is_case_insensitive_fs", lambda _p: False
+    )
+    with pytest.raises(pytest.fail.Exception, match="case-sensitive"):
+        _require_case_insensitive_fs(tmp_path)

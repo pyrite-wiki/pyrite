@@ -811,6 +811,12 @@ def kb_push(
         export_svc = ExportService(config, db)
         try:
             result = export_svc.push_kb(kb_name, remote=remote, branch=branch)
+        except NotAGitRepoError as e:
+            # The local CLI may show the KB's path; REST and MCP may not (#2098).
+            from ..utils.errors import cli_error_from
+
+            e.suggestion = e.local_suggestion
+            cli_error_from(e)
         except Exception as e:
             _kb_error(e)
 
@@ -970,11 +976,6 @@ def schema_remove_type(
         result = svc.remove_type(kb_name, type_name)
     except (PyriteError, ValueError) as e:
         _kb_error(e, output_format)
-
-    if "error" in result:
-        from ..utils.errors import cli_error
-
-        cli_error(result["error"], output_format, error_code="VALIDATION_FAILED")
 
     formatted = _format_output(result, output_format)
     if formatted is not None:

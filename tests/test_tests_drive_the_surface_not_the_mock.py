@@ -183,7 +183,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         6,
         "behind CliRunner: search_service.SearchService.search, storage.database.PyriteDB.close ...",
     ),
-    "tests/test_cli_outcome_write_path.py": (2, "behind CliRunner: kb_service.KBService.add_link"),
     "tests/test_default_output_is_the_result.py": (
         13,
         "behind CliRunner, PyriteMCPServer, TestClient, _dispatch_tool: embedding_service.EmbeddingService._get_model, embedding_service.EmbeddingService.embed_all ...",
@@ -195,10 +194,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
     "tests/test_ids_commands.py": (
         12,
         "behind CliRunner: id_pin_service._rename, id_pin_service._write_pin ...",
-    ),
-    "tests/test_json_stdout.py": (
-        2,
-        "behind CliRunner: url_checker.URLChecker.check_url, url_checker.URLChecker.collect_urls",
     ),
     "tests/test_kb_export_read_scoping.py": (
         3,
@@ -227,7 +222,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         8,
         "behind CliRunner, PyriteMCPServer: pyrite.cli.context.PyriteDB, qa_service.QAService._maybe_create_task ...",
     ),
-    "tests/test_qa_commands_run.py": (1, "behind CliRunner: url_checker.URLChecker.check_url"),
     "tests/test_repo_subscribe_never_adopts_existing_kb.py": (
         1,
         "behind TestClient: git_service.GitService.clone_with_code, git_service.GitService.fork_repo",
@@ -268,10 +262,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
     "tests/conftest.py": (
         2,
         "the console_width fixture sets Rich's terminal width on the CLI consoles (a terminal edge, unresolved by the walk)",
-    ),
-    "tests/test_cli_surfaces_through_services.py": (
-        1,
-        "patch target held in a variable; unresolved",
     ),
     "tests/test_doc_write_as_patch.py": (
         3,

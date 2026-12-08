@@ -220,6 +220,36 @@ def test_cli_acceptor_star_means_every_field(command, fmt, cli_config):
     assert ("body" in record) == (command != "search")
 
 
+@pytest.mark.parametrize("command", CLI_ACCEPTORS)
+def test_cli_acceptor_warns_about_a_name_nobody_carries(command, cli_config):
+    """A typo or a case slip is skipped, not refused, and named on stderr (#2221).
+
+    The same lenient rule `search` had: the rows still come, projected, and the
+    caller is told which requested name no returned entry carries.
+    """
+    args = [*CLI_ACCEPTORS[command], "--fields", "title,Title", "--format", "json"]
+    with cli_world(cli_config):
+        result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.exception or result.output
+    assert "carries: Title" in result.stderr and "case-sensitive" in result.stderr
+    data = json.loads(result.stdout)
+    record = data.get("results", data.get("entries", [data]))[0]
+    assert "title" in record and "Title" not in record
+
+
+@pytest.mark.parametrize("command", CLI_ACCEPTORS)
+def test_cli_acceptor_does_not_warn_about_a_known_name_a_row_lacks(command, cli_config):
+    """`rrf_score` is a known search-row column no entry carries: silent (#2221)."""
+    args = [*CLI_ACCEPTORS[command], "--fields", "title,rrf_score", "--format", "json"]
+    with cli_world(cli_config):
+        result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.exception or result.output
+    assert "warning" not in result.stderr.lower()
+    data = json.loads(result.stdout)
+    record = data.get("results", data.get("entries", [data]))[0]
+    assert "rrf_score" not in record  # absent keys are not invented
+
+
 def test_search_files_is_not_projected_and_says_so(tmp_path, console_width):
     """`search --files` is the pre-index fallback. It prints its own Rich table
     (KB, Type, Title, ID) whatever `--format` and `--fields` say; it now tells the

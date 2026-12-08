@@ -8,6 +8,8 @@ import pytest
 
 from pyrite.exceptions import ValidationError
 
+pytestmark = pytest.mark.filesystem
+
 
 def test_empty_input_names_no_path():
     from pyrite.cli.context import require_input_file
