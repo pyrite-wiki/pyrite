@@ -24,6 +24,7 @@ from pyrite.services.kb_registry_service import KBRegistryService
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from tests._world import build_world
+from tests.cli_help import plain
 
 
 @pytest.fixture(autouse=True)
@@ -108,7 +109,7 @@ def test_cli_kb_add_refuses_a_non_plain_name_with_the_hint(world):
     result = world.cli("kb", "add", str(target), "--name", "a/b")
     assert result.exit_code != 0, result.output
     assert PLAIN_KB_NAME_RULE in result.output
-    assert "--name" in result.output
+    assert "--name" in plain(result.output)
     assert "Traceback" not in result.output
     assert not _registered(world, "a/b")
 
