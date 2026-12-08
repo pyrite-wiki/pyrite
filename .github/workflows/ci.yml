@@ -75,6 +75,7 @@ jobs:
       web: ${{ steps.all.outputs.web || steps.filter.outputs.web }}
       kb: ${{ steps.all.outputs.kb || steps.filter.outputs.kb }}
       infra: ${{ steps.all.outputs.infra || steps.filter.outputs.infra }}
+      smoke: ${{ steps.all.outputs.smoke || steps.filter.outputs.smoke }}
       queue_passed: ${{ steps.all.outputs.queue_passed || steps.queue.outputs.passed }}
       # The -m clause `test` and `collect` append (#2066): `tooling` on a pull
       # request that changed no tooling path, `tooling and not guard` when it
@@ -128,6 +129,7 @@ jobs:
           echo "web=true" >> "$GITHUB_OUTPUT"
           echo "kb=true" >> "$GITHUB_OUTPUT"
           echo "infra=true" >> "$GITHUB_OUTPUT"
+          echo "smoke=false" >> "$GITHUB_OUTPUT"
           echo "queue_passed=false" >> "$GITHUB_OUTPUT"
 
       # -----------------------------------------------------------------------
@@ -240,6 +242,35 @@ jobs:
               - 'tests/test_tooling_surface.py'
             tests_changed:
               - 'tests/**'
+            # #2214: paths the `smoke` job exercises. Runs `smoke` on a
+            # pull_request (advisory, out of `gate`) when any match; unrelated
+            # PRs skip it. Single source of truth pinned by
+            # tests/test_dev_process_config.py::TestSmokeLayer.
+            smoke:
+              # Default tutorial executed by scripts/run_tutorial.sh
+              - 'docs/getting-started.md'
+              # Tutorial pages executed by smoke (pyrite-in-20-minutes, agentic-development, a-wiki-in-20-minutes)
+              - 'docs/tutorials/**'
+              # Repo KB indexed and queried (expect-ids) by pyrite-in-20-minutes (#2197/#2216)
+              - 'kb/**'
+              # Tutorial runner entry point and block/assertion driver
+              - 'scripts/run_tutorial.sh'
+              - 'scripts/run_tutorial.py'
+              # Live-process REST, MCP/SSE, MCP/stdio, fresh-install, and prewarm smoke tests
+              - 'tests/e2e/**'
+              # CLI entry point and commands exercised by the tutorials (init, kb discover, create, search, index, orient, task, qa, export, mcp-setup, ci, serve)
+              - 'pyrite/cli/**'
+              # Server entry point (pyrite-server) and MCP stdio/SSE server surfaces driven by tests/e2e/
+              - 'pyrite/server/api.py'
+              - 'pyrite/server/mcp_server.py'
+              - 'pyrite/server/mcp_routes.py'
+              # software-kb CLI commands exercised by docs/tutorials/agentic-development.md
+              - 'extensions/software-kb/**'
+              # Package metadata, console scripts, and locked deps installed by smoke
+              - 'pyproject.toml'
+              - 'uv.lock'
+              # The smoke job definition and this path filter itself
+              - '.github/workflows/ci.yml'
 
       # Which process-tooling tests the gating run drops (#2066). Only a
       # pull_request ever drops any: merge_group never reaches the filter step,
@@ -1001,14 +1032,18 @@ jobs:
   # Every bug the outside contributor found (PRs #3, #4, #5) lived in that gap
   # and none of them could have been caught by an in-process TestClient test.
   #
-  # Gated on the push to dev (and manual dispatch), NOT on pull_request, and
-  # deliberately absent from `gate`'s needs: it costs minutes, and a PR must
-  # not wait for it. A break here blocks the RELEASE, and a red dev blocks
-  # every PR through the up-to-date rule anyway.
+  # Runs on the push to dev, on manual dispatch, and on a pull_request whose
+  # changed files match `changes.outputs.smoke` (#2214). Deliberately absent
+  # from `gate`'s needs so it stays advisory on matching PRs and skipped on
+  # unrelated PRs and merge_group runs. A break on dev still blocks the
+  # RELEASE, and a red dev blocks every PR through the up-to-date rule anyway.
   # ===========================================================================
   smoke:
     needs: changes
-    if: github.ref == 'refs/heads/dev' || github.event_name == 'workflow_dispatch'
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request' && needs.changes.outputs.smoke == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

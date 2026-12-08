@@ -1329,11 +1329,11 @@ class TestSmokeLayer:
         addopts = pyproject["tool"]["pytest"]["ini_options"]["addopts"]
         assert "not e2e" in addopts, addopts
 
-    def test_smoke_job_is_gated_on_dev_or_dispatch(self, ci):
+    def test_smoke_job_is_gated_on_dev_dispatch_or_matching_pr(self, ci):
         cond = str(ci["jobs"]["smoke"]["if"])
         assert "refs/heads/dev" in cond, cond
         assert "workflow_dispatch" in cond, cond
-        assert "pull_request" not in cond, "smoke must never run on a PR"
+        assert "pull_request" in cond and "needs.changes.outputs.smoke == 'true'" in cond, cond
 
     def test_smoke_job_needs_the_classifier(self, ci):
         assert "changes" in ci["jobs"]["smoke"]["needs"]
@@ -1369,6 +1369,153 @@ class TestSmokeLayer:
         assert script.exists(), "docs-as-tests runner for docs/getting-started.md"
         assert os.access(script, os.X_OK), "must be executable"
         subprocess.run(["bash", "-n", str(script)], check=True, timeout=120)
+
+    def test_classifier_exposes_smoke_output_with_merge_group_false(self, ci):
+        """#2214: changes exposes `smoke` with a merge_group=false fallback."""
+        changes = ci["jobs"]["changes"]
+        assert changes["outputs"]["smoke"] == (
+            "${{ steps.all.outputs.smoke || steps.filter.outputs.smoke }}"
+        )
+        (fallback,) = [s for s in changes["steps"] if s.get("id") == "all"]
+        assert 'echo "smoke=false"' in fallback["run"]
+
+    def test_smoke_filter_matches_exercised_paths_and_skips_unrelated(self, ci):
+        """#2214: filters.smoke covers every tutorial, KB, e2e test, and entry point
+        exercised by smoke, and leaves unrelated PRs unblocked."""
+        import fnmatch
+        import re
+
+        filters = yaml.safe_load(
+            next(
+                s["with"]["filters"]
+                for s in ci["jobs"]["changes"]["steps"]
+                if "with" in s and "filters" in s.get("with", {})
+            )
+        )
+        assert "smoke" in filters, "changes filter step must define a `smoke` path filter (#2214)"
+        patterns: list[str] = filters["smoke"]
+
+        def _matches(path: str) -> bool:
+            for pat in patterns:
+                # Match dorny/paths-filter `**` semantics for nested directory globs.
+                if pat.endswith("/**"):
+                    prefix = pat[: -len("/**")]
+                    if path == prefix or path.startswith(prefix + "/"):
+                        return True
+                elif fnmatch.fnmatch(path, pat):
+                    return True
+            return False
+
+        # Every non-glob entry must still exist on disk.
+        for pat in patterns:
+            if "*" not in pat:
+                assert (REPO / pat).exists(), f"smoke filter path does not exist: {pat!r}"
+
+        # Dynamically verify every tutorial invoked by the smoke job is covered.
+        invoked_tutorials = {"docs/getting-started.md"}
+        for step in ci["jobs"]["smoke"]["steps"]:
+            for line in str(step.get("run", "")).splitlines():
+                match = re.search(r"scripts/run_tutorial\.sh[ \t]+([^\s]+)", line)
+                if match:
+                    invoked_tutorials.add(match.group(1))
+        assert len(invoked_tutorials) >= 4, invoked_tutorials
+        for tutorial in sorted(invoked_tutorials):
+            assert _matches(tutorial), f"smoke tutorial {tutorial!r} not covered by filters.smoke"
+
+        exercised = [
+            "docs/getting-started.md",
+            "docs/tutorials/pyrite-in-20-minutes.md",
+            "docs/tutorials/agentic-development.md",
+            "docs/tutorials/a-wiki-in-20-minutes.md",
+            "kb/maps/development-process-and-releases.md",
+            "scripts/run_tutorial.sh",
+            "scripts/run_tutorial.py",
+            "tests/e2e/test_rest_flow.py",
+            "tests/e2e/test_mcp_stdio.py",
+            "pyrite/cli/init_command.py",
+            "pyrite/cli/kb_commands.py",
+            "pyrite/server/api.py",
+            "pyrite/server/mcp_server.py",
+            "pyrite/server/mcp_routes.py",
+            "extensions/software-kb/src/pyrite_software_kb/cli.py",
+            "pyproject.toml",
+            "uv.lock",
+            ".github/workflows/ci.yml",
+        ]
+        for path in exercised:
+            assert _matches(path), f"exercised path {path!r} not matched by filters.smoke"
+
+        unrelated = [
+            "README.md",
+            "web/src/routes/+page.svelte",
+            "pyrite/models/entry.py",
+            "docs/architecture.md",
+            "tests/test_search.py",
+        ]
+        for path in unrelated:
+            assert not _matches(path), f"unrelated path {path!r} must not trigger smoke"
+
+    def test_smoke_filter_has_explanatory_comments(self):
+        """#2214: the single path list in ci.yml explains why each path is included."""
+        text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        # Locate the `smoke:` block inside `filters: |`.
+        in_filters = False
+        in_smoke = False
+        smoke_lines: list[str] = []
+        for line in text.splitlines():
+            if line.strip() == "filters: |":
+                in_filters = True
+                continue
+            if in_filters and not in_smoke and line.strip() == "smoke:":
+                in_smoke = True
+                continue
+            if in_smoke:
+                stripped = line.strip()
+                if stripped and not stripped.startswith(("#", "-")):
+                    break
+                smoke_lines.append(stripped)
+        assert smoke_lines, "filters.smoke block not found in ci.yml"
+        comments = [ln for ln in smoke_lines if ln.startswith("#")]
+        entries = [ln for ln in smoke_lines if ln.startswith("-")]
+        assert entries, "filters.smoke has no path entries"
+        assert len(comments) >= 5, (
+            f"filters.smoke should comment why each path group is listed; found {len(comments)}"
+        )
+
+    def test_smoke_if_evaluates_for_dev_dispatch_and_matching_pr_only(self, ci):
+        """Evaluate ci.yml's `jobs.smoke.if` expression directly (#2214)."""
+        expr = " ".join(str(ci["jobs"]["smoke"]["if"]).split())
+        cases = [
+            ("push", "refs/heads/dev", "false", True),
+            ("workflow_dispatch", "refs/heads/feature/x", "false", True),
+            ("pull_request", "refs/pull/42/merge", "true", True),
+            ("pull_request", "refs/pull/42/merge", "false", False),
+            ("merge_group", "refs/heads/gh-readonly-queue/dev/pr-42", "false", False),
+            ("push", "refs/heads/main", "false", False),
+        ]
+        for event, ref, smoke_out, expected in cases:
+            py_expr = (
+                expr.replace("&&", " and ")
+                .replace("||", " or ")
+                .replace("github.event_name", repr(event))
+                .replace("github.ref", repr(ref))
+                .replace("needs.changes.outputs.smoke", repr(smoke_out))
+            )
+            actual = bool(eval(py_expr, {"__builtins__": {}}, {}))  # noqa: S307
+            assert actual is expected, (
+                f"smoke.if evaluated to {actual} for {(event, ref, smoke_out)}, "
+                f"expected {expected}: {expr}"
+            )
+
+    def test_adr_0032_and_contributing_document_pr_smoke(self):
+        """#2214: ADR-0032 and CONTRIBUTING record that smoke runs on matching PRs."""
+        adr = (REPO / "kb" / "adrs" / "0032-branch-flow-and-test-progression.md").read_text(
+            encoding="utf-8"
+        )
+        contributing = (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        assert "#2214" in adr or ("smoke" in adr and "pull request" in adr.lower())
+        assert "matching pull request" in adr.lower() or "matching PR" in adr
+        assert "matching PR" in contributing or "matching pull request" in contributing.lower()
 
 
 class TestMacOSFilesystemLayer:
