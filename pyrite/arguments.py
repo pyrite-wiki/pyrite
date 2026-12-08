@@ -44,6 +44,8 @@ __all__ = [
     "ROW_COUNT_MAX",
     "SEARCH_LIMIT",
     "SURFACES",
+    "SW_BACKLOG_GROUP_BY",
+    "SW_BACKLOG_SORT",
     "Arg",
     "Bounds",
 ]
@@ -241,3 +243,11 @@ SEARCH_LIMIT = Arg(
         "behaviour."
     ),
 )
+
+#: ``sort`` of the software backlog: CLI ``pyrite sw backlog --sort``, MCP
+#: ``sw_backlog``.
+SW_BACKLOG_SORT = Arg("software backlog sort order", choices=("priority", "rank", "created"))
+
+#: ``group_by`` of the software backlog: CLI ``pyrite sw backlog --group-by``,
+#: MCP ``sw_backlog``.
+SW_BACKLOG_GROUP_BY = Arg("software backlog grouping", choices=("epic",))
