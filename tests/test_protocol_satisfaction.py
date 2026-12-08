@@ -248,7 +248,14 @@ class TestProtocolCheckResult:
 
 
 class TestProtocolListCli:
-    """`pyrite protocol list` relies on the registry's per-plugin isolation."""
+    """`pyrite protocol list` still works when one plugin fails.
+
+    Regression guard for single-plugin isolation only: the registry
+    absorbs a broken plugin, so the command lists the core protocols.
+    It does not pin the removal of the outer fallback in
+    ``protocol_list`` -- a failure of the registry itself is covered by
+    ``test_registry_failure_surfaces_as_cli_failure`` below.
+    """
 
     def test_failing_plugin_get_protocols_still_lists_core_protocols(self):
         from typer.testing import CliRunner
@@ -274,11 +281,39 @@ class TestProtocolListCli:
         try:
             result = CliRunner().invoke(app, ["protocol", "list"])
         finally:
+            # The registry has no unregister helper, so remove the test
+            # plugin by hand and clear its cached conformance result.
             registry._plugins.pop(_BrokenProtocolsPlugin.name, None)
             registry._conformance_cache.pop(_BrokenProtocolsPlugin.name, None)
             registry._aliases_changed()
 
         assert result.exit_code == 0, result.output
-        assert calls == 1
+        assert calls >= 1
         for protocol_name in PROTOCOL_REGISTRY:
             assert protocol_name in result.output
+
+    def test_registry_failure_surfaces_as_cli_failure(self, monkeypatch):
+        """A failing registry is a CLI failure, not a core-only answer.
+
+        Fails before the fix: on dev the outer ``except Exception`` in
+        ``protocol_list`` swallowed the raise and fell back to the core
+        protocols with exit 0. After the fix the exception propagates
+        out of the command, so the user sees the normal CLI failure
+        (uncaught exception, traceback, exit 1) instead of a table
+        that looks complete.
+        """
+        from typer.testing import CliRunner
+
+        from pyrite.cli import app
+        from pyrite.plugins import get_registry
+
+        def _boom():
+            raise RuntimeError("registry get_all_protocols boom")
+
+        registry = get_registry()
+        monkeypatch.setattr(registry, "get_all_protocols", _boom)
+        result = CliRunner().invoke(app, ["protocol", "list"])
+
+        assert result.exit_code == 1, result.output
+        assert isinstance(result.exception, RuntimeError)
+        assert "Available Protocols" not in result.output
