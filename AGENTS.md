@@ -51,10 +51,13 @@ A public surface is a CLI command or flag, an MCP tool or argument, a REST
 field, an error code, or a file format. Agents new to this repo get these
 wrong most often:
 
-- **Run the full suite before you push**, not only the affected tests:
-  `PYRITE_PUSH_FULL=1 git push`, or the heavy-lock command above. Tests
-  across the repo pin flags, keys and messages by name, and the affected
-  selection does not find them all.
+- **Run the pins locally; CI is the gate.** `scripts/test-affected --run` (and
+  the pre-push hook) runs the bounded set — core, pins (guards + ratchet tests),
+  and changed test files — and prints how many import-affected tests it left to
+  CI (`--affected` runs the import-affected set; `PYRITE_PUSH_FULL=1` runs the
+  full suite). Open a draft PR and let CI run the full suite across the repo
+  rather than holding a push for a long local run; see CONTRIBUTING, "Running
+  the tests".
 - **Never remove or rename a public option in one step.** It needs a release
   that warned first: a runtime warning naming the replacement and the
   release that removes it. A help-text label is not a warning. See

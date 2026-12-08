@@ -175,6 +175,14 @@ The current event matrix and verification contract live in
 [CONTRIBUTING: Running the tests](../../CONTRIBUTING.md#running-the-tests),
 under "When to test what" and "A verified commit is not tested again at the push".
 
+**Amended 2026-12-08 (#2112).** The local pre-push hook (`scripts/test-affected
+--run`) now runs a bounded set by default — `@pytest.mark.core`, the pins layer
+(guards and ratchet tests until #2113's map lands), and changed test files (or
+the process-tooling tests for workflow/hook edits) — and prints how many
+import-affected tests it left to CI (`--affected` runs the import-affected set;
+`PYRITE_PUSH_FULL=1` runs the full suite). CI on the pull request remains the
+gate for the full suite.
+
 Consequences: the Python matrix runs one interpreter on pull requests and all
 three on pushes (`ci.yml`). The single required check on `dev` and `main` is
 `gate`, a job that needs every gating job and fails only on a failure or

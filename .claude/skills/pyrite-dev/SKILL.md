@@ -162,20 +162,13 @@ Run the command that proves the claim, read its output, then claim. "Should
 work" is not evidence.
 
 **CI is the verification gate** for the full suite. Locally, run the tests of
-the files you changed; then push to your draft PR and read its CI. Don't hold a push for a
-slow local run of the whole affected set (how the hooks, the heavy-run lock
-and a verified commit work: CONTRIBUTING, [Running the
-tests](../../../CONTRIBUTING.md#running-the-tests)).
-
-**The exception: run the full suite before pushing** a change to a public
-surface, storage or migrations, or anything cross-cutting
-(`PYRITE_PUSH_FULL=1 git push`, which runs it in the pre-push hook, or
-`scripts/test-affected --run --full` on a committed tree, which stamps the
-tree so the push skips; a bare `pytest` run records nothing and the hook
-would test again).
-Tests across the repo pin flags, keys and messages by name, and the affected
-selection does not find them all: a removed flag once failed 25 to 37 tests
-per CI shard in files the change never touched.
+the files you changed and let `scripts/test-affected --run` (and the pre-push
+hook) run the bounded set — core, pins (guards + ratchet tests), and changed
+test files — printing how many import-affected tests are left to CI; then push
+to your draft PR and read its CI. Pass `--affected` for import-affected tests
+or `--full` / `PYRITE_PUSH_FULL=1` when you explicitly want the whole suite
+locally (how the hooks, the heavy-run lock and a verified commit work:
+CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tests)).
 
 | Claim | Run | Look for |
 |---|---|---|

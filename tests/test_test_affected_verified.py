@@ -114,7 +114,11 @@ def repo(tmp_path: Path) -> Path:
         "pyrite/b.py": "def func():\n    return 1\n",
         "tests/__init__.py": "",
         "tests/test_a.py": "import pyrite.a\n\ndef test_a():\n    pass\n",
-        "tests/test_b.py": "import pyrite.b\n\ndef test_b():\n    pass\n",
+        # Marked core so the bounded default pre-push hook (#2112) selects it
+        # when testing verified-commit skip vs fail-closed execution.
+        "tests/test_b.py": (
+            "import pytest\nimport pyrite.b\n\n@pytest.mark.core\ndef test_b():\n    pass\n"
+        ),
     }
     for rel, text in files.items():
         _write(root, rel, text)
