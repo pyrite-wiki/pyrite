@@ -652,6 +652,11 @@ def register_entry_commands(app: typer.Typer) -> None:
                             "target": target,
                             "relation": relation,
                             "error": str(e),
+                            "error_code": (
+                                e.error_code
+                                if isinstance(e, PyriteError)
+                                else ValidationError.error_code
+                            ),
                             "finish_up": f"pyrite link {entry.id} {target} -r {relation} -k {kb_name}",
                         }
                     )
