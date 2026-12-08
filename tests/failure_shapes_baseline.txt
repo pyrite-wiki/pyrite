@@ -120,8 +120,6 @@ broad_except | pyrite/cli/mcp_setup_command.py | _setup_claude_code | boundary-b
 broad_except | pyrite/cli/mcp_setup_command.py | _setup_claude_code.holds | swallow-to-default | 1 |
 broad_except | pyrite/cli/mcp_setup_command.py | _setup_claude_code.run | boundary-backstop | 1 | returns a failure value the caller reports
 broad_except | pyrite/cli/mcp_setup_command.py | mcp_setup | boundary-backstop | 4 | returns a failure value the caller reports
-broad_except | pyrite/cli/protocol_commands.py | protocol_check | swallow-to-default | 1 |
-broad_except | pyrite/cli/protocol_commands.py | protocol_list | swallow-to-default | 1 |
 broad_except | pyrite/cli/schema_commands.py | _parse_frontmatter | boundary-backstop | 2 | returns a failure value the caller reports
 broad_except | pyrite/cli/search_commands.py | _warn_if_stale | swallow-to-default | 1 |
 broad_except | pyrite/cli/search_commands.py | register_search_command.search | logs-and-re-raises | 1 | logs, then prints a zero-result body with an error key (T4-7) and exits
