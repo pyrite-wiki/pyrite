@@ -2507,18 +2507,24 @@
   },
   "kb_push | read_key | no-default-role-kb": {
     "error": "KB 'no-default-role-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'no-default-role-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_push | read_key | private-kb": {
     "error": "KB 'private-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'private-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_push | read_key | readable-kb": {
     "error": "KB 'readable-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'readable-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_qa_assess | read_key | missing-kb": {
     "did_you_mean": [],

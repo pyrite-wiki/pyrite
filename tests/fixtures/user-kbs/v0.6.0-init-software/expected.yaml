@@ -1,0 +1,15 @@
+entry_count: 2
+ids:
+  - adr-0001-storage-choice
+  - index-engine
+types:
+  - adr
+  - backlog_item
+  - component
+  - design_doc
+  - runbook
+  - standard
+guideline_keys:
+  - completeness
+  - cross_linking
+  - sourcing

@@ -53,7 +53,6 @@ get_db 2 tests/test_server_write_embedding_debt.py
 get_db 1 tests/test_shortname_kb_scoped.py
 get_db 1 tests/test_starred_entries.py
 get_db 2 tests/test_stats_read_scoping.py
-get_db 1 tests/test_tag_hierarchy.py
 get_db 1 tests/test_task_claim_endpoint.py
 get_db 1 tests/test_type_schemas_declared.py
 get_db 1 tests/test_unmodellable_frontmatter_grid.py

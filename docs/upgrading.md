@@ -552,7 +552,7 @@ pyrite search x -k my-kb --mode zzz
 - **`kb_read_body` and `kb_delete` answer a typed code.** A missing entry is
   `ENTRY_NOT_FOUND` and a missing KB is `KB_NOT_FOUND`, as `kb_get` and
   `kb_update` already did. The code the tool used to send stays in
-  `legacy_error_code` until 0.27. An agent that matched `NOT_FOUND`
+  `legacy_error_code` until 0.28. An agent that matched `NOT_FOUND`
   should match `error_code`; see [MCP code transitions](json-contracts.md#mcp-code-transitions).
 - **A single-entry read puts a declared field at its own key.** `pyrite get`,
   `kb_get` and REST `GET /api/entries/{id}` used to leave some declared fields
@@ -612,18 +612,19 @@ has it.
 ### 8. Still deprecated
 
 These interfaces remain supported in 0.26 and are scheduled for removal in
-0.27, except four that leave in 0.28 (`db.conn`, `FRONTMATTER_ALIASES`,
-`pyrite sw standards` and the global git identity, re-dated by #1901). CLI
+0.28 (the 0.27 removals were re-dated to 0.28 for the 0.27 cut; `db.conn`,
+`FRONTMATTER_ALIASES`, `pyrite sw standards` and the global git identity were
+re-dated earlier by #1901). CLI
 aliases warn on stderr; response fields remain in responses until removal. `db.conn` emits a `DeprecationWarning`, and `FRONTMATTER_ALIASES` logs
 a warning once per class.
 
-- **`-f` as `--format`** on the `task` commands leaves in 0.27. Use
+- **`-f` as `--format`** on the `task` commands leaves in 0.28. Use
   `--format`, or set `PYRITE_FORMAT`.
-- **`pyrite export --format` (and `-f`)** leaves in 0.27. Use `--target`;
+- **`pyrite export --format` (and `-f`)** leaves in 0.28. Use `--target`;
   the only target today is `notebooklm`.
-- **MCP `legacy_error_code`** leaves in 0.27. Match `error_code` instead.
-- **Search `distance`** leaves in 0.27. Read `similarity` instead.
-- **`task status`** leaves in 0.27. Use `task get` instead.
+- **MCP `legacy_error_code`** leaves in 0.28. Match `error_code` instead.
+- **Search `distance`** leaves in 0.28. Read `similarity` instead.
+- **`task status`** leaves in 0.28. Use `task get` instead.
 - **`db.conn`** leaves in 0.28 (re-dated from 0.27). Use `db.session` for writes or
   `db.execute_sql()` for read-only queries.
 - **`FRONTMATTER_ALIASES`** leaves in 0.28 (re-dated from 0.27). Declare `field_aliases` in the
@@ -638,7 +639,7 @@ a warning once per class.
 - **orient's `schema.guidelines`**, `schema.goals`, `schema.evaluation_rubric`,
   the per-type `ai_instructions`, `guidelines`, `goals` and
   `evaluation_rubric` under `schema.types`, and the top-level `guidelines`
-  (always `{}`) leave orient in 0.27. Read `kb_authored` (the KB's own text,
+  (always `{}`) leave orient in 0.28. Read `kb_authored` (the KB's own text,
   as written) and `pyrite_guidance` (Pyrite's defaults) instead; added in
   0.26.4 (#1369).
 

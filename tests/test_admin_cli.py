@@ -942,9 +942,19 @@ class TestKBSchemaRemoveType:
         with _patch_config(admin_env):
             result = runner.invoke(
                 app,
-                ["kb", "schema", "remove-type", "test-events", "--type", "nonexistent"],
+                [
+                    "kb",
+                    "schema",
+                    "remove-type",
+                    "test-events",
+                    "--type",
+                    "nonexistent",
+                    "--format",
+                    "json",
+                ],
             )
-            assert result.exit_code in (0, 1)
+            assert result.exit_code == 1
+            assert "VALIDATION_FAILED" in result.output
 
 
 @pytest.mark.cli
