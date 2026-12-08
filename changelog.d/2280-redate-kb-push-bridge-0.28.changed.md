@@ -1,0 +1,1 @@
+The `legacy_error_code` bridge on `kb_push`'s `NOT_A_GIT_REPO` refusal, missed by the earlier re-date, now leaves in 0.28 like the other MCP `legacy_error_code` bridges. It keeps working through 0.27; nothing is removed and no behaviour changes (#2280).

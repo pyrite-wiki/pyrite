@@ -1484,7 +1484,7 @@ as `push_error`, the push's `message`.
 directory is not in a git repository with the error shape, not an outcome. It carries a
 `suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
 REST and MCP never do. The CLI exits `1`; MCP also carries `legacy_error_code`
-`OPERATION_FAILED` until 0.27 (REST answered `PUSH_FAILED` for push before). Run `git init` in
+`OPERATION_FAILED` until 0.28 (REST answered `PUSH_FAILED` for push before). Run `git init` in
 the KB directory, or point the KB at a path inside an existing repository. See
 [KB commit answer](#kb-commit-answer).
 
