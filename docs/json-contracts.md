@@ -3215,7 +3215,9 @@ necessarily takes time proportional to that output.
 ## `init` result
 
 `pyrite init` creates a KB from a template and prints a JSON document by default
-(`--format json`, `yaml`, `rich`, `markdown`, `csv`). When the target directory
+(`--format json`, `yaml`, or `rich`; `markdown` and `csv` are still accepted by
+the legacy `--format` validator and print a Python `repr` rather than a stable
+contract shape). When the target directory
 already holds `kb.yaml`, it returns `status: "exists"` with `name`, `path`, and
 `message`. When it creates a KB, it returns:
 

@@ -7,6 +7,7 @@ Creates a new knowledge base from a template with zero prompts.
 import copy
 import logging
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -711,7 +712,7 @@ def init_kb(
 
     # Idempotency: if kb.yaml exists, warn and return
     if kb_yaml_path.exists():
-        result = {
+        result: dict[str, Any] = {
             "status": "exists",
             "name": kb_name,
             "path": str(path),
