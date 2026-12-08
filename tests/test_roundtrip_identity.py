@@ -385,6 +385,13 @@ class TestRealKBSample:
         monkeypatch.setenv("PYRITE_FULL_REAL_KB_WALK", "false")
         assert len(_select_real_kb_files(paths)) < len(paths)
 
+    @pytest.mark.control(
+        reason=(
+            "#2251: a sampled copy must carry the KB's own kb.yaml, or the "
+            "walk validates against plugin-default schema instead of the "
+            "KB's own types"
+        )
+    )
     def test_sampled_copy_carries_kb_yaml(self, tmp_path):
         """#2264 review: a sampled copy without kb.yaml walks against
         plugin-default schema, not the KB's own types. A synthetic source
@@ -398,6 +405,12 @@ class TestRealKBSample:
         assert (dest / "kb.yaml").read_text(encoding="utf-8") == "name: tiny\n"
         assert (dest / "entry.md").is_file()
 
+    @pytest.mark.control(
+        reason=(
+            "#2251: a KB with no kb.yaml still copies; the config is carried "
+            "only when the source has one"
+        )
+    )
     def test_sampled_copy_without_kb_yaml_still_copies(self, tmp_path):
         """A KB with no kb.yaml copies fine; the config is carried only
         when the source has one."""
@@ -409,8 +422,11 @@ class TestRealKBSample:
         assert not (dest / "kb.yaml").exists()
         assert (dest / "entry.md").is_file()
 
+    @pytest.mark.control(
+        reason=("#2251: the fast-path type read must not truncate a quoted type containing a space")
+    )
     @pytest.mark.parametrize(
-        "type_line,expected",
+        ("type_line", "expected"),
         [
             ("type: component", "component"),
             ('type: "my type"', "my type"),
