@@ -49,7 +49,7 @@ error_dict | 2 | extensions/journalism-investigation/src/pyrite_journalism_inves
 error_dict | 29 | extensions/software-kb/src/pyrite_software_kb/plugin.py
 error_dict | 2 | extensions/zettelkasten/src/pyrite_zettelkasten/plugin.py
 error_dict | 1 | pyrite/cli/__init__.py
-error_dict | 2 | pyrite/cli/entry_commands.py
+error_dict | 1 | pyrite/cli/entry_commands.py
 error_dict | 3 | pyrite/cli/qa_commands.py
 error_dict | 1 | pyrite/cli/search_commands.py
 error_dict | 1 | pyrite/server/api.py
