@@ -325,7 +325,8 @@ UNBOUNDED: dict[tuple[str, str], str] = {}
 
 #: (command path, parameter name) -> why the checker cannot classify the type (a
 #: ``parser=`` option) and why that is safe. Rows: `qa duplicates --threshold`, and
-#: `create`/`update --field`, `update --append`/`--remove`, `task list --status` and
+#: `create`/`update --field`, `update --append`/`--remove`, `task list --status`,
+#: `sw backlog --sort`/`--group-by` and
 #: `qa validate`/`ci --severity`, which are text, never a number.
 _FIELD_TEXT = (
     "a key=value text option, never a number; its ``parser=`` function returns the "
@@ -355,6 +356,16 @@ UNCLASSIFIED: dict[tuple[str, str], str] = {
         "a task status, text, never a number; its ``parser=`` function returns a status "
         "in TASK_STATUSES unchanged and refuses any other at parse time (usage error, "
         "exit 2, #2018)"
+    ),
+    ("pyrite sw backlog", "sort"): (
+        "a sort order, text, never a number; its ``parser=`` function (``typer_bounds`` of "
+        "SW_BACKLOG_SORT) returns a declared choice unchanged and refuses any other at "
+        "parse time (usage error, exit 2, #2302)"
+    ),
+    ("pyrite sw backlog", "group_by"): (
+        "a grouping, text, never a number; its ``parser=`` function (``typer_bounds`` of "
+        "SW_BACKLOG_GROUP_BY) returns a declared choice unchanged and refuses any other at "
+        "parse time (usage error, exit 2, #2302)"
     ),
     ("pyrite qa validate", "severity"): _SEVERITY_TEXT,
     ("pyrite ci", "severity"): _SEVERITY_TEXT,

@@ -34,7 +34,7 @@ from ..exceptions import (
     public_attribute,
     public_text,
 )
-from ..models.base import lifecycle_validation_error
+from ..models.base import _is_blank_title, lifecycle_validation_error
 from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
 from ..schema.core_types import SYSTEM_INTENT, resolve_type_metadata, settled_statuses
@@ -1114,16 +1114,19 @@ class QAService:
     def _check_missing_titles(
         self, issues: list[dict[str, Any]], kb_name: str | None = None
     ) -> None:
-        sql = (
-            "SELECT id, kb_name, entry_type FROM entry "
-            f"WHERE (title IS NULL OR title = '') AND {content_only()}"
-        )
+        # The decision is Python's, so the whole-KB run and the single-entry
+        # run share one predicate: SQL's TRIM takes an explicit character set
+        # and would disagree with `str.strip()` on other Unicode whitespace
+        # (#2192).
+        sql = f"SELECT id, kb_name, entry_type, title FROM entry WHERE {content_only()}"
         params: dict[str, Any] = {}
         if kb_name:
             sql += " AND kb_name = :kb_name"
             params["kb_name"] = kb_name
 
         for row in self.db.execute_sql(sql, params):
+            if not _is_blank_title(row["title"]):
+                continue
             issues.append(
                 {
                     "entry_id": row["id"],
@@ -1440,7 +1443,7 @@ class QAService:
         entry_type = entry.get("entry_type", "")
 
         # Missing title
-        if not entry.get("title"):
+        if _is_blank_title(entry.get("title")):
             issues.append(
                 {
                     "entry_id": entry_id,
