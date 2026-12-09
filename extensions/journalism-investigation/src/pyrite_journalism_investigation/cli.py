@@ -892,6 +892,7 @@ def bulk_edges(
 
     from pyrite.cli.context import input_file_or_exit
     from pyrite.storage.database import PyriteDB
+    from pyrite.utils.errors import cli_error
 
     from .bulk import create_edge_batch
 
@@ -912,13 +913,20 @@ def bulk_edges(
         try:
             data = json_mod.loads(raw)
         except json_mod.JSONDecodeError:
-            try:
-                from pyrite.utils.yaml import safe_load_bounded
+            import yaml
 
+            from pyrite.exceptions import YamlLimitError
+            from pyrite.utils.yaml import safe_load_bounded
+
+            try:
                 data = safe_load_bounded(raw)
-            except Exception:
-                console.print("[red]Error:[/red] Could not parse input as JSON or YAML")
-                raise typer.Exit(1)
+            except (yaml.YAMLError, YamlLimitError, RecursionError, ValueError):
+                cli_error(
+                    "Could not parse input as JSON or YAML",
+                    "json" if output_json else "rich",
+                    error_code="VALIDATION_FAILED",
+                    suggestion='a JSON or YAML list of edges, or {"edges": [...]}',
+                )
 
         # Accept either a list of edges or {"edges": [...]}
         if isinstance(data, dict) and "edges" in data:
@@ -926,8 +934,12 @@ def bulk_edges(
         elif isinstance(data, list):
             edges = data
         else:
-            console.print('[red]Error:[/red] Input must be a list of edges or {"edges": [...]}')
-            raise typer.Exit(1)
+            cli_error(
+                'Input must be a list of edges or {"edges": [...]}',
+                "json" if output_json else "rich",
+                error_code="VALIDATION_FAILED",
+                suggestion='a JSON or YAML list of edges, or {"edges": [...]}',
+            )
 
         from pyrite.exceptions import KBNotFoundError, KBReadOnlyError
         from pyrite.services.kb_service import KBService
@@ -992,6 +1004,7 @@ def ftm_import(
     """Import FollowTheMoney (FtM) entities from a JSON file."""
     from pyrite.cli.context import input_file_or_exit
     from pyrite.storage.database import PyriteDB
+    from pyrite.utils.errors import cli_error
 
     from .ftm import import_ftm
 
@@ -1012,8 +1025,12 @@ def ftm_import(
             elif isinstance(data, list):
                 entities = data
             else:
-                console.print("[red]Error:[/red] File must contain a JSON array or object")
-                raise typer.Exit(1)
+                cli_error(
+                    "File must contain a JSON array or object",
+                    "json" if output_json else "rich",
+                    error_code="VALIDATION_FAILED",
+                    suggestion="a JSON array of FtM entities, one JSON entity per line, or one entity object",
+                )
         except json_mod.JSONDecodeError:
             # Try newline-delimited JSON
             entities = []
@@ -1023,10 +1040,12 @@ def ftm_import(
                     try:
                         entities.append(json_mod.loads(line))
                     except json_mod.JSONDecodeError:
-                        console.print(
-                            f"[red]Error:[/red] Could not parse line as JSON: {line[:80]}..."
+                        cli_error(
+                            f"Could not parse line as JSON: {line[:80]}...",
+                            "json" if output_json else "rich",
+                            error_code="VALIDATION_FAILED",
+                            suggestion="a JSON array of FtM entities, or one JSON entity per line",
                         )
-                        raise typer.Exit(1)
 
         from pyrite.exceptions import KBNotFoundError, KBReadOnlyError
         from pyrite.services.kb_service import KBService
