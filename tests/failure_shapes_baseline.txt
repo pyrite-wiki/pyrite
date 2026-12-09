@@ -83,7 +83,6 @@ unknown_code | 52 | pyrite/server/mcp_server.py
 unknown_code | 6 | pyrite/services/repo_service.py
 unknown_code | 2 | pyrite/utils/errors.py
 
-broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/cli.py | bulk_edges | logs-and-re-raises | 1 | prints the failure and exits 1
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/ftm.py | import_ftm | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/investigation_setup.py | build_investigation_status | swallow-to-default | 2 |
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/plugin.py | JournalismInvestigationPlugin._mcp_create_claim | boundary-backstop | 1 | returns an {error} dict to the caller (shape 2)
