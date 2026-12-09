@@ -151,7 +151,7 @@ class OverlaySearchBackend:
             page = fetch(_MERGE_PAGE_SIZE, fetched)
             fetched += len(page)
             for row in page:
-                key = tuple(row.get(field) for field in key_fields)
+                key = tuple(row.get(field, "") for field in key_fields)
                 if key in seen:
                     continue
                 seen.add(key)

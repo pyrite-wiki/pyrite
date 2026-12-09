@@ -21,7 +21,7 @@ def test_all_pages_drops_rows_repeated_by_a_tie():
         return first[-100:] if offset == _MERGE_PAGE_SIZE else []
 
     rows = OverlaySearchBackend._all_pages(fetch)
-    assert len(rows) == _MERGE_PAGE_SIZE
+    assert rows == first
 
 
 def test_all_pages_keeps_rows_distinct_on_the_given_key():
