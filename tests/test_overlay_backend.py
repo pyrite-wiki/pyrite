@@ -30,7 +30,9 @@ def test_all_pages_keeps_rows_distinct_on_the_given_key():
         {"id": "e", "kb_name": "kb", "forward_relation": "r", "prefix": "b"},
     ]
 
-    got = OverlaySearchBackend._all_pages(lambda _limit, _offset: rows, key_fields=("id", "kb_name", "forward_relation", "prefix"))
+    got = OverlaySearchBackend._all_pages(
+        lambda _limit, _offset: rows, key_fields=("id", "kb_name", "forward_relation", "prefix")
+    )
     assert got == rows
 
 
