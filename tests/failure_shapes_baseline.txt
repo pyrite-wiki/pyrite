@@ -42,10 +42,8 @@ http_exception | 1 | pyrite/server/static.py
 
 error_dict | 2 | extensions/encyclopedia/src/pyrite_encyclopedia/plugin.py
 error_dict | 2 | extensions/journalism-investigation/src/pyrite_journalism_investigation/cli.py
-error_dict | 1 | extensions/journalism-investigation/src/pyrite_journalism_investigation/investigation_setup.py
 error_dict | 11 | extensions/journalism-investigation/src/pyrite_journalism_investigation/plugin.py
 error_dict | 10 | extensions/journalism-investigation/src/pyrite_journalism_investigation/promote.py
-error_dict | 2 | extensions/journalism-investigation/src/pyrite_journalism_investigation/queries.py
 error_dict | 29 | extensions/software-kb/src/pyrite_software_kb/plugin.py
 error_dict | 1 | pyrite/cli/__init__.py
 error_dict | 2 | pyrite/cli/entry_commands.py
