@@ -797,7 +797,10 @@ EXTENSION_CLI_CASES = {
     "pyrite wiki quality": _ExtCase(
         "article",
         {"quality": "start", "review_status": "draft"},
-        lambda i: ["wiki", "quality", i],
+        # The set path: it resolves the KB the way the read path does, then writes
+        # the one field (#2322).
+        lambda i: ["wiki", "quality", i, "C"],
+        writes="file",
     ),
     "pyrite social vote": _ExtCase(
         "writeup",
