@@ -24,12 +24,13 @@ links:
 
 # The alpha's supported surface
 
-> **Proposed** (2026-10-02). The maintainer decided the principle: the alpha
+> **Approved** (2026-10-02). The maintainer decided the principle: the alpha
 > supports a small surface (files, the index, search, the CLI, a small core of
-> MCP tools) and marks the rest experimental. **The exact list below is a
-> proposal. Approving it is the maintainer's.** The principle is in the roadmap's
-> release line; this entry places every surface against it, with the evidence
-> for each placement.
+> MCP tools) and marks the rest experimental. The maintainer approved the list
+> below as written on 2026-10-02 (see "Questions for the maintainer"); a column
+> headed "Proposed" is the placement that was approved. The principle is in the
+> roadmap's release line; this entry places every surface against it, with the
+> evidence for each placement.
 
 ## What the words mean
 
@@ -123,7 +124,7 @@ that process, not authorization.
 |---|---|---|
 | REST: 135 operations (111 under `/api`, 19 under `/auth`; measured 2026-09-25) in 24 endpoint modules | experimental. The web UI is its client | `tests/test_api_*`, the characterization goldens, `tests/e2e/test_rest_flow.py`. Not covered by the audit beyond `GET`s |
 | Web UI, single-user parts: entry browse and edit, search, graph, timeline, tags, daily, QA | experimental (**question 2**) | 11 Playwright specs in `web/e2e`; the audit built it from a clone: it needs `npm run build`, and is not in the tag install. Open: "New collection" returns 500 (#480), no delete in the UI (#117), light mode unreadable (#12), "which KB am I in" (#10) |
-| Web UI, multi-user parts: login, register, changes, merge queue, settings for accounts | experimental | the multi-user issue cluster (#544, #517, #518, #516, #539, #540, #521, #565, #404, #572) belongs to 0.26 |
+| Web UI, multi-user parts: login, register, changes, merge queue, settings for accounts | experimental | the multi-user issue cluster (#544, #517, #518, #516, #539, #540, #521, #565, #404, #572) belongs to 0.28 |
 | `/site` static HTML cache and the sitemap (the built-in site generator, [[adr-0023]]) | removed (#953, 2026-10; publishing is an export) | none |
 | AI endpoints (`/api/ai/*`, bring your own key) | experimental | `tests/test_ai_endpoints.py` |
 | Live updates (`/ws`) | experimental | `tests/test_websocket_*` |

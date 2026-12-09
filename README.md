@@ -101,6 +101,8 @@ Your files (git)  →  SQLite index (derived)  →  MCP server / CLI / REST API 
                                           Any AI connects here
 ```
 
+The web UI and `pyrite serve` are experimental in 0.27; see [Web UI](#web-ui). The REST API is experimental in 0.27.
+
 ## MCP Server
 
 Three permission tiers. Each tier includes the tools from lower tiers. Counts below are the core `kb_*`/`task_*` tools only; installed plugins add more per tier (e.g. software-kb adds `sw_adrs`, `sw_backlog`, `sw_create_adr`) — run `pyrite mcp --help` for the live total including plugin tools, generated from the tool registry so it can't drift from what a running server exposes.
@@ -220,12 +222,14 @@ code showing how a Pyrite plugin adds entry types, CLI commands, MCP tools
 and a preset, not supported products. See each extension's `README.md` for
 what it demonstrates.
 
-**EXPERIMENTAL: Unsupported until the 0.28 alpha plugin/API contract.**
+**EXPERIMENTAL: Unsupported until the 0.29 alpha plugin/API contract.**
 The journalism-investigation MCP tools are not a supported product surface.
 
 Tracked issues: [#92](https://github.com/pyrite-wiki/pyrite/issues/92), [#93](https://github.com/pyrite-wiki/pyrite/issues/93), [#94](https://github.com/pyrite-wiki/pyrite/issues/94), and [#98](https://github.com/pyrite-wiki/pyrite/issues/98).
 
 ## Web UI
+
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
 
 Optional SvelteKit 3 + Svelte 5 frontend for browsing, visualization, and oversight:
 
@@ -276,7 +280,7 @@ kb/                  # Pyrite's own KB (ADRs, backlog, components, standards)
 
 **Content negotiation:** REST API responds in JSON, Markdown, CSV, or YAML via `Accept` header. CLI supports `--format`.
 
-**Access control:** REST API supports role-based tier enforcement (read/write/admin) with hashed API keys.
+**Access control:** REST API supports role-based tier enforcement (read/write/admin) with hashed API keys. The REST API is experimental in 0.27.
 
 ## Deploy
 
@@ -398,7 +402,7 @@ pip install "pyrite-journalism-investigation @ git+https://github.com/pyrite-wik
 
 Prefer not to install anything locally? See [Deploy](#deploy) above for
 Docker, one-click cloud (Railway/Render/Fly.io), and self-hosted VPS
-options — or [pyrite.wiki](https://pyrite.wiki) for a public demo.
+options — or [demo.pyrite.wiki](https://demo.pyrite.wiki) for a public demo.
 
 ## Development
 
@@ -435,6 +439,7 @@ pyrite sw conventions    # Coding conventions
 - [Getting Started](docs/getting-started.md) — install, create a KB, connect an AI
 - [Pyrite in 20 minutes](docs/tutorials/pyrite-in-20-minutes.md) — ask Pyrite about itself from the terminal or with Claude Code
 - [A wiki in 20 minutes, at AI speed](docs/tutorials/a-wiki-in-20-minutes.md) — add a KB to a collection and run its research as tickets
+- [Agentic development: give your coding agent a project memory](docs/tutorials/agentic-development.md) — seed a software KB in a code repository and work its backlog with an agent
 - [Upgrading](docs/upgrading.md) — changes to check before updating an existing install
 - [How Pyrite edits your files](docs/how-pyrite-edits-your-files.md) — the file-editing contract
 - [Configuration](docs/configuration.md) — `config.yaml` and every `PYRITE_*` environment variable

@@ -11,7 +11,7 @@ Knowledge-as-Code for you and your agents. Git-native markdown storage with SQLi
 
 ## Key Commands
 
-- `pyrite serve` -- Start web server (API + SPA)
+- `pyrite serve` -- Start web server (API + SPA); experimental in 0.27
 - `pyrite mcp` -- Start MCP server (stdio, write tier)
 - `pyrite search "query"` -- Full-text search across KBs
 - `pyrite get <id>` -- Retrieve entry by ID
