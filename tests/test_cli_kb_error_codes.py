@@ -10,7 +10,10 @@ class's code for the same exception:
 
 `_kb_error`, `_cli_err` and `delete`'s fallback each kept their own
 `isinstance` chain and fell back to `ERROR` for every class the chain did not
-name. All three now read `cli_error_code` (one table, in `pyrite/utils/errors.py`).
+name. All three now read `cli_error_code` (one table, in `pyrite/utils/errors.py`),
+and `_kb_error` keeps its one call-site spelling: `kb remove` of a config KB
+answers `PERMISSION_DENIED`, the code that command shipped with, not the
+class's `KB_PROTECTED` (#2239 does not move a public surface).
 Each site is driven through the real command here, on a `tests._world` world,
 and each asserts the refusal left its KB alone.
 """
@@ -124,11 +127,15 @@ def test_the_cli_refusal_answers_the_exceptions_code(cli_world, tmp_path, site, 
 # ---------------------------------------------------------------------------
 
 
-def test_kb_remove_of_a_config_kb_is_still_kb_protected(cli_world, tmp_path):
+def test_kb_remove_of_a_config_kb_is_still_permission_denied(cli_world, tmp_path):
+    """The public code `kb remove` shipped with: `PERMISSION_DENIED`, not the
+    class's `KB_PROTECTED`, and the registry row stays."""
     world = _world(cli_world, tmp_path)
+    before = _registry(world)
     result = world.cli("kb", "remove", WRITABLE, "--force")
     assert result.exit_code == 1, result.output
-    assert _code(result) == "KB_PROTECTED"
+    assert _code(result) == "PERMISSION_DENIED"
+    assert _registry(world) == before
 
 
 def test_a_missing_entry_is_still_not_found(cli_world, tmp_path):
@@ -152,6 +159,8 @@ def test_a_plain_value_error_is_still_error():
         ("PyriteError", "INTERNAL_ERROR"),
         # The documented CLI spellings in `_CLI_CODE_OVERRIDES`, not the class's.
         ("EntryNotFoundError", "NOT_FOUND"),
+        # KBProtectedError's class code; `_kb_error` keeps PERMISSION_DENIED
+        # for `kb remove` at its own call site.
         ("KBProtectedError", "KB_PROTECTED"),
         ("KBAlreadyExistsError", "CONFLICT"),
     ],

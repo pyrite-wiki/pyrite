@@ -47,11 +47,12 @@ def _kb_error(exc: Exception, fmt: str = "rich") -> None:
     """Emit a structured error for a caught KB-command exception and exit.
 
     The code is the exception's own, in the CLI's spelling (``cli_error_code``:
-    a duplicate `kb add` is ``CONFLICT``, a config KB `kb remove` refuses is
-    ``PERMISSION_DENIED``); a bare ``ValueError`` stays ``ERROR``. Routes
-    through the shared cli_error so JSON callers get the canonical shape
-    (cli-error-shape-consistency)."""
-    from ..exceptions import public_text
+    a duplicate `kb add` is ``CONFLICT``, a bare ``ValueError`` stays
+    ``ERROR``), with one call-site spelling of its own: a config KB `kb remove`
+    refuses is ``PERMISSION_DENIED``, the answer that command has shipped, not
+    the class's ``KB_PROTECTED``. Routes through the shared cli_error so JSON
+    callers get the canonical shape (cli-error-shape-consistency)."""
+    from ..exceptions import KBProtectedError, public_text
     from ..utils.errors import cli_error, cli_error_code
     from ..utils.kb_files import KB_YAML_REFUSALS
 
@@ -60,7 +61,10 @@ def _kb_error(exc: Exception, fmt: str = "rich") -> None:
         # KB_CONFIG_INVALID's text names the file and the parser's words; it
         # shows its fixed public message, as on every surface (#1547).
         message = public_text(exc)
-    cli_error(message, fmt, error_code=cli_error_code(exc))
+    # `kb remove` has answered PERMISSION_DENIED since it shipped; #2239 gives
+    # every other refusal the class's own code and leaves this surface alone.
+    code = "PERMISSION_DENIED" if isinstance(exc, KBProtectedError) else cli_error_code(exc)
+    cli_error(message, fmt, error_code=code)
 
 
 @kb_app.command("list")

@@ -166,7 +166,9 @@ def cli_error_from(
 # Where the CLI spells a class's code differently (docs/json-contracts.md,
 # "Error codes"): a missing entry is NOT_FOUND, not the class's
 # ENTRY_NOT_FOUND (one override, here, until #610 settles the spelling for
-# every transport at once). One table, read by every CLI refusal helper.
+# every transport at once). One table, read by every CLI refusal helper; a call
+# site that shipped another spelling keeps it there (`_kb_error`'s
+# `kb remove`, which answers PERMISSION_DENIED).
 _CLI_CODE_OVERRIDES = {
     "ENTRY_NOT_FOUND": "NOT_FOUND",
 }
@@ -175,7 +177,12 @@ _CLI_CODE_OVERRIDES = {
 def cli_error_code(exc: BaseException) -> str:
     """The code a CLI refusal answers for ``exc``: its class's own code, in the
     CLI's spelling, and ``ERROR`` for an exception that carries none (a bare
-    ``ValueError``, a transitional case; see ``_refusal_payload``)."""
+    ``ValueError``, a transitional case; see ``_refusal_payload``).
+
+    A call site that shipped another spelling for one class keeps it above this
+    lookup: ``_kb_error`` answers ``PERMISSION_DENIED`` for `kb remove` of a
+    config KB.
+    """
     code = getattr(exc, "error_code", None)
     if not isinstance(code, str) or not code:
         return "ERROR"
