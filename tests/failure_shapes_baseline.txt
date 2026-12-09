@@ -93,10 +93,8 @@ broad_except | extensions/social/src/pyrite_social/hooks.py | after_delete_adjus
 broad_except | extensions/social/src/pyrite_social/hooks.py | after_save_update_counts | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/adr_listing.py | resolve_adr_kb | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/cli.py | sw_migrate_standards | swallow-to-default | 1 |
-broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_context_for_item | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_create_backlog_item | boundary-backstop | 1 | returns an {error} dict to the caller (shape 2)
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_prioritize | boundary-backstop | 1 | puts the failure in an error list or entry of its result
-broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_review_queue | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin.get_orient_supplement | swallow-to-default | 2 |
 broad_except | pyrite/cli/__init__.py | _LazyPluginTyper._mount_plugin_cli | swallow-to-default | 1 |
 broad_except | pyrite/cli/__init__.py | import_entries | boundary-backstop | 1 | reports through the CLI error path
