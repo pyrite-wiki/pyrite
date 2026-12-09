@@ -137,7 +137,7 @@ READ_TOOLS = {
                 },
                 "kb_name": {
                     "type": "string",
-                    "description": "KB name (optional - searches all KBs if not provided)",
+                    "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
                 },
                 "fields": {
                     "type": "array",
@@ -394,7 +394,7 @@ READ_TOOLS = {
                 },
                 "kb_name": {
                     "type": "string",
-                    "description": "KB name (optional - searches all KBs if not provided)",
+                    "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
                 },
                 "body_offset": {
                     "type": "integer",

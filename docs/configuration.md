@@ -1,5 +1,7 @@
 # Configuration
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 Pyrite reads `~/.pyrite/config.yaml` (or `$PYRITE_CONFIG_DIR/config.yaml`), then
 applies `PYRITE_*` environment variables on top. An environment variable always
 wins when it is set. Nothing here is required: a fresh install works with no

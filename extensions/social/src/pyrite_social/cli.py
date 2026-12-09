@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 import typer
 from rich.table import Table
 
+from pyrite.arguments import SOCIAL_VOTE_DIRECTION
+from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.context import ROW_COUNT_MAX, require_entry_kb, require_kb
 from pyrite.cli.output import cli_console
 from pyrite.config import load_config
@@ -16,16 +18,14 @@ console = cli_console()
 @social_app.command("vote")
 def social_vote(
     entry_id: str = typer.Argument(..., help="Entry ID to vote on"),
-    direction: str = typer.Argument("up", help="Vote direction: up or down"),
+    direction: str = typer.Argument(
+        "up", **typer_bounds(SOCIAL_VOTE_DIRECTION), help="Vote direction: up or down"
+    ),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
     user: str = typer.Option("local", "--user", "-u", help="Voter user ID"),
 ):
     """Cast a vote on a writeup."""
     from pyrite.storage.database import PyriteDB
-
-    if direction not in ("up", "down"):
-        console.print("[red]Error:[/red] Direction must be 'up' or 'down'")
-        raise typer.Exit(1)
 
     value = 1 if direction == "up" else -1
     config = load_config()

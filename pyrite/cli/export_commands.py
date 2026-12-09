@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 import typer
 from rich.markup import escape
 
+from pyrite.arguments import EXPORT_BUNDLE, EXPORT_SOURCES
+from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.output import cli_console, path_line
 
 from ..cli.context import cli_context
@@ -80,9 +82,17 @@ def export_collection(
     kb: str = typer.Option(None, "-k", "--kb", help="Knowledge base name"),
     output: Path = typer.Option(Path("./export"), "-o", "--output", help="Output directory"),
     bundle: str = typer.Option(
-        "auto", "--bundle", help="Bundle strategy: auto, none, by-type, single"
+        "auto",
+        "--bundle",
+        **typer_bounds(EXPORT_BUNDLE),
+        help="Bundle strategy: auto, none, by-type, single",
     ),
-    sources: str = typer.Option("public", "--sources", help="Source mode: public, full, redact"),
+    sources: str = typer.Option(
+        "public",
+        "--sources",
+        **typer_bounds(EXPORT_SOURCES),
+        help="Source mode: public, full, redact",
+    ),
     depth: int = typer.Option(
         0, "--depth", min=0, help="Link-following depth (0=no following, 1=direct links, etc.)"
     ),
@@ -121,11 +131,7 @@ def export_collection(
         "by-type": BundleStrategy.BY_TYPE,
         "single": BundleStrategy.SINGLE,
     }
-    bundle_strategy = bundle_map.get(bundle)
-    if bundle_strategy is None:
-        console.print(f"[red]Unknown bundle strategy: {bundle}[/red]")
-        console.print(f"Valid options: {', '.join(bundle_map.keys())}")
-        raise typer.Exit(1)
+    bundle_strategy = bundle_map[bundle]
 
     # Parse source mode
     source_map = {
@@ -133,11 +139,7 @@ def export_collection(
         "full": SourceMode.FULL,
         "redact": SourceMode.REDACT,
     }
-    source_mode = source_map.get(sources)
-    if source_mode is None:
-        console.print(f"[red]Unknown source mode: {sources}[/red]")
-        console.print(f"Valid options: {', '.join(source_map.keys())}")
-        raise typer.Exit(1)
+    source_mode = source_map[sources]
 
     with cli_context(kbs=(kb,), output_format="rich") as (config, db, svc):
         entries: list[Entry] = []

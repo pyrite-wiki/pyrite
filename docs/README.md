@@ -18,7 +18,7 @@ guides solve a task; references describe contracts; explanations describe why.
 
 ## Operators
 
-- [Web UI](web-ui.md) — how-to: how do I sign in and enable AI features?
+- [Web UI](web-ui.md) — how-to: how do I sign in and enable AI features? Experimental in 0.27, with `pyrite serve`.
 - [MCP setup reports](mcp-setup.md) — how-to: what did `pyrite mcp-setup` do, and what do I do when it stopped?
 - [Configuration](configuration.md) — reference: which config keys and environment variables control my installation?
 - [Upgrading](upgrading.md) — how-to: how do I upgrade Pyrite, and what stops working when I do?
