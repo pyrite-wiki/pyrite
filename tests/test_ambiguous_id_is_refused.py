@@ -1054,8 +1054,10 @@ def test_extension_command_refuses_an_id_in_two_kbs(ext_world, name):
 
 #: Shapes a command already answered before #911, so its case is a control:
 #: the three sw writers read every KB's index rows (no KB filter) and found a
-#: lone id anywhere; `wiki quality` looped config.yaml (registry KBs missed);
-#: the read commands refused an absent id (as a miss in KB '').
+#: lone id anywhere; the read commands refused an absent id (as a miss in KB
+#: ''). `wiki quality` is no control: its set path (the case above) wrote
+#: nothing and answered success for any id (#2322), so only its read path (the
+#: two tests after `test_extension_command_refuses_an_id_in_two_kbs`) held.
 _HELD_BEFORE_911 = {
     ("pyrite sw claim", "one"),
     ("pyrite sw claim", "registry"),
@@ -1063,13 +1065,40 @@ _HELD_BEFORE_911 = {
     ("pyrite sw submit", "registry"),
     ("pyrite sw transition", "one"),
     ("pyrite sw transition", "registry"),
-    ("pyrite wiki quality", "one"),
     *(
         (name, "none")
         for name in EXTENSION_CLI_CASES
-        if name not in ("pyrite social vote", "pyrite wiki review", "pyrite sw prioritize")
+        if name
+        not in (
+            "pyrite social vote",
+            "pyrite wiki quality",
+            "pyrite wiki review",
+            "pyrite sw prioritize",
+        )
     ),
 }
+
+
+def _wiki_quality_read(ext_world, entry_id):
+    """`wiki quality <id>` with no level: the read path of the same command."""
+    from pyrite.cli import app
+
+    return CliRunner().invoke(app, ["wiki", "quality", entry_id])
+
+
+@pytest.mark.control(reason="the read path of `wiki quality` already refused this; it was untested")
+def test_wiki_quality_read_refuses_an_id_in_two_kbs(ext_world):
+    result = _wiki_quality_read(ext_world, _ext_ids("pyrite wiki quality")["two"])
+    assert result.exit_code == 1, result.output
+    assert "AMBIGUOUS" in result.output, result.output
+    assert EXT_A in result.output and EXT_B in result.output, result.output
+
+
+@pytest.mark.control(reason="the read path of `wiki quality` already refused this; it was untested")
+def test_wiki_quality_read_refuses_an_absent_id(ext_world):
+    result = _wiki_quality_read(ext_world, _ext_ids("pyrite wiki quality")["none"])
+    assert result.exit_code == 1, result.output
+    assert "not found" in result.output.lower(), result.output
 
 
 def _ext_params(regimes):

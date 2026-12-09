@@ -43,8 +43,7 @@ def test_setting_a_level_changes_only_the_quality_line(world):
     assert result.exit_code == 0, result.output
     assert "Quality for sample-article set to C" in result.output
     after = _on_disk(world).splitlines()
-    assert [line for line in after if line not in before] == ["quality: C"]
-    assert [line for line in before if line not in after] == ["quality: stub"]
+    assert after == ["quality: C" if line == "quality: stub" else line for line in before]
 
 
 def test_the_level_that_was_set_is_the_level_that_is_read_back(world):
@@ -73,6 +72,7 @@ def test_an_unknown_level_is_a_usage_error_and_nothing_is_written(world):
     result = world.cli("wiki", "quality", "sample-article", "bogus", "-k", KB)
 
     assert result.exit_code == 2, result.output
+    assert "USAGE_ERROR" in result.output
     for level in ("stub", "start", "C", "B", "GA", "FA"):
         assert level in result.output
     assert _on_disk(world) == before
@@ -84,5 +84,8 @@ def test_a_level_the_article_does_not_qualify_for_is_refused_and_nothing_is_writ
     result = world.cli("wiki", "quality", "sample-article", "GA", "-k", KB)
 
     assert result.exit_code == 1, result.output
+    assert "SCHEMA_VIOLATION" in result.output
+    assert "ga_min_sources" in result.output
+    assert "at least 3 sources" in result.output
     assert "set to" not in result.output
     assert _on_disk(world) == before
