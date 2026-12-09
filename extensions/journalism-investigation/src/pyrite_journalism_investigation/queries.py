@@ -295,7 +295,7 @@ def query_evidence_chain(
         return {
             "error": f"Claim '{claim_id}' not found",
             "error_code": "ENTRY_NOT_FOUND",
-            "suggestion": "Check the claim ID and KB name, or list the KB's claims",
+            "suggestion": "Check the claim ID and KB name, or call investigation_claims to list the KB's claims",
         }
 
     meta = parse_meta(claim)
