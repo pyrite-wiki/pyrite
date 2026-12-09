@@ -10,6 +10,30 @@ from pyrite.storage.backends.overlay_backend import OverlaySearchBackend, Worktr
 from pyrite.storage.database import PyriteDB
 
 
+def test_all_pages_drops_rows_repeated_by_a_tie():
+    from pyrite.storage.backends.overlay_backend import _MERGE_PAGE_SIZE
+
+    first = [{"id": f"e{i}", "kb_name": "kb"} for i in range(_MERGE_PAGE_SIZE)]
+
+    def fetch(_limit: int, offset: int):
+        if offset == 0:
+            return first
+        return first[-100:] if offset == _MERGE_PAGE_SIZE else []
+
+    rows = OverlaySearchBackend._all_pages(fetch)
+    assert len(rows) == _MERGE_PAGE_SIZE
+
+
+def test_all_pages_keeps_rows_distinct_on_the_given_key():
+    rows = [
+        {"id": "e", "kb_name": "kb", "forward_relation": "r", "prefix": "a"},
+        {"id": "e", "kb_name": "kb", "forward_relation": "r", "prefix": "b"},
+    ]
+
+    got = OverlaySearchBackend._all_pages(lambda _limit, _offset: rows, key_fields=("id", "kb_name", "forward_relation", "prefix"))
+    assert got == rows
+
+
 def _make_db(path: Path) -> PyriteDB:
     """Create a PyriteDB at the given path."""
     return PyriteDB(path)

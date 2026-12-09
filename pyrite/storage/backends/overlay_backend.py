@@ -134,12 +134,28 @@ class OverlaySearchBackend:
         return [r for r in rows if (r.get(id_field), r.get(kb_field)) not in dead]
 
     @staticmethod
-    def _all_pages(fetch: Callable[[int, int], list[dict[str, Any]]]) -> list[dict[str, Any]]:
-        """Every row ``fetch(limit, offset)`` can return, one page at a time."""
+    def _all_pages(
+        fetch: Callable[[int, int], list[dict[str, Any]]],
+        key_fields: tuple[str, ...] = ("id", "kb_name"),
+    ) -> list[dict[str, Any]]:
+        """Every row ``fetch(limit, offset)`` can return, one page at a time.
+
+        A half's sort can tie (search ranks, backlinks without an ORDER BY),
+        so two offset pages may repeat a row or skip one. Offsets count fetched
+        rows, not kept rows, and repeats are dropped on ``key_fields``.
+        """
         rows: list[dict[str, Any]] = []
+        seen: set[tuple[Any, ...]] = set()
+        fetched = 0
         while True:
-            page = fetch(_MERGE_PAGE_SIZE, len(rows))
-            rows.extend(page)
+            page = fetch(_MERGE_PAGE_SIZE, fetched)
+            fetched += len(page)
+            for row in page:
+                key = tuple(row.get(field) for field in key_fields)
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(row)
             if len(page) < _MERGE_PAGE_SIZE:
                 return rows
 
@@ -396,7 +412,8 @@ class OverlaySearchBackend:
             self._all_pages(
                 lambda page, at, half=half: half.get_backlinks(
                     entry_id, kb_name, limit=page, offset=at, readable_kbs=readable_kbs
-                )
+                ),
+                key_fields=("id", "kb_name", "forward_relation", "prefix"),
             )
             for half in (self._main, self._diff)
         )
