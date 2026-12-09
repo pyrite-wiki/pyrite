@@ -14,8 +14,11 @@ Patterns in `paths`: a pattern without `::` names a test file path; one with
 `::` matches a pytest node id (`*` is the only wildcard, brackets are literal).
 `data_paths` lists non-test baseline or golden data files/directories governed
 by the same rule. `tests/test_pins_surface.py` checks that every listed path
-exists, every `@pytest.mark.guard` file is under `guards`, and every entry in
-`scripts/check_ratchets_only_shrink.py`'s `REGISTRY` is under `ratchet_tables`.
+exists, `guards` matches every `@pytest.mark.guard` file exactly, every entry
+in `scripts/check_ratchets_only_shrink.py`'s `REGISTRY` is under
+`ratchet_tables`, and every characterization test is under `goldens`.
+`source_reading` is a curated subset of source-reading contract tests until
+#2113 completes the classification.
 """
 
 from __future__ import annotations
@@ -49,7 +52,6 @@ GUARDS = PinKind(
         "tests/test_cli_help_assertions_are_plain.py",
         "tests/test_experimental_surface.py",
         "tests/test_production_wiring_guard.py",
-        "tests/test_test_affected.py",
         "tests/test_test_rules.py",
         "tests/test_tests_drive_the_surface_not_the_mock.py",
     ),
@@ -61,8 +63,10 @@ RATCHET_TABLES = PinKind(
     rule=(
         "Rows may only be removed and counts only lowered (ADR-0054: a PR is "
         "held to the upper bound and the weekly tighten job trims slack). "
-        "Adding a row or raising a bound requires a `Ratchet-raise:` trailer "
-        "and maintainer approval."
+        "For lists and text baselines in scripts/check_ratchets_only_shrink.py::REGISTRY, "
+        "adding a row or raising a bound requires a `Ratchet-raise:` trailer; "
+        "do not add rows to shrink-only baselines (such as "
+        "tests/experimental_known_failures.txt) without review."
     ),
     paths=(
         "tests/test_a_failure_is_never_a_success.py",
@@ -76,16 +80,13 @@ RATCHET_TABLES = PinKind(
         "tests/test_git_argv_values_follow_end_of_options.py",
         "tests/test_index_rows_have_one_shape.py",
         "tests/test_kb_names_resolve_once.py",
-        "tests/test_kb_reads_are_one_function.py",
         "tests/test_layer_boundaries.py",
         "tests/test_network_calls_borrow_nothing.py",
         "tests/test_production_wiring_guard.py",
         "tests/test_program_output_is_logged_not_returned.py",
-        "tests/test_ratchet_lists_are_registered.py",
         "tests/test_read_scoping_is_structural.py",
         "tests/test_reader_reads_where_the_writer_writes.py",
         "tests/test_response_text_is_pyrites.py",
-        "tests/test_server_paths_are_placed_by_one_constructor.py",
         "tests/test_services_use_raw_cursor.py",
         "tests/test_storage_never_imports_services.py",
         "tests/test_tests_drive_the_surface_not_the_mock.py",
@@ -124,7 +125,7 @@ GOLDENS = PinKind(
 
 SOURCE_READING = PinKind(
     name="source_reading",
-    title="Source-reading contract tests",
+    title="Source-reading contract tests (curated subset until #2113)",
     rule=(
         "Never weaken; these pin structural, packaging, documentation, and "
         "process contracts by reading the repository source. If one blocks a "
@@ -150,6 +151,7 @@ SOURCE_READING = PinKind(
         "tests/test_frontmatter_splitter.py",
         "tests/test_http_clients_borrow_nothing.py",
         "tests/test_import_cycles.py",
+        "tests/test_kb_reads_are_one_function.py",
         "tests/test_kb_repo_git_commands_are_hardened.py",
         "tests/test_kb_repository_writes_pass_the_read_only_guard.py",
         "tests/test_known_cloud_failures.py",
@@ -161,11 +163,14 @@ SOURCE_READING = PinKind(
         "tests/test_public_message_logged_once.py",
         "tests/test_public_text_names_no_private_issue.py",
         "tests/test_publish_workflow_separation.py",
+        "tests/test_ratchet_lists_are_registered.py",
         "tests/test_readme_facts.py",
         "tests/test_readme_install_tag.py",
         "tests/test_readme_mcp_tool_table.py",
         "tests/test_role_ladder_has_one_home.py",
+        "tests/test_server_paths_are_placed_by_one_constructor.py",
         "tests/test_task_file_writes_pass_the_holder_rule.py",
+        "tests/test_test_affected.py",
         "tests/test_tooling_surface.py",
         "tests/test_untrusted_yaml_is_bounded.py",
         "tests/test_version_consistency.py",

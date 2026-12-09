@@ -64,10 +64,11 @@ wrong most often:
   choice and your recommendation on the issue or PR and wait. Do not decide
   it in the code.
 - **Stop at a test you are told not to edit.** `tests/pins_surface.py` lists
-  every protected test and baseline by kind (guards, ratchet tables, goldens
-  and schema snapshots, and source-reading contract tests) with the edit each
-  kind allows. If one blocks you, say so on the PR and ask; never weaken it to
-  pass.
+  protected tests and baselines by kind (all guards, ratchet tables, and
+  goldens/schema snapshots, plus a curated subset of source-reading contract
+  tests until #2113) with the edit each kind allows; they are protected because
+  they catch exactly the change you are making. If one blocks you, say so on
+  the PR and ask; never weaken it to pass.
 - **Keep the tests you did not come to change.** Deleting or rewriting an
   existing test outside your fix gets the PR sent back, even when the suite
   passes. A failing old test means your change broke what it pins, or the issue

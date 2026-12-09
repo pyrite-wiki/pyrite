@@ -86,16 +86,19 @@ class TestPinsSurfaceList:
     @TEST_SIDE
     def test_every_guard_file_is_listed_under_guards(self):
         live_guards = _files_with_guard_marker()
+        assert live_guards, "AST scan found no @pytest.mark.guard files"
         listed = {pins_surface.path_part(p) for p in pins_surface.GUARDS.paths}
-        assert live_guards <= listed, (
-            "a @pytest.mark.guard file is missing from tests/pins_surface.py GUARDS:\n  "
-            + "\n  ".join(sorted(live_guards - listed))
+        assert live_guards == listed, (
+            "tests/pins_surface.py GUARDS drifted from live @pytest.mark.guard files:\n"
+            f"  missing: {sorted(live_guards - listed)}\n"
+            f"  stale:   {sorted(listed - live_guards)}"
         )
         assert "tests/test_production_wiring_guard.py" in listed
 
     @TEST_SIDE
     def test_every_registered_ratchet_is_listed_under_ratchet_tables(self):
         registered_paths = {path for path, _ in crs.REGISTRY}
+        assert registered_paths, "scripts/check_ratchets_only_shrink.py REGISTRY is empty"
         listed = {
             pins_surface.path_part(p)
             for p in (*pins_surface.RATCHET_TABLES.paths, *pins_surface.RATCHET_TABLES.data_paths)
@@ -111,8 +114,9 @@ class TestPinsSurfaceList:
     def test_every_characterization_test_is_listed_under_goldens(self):
         char_tests = {
             p.relative_to(REPO).as_posix()
-            for p in (REPO / "tests" / "characterization").glob("test_*.py")
+            for p in (REPO / "tests" / "characterization").rglob("test_*.py")
         }
+        assert char_tests, "no characterization test files found under tests/characterization/"
         listed = {pins_surface.path_part(p) for p in pins_surface.GOLDENS.paths}
         assert char_tests <= listed, (
             "a characterization test is missing from tests/pins_surface.py GOLDENS:\n  "

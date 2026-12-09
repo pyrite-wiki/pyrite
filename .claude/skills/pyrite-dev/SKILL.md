@@ -115,11 +115,12 @@ Code that is right can still break these, so they carry rules of their own:
   description and input schema, the other surfaces, `docs/json-contracts.md`,
   the goldens, a changelog fragment (CONTRIBUTING, "Regenerating goldens").
 - **A test you are told not to edit stops you.** `tests/pins_surface.py` lists
-  every protected test and baseline by kind (guards, ratchet tables, goldens
-  and schema snapshots, and source-reading contract tests) with the edit each
-  kind allows. If one blocks you, say so on the PR and ask; never weaken it to
-  pass. The maintainer may let you remove one entry; that is their call, not
-  yours.
+  protected tests and baselines by kind (all guards, ratchet tables, and
+  goldens/schema snapshots, plus a curated subset of source-reading contract
+  tests until #2113) with the edit each kind allows; they are protected because
+  they catch exactly the change you are making. If one blocks you, say so on
+  the PR and ask; never weaken it to pass. The maintainer may let you remove
+  one entry; that is their call, not yours.
 
 ## Proposing instead of building
 

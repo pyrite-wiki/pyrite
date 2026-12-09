@@ -656,10 +656,10 @@ Adding a guard: mark each scanning function `@pytest.mark.guard`, add it to
 `tests/pins_surface.py` and the table above, and keep it cheap (these run on
 every push that touches a test).
 
-`tests/pins_surface.py` is the complete list of protected tests and baseline
-files across all four kinds — guards, ratchet tables (and their shrink-only
-baselines), goldens and schema snapshots, and source-reading contract tests —
-along with the edit each kind allows.
+`tests/pins_surface.py` lists protected tests and baseline files across all four
+kinds — all guards, ratchet tables (and their shrink-only baselines), goldens
+and schema snapshots, plus a curated subset of source-reading contract tests
+(to be completed in #2113) — along with the edit each kind allows.
 
 ### Regenerating goldens
 
