@@ -4680,15 +4680,18 @@
   },
   "task_claim | write_key | no-default-role-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-write_key-no-default-role-kb' not found in KB 'no-default-role-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-write_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_claim | write_key | private-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-write_key-private-kb' not found in KB 'private-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-write_key-private-kb' not found in KB 'private-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_claim | write_key | readable-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-write_key-readable-kb' not found in KB 'readable-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-write_key-readable-kb' not found in KB 'readable-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_create | write_key | missing-kb": {
     "did_you_mean": [],
@@ -4856,15 +4859,18 @@
   },
   "task_start | write_key | no-default-role-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-write_key-no-default-role-kb' not found in KB 'no-default-role-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-write_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_start | write_key | private-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-write_key-private-kb' not found in KB 'private-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-write_key-private-kb' not found in KB 'private-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_start | write_key | readable-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-write_key-readable-kb' not found in KB 'readable-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-write_key-readable-kb' not found in KB 'readable-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_status | write_key | missing-kb": {
     "did_you_mean": [],

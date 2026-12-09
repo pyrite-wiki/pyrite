@@ -4680,15 +4680,18 @@
   },
   "task_claim | admin_key | no-default-role-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_claim | admin_key | private-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-private-kb' not found in KB 'private-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-private-kb' not found in KB 'private-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_claim | admin_key | readable-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-readable-kb' not found in KB 'readable-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-readable-kb' not found in KB 'readable-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_create | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -4856,15 +4859,18 @@
   },
   "task_start | admin_key | no-default-role-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_start | admin_key | private-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-private-kb' not found in KB 'private-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-private-kb' not found in KB 'private-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_start | admin_key | readable-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-readable-kb' not found in KB 'readable-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-readable-kb' not found in KB 'readable-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_status | admin_key | missing-kb": {
     "did_you_mean": [],
