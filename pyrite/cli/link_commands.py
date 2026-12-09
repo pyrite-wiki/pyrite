@@ -12,6 +12,7 @@ longer click's to raise.
 
 from __future__ import annotations
 
+import json
 import sys
 
 import typer
@@ -203,6 +204,10 @@ def links_bulk_create(
                 # The rows the service answered, on the item they belong to
                 # (#1381 review): a bulk caller fixes fields, not prose.
                 item["errors"] = r["errors"]
+        if r.get("warnings"):
+            # A relation nobody declared is reported on the row, not refused
+            # (#1274): the batch still writes it.
+            item["warnings"] = r["warnings"]
         items.append(item)
 
     def rich(console: Console, data: dict) -> None:
@@ -222,6 +227,13 @@ def links_bulk_create(
         for item in data["results"]:
             if item["status"] == "failed":
                 console.print(f"  [red]Link {item['index']}: {item['error']}[/red]")
+        # A diagnostic, not the result: stderr, so stdout holds only the
+        # result lines, as `pyrite link` does for its warning (#1274, #590).
+        for item in data["results"]:
+            for warning in item.get("warnings", []):
+                cli_console(stderr=True).print(
+                    "[yellow]Warning:[/yellow]", json.dumps(warning, default=str)
+                )
 
     # The batch rule: none failed is done, some of each partial, none done nothing.
     return Outcome.from_counts(

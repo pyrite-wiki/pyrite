@@ -640,9 +640,13 @@ def register_entry_commands(app: typer.Typer) -> None:
             # Add links after creation
             linked: list[dict] = []
             failed_links: list[dict] = []
+            link_warnings: list[dict] = []
             for target, relation in link_specs:
                 try:
-                    svc.add_link(entry.id, kb_name, target, relation)
+                    link_result = svc.add_link(entry.id, kb_name, target, relation)
+                    # A relation nobody declared is reported, not refused
+                    # (#1274): it joins the write's own warnings below.
+                    link_warnings.extend(link_result.get("warnings", []))
                     linked.append({"target": target, "relation": relation})
                 except (PyriteError, ValueError) as e:
                     # The entry is kept (maintainer, 2026-10-02), so a retry of the
@@ -661,8 +665,8 @@ def register_entry_commands(app: typer.Typer) -> None:
             "entry_id": entry.id,
             "entry_type": entry.entry_type,
         }
-        if written.warnings:
-            data["warnings"] = written.warnings
+        if written.warnings or link_warnings:
+            data["warnings"] = list(written.warnings) + link_warnings
         if link:
             data["linked"] = linked
             data["failed_links"] = failed_links
@@ -1089,6 +1093,7 @@ def register_entry_commands(app: typer.Typer) -> None:
 
         links: list[dict] = []
         failed: list[dict] = []
+        warnings: list[dict] = []
 
         with cli_context(
             kbs=(
@@ -1105,6 +1110,9 @@ def register_entry_commands(app: typer.Typer) -> None:
                 note=note,
                 allow_dangling=allow_dangling,
             )
+            # A relation nobody declared is reported, not refused (#1274):
+            # the warning rides the result in JSON and goes to stderr in rich.
+            warnings.extend(result.get("warnings", []))
             tkb = target_kb or kb_name
             # `result["relation"]` is what is actually on disk, not the
             # caller's own `relation` argument -- on a no-op (already
@@ -1168,14 +1176,22 @@ def register_entry_commands(app: typer.Typer) -> None:
                             "resolved": inv_result["resolved"],
                         }
                     )
+                    # The inverse is always declared or `related_to` (#527),
+                    # so this is empty in practice; carried generically.
+                    warnings.extend(inv_result.get("warnings", []))
 
         def rich(console: Console, data: dict) -> None:
+            # A diagnostic, not the result: stderr, so stdout holds only the
+            # result lines, as the --bidi notice does (#590).
+            _print_warnings(cli_console(stderr=True), data.get("warnings", []))
             for link in data["links"]:
                 _report_link(console, link)
             for problem in data.get("failed", []):
                 console.print(escape(problem["error"]), soft_wrap=True, style="red")
 
         data: dict[str, Any] = {"links": links}
+        if warnings:
+            data["warnings"] = warnings
         if failed:
             data["failed"] = failed
         return (Outcome.partial if failed else Outcome.done)(data, rich=rich)
