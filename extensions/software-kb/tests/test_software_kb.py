@@ -4324,6 +4324,88 @@ class TestContextForItemCLI:
             finally:
                 db.close()
 
+    def test_damaged_index_prints_cli_error_without_traceback(self, tmp_path, monkeypatch):
+        """sw context-for-item on a damaged index prints CLI error shape, no traceback (#2313)."""
+        import sqlite3
+
+        import yaml
+        from typer.testing import CliRunner
+
+        import pyrite.config as config_module
+        from pyrite.cli import app
+        from pyrite.exceptions import INTERNAL_PUBLIC_MESSAGE
+        from pyrite.storage.database import PyriteDB
+
+        home = tmp_path / "home"
+        config_dir = tmp_path / "config"
+        data_dir = tmp_path / "data"
+        kb_dir = tmp_path / "kb"
+        for d in (home, config_dir, data_dir, kb_dir):
+            d.mkdir(parents=True)
+
+        db_path = data_dir / "index.db"
+        (kb_dir / "kb.yaml").write_text(
+            "name: test\nkb_type: software\ndescription: Test KB\n",
+            encoding="utf-8",
+        )
+        (config_dir / "config.yaml").write_text(
+            yaml.safe_dump(
+                {
+                    "knowledge_bases": [
+                        {"name": "test", "path": str(kb_dir), "kb_type": "software"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("PYRITE_CONFIG_DIR", str(config_dir))
+        monkeypatch.setenv("PYRITE_DATA_DIR", str(data_dir))
+        monkeypatch.setattr(config_module, "CONFIG_DIR", config_dir)
+        monkeypatch.setattr(config_module, "CONFIG_FILE", config_dir / "config.yaml")
+
+        db = PyriteDB(db_path)
+        try:
+            db._raw_conn.execute(
+                "INSERT INTO kb (name, path, kb_type) VALUES (?, ?, ?)",
+                ("test", str(kb_dir), "software"),
+            )
+            db._raw_conn.execute(
+                "INSERT INTO entry (id, kb_name, entry_type, title, body, status, priority, assignee, metadata, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "item-1",
+                    "test",
+                    "backlog_item",
+                    "Damaged Index Item",
+                    "Body",
+                    "in_progress",
+                    None,
+                    None,
+                    json.dumps({"kind": "feature", "status": "in_progress"}),
+                    "2026-01-01T00:00:00",
+                    "2026-01-01T00:00:00",
+                ),
+            )
+            db._raw_conn.execute("DROP TABLE review")
+            db._raw_conn.commit()
+        finally:
+            db.close()
+
+        result = CliRunner().invoke(app, ["sw", "context-for-item", "item-1", "-k", "test"])
+
+        assert result.exit_code != 0
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        assert "Traceback" not in result.output
+        assert "no such table" not in result.output
+        assert result.output.strip().startswith("{"), f"Unexpected output: {result.output!r}"
+        payload = json.loads(result.output)
+        assert payload["error_code"] == "INTERNAL"
+        assert payload["retryable"] is True
+        assert payload["error"] == INTERNAL_PUBLIC_MESSAGE
+        assert not isinstance(result.exception, sqlite3.OperationalError)
+
 
 # =========================================================================
 # TestBacklogItemRank
