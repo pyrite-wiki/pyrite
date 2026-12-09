@@ -168,6 +168,34 @@ def cli_error_from(
 _CLI_CODE_OVERRIDES = {"ENTRY_NOT_FOUND": "NOT_FOUND"}
 
 
+def cli_error_from_dict(
+    result: dict[str, Any],
+    output_format: str = "rich",
+) -> None:
+    """Render a handler's ``{"error": ...}`` dict in the CLI's error shape and exit 1.
+
+    Reads ``error_code`` (defaulting to ``"ERROR"`` and mapping via
+    ``_CLI_CODE_OVERRIDES`` so ``ENTRY_NOT_FOUND`` becomes ``NOT_FOUND``),
+    ``suggestion``, and ``retryable`` from ``result``, and forwards any other
+    keys as ``extra``. Always raises ``typer.Exit(1)`` (via ``cli_error``).
+    """
+    raw_code = result.get("error_code") or "ERROR"
+    code = _CLI_CODE_OVERRIDES.get(raw_code, raw_code)
+    extra = {
+        k: v
+        for k, v in result.items()
+        if k not in ("error", "error_code", "suggestion", "retryable")
+    }
+    cli_error(
+        result["error"],
+        output_format,
+        error_code=code,
+        suggestion=result.get("suggestion"),
+        retryable=bool(result.get("retryable", False)),
+        extra=extra or None,
+    )
+
+
 def _refusal_payload(exc: BaseException) -> dict[str, Any]:
     """The error shape of a refusal a command on the contract raised.
 

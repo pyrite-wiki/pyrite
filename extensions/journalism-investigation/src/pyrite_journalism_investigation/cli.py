@@ -13,6 +13,7 @@ from pyrite.cli.output import cli_console, output_format_choice, path_line
 from pyrite.cli.search_commands import _iso_date
 from pyrite.config import load_config
 from pyrite.exceptions import QueryTooLongError
+from pyrite.utils.errors import cli_error_from_dict
 
 from .plugin import _EXPERIMENTAL_NOTICE, JournalismInvestigationPlugin
 
@@ -47,9 +48,9 @@ console = cli_console()
 
 def _emit_json_result(result: dict) -> None:
     """Render a result and preserve the failure exit status."""
-    typer.echo(json_mod.dumps(result, indent=2))
     if "error" in result:
-        raise typer.Exit(1)
+        cli_error_from_dict(result, "json")
+    typer.echo(json_mod.dumps(result, indent=2))
 
 
 def _get_plugin_with_db(*kbs: object, output_format: str = "rich"):
@@ -319,15 +320,12 @@ def network(
     try:
         result = plugin._mcp_network({"entry_id": entry_id, "kb_name": kb_name})
 
+        if "error" in result:
+            cli_error_from_dict(result, "json" if output_json else "rich")
+
         if output_json:
             typer.echo(json_mod.dumps(result, indent=2))
-            if "error" in result:
-                raise typer.Exit(1)  # the answer is an error: say so in the exit (#526)
             return
-
-        if "error" in result:
-            console.print(f"[red]Error:[/red] {result['error']}")
-            raise typer.Exit(1)
 
         console.print(f"[bold]{result['center']['title']}[/bold] ({entry_id})")
         console.print()
@@ -360,15 +358,12 @@ def evidence_chain(
     try:
         result = plugin._mcp_evidence_chain({"claim_id": claim_id, "kb_name": kb_name})
 
+        if "error" in result:
+            cli_error_from_dict(result, "json" if output_json else "rich")
+
         if output_json:
             typer.echo(json_mod.dumps(result, indent=2))
-            if "error" in result:
-                raise typer.Exit(1)  # the answer is an error: say so in the exit (#526)
             return
-
-        if "error" in result:
-            console.print(f"[red]Error:[/red] {result['error']}")
-            raise typer.Exit(1)
 
         claim = result["claim"]
         console.print(f"[bold]Claim:[/bold] {claim['title']}")
@@ -616,8 +611,7 @@ def start_investigation(
             return
 
         if "error" in result:
-            console.print(f"[red]Error:[/red] {result['error']}")
-            raise typer.Exit(1)
+            cli_error_from_dict(result, "rich")
 
         console.print(f"[green]Created investigation:[/green] {result['created']}")
         console.print(f"  Title: {result['title']}")
@@ -1203,8 +1197,7 @@ def promote_claim(
             return
 
         if "error" in result:
-            console.print(f"[red]Error:[/red] {result['error']}")
-            raise typer.Exit(1)
+            cli_error_from_dict(result, "rich")
 
         if dry_run:
             console.print("[bold]Dry run — no entry created[/bold]")
