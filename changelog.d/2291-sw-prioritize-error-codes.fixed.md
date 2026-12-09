@@ -1,0 +1,1 @@
+- Return machine-readable error codes for `sw_prioritize` refusals and individual batch failures (#2291).

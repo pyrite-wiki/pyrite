@@ -312,7 +312,7 @@ spellings remain part of the contract until their callers are migrated.
 | `UPDATE_FAILED` | The requested update failed. | Read the entry and inspect the server log before retrying. |
 | `DELETE_FAILED` | The requested deletion failed. | Check whether the entry still exists and inspect the server log. |
 | `LINK_FAILED` | The requested link could not be added. | Check both entries and whether the link already exists. |
-| `OPERATION_FAILED` | A schema or git operation failed without a more specific code. | Follow the error's advice and inspect the server log. |
+| `OPERATION_FAILED` | A schema or git operation or a `sw_prioritize` batch update failed without a more specific code. | Follow the error's advice and inspect the server log. |
 | `INTERNAL` | An unexpected handler failure occurred. The message is always `Internal error; the server log has the details.` (`INTERNAL_PUBLIC_MESSAGE`, below). | Ask the operator to inspect the server log. |
 
 **A fault's own text is never sent to a network caller.** When an exception
@@ -363,6 +363,17 @@ git's output, and the bytes of a KB the caller cannot read. An OS error is
 named by the C library's text for its code (`Permission denied`), never by the
 exception's own `strerror`. The search `warnings` name a sqlite-vec load
 failure by its class and the remedy; its text reaches the local process only.
+
+### `sw_prioritize` failures
+
+The MCP tool returns `ENTRY_NOT_FOUND` when the requested `after` or `before`
+anchor is missing. It returns `VALIDATION_FAILED` when a batch does not fit
+before the anchor or the request does not specify a batch or relative position.
+These refusals carry `error` and `error_code` at the top level.
+
+A failed batch item has `id`, `error` and `error_code` in the `updated` list.
+It carries the update exception's code, with `OPERATION_FAILED` as the default
+for exceptions without a code.
 
 ## Write refusals (create, import, update)
 
