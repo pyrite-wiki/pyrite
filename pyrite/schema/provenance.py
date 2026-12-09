@@ -304,6 +304,34 @@ def known_inverse_relation(relation: str) -> str | None:
     return declared["inverse"] if declared else None
 
 
+def relation_warning(relation: str) -> dict[str, Any] | None:
+    """The warning for a link written with an undeclared relation (#1274).
+
+    Returns ``{"code": "UNDECLARED_RELATION", "relation", "declared",
+    "message"}`` when ``relation`` is not in the declared vocabulary (core
+    plus installed plugins), else None. The one place the rule lives: every
+    link writer calls it through ``KBService.add_link`` / ``add_links``.
+
+    Matching is exact and case-sensitive: ``Implements`` is not
+    ``implements``. The alias ``related`` resolves to ``related_to`` and
+    draws no warning. ``declared`` is the sorted global vocabulary, so the
+    caller can name what is available.
+    """
+    canonical = RELATIONSHIP_ALIASES.get(relation, relation)
+    if canonical in get_all_relationship_types():
+        return None
+    declared = sorted(get_all_relationship_types())
+    return {
+        "code": "UNDECLARED_RELATION",
+        "relation": relation,
+        "declared": declared,
+        "message": (
+            f"Relation '{relation}' is not a declared relationship type. "
+            f"Declared relations: {', '.join(declared)}."
+        ),
+    }
+
+
 def get_inverse_relation(relation: str) -> str:
     """Get the inverse of a relationship type.
 

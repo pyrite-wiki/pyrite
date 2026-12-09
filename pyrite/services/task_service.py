@@ -218,16 +218,20 @@ class TaskService:
 
         linked: list[dict[str, Any]] = []
         failed_links: list[dict[str, Any]] = []
+        link_warnings: list[dict[str, Any]] = []
         for l in parsed_links:
             target = l["target"]
             relation = l["relation"]
             try:
-                self.kb_svc.add_link(
+                link_result = self.kb_svc.add_link(
                     entry.id,
                     kb_name,
                     target,
                     relation=relation,
                 )
+                # A relation nobody declared is reported, not refused (#1274):
+                # it joins the write's own warnings below.
+                link_warnings.extend(link_result.get("warnings", []))
                 linked.append({"target": target, "relation": relation})
             except (PyriteError, ValueError) as e:
                 failed_links.append(
@@ -253,8 +257,8 @@ class TaskService:
         if links is not None:
             result["linked"] = linked
             result["failed_links"] = failed_links
-        if written.warnings:
-            result["warnings"] = written.warnings
+        if written.warnings or link_warnings:
+            result["warnings"] = list(written.warnings) + link_warnings
         return result
 
     def update_task(
