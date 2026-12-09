@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 import typer
 from rich.table import Table
 
+from pyrite.arguments import WIKI_REVIEW_ACTION
+from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.context import require_entry_kb, require_kb
 from pyrite.cli.output import cli_console
 from pyrite.config import load_config
@@ -16,17 +18,15 @@ console = cli_console()
 @wiki_app.command("review")
 def wiki_review(
     entry_id: str = typer.Argument(..., help="Article entry ID"),
-    action: str = typer.Argument(..., help="Action: approve, reject, or comment"),
+    action: str = typer.Argument(
+        ..., **typer_bounds(WIKI_REVIEW_ACTION), help="Action: approve, reject, or comment"
+    ),
     comment: str = typer.Option("", "--comment", "-c", help="Review comment"),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
     user: str = typer.Option("local", "--user", "-u", help="Reviewer ID"),
 ):
     """Submit a review for an article."""
     from pyrite.storage.database import PyriteDB
-
-    if action not in ("approve", "reject", "comment"):
-        console.print("[red]Error:[/red] Action must be 'approve', 'reject', or 'comment'")
-        raise typer.Exit(1)
 
     config = load_config()
 
