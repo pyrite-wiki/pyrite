@@ -2701,10 +2701,13 @@ line `# Search: q (0 results)`; under a projection it is an empty string. Withou
 `--fields`, each format keeps its existing rendering.
 
 Rich renders field names and values literally, without interpreting markup. It
-is for people: its width is the console's. Rich takes it from the terminal even
-when stdout is piped (stdin or stderr being a terminal is enough), uses 80 when no
-standard stream is a terminal, and lets `COLUMNS` override both. Scripts should
-use `json`, `yaml` or `csv`. At that width
+is for people: its width is the console's, sized from the terminal when stdout
+is a terminal and overridden by an explicit `COLUMNS`. When stdout is not a
+terminal (piped or redirected) and `COLUMNS` is unset, Pyrite widens the
+console to a finite width (`10,000` columns, well past ordinary tables) so
+tables do not squeeze columns blank or fall back to the narrow stacked layout
+simply because stdout is not a terminal (#1866).
+Scripts should use `json`, `yaml` or `csv`. At the console's width
 it prints a table when the `id` column at its widest id, every header, and the
 widest character of each column fit whole (measured in terminal cells, so a
 wide character counts 2); long values fold onto further lines. When they do not

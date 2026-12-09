@@ -5,6 +5,8 @@ from datetime import UTC, datetime
 import typer
 from rich.table import Table
 
+from pyrite.arguments import WIKI_REVIEW_ACTION
+from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.context import require_entry_kb, require_kb
 from pyrite.cli.output import cli_console
 from pyrite.config import load_config
@@ -16,17 +18,15 @@ console = cli_console()
 @wiki_app.command("review")
 def wiki_review(
     entry_id: str = typer.Argument(..., help="Article entry ID"),
-    action: str = typer.Argument(..., help="Action: approve, reject, or comment"),
+    action: str = typer.Argument(
+        ..., **typer_bounds(WIKI_REVIEW_ACTION), help="Action: approve, reject, or comment"
+    ),
     comment: str = typer.Option("", "--comment", "-c", help="Review comment"),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
     user: str = typer.Option("local", "--user", "-u", help="Reviewer ID"),
 ):
     """Submit a review for an article."""
     from pyrite.storage.database import PyriteDB
-
-    if action not in ("approve", "reject", "comment"):
-        console.print("[red]Error:[/red] Action must be 'approve', 'reject', or 'comment'")
-        raise typer.Exit(1)
 
     config = load_config()
 
@@ -57,16 +57,31 @@ def wiki_review(
         db.close()
 
 
+def _validate_quality(value: str | None) -> str | None:
+    """Callback for the level argument: refuse an unknown level as a usage error
+    (exit 2), before anything is read or written. ``QUALITY_LEVELS`` stays the
+    one list; the MCP handler reads it too."""
+    from .entry_types import QUALITY_LEVELS
+
+    if value is None or value in QUALITY_LEVELS:
+        return value
+    raise typer.BadParameter(
+        f"unknown quality {value!r}; choose one of: {', '.join(QUALITY_LEVELS)}"
+    )
+
+
 @wiki_app.command("quality")
 def wiki_quality(
     entry_id: str = typer.Argument(..., help="Article entry ID"),
-    new_quality: str | None = typer.Argument(None, help="New quality level"),
+    new_quality: str | None = typer.Argument(
+        None,
+        help="New quality level, written to the article's quality field",
+        callback=_validate_quality,
+    ),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
 ):
     """Assess or set article quality level."""
     from pyrite.storage.database import PyriteDB
-
-    from .entry_types import QUALITY_LEVELS
 
     config = load_config()
 
@@ -75,13 +90,18 @@ def wiki_quality(
 
     try:
         if new_quality:
-            if new_quality not in QUALITY_LEVELS:
-                console.print(
-                    f"[red]Error:[/red] Quality must be one of: {', '.join(QUALITY_LEVELS)}"
-                )
-                raise typer.Exit(1)
-            console.print(f"[green]Quality for {entry_id} set to {new_quality}[/green]")
-            console.print("[dim]Update the article's frontmatter to apply.[/dim]")
+            from pyrite.exceptions import PyriteError
+            from pyrite.services.kb_service import KBService
+            from pyrite.utils.errors import cli_error_from
+
+            # The one KB that holds the id: a missing id is NOT_FOUND and an id in
+            # two KBs is AMBIGUOUS, as on the read path below.
+            home = require_entry_kb(entry_id, kb_name, entry_type="article", output_format="rich")
+            try:
+                updated = KBService(config, db).update_entry(entry_id, home, quality=new_quality)
+            except PyriteError as e:  # read-only KB, validation, lock timeout
+                cli_error_from(e, "rich")
+            console.print(f"[green]Quality for {entry_id} set to {updated.quality}[/green]")
         else:
             # Show current quality from index, in the one KB that holds the
             # id (#911: a loop over config.yaml picked the first KB and

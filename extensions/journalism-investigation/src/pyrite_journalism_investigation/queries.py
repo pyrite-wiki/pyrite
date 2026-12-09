@@ -148,7 +148,11 @@ def query_network(
     """
     entry = db.get_entry(entry_id, kb_name)
     if not entry:
-        return {"error": f"Entry '{entry_id}' not found"}
+        return {
+            "error": f"Entry '{entry_id}' not found",
+            "error_code": "ENTRY_NOT_FOUND",
+            "suggestion": "Check the entry ID and KB name, or search the KB for the entry",
+        }
 
     def _ordered(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # `or ""`, not `.get("title", "")`: `get_outlinks` LEFT JOINs the target
@@ -288,7 +292,11 @@ def query_evidence_chain(
     """Trace evidence chain from claim to source documents."""
     claim = db.get_entry(claim_id, kb_name)
     if not claim:
-        return {"error": f"Claim '{claim_id}' not found"}
+        return {
+            "error": f"Claim '{claim_id}' not found",
+            "error_code": "ENTRY_NOT_FOUND",
+            "suggestion": "Check the claim ID and KB name, or call investigation_claims to list the KB's claims",
+        }
 
     meta = parse_meta(claim)
 

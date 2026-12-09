@@ -42,6 +42,8 @@ For read-only access:
 
 ### HTTP/SSE transport (remote Pyrite instance)
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 `pyrite serve` mounts an MCP server over SSE at `GET /mcp/sse` (messages go to `POST /mcp/messages/`). Nothing answers at `/mcp` itself, and every request needs `Authorization: Bearer <key>` or `X-API-Key: <key>` unless the server has no auth. Gemini CLI's `url` setting is its SSE transport:
 
 ```json
