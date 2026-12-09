@@ -28,6 +28,18 @@ CASES = [
     ),
     pytest.param(
         "bulk-edges",
+        "[" * 201,
+        "Could not parse input as JSON or YAML",
+        id="bulk-edges-nested-too-deep",
+    ),
+    pytest.param(
+        "bulk-edges",
+        "- 2020-13-45\n",
+        "Could not parse input as JSON or YAML",
+        id="bulk-edges-impossible-date",
+    ),
+    pytest.param(
+        "bulk-edges",
         '{"a": 1}\n',
         'Input must be a list of edges or {"edges": [...]}',
         id="bulk-edges-not-a-list",

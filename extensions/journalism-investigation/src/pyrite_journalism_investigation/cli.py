@@ -892,6 +892,7 @@ def bulk_edges(
 
     from pyrite.cli.context import input_file_or_exit
     from pyrite.storage.database import PyriteDB
+    from pyrite.utils.errors import cli_error
 
     from .bulk import create_edge_batch
 
@@ -915,12 +916,11 @@ def bulk_edges(
             import yaml
 
             from pyrite.exceptions import YamlLimitError
-            from pyrite.utils.errors import cli_error
             from pyrite.utils.yaml import safe_load_bounded
 
             try:
                 data = safe_load_bounded(raw)
-            except (yaml.YAMLError, YamlLimitError):
+            except (yaml.YAMLError, YamlLimitError, RecursionError, ValueError):
                 cli_error(
                     "Could not parse input as JSON or YAML",
                     "json" if output_json else "rich",
@@ -934,8 +934,6 @@ def bulk_edges(
         elif isinstance(data, list):
             edges = data
         else:
-            from pyrite.utils.errors import cli_error
-
             cli_error(
                 'Input must be a list of edges or {"edges": [...]}',
                 "json" if output_json else "rich",
@@ -1006,6 +1004,7 @@ def ftm_import(
     """Import FollowTheMoney (FtM) entities from a JSON file."""
     from pyrite.cli.context import input_file_or_exit
     from pyrite.storage.database import PyriteDB
+    from pyrite.utils.errors import cli_error
 
     from .ftm import import_ftm
 
@@ -1026,8 +1025,6 @@ def ftm_import(
             elif isinstance(data, list):
                 entities = data
             else:
-                from pyrite.utils.errors import cli_error
-
                 cli_error(
                     "File must contain a JSON array or object",
                     "json" if output_json else "rich",
@@ -1043,8 +1040,6 @@ def ftm_import(
                     try:
                         entities.append(json_mod.loads(line))
                     except json_mod.JSONDecodeError:
-                        from pyrite.utils.errors import cli_error
-
                         cli_error(
                             f"Could not parse line as JSON: {line[:80]}...",
                             "json" if output_json else "rich",
