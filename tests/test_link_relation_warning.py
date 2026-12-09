@@ -15,14 +15,12 @@ from pathlib import Path
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
 from tests._world import mcp_server as _make_mcp_server
 from tests.cli_help import plain
 from tests.mcp_seed import STANDARD_KB_DEFS as _STANDARD_KB_DEFS
 from tests.mcp_seed import populate_events_and_person as _populate_events_and_person
 
-from pyrite.cli import app
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.models import NoteEntry
 from pyrite.schema.provenance import relation_warning
@@ -31,8 +29,6 @@ from pyrite.services.task_service import TaskService
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
-
-runner = CliRunner()
 
 
 @pytest.fixture
@@ -62,18 +58,21 @@ def mcp_admin_server():
         yield env
 
 
-def _patch_config(env):
-    import contextlib
+@pytest.fixture
+def cli_link_env(cli_world, tmp_path):
+    """A cli_world with KB lk holding link-a and link-b.
 
-    @contextlib.contextmanager
-    def _multi_patch():
-        from unittest.mock import patch
-
-        with patch("pyrite.cli.load_config", return_value=env["config"]):
-            with patch("pyrite.cli.context.load_config", return_value=env["config"]):
-                yield
-
-    return _multi_patch()
+    The CLI tests drive the real ``load_config`` through the world's
+    config.yaml (#1077): no ``load_config`` patch, so the production
+    wiring guard keeps this file at zero sites.
+    """
+    world = cli_world(kbs=[KBConfig(name="lk", path=tmp_path / "lk", kb_type=KBType.GENERIC)])
+    for eid in ("link-a", "link-b"):
+        world.add_entry(
+            "lk",
+            f"---\nid: {eid}\ntype: note\ntitle: {eid}\n---\nBody for {eid}.\n",
+        )
+    return world
 
 
 def _warning_for(result):
@@ -285,35 +284,29 @@ def test_mcp_kb_link_with_a_declared_relation_has_no_warnings_key(mcp_admin_serv
 # ---------------------------------------------------------------------------
 
 
-def test_cli_link_json_carries_the_warning(link_env):
-    with _patch_config(link_env):
-        result = runner.invoke(
-            app,
-            ["link", "link-a", "link-b", "-k", "lk", "-r", "bogus_rel", "--format", "json"],
-        )
+def test_cli_link_json_carries_the_warning(cli_link_env):
+    result = cli_link_env.cli(
+        "link", "link-a", "link-b", "-k", "lk", "-r", "bogus_rel", "--format", "json"
+    )
     assert result.exit_code == 0, result.output
     doc = json.loads(result.output)
     assert doc["outcome"] == "done"
     assert _warning_for(doc) is not None
 
 
-def test_cli_link_json_with_a_declared_relation_has_no_warnings_key(link_env):
-    with _patch_config(link_env):
-        result = runner.invoke(
-            app,
-            ["link", "link-a", "link-b", "-k", "lk", "-r", "implements", "--format", "json"],
-        )
+def test_cli_link_json_with_a_declared_relation_has_no_warnings_key(cli_link_env):
+    result = cli_link_env.cli(
+        "link", "link-a", "link-b", "-k", "lk", "-r", "implements", "--format", "json"
+    )
     assert result.exit_code == 0, result.output
     doc = json.loads(result.output)
     assert "warnings" not in doc
 
 
-def test_cli_link_rich_warns_on_stderr_not_stdout(link_env):
-    with _patch_config(link_env):
-        result = runner.invoke(
-            app,
-            ["link", "link-a", "link-b", "-k", "lk", "-r", "bogus_rel", "--format", "rich"],
-        )
+def test_cli_link_rich_warns_on_stderr_not_stdout(cli_link_env):
+    result = cli_link_env.cli(
+        "link", "link-a", "link-b", "-k", "lk", "-r", "bogus_rel", "--format", "rich"
+    )
     assert result.exit_code == 0, result.output
     stdout = plain(result.stdout)
     stderr = plain(result.stderr)
@@ -328,24 +321,20 @@ def test_cli_link_rich_warns_on_stderr_not_stdout(link_env):
 # ---------------------------------------------------------------------------
 
 
-def test_cli_create_with_link_carries_the_warning(link_env):
-    with _patch_config(link_env):
-        result = runner.invoke(
-            app,
-            [
-                "create",
-                "-k",
-                "lk",
-                "-t",
-                "note",
-                "--title",
-                "Linked note",
-                "--link",
-                "link-b:bogus_rel",
-                "--format",
-                "json",
-            ],
-        )
+def test_cli_create_with_link_carries_the_warning(cli_link_env):
+    result = cli_link_env.cli(
+        "create",
+        "-k",
+        "lk",
+        "-t",
+        "note",
+        "--title",
+        "Linked note",
+        "--link",
+        "link-b:bogus_rel",
+        "--format",
+        "json",
+    )
     assert result.exit_code == 0, result.output
     doc = json.loads(result.output)
     assert doc["created"] is True
@@ -353,18 +342,16 @@ def test_cli_create_with_link_carries_the_warning(link_env):
     assert _warning_for(doc) is not None
 
 
-def test_cli_bulk_create_json_carries_the_warning_per_item(link_env):
+def test_cli_bulk_create_json_carries_the_warning_per_item(cli_link_env):
     specs = [
         {"source": "link-a", "target": "link-b", "relation": "bogus_rel"},
         {"source": "link-a", "target": "link-b", "relation": "related_to"},
     ]
-    yaml_file = link_env["tmpdir"] / "links.yaml"
+    yaml_file = cli_link_env.root / "links.yaml"
     yaml_file.write_text(yaml.dump(specs), encoding="utf-8")
-    with _patch_config(link_env):
-        created = runner.invoke(
-            app,
-            ["links", "bulk-create", str(yaml_file), "--kb", "lk", "--format", "json"],
-        )
+    created = cli_link_env.cli(
+        "links", "bulk-create", str(yaml_file), "--kb", "lk", "--format", "json"
+    )
     assert created.exit_code == 0, created.output
     doc = json.loads(created.output)
     assert [item["status"] for item in doc["results"]] == ["created", "created"]
@@ -372,11 +359,9 @@ def test_cli_bulk_create_json_carries_the_warning_per_item(link_env):
     assert "warnings" not in doc["results"][1]
 
     # A second run skips both: the warning rides the skipped row too.
-    with _patch_config(link_env):
-        skipped = runner.invoke(
-            app,
-            ["links", "bulk-create", str(yaml_file), "--kb", "lk", "--format", "json"],
-        )
+    skipped = cli_link_env.cli(
+        "links", "bulk-create", str(yaml_file), "--kb", "lk", "--format", "json"
+    )
     assert skipped.exit_code == 0, skipped.output
     doc = json.loads(skipped.output)
     assert [item["status"] for item in doc["results"]] == ["skipped", "skipped"]
