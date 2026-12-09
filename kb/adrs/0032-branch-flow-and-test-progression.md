@@ -139,7 +139,7 @@ layer repeats work a cheaper layer already did.
   at ~1 min it is cheaper than a failed CI run, so it remains the default).
   Pushing to `dev` directly is no longer possible. Commit hooks stay.
 
-**Superseded 2026-11-19 (#362).** The pre-push hook now selects the core plus
+**Superseded 2026-11-19 (#362; amended 2026-12-08 below for #2112).** The pre-push hook now selects the core plus
 affected tests; the full suite is an explicit `PYRITE_PUSH_FULL=1` request.
 [CONTRIBUTING: Branches, hooks and pull requests](../../CONTRIBUTING.md#branches-hooks-and-pull-requests)
 is the current statement of the commit and push stages.

@@ -264,7 +264,8 @@ wrong.
 | **Medium** (default) | one machine, the real wiring: SQLite, temp dirs, `TestClient`, the CLI via Typer, MCP dispatch, git in temp repos, subprocesses | new behaviour, fixes, guards | editing, pre-push, PR CI |
 | Large | several processes or a browser | the release gate, standing in for the production monitoring a hosted service would have: live server + MCP smoke, the tutorial, Playwright, install from the tag, upgrade on a real KB | matching PRs (advisory `smoke`), `dev` after merge, manual, release |
 
-`scripts/test-affected` picks tests by what a change can reach, not by size.
+`scripts/test-affected` runs a bounded set by default (core, pins, and changed
+tests; `--affected` selects by import reach), not by size.
 Tests carry no size marker yet. File-operation, path, and case-sensitivity
 tests carry `@pytest.mark.filesystem` and run on `macos-latest` in CI's
 advisory `macos` job on pushes to `dev` (`#2073`).
@@ -640,10 +641,10 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
 
 A guard is a test that reads the *test sources* and fails on a pattern. It is
 marked `@pytest.mark.guard` (on the function, not the module), and
-`scripts/test-affected` selects it whenever a changed path is under `tests/` or
-`extensions/*/tests/`, a deleted test file included, so the pre-push run tells
-you before CI does. A source-only change selects none of them. See why with
-`scripts/test-affected --explain`.
+`scripts/test-affected` always runs it as part of the pins layer (and also
+attributes it under `guard` whenever a changed path is under `tests/` or
+`extensions/*/tests/`, a deleted test file included), so the pre-push run tells
+you before CI does. See why with `scripts/test-affected --explain`.
 
 | Guard | Fails when a test | What to change |
 |---|---|---|
@@ -741,20 +742,21 @@ killed mid-hook, unstaged edits may exist only in the newest patch file:
 `git apply --check ~/.cache/pre-commit/patch<newest>`, then `git apply` it.
 
 The hook trigger uses a three-dot diff; `scripts/test-affected` selects from
-the two-dot pushed range. A history-only force-push can trigger a core-only
+the two-dot pushed range. A history-only force-push can trigger a core-plus-pins
 run. pre-commit checks the first non-deletion ref of a multi-ref push only;
 push one branch at a time when relying on the local hook. CI remains the gate.
 
 
 CI runs the same checks plus the full Python matrix, Postgres, the frontend
 build (Playwright runs only by hand, via workflow_dispatch; run `scripts/e2e.sh` locally for a `web/` change), so the pre-push run does not have to be perfect.
-The local check finishes in less time than CI, or it hands off to CI: when a
-change touches `conftest.py`, pytest or hook config, CI workflows or shared
-fixtures, it runs collection of every test module, the core set and the
-selection (never the full suite) and prints one line saying what it left to
-CI; a merge of `dev` is judged by the branch's own change; Postgres tests skip
-when no server answers at `PYRITE_TEST_PG_URL`. `PYRITE_PUSH_FULL=1` still
-runs everything.
+The local check finishes in less time than CI, or it hands off to CI: workflow
+and `.pre-commit-config.yaml` edits select the process-tooling tests (plus core
+and pins); when a change touches `conftest.py`, pytest config (`pyproject.toml`,
+`pytest.ini`), shared fixtures, or a widely imported test helper, it runs
+collection of every test module, the core set, pins, and the selection (never
+the full suite) and prints one line saying what it left to CI; a merge of `dev`
+is judged by the branch's own change; Postgres tests skip when no server answers
+at `PYRITE_TEST_PG_URL`. `PYRITE_PUSH_FULL=1` still runs everything.
 
 Never push with `--no-verify`. If the hook fails in a test your change does not
 touch, re-run that test alone (`scripts/test-affected --run -- --lf`) and push
@@ -795,7 +797,7 @@ and "it's in a local commit" has cost a round trip more than once.
    when several sessions or agents work in one clone at once; a single
    session on a plain clone is fine.
 2. Write the failing test, then the fix. Commit each passing step.
-3. Push; the pre-push hook runs the affected tests (CI runs the full suite)
+3. Push; the pre-push hook runs the bounded set — core, pins, and changed tests (CI runs the full suite; `--affected` runs import-affected tests locally)
 4. Open the PR against `dev` and fill in the template (`Fixes #N` for bugs).
    Open it as a **draft** right after your first push so CI starts; mark it
    ready when you think it is done. From a fork, name the upstream:

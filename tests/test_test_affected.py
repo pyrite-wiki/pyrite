@@ -1120,14 +1120,26 @@ class TestBoundedDefault:
         assert "--affected" in out.stderr
         assert "tests/test_b.py" not in out.stdout
 
+    def test_missing_tooling_surface_warns_on_stderr(self, shaped_repo):
+        (shaped_repo / "tests" / "tooling_surface.py").unlink()
+        out = self._run(shaped_repo, "--list", "--files", ".github/workflows/ci.yml")
+        assert out.returncode == 0, out.stderr
+        assert "warning:" in out.stderr and "tooling_surface.py" in out.stderr
+
     def test_real_repo_source_change_is_bounded_to_core_and_pins(self):
         root = SCRIPT.parent.parent
         sel = ta.select(root, ["pyrite/cli/init_command.py"])
         args = set(ta.pytest_args(sel, workers=4)[2:])
         assert sel.full is None and sel.reduced is None
         assert "tests/test_cli_commands.py" not in args
-        assert "tests/test_layer_boundaries.py" in args  # ratchet REGISTRY pin
-        assert "tests/test_test_rules.py::test_no_test_call_can_wait_forever" in args  # guard pin
+        assert sel.pins, "bounded mode must include the pins layer"
+        # Every @pytest.mark.guard test is always in pins.
+        assert "tests/test_test_rules.py::test_no_test_call_can_wait_forever" in args
+        # Until #2113 adds PINS_TESTS to tests/pins_surface.py, fallback pins
+        # come from check_ratchets_only_shrink.py::REGISTRY.
+        pins_map = root / "tests" / "pins_surface.py"
+        if not pins_map.exists() or ta._read_literal_assignment(pins_map, "PINS_TESTS") is None:
+            assert "tests/test_layer_boundaries.py" in args
         assert sel.left_to_ci_tests > 0
         # Adding a changed test file includes that file too.
         sel_with_test = ta.select(
@@ -1152,11 +1164,23 @@ class TestBoundedDefault:
         skill = (root / ".claude" / "skills" / "pyrite-dev" / "SKILL.md").read_text(
             encoding="utf-8"
         )
+        standards = (root / "kb" / "standards" / "testing-standards.md").read_text(encoding="utf-8")
         adr = (root / "kb" / "adrs" / "0032-branch-flow-and-test-progression.md").read_text(
             encoding="utf-8"
         )
-        assert "--affected" in contributing and "#2112" in contributing
-        assert "--affected" in agents or "pins" in agents
+        # All four contributor/agent docs name the bounded default (core + pins +
+        # changed tests), the --affected / PYRITE_PUSH_FULL=1 opt-ins, and CI as the gate.
+        for name, text in (
+            ("CONTRIBUTING.md", contributing),
+            ("AGENTS.md", agents),
+            ("SKILL.md", skill),
+            ("testing-standards.md", standards),
+        ):
+            lower = text.lower()
+            assert "bounded" in lower and "pins" in lower, name
+            assert "--affected" in text and "PYRITE_PUSH_FULL=1" in text, name
+        assert "#2112" in contributing
+        assert "A source-only change selects none of them" not in contributing
         assert "Run the full suite before you push" not in agents
-        assert "pins" in skill.lower() and "CI is the verification gate" in skill
-        assert "#2112" in adr
+        assert "CI is the gate" in agents and "CI is the verification gate" in skill
+        assert "#2112" in adr and "amended 2026-12-08" in adr

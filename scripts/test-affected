@@ -57,8 +57,10 @@ only its own importers.
 
 Usage
   scripts/test-affected --list                 selected paths / node ids
+  scripts/test-affected --list --affected      full import-affected selection
   scripts/test-affected --explain              why each one was selected
-  scripts/test-affected --run [-n N]           run them (default -n 4)
+  scripts/test-affected --run [-n N]           run bounded set (default -n 4)
+  scripts/test-affected --run --affected       run import-affected set instead
   scripts/test-affected --run --full           run the full suite instead
                                                (or PYRITE_PUSH_FULL=1|true|yes)
   scripts/test-affected --run -- --lf          re-run only the last run's failures
@@ -778,6 +780,16 @@ def _tooling_test_files(root: Path, graph: Graph) -> list[str]:
     surface = root / "tests" / "tooling_surface.py"
     patterns = _read_literal_assignment(surface, "TOOLING_TESTS") if surface.exists() else None
     if not isinstance(patterns, (list, tuple, set, frozenset)):
+        reason = (
+            "missing tests/tooling_surface.py"
+            if not surface.exists()
+            else "TOOLING_TESTS is not a literal sequence in tests/tooling_surface.py"
+        )
+        print(
+            f"test-affected: warning: {reason}; workflow/hook edit falls back to "
+            "core + pins + referencing tests",
+            file=sys.stderr,
+        )
         return []
     matched: set[str] = set()
     for f in graph.files.values():

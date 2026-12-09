@@ -165,10 +165,12 @@ work" is not evidence.
 the files you changed and let `scripts/test-affected --run` (and the pre-push
 hook) run the bounded set — core, pins (guards + ratchet tests), and changed
 test files — printing how many import-affected tests are left to CI; then push
-to your draft PR and read its CI. Pass `--affected` for import-affected tests
-or `--full` / `PYRITE_PUSH_FULL=1` when you explicitly want the whole suite
-locally (how the hooks, the heavy-run lock and a verified commit work:
-CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tests)).
+to your draft PR and read its CI. For wide public-surface, storage, or
+cross-cutting changes (where a renamed flag or interface edit can trip tests
+across many files outside the bounded set), let draft-PR CI run the full suite
+or opt in locally with `--affected` or `--full` / `PYRITE_PUSH_FULL=1` (how the
+hooks, the heavy-run lock and a verified commit work: CONTRIBUTING,
+[Running the tests](../../../CONTRIBUTING.md#running-the-tests)).
 
 | Claim | Run | Look for |
 |---|---|---|
