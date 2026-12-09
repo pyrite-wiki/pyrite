@@ -80,8 +80,30 @@ def wiki_quality(
                     f"[red]Error:[/red] Quality must be one of: {', '.join(QUALITY_LEVELS)}"
                 )
                 raise typer.Exit(1)
-            console.print(f"[green]Quality for {entry_id} set to {new_quality}[/green]")
-            console.print("[dim]Update the article's frontmatter to apply.[/dim]")
+            # The set path resolves the entry's KB the same way the read path
+            # does (#911), then writes one field through KBService, exactly
+            # like the MCP tool _set_article_field. A missing id is refused
+            # with NOT_FOUND, an id in two KBs with AMBIGUOUS.
+            from pyrite.cli.context import cli_context
+            from pyrite.exceptions import EntryNotFoundError, PyriteError
+            from pyrite.utils.errors import cli_error_from
+
+            home = require_entry_kb(entry_id, kb_name, entry_type="article", output_format="rich")
+            try:
+                with cli_context(kbs=(home,)) as (_config, _db, svc):
+                    if svc.get_entry(entry_id, home, readable_kbs={home}) is None:
+                        raise EntryNotFoundError(f"Entry not found: {entry_id}")
+                    updated = svc.update_entry(entry_id, home, quality=new_quality)
+                    stored = getattr(updated, "quality", None)
+                    if stored is None:
+                        raise PyriteError(
+                            f"Could not read back quality on {entry_id} after writing it"
+                        )
+                    console.print(f"[green]Quality for {entry_id} set to {stored}[/green]")
+            except EntryNotFoundError as exc:
+                cli_error_from(exc, "rich", error_code="NOT_FOUND")
+            except PyriteError as exc:
+                cli_error_from(exc, "rich")
         else:
             # Show current quality from index, in the one KB that holds the
             # id (#911: a loop over config.yaml picked the first KB and
