@@ -19,7 +19,8 @@ class EncyclopediaPlugin:
     """Encyclopedia plugin for pyrite.
 
     Provides collaborative article editing with quality assessment,
-    review workflows, protection levels, and talk pages.
+    review workflows, protection levels, and talk pages. `protection_level` is a
+    recorded field; no code enforces it.
     """
 
     name = "encyclopedia"
@@ -375,32 +376,49 @@ class EncyclopediaPlugin:
             if should_close:
                 db.close()
 
+    def _set_article_field(self, args: dict[str, Any], field: str, value: str) -> dict[str, Any]:
+        """Write one article field through KBService (file, then index) and
+        return what was stored. An entry that does not exist is an error."""
+        from pyrite.exceptions import EntryNotFoundError, PyriteError
+
+        kb_service = getattr(self.ctx, "kb_service", None)
+        if kb_service is None:
+            raise PyriteError("No KB service available: this tool writes the entry")
+        entry_id, kb_name = args["entry_id"], args["kb_name"]
+        if kb_service.get_entry(entry_id, kb_name, readable_kbs={kb_name}) is None:
+            raise EntryNotFoundError(f"Entry not found: {entry_id}")
+        # A refusal (read-only KB, lock timeout, validation) is a PyriteError:
+        # let it reach the MCP error boundary, which renders its code,
+        # retryable flag and suggestion without leaking internal text.
+        updated = kb_service.update_entry(entry_id, kb_name, **{field: value})
+        stored = getattr(updated, field, None)
+        if stored is None:
+            raise PyriteError(f"Could not read back {field} on {entry_id} after writing it")
+        return {"entry_id": entry_id, field: stored}
+
     def _mcp_assess_quality(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Assess article quality."""
+        """Set an article's quality level; the field is written to the entry."""
+        from pyrite.exceptions import ValidationError
+
         from .entry_types import QUALITY_LEVELS
 
         quality = args["quality"]
         if quality not in QUALITY_LEVELS:
-            return {"error": f"Invalid quality: {quality}"}
+            raise ValidationError(f"Invalid quality: {quality}")
 
-        return {
-            "assessed": True,
-            "entry_id": args["entry_id"],
-            "quality": quality,
-            "note": "Update the article's frontmatter to apply the quality change.",
-        }
+        result = self._set_article_field(args, "quality", quality)
+        return {"assessed": True, **result}
 
     def _mcp_protect(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Set article protection level."""
+        """Set an article's `protection_level`. This records the field; nothing
+        in Pyrite blocks an edit because of it."""
+        from pyrite.exceptions import ValidationError
+
         from .entry_types import PROTECTION_LEVELS
 
         level = args["level"]
         if level not in PROTECTION_LEVELS:
-            return {"error": f"Invalid protection level: {level}"}
+            raise ValidationError(f"Invalid protection level: {level}")
 
-        return {
-            "protected": True,
-            "entry_id": args["entry_id"],
-            "level": level,
-            "note": "Update the article's frontmatter to apply protection.",
-        }
+        result = self._set_article_field(args, "protection_level", level)
+        return {"protected": True, "level": result["protection_level"], **result}

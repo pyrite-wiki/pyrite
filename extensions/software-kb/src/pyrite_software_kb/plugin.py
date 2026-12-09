@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import UTC
 from typing import Any, ClassVar
 
+from pyrite.arguments import SW_BACKLOG_GROUP_BY, SW_BACKLOG_SORT
 from pyrite.exceptions import PyriteError, SchemaViolationError, public_text, refusal_fields
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
@@ -393,12 +394,12 @@ class SoftwareKBPlugin:
                         },
                         "sort": {
                             "type": "string",
-                            "enum": ["priority", "rank", "created"],
+                            **SW_BACKLOG_SORT.json_schema("mcp"),
                             "description": "Sort order (default: priority)",
                         },
                         "group_by": {
                             "type": "string",
-                            "enum": ["epic"],
+                            **SW_BACKLOG_GROUP_BY.json_schema("mcp"),
                             "description": "Group results by epic",
                         },
                         "limit": {

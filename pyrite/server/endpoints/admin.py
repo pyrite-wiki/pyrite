@@ -102,6 +102,13 @@ def sync_index(
     ``pyrite index sync --confirm`` prints (``services.index_confirm``,
     #1691). It needs ``wait=true`` and ``kb``.
     """
+    if confirm is not None:
+        # A blank kb names no KB: refused before anything syncs, with the
+        # one code every surface gives (#1747). (An absent kb is refused
+        # below, as before.)
+        from ...services.index_confirm import refuse_blank_confirm_kb
+
+        refuse_blank_confirm_kb(kb)
     resolved = None
     if kb is not None:
         # Through the one resolver, for the caller: an unknown name is 404
@@ -539,6 +546,20 @@ def update_kb_default_role(
 # =============================================================================
 
 
+def _plugin_tools_by_lowest_tier(registry, plugin) -> dict[str, tuple[dict, str]]:
+    """The tools ``plugin`` serves, as ``{name: (tool, lowest tier)}``.
+
+    Reads `PluginRegistry.mcp_tools_by_tier` at the top tier, which holds each
+    tool once under the lowest tier it is registered at, and keeps the tools
+    this plugin owns. A name the registry refused (a core name, or one an
+    earlier plugin owns) is not listed.
+    """
+    if not hasattr(plugin, "get_mcp_tools"):
+        return {}
+    tools: dict[str, tuple[dict, str]] = registry.plugin_mcp_tools_by_tier(plugin.name, ROLES[-1])
+    return tools
+
+
 @router.get("/plugins")
 @limiter.limit("100/minute")
 def list_plugins(request: Request):
@@ -588,11 +609,7 @@ def list_plugins(request: Request):
         except Exception:
             logger.warning("Failed to get hooks for plugin %s", name, exc_info=True)
         try:
-            for tier in ROLES:
-                if hasattr(plugin, "get_mcp_tools"):
-                    tools = plugin.get_mcp_tools(tier)
-                    if tools:
-                        info["tools"].extend(list(tools.keys()))
+            info["tools"].extend(_plugin_tools_by_lowest_tier(registry, plugin))
         except Exception:
             logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
         plugins.append(info)
@@ -639,15 +656,11 @@ def get_plugin_detail(request: Request, name: str):
 
     tools_all: dict = {}
     try:
-        for tier in ROLES:
-            if hasattr(plugin, "get_mcp_tools"):
-                tools = plugin.get_mcp_tools(tier)
-                if tools:
-                    for tool_name, tool_def in tools.items():
-                        tools_all[tool_name] = {
-                            "tier": tier,
-                            "description": tool_def.get("description", ""),
-                        }
+        for tool_name, (tool_def, tier) in _plugin_tools_by_lowest_tier(registry, plugin).items():
+            tools_all[tool_name] = {
+                "tier": tier,
+                "description": tool_def.get("description", ""),
+            }
     except Exception:
         logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
     info["tools"] = tools_all

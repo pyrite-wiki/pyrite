@@ -58,6 +58,7 @@ from ..plugins.context import PluginContext
 from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.reserved import RESERVED_FIELD_NAMES
+from ..schema.validators import metadata_shape_warning
 from ..storage import entry_paths
 from ..storage.database import PyriteDB
 from ..storage.document_manager import DocumentManager
@@ -1008,6 +1009,9 @@ class KBService:
             )
 
         fields = self._validated_fields(entry)
+        source = entry._source_frontmatter if entry._source_frontmatter is not None else fields
+        if warning := metadata_shape_warning(source.get("metadata")):
+            model_warnings.append(warning)
         result = self._schema_result(entry, fields, kb_name, kb_config, existing_entry)
         if result is None:  # a broken validator must not make every write fail
             return model_warnings
@@ -4589,7 +4593,7 @@ class KBService:
 
         # `KBConfig` has no `guidelines`, so this is always `{}`: it never
         # carried the KB's text. Deprecated with the mixed `schema.*` keys and
-        # kept until 0.27 for callers that read it; `kb_authored` and
+        # kept until 0.28 for callers that read it; `kb_authored` and
         # `pyrite_guidance` are the keys to read (#1369).
         guidelines = getattr(kb_config, "guidelines", None) or {}
 
@@ -6081,7 +6085,7 @@ def _item_operations(
                 f"item), got {type(value).__name__}."
             )
         if any(not isinstance(k, str) for k in value):
-            raise ValidationError(f"`{name}` field names must be non-empty strings.")
+            raise ValidationError(f"`{name}` field names must be strings.")
         if any(not k for k in value):
             raise ValidationError(f"`{name}` has an empty field name.")
         return value

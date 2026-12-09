@@ -115,7 +115,7 @@ def push_kb(
     try:
         result = export_svc.push_kb(kb_name, remote=remote, branch=branch)
         return result
-    except KBReadOnlyError:
+    except (KBReadOnlyError, NotAGitRepoError):
         raise
     except KBNotFoundError:
         raise HTTPException(

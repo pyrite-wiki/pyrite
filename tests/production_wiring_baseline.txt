@@ -53,7 +53,6 @@ get_db 2 tests/test_server_write_embedding_debt.py
 get_db 1 tests/test_shortname_kb_scoped.py
 get_db 1 tests/test_starred_entries.py
 get_db 2 tests/test_stats_read_scoping.py
-get_db 1 tests/test_tag_hierarchy.py
 get_db 1 tests/test_task_claim_endpoint.py
 get_db 1 tests/test_type_schemas_declared.py
 get_db 1 tests/test_unmodellable_frontmatter_grid.py
@@ -65,7 +64,6 @@ get_db 2 tests/test_version_service.py
 get_db 2 tests/test_write_pipeline.py
 get_db 1 tests/test_write_surface_parity.py
 load_config 1 extensions/journalism-investigation/tests/test_json_error_exit.py
-load_config 2 extensions/software-kb/tests/test_adr_listing.py
 load_config 17 extensions/software-kb/tests/test_software_kb.py
 load_config 2 extensions/zettelkasten/tests/test_zettelkasten.py
 load_config 2 tests/search_verdict_seed.py

@@ -1,0 +1,16 @@
+entry_count: 2
+ids:
+  - adr-0002
+  - kb-service
+types:
+  - adr
+  - backlog_item
+  - component
+  - standard
+guideline_keys:
+  - completeness
+  - contributing
+  - cross_linking
+  - naming
+  - quality
+  - sourcing
