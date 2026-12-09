@@ -825,6 +825,7 @@ class PyriteMCPServer:
 
         # Build tool registry based on tier
         self.tools = {}
+        self._plugin_tool_names: set[str] = set()
         self._build_read_tools()
         if tier in ("write", "admin"):
             self._build_write_tools()
@@ -997,6 +998,7 @@ class PyriteMCPServer:
                 self._tool_tiers[name] = label
             served = registry.mcp_tools_by_tier(self.tier, reserved=CORE_TOOL_NAMES)
             for name, (schema, label) in served.items():
+                self._plugin_tool_names.add(name)
                 self._register_tool(name, schema, label)
         except Exception:
             logger.warning("Plugin MCP tool loading failed", exc_info=True)
@@ -3493,7 +3495,7 @@ class PyriteMCPServer:
         """`_dispatch_tool`'s error contract around `_dispatch_tool_checked`."""
         try:
             with session_for_call(self._db):
-                return self._dispatch_tool_checked(
+                result = self._dispatch_tool_checked(
                     name,
                     arguments,
                     client_id=client_id,
@@ -3502,6 +3504,13 @@ class PyriteMCPServer:
                     writable_kbs=writable_kbs,
                     principal=principal,
                 )
+            if name in self._plugin_tool_names and isinstance(result, dict) and "error" in result:
+                # Fill missing contract keys on plugin tool refusals without
+                # overwriting any key the plugin set (#2330).
+                result = dict(result)
+                result.setdefault("error_code", "REQUEST_REFUSED")
+                result.setdefault("retryable", False)
+            return result
         except PyriteError as e:
             # A refused request, not a crash: the service said no for a reason
             # the caller can act on, and it is not logged as an exception --

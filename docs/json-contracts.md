@@ -16,7 +16,10 @@ table keyed by exception type.
 
 **MCP and the CLI** (MCP tool `_error`/`_refusal`, and CLI commands with a
 `--format` flag via `cli_error`/`cli_error_from`) return the flat structure
-below. A CLI command with no `--format` flag prints a refusal as Rich text
+below. For plugin MCP tools that return a refusal dict with a top-level
+`error` key, the MCP server dispatch fills `error_code` (defaulting to
+`REQUEST_REFUSED`) and `retryable` (defaulting to `false`) when absent,
+without overwriting values the plugin already set. A CLI command with no `--format` flag prints a refusal as Rich text
 (`ERROR [CODE]: message`), never this JSON; the table under "`--format`
 defaults" says which. With `--format rich` the same refusal is the one
 `ERROR [CODE]: message` line. Each CLI module takes the one shared `--format`

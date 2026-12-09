@@ -1,0 +1,1 @@
+- **Plugin MCP tool refusals now always carry `error_code` and `retryable` (#2330).** `PyriteMCPServer._dispatch_tool_contained` now fills `error_code` (defaulting to `REQUEST_REFUSED`) and `retryable: false` when absent on any plugin tool's top-level `{"error": ...}` refusal dict without overwriting values the plugin set.
