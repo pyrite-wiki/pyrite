@@ -202,3 +202,13 @@ class TestRenderTemplate:
     def test_missing_kb_raises(self, svc):
         with pytest.raises(KBNotFoundError):
             svc.render_template("no-kb", "meeting-note", {})
+
+    def test_invalid_date_or_deep_nesting_does_not_hide_other_templates(self, svc):
+        kb_dir = svc._kb_path("test-kb") / "_templates"
+        (kb_dir / "bad-date.md").write_text("---\ncreated: 2024-02-30\n---\nBody\n", encoding="utf-8")
+        deep = "a:\n" + "".join("  " * i + "b:\n" for i in range(1, 210)) + "  " * 210 + "c: 1\n"
+        (kb_dir / "deep.md").write_text(f"---\n{deep}---\nBody\n", encoding="utf-8")
+        names = [t["name"] for t in svc.list_templates("test-kb")]
+        assert "Meeting Note" in names
+        assert "bad-date" not in names
+        assert "deep" not in names
