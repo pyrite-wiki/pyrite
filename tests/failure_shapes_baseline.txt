@@ -47,7 +47,6 @@ error_dict | 11 | extensions/journalism-investigation/src/pyrite_journalism_inve
 error_dict | 10 | extensions/journalism-investigation/src/pyrite_journalism_investigation/promote.py
 error_dict | 2 | extensions/journalism-investigation/src/pyrite_journalism_investigation/queries.py
 error_dict | 29 | extensions/software-kb/src/pyrite_software_kb/plugin.py
-error_dict | 2 | extensions/zettelkasten/src/pyrite_zettelkasten/plugin.py
 error_dict | 1 | pyrite/cli/__init__.py
 error_dict | 2 | pyrite/cli/entry_commands.py
 error_dict | 3 | pyrite/cli/qa_commands.py
