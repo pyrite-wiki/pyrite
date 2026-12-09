@@ -367,7 +367,7 @@ class SQLiteBackend(BaseBackend):
             params.append(status)
         if non_empty:
             sql += NON_EMPTY_SQL
-        sql += " ORDER BY rank LIMIT ? OFFSET ?"
+        sql += " ORDER BY rank, e.kb_name ASC, e.id ASC LIMIT ? OFFSET ?"
         params.extend([limit, offset])
         with self._raw_cursor() as cur:
             rows = cur.execute(sql, params).fetchall()

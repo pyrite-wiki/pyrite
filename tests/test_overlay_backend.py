@@ -1030,3 +1030,87 @@ class TestOverlaySemanticTombstones:
             assert [r["id"] for r in rows] == ["k"]
         finally:
             diff_db.close()
+
+
+class TestOverlayMergeTotalOrder:
+    """Paged half queries sort on a total order so no tied row is skipped (#2329)."""
+
+    @pytest.fixture
+    def dbs(self, tmp_path, monkeypatch):
+        from pyrite.storage.backends import overlay_backend
+
+        monkeypatch.setattr(overlay_backend, "_MERGE_PAGE_SIZE", 4)
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        yield main_db, diff_db
+        main_db.close()
+        diff_db.close()
+
+    def test_tied_rows_across_pages_are_all_returned_without_dedupe(self, dbs):
+        main_db, diff_db = dbs
+        _insert_entry(main_db, "target", "test", "Target", body="other")
+        link_to_target = [{"target": "target", "kb": "test", "relation": "related_to"}]
+        main_ids = [f"m{i:02d}" for i in range(9)]
+        diff_ids = [f"d{i:02d}" for i in range(6)]
+        for eid in main_ids:
+            _upsert_full(
+                main_db,
+                eid,
+                "test",
+                "Same Title",
+                body="needle",
+                links=link_to_target,
+                updated_at="2026-01-01T00:00:00",
+            )
+        for eid in diff_ids:
+            _upsert_full(
+                diff_db,
+                eid,
+                "test",
+                "Same Title",
+                body="needle",
+                links=link_to_target,
+                updated_at="2026-01-01T00:00:00",
+            )
+
+        expected_all = sorted(["target", *main_ids, *diff_ids])
+        expected_needle = sorted([*main_ids, *diff_ids])
+
+        # Verify each half's raw offset pages are disjoint even without _all_pages dedupe.
+        for half, expected_half in (
+            (main_db._backend, ["target", *main_ids]),
+            (diff_db._backend, diff_ids),
+        ):
+            raw_list = []
+            for off in (0, 4, 8, 12):
+                raw_list.extend(half.list_entries(kb_name="test", limit=4, offset=off))
+            assert sorted(r["id"] for r in raw_list) == sorted(expected_half)
+            assert len(raw_list) == len(expected_half)
+
+            raw_search = []
+            expected_half_needle = [eid for eid in expected_half if eid != "target"]
+            for off in (0, 4, 8):
+                raw_search.extend(half.search("needle", kb_name="test", limit=4, offset=off))
+            assert sorted(r["id"] for r in raw_search) == sorted(expected_half_needle)
+            assert len(raw_search) == len(expected_half_needle)
+
+            raw_backlinks = []
+            for off in (0, 4, 8):
+                raw_backlinks.extend(
+                    half.get_backlinks("target", "test", limit=4, offset=off, readable_kbs=UNSCOPED)
+                )
+            assert sorted(r["id"] for r in raw_backlinks) == sorted(expected_half_needle)
+            assert len(raw_backlinks) == len(expected_half_needle)
+
+        overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+        listed = overlay.list_entries(kb_name="test", limit=0)
+        assert sorted(r["id"] for r in listed) == expected_all
+        assert len(listed) == len(expected_all)
+
+        searched = overlay.search("needle", kb_name="test", limit=0)
+        assert sorted(r["id"] for r in searched) == expected_needle
+        assert len(searched) == len(expected_needle)
+
+        backlinks = overlay.get_backlinks("target", "test", readable_kbs=UNSCOPED)
+        assert sorted(r["id"] for r in backlinks) == expected_needle
+        assert len(backlinks) == len(expected_needle)
