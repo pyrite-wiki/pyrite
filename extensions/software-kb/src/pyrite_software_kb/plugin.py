@@ -1965,15 +1965,11 @@ class SoftwareKBPlugin:
                 if status != "review":
                     continue
 
-                # Count prior changes_requested reviews for rework count
-                rework_count = 0
-                try:
-                    prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
-                    rework_count = sum(
-                        1 for r in prior_reviews if r["result"] == "changes_requested"
-                    )
-                except Exception:
-                    pass
+                # Count prior changes_requested reviews for rework count.
+                # A failed review read raises: a damaged index must not
+                # answer as if the item had no rework (#2293).
+                prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
+                rework_count = sum(1 for r in prior_reviews if r["result"] == "changes_requested")
 
                 items.append(
                     {
@@ -2596,21 +2592,19 @@ class SoftwareKBPlugin:
                 "is_blocked": dep_status["is_blocked"],
             }
 
-            # Surface review history
-            reviews = []
-            try:
-                review_records = db.get_reviews(item_id, kb_name)
-                reviews = [
-                    {
-                        "reviewer": r["reviewer"],
-                        "result": r["result"],
-                        "details": r.get("details"),
-                        "created_at": r.get("created_at", ""),
-                    }
-                    for r in review_records
-                ]
-            except Exception:
-                pass
+            # Surface review history. A failed review read raises: a
+            # damaged index must not answer as if the item had no reviews
+            # (#2293).
+            review_records = db.get_reviews(item_id, kb_name)
+            reviews = [
+                {
+                    "reviewer": r["reviewer"],
+                    "result": r["result"],
+                    "details": r.get("details"),
+                    "created_at": r.get("created_at", ""),
+                }
+                for r in review_records
+            ]
 
             return {"item": item_info, "dependencies": dependencies, "reviews": reviews, **buckets}
         finally:

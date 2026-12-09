@@ -1,5 +1,7 @@
 # Upgrade Pyrite
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 A how-to for someone who runs Pyrite today (scripts, an MCP config, maybe a
 server) and is moving to a newer release. One section per release, newest
 first. Each says what stops working, what to run and in what order, and how

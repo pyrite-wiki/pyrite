@@ -42,12 +42,9 @@ http_exception | 1 | pyrite/server/static.py
 
 error_dict | 2 | extensions/encyclopedia/src/pyrite_encyclopedia/plugin.py
 error_dict | 2 | extensions/journalism-investigation/src/pyrite_journalism_investigation/cli.py
-error_dict | 1 | extensions/journalism-investigation/src/pyrite_journalism_investigation/investigation_setup.py
 error_dict | 11 | extensions/journalism-investigation/src/pyrite_journalism_investigation/plugin.py
 error_dict | 10 | extensions/journalism-investigation/src/pyrite_journalism_investigation/promote.py
-error_dict | 2 | extensions/journalism-investigation/src/pyrite_journalism_investigation/queries.py
 error_dict | 25 | extensions/software-kb/src/pyrite_software_kb/plugin.py
-error_dict | 2 | extensions/zettelkasten/src/pyrite_zettelkasten/plugin.py
 error_dict | 1 | pyrite/cli/__init__.py
 error_dict | 2 | pyrite/cli/entry_commands.py
 error_dict | 3 | pyrite/cli/qa_commands.py
@@ -58,7 +55,7 @@ error_dict | 1 | pyrite/server/endpoints/worktree.py
 error_dict | 1 | pyrite/server/mcp_server.py
 error_dict | 2 | pyrite/services/export_service.py
 error_dict | 6 | pyrite/services/git_service.py
-error_dict | 9 | pyrite/services/kb_service.py
+error_dict | 8 | pyrite/services/kb_service.py
 error_dict | 1 | pyrite/services/qa_analytics_service.py
 error_dict | 16 | pyrite/services/repo_service.py
 error_dict | 3 | pyrite/services/schema_service.py
@@ -83,7 +80,6 @@ unknown_code | 52 | pyrite/server/mcp_server.py
 unknown_code | 6 | pyrite/services/repo_service.py
 unknown_code | 2 | pyrite/utils/errors.py
 
-broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/cli.py | bulk_edges | logs-and-re-raises | 1 | prints the failure and exits 1
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/ftm.py | import_ftm | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/investigation_setup.py | build_investigation_status | swallow-to-default | 2 |
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/plugin.py | JournalismInvestigationPlugin._mcp_create_claim | boundary-backstop | 1 | returns an {error} dict to the caller (shape 2)
@@ -97,10 +93,8 @@ broad_except | extensions/social/src/pyrite_social/hooks.py | after_delete_adjus
 broad_except | extensions/social/src/pyrite_social/hooks.py | after_save_update_counts | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/adr_listing.py | resolve_adr_kb | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/cli.py | sw_migrate_standards | swallow-to-default | 1 |
-broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_context_for_item | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_create_backlog_item | boundary-backstop | 1 | returns an {error} dict to the caller (shape 2)
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_prioritize | boundary-backstop | 1 | puts the failure in an error list or entry of its result
-broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_review_queue | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin.get_orient_supplement | swallow-to-default | 2 |
 broad_except | pyrite/cli/__init__.py | _LazyPluginTyper._mount_plugin_cli | swallow-to-default | 1 |
 broad_except | pyrite/cli/__init__.py | import_entries | boundary-backstop | 1 | reports through the CLI error path

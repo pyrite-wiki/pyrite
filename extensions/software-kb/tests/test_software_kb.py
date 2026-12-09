@@ -39,6 +39,7 @@ from pyrite_software_kb.workflows import (
     get_allowed_transitions,
     requires_reason,
 )
+from sqlalchemy.exc import OperationalError
 
 from pyrite.config import KBConfig
 from pyrite.plugins.registry import PluginRegistry
@@ -1664,6 +1665,69 @@ class TestReviewQueue:
             finally:
                 db.close()
 
+    def test_review_queue_counts_changes_requested_reviews(self):
+        """Only changes_requested reviews count toward rework_count (#2293)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = _make_test_db(
+                tmpdir,
+                entries=[
+                    {
+                        "id": "item-1",
+                        "title": "Review Me",
+                        "status": "review",
+                        "meta": {"kind": "feature", "status": "review"},
+                    },
+                ],
+            )
+            try:
+                db.create_review(
+                    entry_id="item-1",
+                    kb_name="test",
+                    content_hash="",
+                    reviewer="reviewer-1",
+                    reviewer_type="agent",
+                    result="changes_requested",
+                    details="Fix the tests",
+                )
+                db.create_review(
+                    entry_id="item-1",
+                    kb_name="test",
+                    content_hash="",
+                    reviewer="reviewer-1",
+                    reviewer_type="agent",
+                    result="approved",
+                    details="LGTM",
+                )
+                plugin = _make_plugin_with_db(db)
+                result = plugin._mcp_review_queue({"kb_name": "test"})
+                assert result["count"] == 1
+                assert result["items"][0]["rework_count"] == 1
+            finally:
+                db.close()
+
+    def test_review_queue_raises_when_review_read_fails(self):
+        """A failed review read raises instead of answering rework_count 0 (#2293)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = _make_test_db(
+                tmpdir,
+                entries=[
+                    {
+                        "id": "item-1",
+                        "title": "Review Me",
+                        "status": "review",
+                        "meta": {"kind": "feature", "status": "review"},
+                    },
+                ],
+            )
+            try:
+                plugin = _make_plugin_with_db(db)
+                db._raw_conn.execute("DROP TABLE review")
+                db._raw_conn.commit()
+                with pytest.raises(OperationalError, match="no such table: review"):
+                    plugin._mcp_review_queue({"kb_name": "test"})
+            finally:
+                db.close()
+
 
 # =========================================================================
 # TestContextForItem
@@ -3269,6 +3333,29 @@ class TestReview:
                 assert result["reviews"][0]["reviewer"] == "reviewer-1"
                 assert result["reviews"][0]["result"] == "changes_requested"
                 assert result["reviews"][0]["details"] == "Fix the tests"
+            finally:
+                db.close()
+
+    def test_context_for_item_raises_when_review_read_fails(self):
+        """A failed review read raises instead of answering reviews [] (#2293)."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = _make_test_db(
+                tmpdir,
+                entries=[
+                    {
+                        "id": "item-1",
+                        "title": "Has Reviews",
+                        "status": "in_progress",
+                        "meta": {"kind": "feature", "status": "in_progress"},
+                    },
+                ],
+            )
+            try:
+                plugin = _make_plugin_with_db(db)
+                db._raw_conn.execute("DROP TABLE review")
+                db._raw_conn.commit()
+                with pytest.raises(OperationalError, match="no such table: review"):
+                    plugin._mcp_context_for_item({"item_id": "item-1", "kb_name": "test"})
             finally:
                 db.close()
 

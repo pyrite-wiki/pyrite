@@ -236,7 +236,7 @@ class TestHelpText:
         result = runner.invoke(investigation_app, ["--help"])
         assert result.exit_code == 0
         assert (
-            "EXPERIMENTAL: Unsupported until the 0.28 alpha plugin/API contract." in result.output
+            "EXPERIMENTAL: Unsupported until the 0.29 alpha plugin/API contract." in result.output
         )
         assert "timeline" in result.output
         assert "entities" in result.output

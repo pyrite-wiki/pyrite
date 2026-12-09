@@ -1,6 +1,8 @@
 """CLI output formatting utilities."""
 
+import os
 import re
+import sys
 from datetime import date
 from typing import Any
 
@@ -8,14 +10,44 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
+#: Width used when the output stream is not a terminal and ``COLUMNS`` is
+#: unset: comfortably wider than any real table, so piped or captured output
+#: sizes to a table's content instead of squeezing columns blank behind a
+#: long id (#1866). Still finite: a table whose combined natural width
+#: exceeds this can still be squeezed; that is Rich's ordinary behaviour at
+#: any width.
+_UNBOUNDED_WIDTH = 10_000
+
+
+def _use_unbounded_width(*, stderr: bool) -> bool:
+    """Should ``cli_console`` widen past Rich's narrow default width (#1866)?
+
+    Maintainer decision (2026-11-22): tables render unbounded when the output
+    stream is not a terminal, while interactive terminal sizing and an explicit
+    ``COLUMNS`` remain unchanged. Checking the target stream directly means a
+    command piped from an interactive shell (``pyrite sw backlog | less`` or
+    ``> out.txt``, where stdin or stderr is still a terminal) still renders
+    unbounded rather than squeezing columns against the terminal or 80-column
+    default.
+    """
+    if "COLUMNS" in os.environ:
+        return False
+    stream = sys.stderr if stderr else sys.stdout
+    return not (hasattr(stream, "isatty") and stream.isatty())
+
 
 def cli_console(*, stderr: bool = False, highlight: bool = True) -> Console:
     """Keep CLI text, including paths, whole when output is captured or copied.
 
-    Rich renderables (tables, panels, etc.) still use the terminal width.
-    Strings retain their literal line breaks instead of being folded or cropped.
+    A Rich renderable (a table) sizes from the terminal when the output stream
+    is a terminal, or from an explicit ``COLUMNS``. When the output stream is
+    not a terminal and ``COLUMNS`` is unset, the console widens past Rich's
+    80-column fallback so columns are never dropped to blank cells behind a
+    long id (#1866). Strings retain their literal line breaks instead of being
+    folded or cropped.
     """
-    return Console(soft_wrap=True, stderr=stderr, highlight=highlight)
+    width = _UNBOUNDED_WIDTH if _use_unbounded_width(stderr=stderr) else None
+    return Console(soft_wrap=True, stderr=stderr, highlight=highlight, width=width)
 
 
 def path_line(

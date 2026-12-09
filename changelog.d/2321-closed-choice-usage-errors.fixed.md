@@ -1,0 +1,1 @@
+- `pyrite wiki review`, `pyrite social vote` and `pyrite export collection --bundle/--sources` refuse an unknown word before the command runs, as a usage error (exit 2, `USAGE_ERROR`) that lists the accepted words, instead of a plain refusal with exit 1 (#2321).
