@@ -719,10 +719,10 @@ class TestCLI:
         out = self._run(repo, "--explain", "--files", "tests/conftest.py")
         assert "reduced set" in out.stdout and "tests/conftest.py" in out.stdout
 
-    def test_run_dry_run_shows_the_pytest_command_with_four_workers(self, repo):
+    def test_run_dry_run_shows_the_pytest_command_with_two_workers(self, repo):
         out = self._run(repo, "--run", "--dry-run", "--affected", "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
-        assert "pytest -n 4" in out.stdout
+        assert "pytest -n 2" in out.stdout
         assert "tests/test_b.py" in out.stdout
 
     def test_run_uses_the_repository_venv_not_the_shebang_python(self, repo):

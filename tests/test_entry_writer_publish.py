@@ -234,11 +234,14 @@ def test_an_fstat_failure_removes_our_placeholder_and_raises(tmp_path: Path, mon
     def fstat_fails(fd):
         raise OSError(errno.EIO, "Input/output error")
 
-    monkeypatch.setattr(os, "link", link_fails)
-    monkeypatch.setattr(os, "fstat", fstat_fails)
-
-    with pytest.raises(OSError):
-        publish_exclusive(tmp, target)
+    # Scoped to the call: a patched os.fstat still in place at tmp_path's
+    # teardown breaks its rmtree on Python 3.11 (#2106 keeps passing tests'
+    # trees out of the basetemp by removing them there).
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "link", link_fails)
+        patch.setattr(os, "fstat", fstat_fails)
+        with pytest.raises(OSError):
+            publish_exclusive(tmp, target)
 
     assert not target.exists(), "our empty placeholder is removed"
     assert os.path.exists(tmp)
@@ -270,12 +273,14 @@ def test_a_failed_fstat_leaves_a_file_another_writer_put_there(tmp_path: Path, m
     def fstat_fails(fd):
         raise OSError(errno.EIO, "Input/output error")
 
-    monkeypatch.setattr(os, "link", link_fails)
-    monkeypatch.setattr(os, "open", open_with_another_writers_file)
-    monkeypatch.setattr(os, "fstat", fstat_fails)
-
-    with pytest.raises(OSError):
-        publish_exclusive(tmp, target)
+    # Scoped to the call, as above: tmp_path's teardown rmtree must not meet
+    # the patched os.fstat (Python 3.11, #2106).
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "link", link_fails)
+        patch.setattr(os, "open", open_with_another_writers_file)
+        patch.setattr(os, "fstat", fstat_fails)
+        with pytest.raises(OSError):
+            publish_exclusive(tmp, target)
 
     assert target.read_text(encoding="utf-8") == "theirs\n"
 

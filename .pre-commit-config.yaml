@@ -117,7 +117,7 @@ repos:
         name: pytest core + pins + changed tests (pre-push, code changes only)
         # Runs scripts/test-affected (#2112): by default the bounded set -- the
         # core set, the pins layer (guards + ratchet REGISTRY / pins_surface),
-        # and changed test files -- on ${PYRITE_PUSH_WORKERS:-4} workers,
+        # and changed test files -- on ${PYRITE_PUSH_WORKERS:-2} workers,
         # printing how many import-affected tests were left to CI. Workflow and
         # hook config edits select the process-tooling tests. Conftest, pytest
         # config, shared fixtures, or widely imported test helpers run the
@@ -165,7 +165,7 @@ repos:
           checkout, so this push is refused. Create one with
           scripts/new-worktree.sh, or run
           uv venv && uv pip install -e \".[all,dev]\"" >&2; exit 1; fi;
-          exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-4}"'
+          exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-2}"'
         language: system
         pass_filenames: false
         # Matched against the files changed in the pushed range: a docs- or

@@ -140,6 +140,9 @@ python_files = ["test_*.py"]
 # Per-test ceiling in seconds (#766, #2068); TestEveryTestIsBounded pins it <= 120.
 # A test that needs longer is marked @pytest.mark.timeout(N) with a reason.
 timeout = 120
+# Keep the tmp_path trees of failed tests only (#2106): a passing test's tree
+# is never read again, and thousands per run filled local disks (#356).
+tmp_path_retention_policy = "failed"
 # No `timeout_func_only`: the ceiling also covers fixture setup and teardown, so a
 # hanging fixture is killed too (tests/test_test_rules.py proves it).
 # A test still running after this many seconds dumps every thread's stack to

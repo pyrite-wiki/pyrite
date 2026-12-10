@@ -557,6 +557,30 @@
       "status": 422
     }
   },
+  "InvalidKBNameError": {
+    "cli": {
+      "error": "characterization message for InvalidKBNameError",
+      "error_code": "CONFIG_CONFLICT",
+      "outcome": "error",
+      "retryable": false
+    },
+    "mcp": {
+      "error": "characterization message for InvalidKBNameError",
+      "error_code": "CONFIG_CONFLICT",
+      "legacy_error_code": "CONFIG_ERROR",
+      "retryable": false
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "CONFIG_CONFLICT",
+          "message": "characterization message for InvalidKBNameError",
+          "retryable": false
+        }
+      },
+      "status": 409
+    }
+  },
   "InvalidParameterError": {
     "cli": {
       "error": "characterization message for InvalidParameterError",

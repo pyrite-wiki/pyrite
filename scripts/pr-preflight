@@ -63,7 +63,7 @@ MCP_SNAPSHOT_INPUTS = (
 CHARACTERIZATION_INPUT_PREFIXES = ("pyrite/server/", "tests/characterization/")
 MCP_SNAPSHOT_CMD = ".venv/bin/pytest tests/test_mcp_schema_snapshots.py -q"
 MCP_SNAPSHOT_FIX = f"PYRITE_CHARACTERIZATION_REGENERATE=1 {MCP_SNAPSHOT_CMD}"
-CHARACTERIZATION_CMD = ".venv/bin/pytest tests/characterization/ -q -n 4"
+CHARACTERIZATION_CMD = ".venv/bin/pytest tests/characterization/ -q -n 2"
 CHARACTERIZATION_FIX = (
     "PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/characterization/"
 )
@@ -76,7 +76,7 @@ PINS_INPUT_EXACT = frozenset(
 )
 PINS_MARKER_EXPR = "not slow and not e2e and not experimental and pins"
 PINS_CMD = (
-    f'scripts/heavy_lock.py -- .venv/bin/pytest -m "{PINS_MARKER_EXPR}" -n 4 -q -p no:cacheprovider'
+    f'scripts/heavy_lock.py -- .venv/bin/pytest -m "{PINS_MARKER_EXPR}" -n 2 -q -p no:cacheprovider'
 )
 
 # (dotted callee suffix, keyword, first Python that accepts it)
@@ -322,7 +322,7 @@ def check_pins(paths: list[str], run: bool = True, cwd: Path | None = None) -> l
         "-m",
         PINS_MARKER_EXPR,
         "-n",
-        "4",
+        "2",
         "-q",
         "-p",
         "no:cacheprovider",

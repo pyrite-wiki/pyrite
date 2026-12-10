@@ -1250,10 +1250,14 @@ KB's task schema allows. It has no short flag: `-f` was `--format` on the
 
 `pyrite task create` also takes `--due-date <YYYY-MM-DD>` (`-d`) and
 `--link <target[:relation]>` (`-l`, repeatable). With `--link`, the JSON
-document carries `"linked"` and `"failed_links"` (each failed link carries its
-`finish_up` command); a link that did not resolve makes the outcome `partial`
+document carries `"linked"` and `"failed_links"` (each failed link carries
+`target`, `relation`, `error`, an `error_code` — the failing exception's code,
+`VALIDATION_FAILED` for a refused input — and its `finish_up` command); a link
+that did not resolve makes the outcome `partial`
 and the exit `3`, while the created task itself is kept. MCP `task_create`
-accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`).
+accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`);
+its `failed_links` records carry the same keys except `finish_up`, which the
+CLI adds.
 
 `pyrite link <source> <target> -k <kb> -r <relation>` answers
 `{"links": [{"created": true, "source", "relation", "target", "target_kb", "resolved"}], "outcome": "done"}`
@@ -1481,7 +1485,8 @@ as `push_error`, the push's `message`.
 
 `NOT_A_GIT_REPO` is also an error code, not only a push outcome: `kb commit` (CLI, REST
 `POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`), `kb push` (CLI, REST
-`POST /api/kbs/{kb}/push` 400, MCP `kb_push`) and a per-user worktree refuse a KB whose
+`POST /api/kbs/{kb}/push` 400, MCP `kb_push`), `POST /api/kbs/{kb}/publish` (REST 400)
+and a per-user worktree refuse a KB whose
 directory is not in a git repository with the error shape, not an outcome. It carries a
 `suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
 REST and MCP never do. The CLI exits `1`; MCP also carries `legacy_error_code`
@@ -1592,7 +1597,10 @@ its bytes (a space, a quote, a backslash, a tab, a non-ASCII name, a name
 starting with a special character), a new folder's files one by one. When
 git itself reports that the KB's folder is not in a repository (its output
 says "not a git repository"), the pending-changes read answers no changes and
-publish answers `"Not a git repository"`. git reports some damaged or
+publish is refused before anything is staged or committed, as its commit is:
+`400` in the standard error shape with `error_code` `NOT_A_GIT_REPO` and its
+`hint` naming `git init`, never a bare `success: false` (#2282). git reports
+some damaged or
 incomplete repository folders the same way, and those read as no changes
 too. A repository check that fails any other way (git cannot read the
 repository, cannot start, or answers in another language), a listing git
@@ -1650,7 +1658,10 @@ in git (#1861).
   (an integer). When indexing that KB failed, the row carries
   `entries_indexed: 0` and `indexing_error` (the reason), stderr names
   `pyrite index sync -k <kb>`, and the exit code is `3` (partial): the KB stays
-  registered. Rows for KBs already registered are unchanged.
+  registered. A KB the run could not register because its name is not plain
+  carries `registration_error` (the rule's message), stderr names it, and the
+  run carries on with the remaining KBs; the exit code is unchanged. Rows for
+  KBs already registered are unchanged.
 - **An empty `pyrite sw` list** (`adrs`, `backlog`, `epics`, `standards`,
   `validations`, `conventions`, `milestones`, `review-queue`, `components`)
   keeps its shape: `[]` in JSON, its "No ... found." line in rich. It is

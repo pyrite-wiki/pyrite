@@ -350,7 +350,7 @@ class TestParallelSuite:
     def test_pre_push_workers_are_capped_and_overridable(self, precommit):
         (hook,) = [h for h in _hooks(precommit) if _runs_tests(h)]
         assert "-n auto" not in hook["entry"], "uncapped workers per push (#356)"
-        assert "${PYRITE_PUSH_WORKERS:-4}" in hook["entry"], hook["entry"]
+        assert "${PYRITE_PUSH_WORKERS:-2}" in hook["entry"], hook["entry"]
 
     @pytest.mark.parametrize(
         ("value", "full"),
@@ -461,16 +461,108 @@ class TestParallelSuite:
         assert ".venv/bin/python" in entry
         assert "exit 1" in entry, "the hook must refuse rather than continue when .venv is missing"
 
+    #: Steps that run serially on purpose (#2331), by job and step name: a
+    #: heavy test that lost xdist workers in the pool runs here in a process of
+    #: its own. Named exactly, so a new serial step is a decision, not a drift.
+    SERIAL_BY_DESIGN = {
+        ("real-kb-walk", "Walk the full real kb/"),
+        ("postgres", "Run the heavy similarity cases without xdist"),
+    }
+
     def test_ci_runs_the_suite_in_parallel(self, ci):
-        runs = [
-            str(step.get("run", ""))
-            for job in ci["jobs"].values()
+        steps = [
+            (name, str(step.get("name", "")), str(step.get("run", "")))
+            for name, job in ci["jobs"].items()
             for step in job["steps"]
             if "pytest" in str(step.get("run", ""))
             and "--collect-only" not in str(step.get("run", ""))
         ]
+        runs = [r for name, step, r in steps if (name, step) not in self.SERIAL_BY_DESIGN]
         assert runs, "no pytest step in CI"
         assert all("-n auto" in r for r in runs), runs
+        serial = {(name, step) for name, step, _r in steps} & self.SERIAL_BY_DESIGN
+        assert serial == self.SERIAL_BY_DESIGN, (
+            f"a serial-by-design step is gone or renamed: {self.SERIAL_BY_DESIGN - serial}"
+        )
+        # A second step under an exempt name would be exempt too (review of #2348).
+        for job_name in {job for job, _step in self.SERIAL_BY_DESIGN}:
+            names = [str(s["name"]) for s in ci["jobs"][job_name]["steps"] if s.get("name")]
+            assert len(names) == len(set(names)), f"{job_name} repeats a step name: {names}"
+
+    #: The cases the `postgres` job runs outside xdist (#2331), written once in
+    #: the workflow-level env so the deselect and the select cannot drift.
+    HEAVY_SIMILARITY = "TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones"
+    WALK_NODE = "tests/test_roundtrip_identity.py::TestRealKBRoundTrip"
+
+    @staticmethod
+    def _selection(run: str) -> dict:
+        """What a one-line `pytest ...` command selects: its positional paths
+        and its -k / -m / -n values. Options that only report (-W, -o,
+        --junitxml, --durations, --disable-warnings) are skipped."""
+        import shlex
+
+        tokens = shlex.split(run)
+        assert tokens[0] == "pytest", run
+        takes_value = {"-W", "-o", "-k", "-m", "-n", "--numprocesses"}
+        out: dict = {"paths": [], "-k": None, "-m": None, "-n": None}
+        i = 1
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in takes_value:
+                value = tokens[i + 1]
+                key = "-n" if tok == "--numprocesses" else tok
+                if key in out:
+                    out[key] = value
+                i += 2
+                continue
+            if not tok.startswith("-"):
+                out["paths"].append(tok)
+            i += 1
+        return out
+
+    def _step_run(self, ci, job: str, name: str) -> str:
+        (step,) = [s for s in ci["jobs"][job]["steps"] if s.get("name") == name]
+        assert "HEAVY_SIMILARITY" not in step.get("env", {}), (
+            "HEAVY_SIMILARITY is defined once, in the workflow env"
+        )
+        return " ".join(str(step["run"]).split())
+
+    def test_each_serial_step_runs_exactly_its_selection(self, ci):
+        """Review of #2348 (option A, maintainer 2026-12-10): the exemption
+        above names the steps; this pins what they run, so an exempt step
+        cannot grow into running more of the suite without xdist."""
+        walk = self._selection(self._step_run(ci, "real-kb-walk", "Walk the full real kb/"))
+        assert walk == {"paths": [self.WALK_NODE], "-k": None, "-m": None, "-n": None}, walk
+
+        heavy = self._selection(
+            self._step_run(ci, "postgres", "Run the heavy similarity cases without xdist")
+        )
+        assert heavy == {
+            "paths": ["tests/backends/"],
+            "-k": "$HEAVY_SIMILARITY",
+            "-m": None,
+            "-n": None,
+        }, heavy
+
+    def test_the_heavy_similarity_cases_are_one_value_deselected_from_xdist(self, ci):
+        """#2331: the parallel `postgres` step deselects exactly what the serial
+        step selects, over the same path, and `experimental` deselects it too;
+        all of them read the one workflow-level value."""
+        assert ci.get("env", {}).get("HEAVY_SIMILARITY") == self.HEAVY_SIMILARITY
+        parallel = self._selection(
+            self._step_run(ci, "postgres", "Run the backend tests against Postgres")
+        )
+        assert parallel == {
+            "paths": ["tests/backends/"],
+            "-k": "not ($HEAVY_SIMILARITY)",
+            "-m": None,
+            "-n": "auto",
+        }, parallel
+        experimental = self._step_run(ci, "experimental", "Run the experimental tests")
+        assert '-k "not ($HEAVY_SIMILARITY)"' in experimental, experimental
+        for job_name, job in ci["jobs"].items():
+            for step in job["steps"]:
+                assert "HEAVY_SIMILARITY" not in step.get("env", {}), (job_name, step.get("name"))
 
 
 class TestCIInstall:
@@ -788,14 +880,31 @@ class TestEveryTestIsBounded:
         )
     )
     def test_full_real_kb_walk_runs_in_merge_queue_and_dev_push(self, ci):
-        """#2251: the `test` job sets PYRITE_FULL_REAL_KB_WALK for the merge
-        queue and for pushes to dev/main -- the runs that gate a release --
-        and for no other event, so a PR run walks the sample."""
-        env = ci["jobs"]["test"].get("env", {})
-        value = str(env.get("PYRITE_FULL_REAL_KB_WALK", ""))
+        """#2251: the full walk runs for the merge queue and for pushes to
+        dev/main -- the runs that gate a release -- and never for a pull
+        request, which walks the sample.
+
+        #2331 moved it out of the sharded `test` job: there the full walk lost
+        xdist workers (runs 48105915441, 48118959663). It now lives in the
+        `real-kb-walk` job, which sets the variable, runs the class without
+        `-n`, and is one of `gate`'s needs so the queue still checks it. The
+        `test` job no longer sets the variable on any event."""
+        assert "PYRITE_FULL_REAL_KB_WALK" not in ci["jobs"]["test"].get("env", {}), (
+            "#2331: the sharded test job must walk only the sample"
+        )
+        job = ci["jobs"]["real-kb-walk"]
+        value = str(job.get("env", {}).get("PYRITE_FULL_REAL_KB_WALK", ""))
         assert "merge_group" in value, value
         assert "push" in value, value
         assert "pull_request" not in value, value
+        cond = str(job.get("if", ""))
+        assert "merge_group" in cond and "push" in cond, cond
+        assert "pull_request" not in cond, cond
+        runs = [str(s.get("run", "")) for s in job["steps"] if "pytest" in str(s.get("run", ""))]
+        assert len(runs) == 1, runs
+        assert "tests/test_roundtrip_identity.py::TestRealKBRoundTrip" in runs[0], runs
+        assert not re.search(r"(^|\s)(-n|--numprocesses)(\s|=|$)", runs[0]), runs
+        assert "real-kb-walk" in ci["jobs"]["gate"]["needs"]
 
 
 class TestChangeClassifier:
@@ -2221,7 +2330,7 @@ class TestAVerifiedCommitIsNotTestedAgain:
         (hook,) = [h for h in _hooks(precommit) if _runs_tests(h)]
         entry = " ".join(hook["entry"].split())
         assert entry.endswith(
-            'exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-4}"\''
+            'exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-2}"\''
         )
         for word in ("gh ", "verified", "gate", "SKIP", "curl"):
             assert word not in entry, f"{word!r} in the hook entry"
@@ -2413,6 +2522,8 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
         # `shard-report` (tests Q2) is the shards' union proof; the shard legs are
         # `test (<py>, <k>)` and are aggregated by `gate`, never required by name.
         # `verify-red` (#1074) is advisory: never in `gate`'s needs.
+        # `real-kb-walk` (#2331) is the full real-kb walk the shards used to
+        # run in the merge queue; `gate` needs it so the queue still checks it.
         assert ci["jobs"]["gate"]["needs"] == [
             "changes",
             "kb",
@@ -2422,6 +2533,7 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
             "test",
             "shard-report",
             "frontend",
+            "real-kb-walk",
         ]
         assert "name" not in ci["jobs"]["test"], "`test (<python>)` is the matrix leg's name"
         assert "name" not in ci["jobs"]["gate"], "`gate` is looked up by exact name"

@@ -21,6 +21,16 @@ on:
 permissions:
   contents: read
 
+# The heavy similarity cases (#2331): each writes 4,100+ embedded rows, and
+# the Postgres one lost an xdist worker on dev (run 48356531165). Defined once
+# here; the `postgres` job deselects it from its -n auto step and runs it in a
+# serial step, and the `experimental` job deselects it (the `postgres` job's
+# serial step is where its Postgres half runs). The gating `test` shards keep
+# the sqlite half: see the comment on the `postgres` job's steps.
+# tests/test_dev_process_config.py pins every step that reads it.
+env:
+  HEAVY_SIMILARITY: TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones
+
 # On a pull-request branch a newer push makes the older run's answer
 # irrelevant. CI is the gate (the full suite no longer runs at commit time --
 # see .pre-commit-config.yaml), so it has to answer quickly rather than queue
@@ -518,9 +528,11 @@ jobs:
       # `embeddings` marker, which lifts this; anything else fails fast in
       # conftest.py instead of holding the runner on a hub download.
       HF_HUB_OFFLINE: "1"
-      # #2251: the real-kb round-trip walk runs its full corpus only where it
-      # gates a release (merge queue, dev push); PR runs walk a fixed sample.
-      PYRITE_FULL_REAL_KB_WALK: ${{ github.event_name == 'merge_group' || github.event_name == 'push' }}
+      # No PYRITE_FULL_REAL_KB_WALK here (#2331): on every event the shards
+      # walk the fixed sample of the real kb/ (#2251, ~7 s), which keeps the
+      # sample path and the TestRealKBRoundTrip assertions in the gating run
+      # on pull requests too. The full corpus walks in `real-kb-walk`, a job
+      # of its own without xdist, so it can never crash a shard's worker.
     # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
     # bounds each test; this bounds the job.
     timeout-minutes: 45
@@ -726,6 +738,86 @@ jobs:
           path: coverage-${{ matrix.shard }}.xml
           if-no-files-found: ignore
           retention-days: 1
+
+  # ===========================================================================
+  # real-kb-walk (#2331): the full real-kb round-trip walk, on its own runner,
+  # without xdist. Inside the sharded `test` matrix the full walk (~1010
+  # files, setup charged to whichever worker requests the module fixture
+  # first) lost a worker twice on 2026-12-08 (runs 48105915441, 48118959663,
+  # `node down: Not properly terminated`), and one lost worker reddens the
+  # whole shard. Here a slow or heavy walk can fail only this job, and only on
+  # what the corpus contains.
+  #
+  # Where it gates a release: the merge queue and the push to dev/main, never
+  # a pull request (PR shards walk the #2251 sample). workflow_dispatch, the
+  # workflow's "run everything" event, runs it too. A dev push the queue
+  # already proved on this SHA skips it, as `test` narrows there, and so does
+  # a push that touches neither the code nor kb/ (main always runs). `gate`
+  # needs it, so a queued group whose full walk fails does not merge.
+  # ===========================================================================
+  real-kb-walk:
+    needs: changes
+    if: >-
+      (github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.kb == 'true' || github.ref == 'refs/heads/main')
+      && needs.changes.outputs.queue_passed != 'true'
+    runs-on: ubuntu-latest
+    # The tests carry a 300 s budget each (#2236); this bounds the job.
+    timeout-minutes: 20
+    env:
+      HF_HUB_OFFLINE: "1"
+      # Never true on pull_request: the job does not run there, and the
+      # expression says so a second time (tests/test_dev_process_config.py).
+      PYRITE_FULL_REAL_KB_WALK: ${{ github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            extensions/*/pyproject.toml
+            uv.lock
+
+      # Same install as `test`: the walk validates kb/ as the software KB it
+      # is, through the software-kb extension's plugin types.
+      - name: Install dependencies
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all,postgres]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then
+              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
+            fi
+          done
+
+      # No -n: one process, the module fixture walks the corpus once.
+      - name: Walk the full real kb/
+        run: >-
+          pytest tests/test_roundtrip_identity.py::TestRealKBRoundTrip
+          -W "error::DeprecationWarning:pyrite"
+          -W "error::DeprecationWarning:tests"
+          --disable-warnings
+          --durations=10 --durations-min=1.0
+          -o junit_family=xunit1 --junitxml=junit-real-kb-walk.xml
+
+      # A timing record like every gating pytest run (tests Q2).
+      - name: Slowest tests
+        if: ${{ !cancelled() }}
+        run: python scripts/junit_slowest.py junit-real-kb-walk.xml "real-kb-walk" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Keep the junit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-real-kb-walk
+          path: junit-real-kb-walk.xml
+          if-no-files-found: ignore
+          retention-days: 30
 
   # ===========================================================================
   # collect: how many tests the selection holds, unsplit, per interpreter. Runs
@@ -1503,6 +1595,7 @@ jobs:
         run: |
           set +e
           pytest -n auto -m "experimental and not slow and not e2e" \
+            -k "not ($HEAVY_SIMILARITY)" \
             --continue-on-collection-errors \
             -o junit_family=xunit1 --junitxml=experimental.xml
           echo "exit=$?" >> "$GITHUB_OUTPUT"
@@ -1666,11 +1759,36 @@ jobs:
       # once the extension exists (previous step).
       # HF_HUB_OFFLINE as in the `experimental` job: no test here needs a
       # model download to prove the backend.
+      #
+      # Except the heavy similarity cases (#2331): each writes 4,100+
+      # embedded rows (20-35 s apiece), and one of them lost an xdist worker
+      # on dev at f37c6210 (run 48356531165, "worker gw3 crashed", passed on
+      # re-run). They are deselected here by HEAVY_SIMILARITY (workflow env)
+      # and run in the next step, in this job, without -n: a heavy case can
+      # then fail only on what it asserts, never by taking a worker down with
+      # it. Same treatment as `real-kb-walk`, but a step rather than a job:
+      # this job already runs both halves of tests/backends/ and holds no
+      # shards. The `experimental` job deselects the Postgres half too.
+      #
+      # The gating `test` shards keep the sqlite half under xdist, on purpose.
+      # The crash was the Postgres case; the sqlite cases are short (16 cases,
+      # 77 s serially) and no heavier in memory than a light test (peak RSS
+      # 139 MB against 131 MB for one light conformance test, measured
+      # 2026-12-10; the Postgres half peaks at 143 MB over 190 s). Moving them
+      # out would leave them only here, outside `gate`. If one ever loses a
+      # worker, deselect HEAVY_SIMILARITY in `test` and `collect` too.
       - name: Run the backend tests against Postgres
         env:
           PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
           HF_HUB_OFFLINE: "1"
-        run: pytest tests/backends/ -n auto
+        run: pytest tests/backends/ -n auto -k "not ($HEAVY_SIMILARITY)"
+
+      - name: Run the heavy similarity cases without xdist
+        if: ${{ !cancelled() }}
+        env:
+          PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
+          HF_HUB_OFFLINE: "1"
+        run: pytest tests/backends/ -k "$HEAVY_SIMILARITY"
 
   # ===========================================================================
   # The one required check. A skipped matrix job reports as `test`, not
@@ -1681,7 +1799,7 @@ jobs:
   # is what the classifier means by it.
   # ===========================================================================
   gate:
-    needs: [changes, kb, lock, lint, pins, test, shard-report, frontend]
+    needs: [changes, kb, lock, lint, pins, test, shard-report, frontend, real-kb-walk]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

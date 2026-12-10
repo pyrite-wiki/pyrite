@@ -42,7 +42,7 @@ In `.claude/skills/`, `pyrite-dev` is for contributing to this repository; `kb`,
 - **Stage explicit paths.** `git add <file>`, never `-A`, `-u` or `.`.
 - **One heavy run at a time.** The full suite, `scripts/verify-red.sh` and
   Playwright share one machine-wide lock; run the suite as
-  `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 4 -q`,
+  `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 2 -q`,
   or just `scripts/test-affected --run`.
 
 ## Before you change a public surface
@@ -59,7 +59,7 @@ wrong most often:
   a long local run. For wide public-surface, storage, or migration changes
   (where a renamed flag or cross-cutting edit can break tests outside the
   bounded set), run `scripts/test-affected --run` plus `scripts/pr-preflight`
-  (or `.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 4`)
+  (or `.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 2`)
   before pushing; the draft PR's CI and the merge queue run the full suite (or opt in locally
   with `--affected` or `PYRITE_PUSH_FULL=1`); see CONTRIBUTING, "Running the
   tests".

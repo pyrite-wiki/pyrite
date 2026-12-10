@@ -55,7 +55,7 @@ pyrite kb list   # the `pyrite` KB path must be this checkout's kb/
 .venv/bin/python scripts/check_checkout_imports.py
 
 # Verify installation
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 4 -q
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 2 -q
 ```
 
 Pytest prints the current collected and passed test counts in its summary;
@@ -142,7 +142,7 @@ checkout's `kb/`, syncs the index, installs the git hooks, puts `.venv/bin` on
   tests that need it skip. For them, set `PYRITE_SETUP_EXTRAS=all,postgres`
   and add `huggingface.co` to the environment's allowed domains.
 - **The VM has 4 vCPUs and 16 GB RAM:** run one test suite at a time, with
-  `-n 4` (the pre-push hook already does).
+  `-n 2` (the pre-push hook already does).
 - **Frontend:** run `npm ci` in `web/` when your change touches it.
 - **Branches:** the session's own branch is fine for a PR to `dev`; name it
   `fix/*` or `feature/*` if you create one yourself. One session is one
@@ -289,9 +289,9 @@ ids at `3e350972`; its earlier 16,583-id gate recorded 1,240 seconds of
 suite changes.
 
 ```bash
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4   # backend
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2   # backend
 cd web && npm ci && npm run check && npm run test:unit && npm run build   # frontend
-HF_HUB_OFFLINE=1 .venv/bin/pytest tests/e2e -m e2e -n 4 --dist loadfile   # large: real server and MCP processes
+HF_HUB_OFFLINE=1 .venv/bin/pytest tests/e2e -m e2e -n 2 --dist loadfile   # large: real server and MCP processes
 PATH="$PWD/.venv/bin:$PATH" bash scripts/run_tutorial.sh                  # large: docs/getting-started.md as a test
 PATH="$PWD/.venv/bin:$PATH" bash scripts/run_tutorial.sh docs/tutorials/pyrite-in-20-minutes.md   # large: the 20-minute tutorial as a test (clones the demo KBs)
 cd web && npx playwright install chromium && cd .. && scripts/e2e.sh      # large: browser; manual-only in CI while non-deterministic
@@ -342,9 +342,14 @@ Six things to know about an executable page:
 6. Example or fixture records (ADRs, decisions) cite only rationale that is
    actually recorded; anything else goes under "Open questions".
 
-Use `-n 4`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
+Use `-n 2`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
 each with its own databases and temp trees, and several worktrees doing that
 at once ran a 16 GB machine out of memory (#168) and filled its disk (#356).
+Two is the local default (#2106): `scripts/test-affected --run` and the
+pre-push hook use it, and `PYRITE_PUSH_WORKERS` (or `-n N`) raises it on a
+machine with memory to spare. CI keeps `-n auto` on its dedicated runners.
+pytest keeps the temporary directories of failed tests only
+(`tmp_path_retention_policy = "failed"`), so passing runs leave no trees on disk.
 
 **One heavy run at a time per machine.** `scripts/test-affected --run` (and
 so the pre-push hook), `scripts/verify-red.sh` and `scripts/e2e.sh` (and so
@@ -377,15 +382,15 @@ holder ends. Anything else heavy goes through the same lock with
 **A subset**
 
 ```bash
-.venv/bin/pytest tests/test_storage.py -n 4                         # one file
+.venv/bin/pytest tests/test_storage.py -n 2                         # one file
 .venv/bin/pytest tests/test_storage.py -k search                    # matching tests
 .venv/bin/pytest "tests/test_rest_api.py::TestKBEndpoints::test_list_kbs"   # one test
-.venv/bin/pytest extensions/software-kb -n 4                        # one extension
-.venv/bin/pytest tests/ extensions/ -m core -n 4                    # the core smoke set
-.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 4  # the pins layer (guards, ratchets, goldens, source-reading contracts)
+.venv/bin/pytest extensions/software-kb -n 2                        # one extension
+.venv/bin/pytest tests/ extensions/ -m core -n 2                    # the core smoke set
+.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 2  # the pins layer (guards, ratchets, goldens, source-reading contracts)
 scripts/test-affected --list          # bounded local selection (core + pins + changed tests)
 scripts/test-affected --explain       # ... and why each test was chosen
-scripts/test-affected --run           # run it: core + pins + changed tests, -n 4 (-n N or -n auto)
+scripts/test-affected --run           # run it: core + pins + changed tests, -n 2 (-n N or -n auto)
 scripts/test-affected --run --affected  # opt-in: every import-affected test file too
 ```
 
@@ -434,7 +439,7 @@ read-only, redaction, credentials, escaping, tiers) fails
 
 ```bash
 scripts/test-affected --run --full             # the core, as CI's gating job runs it (-m "not slow and not e2e and not experimental")
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4 -m "experimental and not slow and not e2e"   # the experimental set
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2 -m "experimental and not slow and not e2e"   # the experimental set
 scripts/test-affected --run --experimental      # the pre-push selection, experimental tests included
 ```
 
@@ -572,7 +577,7 @@ and stamps it.
 |---|---|
 | While editing | the test file you are changing; `scripts/test-affected --run` |
 | Before a commit | nothing extra: the commit hooks run ruff and the fast checks in seconds |
-| Before a push | run `scripts/pr-preflight` (ruff on your changed files, the changelog fragment check, the golden checks when their inputs changed, the `@pytest.mark.pins` layer on backend/test/tooling branches, and a Python 3.11 compatibility scan; it prints the fix for each failure; pass `--no-run` to print the slow commands instead); the pre-push hook runs `scripts/test-affected --run` (the bounded set: core, pins, and changed test files, #2112; printing how many import-affected tests are left to CI) on `PYRITE_PUSH_WORKERS` (default 4) workers, unless your own `--run` already passed on the tree being pushed (see *Each tree is tested once* above) or the commit being pushed is already verified by CI (see *A verified commit is not tested again at the push*). Workflow/hook edits select the process-tooling tests; conftest, fixtures and pytest config run collection plus core, pins and selection. CI on the pull request and the merge queue run the full suite (and are the gate, including for public-surface, storage and migration changes); pass `--affected` for import-affected tests or `PYRITE_PUSH_FULL=1` for the full suite locally |
+| Before a push | run `scripts/pr-preflight` (ruff on your changed files, the changelog fragment check, the golden checks when their inputs changed, the `@pytest.mark.pins` layer on backend/test/tooling branches, and a Python 3.11 compatibility scan; it prints the fix for each failure; pass `--no-run` to print the slow commands instead); the pre-push hook runs `scripts/test-affected --run` (the bounded set: core, pins, and changed test files, #2112; printing how many import-affected tests are left to CI) on `PYRITE_PUSH_WORKERS` (default 2) workers, unless your own `--run` already passed on the tree being pushed (see *Each tree is tested once* above) or the commit being pushed is already verified by CI (see *A verified commit is not tested again at the push*). Workflow/hook edits select the process-tooling tests; conftest, fixtures and pytest config run collection plus core, pins and selection. CI on the pull request and the merge queue run the full suite (and are the gate, including for public-surface, storage and migration changes); pass `--affected` for import-affected tests or `PYRITE_PUSH_FULL=1` for the full suite locally |
 | On the pull request | nothing: CI runs the `lint` job first (ruff check and ruff format --check on `pyrite/ tests/ extensions/`, ruff only, at the version `uv.lock` pins; `pins` and the `test` shards wait for it, so a lint failure is the first red thing and nothing else starts), then in parallel: the fast `pins` job (`@pytest.mark.pins` from `tests/pins_surface.py` plus circular-import, KB-schema, fix-commit, ratchet-shrink, and changelog checks, #2113) and the backend suite (`not pins`) on one interpreter (Python 3.12) (a failure is the first thing in its log; the 25 slowest tests go to the step summary and a junit artifact is kept 30 days; mypy is its own advisory job: it fails only when a file has more type errors than the change's base commit (a PR's merge-ref parent, a push's previous tip; `.mypy-baseline.json` is the fallback when there is none), and after you fix errors you lower the baseline with `mypy pyrite/ --ignore-missing-imports > mypy.out; python scripts/mypy_ratchet.py mypy.out --update`); the backend suite runs as 3 parallel shards per interpreter balanced by `.test_durations.gz`, and `shard-report` proves `pins` plus the shards ran every test once (on pull requests, `shard-report`'s step summary also reports the PR's added test cost: ids and seconds added, net seconds, and any added or grown test function over 200 ids)) (all three Pythons (3.11, 3.12, 3.13) when test infrastructure changes), KB validation, the frontend job when `web/` changes, the advisory `verify-red` job (your new tests, without and with your change, graded against the merge commit's first parent; it is not in `gate` and never blocks a merge, and CI does not pass it `--enforce-fix`; its claim rule handles module-level tables on the test function itself, grades the whole function for an inline `parametrize` list, and selects nothing for class-level, fixture-params, generate-hook and imported tables; a `control` counts only when written on the test or one of its parameters, and one added another way (class or module `pytestmark`, a hook, a fixture, the test body) turns the job red; it runs on pull requests, not in the merge queue, and CI's environment, which has no Postgres, is the one it reports in; gating waits for #1104's model; see `docs/testing.md`), the advisory `smoke` job on matching PRs that touch the paths `smoke` exercises (`changes.outputs.smoke` in `ci.yml`, #2214; unrelated PRs skip it, and it is not in `gate`), and diff coverage; the merge queue runs the backend suite on Python 3.13 on the exact commit about to land (#400); the push to `dev` after a verified queue run covers Python 3.11 and 3.12 on that same commit, plus the e2e smoke and the tutorial (a push without a verified queue run covers Python 3.11, 3.12 and 3.13); the frontend runs again only if the queue did not already pass that SHA. See [A verified commit is not tested again at the push](#running-the-tests) for the verification details |
 | A frontend change | `cd web && npm run check && npm run test:unit && npm run build` |
 | A release | first the rehearsal: `scripts/release.py <version>` (a dry run) runs every check and names each one that would stop `--execute` on this machine -- files that must move together with the version (`pyproject.toml`, the README install tag and `extensions/software-kb/README.md`'s, `pyrite-mcp/pyproject.toml`'s version and its `pyrite @ git+...@v<tag>` dependency, the tags in `pyrite-mcp/README.md`; bump all of them on `dev` before the dry run), untracked files, the changelog section's date, the branch, whether the commit is verified and `smoke` is green on it (wait for the push to `dev` to finish, or give `--wait-ci` enough minutes), whether the private fixes repository (the `security` remote; `--private-remote`, or `--no-private-remote` for a project that keeps none) holds a change `dev` lacks, and what the pre-push hook will do for the pushes. Then the large tests: `scripts/release.py` installs the release commit into a fresh venv and runs the tutorial against it; Playwright and the smoke layer per the release runbook |
@@ -667,7 +672,7 @@ baselines), goldens and schema snapshots, and source-reading contract tests —
 along with the edit each kind allows (#2120, #2113). Root `conftest.py` applies
 `@pytest.mark.pins` to every collected test in that list (never write
 `@pytest.mark.pins` by hand). Run the layer locally with
-`.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 4`
+`.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 2`
 (or via `scripts/pr-preflight` and `scripts/test-affected --run`); in CI, the dedicated
 `pins` job runs it alongside the PR-hygiene checks and `shard-report` proves
 `pins` plus the 3 `test` shards cover the full collection once. Adding a pin:
