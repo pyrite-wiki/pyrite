@@ -1,0 +1,1 @@
+- **`extension install` and `extension uninstall` now emit `INVALID_PARAMETER` and `PLUGIN_ERROR` error codes (#2340).** `extension install` reports `INVALID_PARAMETER` when `pyproject.toml` is missing at the target path, and both `extension install` and `extension uninstall` report `PLUGIN_ERROR` when `pip` fails, replacing the non-standard `NOT_FOUND` and `ERROR` codes.

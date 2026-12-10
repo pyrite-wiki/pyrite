@@ -1223,6 +1223,33 @@ class TestExtensionInstall:
             assert result.exit_code == 1
             assert "pyproject.toml" in result.output
 
+    def test_extension_install_missing_pyproject_json_error_code(self, admin_env):
+        empty_dir = admin_env["tmpdir"] / "empty-ext"
+        empty_dir.mkdir()
+        with _patch_config(admin_env):
+            result = runner.invoke(
+                app,
+                ["extension", "install", str(empty_dir), "--format", "json"],
+            )
+            assert result.exit_code == 1
+            assert _parse_json(result.output)["error_code"] == "INVALID_PARAMETER"
+
+    def test_extension_install_pip_failure_json_error_code(self, admin_env):
+        ext_path = admin_env["tmpdir"] / "failing-ext"
+        ext_path.mkdir()
+        (ext_path / "pyproject.toml").write_text(
+            '[project]\nname = "pyrite-failing"\nversion = "0.1.0"\n'
+        )
+        with _patch_config(admin_env):
+            with patch("pyrite.cli.extension_commands.subprocess.run") as mock_run:
+                mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="pip failed")
+                result = runner.invoke(
+                    app,
+                    ["extension", "install", str(ext_path), "--format", "json"],
+                )
+                assert result.exit_code == 1
+                assert _parse_json(result.output)["error_code"] == "PLUGIN_ERROR"
+
 
 @pytest.mark.cli
 class TestExtensionUninstall:
@@ -1248,6 +1275,17 @@ class TestExtensionUninstall:
                     ["extension", "uninstall", "nonexistent-ext", "--force"],
                 )
                 assert result.exit_code == 1
+
+    def test_extension_uninstall_pip_failure_json_error_code(self, admin_env):
+        with _patch_config(admin_env):
+            with patch("pyrite.cli.extension_commands.subprocess.run") as mock_run:
+                mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="No such package")
+                result = runner.invoke(
+                    app,
+                    ["extension", "uninstall", "nonexistent-ext", "--force", "--format", "json"],
+                )
+                assert result.exit_code == 1
+                assert _parse_json(result.output)["error_code"] == "PLUGIN_ERROR"
 
 
 # =========================================================================

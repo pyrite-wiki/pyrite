@@ -389,7 +389,7 @@ def extension_install(
         cli_error(
             f"No pyproject.toml found at {path}",
             output_format,
-            error_code="NOT_FOUND",
+            error_code="INVALID_PARAMETER",
             suggestion="point install at an extension directory created by `pyrite extension init`",
         )
 
@@ -416,7 +416,7 @@ def extension_install(
         cli_error(
             f"pip install failed:\n{result.stderr}",
             output_format,
-            error_code="ERROR",
+            error_code="PLUGIN_ERROR",
         )
 
     # Verify the plugin loads, in a fresh interpreter: an editable install's
@@ -559,7 +559,7 @@ def extension_uninstall(
         cli_error(
             f"pip uninstall failed:\n{result.stderr}",
             output_format,
-            error_code="ERROR",
+            error_code="PLUGIN_ERROR",
         )
 
     output = {"status": "uninstalled", "name": name, "package": pkg_name}
