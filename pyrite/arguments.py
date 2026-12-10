@@ -41,9 +41,16 @@ from types import MappingProxyType
 from typing import Any
 
 __all__ = [
+    "QA_SEVERITY",
     "ROW_COUNT_MAX",
     "SEARCH_LIMIT",
     "SURFACES",
+    "EXPORT_BUNDLE",
+    "EXPORT_SOURCES",
+    "SOCIAL_VOTE_DIRECTION",
+    "SW_BACKLOG_GROUP_BY",
+    "SW_BACKLOG_SORT",
+    "WIKI_REVIEW_ACTION",
     "Arg",
     "Bounds",
 ]
@@ -241,3 +248,31 @@ SEARCH_LIMIT = Arg(
         "behaviour."
     ),
 )
+
+#: ``sort`` of the software backlog: CLI ``pyrite sw backlog --sort``, MCP
+#: ``sw_backlog``.
+SW_BACKLOG_SORT = Arg("software backlog sort order", choices=("priority", "rank", "created"))
+
+#: ``group_by`` of the software backlog: CLI ``pyrite sw backlog --group-by``,
+#: MCP ``sw_backlog``.
+SW_BACKLOG_GROUP_BY = Arg("software backlog grouping", choices=("epic",))
+
+#: ``action`` of an article review: CLI ``pyrite wiki review``.
+WIKI_REVIEW_ACTION = Arg("review action", choices=("approve", "reject", "comment"))
+
+#: ``direction`` of a vote: CLI ``pyrite social vote``.
+SOCIAL_VOTE_DIRECTION = Arg("vote direction", choices=("up", "down"))
+
+#: ``--bundle`` of a collection export: CLI ``pyrite export collection``. The words
+#: are the values of ``BundleStrategy`` (``pyrite.renderers.notebooklm``).
+EXPORT_BUNDLE = Arg("export bundle strategy", choices=("auto", "none", "by-type", "single"))
+
+#: ``--sources`` of a collection export: CLI ``pyrite export collection``. The words
+#: are the values of ``SourceMode`` (``pyrite.renderers.notebooklm``).
+EXPORT_SOURCES = Arg("export source mode", choices=("public", "full", "redact"))
+
+#: ``severity`` of QA validation, the least severe issue that counts: CLI
+#: ``pyrite qa validate --severity`` and ``pyrite ci --severity``, MCP
+#: ``kb_qa_validate``. Matched as written: ``ERROR`` is refused, not folded to
+#: ``error`` (#2301).
+QA_SEVERITY = Arg("QA severity", choices=("error", "warning", "info"))

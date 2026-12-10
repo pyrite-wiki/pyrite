@@ -1319,7 +1319,7 @@ without them the body is unchanged:
   | `assigned` | names any assignee |
   | `parked` | its park state (`parked_state`, #1688) is `parked` or `person`: `parked_awaiting` gives a reason or `retest_after` is set, and the park is not yet due (a `person` park never is). Empty, whitespace, `''` and `null` reasons do not park, and the body is never read. For a row every other check would list, the claim's loader reads the file, so a park written after the last `index sync` still excludes it, judged by the same rule on the file's `parked_awaiting`, `park_kind` and `retest_after` (a file park whose `retest_after` has come is due, not parked). An index row that already says parked stays parked until the next sync, even when the file no longer does |
   | `blocked` | a dependency is unresolved (`done` and `cancelled` resolve, by effective status), names no task, or is a `kb:id` in a KB the caller may not read or that does not exist (the same answer; the prefix is a full name or, as in a link, a readable KB's shortname, and a full name wins) |
-  | `unreadable` | passes every check above, but the claim's loader does not load its file (its YAML broke after indexing, or its type refuses it) |
+  | `unreadable` | passes every check above, but the claim's loader does not load its file (its YAML broke after indexing, or its type refuses it), or the operating system will not say whether the file is there (a folder Pyrite cannot search) |
 
   A listed task whose park has come due (an external park whose
   `retest_after` is today or earlier) carries `recheck: true`, `park_kind`
@@ -1489,7 +1489,7 @@ as `push_error`, the push's `message`.
 directory is not in a git repository with the error shape, not an outcome. It carries a
 `suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
 REST and MCP never do. The CLI exits `1`; MCP also carries `legacy_error_code`
-`OPERATION_FAILED` until 0.27 (REST answered `PUSH_FAILED` for push before). Run `git init` in
+`OPERATION_FAILED` until 0.28 (REST answered `PUSH_FAILED` for push before). Run `git init` in
 the KB directory, or point the KB at a path inside an existing repository. See
 [KB commit answer](#kb-commit-answer).
 
@@ -2195,7 +2195,8 @@ budget and are bounded as in [Body truncation](#body-truncation). A lost start
 is a lost claim's dict unchanged: `{"claimed": false, "error": "...",
 "current_status": "in_progress"}`, CLI outcome `nothing` and exit 1, MCP and
 REST a result (not an error); an id the index does not hold is answered the
-same way (`claimed: false`, `error`, no `current_status`), as claim answers it.
+same way (`claimed: false`, `error`, `error_code: "ENTRY_NOT_FOUND"`, no
+`current_status`), as claim answers it.
 A retry of a task the caller holds as `claimed` moves it on only while the
 caller still holds it: a claim someone else took meanwhile is a lost start
 whose `error` names the current holder, and nothing is written.
@@ -2705,10 +2706,13 @@ line `# Search: q (0 results)`; under a projection it is an empty string. Withou
 `--fields`, each format keeps its existing rendering.
 
 Rich renders field names and values literally, without interpreting markup. It
-is for people: its width is the console's. Rich takes it from the terminal even
-when stdout is piped (stdin or stderr being a terminal is enough), uses 80 when no
-standard stream is a terminal, and lets `COLUMNS` override both. Scripts should
-use `json`, `yaml` or `csv`. At that width
+is for people: its width is the console's, sized from the terminal when stdout
+is a terminal and overridden by an explicit `COLUMNS`. When stdout is not a
+terminal (piped or redirected) and `COLUMNS` is unset, Pyrite widens the
+console to a finite width (`10,000` columns, well past ordinary tables) so
+tables do not squeeze columns blank or fall back to the narrow stacked layout
+simply because stdout is not a terminal (#1866).
+Scripts should use `json`, `yaml` or `csv`. At the console's width
 it prints a table when the `id` column at its widest id, every header, and the
 widest character of each column fit whole (measured in terminal cells, so a
 wide character counts 2); long values fold onto further lines. When they do not

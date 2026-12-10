@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import UTC
 from typing import Any, ClassVar
 
+from pyrite.arguments import SW_BACKLOG_GROUP_BY, SW_BACKLOG_SORT
 from pyrite.exceptions import PyriteError, SchemaViolationError, public_text, refusal_fields
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
@@ -393,12 +394,12 @@ class SoftwareKBPlugin:
                         },
                         "sort": {
                             "type": "string",
-                            "enum": ["priority", "rank", "created"],
+                            **SW_BACKLOG_SORT.json_schema("mcp"),
                             "description": "Sort order (default: priority)",
                         },
                         "group_by": {
                             "type": "string",
-                            "enum": ["epic"],
+                            **SW_BACKLOG_GROUP_BY.json_schema("mcp"),
                             "description": "Group results by epic",
                         },
                         "limit": {
@@ -1357,7 +1358,10 @@ class SoftwareKBPlugin:
             )
             row = db._raw_conn.execute(query, (epic_id, kb_name)).fetchone()
             if not row:
-                return {"error": f"Epic '{epic_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Epic '{epic_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if row["metadata"]:
@@ -1367,7 +1371,10 @@ class SoftwareKBPlugin:
                     pass
 
             if meta.get("kind") != "epic":
-                return {"error": f"Item '{epic_id}' is not an epic (kind: {meta.get('kind', '')})"}
+                return {
+                    "error": f"Item '{epic_id}' is not an epic (kind: {meta.get('kind', '')})",
+                    "error_code": "VALIDATION_FAILED",
+                }
 
             progress = self._get_epic_progress(db, epic_id, kb_name, readable_kbs=readable_kbs)
 
@@ -1958,15 +1965,11 @@ class SoftwareKBPlugin:
                 if status != "review":
                     continue
 
-                # Count prior changes_requested reviews for rework count
-                rework_count = 0
-                try:
-                    prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
-                    rework_count = sum(
-                        1 for r in prior_reviews if r["result"] == "changes_requested"
-                    )
-                except Exception:
-                    pass
+                # Count prior changes_requested reviews for rework count.
+                # A failed review read raises: a damaged index must not
+                # answer as if the item had no rework (#2293).
+                prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
+                rework_count = sum(1 for r in prior_reviews if r["result"] == "changes_requested")
 
                 items.append(
                     {
@@ -2358,7 +2361,10 @@ class SoftwareKBPlugin:
             )
             row = db._raw_conn.execute(query, (item_id, kb_name)).fetchone()
             if not row:
-                return {"error": f"Backlog item '{item_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Backlog item '{item_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if row["metadata"]:
@@ -2548,7 +2554,10 @@ class SoftwareKBPlugin:
             # Get the item itself
             entry = db.get_entry(item_id, kb_name)
             if not entry:
-                return {"error": f"Entry '{item_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Entry '{item_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if entry.get("metadata"):
@@ -2583,21 +2592,19 @@ class SoftwareKBPlugin:
                 "is_blocked": dep_status["is_blocked"],
             }
 
-            # Surface review history
-            reviews = []
-            try:
-                review_records = db.get_reviews(item_id, kb_name)
-                reviews = [
-                    {
-                        "reviewer": r["reviewer"],
-                        "result": r["result"],
-                        "details": r.get("details"),
-                        "created_at": r.get("created_at", ""),
-                    }
-                    for r in review_records
-                ]
-            except Exception:
-                pass
+            # Surface review history. A failed review read raises: a
+            # damaged index must not answer as if the item had no reviews
+            # (#2293).
+            review_records = db.get_reviews(item_id, kb_name)
+            reviews = [
+                {
+                    "reviewer": r["reviewer"],
+                    "result": r["result"],
+                    "details": r.get("details"),
+                    "created_at": r.get("created_at", ""),
+                }
+                for r in review_records
+            ]
 
             return {"item": item_info, "dependencies": dependencies, "reviews": reviews, **buckets}
         finally:

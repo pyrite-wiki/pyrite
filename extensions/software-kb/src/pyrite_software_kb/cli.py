@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 import typer
 from rich.table import Table
 
+from pyrite.arguments import SW_BACKLOG_GROUP_BY, SW_BACKLOG_SORT
+from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.context import require_entry_kb, require_kb
 from pyrite.cli.output import cli_console, output_format_choice, path_line
 from pyrite.config import load_config
@@ -364,8 +366,15 @@ def sw_backlog(
     priority: str | None = typer.Option(None, "--priority", "-p", help="Filter by priority"),
     kind: str | None = typer.Option(None, "--kind", "-t", help="Filter by kind"),
     epic: str | None = typer.Option(None, "--epic", "-e", help="Filter to subtasks of this epic"),
-    sort: str = typer.Option("priority", "--sort", help="Sort: priority (default), rank, created"),
-    group_by: str | None = typer.Option(None, "--group-by", "-g", help="Group by: epic"),
+    sort: str = typer.Option(
+        "priority",
+        "--sort",
+        **typer_bounds(SW_BACKLOG_SORT),
+        help="Sort: priority (default), rank, created",
+    ),
+    group_by: str | None = typer.Option(
+        None, "--group-by", "-g", **typer_bounds(SW_BACKLOG_GROUP_BY), help="Group by: epic"
+    ),
     limit: int | None = typer.Option(
         None,
         "--limit",
@@ -1803,7 +1812,10 @@ def sw_context_for_item(
     from .plugin import SoftwareKBPlugin
 
     plugin = SoftwareKBPlugin()
-    result = plugin._mcp_context_for_item({"item_id": item_id, "kb_name": kb_name})
+    result = _refusal_rendered(
+        lambda: plugin._mcp_context_for_item({"item_id": item_id, "kb_name": kb_name}),
+        fmt,
+    )
 
     if "error" in result:
         console.print(f"[red]Error:[/red] {result['error']}")

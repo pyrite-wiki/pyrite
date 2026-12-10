@@ -16,7 +16,7 @@ deployment whose ceiling is 20,000 has been misled by its own tool schema.
 import copy
 from typing import Any
 
-from ..arguments import SEARCH_LIMIT
+from ..arguments import QA_SEVERITY, SEARCH_LIMIT
 from ..models.task import TASK_STATUSES
 from ..services.body_bounds import MARKER_SCHEMAS
 from ..services.search_service import HOW_TO_READ_MATCH
@@ -137,7 +137,7 @@ READ_TOOLS = {
                 },
                 "kb_name": {
                     "type": "string",
-                    "description": "KB name (optional - searches all KBs if not provided)",
+                    "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
                 },
                 "fields": {
                     "type": "array",
@@ -337,7 +337,7 @@ READ_TOOLS = {
                 },
                 "severity": {
                     "type": "string",
-                    "enum": ["error", "warning", "info"],
+                    **QA_SEVERITY.json_schema("mcp"),
                     "description": "Minimum severity to include (default: warning)",
                 },
                 "limit": {
@@ -394,7 +394,7 @@ READ_TOOLS = {
                 },
                 "kb_name": {
                     "type": "string",
-                    "description": "KB name (optional - searches all KBs if not provided)",
+                    "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
                 },
                 "body_offset": {
                     "type": "integer",

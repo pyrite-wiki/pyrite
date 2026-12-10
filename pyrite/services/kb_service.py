@@ -160,6 +160,15 @@ def _lost_claim(
     return {"claimed": False, "error": error, "current_status": current}
 
 
+def _missing_claim_entry(entry_id: str, kb_name: str) -> dict[str, Any]:
+    """Refusal dict when a claim or start targets an entry not in the KB."""
+    return {
+        "claimed": False,
+        "error": f"Entry '{entry_id}' not found in KB '{kb_name}'",
+        "error_code": EntryNotFoundError.error_code,
+    }
+
+
 def _refuse_assignee_values(entry_id: str, old: str, new: str) -> None:
     """`_refuse_assignee_change` on the two assignee values."""
     from .acting import OPERATOR, acting
@@ -3849,7 +3858,14 @@ class KBService:
                     continue
             entry = loaded[source_id]
             if entry is None:
-                results[i] = {"status": "failed", "error": f"source entry not found: {source_id}"}
+                # A caller reading `--format json` must be able to tell a missing
+                # source from a refused relation without parsing English, and
+                # docs/json-contracts.md asks every error to carry a code (#2290).
+                results[i] = {
+                    "status": "failed",
+                    "error": f"source entry not found: {source_id}",
+                    "error_code": EntryNotFoundError.error_code,
+                }
                 continue
             # Duplicate key matches add_link's: (target, kb, relation) (#396),
             # normalised the same way so legacy data (no `relation:` key,
@@ -5003,10 +5019,7 @@ class KBService:
             except _ClaimRefusedError:
                 return self._claim_refused(entry_id, kb_name, from_status, check, change_set)
             if file_row is None and not rows:
-                return {
-                    "claimed": False,
-                    "error": f"Entry '{entry_id}' not found in KB '{kb_name}'",
-                }
+                return _missing_claim_entry(entry_id, kb_name)
             seen = rows[0] if rows else None
             stale = seen is None or seen.get("content_hash") != (file_row or {}).get("content_hash")
             if file_row is not None and path is not None and stale:
@@ -5441,7 +5454,7 @@ class KBService:
             check = self._claim_precondition(entry_id, kb_name, assignee, from_status, holder)
         entry = self.db.get_entry(entry_id, kb_name)
         if not entry:
-            return {"claimed": False, "error": f"Entry '{entry_id}' not found in KB '{kb_name}'"}
+            return _missing_claim_entry(entry_id, kb_name)
         current = entry.get("status")
         current_holder = entry.get("assignee") or ""
         if not (current == from_status or (from_status == "open" and not current)) or (
@@ -6085,7 +6098,7 @@ def _item_operations(
                 f"item), got {type(value).__name__}."
             )
         if any(not isinstance(k, str) for k in value):
-            raise ValidationError(f"`{name}` field names must be non-empty strings.")
+            raise ValidationError(f"`{name}` field names must be strings.")
         if any(not k for k in value):
             raise ValidationError(f"`{name}` has an empty field name.")
         return value

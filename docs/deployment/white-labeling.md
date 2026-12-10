@@ -1,5 +1,7 @@
 # White-labeling a Pyrite deployment
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 Pyrite ships as "Pyrite" out of the box, but an operator running a
 branded instance (for example, a hostname like `investigate.transparencycascade.org`) can
 re-skin the UI and rendered output under a custom identity. This is

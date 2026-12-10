@@ -44,6 +44,8 @@ args = ["mcp", "--tier", "read"]
 
 ### Remote Pyrite instance (HTTP transport)
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 `pyrite serve` mounts an MCP server over **SSE only**: `GET /mcp/sse` opens the stream and `POST /mcp/messages/` takes the messages. Nothing answers at `/mcp` itself, and every request needs `Authorization: Bearer <key>` or `X-API-Key: <key>` unless the server has no auth. Codex's `url` setting expects streamable HTTP, so it cannot connect to a remote Pyrite directly. Use the local command above (`pyrite mcp`, run on the machine that holds the KBs), or put a stdio-to-SSE bridge in front, for example [`mcp-remote`](https://www.npmjs.com/package/mcp-remote):
 
 ```toml

@@ -139,7 +139,7 @@ layer repeats work a cheaper layer already did.
   at ~1 min it is cheaper than a failed CI run, so it remains the default).
   Pushing to `dev` directly is no longer possible. Commit hooks stay.
 
-**Superseded 2026-11-19 (#362).** The pre-push hook now selects the core plus
+**Superseded 2026-11-19 (#362; amended 2026-12-08 below for #2112).** The pre-push hook now selects the core plus
 affected tests; the full suite is an explicit `PYRITE_PUSH_FULL=1` request.
 [CONTRIBUTING: Branches, hooks and pull requests](../../CONTRIBUTING.md#branches-hooks-and-pull-requests)
 is the current statement of the commit and push stages.
@@ -162,7 +162,7 @@ is waste; a step that could tell us something new and does not is a gap.
 |---|---|---|
 | commit hook | seconds | the change is well-formed (lint, format, schema) |
 | local pre-push | ~1 min | the change passes the suite on *my* interpreter |
-| **PR → `dev`** (required check: `gate`, which needs `test (3.12)`, `frontend`, `kb`; skipped = pass) | ~3 min | the change passes on top of *current `dev`*, on the primary interpreter |
+| **PR → `dev`** (required check: `gate`, which needs `test (3.12)`, `frontend`, `kb`; skipped = pass; advisory `smoke` on matching PRs) | ~3 min (+ ~5 min advisory `smoke` when `changes.outputs.smoke` matches) | the change passes on top of *current `dev`*, on the primary interpreter; changes matching the `smoke` path filter in `.github/workflows/ci.yml` also run advisory `smoke` before merge (#2214) |
 | **push to `dev`** (after merge) | ~5 min, not a merge gate | **breadth**: every supported Python, Postgres conformance; the assembled thing works — a real server process driven over REST, MCP/SSE and MCP/stdio, and the getting-started tutorial run as written (`smoke` job); a red `dev` blocks every PR |
 | **push to `main`** | minutes | **depth in a browser**: Playwright e2e against a seeded world (deterministic since package A) |
 | **release** (tag) | minutes, once per release | **what a user gets**: install from the tag in a clean venv, the Docker image, the published artifacts |
@@ -174,6 +174,14 @@ Python 3.11 and 3.12. Other pushes check all three supported interpreters.
 The current event matrix and verification contract live in
 [CONTRIBUTING: Running the tests](../../CONTRIBUTING.md#running-the-tests),
 under "When to test what" and "A verified commit is not tested again at the push".
+
+**Amended 2026-12-08 (#2112).** The local pre-push hook (`scripts/test-affected
+--run`) now runs a bounded set by default — `@pytest.mark.core`, the pins layer
+(guards and ratchet tests until #2113's map lands), and changed test files (or
+the process-tooling tests for workflow/hook edits) — and prints how many
+import-affected tests it left to CI (`--affected` runs the import-affected set;
+`PYRITE_PUSH_FULL=1` runs the full suite). CI on the pull request remains the
+gate for the full suite.
 
 Consequences: the Python matrix runs one interpreter on pull requests and all
 three on pushes (`ci.yml`). The single required check on `dev` and `main` is
@@ -189,10 +197,14 @@ All three bugs the outside contributor found (PRs #3, #4, #5) lived in that
 gap, and each is structurally invisible to an in-process test — each is a
 property of one long-lived process serving several requests, or of a console
 script started as a subprocess. `tests/e2e` (marker `e2e`, excluded from the
-default run) and `scripts/run_tutorial.sh` fill it, in a `smoke` job gated on
-the push to `dev`. It is deliberately **not** in `gate`'s needs: a minutes-long
-job must never block a pull request, and a break there blocks the release while
-a red `dev` already blocks every PR through the up-to-date rule.
+default run) and `scripts/run_tutorial.sh` fill it, in a `smoke` job that runs
+on the push to `dev`, on manual dispatch, and (maintainer decision 2026-12-08,
+#2214 Option 1) on matching pull requests whose changed files match the
+`smoke` path filter in `.github/workflows/ci.yml` (`changes.outputs.smoke`).
+It remains deliberately **not** in `gate`'s needs: unrelated PRs skip it,
+matching PRs get early advisory signal before merge, and a break on `dev`
+still blocks the release while a red `dev` blocks every PR through the
+up-to-date rule.
 
 **Not every merge to `main` is a release** (maintainer's decision, 2026-09-18).
 `main` moving and a tag being cut are separate events, so the row that says
