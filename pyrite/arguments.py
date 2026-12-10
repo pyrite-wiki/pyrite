@@ -44,6 +44,7 @@ __all__ = [
     "QA_SEVERITY",
     "ROW_COUNT_MAX",
     "SEARCH_LIMIT",
+    "SEARCH_OFFSET",
     "SURFACES",
     "EXPORT_BUNDLE",
     "EXPORT_SOURCES",
@@ -246,6 +247,21 @@ SEARCH_LIMIT = Arg(
         "MCP that is the only refusal; #2046 slice (g) decides MCP's cap. These are the "
         "values each surface had before #2046, kept so slice 0 changes no "
         "behaviour."
+    ),
+)
+
+#: ``offset`` of a search: CLI ``pyrite search --offset``, REST ``GET /search``,
+#: MCP ``kb_search``. One range on every surface: a page cannot start before the
+#: first row. The CLI stops at the index's integer maximum, as ``SEARCH_LIMIT`` does.
+SEARCH_OFFSET = Arg(
+    "search offset",
+    min=0,
+    per_surface={"cli": {"max": ROW_COUNT_MAX}},
+    why=(
+        "A search page starts at a row, and the first row is 0, so no surface "
+        "takes a negative offset (#1986). REST and MCP declare no upper bound, "
+        "as nothing past the last row is an error: that page is empty. The CLI "
+        "stops at the index's integer maximum, as the CLI's limit does."
     ),
 )
 

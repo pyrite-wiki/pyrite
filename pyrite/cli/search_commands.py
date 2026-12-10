@@ -12,7 +12,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from ..arguments import SEARCH_LIMIT
+from ..arguments import SEARCH_LIMIT, SEARCH_OFFSET
 from ..config import load_config
 from ..exceptions import (
     PyriteError,
@@ -110,6 +110,15 @@ def register_search_command(app: typer.Typer):
         limit: int = typer.Option(
             20, "--limit", "-n", **typer_bounds(SEARCH_LIMIT), help="Max results"
         ),
+        offset: int = typer.Option(
+            0,
+            "--offset",
+            **typer_bounds(SEARCH_OFFSET),
+            help=(
+                "Rows to skip, to page past --limit; the JSON 'has_more' says "
+                "whether the page was full, so another may follow"
+            ),
+        ),
         mode: str = typer.Option(
             None, "--mode", "-m", help="Search mode: keyword, semantic, hybrid"
         ),
@@ -139,7 +148,7 @@ def register_search_command(app: typer.Typer):
             help=(
                 "Run many searches in one process: a JSON file (or '-' for stdin) "
                 'holding a list of {"query": ..., "kb", "type", "mode", "limit", '
-                '"fields", "status", "tag"} objects, at most 50. The command-line '
+                '"offset", "fields", "status", "tag"} objects, at most 50. The command-line '
                 "options are the defaults; a key in a query overrides them. Each "
                 "result equals the single search's, in input order; a refused query "
                 "fills its own slot with the error shape (exit 3 if some were refused, "
@@ -172,6 +181,10 @@ def register_search_command(app: typer.Typer):
         "cross-link"' NOT 'miller -bannon' (a bare hyphen there is parsed
         as the NOT operator, not a literal exclude — matching Bannon
         entries, not excluding them).
+
+        A search needs a query. To list entries by tag, or by any filter with
+        no query, use `pyrite list-entries --tag <tag>`. Page past --limit with
+        --offset; "has_more" in the JSON says whether the page was full.
 
         Each result carries id, kb_name, entry_type, title, snippet and the
         score the mode produced (rank, rrf_score, similarity); `--fields '*'`
@@ -208,6 +221,7 @@ def register_search_command(app: typer.Typer):
                     "tag": tag,
                     "status": status,
                     "limit": limit,
+                    "offset": offset,
                     "mode": mode,
                     "fields": fields,
                 },
@@ -222,7 +236,10 @@ def register_search_command(app: typer.Typer):
             )
             return
         if query is None:
-            raise typer.BadParameter("Missing argument 'QUERY' (or use --batch FILE).")
+            raise typer.BadParameter(
+                "Missing argument 'QUERY' (or use --batch FILE). To list entries by tag "
+                "with no query, use `pyrite list-entries --tag <tag>`."
+            )
 
         for name, value in (("query", query), ("kb", kb_name)):
             if value is not None:
@@ -317,6 +334,7 @@ def register_search_command(app: typer.Typer):
                 date_from=date_from,
                 date_to=date_to,
                 limit=limit,
+                offset=offset,
                 mode=search_mode,
                 expand=expand,
                 include_archived=include_archived,
@@ -530,7 +548,7 @@ def _missing_fields_warning(missing: list[str]) -> str:
 MAX_BATCH_QUERIES = 50
 
 #: What a query object may carry. Everything else is refused in its slot.
-_BATCH_KEYS = ("query", "kb", "type", "mode", "limit", "fields", "status", "tag")
+_BATCH_KEYS = ("query", "kb", "type", "mode", "limit", "offset", "fields", "status", "tag")
 
 
 def _refuse_batch_usage(query, use_files: bool, expand: bool, output_format: str) -> None:
@@ -618,6 +636,9 @@ def _slot_spec(raw, defaults: dict) -> dict:
     limit = raw.get("limit")
     if "limit" in raw and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
         raise ValidationError('"limit" must be an integer of 1 or more')
+    offset = raw.get("offset")
+    if "offset" in raw and (isinstance(offset, bool) or not isinstance(offset, int) or offset < 0):
+        raise ValidationError('"offset" must be an integer of 0 or more')
     fields = raw.get("fields")
     if isinstance(fields, list) and all(isinstance(f, str) for f in fields):
         fields = ",".join(fields)
@@ -756,6 +777,7 @@ def _run_batch(
                     date_from=shared["date_from"],
                     date_to=shared["date_to"],
                     limit=spec["limit"],
+                    offset=spec["offset"],
                     mode=spec["mode"] or config.settings.search_mode or "keyword",
                     expand=False,
                     include_archived=shared["include_archived"],

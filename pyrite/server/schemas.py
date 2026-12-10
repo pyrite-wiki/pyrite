@@ -180,6 +180,9 @@ class SearchResponse(BaseModel):
     query: str
     count: int
     results: list[SearchResult]
+    #: Whether the page was full, so another may follow: ``count == limit``. A
+    #: short page is the last (#1986).
+    has_more: bool
     #: What the page is worth: ``strong``, ``weak`` or ``none``. ``none``: the
     #: KB does not contain an answer, and the rows are the nearest entries.
     match: str

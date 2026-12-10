@@ -839,6 +839,18 @@ class BaseBackend(ABC):
             result[(entry_id, kb_name)].append(tag_name)
         return result
 
+    def get_tags_for_entries(
+        self, entry_ids: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], list[str]]:
+        """The tags of each ``(entry_id, kb_name)``, in one query (#1986).
+
+        Every key is in the answer; an entry with no tags maps to ``[]``, so a
+        caller never reads a missing key as "no tags". A key no entry holds also
+        maps to ``[]``: this reads the tag index and decides nothing about
+        visibility, which is the caller's (its rows are already the caller's).
+        """
+        return self._get_tags_for_entries(entry_ids)
+
     def _get_entry_sources(self, entry_id: str, kb_name: str) -> list[dict[str, Any]]:
         sources = self._session.query(Source).filter_by(entry_id=entry_id, kb_name=kb_name).all()
         return [

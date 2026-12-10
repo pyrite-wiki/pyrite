@@ -200,6 +200,27 @@ class OverlaySearchBackend:
             merged[(e["id"], e["kb_name"])] = e
         return list(merged.values())
 
+    def get_tags_for_entries(
+        self, entry_ids: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], list[str]]:
+        """Tags by the rule ``get_entries`` follows: the diff's entry wins, its
+        tags with it, even when it has none; any other key reads main (#1986)."""
+        from sqlalchemy import tuple_
+
+        from ..models import Entry
+
+        if not entry_ids:
+            return {}
+        in_diff = {
+            (row[0], row[1])
+            for row in self._diff._session.query(Entry.id, Entry.kb_name)
+            .filter(tuple_(Entry.id, Entry.kb_name).in_(entry_ids))
+            .all()
+        }
+        tags = self._main.get_tags_for_entries([k for k in entry_ids if k not in in_diff])
+        tags.update(self._diff.get_tags_for_entries(sorted(in_diff)))
+        return {key: tags.get(key, []) for key in entry_ids}
+
     def list_entries(
         self,
         kb_name: str | None = None,

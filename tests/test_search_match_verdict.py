@@ -798,9 +798,10 @@ class TestTheAssemblerIsTheSearch:
         # the same rows with each location placed.
         with local_process(True):
             for mode in ("keyword", "semantic", "hybrid"):
-                assert response(svc, "kestrel falcon", mode=mode)["results"] == svc.search(
-                    "kestrel falcon", mode=mode
-                )
+                rows = response(svc, "kestrel falcon", mode=mode)["results"]
+                # The assembler adds each row's tags (#1986); the rest is search's row.
+                assert all(row.pop("tags") == [] for row in rows)
+                assert rows == svc.search("kestrel falcon", mode=mode)
 
     def test_warnings_are_absent_when_there_are_none(self, db, svc):
         add_entry(db, "a", body="kestrel")
