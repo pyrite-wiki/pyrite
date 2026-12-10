@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from pyrite.cli import qa_commands
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.exceptions import KBNotFoundError
 from pyrite.models import EventEntry, NoteEntry
 from pyrite.schema.core_types import CORE_TYPES
 from pyrite.schema.kb_schema import KBSchema
@@ -115,11 +116,12 @@ def gaps_setup():
 class TestAnalyzeGaps:
     """Tests for the analyze_gaps() method."""
 
-    def test_returns_kb_not_found_on_invalid_kb(self, gaps_setup):
+    def test_raises_kb_not_found_on_invalid_kb(self, gaps_setup):
         qa = gaps_setup["qa"]
-        result = qa.analyze_gaps("nonexistent-kb")
-        assert "error" in result
-        assert "not found" in result["error"]
+        with pytest.raises(KBNotFoundError) as excinfo:
+            qa.analyze_gaps("nonexistent-kb")
+        assert "not found" in str(excinfo.value)
+        assert excinfo.value.error_code == "KB_NOT_FOUND"
 
     def test_reports_empty_types(self, gaps_setup):
         """custom_report is declared in kb.yaml but has 0 entries."""
