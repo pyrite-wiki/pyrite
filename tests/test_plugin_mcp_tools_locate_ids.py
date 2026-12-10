@@ -569,9 +569,12 @@ def test_sw_prioritize_locates_its_anchor_with_its_items(server, anchor_arg, ite
     # placed --before an anchor at rank 0 is the handler's own "no room"
     # answer, which it gives only after finding the anchor in B.)
     result, changed = run(None, ids["one"], ids["dup"])
-    assert result.get("error_code") is None and not _missing(result), result
-    assert changed <= {KB_B}, result
-    if "error" not in result:
+    if anchor_arg == "before" and items == "item_ids":
+        assert result.get("error_code") == "VALIDATION_FAILED", result
+        assert "leaves no room" in result["error"], result
+        assert changed == set(), result
+    else:
+        assert result.get("error_code") is None and "error" not in result, result
         assert changed == {KB_B}, result
 
 

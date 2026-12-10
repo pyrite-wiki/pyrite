@@ -5274,6 +5274,66 @@ class TestPrioritizeAfterAnchor:
                 db.close()
 
 
+class TestPrioritizeErrorCodes:
+    @pytest.mark.parametrize(
+        ("args", "message", "code"),
+        [
+            pytest.param(
+                {"item_ids": ["item"], "after": "missing-anchor"},
+                "Anchor item 'missing-anchor' not found in KB 'test'. Pass an existing item ID "
+                "to --after / --before, or omit the flag to use global numbering.",
+                "ENTRY_NOT_FOUND",
+                id="missing-batch-anchor",
+            ),
+            pytest.param(
+                {"item_ids": ["item"], "before": "anchor"},
+                "--before 'anchor' (rank 50) leaves no room for 1 item(s) above it. "
+                "Reorder or anchor to a higher-ranked item.",
+                "VALIDATION_FAILED",
+                id="no-room-before-anchor",
+            ),
+            pytest.param(
+                {"item_id": "item", "after": "missing-anchor"},
+                "Anchor item 'missing-anchor' not found",
+                "ENTRY_NOT_FOUND",
+                id="missing-single-anchor",
+            ),
+            pytest.param(
+                {},
+                "Provide either item_ids (batch) or item_id with after/before",
+                "VALIDATION_FAILED",
+                id="missing-position",
+            ),
+        ],
+    )
+    def test_refusal_preserves_message_and_reports_code(self, tmp_path, args, message, code):
+        db = _make_test_db(tmp_path, entries=[{"id": "anchor", "meta": {"rank": 50}}])
+        try:
+            plugin = _make_plugin_with_db(db)
+            result = plugin._mcp_prioritize({"kb_name": "test", **args})
+            assert result == {"error": message, "error_code": code}
+        finally:
+            db.close()
+
+    def test_failed_batch_item_retains_the_service_error_code(self, tmp_path):
+        db = _make_test_db(tmp_path)
+        try:
+            plugin = _make_plugin_with_db(db)
+            result = plugin._mcp_prioritize({"kb_name": "test", "item_ids": ["missing-item"]})
+            assert result == {
+                "updated": [
+                    {
+                        "id": "missing-item",
+                        "error": "Entry not found: missing-item",
+                        "error_code": "ENTRY_NOT_FOUND",
+                    }
+                ],
+                "count": 1,
+            }
+        finally:
+            db.close()
+
+
 SW_LIST_SURFACES = [
     ("_mcp_adrs", "adrs", "status", "proposed"),
     ("_mcp_component", "components", "path", "pyrite/x.py"),

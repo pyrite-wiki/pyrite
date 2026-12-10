@@ -1424,7 +1424,8 @@ class SoftwareKBPlugin:
                                 f"'{kb_name}'. Pass an existing item ID to "
                                 f"--after / --before, or omit the flag to "
                                 f"use global numbering."
-                            )
+                            ),
+                            "error_code": "ENTRY_NOT_FOUND",
                         }
                     anchor_meta = {}
                     if anchor_row["metadata"]:
@@ -1451,7 +1452,8 @@ class SoftwareKBPlugin:
                                     f"{len(item_ids)} item(s) above it. "
                                     f"Reorder or anchor to a higher-ranked "
                                     f"item."
-                                )
+                                ),
+                                "error_code": "VALIDATION_FAILED",
                             }
 
                 updated = []
@@ -1461,7 +1463,13 @@ class SoftwareKBPlugin:
                         svc.update_entry(iid, kb_name, rank=rank)
                         updated.append({"id": iid, "rank": rank})
                     except Exception as e:
-                        updated.append({"id": iid, "error": _safe_error(e)})
+                        updated.append(
+                            {
+                                "id": iid,
+                                "error": _safe_error(e),
+                                "error_code": getattr(e, "error_code", "OPERATION_FAILED"),
+                            }
+                        )
                 return {"updated": updated, "count": len(updated)}
 
             elif item_id and (after_id or before_id):
@@ -1474,7 +1482,10 @@ class SoftwareKBPlugin:
                     (anchor_id, kb_name),
                 ).fetchone()
                 if not anchor_row:
-                    return {"error": f"Anchor item '{anchor_id}' not found"}
+                    return {
+                        "error": f"Anchor item '{anchor_id}' not found",
+                        "error_code": "ENTRY_NOT_FOUND",
+                    }
                 anchor_meta = {}
                 if anchor_row["metadata"]:
                     try:
@@ -1496,7 +1507,10 @@ class SoftwareKBPlugin:
                     "count": 1,
                 }
 
-            return {"error": "Provide either item_ids (batch) or item_id with after/before"}
+            return {
+                "error": "Provide either item_ids (batch) or item_id with after/before",
+                "error_code": "VALIDATION_FAILED",
+            }
         finally:
             if should_close:
                 db.close()
