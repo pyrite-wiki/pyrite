@@ -57,9 +57,10 @@ wrong most often:
   CI. Open a draft PR and let CI run the full suite across the repo rather than
   holding a push for a long local run. For wide public-surface, storage, or
   migration changes (where a renamed flag or cross-cutting edit can break tests
-  outside the bounded set), let the draft PR's CI catch the wider suite or opt
-  in locally with `--affected` or `PYRITE_PUSH_FULL=1`; see CONTRIBUTING,
-  "Running the tests".
+  outside the bounded set), run `scripts/test-affected --run` plus the pins
+  layer before pushing; the draft PR's CI and the merge queue run the full
+  suite (or opt in locally with `--affected` or `PYRITE_PUSH_FULL=1`); see
+  CONTRIBUTING, "Running the tests".
 - **Never remove or rename a public option in one step.** It needs a release
   that warned first: a runtime warning naming the replacement and the
   release that removes it. A help-text label is not a warning. See
