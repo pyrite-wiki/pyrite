@@ -1807,7 +1807,19 @@ class TestContextForItem:
             try:
                 plugin = _make_plugin_with_db(db)
                 result = plugin._mcp_context_for_item({"item_id": "nonexistent", "kb_name": "test"})
-                assert "error" in result
+                assert result["error"] == "Entry 'nonexistent' not found in KB 'test'"
+                assert result["error_code"] == "ENTRY_NOT_FOUND"
+            finally:
+                db.close()
+
+    def test_check_ready_not_found(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = _make_test_db(tmpdir)
+            try:
+                plugin = _make_plugin_with_db(db)
+                result = plugin._mcp_check_ready({"item_id": "nonexistent", "kb_name": "test"})
+                assert result["error"] == "Backlog item 'nonexistent' not found in KB 'test'"
+                assert result["error_code"] == "ENTRY_NOT_FOUND"
             finally:
                 db.close()
 
@@ -4656,7 +4668,30 @@ class TestEpicsMcpTool:
             try:
                 plugin = _make_plugin_with_db(db)
                 result = plugin._mcp_epic_detail({"epic_id": "nope", "kb_name": "test"})
-                assert "error" in result
+                assert result["error"] == "Epic 'nope' not found in KB 'test'"
+                assert result["error_code"] == "ENTRY_NOT_FOUND"
+            finally:
+                db.close()
+
+    def test_epic_detail_not_an_epic(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = _make_test_db(
+                tmpdir,
+                entries=[
+                    {
+                        "id": "feat-1",
+                        "title": "A feature",
+                        "entry_type": "backlog_item",
+                        "status": "proposed",
+                        "meta": {"kind": "feature", "status": "proposed"},
+                    },
+                ],
+            )
+            try:
+                plugin = _make_plugin_with_db(db)
+                result = plugin._mcp_epic_detail({"epic_id": "feat-1", "kb_name": "test"})
+                assert result["error"] == "Item 'feat-1' is not an epic (kind: feature)"
+                assert result["error_code"] == "VALIDATION_FAILED"
             finally:
                 db.close()
 
