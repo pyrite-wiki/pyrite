@@ -1358,7 +1358,10 @@ class SoftwareKBPlugin:
             )
             row = db._raw_conn.execute(query, (epic_id, kb_name)).fetchone()
             if not row:
-                return {"error": f"Epic '{epic_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Epic '{epic_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if row["metadata"]:
@@ -1368,7 +1371,10 @@ class SoftwareKBPlugin:
                     pass
 
             if meta.get("kind") != "epic":
-                return {"error": f"Item '{epic_id}' is not an epic (kind: {meta.get('kind', '')})"}
+                return {
+                    "error": f"Item '{epic_id}' is not an epic (kind: {meta.get('kind', '')})",
+                    "error_code": "VALIDATION_FAILED",
+                }
 
             progress = self._get_epic_progress(db, epic_id, kb_name, readable_kbs=readable_kbs)
 
@@ -2355,7 +2361,10 @@ class SoftwareKBPlugin:
             )
             row = db._raw_conn.execute(query, (item_id, kb_name)).fetchone()
             if not row:
-                return {"error": f"Backlog item '{item_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Backlog item '{item_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if row["metadata"]:
@@ -2545,7 +2554,10 @@ class SoftwareKBPlugin:
             # Get the item itself
             entry = db.get_entry(item_id, kb_name)
             if not entry:
-                return {"error": f"Entry '{item_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Entry '{item_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if entry.get("metadata"):

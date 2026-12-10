@@ -1812,7 +1812,10 @@ def sw_context_for_item(
     from .plugin import SoftwareKBPlugin
 
     plugin = SoftwareKBPlugin()
-    result = plugin._mcp_context_for_item({"item_id": item_id, "kb_name": kb_name})
+    result = _refusal_rendered(
+        lambda: plugin._mcp_context_for_item({"item_id": item_id, "kb_name": kb_name}),
+        fmt,
+    )
 
     if "error" in result:
         console.print(f"[red]Error:[/red] {result['error']}")

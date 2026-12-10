@@ -1,0 +1,1 @@
+- **`task claim` and `task start` on a missing task now carry `error_code: "ENTRY_NOT_FOUND"` (#2332).** Both `KBService.claim_entry` and `KBService._claim_in_change_set` now include `"error_code": "ENTRY_NOT_FOUND"` alongside `"claimed": false` and `"error"` when the target entry does not exist.

@@ -8,8 +8,10 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from ..arguments import QA_SEVERITY
 from ..exceptions import ValidationError
 from ..services.access_policy import UNSCOPED, named_kb
+from .arguments import typer_bounds
 from .context import cli_context, require_entry_kb
 from .outcome import Outcome
 from .output import OUTPUT_FORMAT, cli_console, output_format_choice, validate_output_format
@@ -55,7 +57,11 @@ def qa_validate(
         help="Output format: json, rich, markdown, csv, yaml",
     ),
     severity: str | None = typer.Option(
-        None, "--severity", "-s", help="Minimum severity filter: error, warning, info"
+        None,
+        "--severity",
+        "-s",
+        **typer_bounds(QA_SEVERITY),
+        help="Minimum severity filter: error, warning, info",
     ),
 ):
     """Validate KB structural integrity.
@@ -85,10 +91,10 @@ def qa_validate(
             for kb in result["kbs"]:
                 issues.extend(kb["issues"])
 
-        # Filter by severity
+        # Filter by severity: the parser let through only a QA_SEVERITY value (#2301).
         if severity:
             severity_order = {"error": 0, "warning": 1, "info": 2}
-            min_level = severity_order.get(severity, 2)
+            min_level = severity_order[severity]
             issues = [
                 i for i in issues if severity_order.get(i.get("severity", "info"), 2) <= min_level
             ]

@@ -1315,7 +1315,7 @@ without them the body is unchanged:
   | `assigned` | names any assignee |
   | `parked` | its park state (`parked_state`, #1688) is `parked` or `person`: `parked_awaiting` gives a reason or `retest_after` is set, and the park is not yet due (a `person` park never is). Empty, whitespace, `''` and `null` reasons do not park, and the body is never read. For a row every other check would list, the claim's loader reads the file, so a park written after the last `index sync` still excludes it, judged by the same rule on the file's `parked_awaiting`, `park_kind` and `retest_after` (a file park whose `retest_after` has come is due, not parked). An index row that already says parked stays parked until the next sync, even when the file no longer does |
   | `blocked` | a dependency is unresolved (`done` and `cancelled` resolve, by effective status), names no task, or is a `kb:id` in a KB the caller may not read or that does not exist (the same answer; the prefix is a full name or, as in a link, a readable KB's shortname, and a full name wins) |
-  | `unreadable` | passes every check above, but the claim's loader does not load its file (its YAML broke after indexing, or its type refuses it) |
+  | `unreadable` | passes every check above, but the claim's loader does not load its file (its YAML broke after indexing, or its type refuses it), or the operating system will not say whether the file is there (a folder Pyrite cannot search) |
 
   A listed task whose park has come due (an external park whose
   `retest_after` is today or earlier) carries `recheck: true`, `park_kind`
@@ -2191,7 +2191,8 @@ budget and are bounded as in [Body truncation](#body-truncation). A lost start
 is a lost claim's dict unchanged: `{"claimed": false, "error": "...",
 "current_status": "in_progress"}`, CLI outcome `nothing` and exit 1, MCP and
 REST a result (not an error); an id the index does not hold is answered the
-same way (`claimed: false`, `error`, no `current_status`), as claim answers it.
+same way (`claimed: false`, `error`, `error_code: "ENTRY_NOT_FOUND"`, no
+`current_status`), as claim answers it.
 A retry of a task the caller holds as `claimed` moves it on only while the
 caller still holds it: a claim someone else took meanwhile is a lost start
 whose `error` names the current holder, and nothing is written.
