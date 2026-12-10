@@ -1,7 +1,6 @@
 """Machine-readable CLI output must survive pipes and terminal styling."""
 
 import json
-from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
@@ -26,16 +25,15 @@ def json_console(request, monkeypatch):
 @pytest.mark.control(
     reason="pre-existing; #468 only gave the stub KB the kb_type a real KBConfig has"
 )
-def test_admin_schema_json_preserves_long_values(monkeypatch, json_console):
+def test_admin_schema_json_preserves_long_values(monkeypatch, cli_world, json_console):
+    from pyrite.schema import KBSchema
+
     expected = {"description": "[bold]schema[/bold] " + "description " * 20}
-    kb = SimpleNamespace(
-        kb_type="generic",
-        kb_schema=SimpleNamespace(to_agent_schema=lambda *, kb_type: expected),
-    )
-    monkeypatch.setattr(admin_cli, "load_config", lambda: SimpleNamespace(get_kb=lambda _: kb))
+    cli_world()
+    monkeypatch.setattr(KBSchema, "to_agent_schema", lambda self, *, kb_type: expected)
     monkeypatch.setattr(admin_cli, "console", json_console)
 
-    result = runner.invoke(admin_cli.app, ["schema", "test"])
+    result = runner.invoke(admin_cli.app, ["schema", "test-kb"])
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == expected
