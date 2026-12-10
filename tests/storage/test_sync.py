@@ -1,7 +1,22 @@
-"""
-Tests for storage layer (database, repository, index).
-"""
+"""Tests for incremental sync handling."""
 
+import logging
+import sqlite3
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.models import EventEntry
+from pyrite.models.core_types import PersonEntry
+from pyrite.services.access_policy import UNSCOPED
+from pyrite.storage.database import PyriteDB
+from pyrite.storage.index import IndexManager
+from pyrite.storage.repository import KBRepository
+
+pytestmark = pytest.mark.core  # the local smoke set; see scripts/test-affected
 
 class TestSyncMalformedFileSummary:
     """`sync_incremental` must collect malformed-file parse failures and
@@ -71,7 +86,6 @@ class TestSyncMalformedFileSummary:
         """The per-file `exc_info=True` traceback spew is the bug. Logging
         a one-line warning is fine; emitting full stack traces for each
         bad file is what was polluting stderr."""
-        import logging
 
         with caplog.at_level(logging.WARNING, logger="pyrite.storage.index"):
             setup_with_malformed["index_mgr"].sync_incremental("test-kb")

@@ -1,7 +1,22 @@
-"""
-Tests for storage layer (database, repository, index).
-"""
+"""Tests for health checks over index entries."""
 
+import logging
+import sqlite3
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.models import EventEntry
+from pyrite.models.core_types import PersonEntry
+from pyrite.services.access_policy import UNSCOPED
+from pyrite.storage.database import PyriteDB
+from pyrite.storage.index import IndexManager
+from pyrite.storage.repository import KBRepository
+
+pytestmark = pytest.mark.core  # the local smoke set; see scripts/test-affected
 
 class TestUndeclaredTypesInHealth:
     """`check_health` must surface entries whose `entry_type` is not declared
@@ -271,7 +286,6 @@ class TestInvalidStatusInHealth:
         no log line -- a lookup failure silently disables the invalid-status
         check for the whole KB, and the drift detector built after the
         75-entry `completed` incident can turn itself off without a trace."""
-        import logging
 
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp = Path(raw_tmp)
@@ -325,7 +339,6 @@ class TestInvalidStatusInHealth:
         broken validator patched into its aggregation, rather than mocking
         `get_registry` wholesale (which would bypass `run_validators`
         entirely and prove nothing about the real degrade path)."""
-        import logging
 
         from pyrite.plugins.registry import PluginRegistry
 

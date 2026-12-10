@@ -376,7 +376,7 @@ holder ends. Anything else heavy goes through the same lock with
 **A subset**
 
 ```bash
-.venv/bin/pytest tests/storage/ -n 4                         # one file
+.venv/bin/pytest tests/storage/test_database.py -n 4         # one file
 .venv/bin/pytest tests/storage/ -k search                    # matching tests
 .venv/bin/pytest "tests/test_rest_api.py::TestKBEndpoints::test_list_kbs"   # one test
 .venv/bin/pytest extensions/software-kb -n 4                        # one extension
