@@ -1485,7 +1485,8 @@ as `push_error`, the push's `message`.
 
 `NOT_A_GIT_REPO` is also an error code, not only a push outcome: `kb commit` (CLI, REST
 `POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`), `kb push` (CLI, REST
-`POST /api/kbs/{kb}/push` 400, MCP `kb_push`) and a per-user worktree refuse a KB whose
+`POST /api/kbs/{kb}/push` 400, MCP `kb_push`), `POST /api/kbs/{kb}/publish` (REST 400)
+and a per-user worktree refuse a KB whose
 directory is not in a git repository with the error shape, not an outcome. It carries a
 `suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
 REST and MCP never do. The CLI exits `1`; MCP also carries `legacy_error_code`
@@ -1596,7 +1597,10 @@ its bytes (a space, a quote, a backslash, a tab, a non-ASCII name, a name
 starting with a special character), a new folder's files one by one. When
 git itself reports that the KB's folder is not in a repository (its output
 says "not a git repository"), the pending-changes read answers no changes and
-publish answers `"Not a git repository"`. git reports some damaged or
+publish is refused before anything is staged or committed, as its commit is:
+`400` in the standard error shape with `error_code` `NOT_A_GIT_REPO` and its
+`hint` naming `git init`, never a bare `success: false` (#2282). git reports
+some damaged or
 incomplete repository folders the same way, and those read as no changes
 too. A repository check that fails any other way (git cannot read the
 repository, cannot start, or answers in another language), a listing git
