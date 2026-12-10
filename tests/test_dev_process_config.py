@@ -484,6 +484,85 @@ class TestParallelSuite:
         assert serial == self.SERIAL_BY_DESIGN, (
             f"a serial-by-design step is gone or renamed: {self.SERIAL_BY_DESIGN - serial}"
         )
+        # A second step under an exempt name would be exempt too (review of #2348).
+        for job_name in {job for job, _step in self.SERIAL_BY_DESIGN}:
+            names = [str(s["name"]) for s in ci["jobs"][job_name]["steps"] if s.get("name")]
+            assert len(names) == len(set(names)), f"{job_name} repeats a step name: {names}"
+
+    #: The cases the `postgres` job runs outside xdist (#2331), written once in
+    #: the workflow-level env so the deselect and the select cannot drift.
+    HEAVY_SIMILARITY = "TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones"
+    WALK_NODE = "tests/test_roundtrip_identity.py::TestRealKBRoundTrip"
+
+    @staticmethod
+    def _selection(run: str) -> dict:
+        """What a one-line `pytest ...` command selects: its positional paths
+        and its -k / -m / -n values. Options that only report (-W, -o,
+        --junitxml, --durations, --disable-warnings) are skipped."""
+        import shlex
+
+        tokens = shlex.split(run)
+        assert tokens[0] == "pytest", run
+        takes_value = {"-W", "-o", "-k", "-m", "-n", "--numprocesses"}
+        out: dict = {"paths": [], "-k": None, "-m": None, "-n": None}
+        i = 1
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in takes_value:
+                value = tokens[i + 1]
+                key = "-n" if tok == "--numprocesses" else tok
+                if key in out:
+                    out[key] = value
+                i += 2
+                continue
+            if not tok.startswith("-"):
+                out["paths"].append(tok)
+            i += 1
+        return out
+
+    def _step_run(self, ci, job: str, name: str) -> str:
+        (step,) = [s for s in ci["jobs"][job]["steps"] if s.get("name") == name]
+        assert "HEAVY_SIMILARITY" not in step.get("env", {}), (
+            "HEAVY_SIMILARITY is defined once, in the workflow env"
+        )
+        return " ".join(str(step["run"]).split())
+
+    def test_each_serial_step_runs_exactly_its_selection(self, ci):
+        """Review of #2348 (option A, maintainer 2026-12-10): the exemption
+        above names the steps; this pins what they run, so an exempt step
+        cannot grow into running more of the suite without xdist."""
+        walk = self._selection(self._step_run(ci, "real-kb-walk", "Walk the full real kb/"))
+        assert walk == {"paths": [self.WALK_NODE], "-k": None, "-m": None, "-n": None}, walk
+
+        heavy = self._selection(
+            self._step_run(ci, "postgres", "Run the heavy similarity cases without xdist")
+        )
+        assert heavy == {
+            "paths": ["tests/backends/"],
+            "-k": "$HEAVY_SIMILARITY",
+            "-m": None,
+            "-n": None,
+        }, heavy
+
+    def test_the_heavy_similarity_cases_are_one_value_deselected_from_xdist(self, ci):
+        """#2331: the parallel `postgres` step deselects exactly what the serial
+        step selects, over the same path, and `experimental` deselects it too;
+        all of them read the one workflow-level value."""
+        assert ci.get("env", {}).get("HEAVY_SIMILARITY") == self.HEAVY_SIMILARITY
+        parallel = self._selection(
+            self._step_run(ci, "postgres", "Run the backend tests against Postgres")
+        )
+        assert parallel == {
+            "paths": ["tests/backends/"],
+            "-k": "not ($HEAVY_SIMILARITY)",
+            "-m": None,
+            "-n": "auto",
+        }, parallel
+        experimental = self._step_run(ci, "experimental", "Run the experimental tests")
+        assert '-k "not ($HEAVY_SIMILARITY)"' in experimental, experimental
+        for job_name, job in ci["jobs"].items():
+            for step in job["steps"]:
+                assert "HEAVY_SIMILARITY" not in step.get("env", {}), (job_name, step.get("name"))
 
 
 class TestCIInstall:

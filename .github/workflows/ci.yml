@@ -21,6 +21,16 @@ on:
 permissions:
   contents: read
 
+# The heavy similarity cases (#2331): each writes 4,100+ embedded rows, and
+# the Postgres one lost an xdist worker on dev (run 48356531165). Defined once
+# here; the `postgres` job deselects it from its -n auto step and runs it in a
+# serial step, and the `experimental` job deselects it (the `postgres` job's
+# serial step is where its Postgres half runs). The gating `test` shards keep
+# the sqlite half: see the comment on the `postgres` job's steps.
+# tests/test_dev_process_config.py pins every step that reads it.
+env:
+  HEAVY_SIMILARITY: TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones
+
 # On a pull-request branch a newer push makes the older run's answer
 # irrelevant. CI is the gate (the full suite no longer runs at commit time --
 # see .pre-commit-config.yaml), so it has to answer quickly rather than queue
@@ -1491,6 +1501,7 @@ jobs:
         run: |
           set +e
           pytest -n auto -m "experimental and not slow and not e2e" \
+            -k "not ($HEAVY_SIMILARITY)" \
             --continue-on-collection-errors \
             -o junit_family=xunit1 --junitxml=experimental.xml
           echo "exit=$?" >> "$GITHUB_OUTPUT"
@@ -1658,16 +1669,24 @@ jobs:
       # Except the heavy similarity cases (#2331): each writes 4,100+
       # embedded rows (20-35 s apiece), and one of them lost an xdist worker
       # on dev at f37c6210 (run 48356531165, "worker gw3 crashed", passed on
-      # re-run). They are deselected here by HEAVY_SIMILARITY and run in the
-      # next step, in this job, without -n: a heavy case can then fail only
-      # on what it asserts, never by taking a worker down with it. Same
-      # treatment as `real-kb-walk`, but a step rather than a job, because
-      # this job is already the only place these run and holds no shards.
+      # re-run). They are deselected here by HEAVY_SIMILARITY (workflow env)
+      # and run in the next step, in this job, without -n: a heavy case can
+      # then fail only on what it asserts, never by taking a worker down with
+      # it. Same treatment as `real-kb-walk`, but a step rather than a job:
+      # this job already runs both halves of tests/backends/ and holds no
+      # shards. The `experimental` job deselects the Postgres half too.
+      #
+      # The gating `test` shards keep the sqlite half under xdist, on purpose.
+      # The crash was the Postgres case; the sqlite cases are short (16 cases,
+      # 77 s serially) and no heavier in memory than a light test (peak RSS
+      # 139 MB against 131 MB for one light conformance test, measured
+      # 2026-12-10; the Postgres half peaks at 143 MB over 190 s). Moving them
+      # out would leave them only here, outside `gate`. If one ever loses a
+      # worker, deselect HEAVY_SIMILARITY in `test` and `collect` too.
       - name: Run the backend tests against Postgres
         env:
           PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
           HF_HUB_OFFLINE: "1"
-          HEAVY_SIMILARITY: TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones
         run: pytest tests/backends/ -n auto -k "not ($HEAVY_SIMILARITY)"
 
       - name: Run the heavy similarity cases without xdist
@@ -1675,7 +1694,6 @@ jobs:
         env:
           PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
           HF_HUB_OFFLINE: "1"
-          HEAVY_SIMILARITY: TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones
         run: pytest tests/backends/ -k "$HEAVY_SIMILARITY"
 
   # ===========================================================================
