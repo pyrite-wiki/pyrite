@@ -1,1 +1,0 @@
-- Indexed search reports an empty or whitespace-only query as `QUERY_SYNTAX` with a hint to provide at least one search term (#2193).

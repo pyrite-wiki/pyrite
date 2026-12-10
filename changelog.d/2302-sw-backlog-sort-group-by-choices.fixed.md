@@ -1,1 +1,0 @@
-- Refuse an unknown `--sort` or `--group-by` value on `pyrite sw backlog` as a usage error (exit 2) that names the accepted values, where it used to fall back to the priority-sorted, ungrouped list (#2302).

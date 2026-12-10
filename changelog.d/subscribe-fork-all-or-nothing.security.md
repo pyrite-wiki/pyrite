@@ -1,2 +1,0 @@
-- **`pyrite repo subscribe` and `pyrite repo fork` (and the REST subscribe and fork endpoints) register a clone all or nothing.**
-  Registering the cloned repository either completes or leaves the config file, the KB registry, the repository table, the index and the workspace exactly as they were, and the caller gets an error. Registration never modifies or deletes a repository row it did not create: a repository name already registered is refused with `REPO_NAME_CONFLICT` and the clone is removed.

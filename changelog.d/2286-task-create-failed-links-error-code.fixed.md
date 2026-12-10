@@ -1,1 +1,0 @@
-- **Each `failed_links` record from `pyrite task create --link` now carries an `error_code` (#2286).** MCP `task_create` returns the same code, so a caller reading `--format json` can tell a missing target (`ENTRY_NOT_FOUND`) from a refused input (`VALIDATION_FAILED`) without parsing the English in `error`.

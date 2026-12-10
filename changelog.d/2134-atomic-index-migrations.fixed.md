@@ -1,1 +1,0 @@
-A SQLite index migration now runs its statements and records its schema version in one transaction, so a migration that fails part-way leaves the schema and version as they were; `executescript` committed each statement as it ran (#2134).
