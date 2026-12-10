@@ -18,6 +18,10 @@ with ``origin/dev`` (committed, staged, unstaged and untracked):
              changed, the schema snapshot test runs (seconds); when the REST/
              MCP surface changed, the characterization suite is slow, so the
              command is printed instead.
+  pins       the `@pytest.mark.pins` layer (`tests/pins_surface.py`, #2113):
+             guards, ratchet tables, goldens, and source-reading structural
+             contracts. Runs on backend/test/tooling branches (`--no-run` prints
+             the command instead); skipped on docs-only branches.
   py311      a narrow static check that the floor, Python 3.11, still holds:
              stdlib keyword arguments added after 3.11 (``shutil.rmtree(
              onexc=)``) and PEP 695 syntax (``type X = ...``, ``def f[T]``,
@@ -63,6 +67,13 @@ CHARACTERIZATION_CMD = ".venv/bin/pytest tests/characterization/ -q -n 4"
 CHARACTERIZATION_FIX = (
     "PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/characterization/"
 )
+
+# #2113: paths that trigger the `pins` layer (mirrors ci.yml's `backend` filter).
+PINS_INPUT_PREFIXES = ("pyrite/", "extensions/", "tests/", "scripts/", ".github/workflows/")
+PINS_INPUT_EXACT = frozenset(
+    {"conftest.py", "pyproject.toml", "uv.lock", "kb/kb.yaml", ".pre-commit-config.yaml"}
+)
+PINS_CMD = '.venv/bin/pytest -m "pins and not experimental" -n 4 -q -p no:cacheprovider'
 
 # (dotted callee suffix, keyword, first Python that accepts it)
 NEW_KWARGS = (
@@ -258,6 +269,50 @@ def check_goldens(paths: list[str], run: bool = True) -> list[Result]:
     return out
 
 
+# ----------------------------------------------------------------------------- pins
+
+
+def _needs_pins(paths: list[str]) -> bool:
+    return any(p in PINS_INPUT_EXACT or p.startswith(PINS_INPUT_PREFIXES) for p in paths)
+
+
+def check_pins(paths: list[str], run: bool = True, cwd: Path | None = None) -> list[Result]:
+    cwd = cwd or ROOT
+    if not _needs_pins(paths):
+        return [Result("pins", "skip", "no backend, test, or tooling path changed")]
+    if not run:
+        return [Result("pins", "todo", "run: " + PINS_CMD)]
+    venv_pytest = cwd / ".venv/bin/pytest"
+    if venv_pytest.exists():
+        pytest_cmd = [str(venv_pytest)]
+    elif (ROOT / ".venv/bin/pytest").exists():
+        pytest_cmd = [str(ROOT / ".venv/bin/pytest")]
+    else:
+        pytest_cmd = [sys.executable, "-m", "pytest"]
+    env = {**os.environ, "HF_HUB_OFFLINE": "1"}
+    proc = subprocess.run(
+        [
+            *pytest_cmd,
+            "-m",
+            "pins and not experimental",
+            "-n",
+            "4",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode == 0:
+        summary = (proc.stdout.strip().splitlines() or ["passed"])[-1]
+        return [Result("pins", "pass", summary)]
+    tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-15:])
+    return [Result("pins", "fail", tail, PINS_CMD)]
+
+
 # --------------------------------------------------------------------------- py311
 
 
@@ -375,6 +430,7 @@ def run_all(base: str, run_slow: bool = True, body: str = "") -> list[Result]:
     results += check_ruff(files)
     results += check_changelog(paths, body)
     results += check_goldens(paths, run=run_slow)
+    results += check_pins(paths, run=run_slow)
     results += check_py311(files)
     return results
 

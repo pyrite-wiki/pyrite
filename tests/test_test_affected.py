@@ -1133,13 +1133,17 @@ class TestBoundedDefault:
         assert sel.full is None and sel.reduced is None
         assert "tests/test_cli_commands.py" not in args
         assert sel.pins, "bounded mode must include the pins layer"
-        # Every @pytest.mark.guard test is always in pins.
-        assert "tests/test_test_rules.py::test_no_test_call_can_wait_forever" in args
-        # Until #2113 adds PINS_TESTS to tests/pins_surface.py, fallback pins
-        # come from check_ratchets_only_shrink.py::REGISTRY.
-        pins_map = root / "tests" / "pins_surface.py"
-        if not pins_map.exists() or ta._read_literal_assignment(pins_map, "PINS_TESTS") is None:
-            assert "tests/test_layer_boundaries.py" in args
+        # #2113: pins come directly from tests/pins_surface.py (guards, ratchets,
+        # goldens, source-reading contracts), with mixed-file node-id wildcards
+        # expanded to runnable pytest node ids.
+        assert "tests/test_test_rules.py" in args
+        assert "tests/test_layer_boundaries.py" in args
+        assert "tests/test_mcp_schema_snapshots.py" in args
+        assert (
+            "tests/test_reader_reads_where_the_writer_writes.py::"
+            "test_the_unread_fields_are_exactly_these"
+        ) in args
+        assert not any("*" in a for a in args), f"wildcards leaked into pytest args: {args}"
         assert sel.left_to_ci_tests > 0
         # Adding a changed test file includes that file too.
         sel_with_test = ta.select(
@@ -1147,6 +1151,25 @@ class TestBoundedDefault:
         )
         args_with_test = set(ta.pytest_args(sel_with_test, workers=4)[2:])
         assert "tests/test_init_agents_block.py" in args_with_test
+
+    def test_pins_surface_all_test_patterns_and_nodeid_wildcards_expand(self, shaped_repo):
+        (shaped_repo / "tests" / "test_mixed.py").write_text(
+            "def test_pin_one(): pass\ndef test_pin_two(): pass\ndef test_other(): pass\n"
+        )
+        (shaped_repo / "tests" / "pins_surface.py").write_text(
+            "import re\n"
+            "def matches(nid, pat):\n"
+            "    t = nid if '::' in pat else nid.split('::', 1)[0]\n"
+            "    return re.match('^' + '.*'.join(re.escape(p) for p in pat.split('*')) + '$', t) is not None\n"
+            "def all_test_patterns():\n"
+            "    return ('tests/test_mixed.py::test_pin_*',)\n"
+        )
+        sel = ta.select(shaped_repo, ["pyrite/a.py"])
+        args = set(ta.pytest_args(sel, workers=4)[2:])
+        assert "tests/test_mixed.py::test_pin_one" in args
+        assert "tests/test_mixed.py::test_pin_two" in args
+        assert "tests/test_mixed.py::test_other" not in args
+        assert not any("*" in a for a in args)
 
     def test_real_repo_workflow_change_selects_tooling_not_reduced(self):
         root = SCRIPT.parent.parent

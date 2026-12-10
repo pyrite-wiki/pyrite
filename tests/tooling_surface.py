@@ -34,6 +34,7 @@ TOOLING_TESTS: tuple[str, ...] = (
     "tests/test_workflow_actions_pinned.py",
     "tests/test_publish_workflow_separation.py",
     "tests/test_tooling_surface.py",
+    "tests/test_pins_surface.py",
 )
 
 # Paths that, when a pull request changes one, make it run the tooling tests.
@@ -46,6 +47,7 @@ TOOLING_PATHS: tuple[str, ...] = (
     "tests/conftest.py",
     "tests/**/conftest.py",
     "tests/experimental_surface.py",
+    "tests/pins_surface.py",
     "tests/tooling_surface.py",
     "tests/experimental_known_failures.txt",
     "tests/*_baseline.txt",

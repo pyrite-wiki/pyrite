@@ -181,6 +181,12 @@ markers = [
     # hand). Every run keeps them except a pull request's gating CI job when
     # no tooling path changed (the `changes` job in ci.yml decides).
     "tooling: tests the repository's process tooling; skipped on PRs that change no tooling path (tests/tooling_surface.py)",
+    # #2113/#2120: a protected pin test (guards, ratchet tables, goldens/schema
+    # snapshots, source-reading structural contracts). Applied by path/node id
+    # from tests/pins_surface.py (never by hand). Runs in CI's dedicated `pins`
+    # job (deselected from the `test` shards so every test runs once), in
+    # `scripts/test-affected` (bounded pre-push hook), and in `scripts/pr-preflight`.
+    "pins: protected pin test (guards, ratchet tables, goldens, source-reading contracts; tests/pins_surface.py)",
     "experimental: tests an experimental surface; non-blocking, ratcheted (tests/experimental_surface.py)",
     # verify-red (scripts/verify_red_ci.py): a test the PR adds on purpose to
     # pass without the fix too (a "still works" guard), so it is not warned about.

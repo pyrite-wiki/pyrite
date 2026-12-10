@@ -6,15 +6,17 @@ split is a partition by construction, but "by construction" is a claim about
 a plugin; this checks the result.
 
     count FILE            print the number of tests in `pytest --collect-only -qq` output
-    check DIR --shards N  per interpreter: no testcase appears twice across the
-                          shards' junit reports, all N reports are present, and
+    check DIR --shards N [--with-pins]
+                          per interpreter: no testcase appears twice across the
+                          shards' (and, with --with-pins, pins') junit reports,
+                          all N shard reports (and pins report) are present, and
                           their testcase total equals the unsplit collection
     balance DIR           shard times (summed testcase seconds) as a markdown table
     cost DIR [--base D]   test ids/seconds added by a PR vs base junit, plus 200+ id functions
     base-run              find the latest successful dev CI run at or before a merge base
 
-DIR holds the downloaded artifacts: `junit-test-<py>-<k>*/junit-test-<py>-<k>.xml`
-and `collected-<py>*/collected-<py>.txt`.
+DIR holds the downloaded artifacts: `junit-test-<py>-<k>*/junit-test-<py>-<k>.xml`,
+`junit-pins-<py>*/junit-pins-<py>.xml`, and `collected-<py>*/collected-<py>.txt`.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 JUNIT = re.compile(r"junit-test-(?P<py>[\d.]+)-(?P<shard>\d+)\.xml$")
+PINS_JUNIT = re.compile(r"junit-pins-(?P<py>[\d.]+)\.xml$")
 COLLECTED = re.compile(r"collected-(?P<py>[\d.]+)\.txt$")
 SPREAD_WARN = 0.25
 LARGE_FUNCTION_THRESHOLD = 200
@@ -63,36 +66,68 @@ def load(directory: Path):
     return shards, collected
 
 
-def check(shards, collected, expected_shards: int) -> list[str]:
+def load_pins(directory: Path) -> dict[str, list[tuple[str, str, float]]]:
+    """{py: [cases]} from `junit-pins-<py>.xml` artifacts (#2113)."""
+    pins: dict[str, list[tuple[str, str, float]]] = {}
+    for path in sorted(directory.rglob("*")):
+        if m := PINS_JUNIT.search(path.name):
+            pins[m["py"]] = _cases(path)
+    return pins
+
+
+def check(
+    shards,
+    collected,
+    expected_shards: int,
+    *,
+    pins: dict[str, list[tuple[str, str, float]]] | None = None,
+    require_pins: bool = False,
+) -> list[str]:
     problems = []
+    pins = pins or {}
     if not shards:
         problems.append("no shard junit reports found")
-    # An interpreter with a collection count but no shard reports (or the
+    if require_pins and not pins:
+        problems.append("no pins junit reports found")
+    # An interpreter with a collection count but no shard/pins reports (or the
     # reverse) is a failure, not something to skip.
-    for py in sorted(set(shards) | set(collected)):
+    interpreters = set(shards) | set(collected) | (set(pins) if require_pins else set())
+    for py in sorted(interpreters):
         by_shard = shards.get(py, {})
         missing = set(range(1, expected_shards + 1)) - set(by_shard)
         if missing:
             problems.append(f"{py}: shard(s) {sorted(missing)} produced no junit report")
-        seen: dict[tuple[str, str], int] = {}
+        if require_pins and py not in pins:
+            problems.append(f"{py}: pins job produced no junit report")
+        seen: dict[tuple[str, str], str] = {}
         for shard, cases in sorted(by_shard.items()):
+            label = f"shard {shard}"
             for cls, name, _ in cases:
                 if (cls, name) in seen:
-                    problems.append(
-                        f"{py}: {cls}::{name} ran in shard {seen[(cls, name)]} and shard {shard}"
-                    )
-                seen[(cls, name)] = shard
-        total = sum(len(c) for c in by_shard.values())
+                    problems.append(f"{py}: {cls}::{name} ran in {seen[(cls, name)]} and {label}")
+                seen[(cls, name)] = label
+        pins_cases = pins.get(py, []) if require_pins else []
+        for cls, name, _ in pins_cases:
+            if (cls, name) in seen:
+                prev = seen[(cls, name)]
+                if prev == "pins":
+                    problems.append(f"{py}: {cls}::{name} ran twice in pins")
+                else:
+                    problems.append(f"{py}: {cls}::{name} ran in {prev} and pins")
+            seen[(cls, name)] = "pins"
+        total = sum(len(c) for c in by_shard.values()) + len(pins_cases)
         if py not in collected:
             problems.append(f"{py}: no unsplit collection count to compare with")
         elif total != collected[py]:
+            subject = "the shards + pins" if require_pins else "the shards"
             problems.append(
-                f"{py}: the shards ran {total} tests, the unsplit collection holds {collected[py]}"
+                f"{py}: {subject} ran {total} tests, the unsplit collection holds {collected[py]}"
             )
     return problems
 
 
-def balance(shards) -> str:
+def balance(shards, *, pins: dict[str, list[tuple[str, str, float]]] | None = None) -> str:
+    pins = pins or {}
     out = []
     for py, by_shard in sorted(shards.items()):
         times = {k: sum(t for *_, t in v) for k, v in by_shard.items()}
@@ -105,6 +140,9 @@ def balance(shards) -> str:
         )
         for k in sorted(times):
             out.append(f"| {k} | {len(by_shard[k])} | {times[k]:.0f} |")
+        if py in pins:
+            pins_sec = sum(t for *_, t in pins[py])
+            out.append(f"| pins | {len(pins[py])} | {pins_sec:.0f} |")
         note = f"spread {spread:.0%} of the mean"
         if spread > SPREAD_WARN:
             note += f" (over {SPREAD_WARN:.0%}: `.test_durations` is stale, refresh it from the `test-durations` artifact)"
@@ -118,11 +156,16 @@ def _function_id(classname: str, name: str) -> str:
     return f"{classname}::{base_name}" if classname else base_name
 
 
-def _flatten(by_shard: dict[int, list[tuple[str, str, float]]]) -> dict[tuple[str, str], float]:
+def _flatten(
+    by_shard: dict[int, list[tuple[str, str, float]]],
+    extra: list[tuple[str, str, float]] | None = None,
+) -> dict[tuple[str, str], float]:
     cases: dict[tuple[str, str], float] = {}
     for shard_cases in by_shard.values():
         for cls, name, seconds in shard_cases:
             cases[(cls, name)] = seconds
+    for cls, name, seconds in extra or ():
+        cases[(cls, name)] = seconds
     return cases
 
 
@@ -139,6 +182,8 @@ def cost(
     head_shards: dict[str, dict[int, list]],
     base_shards: dict[str, dict[int, list]] | None = None,
     *,
+    head_pins: dict[str, list[tuple[str, str, float]]] | None = None,
+    base_pins: dict[str, list[tuple[str, str, float]]] | None = None,
     python: str = "3.12",
     base_label: str | None = None,
     threshold: int = LARGE_FUNCTION_THRESHOLD,
@@ -148,7 +193,7 @@ def cost(
     if head_py is None:
         return "### PR test cost\n\nNo shard junit reports found for this run.\n"
 
-    head_cases = _flatten(head_shards[head_py])
+    head_cases = _flatten(head_shards[head_py], (head_pins or {}).get(head_py))
     head_total_ids = len(head_cases)
     head_total_sec = sum(head_cases.values())
 
@@ -161,7 +206,7 @@ def cost(
             "showing PR totals only.\n"
         )
 
-    base_cases = _flatten(base_shards[base_py])
+    base_cases = _flatten(base_shards[base_py], (base_pins or {}).get(base_py))
     base_total_sec = sum(base_cases.values())
 
     added_keys = set(head_cases) - set(base_cases)
@@ -317,6 +362,7 @@ def main(argv: list[str]) -> int:
     c = sub.add_parser("check")
     c.add_argument("dir", type=Path)
     c.add_argument("--shards", type=int, required=True)
+    c.add_argument("--with-pins", action="store_true")
     sub.add_parser("balance").add_argument("dir", type=Path)
     cost_p = sub.add_parser("cost")
     cost_p.add_argument("dir", type=Path)
@@ -338,21 +384,44 @@ def main(argv: list[str]) -> int:
             print(f"{found['id']} {str(found.get('head_sha', ''))[:8]}")
         return 0
     shards, collected = load(args.dir)
+    pins = load_pins(args.dir)
     if args.cmd == "balance":
-        print(balance(shards))
+        print(balance(shards, pins=pins))
         return 0
     if args.cmd == "cost":
         base_shards = load(args.base)[0] if args.base and args.base.exists() else None
-        print(cost(shards, base_shards, python=args.python, base_label=args.base_label))
+        base_pins = load_pins(args.base) if args.base and args.base.exists() else None
+        print(
+            cost(
+                shards,
+                base_shards,
+                head_pins=pins,
+                base_pins=base_pins,
+                python=args.python,
+                base_label=args.base_label,
+            )
+        )
         return 0
-    problems = check(shards, collected, args.shards)
+    problems = check(shards, collected, args.shards, pins=pins, require_pins=args.with_pins)
     if problems:
         print("### Shard union check: FAILED\n")
         for p in problems:
             print(f"- {p}")
         return 1
-    rows = ", ".join(f"{py}: {sum(len(c) for c in s.values())}" for py, s in sorted(shards.items()))
-    print(f"### Shard union check\n\nevery collected test ran in exactly one shard ({rows}).")
+    if args.with_pins:
+        rows = ", ".join(
+            f"{py}: {sum(len(c) for c in s.values()) + len(pins.get(py, ()))}"
+            f" ({len(pins.get(py, ()))} pins + {sum(len(c) for c in s.values())} shards)"
+            for py, s in sorted(shards.items())
+        )
+        print(
+            f"### Shard union check\n\nevery collected test ran in exactly one shard or pins ({rows})."
+        )
+    else:
+        rows = ", ".join(
+            f"{py}: {sum(len(c) for c in s.values())}" for py, s in sorted(shards.items())
+        )
+        print(f"### Shard union check\n\nevery collected test ran in exactly one shard ({rows}).")
     return 0
 
 

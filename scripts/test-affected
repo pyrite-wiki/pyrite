@@ -733,28 +733,72 @@ def _read_literal_assignment(path: Path, name: str) -> object | None:
     return None
 
 
+def _expand_pin_pattern(root: Path, graph: Graph, entry: str, matcher=None) -> list[str]:
+    """Expand one `tests/pins_surface.py` test pattern to pytest-runnable items."""
+    file_part, sep, node_part = entry.partition("::")
+    if "*" in file_part:
+        return sorted(
+            f.path for f in graph.files.values() if f.is_test and fnmatch.fnmatch(f.path, file_part)
+        )
+    target = root / file_part
+    if not target.exists():
+        return []
+    if not sep:
+        return [file_part]
+    if "*" not in node_part:
+        return [entry]
+    # Pytest CLI does not accept wildcards inside a node-id selector; expand
+    # against the file's AST test ids so parametrized functions (`test_foo*`)
+    # become their real function node id (`path::test_foo`).
+    matched = [
+        nid
+        for nid in _test_ids(target, file_part)
+        if (matcher(nid, entry) if matcher is not None else fnmatch.fnmatch(nid, entry))
+    ]
+    if matched:
+        return matched
+    stripped = node_part.rstrip("*")
+    return [f"{file_part}::{stripped}"] if stripped else [file_part]
+
+
+def _load_pins_surface_patterns(pins_map: Path):
+    """Load `(patterns, matches_fn)` from `tests/pins_surface.py` if it exports `all_test_patterns`."""
+    try:
+        spec = importlib.util.spec_from_file_location("_pins_surface", pins_map)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        # Registered first: its dataclasses look their module up by name.
+        sys.modules["_pins_surface"] = module
+        spec.loader.exec_module(module)
+        all_patterns = getattr(module, "all_test_patterns", None)
+        if callable(all_patterns):
+            return list(all_patterns()), getattr(module, "matches", None)
+    except Exception:  # noqa: BLE001 - fall back cleanly to literal/registry scan
+        return None
+    return None
+
+
 def _pins_items(root: Path, graph: Graph) -> list[str]:
     """The pins layer (#2112/#2113): reads tests/pins_surface.py when present,
     or falls back to @pytest.mark.guard tests + ratchet REGISTRY test files."""
     items: list[str] = []
     pins_map = root / "tests" / "pins_surface.py"
     if pins_map.exists():
+        loaded = _load_pins_surface_patterns(pins_map)
+        if loaded is not None:
+            patterns, matcher = loaded
+            for entry in patterns:
+                if isinstance(entry, str):
+                    items.extend(_expand_pin_pattern(root, graph, entry, matcher))
+            if items:
+                return list(dict.fromkeys([*graph.guards, *items]))
         for attr in ("PINS_TESTS", "PROTECTED_TESTS"):
             raw = _read_literal_assignment(pins_map, attr)
             if isinstance(raw, (list, tuple, set, frozenset)):
                 for entry in raw:
-                    if not isinstance(entry, str):
-                        continue
-                    if "*" in entry:
-                        items.extend(
-                            sorted(
-                                f.path
-                                for f in graph.files.values()
-                                if f.is_test and fnmatch.fnmatch(f.path, entry)
-                            )
-                        )
-                    elif (root / entry.split("::", 1)[0]).exists():
-                        items.append(entry)
+                    if isinstance(entry, str):
+                        items.extend(_expand_pin_pattern(root, graph, entry))
                 if items:
                     return list(dict.fromkeys([*graph.guards, *items]))
 
