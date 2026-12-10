@@ -34,9 +34,12 @@ def _checkout(root: Path) -> dict[str, Path]:
         "    return False\n",
         encoding="utf-8",
     )
-    # The root conftest also imports the `tooling` mapping (#2066).
+    # The root conftest also imports the `tooling` (#2066) and `pins` (#2113) mappings.
     (root / "tests" / "tooling_surface.py").write_text(
         "def is_tooling(path):\n    return False\n", encoding="utf-8"
+    )
+    (root / "tests" / "pins_surface.py").write_text(
+        "def is_pin(path):\n    return False\n", encoding="utf-8"
     )
     test = root / "test_marker.py"
     test.write_text(
