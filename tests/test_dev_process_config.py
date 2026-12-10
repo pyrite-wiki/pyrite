@@ -461,16 +461,29 @@ class TestParallelSuite:
         assert ".venv/bin/python" in entry
         assert "exit 1" in entry, "the hook must refuse rather than continue when .venv is missing"
 
+    #: Steps that run serially on purpose (#2331), by job and step name: a
+    #: heavy test that lost xdist workers in the pool runs here in a process of
+    #: its own. Named exactly, so a new serial step is a decision, not a drift.
+    SERIAL_BY_DESIGN = {
+        ("real-kb-walk", "Walk the full real kb/"),
+        ("postgres", "Run the heavy similarity cases without xdist"),
+    }
+
     def test_ci_runs_the_suite_in_parallel(self, ci):
-        runs = [
-            str(step.get("run", ""))
-            for job in ci["jobs"].values()
+        steps = [
+            (name, str(step.get("name", "")), str(step.get("run", "")))
+            for name, job in ci["jobs"].items()
             for step in job["steps"]
             if "pytest" in str(step.get("run", ""))
             and "--collect-only" not in str(step.get("run", ""))
         ]
+        runs = [r for name, step, r in steps if (name, step) not in self.SERIAL_BY_DESIGN]
         assert runs, "no pytest step in CI"
         assert all("-n auto" in r for r in runs), runs
+        serial = {(name, step) for name, step, _r in steps} & self.SERIAL_BY_DESIGN
+        assert serial == self.SERIAL_BY_DESIGN, (
+            f"a serial-by-design step is gone or renamed: {self.SERIAL_BY_DESIGN - serial}"
+        )
 
 
 class TestCIInstall:
@@ -788,14 +801,31 @@ class TestEveryTestIsBounded:
         )
     )
     def test_full_real_kb_walk_runs_in_merge_queue_and_dev_push(self, ci):
-        """#2251: the `test` job sets PYRITE_FULL_REAL_KB_WALK for the merge
-        queue and for pushes to dev/main -- the runs that gate a release --
-        and for no other event, so a PR run walks the sample."""
-        env = ci["jobs"]["test"].get("env", {})
-        value = str(env.get("PYRITE_FULL_REAL_KB_WALK", ""))
+        """#2251: the full walk runs for the merge queue and for pushes to
+        dev/main -- the runs that gate a release -- and never for a pull
+        request, which walks the sample.
+
+        #2331 moved it out of the sharded `test` job: there the full walk lost
+        xdist workers (runs 48105915441, 48118959663). It now lives in the
+        `real-kb-walk` job, which sets the variable, runs the class without
+        `-n`, and is one of `gate`'s needs so the queue still checks it. The
+        `test` job no longer sets the variable on any event."""
+        assert "PYRITE_FULL_REAL_KB_WALK" not in ci["jobs"]["test"].get("env", {}), (
+            "#2331: the sharded test job must walk only the sample"
+        )
+        job = ci["jobs"]["real-kb-walk"]
+        value = str(job.get("env", {}).get("PYRITE_FULL_REAL_KB_WALK", ""))
         assert "merge_group" in value, value
         assert "push" in value, value
         assert "pull_request" not in value, value
+        cond = str(job.get("if", ""))
+        assert "merge_group" in cond and "push" in cond, cond
+        assert "pull_request" not in cond, cond
+        runs = [str(s.get("run", "")) for s in job["steps"] if "pytest" in str(s.get("run", ""))]
+        assert len(runs) == 1, runs
+        assert "tests/test_roundtrip_identity.py::TestRealKBRoundTrip" in runs[0], runs
+        assert not re.search(r"(^|\s)(-n|--numprocesses)(\s|=|$)", runs[0]), runs
+        assert "real-kb-walk" in ci["jobs"]["gate"]["needs"]
 
 
 class TestChangeClassifier:
@@ -2410,6 +2440,8 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
         # `shard-report` (tests Q2) is the shards' union proof; the shard legs are
         # `test (<py>, <k>)` and are aggregated by `gate`, never required by name.
         # `verify-red` (#1074) is advisory: never in `gate`'s needs.
+        # `real-kb-walk` (#2331) is the full real-kb walk the shards used to
+        # run in the merge queue; `gate` needs it so the queue still checks it.
         assert ci["jobs"]["gate"]["needs"] == [
             "changes",
             "kb",
@@ -2418,6 +2450,7 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
             "test",
             "shard-report",
             "frontend",
+            "real-kb-walk",
         ]
         assert "name" not in ci["jobs"]["test"], "`test (<python>)` is the matrix leg's name"
         assert "name" not in ci["jobs"]["gate"], "`gate` is looked up by exact name"
