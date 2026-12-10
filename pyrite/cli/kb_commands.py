@@ -278,6 +278,7 @@ def kb_discover(
     # indexed. Registering without indexing left every read answering "none"
     # for files on disk (#1861), so --add indexes what it adds, as `init` does.
     not_indexed: list[tuple[str, str]] = []
+    not_registered: list[tuple[str, str]] = []
     indexed_counts: list[tuple[str, int]] = []
     if add:
         from sqlalchemy.exc import SQLAlchemyError
@@ -297,6 +298,14 @@ def kb_discover(
                         added += 1
                     except KBAlreadyExistsError:
                         continue  # Already registered, including duplicate discovered names.
+                    except InvalidKBNameError as exc:
+                        # A discovered folder or kb.yaml can hold a name the
+                        # registry refuses, such as `My Notes`; one bad KB must
+                        # not stop the run before the KBs after it are tried.
+                        reason = str(exc)
+                        row["registration_error"] = reason
+                        not_registered.append((kb.name, reason))
+                        continue
                     except (PyriteError, ValueError) as exc:
                         _kb_error(exc, output_format)
                     # The KB is registered; a failure here leaves only the index missing,
@@ -317,6 +326,7 @@ def kb_discover(
     formatted = _format_output(data, output_format)
     if formatted is not None:
         typer.echo(formatted)
+        _warn_if_not_registered(not_registered)
         _exit_if_not_indexed(not_indexed)
         return
 
@@ -326,10 +336,12 @@ def kb_discover(
     table.add_column("Path")
     table.add_column("Status")
 
-    for kb in discovered:
+    for kb, row in zip(discovered, data["discovered"], strict=True):
         existing = config.get_kb(kb.name)
         if existing:
             status = "[yellow]Already registered[/yellow]"
+        elif row.get("registration_error"):
+            status = f"[red]Not registered:[/red] {row['registration_error']}"
         else:
             status = "[green]New[/green]"
         table.add_row(kb.name, kb.kb_type, str(kb.path), status)
@@ -340,7 +352,17 @@ def kb_discover(
         console.print(f"[green]Added {added} KB(s) to registry.[/green]")
     for kb_name, count in indexed_counts:
         console.print(f"Indexed {kb_name}: {count} entries")
+    _warn_if_not_registered(not_registered)
     _exit_if_not_indexed(not_indexed)
+
+
+def _warn_if_not_registered(not_registered: list[tuple[str, str]]) -> None:
+    """Name each discovered KB the registry refused, and why, on stderr.
+
+    `discover --add` carries on with the KBs it can register (#2244 review).
+    """
+    for kb_name, error in not_registered:
+        typer.echo(f"KB '{kb_name}' was not registered: {error}", err=True)
 
 
 def _exit_if_not_indexed(not_indexed: list[tuple[str, str]]) -> None:

@@ -70,7 +70,7 @@ identities rather than silently accepting one generated ID.
 API route names cannot be KB names. Choose a distinct full name; the refusal
 occurs before registration. A new KB name must also be plain: 1-64 letters,
 digits, `-` or `_`, starting with a letter or digit, so a name such as `a/b`
-or a directory name such as `My Notes` is refused before anything is created
+or a directory name such as `My Notes` is refused before it is registered
 (pass `--name` to `pyrite kb add`). KBs already written by hand in
 `config.yaml` keep their names; only new registrations are checked. For
 discovery, inspect the candidate directories and their kb.yaml files, then

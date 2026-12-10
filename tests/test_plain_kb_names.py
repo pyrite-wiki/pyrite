@@ -1,10 +1,14 @@
 """A new KB registration needs a plain name (#2244, finding 2).
 
-``KBRegistryService.add_kb`` is the one place every surface registers a new
-KB: CLI ``kb add``/``kb create``/``kb discover --add``, MCP
-``kb_registry_add`` and REST ``POST /api/kbs``. It now refuses a name that
-``is_plain_kb_name`` rejects, with the rule in the message, before the
-registry lookup and before anything touches the disk.
+``KBRegistryService.add_kb`` is where the CLI ``kb add``/``kb create``/
+``kb discover --add``, MCP ``kb_registry_add`` and REST ``POST /api/kbs``
+register a new KB. It now refuses a name that ``is_plain_kb_name`` rejects,
+with the rule in the message, before the registry lookup and before ``add_kb``
+creates the directory.
+
+``pyrite init``, ``repo add --discover`` and ``pyrite-admin`` write
+``config.yaml`` through ``PyriteConfig.add_kb`` instead, so they do not reach
+this check and are not covered here.
 
 KBs already hand-written in ``config.yaml`` are left alone: nothing reads or
 rewrites their names, and only new registrations are checked.
@@ -12,9 +16,11 @@ rewrites their names, and only new registrations are checked.
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
+import yaml
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
 from pyrite.exceptions import InvalidKBNameError
@@ -101,6 +107,60 @@ def test_a_hand_written_config_name_is_not_rejected(tmp_path):
         assert config.get_kb("My Notes") is not None
     finally:
         db.close()
+
+
+def test_a_real_config_yaml_with_a_non_plain_name_loads_and_seeds(tmp_path, monkeypatch):
+    """The file the promise is about: ``load_config`` reads ``My Notes`` and
+    ``seed_from_config`` registers it, with the row and ``get_kb`` resolving."""
+    import pyrite.config as config_module
+    from pyrite.config import load_config
+
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(
+        yaml.safe_dump(
+            {
+                "knowledge_bases": [{"name": "My Notes", "path": str(notes), "kb_type": "generic"}],
+                "settings": {"index_path": str(tmp_path / "index.db")},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config_module, "CONFIG_FILE", config_file)
+
+    config = load_config()
+    assert config.get_kb("My Notes") is not None
+    db = PyriteDB(config.settings.index_path)
+    try:
+        registry = KBRegistryService(config, db, IndexManager(db, config))
+        assert registry.seed_from_config() == 1
+        assert registry.is_registered("My Notes")
+        assert registry.get_kb("My Notes")["name"] == "My Notes"
+    finally:
+        db.close()
+
+
+def test_cli_kb_discover_add_skips_a_non_plain_name_and_registers_the_rest(world):
+    """One discovered KB the registry refuses must not abort the run."""
+    root = world.root / "discover"
+    good = root / "good"
+    bad = root / "My Notes"
+    good.mkdir(parents=True)
+    bad.mkdir(parents=True)
+    (good / "kb.yaml").write_text("name: good\nkb_type: generic\n", encoding="utf-8")
+    (bad / "kb.yaml").write_text("name: My Notes\nkb_type: generic\n", encoding="utf-8")
+
+    result = world.cli("kb", "discover", str(root), "--add")
+    assert result.exit_code == 0, result.output
+    rows = {row["name"]: row for row in json.loads(result.stdout)["discovered"]}
+    assert rows["good"]["entries_indexed"] == 0
+    assert "registration_error" not in rows["good"]
+    assert PLAIN_KB_NAME_RULE in rows["My Notes"]["registration_error"]
+    assert "My Notes" in result.stderr
+    assert _registered(world, "good")
+    assert not _registered(world, "My Notes")
 
 
 def test_cli_kb_add_refuses_a_non_plain_name_with_the_hint(world):
