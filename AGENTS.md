@@ -59,8 +59,8 @@ wrong most often:
   a long local run. For wide public-surface, storage, or migration changes
   (where a renamed flag or cross-cutting edit can break tests outside the
   bounded set), run `scripts/test-affected --run` plus `scripts/pr-preflight`
-  (or `.venv/bin/pytest -m "pins and not experimental" -n 4`) before pushing;
-  the draft PR's CI and the merge queue run the full suite (or opt in locally
+  (or `.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 4`)
+  before pushing; the draft PR's CI and the merge queue run the full suite (or opt in locally
   with `--affected` or `PYRITE_PUSH_FULL=1`); see CONTRIBUTING, "Running the
   tests".
 - **Never remove or rename a public option in one step.** It needs a release

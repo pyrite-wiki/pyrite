@@ -382,7 +382,7 @@ holder ends. Anything else heavy goes through the same lock with
 .venv/bin/pytest "tests/test_rest_api.py::TestKBEndpoints::test_list_kbs"   # one test
 .venv/bin/pytest extensions/software-kb -n 4                        # one extension
 .venv/bin/pytest tests/ extensions/ -m core -n 4                    # the core smoke set
-.venv/bin/pytest -m "pins and not experimental" -n 4                # the pins layer (guards, ratchets, goldens, source-reading contracts)
+.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 4  # the pins layer (guards, ratchets, goldens, source-reading contracts)
 scripts/test-affected --list          # bounded local selection (core + pins + changed tests)
 scripts/test-affected --explain       # ... and why each test was chosen
 scripts/test-affected --run           # run it: core + pins + changed tests, -n 4 (-n N or -n auto)
@@ -667,8 +667,8 @@ baselines), goldens and schema snapshots, and source-reading contract tests —
 along with the edit each kind allows (#2120, #2113). Root `conftest.py` applies
 `@pytest.mark.pins` to every collected test in that list (never write
 `@pytest.mark.pins` by hand). Run the layer locally with
-`.venv/bin/pytest -m "pins and not experimental" -n 4` (or via
-`scripts/pr-preflight` and `scripts/test-affected --run`); in CI, the dedicated
+`.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 4`
+(or via `scripts/pr-preflight` and `scripts/test-affected --run`); in CI, the dedicated
 `pins` job runs it alongside the PR-hygiene checks and `shard-report` proves
 `pins` plus the 3 `test` shards cover the full collection once. Adding a pin:
 add its path (or node-id pattern for a mixed file) to the right `PinKind` in

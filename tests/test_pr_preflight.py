@@ -176,18 +176,24 @@ def test_lintable_includes_scripts_and_root_conftest():
 
 
 def test_check_pins_selects_backend_and_skips_docs_only():
+    from tests import pins_surface
+
+    assert pf.PINS_MARKER_EXPR == pins_surface.PINS_MARKER_EXPR
     res = pf.check_pins(["pyrite/cli/init_command.py"], run=False)
     assert len(res) == 1
     assert res[0].name == "pins"
     assert res[0].status == "todo"
-    assert '-m "pins and not experimental"' in res[0].detail
+    assert f'-m "{pins_surface.PINS_MARKER_EXPR}"' in res[0].detail
+    assert "heavy_lock.py" in res[0].detail
 
     skipped = pf.check_pins(["docs/getting-started.md", "web/src/app.ts"], run=False)
     assert [r.status for r in skipped] == ["skip"]
 
 
 def test_check_pins_runs_and_reports_pass_and_fail(tmp_path):
-    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers =\n    pins: x\n    experimental: x\n")
+    (tmp_path / "pytest.ini").write_text(
+        "[pytest]\nmarkers =\n    pins: x\n    experimental: x\n    slow: x\n    e2e: x\n"
+    )
     (tmp_path / "test_pin_demo.py").write_text(
         "import pytest\n@pytest.mark.pins\ndef test_ok():\n    assert True\n"
     )
@@ -199,4 +205,4 @@ def test_check_pins_runs_and_reports_pass_and_fail(tmp_path):
     )
     bad = pf.check_pins(["pyrite/x.py"], run=True, cwd=tmp_path)
     assert [r.status for r in bad] == ["fail"]
-    assert "pins and not experimental" in bad[0].fix
+    assert pf.PINS_MARKER_EXPR in bad[0].fix

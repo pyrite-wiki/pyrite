@@ -1133,6 +1133,8 @@ class TestBoundedDefault:
         assert sel.full is None and sel.reduced is None
         assert "tests/test_cli_commands.py" not in args
         assert sel.pins, "bounded mode must include the pins layer"
+        # Every @pytest.mark.guard test is always in sel.pins (prepended by _pins_items).
+        assert "tests/test_test_rules.py::test_no_test_call_can_wait_forever" in sel.pins
         # #2113: pins come directly from tests/pins_surface.py (guards, ratchets,
         # goldens, source-reading contracts), with mixed-file node-id wildcards
         # expanded to runnable pytest node ids.
@@ -1162,14 +1164,26 @@ class TestBoundedDefault:
             "    t = nid if '::' in pat else nid.split('::', 1)[0]\n"
             "    return re.match('^' + '.*'.join(re.escape(p) for p in pat.split('*')) + '$', t) is not None\n"
             "def all_test_patterns():\n"
-            "    return ('tests/test_mixed.py::test_pin_*',)\n"
+            "    return ('tests/test_mixed.py::test_pin_*', 'tests/test_mixed.py::test_missing_*')\n"
         )
         sel = ta.select(shaped_repo, ["pyrite/a.py"])
         args = set(ta.pytest_args(sel, workers=4)[2:])
         assert "tests/test_mixed.py::test_pin_one" in args
         assert "tests/test_mixed.py::test_pin_two" in args
         assert "tests/test_mixed.py::test_other" not in args
+        # S5 (#2113): an unmatched ::name* wildcard returns nothing instead of
+        # passing a fabricated node id that would make pytest error.
+        assert "tests/test_mixed.py::test_missing_" not in args
         assert not any("*" in a for a in args)
+
+    def test_broken_pins_surface_warns_on_stderr_and_falls_back(self, shaped_repo, capsys):
+        # S4 (#2113): a broken tests/pins_surface.py warns on stderr instead of
+        # silently shrinking the pre-push pins layer.
+        (shaped_repo / "tests" / "pins_surface.py").write_text("def broken(:\n")
+        sel = ta.select(shaped_repo, ["pyrite/a.py"])
+        err = capsys.readouterr().err
+        assert "warning:" in err and "pins_surface.py" in err
+        assert sel.pins  # fell back cleanly to guards + REGISTRY
 
     def test_real_repo_workflow_change_selects_tooling_not_reduced(self):
         root = SCRIPT.parent.parent

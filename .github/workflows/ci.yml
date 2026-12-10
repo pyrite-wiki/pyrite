@@ -242,7 +242,6 @@ jobs:
               - 'tests/test_workflow_actions_pinned.py'
               - 'tests/test_publish_workflow_separation.py'
               - 'tests/test_tooling_surface.py'
-              - 'tests/test_pins_surface.py'
             tests_changed:
               - 'tests/**'
             # #2214 (maintainer decision 2026-12-08: Option 1, wider scope):

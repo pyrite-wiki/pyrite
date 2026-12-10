@@ -47,6 +47,9 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+# Single-source pytest `-m` expression for the CI `pins` job and `scripts/pr-preflight` (#2113).
+PINS_MARKER_EXPR = "not slow and not e2e and not experimental and pins"
+
 
 @dataclass(frozen=True)
 class PinKind:

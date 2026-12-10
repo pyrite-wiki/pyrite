@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests import pins_surface
+from tests import pins_surface, tooling_surface
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
@@ -219,7 +219,7 @@ class TestPinsMarkerAndCollection:
         for base in (REPO / "tests", *(REPO / "extensions").glob("*/tests")):
             if not base.is_dir():
                 continue
-            for path in sorted(base.rglob("test_*.py")):
+            for path in sorted(base.rglob("*.py")):
                 tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
                 for node in ast.walk(tree):
                     if (
@@ -233,6 +233,21 @@ class TestPinsMarkerAndCollection:
         assert hand_marked == [], (
             "Never write `@pytest.mark.pins` by hand; add the test path or node id to "
             f"tests/pins_surface.py instead: {hand_marked}"
+        )
+
+    @pytest.mark.control(
+        reason=(
+            "regression guard against adding test_pins_surface.py to TOOLING_TESTS "
+            "(already absent at base, so verify-red expects it to pass there)"
+        )
+    )
+    def test_pins_surface_self_checks_are_not_deselected_as_tooling(self):
+        # S1 (#2113): a PR that renames or deletes a pinned test touches tests/**
+        # without touching a tooling path, so CI deselects `tooling and not guard`.
+        # Keeping test_pins_surface.py out of TOOLING_TESTS ensures missing-path
+        # and every-pattern-matches checks always run on every backend PR.
+        assert not tooling_surface.is_tooling(
+            "tests/test_pins_surface.py::test_every_pattern_matches_at_least_one_collected_pin_test"
         )
 
     def test_the_marker_is_applied_by_collection_including_mixed_files(self):
@@ -291,7 +306,7 @@ class TestPinsCIWiring:
             == ci["jobs"]["test"]["strategy"]["matrix"]["python-version"]
         )
         run = "\n".join(str(s.get("run", "")) for s in pins["steps"])
-        assert 'marks="not slow and not e2e and not experimental and pins"' in run
+        assert f'marks="{pins_surface.PINS_MARKER_EXPR}"' in run
         assert "junit-pins-${{ matrix.python-version }}.xml" in run
         assert "check_import_cycles.py" in run
         assert "pyrite schema validate kb/" in run

@@ -749,16 +749,14 @@ def _expand_pin_pattern(root: Path, graph: Graph, entry: str, matcher=None) -> l
         return [entry]
     # Pytest CLI does not accept wildcards inside a node-id selector; expand
     # against the file's AST test ids so parametrized functions (`test_foo*`)
-    # become their real function node id (`path::test_foo`).
-    matched = [
+    # become their real function node id (`path::test_foo`). If nothing matches,
+    # return nothing rather than passing a fabricated node id; the map's own
+    # test (`tests/test_pins_surface.py`) fails on stale patterns.
+    return [
         nid
         for nid in _test_ids(target, file_part)
         if (matcher(nid, entry) if matcher is not None else fnmatch.fnmatch(nid, entry))
     ]
-    if matched:
-        return matched
-    stripped = node_part.rstrip("*")
-    return [f"{file_part}::{stripped}"] if stripped else [file_part]
 
 
 def _load_pins_surface_patterns(pins_map: Path):
@@ -774,7 +772,12 @@ def _load_pins_surface_patterns(pins_map: Path):
         all_patterns = getattr(module, "all_test_patterns", None)
         if callable(all_patterns):
             return list(all_patterns()), getattr(module, "matches", None)
-    except Exception:  # noqa: BLE001 - fall back cleanly to literal/registry scan
+    except Exception as exc:  # noqa: BLE001 - warn and fall back cleanly
+        print(
+            f"test-affected: warning: failed to load {pins_map.name} ({exc}); "
+            "falling back to guards + ratchet REGISTRY",
+            file=sys.stderr,
+        )
         return None
     return None
 
