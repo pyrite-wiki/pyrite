@@ -235,11 +235,7 @@ class TaskService:
                         "target": target,
                         "relation": relation,
                         "error": public_text(e),
-                        # A caller reading `--format json` must be able to tell a
-                        # missing target from a refused relation without parsing
-                        # English, and docs/json-contracts.md asks every error to
-                        # carry a code (#2286). A bare ValueError is a refused
-                        # input, which is the write pipeline's VALIDATION_FAILED.
+                        # #2286: a caller tells failures apart by code, not by English.
                         "error_code": getattr(e, "error_code", None) or "VALIDATION_FAILED",
                     }
                 )
