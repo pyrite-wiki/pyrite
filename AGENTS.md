@@ -42,7 +42,7 @@ In `.claude/skills/`, `pyrite-dev` is for contributing to this repository; `kb`,
 - **Stage explicit paths.** `git add <file>`, never `-A`, `-u` or `.`.
 - **One heavy run at a time.** The full suite, `scripts/verify-red.sh` and
   Playwright share one machine-wide lock; run the suite as
-  `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 4 -q`,
+  `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 2 -q`,
   or just `scripts/test-affected --run`.
 
 ## Before you change a public surface

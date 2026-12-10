@@ -4,13 +4,18 @@ These tests require sentence-transformers and sqlite-vec.
 The entire file is skipped if those dependencies are not installed.
 """
 
+import importlib.util
 import tempfile
 from pathlib import Path
 
-# Skip entire module if sentence-transformers is not installed
 import pytest
 
-st = pytest.importorskip("sentence_transformers")
+# Skip the module if sentence-transformers is not installed. find_spec, not
+# importorskip: importing the package imports torch, which cost every xdist
+# worker 369 MB at collection whether or not it ran these tests (#2106). The
+# tests import it when they load the model.
+if importlib.util.find_spec("sentence_transformers") is None:
+    pytest.skip("sentence-transformers is not installed", allow_module_level=True)
 
 # Every test here exercises the real model; the suite's autouse guard lets a
 # marked test load it, and the test job lifts HF_HUB_OFFLINE for it (#2065).

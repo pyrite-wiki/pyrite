@@ -59,7 +59,7 @@ Usage
   scripts/test-affected --list                 selected paths / node ids
   scripts/test-affected --list --affected      full import-affected selection
   scripts/test-affected --explain              why each one was selected
-  scripts/test-affected --run [-n N]           run bounded set (default -n 4)
+  scripts/test-affected --run [-n N]           run bounded set (default -n 2)
   scripts/test-affected --run --affected       run import-affected set instead
   scripts/test-affected --run --full           run the full suite instead
                                                (or PYRITE_PUSH_FULL=1|true|yes)
@@ -193,7 +193,7 @@ import heavy_lock  # noqa: E402
 import verified_commit  # noqa: E402
 
 DEFAULT_BASE = "origin/dev"
-DEFAULT_WORKERS = 4
+DEFAULT_WORKERS = 2
 DEFAULT_HELPER_THRESHOLD = 20
 
 _FULL_SUITE_NAMES = {"conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
