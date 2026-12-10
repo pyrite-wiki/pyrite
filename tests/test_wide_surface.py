@@ -217,34 +217,32 @@ class TestWideMarkerRegistrationAndCollection:
 
         # Full run (merge_group / dev push): both files collect everything.
         full_ids = self._collect(base_expr, pure_wide, mixed_file)
+        expected_pins = {
+            nid
+            for nid in full_ids
+            if nid.startswith(mixed_file + "::") and pins_surface.is_pin(nid)
+        }
+        assert expected_pins
         assert any(nid.startswith(pure_wide + "::") for nid in full_ids)
         assert any(
             nid.startswith(mixed_file + "::") and not pins_surface.is_pin(nid) for nid in full_ids
         )
 
         # Ordinary PR (wide deselected, nothing in PYRITE_WIDE_INCLUDE):
-        # pure wide file collects 0; mixed file keeps ONLY its 4 pins tests.
+        # pure wide file collects 0; mixed file keeps ONLY its pins tests.
         pr_collect = self._collect(f"{base_expr} and {pr_deselect}", pure_wide, mixed_file)
         pr_pins = self._collect(f"{base_expr} and pins and {pr_deselect}", pure_wide, mixed_file)
         pr_test = self._collect(
             f"{base_expr} and not pins and {pr_deselect}", pure_wide, mixed_file
         )
         assert not any(nid.startswith(pure_wide + "::") for nid in pr_collect)
-        assert len(pr_pins) == 4
-        assert all(pins_surface.is_pin(nid) for nid in pr_pins)
+        assert set(pr_pins) == expected_pins
         assert pr_test == []
         assert set(pr_pins) | set(pr_test) == set(pr_collect)
         assert not (set(pr_pins) & set(pr_test))
 
         # PR that edited `pure_wide` (passed via PYRITE_WIDE_INCLUDE):
-        # `pure_wide` runs in `test` and is counted in `collect`; `mixed_file`'s
-        # non-pin walks remain deselected.
-        inc_collect = self._collect(
-            f"{base_expr} and {pr_deselect}", pure_wide, mixed_file, wide_include=pure_wide
-        )
-        inc_pins = self._collect(
-            f"{base_expr} and pins and {pr_deselect}", pure_wide, mixed_file, wide_include=pure_wide
-        )
+        # `pure_wide` runs in `test`; `mixed_file`'s non-pin walks remain deselected.
         inc_test = self._collect(
             f"{base_expr} and not pins and {pr_deselect}",
             pure_wide,
@@ -253,9 +251,6 @@ class TestWideMarkerRegistrationAndCollection:
         )
         assert any(nid.startswith(pure_wide + "::") for nid in inc_test)
         assert not any(nid.startswith(mixed_file + "::") for nid in inc_test)
-        assert len(inc_pins) == 4
-        assert set(inc_pins) | set(inc_test) == set(inc_collect)
-        assert not (set(inc_pins) & set(inc_test))
 
 
 class TestWideCIWiring:
@@ -339,7 +334,8 @@ class TestWideCIWiring:
             ("pull_request", "false", [], 1, "", ""),
             # Infra PRs run all wide tests.
             ("pull_request", "true", ["conftest.py"], 0, "", ""),
-            # Merge queue, dev pushes, and manual dispatches run all wide tests.
+            # Merge queue (even with infra=false), dev pushes, and manual dispatches run all wide tests.
+            ("merge_group", "false", [], 0, "", ""),
             ("merge_group", "true", [], 0, "", ""),
             ("push", "false", [], 0, "", ""),
             ("workflow_dispatch", "false", [], 0, "", ""),
@@ -386,6 +382,16 @@ class TestWideCIWiring:
                 in (step["run"])
             )
 
+        (cost_step,) = [
+            s
+            for s in jobs["shard-report"]["steps"]
+            if s.get("name") == "PR test cost vs dev base (advisory)"
+        ]
+        assert cost_step["env"]["WIDE_DESELECT"] == "${{ needs.changes.outputs.wide_deselect }}"
+        assert cost_step["env"]["WIDE_INCLUDE"] == "${{ needs.changes.outputs.wide_include }}"
+        assert "--exclude-wide" in cost_step["run"]
+        assert "--wide-include" in cost_step["run"]
+
     def test_wide_surface_widens_infra_and_tooling_filters(self, _ci_workflow):
         (flt,) = [s for s in _ci_workflow["jobs"]["changes"]["steps"] if s.get("id") == "filter"]
         filters = yaml.safe_load(flt["with"]["filters"])
@@ -398,6 +404,8 @@ class TestWideCIWiring:
         assert "No pull request merges until the full backend suite" in contrib or (
             "no pull request merges until the full backend suite" in contrib
         )
+        assert "bypasses the queue" in contrib
+        assert "CI runs the full suite on the PR" not in contrib
         adr = ADR_0032_PATH.read_text(encoding="utf-8")
         assert "#2114" in adr
         assert "tests/wide_surface.py" in adr

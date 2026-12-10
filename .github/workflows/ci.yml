@@ -967,6 +967,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
         run: |
           base_args=()
           read -r base_run base_sha < <(python scripts/check_shard_union.py base-run --repo "$GH_REPO" --merge-base "HEAD^1" || true) || true
@@ -976,7 +978,11 @@ jobs:
               base_args=(--base base-reports --base-label "dev CI run ${base_run} (${base_sha})")
             fi
           fi
-          python scripts/check_shard_union.py cost reports "${base_args[@]}" >> "$GITHUB_STEP_SUMMARY" || true
+          wide_args=()
+          if [ -n "${WIDE_DESELECT:-}" ]; then
+            wide_args=(--exclude-wide --wide-include "${WIDE_INCLUDE:-}")
+          fi
+          python scripts/check_shard_union.py cost reports "${base_args[@]}" "${wide_args[@]}" >> "$GITHUB_STEP_SUMMARY" || true
       - name: Merge the durations
         if: ${{ !cancelled() }}
         run: python scripts/merge_test_durations.py --old .test_durations.gz --out test_durations.gz reports/junit-test-*/.test_durations || true
