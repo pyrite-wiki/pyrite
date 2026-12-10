@@ -3,8 +3,7 @@
 ``KBRegistryService.add_kb`` is where the CLI ``kb add``/``kb create``/
 ``kb discover --add``, MCP ``kb_registry_add`` and REST ``POST /api/kbs``
 register a new KB. It now refuses a name that ``is_plain_kb_name`` rejects,
-with the rule in the message, before the registry lookup and before ``add_kb``
-creates the directory.
+with the rule in the message, before the registry lookup.
 
 ``pyrite init``, ``repo add --discover`` and ``pyrite-admin`` write
 ``config.yaml`` through ``PyriteConfig.add_kb`` instead, so they do not reach
