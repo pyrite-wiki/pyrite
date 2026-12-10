@@ -111,7 +111,7 @@ s default.
 **5. The tree is big and front-loaded.** 428 files, 152,492 lines, median
 244 lines, p90 707; 20 files over 1,000 lines
 (`extensions/software-kb/tests/test_software_kb.py` 4,741,
-`tests/test_mcp_setup_reads_back.py` 3,604, `tests/test_storage.py` 2,460).
+`tests/test_mcp_setup_reads_back.py` 3,604, `tests/storage/test_database.py`, `tests/storage/test_health.py`, `tests/storage/test_index.py`, `tests/storage/test_repository.py`, `tests/storage/test_sync.py` 2,460).
 14,255 collected items from 7,828 test functions; 6,401 are parametrised
 instances and 1,782 of them belong to one function,
 `tests/test_cli_outcome.py::test_the_root_is_the_only_way_out_of_a_command_on_the_contract`
@@ -146,7 +146,7 @@ not started.
 Organisation is by behaviour in the newer files (`test_search_verdict_on_every_surface.py`,
 `test_write_surface_parity.py`, `test_effective_status_everywhere.py`,
 `test_default_output_is_the_result.py`) and by module in the older ones
-(`test_storage.py`, `test_services.py`, `test_mcp_server.py`). Each
+(`tests/storage/` [5 files: test_database.py, test_repository.py, test_index.py, test_sync.py, test_health.py], `test_services.py`, `test_mcp_server.py`). Each
 cross-surface file hand-rolls its own CLI, REST and MCP drivers; two
 registries already exist that could feed them, `tests/outcome_walk.py`
 (every command declaring `--format`, from the Typer registry) and

@@ -89,7 +89,7 @@ no need to reopen them here.
   continue`. Both now log at warning with `exc_info` before degrading.
   The `TypeError` signature-compatibility fallback between validator
   call forms is unchanged -- legitimate boundary, not a swallow. Two
-  fault-injection tests in test_storage.py::TestInvalidStatusInHealth.
+  fault-injection tests in tests/storage/test_health.py::TestInvalidStatusInHealth.
 - [x] **Site #3 — kb_service.py push_error mislabel** (2463476,
   2026-07-03) — root cause: `GitService.push()` never actually raises
   for real push failures (no remote, auth, network) -- it catches its

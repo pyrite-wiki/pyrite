@@ -23,4 +23,4 @@ tags: [bug, indexing, storage]
 
 ## Test
 
-`tests/test_storage.py::TestIndexManager::test_check_health_no_false_stale` — verifies no false stale entries immediately after indexing.
+`tests/storage/test_index.py::TestIndexManager::test_check_health_no_false_stale` — verifies no false stale entries immediately after indexing.

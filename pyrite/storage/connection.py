@@ -64,7 +64,7 @@ _MAX_OVERFLOW = 20
 # driver upgrade moved it. `set_sqlite_pragma` below reads this module global
 # at each connection's `connect` event, so a test pins it by monkeypatching
 # this name and building a fresh ``PyriteDB`` -- see
-# ``tests/test_storage.py::TestTransactionMode::test_busy_timeout_reads_this_module_constant``.
+# ``tests/storage/test_database.py::TestTransactionMode::test_busy_timeout_reads_this_module_constant``.
 SQLITE_BUSY_TIMEOUT_MS = 5000
 
 # Register explicit adapters to avoid Python 3.12+ deprecation warnings

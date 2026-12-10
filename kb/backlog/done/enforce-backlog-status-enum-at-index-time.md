@@ -78,6 +78,6 @@ grooming pass and follow-ups, but the ticket was never closed).
 - `IndexManager.check_health()` populates `invalid_statuses` (`index.py:859`) and
   `pyrite index health` renders it (`index_commands.py:405-417`).
 - Tests `TestInvalidStatusInHealth::{test_invalid_status_flagged,
-  test_superseded_status_accepted}` (`tests/test_storage.py:1228+`) pass.
+  test_superseded_status_accepted}` (`tests/storage/test_sync.py:1228+`) pass.
 
 All acceptance criteria met — closing.

@@ -145,7 +145,7 @@ def test_index_health_json(cli_env):
 def test_index_health_json_reports_content_changed_as_unhealthy(cli_env):
     """A same-second content edit (mtime unchanged) surfaces via
     content_changed and flips status to unhealthy — the CLI-visible half of
-    hash-based staleness detection (see test_storage.py's
+    hash-based staleness detection (see tests/storage/test_sync.py's
     test_check_health_detects_same_second_content_edit for the IndexManager
     level)."""
     import os

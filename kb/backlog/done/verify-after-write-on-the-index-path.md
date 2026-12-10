@@ -47,7 +47,7 @@ After any write that triggers indexing (create/update/rename/delete), read the i
   `sync_kb`) consumers of this iteration:
   - `sync_incremental` already tracked `FrontmatterError` failures in
     `results["malformed"]` (see prior session's Tier A 1080 fix,
-    tests/test_storage.py::TestSyncMalformedFileSummary) but its two
+    tests/storage/test_sync.py::TestSyncMalformedFileSummary) but its two
     generic `except Exception` sites (stale-check-and-reindex,
     parse-new-file) only logged — a non-FrontmatterError parse failure
     (e.g. valid YAML with a field type that crashes

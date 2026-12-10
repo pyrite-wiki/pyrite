@@ -19,7 +19,7 @@ Source: test-architecture review 2026-09-25 (theme T3). Milestone 0.26, as the m
 
 - The isolation fixtures (`_isolate_global_config`, `_reset_rate_limiter`) live in `tests/conftest.py`. `extensions/*/tests` has no conftest, so 994 extension tests run with the real `CONFIG_DIR`/`CONFIG_FILE` and a shared rate limiter.
 - Nothing scrubs the environment. `_apply_env_overrides` reads 14 `PYRITE_*` variables, and `Settings` reads the AI keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_BASE`). So a developer's shell changes what the tests see.
-- `tests/test_models.py:579` and `tests/test_storage.py:1038` read `~/CascadeSeries`, the maintainer's real data. On CI they skip; on the maintainer's machine they run.
+- `tests/test_models.py:579` and `tests/storage/:1038` read `~/CascadeSeries`, the maintainer's real data. On CI they skip; on the maintainer's machine they run.
 - A subprocess `env=` built from scratch, rather than copied from `os.environ`, drops the session isolation #377 adds.
 
 ## Target shape
@@ -37,7 +37,7 @@ Source: test-architecture review 2026-09-25 (theme T3). Milestone 0.26, as the m
 4. The rules test rejects `subprocess` `env=` literals not derived from `os.environ` (or a named helper).
 
 **Touches:**
-- Existing: `conftest.py` (root), `tests/conftest.py` (the moved fixtures come out), `tests/test_models.py`, `tests/test_storage.py`, `tests/test_test_rules.py` (created by T1).
+- Existing: `conftest.py` (root), `tests/conftest.py` (the moved fixtures come out), `tests/test_models.py`, `tests/storage/`, `tests/test_test_rules.py` (created by T1).
 - New: `tests/test_session_isolation.py`, one canary test file under an extension's `tests/`.
 
 **Sequence:**

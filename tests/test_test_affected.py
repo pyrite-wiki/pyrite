@@ -902,7 +902,11 @@ class TestThisRepository:
     # surface from every local run, so this list changes only on purpose.
     CORE = {
         # storage
-        "tests/test_storage.py",
+        "tests/storage/test_database.py",
+        "tests/storage/test_repository.py",
+        "tests/storage/test_index.py",
+        "tests/storage/test_sync.py",
+        "tests/storage/test_health.py",
         "tests/test_entry_lifecycle.py",
         # the KB service
         "tests/test_services.py::TestKBService",

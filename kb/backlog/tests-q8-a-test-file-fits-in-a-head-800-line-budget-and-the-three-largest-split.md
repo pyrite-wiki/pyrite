@@ -19,14 +19,14 @@ Source: `test-architecture-review-2026-10`, finding 5. Last in the plan: it is t
 
 ## Problem
 
-428 files, median 244 lines, p90 707; 77 files over 500 lines, 31 over 800, 20 over 1,000. The largest: `extensions/software-kb/tests/test_software_kb.py` 4,741 lines (246 functions), `tests/test_mcp_setup_reads_back.py` 3,604 (118 functions, 408 instances), `tests/test_storage.py` 2,460, `tests/test_mcp_server.py` 2,183, `tests/test_file_operations.py` 1,991. A reviewer cannot hold 4,700 lines, a cold read samples them, and a `-k` run on one behaviour still imports and collects the whole module. The testing standard's 8-section pattern for extensions (`kb/standards/testing-standards.md`) is a file-per-section pattern that `test_software_kb.py` ignores.
+428 files, median 244 lines, p90 707; 77 files over 500 lines, 31 over 800, 20 over 1,000. The largest: `extensions/software-kb/tests/test_software_kb.py` 4,741 lines (246 functions), `tests/test_mcp_setup_reads_back.py` 3,604 (118 functions, 408 instances), `tests/storage/` (5 files: test_database.py, test_repository.py, test_index.py, test_sync.py, test_health.py) 2,460, `tests/test_mcp_server.py` 2,183, `tests/test_file_operations.py` 1,991. A reviewer cannot hold 4,700 lines, a cold read samples them, and a `-k` run on one behaviour still imports and collects the whole module. The testing standard's 8-section pattern for extensions (`kb/standards/testing-standards.md`) is a file-per-section pattern that `test_software_kb.py` ignores.
 
 The pattern for a budget that can only shrink exists (`tests/experimental_known_failures.txt`; Q1 and Q3 add two more).
 
 ## Acceptance
 
 - `tests/test_tests_fit_in_a_head.py` (name is the worker's): a test file over 800 lines fails unless listed in the file's allowlist with its current line count; the allowlist can only shrink and a listed count can only go down (a PR that grows a listed file fails with the file and the two counts).
-- The three largest files are split by behaviour into files under 800 lines each, with no test renamed or dropped (the worker proves it with `--collect-only -q` before and after: same node ids modulo the module path, same count). `test_software_kb.py` splits by the 8-section pattern; `test_mcp_setup_reads_back.py` by the exit enumeration versus the read-back properties; `test_storage.py` by backend operation.
+- The three largest files are split by behaviour into files under 800 lines each, with no test renamed or dropped (the worker proves it with `--collect-only -q` before and after: same node ids modulo the module path, same count). `test_software_kb.py` splits by the 8-section pattern; `test_mcp_setup_reads_back.py` by the exit enumeration versus the read-back properties; `tests/storage/` (5 files: test_database.py, test_repository.py, test_index.py, test_sync.py, test_health.py) by backend operation.
 - `tests/test_cli_outcome.py` (2,075 instances from 47 functions; the walk is one function) is listed, not split: its size is parametrisation, not lines, and the item records that the budget is lines.
 - Fails today: the budget test on 31 files, before the allowlist is seeded; the PR shows the seeded list.
 

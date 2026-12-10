@@ -394,7 +394,11 @@ class TestCollectionErrors:
             ("extensions/journalism-investigation/tests/test_plugin.py", True),
             ("tests/test_task_dag.py", True),
             ("tests/test_settings.py", False),  # only a class is experimental
-            ("tests/test_storage.py", False),
+            ("tests/storage/test_database.py", False),
+            ("tests/storage/test_repository.py", False),
+            ("tests/storage/test_index.py", False),
+            ("tests/storage/test_sync.py", False),
+            ("tests/storage/test_health.py", False),
         ],
     )
     def test_wholly_experimental_files(self, path, expected):
