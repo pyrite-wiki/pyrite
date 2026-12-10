@@ -1467,7 +1467,7 @@ def step_push_rehearsal(ctx: Context) -> None:
         # A dry run changes nothing on disk, a `scripts/__pycache__` included.
         "PYTHONDONTWRITEBYTECODE": "1",
     }
-    workers = os.environ.get("PYRITE_PUSH_WORKERS") or "4"
+    workers = os.environ.get("PYRITE_PUSH_WORKERS") or "2"
     try:
         out = _check_output(
             [str(python), str(script), "--preflight", "-n", workers], cwd=ctx.repo, env=env

@@ -59,7 +59,7 @@ MCP_SNAPSHOT_INPUTS = (
 CHARACTERIZATION_INPUT_PREFIXES = ("pyrite/server/", "tests/characterization/")
 MCP_SNAPSHOT_CMD = ".venv/bin/pytest tests/test_mcp_schema_snapshots.py -q"
 MCP_SNAPSHOT_FIX = f"PYRITE_CHARACTERIZATION_REGENERATE=1 {MCP_SNAPSHOT_CMD}"
-CHARACTERIZATION_CMD = ".venv/bin/pytest tests/characterization/ -q -n 4"
+CHARACTERIZATION_CMD = ".venv/bin/pytest tests/characterization/ -q -n 2"
 CHARACTERIZATION_FIX = (
     "PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/characterization/"
 )

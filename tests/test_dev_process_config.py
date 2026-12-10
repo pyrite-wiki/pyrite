@@ -350,7 +350,7 @@ class TestParallelSuite:
     def test_pre_push_workers_are_capped_and_overridable(self, precommit):
         (hook,) = [h for h in _hooks(precommit) if _runs_tests(h)]
         assert "-n auto" not in hook["entry"], "uncapped workers per push (#356)"
-        assert "${PYRITE_PUSH_WORKERS:-4}" in hook["entry"], hook["entry"]
+        assert "${PYRITE_PUSH_WORKERS:-2}" in hook["entry"], hook["entry"]
 
     @pytest.mark.parametrize(
         ("value", "full"),
@@ -2248,7 +2248,7 @@ class TestAVerifiedCommitIsNotTestedAgain:
         (hook,) = [h for h in _hooks(precommit) if _runs_tests(h)]
         entry = " ".join(hook["entry"].split())
         assert entry.endswith(
-            'exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-4}"\''
+            'exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-2}"\''
         )
         for word in ("gh ", "verified", "gate", "SKIP", "curl"):
             assert word not in entry, f"{word!r} in the hook entry"

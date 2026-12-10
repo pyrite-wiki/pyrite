@@ -115,7 +115,7 @@ repos:
       - id: pytest-full
         name: pytest core + affected tests (pre-push, code changes only)
         # Runs scripts/test-affected: the core set plus every test that
-        # imports what the branch changed, on ${PYRITE_PUSH_WORKERS:-4}
+        # imports what the branch changed, on ${PYRITE_PUSH_WORKERS:-2}
         # workers. When the branch touches conftest, pytest config, this file
         # or CI, it runs collection of every module, the core set and the
         # selection, and prints what it left to CI (#2166); it never blocks a
@@ -162,7 +162,7 @@ repos:
           checkout, so this push is refused. Create one with
           scripts/new-worktree.sh, or run
           uv venv && uv pip install -e \".[all,dev]\"" >&2; exit 1; fi;
-          exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-4}"'
+          exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-2}"'
         language: system
         pass_filenames: false
         # Matched against the files changed in the pushed range: a docs- or

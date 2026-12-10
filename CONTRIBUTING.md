@@ -55,7 +55,7 @@ pyrite kb list   # the `pyrite` KB path must be this checkout's kb/
 .venv/bin/python scripts/check_checkout_imports.py
 
 # Verify installation
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 4 -q
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 2 -q
 ```
 
 Pytest prints the current collected and passed test counts in its summary;
@@ -142,7 +142,7 @@ checkout's `kb/`, syncs the index, installs the git hooks, puts `.venv/bin` on
   tests that need it skip. For them, set `PYRITE_SETUP_EXTRAS=all,postgres`
   and add `huggingface.co` to the environment's allowed domains.
 - **The VM has 4 vCPUs and 16 GB RAM:** run one test suite at a time, with
-  `-n 4` (the pre-push hook already does).
+  `-n 2` (the pre-push hook already does).
 - **Frontend:** run `npm ci` in `web/` when your change touches it.
 - **Branches:** the session's own branch is fine for a PR to `dev`; name it
   `fix/*` or `feature/*` if you create one yourself. One session is one
@@ -288,9 +288,9 @@ ids at `3e350972`; its earlier 16,583-id gate recorded 1,240 seconds of
 suite changes.
 
 ```bash
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4   # backend
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2   # backend
 cd web && npm ci && npm run check && npm run test:unit && npm run build   # frontend
-HF_HUB_OFFLINE=1 .venv/bin/pytest tests/e2e -m e2e -n 4 --dist loadfile   # large: real server and MCP processes
+HF_HUB_OFFLINE=1 .venv/bin/pytest tests/e2e -m e2e -n 2 --dist loadfile   # large: real server and MCP processes
 PATH="$PWD/.venv/bin:$PATH" bash scripts/run_tutorial.sh                  # large: docs/getting-started.md as a test
 PATH="$PWD/.venv/bin:$PATH" bash scripts/run_tutorial.sh docs/tutorials/pyrite-in-20-minutes.md   # large: the 20-minute tutorial as a test (clones the demo KBs)
 cd web && npx playwright install chromium && cd .. && scripts/e2e.sh      # large: browser; manual-only in CI while non-deterministic
@@ -341,9 +341,14 @@ Six things to know about an executable page:
 6. Example or fixture records (ADRs, decisions) cite only rationale that is
    actually recorded; anything else goes under "Open questions".
 
-Use `-n 4`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
+Use `-n 2`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
 each with its own databases and temp trees, and several worktrees doing that
 at once ran a 16 GB machine out of memory (#168) and filled its disk (#356).
+Two is the local default (#2106): `scripts/test-affected --run` and the
+pre-push hook use it, and `PYRITE_PUSH_WORKERS` (or `-n N`) raises it on a
+machine with memory to spare. CI keeps `-n auto` on its dedicated runners.
+pytest keeps the temporary directories of failed tests only
+(`tmp_path_retention_policy = "failed"`), so passing runs leave no trees on disk.
 
 **One heavy run at a time per machine.** `scripts/test-affected --run` (and
 so the pre-push hook), `scripts/verify-red.sh` and `scripts/e2e.sh` (and so
@@ -376,14 +381,14 @@ holder ends. Anything else heavy goes through the same lock with
 **A subset**
 
 ```bash
-.venv/bin/pytest tests/test_storage.py -n 4                         # one file
+.venv/bin/pytest tests/test_storage.py -n 2                         # one file
 .venv/bin/pytest tests/test_storage.py -k search                    # matching tests
 .venv/bin/pytest "tests/test_rest_api.py::TestKBEndpoints::test_list_kbs"   # one test
-.venv/bin/pytest extensions/software-kb -n 4                        # one extension
-.venv/bin/pytest tests/ extensions/ -m core -n 4                    # the core smoke set
+.venv/bin/pytest extensions/software-kb -n 2                        # one extension
+.venv/bin/pytest tests/ extensions/ -m core -n 2                    # the core smoke set
 scripts/test-affected --list          # what your branch affects, against origin/dev's merge base
 scripts/test-affected --explain       # ... and why each test was chosen
-scripts/test-affected --run           # run it: core + affected, -n 4 (-n N or -n auto)
+scripts/test-affected --run           # run it: core + affected, -n 2 (-n N or -n auto)
 ```
 
 `test-affected` diffs your working tree, uncommitted and untracked files
@@ -429,7 +434,7 @@ read-only, redaction, credentials, escaping, tiers) fails
 
 ```bash
 scripts/test-affected --run --full             # the core, as CI's gating job runs it (-m "not slow and not e2e and not experimental")
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4 -m "experimental and not slow and not e2e"   # the experimental set
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2 -m "experimental and not slow and not e2e"   # the experimental set
 scripts/test-affected --run --experimental      # the pre-push selection, experimental tests included
 ```
 
