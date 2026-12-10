@@ -1250,10 +1250,14 @@ KB's task schema allows. It has no short flag: `-f` was `--format` on the
 
 `pyrite task create` also takes `--due-date <YYYY-MM-DD>` (`-d`) and
 `--link <target[:relation]>` (`-l`, repeatable). With `--link`, the JSON
-document carries `"linked"` and `"failed_links"` (each failed link carries its
-`finish_up` command); a link that did not resolve makes the outcome `partial`
+document carries `"linked"` and `"failed_links"` (each failed link carries
+`target`, `relation`, `error`, an `error_code` — the failing exception's code,
+`VALIDATION_FAILED` for a refused input — and its `finish_up` command); a link
+that did not resolve makes the outcome `partial`
 and the exit `3`, while the created task itself is kept. MCP `task_create`
-accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`).
+accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`);
+its `failed_links` records carry the same keys except `finish_up`, which the
+CLI adds.
 
 `pyrite link <source> <target> -k <kb> -r <relation>` answers
 `{"links": [{"created": true, "source", "relation", "target", "target_kb", "resolved"}], "outcome": "done"}`
