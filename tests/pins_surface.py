@@ -217,6 +217,7 @@ SOURCE_READING = PinKind(
         "tests/test_tooling_surface.py",
         "tests/test_untrusted_yaml_is_bounded.py",
         "tests/test_version_consistency.py",
+        "tests/test_wide_surface.py",
         "tests/test_workflow_actions_pinned.py",
     ),
 )

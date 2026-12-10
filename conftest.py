@@ -132,6 +132,7 @@ def pytest_collection_modifyitems(config, items):
     - `experimental` (#657): tests/experimental_surface.py
     - `tooling` (#2066): tests/tooling_surface.py
     - `pins` (#2113/#2120): tests/pins_surface.py
+    - `wide` / `wide_selected` (#2114): tests/wide_surface.py
 
     tryfirst so each marker is on every item before ``-m`` deselects (the mark
     plugin's own collection_modifyitems), whichever order plugins registered in.
@@ -139,10 +140,14 @@ def pytest_collection_modifyitems(config, items):
     from tests.experimental_surface import is_experimental
     from tests.pins_surface import is_pin
     from tests.tooling_surface import is_tooling
+    from tests.wide_surface import is_wide, wide_selected_files
 
     marker = pytest.mark.experimental
     tooling = pytest.mark.tooling
     pins = pytest.mark.pins
+    wide = pytest.mark.wide
+    wide_selected = pytest.mark.wide_selected
+    selected_wide = wide_selected_files()
     # ADR-0054: slack in a ratchet list is the weekly tighten job's, not the PR's.
     # Read the variable here, not through tests._ratchet: a sandboxed pytest run
     # (tests/test_experimental_surface.py) loads this conftest without the tests package.
@@ -160,6 +165,11 @@ def pytest_collection_modifyitems(config, items):
         # #2113/#2120: protected pins layer, from tests/pins_surface.py.
         if is_pin(item.nodeid):
             item.add_marker(pins)
+        # #2114: wide surface-walk tier, from tests/wide_surface.py.
+        if is_wide(item.nodeid):
+            item.add_marker(wide)
+            if item.nodeid.split("::", 1)[0] in selected_wide:
+                item.add_marker(wide_selected)
         if not tightening and item.get_closest_marker("ratchet_slack"):
             item.add_marker(slack_skip)
 

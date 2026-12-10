@@ -159,6 +159,15 @@ unsharded `pins` job (in `gate.needs`), while the 3-shard `test` matrix runs
 the unsplit collection. Locally, `scripts/test-affected` and
 `scripts/pr-preflight` run the same pins layer.
 
+**Amended 2026-12-10 (#2114).** The widest low-fire-rate surface-walk test files
+(`tests/wide_surface.py`) carry `@pytest.mark.wide` applied by root
+`conftest.py`. On `pull_request` (when `infra` is unchanged), CI deselects
+untouched wide files (`wide and not pins and not wide_selected`), still running
+any wide file the PR edits directly or affects through a changed test helper;
+`collect`, `pins`, and `test` apply the same expression so `shard-report` stays
+exact. Wide tests are not experimental — they still gate every merge in
+`merge_group` and run again on `dev` pushes and `infra` pull requests.
+
 ### 3a. The value chain (amended 2026-09-18)
 
 Sharper rule for the table above, from running it for a day: **each step may
