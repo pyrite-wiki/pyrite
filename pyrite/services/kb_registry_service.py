@@ -280,12 +280,16 @@ class KBRegistryService:
         nothing is written inside it (#945).
 
         Raises KBAlreadyExistsError (a ConfigError) if a KB with the same
-        name already exists.
+        name already exists, and InvalidKBNameError (also a ConfigError) if
+        the name is not a plain one; both are checked before anything is
+        written. A KB already written by hand in config.yaml is not
+        re-validated: only a new registration is checked.
         """
         from ..storage.models import KB
-        from .kb_names import refuse_reserved_kb_name
+        from .kb_names import refuse_non_plain_kb_name, refuse_reserved_kb_name
 
         refuse_reserved_kb_name(name)
+        refuse_non_plain_kb_name(name)
         existing = self.db.session.get(KB, name)
         if existing:
             raise KBAlreadyExistsError(f"KB '{name}' already exists")

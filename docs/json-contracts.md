@@ -1650,7 +1650,10 @@ in git (#1861).
   (an integer). When indexing that KB failed, the row carries
   `entries_indexed: 0` and `indexing_error` (the reason), stderr names
   `pyrite index sync -k <kb>`, and the exit code is `3` (partial): the KB stays
-  registered. Rows for KBs already registered are unchanged.
+  registered. A KB the run could not register because its name is not plain
+  carries `registration_error` (the rule's message), stderr names it, and the
+  run carries on with the remaining KBs; the exit code is unchanged. Rows for
+  KBs already registered are unchanged.
 - **An empty `pyrite sw` list** (`adrs`, `backlog`, `epics`, `standards`,
   `validations`, `conventions`, `milestones`, `review-queue`, `components`)
   keeps its shape: `[]` in JSON, its "No ... found." line in rich. It is
