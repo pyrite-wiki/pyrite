@@ -139,7 +139,7 @@ layer repeats work a cheaper layer already did.
   at ~1 min it is cheaper than a failed CI run, so it remains the default).
   Pushing to `dev` directly is no longer possible. Commit hooks stay.
 
-**Superseded 2026-11-19 (#362).** The pre-push hook now selects the core plus
+**Superseded 2026-11-19 (#362; amended 2026-12-08 below for #2112).** The pre-push hook now selects the core plus
 affected tests; the full suite is an explicit `PYRITE_PUSH_FULL=1` request.
 [CONTRIBUTING: Branches, hooks and pull requests](../../CONTRIBUTING.md#branches-hooks-and-pull-requests)
 is the current statement of the commit and push stages.
@@ -174,6 +174,14 @@ Python 3.11 and 3.12. Other pushes check all three supported interpreters.
 The current event matrix and verification contract live in
 [CONTRIBUTING: Running the tests](../../CONTRIBUTING.md#running-the-tests),
 under "When to test what" and "A verified commit is not tested again at the push".
+
+**Amended 2026-12-08 (#2112).** The local pre-push hook (`scripts/test-affected
+--run`) now runs a bounded set by default — `@pytest.mark.core`, the pins layer
+(guards and ratchet tests until #2113's map lands), and changed test files (or
+the process-tooling tests for workflow/hook edits) — and prints how many
+import-affected tests it left to CI (`--affected` runs the import-affected set;
+`PYRITE_PUSH_FULL=1` runs the full suite). CI on the pull request remains the
+gate for the full suite.
 
 Consequences: the Python matrix runs one interpreter on pull requests and all
 three on pushes (`ci.yml`). The single required check on `dev` and `main` is
