@@ -46,6 +46,7 @@ TOOLING_PATHS: tuple[str, ...] = (
     "tests/conftest.py",
     "tests/**/conftest.py",
     "tests/experimental_surface.py",
+    "tests/pins_surface.py",
     "tests/tooling_surface.py",
     "tests/experimental_known_failures.txt",
     "tests/*_baseline.txt",

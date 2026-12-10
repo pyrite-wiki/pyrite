@@ -287,7 +287,7 @@ class TestFixCommitCheckRunsInCI:
     def _step(self, ci: dict) -> dict:
         steps = [
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if "check_fix_commit_has_tests.py" in str(s.get("run", ""))
         ]
         assert len(steps) == 1, "expected exactly one step running the fix-commit check"
@@ -305,7 +305,7 @@ class TestFixCommitCheckRunsInCI:
         # A shallow checkout can't walk base.sha..head across the PR's commits.
         checkout = [
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if s.get("uses", "").startswith("actions/checkout")
         ][0]
         assert checkout.get("with", {}).get("fetch-depth") == 0, checkout
@@ -2188,17 +2188,20 @@ class TestExperimentalLayer:
     the job summary only.
     """
 
-    # #2066: the -m is built in a `marks` variable so the `changes` job's
-    # `select` step can append the process-tooling deselection to a PR run.
-    NOT_EXPERIMENTAL = 'marks="not slow and not e2e and not experimental"'
+    # #2066/#2113: the -m is built in a `marks` variable so `pins` and `test`
+    # partition the non-experimental selection and `changes.select` appends
+    # the process-tooling deselection on a PR run.
+    NOT_EXPERIMENTAL_TEST = 'marks="not slow and not e2e and not experimental and not pins"'
+    NOT_EXPERIMENTAL_PINS = 'marks="not slow and not e2e and not experimental and pins"'
 
     def _runs(self, job: dict) -> str:
         return "\n".join(str(s.get("run", "")) for s in job["steps"])
 
     def test_the_gating_job_deselects_experimental_tests(self, ci):
-        runs = self._runs(ci["jobs"]["test"])
-        assert self.NOT_EXPERIMENTAL in runs
-        assert '-m "$marks"' in runs
+        test_runs = self._runs(ci["jobs"]["test"])
+        pins_runs = self._runs(ci["jobs"]["pins"])
+        assert self.NOT_EXPERIMENTAL_TEST in test_runs and '-m "$marks"' in test_runs
+        assert self.NOT_EXPERIMENTAL_PINS in pins_runs and '-m "$marks"' in pins_runs
 
     @pytest.mark.control(reason="a still-true guard: #657 must not change it")
     def test_the_gating_matrix_is_unchanged(self, ci):
@@ -2526,6 +2529,7 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
             "kb",
             "lock",
             "lint",
+            "pins",
             "test",
             "shard-report",
             "frontend",
@@ -2624,23 +2628,34 @@ class TestTheTestJobIsShardedAndProvesItRanEverything:
         assert len(ran) == 10 and len(set(ran)) == 10
 
     def test_the_lint_and_pr_hygiene_steps_run_once_per_interpreter(self, ci):
+        # #2113: circular-import and KB-validation steps moved from shard 1 of
+        # `test` to the unsharded `pins` job (once per interpreter).
+        assert "shard" not in ci["jobs"]["pins"]["strategy"]["matrix"]
+        pins_names = [str(s.get("name", "")) for s in ci["jobs"]["pins"]["steps"]]
+        assert "Check for circular imports" in pins_names
+        assert "Validate KB entries" in pins_names
         for step in ci["jobs"]["test"]["steps"]:
             name = str(step.get("name", ""))
-            if name.startswith(("Lint with ruff", "Check for circular", "Validate KB")):
-                assert "matrix.shard == 1" in str(step["if"]), name
+            assert not name.startswith(("Lint with ruff", "Check for circular", "Validate KB")), (
+                name
+            )
 
     def test_shard_report_is_part_of_the_gate_and_runs_after_the_shards(self, ci):
         job = ci["jobs"]["shard-report"]
-        assert {"test", "collect"} <= set(job["needs"])
+        assert {"pins", "test", "collect"} <= set(job["needs"])
         assert "shard-report" in ci["jobs"]["gate"]["needs"]
         # The proof cannot be switched off or narrowed by a later edit:
         step = next(
             s for s in job["steps"] if "check_shard_union.py check" in str(s.get("run", ""))
         )
         assert "--shards 3" in step["run"]
+        assert "--with-pins" in step["run"]
         assert "|| true" not in step["run"], "a swallowed exit status is no proof"
         assert "continue-on-error" not in step and "continue-on-error" not in job
-        assert str(step["if"]).strip() == "${{ needs.test.result == 'success' }}"
+        assert (
+            str(step["if"]).strip()
+            == "${{ needs.test.result == 'success' && needs.pins.result == 'success' }}"
+        )
         assert str(job["if"]).strip() == "${{ !cancelled() && needs.test.result != 'skipped' }}"
 
     def test_the_collection_count_uses_the_shards_selection(self, ci):

@@ -1,4 +1,4 @@
-"""Which tests and baselines are protected: the one list (#2120, shared with #2113).
+"""Which tests and baselines are protected and form the `pins` layer (#2120, #2113).
 
 `AGENTS.md` ("Before you change a public surface") and
 `.claude/skills/pyrite-dev/SKILL.md` ("Changing a public surface") tell
@@ -6,19 +6,38 @@ contributors and agents to stop at a protected test rather than weaken it.
 This module is the single source of truth for which tests and baseline files
 those are, grouped by kind, with the edit rule each kind allows.
 
-It is structured like `tests/experimental_surface.py` so sibling issue #2113
-can apply `@pytest.mark.pins` from the same mapping without maintaining a
-second list.
+Root `conftest.py` applies `@pytest.mark.pins` to every collected test whose
+node id matches `is_pin()` — nothing else writes the marker by hand. CI runs
+`-m "... and pins"` in the dedicated `pins` job (and `-m "... and not pins"` in
+the 3-shard `test` matrix, with `shard-report` proving the union matches the
+unsplit collection); locally `scripts/test-affected` (the pre-push hook) and
+`scripts/pr-preflight` run the same pins layer.
+
+Classification criterion across the four kinds:
+- `guards`: every `@pytest.mark.guard` file scanning test sources.
+- `ratchet_tables`: every test carrying a shrink-only allowlist/baseline
+  registered in `scripts/check_ratchets_only_shrink.py::REGISTRY` (plus
+  `test_experimental_ratchet.py` and `test_a_failure_is_never_a_success.py`).
+  For mixed files that combine static ratchets with heavy behavioral or
+  Postgres tests (`test_index_rows_have_one_shape.py`,
+  `test_network_calls_borrow_nothing.py`,
+  `test_reader_reads_where_the_writer_writes.py`), only the ratchet/structural
+  node ids are listed so the behavioral and Postgres tests stay in `test`.
+- `goldens`: every characterization golden test under `tests/characterization/`,
+  `tests/test_characterization_regenerate_refusal.py`, and
+  `tests/test_mcp_schema_snapshots.py`.
+- `source_reading`: static source-, workflow-, hook-, packaging-, and
+  doc-contract tests that inspect repository files rather than driving full
+  runtime suites or testing `scripts/` utilities (which belong to `tooling`).
 
 Patterns in `paths`: a pattern without `::` names a test file path; one with
 `::` matches a pytest node id (`*` is the only wildcard, brackets are literal).
 `data_paths` lists non-test baseline or golden data files/directories governed
 by the same rule. `tests/test_pins_surface.py` checks that every listed path
-exists, `guards` matches every `@pytest.mark.guard` file exactly, every entry
-in `scripts/check_ratchets_only_shrink.py`'s `REGISTRY` is under
-`ratchet_tables`, and every characterization test is under `goldens`.
-`source_reading` is a curated subset of source-reading contract tests until
-#2113 completes the classification.
+exists, every pattern matches at least one collected test, no test writes
+`@pytest.mark.pins` by hand, `guards` matches every `@pytest.mark.guard` file
+exactly, every entry in `scripts/check_ratchets_only_shrink.py`'s `REGISTRY`
+is under `ratchet_tables`, and every characterization test is under `goldens`.
 """
 
 from __future__ import annotations
@@ -27,6 +46,9 @@ import re
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+
+# Single-source pytest `-m` expression for the CI `pins` job and `scripts/pr-preflight` (#2113).
+PINS_MARKER_EXPR = "not slow and not e2e and not experimental and pins"
 
 
 @dataclass(frozen=True)
@@ -78,14 +100,30 @@ RATCHET_TABLES = PinKind(
         "tests/test_extension_boundary.py",
         "tests/test_extension_storage_imports.py",
         "tests/test_git_argv_values_follow_end_of_options.py",
-        "tests/test_index_rows_have_one_shape.py",
+        # Mixed file (ratchet + behavioral + Postgres): pin only the static
+        # STRUCTURAL_ALLOWLIST / shaper guards so Postgres & behavioral tests
+        # stay in the sharded `test` job.
+        "tests/test_index_rows_have_one_shape.py::test_every_storage_reader_of_entry_rows_returns_through_the_shaper",
+        "tests/test_index_rows_have_one_shape.py::test_the_shaper_guard_fails_a_reader_that_returns_something_else",
+        "tests/test_index_rows_have_one_shape.py::test_every_services_reader_of_entry_rows_is_listed_with_a_reason",
         "tests/test_kb_names_resolve_once.py",
         "tests/test_layer_boundaries.py",
-        "tests/test_network_calls_borrow_nothing.py",
+        # Mixed file (KNOWN_LEAKS / KNOWN_LIMITS ratchets + 80 full REST/MCP
+        # behavioral walks taking ~4 min): pin only the static ratchet/census
+        # checks so the heavy behavioral walks stay in the sharded `test` job.
+        "tests/test_network_calls_borrow_nothing.py::test_every_git_subcommand_in_the_code_is_floored_or_unreached",
+        "tests/test_network_calls_borrow_nothing.py::test_every_channel_is_floored_or_unreached",
+        "tests/test_network_calls_borrow_nothing.py::test_known_leaks_is_empty",
+        "tests/test_network_calls_borrow_nothing.py::test_known_limits_each_name_their_adr",
         "tests/test_production_wiring_guard.py",
         "tests/test_program_output_is_logged_not_returned.py",
         "tests/test_read_scoping_is_structural.py",
-        "tests/test_reader_reads_where_the_writer_writes.py",
+        # Mixed file (UNREAD ratchet + 650+ behavioral tests): pin only the
+        # UNREAD / lift-site structural pins so the heavy behavioral matrix
+        # stays in the sharded `test` job.
+        "tests/test_reader_reads_where_the_writer_writes.py::test_the_unread_fields_are_exactly_these*",
+        "tests/test_reader_reads_where_the_writer_writes.py::test_the_hand_written_list_of_lifted_keys_is_gone",
+        "tests/test_reader_reads_where_the_writer_writes.py::test_every_from_frontmatter_call_in_production_code_is_a_lift_site",
         "tests/test_response_text_is_pyrites.py",
         "tests/test_services_use_raw_cursor.py",
         "tests/test_storage_never_imports_services.py",
@@ -125,11 +163,11 @@ GOLDENS = PinKind(
 
 SOURCE_READING = PinKind(
     name="source_reading",
-    title="Source-reading contract tests (curated subset until #2113)",
+    title="Source-reading contract tests",
     rule=(
-        "Never weaken; these pin structural, packaging, documentation, and "
-        "process contracts by reading the repository source. If one blocks a "
-        "deliberate change, stop and ask on the PR."
+        "Never weaken; these pin structural, packaging, workflow, hook, "
+        "documentation, and process contracts by reading the repository source. "
+        "If one blocks a deliberate change, stop and ask on the PR."
     ),
     paths=(
         "tests/test_agent_path_guards.py",
@@ -143,10 +181,13 @@ SOURCE_READING = PinKind(
         "tests/test_contributor_guard_links.py",
         "tests/test_core_imports_without_server_extra.py",
         "tests/test_dependency_lock.py",
+        "tests/test_deploy_templates_require_auth.py",
         "tests/test_dev_process_config.py",
         "tests/test_dev_skill_loop_contract.py",
         "tests/test_dev_skill_names_live_symbols.py",
+        "tests/test_doc_agentic_development_tutorial.py",
         "tests/test_doc_contributor_claims.py",
+        "tests/test_doc_wiki_in_20_minutes_tutorial.py",
         "tests/test_docs_index.py",
         "tests/test_frontmatter_splitter.py",
         "tests/test_http_clients_borrow_nothing.py",
@@ -163,17 +204,20 @@ SOURCE_READING = PinKind(
         "tests/test_public_message_logged_once.py",
         "tests/test_public_text_names_no_private_issue.py",
         "tests/test_publish_workflow_separation.py",
+        "tests/test_pyrite_mcp_install.py",
         "tests/test_ratchet_lists_are_registered.py",
         "tests/test_readme_facts.py",
         "tests/test_readme_install_tag.py",
         "tests/test_readme_mcp_tool_table.py",
         "tests/test_role_ladder_has_one_home.py",
+        "tests/test_schema_validate_hook.py",
         "tests/test_server_paths_are_placed_by_one_constructor.py",
+        "tests/test_stdlib_hook_python.py",
         "tests/test_task_file_writes_pass_the_holder_rule.py",
-        "tests/test_test_affected.py",
         "tests/test_tooling_surface.py",
         "tests/test_untrusted_yaml_is_bounded.py",
         "tests/test_version_consistency.py",
+        "tests/test_workflow_actions_pinned.py",
     ),
 )
 

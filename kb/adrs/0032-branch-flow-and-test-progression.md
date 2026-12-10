@@ -150,6 +150,15 @@ config, CI workflows or shared fixtures no longer selects the full suite: the
 hook runs collection of every module, the core set and the selection, and says
 what it left to CI. A merge of `dev` is judged by the branch's own change.
 
+**Amended 2026-12-10 (#2113).** The structural, guard, ratchet, golden, and
+source-reading contract tests (`tests/pins_surface.py`) carry `@pytest.mark.pins`
+applied by root `conftest.py`. In CI they run together with the circular-import,
+KB-schema, fix-commit, ratchet-shrink, and changelog checks in a dedicated
+unsharded `pins` job (in `gate.needs`), while the 3-shard `test` matrix runs
+`not pins` and `shard-report` proves the union of `pins` and the shards equals
+the unsplit collection. Locally, `scripts/test-affected` and
+`scripts/pr-preflight` run the same pins layer.
+
 ### 3a. The value chain (amended 2026-09-18)
 
 Sharper rule for the table above, from running it for a day: **each step may

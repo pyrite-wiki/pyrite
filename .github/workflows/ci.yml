@@ -211,10 +211,11 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/*.sh'
               - 'scripts/*.py'
-              # The experimental mapping and the root conftest that applies
-              # it decide which tests the gate runs (#657).
+              # The experimental and pins mappings and the root conftest that
+              # applies them decide which tests the gate runs (#657, #2113).
               - 'conftest.py'
               - 'tests/experimental_surface.py'
+              - 'tests/pins_surface.py'
             # #2066: the paths the process-tooling tests read, and those tests
             # themselves. tests/test_tooling_surface.py pins this list to
             # tests/tooling_surface.py.
@@ -226,6 +227,7 @@ jobs:
               - 'tests/conftest.py'
               - 'tests/**/conftest.py'
               - 'tests/experimental_surface.py'
+              - 'tests/pins_surface.py'
               - 'tests/tooling_surface.py'
               - 'tests/experimental_known_failures.txt'
               - 'tests/*_baseline.txt'
@@ -373,6 +375,150 @@ jobs:
       - name: Validate KB entries
         run: pyrite schema validate kb/
 
+  # ===========================================================================
+  # pins: fast structural and contract layer (#2113). Runs the `@pytest.mark.pins`
+  # tests (guards, ratchet tables, goldens/schema snapshots, source-reading
+  # contracts from tests/pins_surface.py) plus the PR-hygiene & import-cycle
+  # checks in one fast unsharded job per interpreter, answering in a few minutes
+  # while the 3-shard `test` matrix runs `not pins`. `shard-report` proves the
+  # union of `pins` and the 3 `test` shards matches `collect` with no duplicates.
+  # ===========================================================================
+  pins:
+    needs: [changes, lint]
+    if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON((github.event_name == 'pull_request' && needs.changes.outputs.infra != 'true') && '["3.12"]' || github.event_name == 'merge_group' && '["3.13"]' || needs.changes.outputs.queue_passed == 'true' && '["3.11", "3.12"]' || '["3.11", "3.12", "3.13"]') }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # fetch-depth: 0 -- the PR-hygiene checks below walk HEAD^1..HEAD
+          # over the PR's own commit range; a shallow checkout lacks HEAD^1.
+          fetch-depth: 0
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            extensions/*/pyproject.toml
+            uv.lock
+
+      - name: Install dependencies
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all,postgres]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then
+              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
+            fi
+          done
+
+      # Import-cycle, KB and PR-hygiene checks run once per interpreter here
+      # (moved from shard 1 of `test`, #2113): outside contributors' PRs never
+      # run local hooks, and hooks can be skipped with --no-verify. CI can't.
+      - name: Check for circular imports
+        run: python scripts/check_import_cycles.py
+
+      - name: Validate KB entries
+        run: pyrite schema validate kb/
+
+      # Same reasoning as the two checks above: check_fix_commit_has_tests.py
+      # only ran as a local commit-msg hook, so outside contributors' PRs
+      # (which never run local hooks) could land a `fix:` commit with zero
+      # test lines -- all three outside PRs so far did exactly that. `push`
+      # events have no PR to diff against, so this only runs on pull_request;
+      # fetch-depth: 0 above makes the range walkable. HEAD is the PR's merge
+      # commit, HEAD^1 the base tip now: base.sha (the tip when the PR last
+      # synced) would put every PR merged since into this range (#1074).
+      # CI judges the PR as a whole: a `fix:` passes if any commit in the range
+      # touches a test path, and the reason is that the merge queue squashes
+      # each pull request into a single commit on dev.
+      - name: "Check fix: commits have tests (pull_request only)"
+        if: github.event_name == 'pull_request'
+        run: >-
+          python scripts/check_fix_commit_has_tests.py --range
+          HEAD^1 HEAD
+
+      # A ratchet list (scripts/check_ratchets_only_shrink.py REGISTRY) may only
+      # shrink: a row added in the PR's range fails unless a commit carries a
+      # `Ratchet-raise: <list> <reason>` trailer (#1608). Same range as above.
+      - name: "Check ratchet lists only shrink (pull_request only)"
+        if: github.event_name == 'pull_request'
+        run: >-
+          python scripts/check_ratchets_only_shrink.py --range
+          HEAD^1 HEAD
+
+      # Advisory, never blocking (#278). Prints a warning annotation when a PR
+      # touches pyrite/ or extensions/ and records no fragment. `Changelog: none`
+      # in the PR body opts out.
+      - name: Warn if no changelog fragment (pull_request only, advisory)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_BODY" > /tmp/pr-body.txt
+          python scripts/check_changelog_fragment.py \
+            --base "HEAD^1" \
+            --head "${{ github.sha }}" \
+            --body-file /tmp/pr-body.txt
+
+      - name: Run pins tests
+        env:
+          COVER: ${{ github.event_name == 'pull_request' && matrix.python-version == '3.12' }}
+          COVERAGE_CORE: sysmon
+          DESELECT: ${{ needs.changes.outputs.deselect }}
+          HF_HUB_OFFLINE: "1"
+        run: |
+          # Pins layer (#2113) + process-tooling deselection (#2066):
+          # exact complement of `test` (`not pins`), so together they partition `collect`.
+          marks="not slow and not e2e and not experimental and pins"
+          if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
+          cov=()
+          if [ "$COVER" = true ]; then
+            cov=(--cov=pyrite --cov-report=xml:coverage-pins.xml --cov-fail-under=0)
+            for d in extensions/*/src/*/; do cov+=("--cov=$d"); done
+          fi
+          pytest -n auto -m "$marks" \
+            -W "error::DeprecationWarning:pyrite" \
+            -W "error::DeprecationWarning:tests" \
+            --disable-warnings \
+            --durations=25 --durations-min=1.0 \
+            -o junit_family=xunit1 --junitxml=junit-pins-${{ matrix.python-version }}.xml \
+            ${cov[@]+"${cov[@]}"}
+
+      - name: Slowest tests
+        if: ${{ !cancelled() }}
+        run: python scripts/junit_slowest.py "junit-pins-${{ matrix.python-version }}.xml" "pins (${{ matrix.python-version }})" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Keep the junit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-pins-${{ matrix.python-version }}
+          path: junit-pins-${{ matrix.python-version }}.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Keep pins coverage for diff coverage
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.python-version == '3.12' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-pins
+          path: coverage-pins.xml
+          if-no-files-found: ignore
+          retention-days: 1
+
   test:
     needs: [changes, lint]
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
@@ -507,65 +653,7 @@ jobs:
             fi
           done
 
-      # Import-cycle, KB and PR-hygiene checks run once per interpreter, on
-      # shard 1: they are not part of the split. Lint is the `lint` job.
-      # The local commit hooks, re-run here: outside contributors' PRs never
-      # run local hooks, and hooks can be skipped with --no-verify. CI can't.
-      - name: Check for circular imports
-        if: matrix.shard == 1
-        run: python scripts/check_import_cycles.py
-
-      - name: Validate KB entries
-        if: matrix.shard == 1
-        run: pyrite schema validate kb/
-
-      # Same reasoning as the two checks above: check_fix_commit_has_tests.py
-      # only ran as a local commit-msg hook, so outside contributors' PRs
-      # (which never run local hooks) could land a `fix:` commit with zero
-      # test lines -- all three outside PRs so far did exactly that. `push`
-      # events have no PR to diff against, so this only runs on pull_request;
-      # fetch-depth: 0 above makes the range walkable. HEAD is the PR's merge
-      # commit, HEAD^1 the base tip now: base.sha (the tip when the PR last
-      # synced) would put every PR merged since into this range (#1074).
-      # CI judges the PR as a whole: a `fix:` passes if any commit in the range
-      # touches a test path, and the reason is that the merge queue squashes
-      # each pull request into a single commit on dev.
-      - name: "Check fix: commits have tests (pull_request only)"
-        if: github.event_name == 'pull_request' && matrix.shard == 1
-        run: >-
-          python scripts/check_fix_commit_has_tests.py --range
-          HEAD^1 HEAD
-
-      # A ratchet list (scripts/check_ratchets_only_shrink.py REGISTRY) may only
-      # shrink: a row added in the PR's range fails unless a commit carries a
-      # `Ratchet-raise: <list> <reason>` trailer (#1608). Same range as above.
-      - name: "Check ratchet lists only shrink (pull_request only)"
-        if: github.event_name == 'pull_request' && matrix.shard == 1
-        run: >-
-          python scripts/check_ratchets_only_shrink.py --range
-          HEAD^1 HEAD
-
-      # Advisory, never blocking (#278). #173 merged with its entry appended to
-      # CHANGELOG.md under the already-released 0.24.3 heading, so the
-      # [Unreleased] invariant test had nothing to catch and the fix was absent
-      # from the assembled release notes. This prints a warning annotation when
-      # a PR touches pyrite/ or extensions/ and records no fragment.
-      #
-      # It warns rather than fails on purpose: whether a change is
-      # user-visible is the author's judgement, and a blocking check that
-      # newcomers hit on their first PR is the friction #276 set out to remove
-      # (maintainer, 2026-09-22). `Changelog: none` in the PR body opts out.
-      - name: Warn if no changelog fragment (pull_request only, advisory)
-        if: github.event_name == 'pull_request' && matrix.shard == 1
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          printf '%s' "$PR_BODY" > /tmp/pr-body.txt
-          python scripts/check_changelog_fragment.py \
-            --base "HEAD^1" \
-            --head "${{ github.sha }}" \
-            --body-file /tmp/pr-body.txt
-
+      # Import-cycle, KB, and PR-hygiene checks run in the `pins` job (#2113).
       - name: Run tests
         # A bare `-W error::DeprecationWarning` promotes THIRD-PARTY
         # deprecations to hard errors, so any upstream release can turn CI
@@ -595,8 +683,9 @@ jobs:
           COVERAGE_CORE: sysmon
           DESELECT: ${{ needs.changes.outputs.deselect }}
         run: |
-          # Process-tooling tests (#2066): see the `changes` job's `select` step.
-          marks="not slow and not e2e and not experimental"
+          # Pins (#2113) run in the dedicated `pins` job; process-tooling tests
+          # (#2066) are deselected per `changes.outputs.deselect`.
+          marks="not slow and not e2e and not experimental and not pins"
           if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
           cov=()
           if [ "$COVER" = true ]; then
@@ -792,7 +881,7 @@ jobs:
   # before the merge base (advisory, to the step summary; #2117).
   # ===========================================================================
   shard-report:
-    needs: [changes, test, collect]
+    needs: [changes, pins, test, collect]
     if: ${{ !cancelled() && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -813,16 +902,20 @@ jobs:
           path: reports
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: junit-pins-*
+          path: reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           pattern: collected-*
           path: reports
-      - name: Every test ran in exactly one shard
-        if: ${{ needs.test.result == 'success' }}
-        run: python scripts/check_shard_union.py check reports --shards 3 >> "$GITHUB_STEP_SUMMARY"
+      - name: Every test ran in exactly one shard or pins
+        if: ${{ needs.test.result == 'success' && needs.pins.result == 'success' }}
+        run: python scripts/check_shard_union.py check reports --shards 3 --with-pins >> "$GITHUB_STEP_SUMMARY"
       - name: Shard balance
         if: ${{ !cancelled() }}
         run: python scripts/check_shard_union.py balance reports >> "$GITHUB_STEP_SUMMARY" || true
       - name: PR test cost vs dev base (advisory)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' && needs.pins.result == 'success' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -832,6 +925,7 @@ jobs:
           read -r base_run base_sha < <(python scripts/check_shard_union.py base-run --repo "$GH_REPO" --merge-base "HEAD^1" || true) || true
           if [ -n "${base_run:-}" ]; then
             if gh run download "$base_run" --pattern 'junit-test-*' --dir base-reports 2>/dev/null; then
+              gh run download "$base_run" --pattern 'junit-pins-*' --dir base-reports 2>/dev/null || true
               base_args=(--base base-reports --base-label "dev CI run ${base_run} (${base_sha})")
             fi
           fi
@@ -1705,7 +1799,7 @@ jobs:
   # is what the classifier means by it.
   # ===========================================================================
   gate:
-    needs: [changes, kb, lock, lint, test, shard-report, frontend, real-kb-walk]
+    needs: [changes, kb, lock, lint, pins, test, shard-report, frontend, real-kb-walk]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
