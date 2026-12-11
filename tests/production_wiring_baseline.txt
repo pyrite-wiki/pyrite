@@ -124,7 +124,6 @@ load_config 2 tests/test_search_filters_across_modes.py
 load_config 2 tests/test_search_verdict_on_every_surface.py
 load_config 1 tests/test_shipped_schemas_accept_workflows.py
 load_config 1 tests/test_software_template_fields.py
-load_config 2 tests/test_task_cli_create_fields.py
 load_config 2 tests/test_task_commands_registered_kbs.py
 load_config 2 tests/test_truncated_body_refused_on_cli_write.py
 load_config 2 tests/test_unmodellable_frontmatter_grid.py
