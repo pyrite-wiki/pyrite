@@ -1,0 +1,1 @@
+- `QAAnalyticsService.analyze_gaps` (and `QAService.analyze_gaps`) now raises `KBNotFoundError` (`KB_NOT_FOUND`) for a KB that is not in the config, like the other services, instead of returning `{"error": "KB '...' not found"}`, a success-shaped dict with no error code (#2341).
