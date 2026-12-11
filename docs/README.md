@@ -6,6 +6,7 @@ guides solve a task; references describe contracts; explanations describe why.
 ## New users
 
 - [Getting started](getting-started.md) — how-to: how do I install Pyrite, create a KB, and connect an AI?
+- [Software KB relations](software-kb-relations.md)
 - [Pyrite in 20 minutes](tutorials/pyrite-in-20-minutes.md) — tutorial: how do I ask Pyrite about its own project knowledge?
 - [A wiki in 20 minutes, at AI speed](tutorials/a-wiki-in-20-minutes.md) — tutorial: how do I start a KB in an existing collection, track its research as tickets and work one ticket the way an agent does?
 - [Agentic development: give your coding agent a project memory](tutorials/agentic-development.md) — tutorial: how do I seed a software KB in a code repository and run the backlog cycle with an agent?
