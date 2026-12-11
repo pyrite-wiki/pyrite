@@ -133,7 +133,6 @@ broad_except | pyrite/migrations.py | load_plugin_migrations | swallow-to-defaul
 broad_except | pyrite/models/base.py | _pristine_frontmatter | swallow-to-default | 1 |
 broad_except | pyrite/models/base.py | capture_extra_frontmatter | swallow-to-default | 1 |
 broad_except | pyrite/models/core_types.py | entry_id_from_markdown | swallow-to-default | 1 |
-broad_except | pyrite/models/core_types.py | explicit_entry_id | swallow-to-default | 1 |
 broad_except | pyrite/models/core_types.py | get_entry_class | swallow-to-default | 1 |
 broad_except | pyrite/models/protocols.py | check_protocol_satisfaction | swallow-to-default | 1 |
 broad_except | pyrite/plugins/context.py | PluginContext.search_semantic | swallow-to-default | 2 |
@@ -217,7 +216,6 @@ broad_except | pyrite/services/kb_service.py | _load_link_source | swallow-to-de
 broad_except | pyrite/services/kb_service.py | _refuse_unmodellable | swallow-to-default | 1 |
 broad_except | pyrite/services/kb_service.py | _yaml_reads_a_timestamp | swallow-to-default | 1 |
 broad_except | pyrite/services/llm_service.py | LLMService.test_connection | boundary-backstop | 1 | returns a failure value the caller reports
-broad_except | pyrite/services/qa_fix_service.py | QAFixService._file_value | swallow-to-default | 1 |
 broad_except | pyrite/services/qa_fix_service.py | QAFixService.fix_kb.attempt | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | pyrite/services/qa_service.py | QAService._check_file_values | swallow-to-default | 1 |
 broad_except | pyrite/services/qa_service.py | QAService._check_llm_rubric_all | boundary-backstop | 1 | puts the failure in an error list or entry of its result
