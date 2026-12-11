@@ -143,10 +143,13 @@ settings:
   port: 8088
   max_request_body_bytes: 33554432   # 32 MiB, the default
   api_keys:
-    - key_hash: "<sha256 of the key>"
+    - key_hash: "<sha256 of the key>"   # printed by: pyrite-admin api-key create
       role: read          # read | write | admin
       label: "Reader"
 ```
+
+Generate an entry with `pyrite-admin api-key create --role read --label "Reader"`:
+it prints the key once and the `key_hash` to paste here.
 
 ### Fixed bounds on untrusted input
 

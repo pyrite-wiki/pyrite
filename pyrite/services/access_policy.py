@@ -80,6 +80,16 @@ def lower_role(a: str, b: str) -> str:
 # =============================================================================
 
 
+def hash_api_key(key: str) -> str:
+    """The SHA-256 digest of an API key, as `api_keys[].key_hash` stores it.
+
+    The one constructor of the digest: :func:`resolve_api_key_role` compares
+    against it, and `pyrite-admin api-key create` prints an entry computed
+    with it, so a printed entry cannot drift from what the server accepts.
+    """
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 def resolve_api_key_role(key: str | None, config: PyriteConfig) -> str | None:
     """Resolve an API key to its role (read/write/admin).
 
@@ -107,7 +117,7 @@ def resolve_api_key_role(key: str | None, config: PyriteConfig) -> str | None:
 
     # Check api_keys list first (takes precedence)
     if has_key_list:
-        key_hash = hashlib.sha256(key.encode()).hexdigest()
+        key_hash = hash_api_key(key)
         for entry in config.settings.api_keys:
             if secrets.compare_digest(key_hash, entry.get("key_hash", "")):
                 return entry.get("role", "read")
@@ -115,8 +125,8 @@ def resolve_api_key_role(key: str | None, config: PyriteConfig) -> str | None:
     # Fall back to legacy single api_key (grants admin)
     # Compare via hash to avoid holding plaintext key in config memory
     if has_single_key:
-        key_hash = hashlib.sha256(key.encode()).hexdigest()
-        stored_hash = hashlib.sha256(config.settings.api_key.encode()).hexdigest()
+        key_hash = hash_api_key(key)
+        stored_hash = hash_api_key(config.settings.api_key)
         if secrets.compare_digest(key_hash, stored_hash):
             return "admin"
 
