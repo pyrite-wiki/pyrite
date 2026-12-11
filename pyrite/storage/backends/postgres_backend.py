@@ -471,7 +471,7 @@ class PostgresBackend(BaseBackend):
         if non_empty:
             sql += NON_EMPTY_SQL
 
-        sql += " ORDER BY rank DESC LIMIT :limit OFFSET :offset"
+        sql += " ORDER BY rank DESC, e.kb_name ASC, e.id ASC LIMIT :limit OFFSET :offset"
         params["limit"] = limit
         params["offset"] = offset
 

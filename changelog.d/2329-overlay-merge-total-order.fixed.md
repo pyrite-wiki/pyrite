@@ -1,0 +1,1 @@
+- **Overlay merge now pages each half on a total order (#2329).** Added deterministic tiebreak `ORDER BY` clauses to `get_backlinks` (SQLite/Postgres shared query) and `search` (SQLite and Postgres backends) so consecutive offset pages in `OverlaySearchBackend._all_pages` are disjoint and never skip tied rows across page boundaries.

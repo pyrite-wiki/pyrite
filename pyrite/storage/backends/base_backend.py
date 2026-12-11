@@ -1182,6 +1182,10 @@ class BaseBackend(ABC):
         scope = kb_names_clause("e.kb_name", readable_kbs, params)
         if scope:
             sql += f" AND {scope}"
+        # Total order so consecutive offset pages in overlay merge are disjoint (#2329).
+        sql += (
+            " ORDER BY e.kb_name ASC, e.id ASC, l.relation ASC, COALESCE(l.target_prefix, '') ASC"
+        )
         if limit > 0:
             sql += " LIMIT :limit OFFSET :offset"
             params["limit"] = limit
