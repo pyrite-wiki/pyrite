@@ -1155,7 +1155,7 @@ class SearchService:
             return
         tags = self.db.backend.get_tags_for_entries(keys)
         for row in results:
-            row["tags"] = tags.get((row.get("id"), row.get("kb_name")), [])
+            row["tags"] = tags.get((str(row.get("id")), str(row.get("kb_name"))), [])
 
     def _add_tag_hint(
         self, response: dict[str, Any], query: str, kwargs: dict[str, Any], listing: str
