@@ -1,0 +1,1 @@
+- **`pyrite investigation` refusals now use the canonical CLI error shape (#2320).** `network`, `evidence-chain`, `start`, and `promote-claim` now emit `error`, `error_code`, and `retryable` under `--json` (mapping `ENTRY_NOT_FOUND` to `NOT_FOUND`) and `ERROR [<code>]: <message>` in rich output, via a new `cli_error_from_dict` helper.
