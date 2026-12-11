@@ -1,0 +1,132 @@
+name: State machines, weekly deep run
+
+# The storage and task-claim state machines (tests/test_storage_invariants.py,
+# tests/test_task_claim_machine.py) run on every PR with a pinned seed and a
+# few examples, to stay inside the suite's time budget (#2116). Once a week
+# this job runs them on a fresh seed with about 5,000 examples between them,
+# shrinking any failure to its minimal sequence, and opens (or updates) one
+# issue per machine with that sequence and the seed that replays it:
+#
+#   PYRITE_MACHINE_SEED=<seed> PYRITE_INVARIANT_SHRINK=1 \
+#     pytest tests/<file>::<test> -p no:randomly
+#
+# A finding is a bug to triage: replay it, then pin it as a strict xfail tied
+# to its own issue (the files' "one test per known violation" layer). It is
+# not part of `gate`: it never blocks a PR.
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Seed to replay (blank: a fresh one)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: state-machines-weekly
+  cancel-in-progress: false
+
+jobs:
+  machine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: storage
+            test: tests/test_storage_invariants.py::test_exploratory_storage_machine
+            examples_var: PYRITE_INVARIANT_EXAMPLES
+            examples: "2500"
+          - name: task-claim
+            test: tests/test_task_claim_machine.py::test_exploratory_task_claim_machine
+            examples_var: PYRITE_CLAIM_MACHINE_EXAMPLES
+            examples: "2500"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install dependencies
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then
+              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
+            fi
+          done
+      - name: Pick the seed
+        id: seed
+        env:
+          REQUESTED: ${{ inputs.seed }}
+        run: |
+          if [ -n "$REQUESTED" ]; then seed="$REQUESTED"; else seed="$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')"; fi
+          case "$seed" in (*[!0-9]*|'') echo "seed must be digits" >&2; exit 1;; esac
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+          echo "Seed: $seed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the machine
+        id: run
+        env:
+          PYRITE_MACHINE_SEED: ${{ steps.seed.outputs.seed }}
+          PYRITE_INVARIANT_SHRINK: "1"
+          EXAMPLES_VAR: ${{ matrix.examples_var }}
+          EXAMPLES: ${{ matrix.examples }}
+          TEST_ID: ${{ matrix.test }}
+        run: |
+          export "$EXAMPLES_VAR=$EXAMPLES"
+          set +e
+          pytest "$TEST_ID" -p no:randomly -p no:cacheprovider -q --timeout=5000 \
+            -W ignore::DeprecationWarning > machine.log 2>&1
+          status=$?
+          set -e
+          tail -n 40 machine.log
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Open or update one issue with the shrunk sequence
+        if: steps.run.outputs.status != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NAME: ${{ matrix.name }}
+          TEST_ID: ${{ matrix.test }}
+          SEED: ${{ steps.seed.outputs.seed }}
+        run: |
+          title="tests: the weekly $NAME state machine found a failing sequence"
+          {
+            echo "The weekly run of \`$TEST_ID\` failed on seed \`$SEED\`."
+            echo
+            echo "Run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "Replay:"
+            echo
+            echo '```'
+            echo "PYRITE_MACHINE_SEED=$SEED PYRITE_INVARIANT_SHRINK=1 pytest $TEST_ID -p no:randomly"
+            echo '```'
+            echo
+            echo "The shrunk sequence and the assertion (the end of the log):"
+            echo
+            echo '```'
+            grep -n -A 80 -m 1 -E '^E +(\| +)?(AssertionError|state = )' machine.log | head -c 60000 \
+              || tail -n 120 machine.log
+            echo '```'
+            echo
+            echo "Triage: replay it; pin it as a strict xfail tied to its own issue, or fix it. Close this issue when the sequence passes or is pinned."
+          } > body.md
+          number=$(gh issue list --state open --search "in:title \"weekly $NAME state machine\"" --json number,title --jq "map(select(.title == \"$title\")) | first | .number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            gh issue create --title "$title" --label quality --body-file body.md
+          fi
+      - name: Fail the job on a finding
+        if: steps.run.outputs.status != '0'
+        run: exit 1

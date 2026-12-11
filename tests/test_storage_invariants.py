@@ -8,6 +8,14 @@ external edits (a file written by hand, a duplicate id, a hand-changed id, a
 file with no ``id:`` line, an edit that keeps the old mtime, ``mv``/``git mv``,
 ``rm``). After each step it checks the ADR's invariants.
 
+Each Pyrite operation goes through a surface the rule draws: the ``KBService``
+call, the CLI, REST or MCP, all over one ``tests._world`` world. The
+invariants hold whichever surface acted, and two more are the surfaces' own:
+I11, no surface answers an operation with a crash (a traceback, a 5xx, an
+MCP internal error), and I12, the three read one id alike. The
+weekly workflow ``state-machines-weekly.yml`` runs the same machines with
+thousands of examples on a fresh seed.
+
 Two layers:
 
 - **One hand-written test per known violation**, replaying the sequence
@@ -35,7 +43,7 @@ import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
 
-from hypothesis import HealthCheck, Phase, seed, settings  # noqa: E402
+from hypothesis import HealthCheck, Phase, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 from hypothesis.stateful import (  # noqa: E402
     RuleBasedStateMachine,
@@ -50,15 +58,27 @@ from pyrite.services.kb_service import KBService  # noqa: E402
 from pyrite.storage.database import PyriteDB  # noqa: E402
 from pyrite.storage.index import IndexManager  # noqa: E402
 from pyrite.storage.repository import KBRepository  # noqa: E402
+from tests._machine_surfaces import (  # noqa: E402
+    RefusedError,
+    cli_json,
+    machine_seed,
+    mcp_call,
+    rest_call,
+)
+from tests._world import build_world  # noqa: E402
 
 KB = "inv"
 
 # `decision` has a file_pattern whose filename comes from FIELDS, not the id
 # (the software-kb `adr` shape): two ids can resolve to one path, and a rename
-# keeps the filename.
+# keeps the filename. `note` is declared because the CLI, REST and MCP refuse
+# an undeclared type (they pass allow_undeclared=False); the service alone
+# defaults to allowing it, for in-process callers.
 KB_YAML = """\
 name: inv
 types:
+  note:
+    subdirectory: notes
   decision:
     subdirectory: decisions
     file_pattern: "{number:04d}-{title}.md"
@@ -69,7 +89,16 @@ TITLES = ["Alpha", "Beta", "Gamma"]
 IDS = ["alpha", "beta", "gamma", "dec-1", "dec-2", "hand-1", "renamed-1", "renamed-2"]
 FILENAMES = ["alpha.md", "beta.md", "hand-1.md", "renamed-1.md", "notes/alpha.md", "x.md"]
 
-ALL = frozenset({"I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9"})
+ALL = frozenset({"I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I11", "I12"})
+
+# The surfaces a Pyrite operation can go through. "service" is the KBService
+# call the machine began with (and the hand-written replays below use); the
+# others are the production entry points over one world (`tests._world`): the
+# CLI in-process, REST through create_app's own client, MCP through the
+# dispatcher. Each rule draws one, so a write path a surface adds is walked
+# without a new enumeration file, and every invariant is checked whichever
+# surface acted.
+SURFACES = ("service", "cli", "rest", "mcp")
 
 
 def _sha(path: Path) -> str:
@@ -88,20 +117,85 @@ class StorageMachine(RuleBasedStateMachine):
         self.kb_path = self.tmp / KB
         self.kb_path.mkdir()
         (self.kb_path / "kb.yaml").write_text(KB_YAML)
-        self.config = PyriteConfig(
-            knowledge_bases=[KBConfig(name=KB, path=self.kb_path, kb_type="generic")],
-            settings=Settings(index_path=self.tmp / "index.db", auto_embed=False),
+        # One world per example: config.yaml read back by the loader, the app
+        # as `pyrite serve` builds it, MCP and the CLI over the same config.
+        # The service, the indexer and the observers share the app's database.
+        self.world = build_world(
+            self.tmp, kbs=[KBConfig(name=KB, path=self.kb_path, kb_type="generic")]
         )
-        self.db = PyriteDB(self.tmp / "index.db")
+        self.config = self.world.config
+        self.db = self.world.db
         self.svc = KBService(self.config, self.db)
         self.idx = IndexManager(self.db, self.config)
         self.kb_config = self.config.get_kb(KB)
         self.repo = KBRepository(self.kb_config)
+        self._mcp = None
         self.counter = 0
 
     def teardown(self) -> None:
-        self.db.close()
+        self.world.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @property
+    def mcp(self):
+        if self._mcp is None:
+            self._mcp = self.world.mcp("admin")
+        return self._mcp
+
+    # -- the operations on each surface ----------------------------------
+    #
+    # Each returns a plain dict (``entry_id`` for a create, the service's
+    # rename dict) or raises ``RefusedError`` (a surface's typed refusal) or
+    # ``PyriteError`` (the service's). I11: a crash on any surface (a 5xx,
+    # an uncaught exception, an MCP internal error) fails the machine
+    # (``tests._machine_surfaces``), whichever invariants are enabled.
+
+    def _create(self, via: str, spec: dict) -> dict:
+        if via == "service":
+            return {"entry_id": self.svc.create(KB, spec).entry.id}
+        if via == "cli":
+            args = ["create", "-k", KB, "-t", spec["entry_type"], "--title", spec["title"]]
+            args += ["-b", spec["body"]]
+            for key in ("id", "number"):
+                if spec.get(key) is not None:
+                    args += ["-f", f"{key}={spec[key]}"]
+            return cli_json(self.world, *args, "--format", "json")
+        if via == "rest":
+            # REST create declares no `id` and no free fields (extra="forbid"):
+            # the rules route a spec it cannot express to MCP instead.
+            body = {"kb": KB, "entry_type": spec["entry_type"], "title": spec["title"]}
+            return rest_call(
+                self.world, "post", "/api/entries", json={**body, "body": spec["body"]}
+            )
+        args = {"kb_name": KB, **{k: v for k, v in spec.items() if v is not None}}
+        return mcp_call(self.mcp, "kb_create", args)
+
+    def _update(self, via: str, id: str, what: str, value) -> dict:
+        if via == "service":
+            self.svc.update(id, KB, {what: value})
+            return {}
+        if via == "cli":
+            flag = {"title": ["--title", value], "body": ["--body", value]}.get(what)
+            flag = flag or ["--tags", ",".join(value)]
+            return cli_json(self.world, "update", id, "-k", KB, *flag, "--format", "json")
+        if via == "rest":
+            return rest_call(self.world, "put", f"/api/entries/{id}", json={"kb": KB, what: value})
+        return mcp_call(self.mcp, "kb_update", {"kb_name": KB, "entry_id": id, what: value})
+
+    def _rename(self, via: str, old: str, new: str) -> dict:
+        # Rename has no REST route and no MCP tool: CLI or service.
+        if via == "cli":
+            return cli_json(self.world, "rename", old, new, "-k", KB, "--format", "json")
+        return self.svc.rename_entry(old, new, KB)
+
+    def _delete(self, via: str, id: str):
+        if via == "service":
+            return self.svc.delete_entry(id, KB, readable_kbs=None)
+        if via == "cli":
+            return cli_json(self.world, "delete", id, "-k", KB, "--force", "--format", "json")
+        if via == "rest":
+            return rest_call(self.world, "delete", f"/api/entries/{id}", params={"kb": KB})
+        return mcp_call(self.mcp, "kb_delete", {"kb_name": KB, "entry_id": id})
 
     # -- observation ---------------------------------------------------
 
@@ -148,7 +242,7 @@ class StorageMachine(RuleBasedStateMachine):
                 ambiguous.add(i)
         try:
             result, err = fn(), None
-        except PyriteError as e:  # a typed refusal is a legitimate outcome
+        except (PyriteError, RefusedError) as e:  # a typed refusal is a legitimate outcome
             result, err = None, e
         after = self.disk()
         after_claims = self.claims(after)
@@ -215,7 +309,9 @@ class StorageMachine(RuleBasedStateMachine):
                 "rename": [args.get("old"), args.get("new")],
                 "delete": [args.get("id")],
                 "update": [args.get("id")],
-            }.get(kind, [getattr(result, "entry", None) and result.entry.id])
+            }.get(kind)
+            if touched is None:  # a create: the id it answered
+                touched = [result.get("entry_id")]
             for i in filter(None, touched):
                 paths = after_claims.get(i, [])
                 if len(paths) == 1:
@@ -230,31 +326,74 @@ class StorageMachine(RuleBasedStateMachine):
                     assert i not in rows, f"I9: {ctx} left row {i!r} with no file"
         return result
 
-    @rule(title=st.sampled_from(TITLES), id=st.sampled_from([None, *IDS[:3]]))
-    def create_note(self, title, id):
+    @rule(
+        title=st.sampled_from(TITLES),
+        id=st.sampled_from([None, *IDS[:3]]),
+        via=st.sampled_from(SURFACES),
+    )
+    def create_note(self, title, id, via="service"):
+        if via == "rest" and id is not None:
+            via = "mcp"  # REST create takes no id
         spec = {"entry_type": "note", "title": title, "body": "b", "id": id}
-        self._pyrite_op("create", lambda: self.svc.create(KB, spec), title=title, id=id)
+        self._pyrite_op("create", lambda: self._create(via, spec), title=title, id=id, via=via)
 
     @rule(
-        title=st.sampled_from(TITLES), id=st.sampled_from(["dec-1", "dec-2"]), n=st.integers(1, 2)
+        title=st.sampled_from(TITLES),
+        id=st.sampled_from(["dec-1", "dec-2"]),
+        n=st.integers(1, 2),
+        via=st.sampled_from(SURFACES),
     )
-    def create_decision(self, title, id, n):
+    def create_decision(self, title, id, n, via="service"):
+        if via == "rest":
+            via = "mcp"  # REST create takes no id and no `number`
         spec = {"entry_type": "decision", "id": id, "title": title, "number": n, "body": "d"}
-        self._pyrite_op("create_decision", lambda: self.svc.create(KB, spec), id=id, n=n)
+        self._pyrite_op("create_decision", lambda: self._create(via, spec), id=id, n=n, via=via)
 
-    @rule(id=st.sampled_from(IDS), what=st.sampled_from(["title", "body", "tags"]))
-    def update(self, id, what):
+    @rule(
+        id=st.sampled_from(IDS),
+        what=st.sampled_from(["title", "body", "tags"]),
+        via=st.sampled_from(SURFACES),
+    )
+    def update(self, id, what, via="service"):
         self.counter += 1
         value = {"title": f"T{self.counter}", "body": f"body {self.counter}", "tags": ["t"]}[what]
-        self._pyrite_op("update", lambda: self.svc.update(id, KB, {what: value}), id=id)
+        self._pyrite_op("update", lambda: self._update(via, id, what, value), id=id, via=via)
 
-    @rule(old=st.sampled_from(IDS), new=st.sampled_from(IDS))
-    def rename(self, old, new):
-        self._pyrite_op("rename", lambda: self.svc.rename_entry(old, new, KB), old=old, new=new)
+    @rule(old=st.sampled_from(IDS), new=st.sampled_from(IDS), via=st.sampled_from(SURFACES))
+    def rename(self, old, new, via="service"):
+        via = via if via == "cli" else "service"
+        self._pyrite_op("rename", lambda: self._rename(via, old, new), old=old, new=new, via=via)
+
+    @rule(id=st.sampled_from(IDS), via=st.sampled_from(SURFACES))
+    def delete(self, id, via="service"):
+        self._pyrite_op("delete", lambda: self._delete(via, id), id=id, via=via)
 
     @rule(id=st.sampled_from(IDS))
-    def delete(self, id):
-        self._pyrite_op("delete", lambda: self.svc.delete_entry(id, KB, readable_kbs=None), id=id)
+    def read_agrees(self, id):
+        """I12: the CLI, REST and MCP read one id the same way.
+
+        Found on all three or on none, and the same title and body: a read is
+        the index's answer whichever surface asks, so two surfaces that
+        disagree hold two representations of one entry.
+        """
+        if not self.on("I12"):
+            return
+        answers = {}
+        for via, read in (
+            ("cli", lambda: cli_json(self.world, "get", id, "-k", KB, "--format", "json")),
+            ("rest", lambda: rest_call(self.world, "get", f"/api/entries/{id}", params={"kb": KB})),
+            ("mcp", lambda: mcp_call(self.mcp, "kb_get", {"kb_name": KB, "entry_id": id})),
+        ):
+            try:
+                got = read()
+            except RefusedError as e:
+                answers[via] = ("refused", e.code)
+                continue
+            got = got.get("entry", got)
+            answers[via] = ("found", got.get("title"), (got.get("body") or "").strip())
+        kinds = {a[0] for a in answers.values()}
+        found = {a for a in answers.values() if a[0] == "found"}
+        assert len(kinds) == 1 and len(found) <= 1, f"I12: the surfaces read {id!r} as {answers}"
 
     # -- index operations ------------------------------------------------
 
@@ -281,9 +420,15 @@ class StorageMachine(RuleBasedStateMachine):
             assert self.snapshot() == before, f"I4: {how} changed files on disk"
         self._check_index_matches_disk(how)
 
-    @rule()
-    def sync_incremental(self):
-        self._index_op("sync_incremental", lambda: self.idx.sync_incremental(KB))
+    @rule(via=st.sampled_from(("service", "cli")))
+    def sync_incremental(self, via="service"):
+        def run():
+            if via == "cli":
+                cli_json(self.world, "index", "sync", "-k", KB, "--no-embed", "--format", "json")
+            else:
+                self.idx.sync_incremental(KB)
+
+        self._index_op(f"sync_incremental via {via}", run)
         if self.on("I3"):
             rows = self.rows()
             again = self.idx.sync_incremental(KB)
@@ -294,13 +439,25 @@ class StorageMachine(RuleBasedStateMachine):
                 "I3: a second sync moved index rows"
             )
 
-    @rule()
-    def full_index(self):
-        self._index_op("index_kb (pyrite index build)", lambda: self.idx.index_kb(KB))
+    @rule(via=st.sampled_from(("service", "cli")))
+    def full_index(self, via="service"):
+        def run():
+            if via == "cli":
+                self.world.cli("index", "build", "-k", KB, "--no-embed")
+            else:
+                self.idx.index_kb(KB)
 
-    @rule()
-    def reindex(self):
-        self._index_op("sync_kb (pyrite kb reindex)", lambda: self.idx.sync_kb(self.kb_config))
+        self._index_op(f"index_kb (pyrite index build) via {via}", run)
+
+    @rule(via=st.sampled_from(("service", "cli")))
+    def reindex(self, via="service"):
+        def run():
+            if via == "cli":
+                cli_json(self.world, "kb", "reindex", "-k", KB, "--format", "json")
+            else:
+                self.idx.sync_kb(self.kb_config)
+
+        self._index_op(f"sync_kb (pyrite kb reindex) via {via}", run)
 
     # -- external edits (a person, an editor, git) -----------------------
 
@@ -388,14 +545,15 @@ class StorageMachine(RuleBasedStateMachine):
 
 # Invariants whose checks the random run keeps. The others each have known
 # violations, pinned below as one hand-written test per bug.
-CLEAN = frozenset({"I5", "I9"})
+CLEAN = frozenset({"I5", "I9", "I11", "I12"})
 
 
-@seed(20260925)
+@machine_seed(20260925)
 class ExploratoryStorageMachine(StorageMachine):
     """Random sequences over every rule, checking only CLEAN invariants.
 
-    The seed is pinned on the class (``@seed``), so the examples do not depend
+    The seed is pinned on the class (``machine_seed``; the weekly run passes a
+    fresh one), so the examples do not depend
     on the class or test name (``derandomize`` hashes the test's identity).
     """
 
@@ -404,7 +562,7 @@ class ExploratoryStorageMachine(StorageMachine):
 
 
 EXPLORE = settings(
-    max_examples=int(os.environ.get("PYRITE_INVARIANT_EXAMPLES", "150")),
+    max_examples=int(os.environ.get("PYRITE_INVARIANT_EXAMPLES", "15")),
     stateful_step_count=20,
     database=None,
     deadline=None,
