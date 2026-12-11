@@ -472,6 +472,16 @@ def check_lock_is_current(repo: Path) -> None:
     if not (repo / "uv.lock").exists():
         return
     try:
+        pin_file = repo / ".github" / "uv.tool-versions"
+        if pin_file.exists():
+            pinned = pin_file.read_text().split()[1]
+            local = _check_output(["uv", "--version"], cwd=repo).split()[1]
+            if local != pinned:
+                print(
+                    f"WARNING: local uv {local} differs from CI's {pinned} "
+                    "(.github/uv.tool-versions); checking the lock with the local version.",
+                    file=sys.stderr,
+                )
         _check_output(["uv", "lock", "--check"], cwd=repo)
     except FileNotFoundError as exc:
         raise ReleaseError(

@@ -186,6 +186,7 @@ jobs:
               - 'conftest.py'
               - 'pyproject.toml'
               - 'uv.lock'
+              - '.github/uv.tool-versions'
               - 'kb/kb.yaml'
               - '.pre-commit-config.yaml'
               - '.github/workflows/**'
@@ -207,6 +208,7 @@ jobs:
               - 'tests/**/conftest.py'
               - 'pyproject.toml'
               - 'uv.lock'
+              - '.github/uv.tool-versions'
               - '.pre-commit-config.yaml'
               - '.github/workflows/ci.yml'
               - 'scripts/*.sh'
@@ -316,6 +318,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version-file: .github/uv.tool-versions
       - run: scripts/lock-deps.sh --check
 
   # Lint in its own job (#2071). It used to be a step of shard 1, after the full
@@ -336,6 +340,7 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: uv.lock
       - name: Install ruff at the locked version
@@ -363,6 +368,7 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -624,6 +630,7 @@ jobs:
         # is the install path the README documents (`uv tool install`).
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -839,6 +846,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -1001,6 +1009,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -1066,6 +1075,7 @@ jobs:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -1161,6 +1171,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -1244,6 +1255,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -1398,6 +1410,8 @@ jobs:
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version-file: .github/uv.tool-versions
 
       - name: Install Hugo
         env:
@@ -1468,6 +1482,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -1565,6 +1580,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml
@@ -1718,6 +1734,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version-file: .github/uv.tool-versions
           enable-cache: true
           cache-dependency-glob: |
             pyproject.toml

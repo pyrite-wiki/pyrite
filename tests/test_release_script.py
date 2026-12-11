@@ -2363,3 +2363,25 @@ class TestDryRunPrintsTheAssembledSection:
         dry_run()
         out = capsys.readouterr().out
         assert "release notes" in out
+
+
+@pytest.mark.parametrize("local", ["0.13.10", "0.13.9"])
+def test_release_warns_on_uv_version_difference_but_checks_lock(repo, monkeypatch, capsys, local):
+    pin = repo / ".github" / "uv.tool-versions"
+    pin.parent.mkdir(exist_ok=True)
+    pin.write_text("uv 0.13.10\n")
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append(cmd)
+        assert kwargs["cwd"] == repo
+        return f"uv {local} (hash 2026-12-01)" if cmd == ["uv", "--version"] else ""
+
+    monkeypatch.setattr(release, "_check_output", run)
+    release.check_lock_is_current(repo)
+    assert calls == [["uv", "--version"], ["uv", "lock", "--check"]]
+    warning = capsys.readouterr().err
+    if local == "0.13.10":
+        assert not warning
+    else:
+        assert "WARNING" in warning and local in warning and "0.13.10" in warning

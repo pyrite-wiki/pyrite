@@ -1,0 +1,1 @@
+- CI uses one recorded uv version for lock checks and installs; the release check warns when local uv differs. The scheduled unlocked job deliberately remains unpinned.
