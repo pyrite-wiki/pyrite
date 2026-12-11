@@ -608,7 +608,7 @@ ALLOWED_INDEX_OPENERS = {
         "sqlite3 backup API copies between source and backup file; refuses a "
         "corrupt index itself with StorageError (db backup rows of COMMANDS)"
     ),
-    "pyrite/cli/db_commands.py::db_restore": (
+    "pyrite/services/index_backup.py::check_restorable": (
         "validates the user-supplied backup file before copying it into place"
     ),
     "pyrite/services/id_pin_service.py::_registered_kb": (
