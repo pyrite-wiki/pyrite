@@ -91,6 +91,12 @@ def test_software_relation_listing_and_docs(cli_world, monkeypatch):
 def test_software_relations_uses_registered_plugin_declarations(cli_world, monkeypatch):
     monkeypatch.delenv("PYRITE_FORMAT", raising=False)
     custom_relations = {
+        "custom[item]": {
+            "source_types": ["source[tag]"],
+            "target_types": ["target[tag]"],
+            "inverse": "inverse[item]",
+            "description": "Custom relationship labels",
+        },
         "verifies": {
             "source_types": ["backlog_item"],
             "target_types": ["component"],
@@ -156,6 +162,10 @@ def test_software_relations_uses_registered_plugin_declarations(cli_world, monke
         "backlog_item",
         "component",
         "adr",
+        "custom[item]",
+        "inverse[item]",
+        "source[tag]",
+        "target[tag]",
     ):
         assert text in rich_result.stdout
     assert "affects" not in rich_result.stdout

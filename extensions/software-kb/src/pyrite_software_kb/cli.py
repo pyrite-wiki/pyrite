@@ -64,10 +64,10 @@ def relations(output_format: str = OUTPUT_FORMAT) -> Outcome:
         table = Table("Relation", "Inverse", "Source types", "Target types")
         for name, relation in sorted(data["relations"].items()):
             table.add_row(
-                name,
-                relation.get("inverse", ""),
-                ", ".join(relation.get("source_types", ())),
-                ", ".join(relation.get("target_types", ())),
+                literal(name),
+                literal(relation.get("inverse", "")),
+                literal(", ".join(relation.get("source_types", ()))),
+                literal(", ".join(relation.get("target_types", ()))),
             )
         console.print(table)
 
