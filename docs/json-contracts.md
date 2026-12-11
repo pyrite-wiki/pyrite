@@ -2070,7 +2070,8 @@ REST `GET`):
 Where present, `has_more` means the page was full (`len(page) == limit`
 for `search` on every surface and for CLI/MCP `tags`, or `offset + limit < total` where a total is
 computed) — a signal to fetch the next page, not an exact remaining
-count. For `recent` (CLI and MCP) the `total` is counted over the entries
+count. REST `search` with `group_by_kb=true` is the exception: `offset` is refused
+with grouping, so it always reports `has_more: false` (drop `group_by_kb` to page). For `recent` (CLI and MCP) the `total` is counted over the entries
 the filters admit — `since` included — before `limit` applies, so with
 `since` every entry updated at or after it is reachable by `offset`
 paging and `has_more` is true exactly when more of them exist (#1859).

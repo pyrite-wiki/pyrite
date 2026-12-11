@@ -207,6 +207,29 @@ class TestTags:
         tag_dict = dict(tags)
         assert tag_dict["shared"] == 2
 
+    def test_get_tags_for_entries(self, backend):
+        """Every key is answered: tags for a tagged entry, [] for an untagged one,
+        [] for a key no entry holds (#1986)."""
+        backend.upsert_entry(_make_entry("e1", tags=["alpha", "beta"]))
+        backend.upsert_entry(_make_entry("e2", tags=[]))
+        keys = [("e1", "test"), ("e2", "test"), ("ghost", "test")]
+        tags = backend.get_tags_for_entries(keys)
+        assert set(tags) == set(keys)
+        assert sorted(tags[("e1", "test")]) == ["alpha", "beta"]
+        assert tags[("e2", "test")] == []
+        assert tags[("ghost", "test")] == []
+
+    def test_get_tags_for_entries_empty_keys(self, backend):
+        assert backend.get_tags_for_entries([]) == {}
+
+    def test_get_tags_for_entries_keys_are_id_and_kb(self, backend_with_db):
+        backend, _db = backend_with_db
+        backend.upsert_entry(_make_entry("same", kb_name="test", tags=["one"]))
+        backend.upsert_entry(_make_entry("same", kb_name="other", tags=["two"]))
+        tags = backend.get_tags_for_entries([("same", "test"), ("same", "other")])
+        assert tags[("same", "test")] == ["one"]
+        assert tags[("same", "other")] == ["two"]
+
     def test_get_tags_as_dicts(self, backend):
         backend.upsert_entry(_make_entry("e1", tags=["alpha", "beta"]))
         tags = backend.get_tags_as_dicts(kb_name="test")

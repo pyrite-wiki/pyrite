@@ -46,7 +46,8 @@ def search(
         **query_bounds(SEARCH_OFFSET),
         description=(
             "Rows to skip; same meaning as MCP kb_search's offset. The response's "
-            "has_more says whether the page was full. Not with group_by_kb."
+            "has_more says whether the page was full; it is always false with group_by_kb, "
+            "which cannot be paged."
         ),
     ),
     mode: str = Query("keyword", description="Search mode: keyword, semantic, hybrid"),
@@ -165,9 +166,10 @@ def search(
                 for k in exhausted:
                     del remaining[k]
             shown = grouped[:limit]
-            # More exist when the fetch was full, or when grouping left out
-            # a row it had fetched (a KB's rows past `limit_per_kb`, or past `limit`).
-            response["has_more"] = response["has_more"] or len(shown) < len(results)
+            # A grouped answer has no next page: `offset` is refused with it, so a
+            # true `has_more` would promise a page the caller cannot ask for.
+            # Rows grouping left out are not a page; drop `group_by_kb` to page.
+            response["has_more"] = False
             results = shown
             # The flag was derived from every fetched row; grouping just
             # dropped some of them, so narrow it to the rows kept.

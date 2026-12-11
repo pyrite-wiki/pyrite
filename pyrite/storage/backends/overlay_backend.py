@@ -217,7 +217,12 @@ class OverlaySearchBackend:
             .filter(tuple_(Entry.id, Entry.kb_name).in_(entry_ids))
             .all()
         }
-        tags = self._main.get_tags_for_entries([k for k in entry_ids if k not in in_diff])
+        # A tombstone hides a main entry, so its key has no tags, as `get_entries`
+        # has no row for it; a diff entry that came back (re-upsert) is not tombstoned.
+        dead = self._tombstones() - in_diff
+        tags = self._main.get_tags_for_entries(
+            [k for k in entry_ids if k not in in_diff and k not in dead]
+        )
         tags.update(self._diff.get_tags_for_entries(sorted(in_diff)))
         return {key: tags.get(key, []) for key in entry_ids}
 

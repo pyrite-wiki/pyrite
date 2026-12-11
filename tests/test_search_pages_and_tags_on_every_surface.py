@@ -187,6 +187,24 @@ class TestGroupByKb:
         assert resp.status_code == 200, resp.text
         assert "has_more" in resp.json()
 
+    def test_a_grouped_answer_never_promises_a_next_page(self, world):
+        """Grouping drops rows it fetched (here: past `limit_per_kb`), so
+        `len(shown) < len(results)` holds, yet `offset` is refused with grouping:
+        `has_more` must stay false rather than promise a page nobody can ask for."""
+        ungrouped = world.client.get("/api/search", params={"q": "zebra", "limit": 50}).json()
+        in_one_kb = {}
+        for row in ungrouped["results"]:
+            in_one_kb[row["kb_name"]] = in_one_kb.get(row["kb_name"], 0) + 1
+        assert max(in_one_kb.values()) >= 2, "the world needs a KB with two hits"
+        resp = world.client.get(
+            "/api/search",
+            params={"q": "zebra", "group_by_kb": True, "limit_per_kb": 1, "limit": 50},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert len(body["results"]) < len(ungrouped["results"])
+        assert body["has_more"] is False
+
 
 def test_search_help_points_a_tag_listing_to_list_entries(world):
     out = world.cli("search", "--help").output
