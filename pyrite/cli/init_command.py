@@ -674,10 +674,11 @@ def init_kb(
     path = path.expanduser().resolve()
     kb_name = name or path.name
     from ..exceptions import ConfigError
-    from ..services.kb_names import refuse_reserved_kb_name
+    from ..services.kb_names import refuse_non_plain_kb_name, refuse_reserved_kb_name
 
     try:
         refuse_reserved_kb_name(kb_name)
+        refuse_non_plain_kb_name(kb_name)
     except ConfigError as exc:
         from ..utils.errors import cli_error
 

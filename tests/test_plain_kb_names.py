@@ -2,12 +2,15 @@
 
 ``KBRegistryService.add_kb`` is where the CLI ``kb add``/``kb create``/
 ``kb discover --add``, MCP ``kb_registry_add`` and REST ``POST /api/kbs``
-register a new KB. It now refuses a name that ``is_plain_kb_name`` rejects,
-with the rule in the message, before the registry lookup.
+register a new KB. It refuses a name that ``is_plain_kb_name`` rejects, with
+the rule in the message, before the registry lookup.
 
 ``pyrite init``, ``repo add --discover`` and ``pyrite-admin`` write
-``config.yaml`` through ``PyriteConfig.add_kb`` instead, so they do not reach
-this check and are not covered here.
+``config.yaml`` through ``PyriteConfig.add_kb`` instead, so each applies the
+same rule at its own call site (the follow-up to #2287). They refuse the name
+or skip the discovered KB before ``config.add_kb``; the check does not move
+into ``PyriteConfig.add_kb``, because a KB already written by hand in
+``config.yaml`` must keep loading and working.
 
 KBs already hand-written in ``config.yaml`` are left alone: nothing reads or
 rewrites their names, and only new registrations are checked.
@@ -196,3 +199,100 @@ def test_mcp_kb_registry_add_refuses_a_non_plain_name(world):
     assert result["error_code"] == "CONFLICT"
     assert PLAIN_KB_NAME_RULE in result["error"]
     assert not _registered(world, "a/b")
+
+
+def _config(world):
+    """The config file the CLI just wrote, reloaded."""
+    from pyrite.config import load_config
+
+    with world.pointed():
+        return load_config()
+
+
+def test_cli_init_refuses_a_non_plain_name(world):
+    """`pyrite init` registered `--name a/b`; the directory was never made."""
+    target = world.root / "init-target"
+
+    result = world.cli("init", "--path", str(target), "--template", "empty", "--name", "a/b")
+
+    assert result.exit_code != 0, result.output
+    assert "INVALID_KB_NAME" in plain(result.output)
+    assert PLAIN_KB_NAME_RULE in plain(result.output)
+    assert not target.exists()
+    assert _config(world).get_kb("a/b") is None
+
+
+def _discoverable(root):
+    """A repository holding one plain KB and one named `My Notes`."""
+    good = root / "good"
+    bad = root / "notes"
+    good.mkdir(parents=True)
+    bad.mkdir()
+    (good / "kb.yaml").write_text("name: good\nkb_type: generic\n", encoding="utf-8")
+    (bad / "kb.yaml").write_text("name: My Notes\nkb_type: generic\n", encoding="utf-8")
+    return good, bad
+
+
+def test_cli_repo_add_discover_skips_a_non_plain_name(world):
+    """`repo add --discover` registered the KB a kb.yaml named `My Notes`."""
+    repo = world.root / "repo-discover"
+    _discoverable(repo)
+
+    result = world.cli("repo", "add", str(repo), "--name", "discover-repo")
+
+    assert result.exit_code == 0, result.output
+    config = _config(world)
+    assert config.get_repo("discover-repo") is not None
+    assert config.get_kb("good") is not None
+    assert config.get_kb("My Notes") is None
+    assert "My Notes" in plain(result.stderr)
+    assert PLAIN_KB_NAME_RULE in plain(result.stderr)
+
+
+def test_admin_kb_add_refuses_a_non_plain_name(world):
+    """`pyrite-admin kb add --name a/b` registered the name."""
+    from pyrite.admin_cli import app as admin_app
+
+    target = world.root / "admin-target"
+    target.mkdir()
+
+    result = world.cli("kb", "add", str(target), "--name", "a/b", app=admin_app)
+
+    assert result.exit_code == 1, result.output
+    assert PLAIN_KB_NAME_RULE in plain(result.output)
+    assert _config(world).get_kb("a/b") is None
+
+
+def test_admin_kb_discover_skips_a_non_plain_name(world):
+    """`pyrite-admin kb discover` registered the KB named `My Notes`."""
+    from pyrite.admin_cli import app as admin_app
+
+    root = world.root / "admin-discover"
+    _discoverable(root)
+
+    result = world.cli("kb", "discover", str(root), app=admin_app)
+
+    assert result.exit_code == 0, result.output
+    config = _config(world)
+    assert config.get_kb("good") is not None
+    assert config.get_kb("My Notes") is None
+    assert "My Notes" in plain(result.output)
+    assert PLAIN_KB_NAME_RULE in plain(result.output)
+
+
+def test_admin_repo_add_discover_skips_a_non_plain_name(world):
+    """`pyrite-admin repo add` registered the KB named `My Notes`."""
+    from pyrite.admin_cli import app as admin_app
+
+    repo = world.root / "admin-repo"
+    _discoverable(repo)
+
+    result = world.cli("repo", "add", str(repo), "--name", "admin-repo", app=admin_app)
+
+    assert result.exit_code == 0, result.output
+    config = _config(world)
+    assert config.get_repo("admin-repo") is not None
+    assert config.get_kb("good") is not None
+    assert config.get_kb("My Notes") is None
+    assert "My Notes" in plain(result.output)
+    assert PLAIN_KB_NAME_RULE in plain(result.output)
