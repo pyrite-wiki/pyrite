@@ -83,6 +83,11 @@ UNLIMITED = {
     "POST /auth/invite-codes": _ADMIN,
     "GET /auth/invite-codes": _ADMIN,
     "DELETE /auth/invite-codes/{code}": _ADMIN,
+    # Mounted only when a built SPA bundle exists; the ``app`` fixture always
+    # mounts one so the walk sees the same routes in CI and on a machine that
+    # has run ``npm run build``.
+    "GET /favicon.ico": _STATIC,
+    "GET /{path:path}": _STATIC,
 }
 
 
@@ -107,10 +112,29 @@ def unthrottled(app) -> list[str]:
 
 
 @pytest.fixture(scope="module")
-def app():
+def app(tmp_path_factory):
+    """The app with a built SPA bundle mounted, whatever this checkout has.
+
+    ``create_app`` mounts the static routes only when a bundle exists
+    (``web/dist`` or ``PYRITE_STATIC_DIR``), so without this the walk saw
+    different routes in CI (no bundle) and on a machine that had built the
+    frontend, and the guard passed in one and failed in the other.
+    """
+    import os
+
     from pyrite.server.api import create_app
 
-    return create_app()
+    dist = tmp_path_factory.mktemp("spa-dist")
+    (dist / "index.html").write_text("<!doctype html><title>t</title>", encoding="utf-8")
+    saved = os.environ.get("PYRITE_STATIC_DIR")
+    os.environ["PYRITE_STATIC_DIR"] = str(dist)
+    try:
+        return create_app()
+    finally:
+        if saved is None:
+            os.environ.pop("PYRITE_STATIC_DIR", None)
+        else:
+            os.environ["PYRITE_STATIC_DIR"] = saved
 
 
 def test_every_route_carries_a_limit_or_a_reason(app) -> None:
