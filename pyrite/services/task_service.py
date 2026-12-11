@@ -235,6 +235,8 @@ class TaskService:
                         "target": target,
                         "relation": relation,
                         "error": public_text(e),
+                        # #2286: a caller tells failures apart by code, not by English.
+                        "error_code": getattr(e, "error_code", None) or "VALIDATION_FAILED",
                     }
                 )
 

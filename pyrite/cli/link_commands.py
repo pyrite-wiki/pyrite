@@ -22,7 +22,7 @@ from ..exceptions import EntryNotFoundError, KBNotFoundError, ValidationError
 from ..services.access_policy import UNSCOPED
 from .context import cli_context, get_config_and_db, read_input_file, require_kb
 from .outcome import Outcome
-from .output import OUTPUT_FORMAT, cli_console
+from .output import OUTPUT_FORMAT, cli_console, literal, markup_line
 
 links_app = typer.Typer(help="Link validation and inspection")
 console = cli_console()
@@ -60,21 +60,29 @@ def links_check(
             return
 
         console.print(
-            f"\n[bold]Link Check:[/bold] {len(targets)} missing target(s), {total_refs} reference(s)\n"
+            markup_line(
+                "\n[bold]Link Check:[/bold] {} missing target(s), {} reference(s)\n",
+                len(targets),
+                total_refs,
+            )
         )
 
         if detail:
             for t in targets:
                 console.print(
-                    f"[bold]{t['target_id']}[/bold] ({t['target_kb']})"
-                    f" \u2014 {t['ref_count']} reference(s)"
+                    markup_line(
+                        "[bold]{}[/bold] ({}) — {} reference(s)",
+                        t["target_id"],
+                        t["target_kb"],
+                        t["ref_count"],
+                    )
                 )
                 for ref in t["references"]:
                     rel = f" ({ref['relation']})" if ref.get("relation") else ""
                     source = ref["source_id"]
                     if ref["source_kb"] != t["target_kb"]:
                         source = f"{ref['source_kb']}/{source}"
-                    console.print(f"  \u2190 {source}{rel}")
+                    console.print(markup_line("  ← {}{}", source, rel))
                 console.print()
         else:
             table = Table(show_lines=False)
@@ -90,10 +98,10 @@ def links_check(
                 else:
                     ref_summary = ", ".join(ref_ids)
                 table.add_row(
-                    t["target_id"],
-                    t["target_kb"],
-                    str(t["ref_count"]),
-                    ref_summary,
+                    literal(t["target_id"]),
+                    literal(t["target_kb"]),
+                    literal(str(t["ref_count"])),
+                    literal(ref_summary),
                 )
 
             console.print(table)
@@ -211,17 +219,25 @@ def links_bulk_create(
                 arrow = f"{item['source']} --[{item['relation']}]--> {item['target']}"
                 if item["status"] == "created":
                     console.print(
-                        f"  [green]create[/green] {arrow} (target_kb={item['target_kb']})"
+                        markup_line(
+                            "  [green]create[/green] {} (target_kb={})", arrow, item["target_kb"]
+                        )
                     )
                 elif item["status"] == "skipped":
-                    console.print(f"  [dim]skip[/dim] {arrow} (duplicate)")
+                    console.print(markup_line("  [dim]skip[/dim] {} (duplicate)", arrow))
         label = "Dry run" if dry_run else "Bulk create"
         console.print(
-            f"\n[bold]{label}:[/bold] {created} created, {skipped} skipped, {failed} failed"
+            markup_line(
+                "\n[bold]{}:[/bold] {} created, {} skipped, {} failed",
+                label,
+                created,
+                skipped,
+                failed,
+            )
         )
         for item in data["results"]:
             if item["status"] == "failed":
-                console.print(f"  [red]Link {item['index']}: {item['error']}[/red]")
+                console.print(markup_line("  [red]Link {}: {}[/red]", item["index"], item["error"]))
 
     # The batch rule: none failed is done, some of each partial, none done nothing.
     return Outcome.from_counts(
@@ -320,8 +336,11 @@ def links_suggest(
             return
 
         console.print(
-            f"\n[bold]Link suggestions for[/bold] {entry_id}"
-            f" [dim](target KB: {target_kb or kb_name})[/dim]\n"
+            markup_line(
+                "\n[bold]Link suggestions for[/bold] {} [dim](target KB: {})[/dim]\n",
+                entry_id,
+                target_kb or kb_name,
+            )
         )
 
         table = Table(show_lines=False)
@@ -333,11 +352,11 @@ def links_suggest(
 
         for i, c in enumerate(candidates, 1):
             table.add_row(
-                str(i),
-                c["id"],
-                c["title"][:60],
-                c["entry_type"],
-                str(c["score"]),
+                literal(str(i)),
+                literal(c["id"]),
+                literal(c["title"][:60]),
+                literal(c["entry_type"]),
+                literal(str(c["score"])),
             )
 
         console.print(table)
@@ -463,8 +482,12 @@ def links_discover(
 
         target_label = target_kb or "all KBs"
         console.print(
-            f"\n[bold]Unlinked neighbors for[/bold] {entry_id}"
-            f" [dim](searching {target_label}, mode={mode})[/dim]\n"
+            markup_line(
+                "\n[bold]Unlinked neighbors for[/bold] {} [dim](searching {}, mode={})[/dim]\n",
+                entry_id,
+                target_label,
+                mode,
+            )
         )
 
         table = Table(show_lines=False)
@@ -477,12 +500,12 @@ def links_discover(
 
         for i, c in enumerate(candidates, 1):
             table.add_row(
-                str(i),
-                c["kb_name"],
-                c["id"],
-                c["title"][:50],
-                c["entry_type"],
-                str(c["score"]),
+                literal(str(i)),
+                literal(c["kb_name"]),
+                literal(c["id"]),
+                literal(c["title"][:50]),
+                literal(c["entry_type"]),
+                literal(str(c["score"])),
             )
 
         console.print(table)
@@ -587,8 +610,13 @@ def links_batch_suggest(
             return
 
         console.print(
-            f"\n[bold]Cross-KB matches:[/bold] {source_kb} → {target_kb}"
-            f" [dim]({len(pairs)} pairs, mode={mode})[/dim]\n"
+            markup_line(
+                "\n[bold]Cross-KB matches:[/bold] {} → {} [dim]({} pairs, mode={})[/dim]\n",
+                source_kb,
+                target_kb,
+                len(pairs),
+                mode,
+            )
         )
 
         table = Table(show_lines=False)
@@ -600,14 +628,14 @@ def links_batch_suggest(
 
         for i, p in enumerate(pairs, 1):
             table.add_row(
-                str(i),
-                f"{p['source_title'][:35]}",
+                literal(str(i)),
+                markup_line("{}", p["source_title"][:35]),
                 "→",
-                f"{p['target_title'][:35]}",
-                str(p["score"]),
+                markup_line("{}", p["target_title"][:35]),
+                literal(str(p["score"])),
             )
             if i >= 50:
-                table.add_row("", f"... and {len(pairs) - 50} more", "", "", "")
+                table.add_row("", markup_line("... and {} more", len(pairs) - 50), "", "", "")
                 break
 
         console.print(table)
@@ -679,8 +707,11 @@ def links_orphans(
             return
 
         console.print(
-            f"\n[bold]Orphaned entries in[/bold] {kb_name}"
-            f" [dim](importance >= {min_importance})[/dim]\n"
+            markup_line(
+                "\n[bold]Orphaned entries in[/bold] {} [dim](importance >= {})[/dim]\n",
+                kb_name,
+                min_importance,
+            )
         )
 
         table = Table(show_lines=False)
@@ -694,13 +725,13 @@ def links_orphans(
 
         for i, o in enumerate(orphans, 1):
             table.add_row(
-                str(i),
-                o["id"],
-                o["title"][:40],
-                str(o["importance"]),
-                str(o["cross_kb_links"]),
-                str(o["potential_matches"]),
-                str(o["orphan_score"]),
+                literal(str(i)),
+                literal(o["id"]),
+                literal(o["title"][:40]),
+                literal(str(o["importance"])),
+                literal(str(o["cross_kb_links"])),
+                literal(str(o["potential_matches"])),
+                literal(str(o["orphan_score"])),
             )
 
         console.print(table)
@@ -780,8 +811,12 @@ def links_asymmetric(
             return
 
         console.print(
-            f"\n[bold]Asymmetric links between[/bold] {kb_a} and {kb_b}"
-            f" [dim]({len(results)} one-directional)[/dim]\n"
+            markup_line(
+                "\n[bold]Asymmetric links between[/bold] {} and {} [dim]({} one-directional)[/dim]\n",
+                kb_a,
+                kb_b,
+                len(results),
+            )
         )
 
         table = Table(show_lines=False)
@@ -793,11 +828,11 @@ def links_asymmetric(
 
         for i, r in enumerate(results, 1):
             table.add_row(
-                str(i),
-                f"{r['source_title'][:30]}",
-                r["direction"],
-                f"{r['target_title'][:30]}",
-                r["relation"],
+                literal(str(i)),
+                markup_line("{}", r["source_title"][:30]),
+                literal(r["direction"]),
+                markup_line("{}", r["target_title"][:30]),
+                literal(r["relation"]),
             )
 
         console.print(table)

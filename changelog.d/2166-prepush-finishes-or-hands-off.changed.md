@@ -1,1 +1,0 @@
-Tests under scripts/test-affected: the pre-push hook no longer runs the full suite when a change touches `conftest.py` or config: it runs collection, the core set and the selection and leaves the rest to CI; a merge of `dev` is judged by the branch's own change; Postgres tests skip when no server answers (#2166).

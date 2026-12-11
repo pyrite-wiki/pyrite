@@ -1117,7 +1117,7 @@ _RECORDS_REFUSED = {
 _WRITES_REFUSED = frozenset(
     {"set_setting", "delete_setting", "upsert_user", "get_local_user", "insert_new_kb",
      "unregister_kb", "update_kb_default_role", "merge_registered_kbs", "register_repo",
-     "add_workspace_repo", "delete_repo", "remove_workspace_repo", "link_kb_to_repo",
+     "insert_new_repo", "add_workspace_repo", "delete_repo", "delete_repo_by_id", "remove_workspace_repo", "link_kb_to_repo",
      "set_repo_upstream", "update_repo_synced", "update_workspace_role", "transaction",
      "_init_connection", "_run_migrations", "_create_plugin_tables",
      "_create_table_from_def", "_record_private_policy", "_prepare_schema",

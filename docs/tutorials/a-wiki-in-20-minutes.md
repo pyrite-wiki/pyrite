@@ -23,12 +23,12 @@ Each step is one command block or one prompt, then what you should see, then wha
 ### 1. Install Pyrite
 
 ```bash
-pip install "pyrite[cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
+pip install "pyrite[cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"
 pyrite --version
 ```
 
 ```text
-0.26.5
+0.27.0
 ```
 
 If `pip` refuses to install into your system Python, make a virtual environment first (`python3 -m venv .venv`, then `source .venv/bin/activate`) and run the block again.

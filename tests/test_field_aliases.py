@@ -495,13 +495,8 @@ class TestValidateFindings:
         # not a kb.yaml declaration, so only the operator's own fields count.
         assert field_aliases_findings(KBSchema.from_dict({})) == []
 
-    def test_schema_validate_reports_it(self, tmp_path):
-        from unittest.mock import patch
-
-        from typer.testing import CliRunner
-
-        from pyrite.cli import app
-        from pyrite.config import KBConfig, PyriteConfig, Settings
+    def test_schema_validate_reports_it(self, cli_world, tmp_path):
+        from pyrite.config import KBConfig
 
         kb = tmp_path / "kb"
         kb.mkdir()
@@ -510,8 +505,6 @@ class TestValidateFindings:
         )
         entry = kb / "x.md"
         entry.write_text("---\nid: x\ntitle: X\ntype: note\n---\nbody\n")
-        config = PyriteConfig(knowledge_bases=[], settings=Settings(index_path=tmp_path / "i.db"))
-        config._db_kb_cache["t"] = KBConfig(name="t", path=kb, kb_type="generic")
-        with patch("pyrite.config.load_config", return_value=config):
-            result = CliRunner().invoke(app, ["schema", "validate", str(entry)])
+        world = cli_world(kbs=[KBConfig(name="t", path=kb, kb_type="generic")])
+        result = world.cli("schema", "validate", str(entry))
         assert "lead" in result.output and "field_aliases" in result.output, result.output

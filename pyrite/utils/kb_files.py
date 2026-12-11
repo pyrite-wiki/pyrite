@@ -385,6 +385,10 @@ RemovalState = (
     | tuple[Literal["name"], int, int, int, int, int, int, int]
     | None
 )
+#: Told of each name a write itself created: ``(path under the root as the KB
+#: names it, "folder" | "file")``. The record an undo may trust: a name found
+#: taken, or made by another writer meanwhile, is never reported.
+OnCreate = Callable[[Path, str], None]
 
 
 def _removal_state(d: Folder, name: str) -> RemovalState:
@@ -714,6 +718,11 @@ class Folder:
     def unlink(self, name: str) -> None:
         os.unlink(self._p(name), **self._at(name))
 
+    def rmdir(self, name: str) -> None:
+        """Remove the empty folder ``name`` (never a link: ``rmdir`` of one
+        is ENOTDIR)."""
+        os.rmdir(self._p(name), **self._at(name))
+
     def remove(self, name: str) -> None:
         with contextlib.suppress(FileNotFoundError):
             self.unlink(name)
@@ -794,17 +803,28 @@ class KBFiles:
 
     # -- opening beneath the root ---------------------------------------------
 
-    def _open_dir(self, parts: tuple[str, ...], *, create: bool = False) -> int:
+    def _open_dir(
+        self,
+        parts: tuple[str, ...],
+        *,
+        create: bool = False,
+        on_create: OnCreate | None = None,
+    ) -> int:
         fd = os.open(self.real_root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
-            for name in parts:
+            for i, name in enumerate(parts):
                 try:
                     nfd = os.open(name, os.O_RDONLY | _DIR_FLAGS, dir_fd=fd)
                 except FileNotFoundError:
                     if not create:
                         raise
-                    with contextlib.suppress(FileExistsError):
+                    try:
                         os.mkdir(name, 0o777, dir_fd=fd)
+                    except FileExistsError:
+                        pass  # made by another writer meanwhile: not this call's
+                    else:
+                        if on_create is not None:
+                            on_create(self.root.joinpath(*parts[: i + 1]), "folder")
                     nfd = os.open(name, os.O_RDONLY | _DIR_FLAGS, dir_fd=fd)
                 except OSError as e:
                     if e.errno in (errno.ELOOP, errno.ENOTDIR):
@@ -818,9 +838,25 @@ class KBFiles:
             os.close(fd)
             raise
 
+    def _make_levels(self, parts: tuple[str, ...], on_create: OnCreate | None) -> None:
+        """Off POSIX: make each missing folder of ``parts`` under the real
+        root, reporting each this call made (``on_create``)."""
+        for i in range(len(parts)):
+            try:
+                Path(self.real_root, *parts[: i + 1]).mkdir()
+            except FileExistsError:
+                continue
+            if on_create is not None:
+                on_create(self.root.joinpath(*parts[: i + 1]), "folder")
+
     @contextlib.contextmanager
     def folder(
-        self, path: str | os.PathLike[str], *, named: bool = False, create: bool = False
+        self,
+        path: str | os.PathLike[str],
+        *,
+        named: bool = False,
+        create: bool = False,
+        on_create: OnCreate | None = None,
     ) -> Iterator[tuple[Folder, str]]:
         """``path``'s folder, opened beneath the root without following a
         link, and the file's name in it: the resolved file (a link inside
@@ -834,10 +870,10 @@ class KBFiles:
         real = Path(self.real_root, *rel)
         if not _HAS_DIR_FD:
             if create:
-                real.mkdir(parents=True, exist_ok=True)
+                self._make_levels(rel, on_create)
             yield Folder(None, real, rel), parts[-1]
             return
-        fd = self._open_dir(rel, create=create)
+        fd = self._open_dir(rel, create=create, on_create=on_create)
         try:
             yield Folder(fd, real, rel), parts[-1]
         finally:
@@ -913,18 +949,56 @@ class KBFiles:
             raise KBPresenceUnknownError() from e
         return True
 
-    def make_dirs(self, path: str | os.PathLike[str]) -> None:
+    def not_a_folder(self, path: str | os.PathLike[str]) -> str | None:
+        """The first name on ``path`` (below the root, as the KB names it)
+        that is there and is not a folder, KB-relative, or None when every
+        name on it is a folder or absent: what ``make_dirs(path)`` would fail
+        on, decided before anything is written. A link inside the KB counts
+        as what it points at, as ``make_dirs`` writes through it (a dangling
+        one is absent: ``make_dirs`` makes its target). Call it on a path
+        ``contains`` accepted.
+
+        A name the OS will not resolve to anything because of what it is
+        is named too: a link whose target passes through a file (ENOTDIR;
+        a file standing where a folder is named on the way is caught one
+        step earlier, as itself) and a link loop (ELOOP). A name no file
+        can have (ENAMETOOLONG) is absent, as for ``present``. Where the OS
+        will not say for any other reason (a folder this process cannot
+        search, an I/O error), the answer is ``KBPresenceUnknownError``, as
+        for ``present``."""
+        p = Path(path)
+        parts = p.relative_to(self.root).parts if p.is_absolute() else p.parts
+        here = self.root
+        for i, name in enumerate(parts):
+            here = here / name
+            try:
+                st = os.stat(here)
+            except OSError as e:
+                if e.errno in (errno.ENOENT, errno.ENAMETOOLONG):
+                    return None
+                if e.errno in (errno.ENOTDIR, errno.ELOOP):
+                    return "/".join(parts[: i + 1])
+                raise KBPresenceUnknownError() from e
+            if not stat.S_ISDIR(st.st_mode):
+                return "/".join(parts[: i + 1])
+        return None
+
+    def make_dirs(self, path: str | os.PathLike[str], *, on_create: OnCreate | None = None) -> None:
         """Make the folder ``path`` and any missing folders above it,
         beneath the root, each opened without following a link
         (``_open_dir(create=True)``, as a write makes a file's folder). A
         path that resolves outside the root, or a folder on the way swapped
         for a link, is ``KBFileOutsideRootError`` and nothing is made,
-        whatever lies outside."""
+        whatever lies outside.
+
+        ``on_create(path, "folder")`` is called for each folder this call
+        itself made, as soon as it is made (before anything else can fail):
+        never for one already there, or made by another writer meanwhile."""
         parts = self._rel_resolved(path)
         if not _HAS_DIR_FD:
-            Path(self.real_root, *parts).mkdir(parents=True, exist_ok=True)
+            self._make_levels(parts, on_create)
             return
-        os.close(self._open_dir(parts, create=True))
+        os.close(self._open_dir(parts, create=True, on_create=on_create))
 
     # -- the write rules ----------------------------------------------------
 
@@ -995,6 +1069,7 @@ class KBFiles:
         expect_folder: tuple[int, int] | None = None,
         in_place: bool = True,
         lock_timeout: float = LOCK_TIMEOUT,
+        on_create: OnCreate | None = None,
     ) -> bool:
         """Replace (or, with ``expect=ABSENT``, create) the file at ``path``
         with ``data``, inside the root; return whether it ran under the lock.
@@ -1010,6 +1085,10 @@ class KBFiles:
         ``in_place=False``: never fall back to writing the file in place; a
         temp file that cannot be made, or given the original's owner and
         group, is a refusal (the ``OSError``, ``OwnerNotKeptError``) instead.
+        ``on_create(path, kind)``: called for each folder this call made on
+        the way (``"folder"``) and, with ``ABSENT``, for the file once this
+        call has published it (``"file"``), before anything after can fail;
+        never for a name the exclusive create found taken.
         """
         if (
             expect is not None
@@ -1022,7 +1101,7 @@ class KBFiles:
         if expect is not None:
             check_timeout(lock_timeout)
         creating = expect is ABSENT
-        with self.folder(path, create=creating) as (d, name):
+        with self.folder(path, create=creating, on_create=on_create) as (d, name):
             if expect_folder is not None and d.fd is not None:
                 here = os.fstat(d.fd)
                 if (here.st_dev, here.st_ino) != expect_folder:
@@ -1040,6 +1119,8 @@ class KBFiles:
                         raise FileExistsError(d.label(name))
                     assert tmp is not None  # a new file: write_temp raises rather than None
                     d.link_exclusive(tmp, d, name)
+                    if on_create is not None:
+                        on_create(self.root.joinpath(*d.rel, name), "file")
                     return
                 if st is not None:
                     self._refuse_unwritable(d, name, st)
@@ -1217,6 +1298,21 @@ class KBFiles:
             for d, _, _ in opened:
                 d.fsync()
             return locked
+
+    def remove_empty_folder(self, path: str | os.PathLike[str]) -> bool:
+        """Remove the folder named ``path`` if it is still an empty folder,
+        beneath the root, opened without following a link; whether it was
+        removed. A name that is gone, holds anything, or is not a folder (a
+        link to one included) is left as it is: the undo of a folder this
+        process made, which takes nothing that arrived since."""
+        try:
+            with self.folder(path, named=True) as (d, name):
+                d.rmdir(name)
+        except OSError as e:
+            if e.errno in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR):
+                return False
+            raise
+        return True
 
     def unlink(self, path: str | os.PathLike[str], *, missing_ok: bool = True) -> None:
         """Remove the name ``path`` (a link as a link), inside the root."""

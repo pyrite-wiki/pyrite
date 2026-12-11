@@ -7,9 +7,17 @@ from typing import TYPE_CHECKING
 
 import typer
 from rich.table import Table
+from rich.text import Text
 
 from pyrite.cli.context import require_kb
-from pyrite.cli.output import cli_console, output_format_choice, path_line
+from pyrite.cli.output import (
+    cli_console,
+    emit,
+    literal,
+    markup_line,
+    output_format_choice,
+    path_line,
+)
 from pyrite.cli.search_commands import _iso_date
 from pyrite.config import load_config
 from pyrite.exceptions import QueryTooLongError
@@ -133,11 +141,11 @@ def timeline(
 
         for e in result["events"]:
             table.add_row(
-                e.get("date", ""),
-                e.get("type", ""),
-                e.get("title", ""),
-                str(e.get("importance", "")),
-                ", ".join(e.get("actors", [])),
+                literal(e.get("date", "")),
+                literal(e.get("type", "")),
+                literal(e.get("title", "")),
+                literal(str(e.get("importance", ""))),
+                literal(", ".join(e.get("actors", []))),
             )
         console.print(table)
     finally:
@@ -185,7 +193,12 @@ def entities(
         table.add_column("Imp", justify="right")
 
         for e in result["entities"]:
-            table.add_row(e["id"], e["type"], e["title"], str(e["importance"]))
+            table.add_row(
+                literal(e["id"]),
+                literal(e["type"]),
+                literal(e["title"]),
+                literal(str(e["importance"])),
+            )
         console.print(table)
     finally:
         db.close()
@@ -239,11 +252,11 @@ def sources(
 
         for s in result["sources"]:
             table.add_row(
-                s["id"],
-                s["reliability"],
-                s.get("classification", ""),
-                s["title"],
-                s.get("date", ""),
+                literal(s["id"]),
+                literal(s["reliability"]),
+                literal(s.get("classification", "")),
+                literal(s["title"]),
+                literal(s.get("date", "")),
             )
         console.print(table)
     finally:
@@ -296,12 +309,12 @@ def claims(
 
         for c in result["claims"]:
             table.add_row(
-                c["id"],
-                c["claim_status"],
-                c["confidence"],
-                c["title"],
-                str(c["evidence_count"]),
-                str(c["importance"]),
+                literal(c["id"]),
+                literal(c["claim_status"]),
+                literal(c["confidence"]),
+                literal(c["title"]),
+                literal(str(c["evidence_count"])),
+                literal(str(c["importance"])),
             )
         console.print(table)
     finally:
@@ -326,23 +339,23 @@ def network(
             return
 
         if "error" in result:
-            console.print(f"[red]Error:[/red] {result['error']}")
+            console.print(markup_line("[red]Error:[/red] {}", result["error"]))
             raise typer.Exit(1)
 
-        console.print(f"[bold]{result['center']['title']}[/bold] ({entry_id})")
+        console.print(markup_line("[bold]{}[/bold] ({})", result["center"]["title"], entry_id))
         console.print()
 
         if result["outlinks"]:
             console.print("[green]Outlinks:[/green]")
             for link in result["outlinks"]:
-                console.print(f"  → {link}")
+                console.print(markup_line("  → {}", link))
         else:
             console.print("[dim]No outlinks[/dim]")
 
         if result["backlinks"]:
             console.print("[green]Backlinks:[/green]")
             for link in result["backlinks"]:
-                console.print(f"  ← {link}")
+                console.print(markup_line("  ← {}", link))
         else:
             console.print("[dim]No backlinks[/dim]")
     finally:
@@ -367,34 +380,38 @@ def evidence_chain(
             return
 
         if "error" in result:
-            console.print(f"[red]Error:[/red] {result['error']}")
+            console.print(markup_line("[red]Error:[/red] {}", result["error"]))
             raise typer.Exit(1)
 
         claim = result["claim"]
-        console.print(f"[bold]Claim:[/bold] {claim['title']}")
-        console.print(f"  Assertion: {claim['assertion']}")
-        console.print(f"  Status: {claim['claim_status']}  Confidence: {claim['confidence']}")
+        console.print(markup_line("[bold]Claim:[/bold] {}", claim["title"]))
+        console.print(markup_line("  Assertion: {}", claim["assertion"]))
+        console.print(
+            markup_line("  Status: {}  Confidence: {}", claim["claim_status"], claim["confidence"])
+        )
         console.print()
 
         if result["evidence_chain"]:
             console.print("[green]Evidence Chain:[/green]")
             for ev in result["evidence_chain"]:
                 if ev.get("status") == "missing":
-                    console.print(f"  [red]✗[/red] {ev['evidence_id']} — missing")
+                    console.print(markup_line("  [red]✗[/red] {} — missing", ev["evidence_id"]))
                 else:
                     source = ev.get("source_document")
                     source_info = (
-                        f" → {source['title']} ({source['reliability']})"
+                        markup_line(" → {} ({})", source["title"], source["reliability"])
                         if source
-                        else " → [dim]no source[/dim]"
+                        else Text.from_markup(" → [dim]no source[/dim]")
                     )
-                    console.print(f"  ✓ {ev['title']} ({ev['evidence_type']}){source_info}")
+                    console.print(
+                        markup_line("  ✓ {} ({}){}", ev["title"], ev["evidence_type"], source_info)
+                    )
 
         if result["gaps"]:
             console.print()
             console.print("[yellow]Gaps:[/yellow]")
             for gap in result["gaps"]:
-                console.print(f"  ⚠ {gap}")
+                console.print(markup_line("  ⚠ {}", gap))
     finally:
         db.close()
 
@@ -426,7 +443,10 @@ def qa_report(
         score = result["quality_score"]
         score_color = "green" if score >= 70 else "yellow" if score >= 40 else "red"
         console.print(
-            f"[bold]Investigation Quality Score: [{score_color}]{score}/100[/{score_color}][/bold]"
+            markup_line(
+                f"[bold]Investigation Quality Score: [{score_color}]{{}}/100[/{score_color}][/bold]",
+                score,
+            )
         )
         console.print()
 
@@ -437,23 +457,29 @@ def qa_report(
         table.add_column("Tier")
         table.add_column("Count", justify="right")
         for tier in ("high", "medium", "low", "unknown"):
-            table.add_row(tier, str(tiers[tier]))
-        table.add_row("[bold]Total[/bold]", f"[bold]{tiers['total']}[/bold]")
+            table.add_row(literal(tier), literal(str(tiers[tier])))
+        table.add_row("[bold]Total[/bold]", markup_line("[bold]{}[/bold]", tiers["total"]))
         console.print(table)
-        console.print(f"  High-reliability: {tiers['high_pct']}%")
+        console.print(markup_line("  High-reliability: {}%", tiers["high_pct"]))
         console.print()
 
         # Claims
         claims = result["claims"]
         console.print("[bold]Claims:[/bold]")
-        console.print(f"  Total: {claims['total']}")
+        console.print(markup_line("  Total: {}", claims["total"]))
         console.print(
-            f"  With evidence: {claims['total'] - claims['orphans']} ({claims['coverage_pct']}%)"
+            markup_line(
+                "  With evidence: {} ({}%)",
+                claims["total"] - claims["orphans"],
+                claims["coverage_pct"],
+            )
         )
-        console.print(f"  Orphans (no evidence): {claims['orphans']}")
-        console.print(f"  Disputed/retracted: {claims['disputed_ratio']}%")
+        console.print(markup_line("  Orphans (no evidence): {}", claims["orphans"]))
+        console.print(markup_line("  Disputed/retracted: {}%", claims["disputed_ratio"]))
         console.print(
-            f"  Unverified, not updated in {stale_days} days: {claims['stale_unverified']}"
+            markup_line(
+                "  Unverified, not updated in {} days: {}", stale_days, claims["stale_unverified"]
+            )
         )
         console.print()
 
@@ -461,14 +487,14 @@ def qa_report(
             console.print("[bold]Confidence Distribution:[/bold]")
             for level in ("high", "medium", "low"):
                 count = claims["confidence"].get(level, 0)
-                console.print(f"  {level}: {count}")
+                console.print(markup_line("  {}: {}", level, count))
             console.print()
 
         # Warnings
         if result["warnings"]:
             console.print("[bold yellow]Warnings:[/bold yellow]")
             for w in result["warnings"]:
-                console.print(f"  ⚠ {w}")
+                console.print(markup_line("  ⚠ {}", w))
         else:
             console.print("[green]No warnings.[/green]")
     finally:
@@ -531,17 +557,32 @@ def search_all(
                 console.print("[dim]No results found.[/dim]")
                 return
 
-            console.print(f"[bold]Cross-KB Entity Correlation ({len(correlated)} entities)[/bold]")
+            console.print(
+                markup_line(
+                    "[bold]Cross-KB Entity Correlation ({} entities)[/bold]", len(correlated)
+                )
+            )
             console.print()
             for group in correlated:
                 kb_label = (
-                    f"[green]{group['kb_count']} KBs[/green]" if group["kb_count"] > 1 else "1 KB"
+                    markup_line("[green]{} KBs[/green]", group["kb_count"])
+                    if group["kb_count"] > 1
+                    else "1 KB"
                 )
                 console.print(
-                    f"  [bold]{group['title']}[/bold]  ({kb_label}, importance: {group['max_importance']})"
+                    markup_line(
+                        "  [bold]{}[/bold]  ({}, importance: {})",
+                        group["title"],
+                        kb_label,
+                        group["max_importance"],
+                    )
                 )
                 for app in group["appearances"]:
-                    console.print(f"    - {app['kb_name']}: {app['id']} ({app['entry_type']})")
+                    console.print(
+                        markup_line(
+                            "    - {}: {} ({})", app["kb_name"], app["id"], app["entry_type"]
+                        )
+                    )
                 console.print()
             return
 
@@ -553,10 +594,16 @@ def search_all(
             console.print("[dim]No results found.[/dim]")
             return
 
-        console.print(f'[bold]Cross-KB Search: "{query}" ({result["total_count"]} results)[/bold]')
+        console.print(
+            markup_line(
+                '[bold]Cross-KB Search: "{}" ({} results)[/bold]', query, result["total_count"]
+            )
+        )
         console.print()
         for group in result["groups"]:
-            console.print(f"[green]{group['kb_name']}[/green] ({group['count']} results)")
+            console.print(
+                markup_line("[green]{}[/green] ({} results)", group["kb_name"], group["count"])
+            )
             table = Table(show_header=True)
             table.add_column("ID", style="cyan")
             table.add_column("Type", style="dim")
@@ -564,10 +611,10 @@ def search_all(
             table.add_column("Imp", justify="right")
             for r in group["results"]:
                 table.add_row(
-                    r.get("id", ""),
-                    r.get("entry_type", ""),
-                    r.get("title", ""),
-                    str(r.get("importance", "")),
+                    literal(r.get("id", "")),
+                    literal(r.get("entry_type", "")),
+                    literal(r.get("title", "")),
+                    literal(str(r.get("importance", ""))),
                 )
             console.print(table)
             console.print()
@@ -616,15 +663,15 @@ def start_investigation(
             return
 
         if "error" in result:
-            console.print(f"[red]Error:[/red] {result['error']}")
+            console.print(markup_line("[red]Error:[/red] {}", result["error"]))
             raise typer.Exit(1)
 
-        console.print(f"[green]Created investigation:[/green] {result['created']}")
-        console.print(f"  Title: {result['title']}")
+        console.print(markup_line("[green]Created investigation:[/green] {}", result["created"]))
+        console.print(markup_line("  Title: {}", result["title"]))
         if result.get("entities_created"):
-            console.print(f"  Initial entities: {len(result['entities_created'])}")
+            console.print(markup_line("  Initial entities: {}", len(result["entities_created"])))
             for ent in result["entities_created"]:
-                console.print(f"    - {ent['title']} ({ent['type']})")
+                console.print(markup_line("    - {} ({})", ent["title"], ent["type"]))
     finally:
         db.close()
 
@@ -650,24 +697,24 @@ def investigation_status(
             typer.echo(json_mod.dumps(result, indent=2))
             return
 
-        console.print(f"[bold]Investigation Status: {kb_name}[/bold]")
+        console.print(markup_line("[bold]Investigation Status: {}[/bold]", kb_name))
         console.print()
-        console.print(f"  Entities: {result['entity_count']}")
-        console.print(f"  Events:   {result['event_count']}")
-        console.print(f"  Claims:   {result['claim_count']}")
-        console.print(f"  Sources:  {result['source_count']}")
+        console.print(markup_line("  Entities: {}", result["entity_count"]))
+        console.print(markup_line("  Events:   {}", result["event_count"]))
+        console.print(markup_line("  Claims:   {}", result["claim_count"]))
+        console.print(markup_line("  Sources:  {}", result["source_count"]))
         console.print()
 
         if result["claim_breakdown"]:
             console.print("[bold]Claim Breakdown:[/bold]")
             for status, count in sorted(result["claim_breakdown"].items()):
-                console.print(f"  {status}: {count}")
+                console.print(markup_line("  {}: {}", status, count))
             console.print()
 
         if result["unverified_claims"]:
             console.print("[yellow]Unverified Claims Needing Attention:[/yellow]")
             for c in result["unverified_claims"]:
-                console.print(f"  - {c['title']} (importance: {c['importance']})")
+                console.print(markup_line("  - {} (importance: {})", c["title"], c["importance"]))
         else:
             console.print("[green]No unverified claims.[/green]")
     finally:
@@ -698,33 +745,43 @@ def ownership_chain(
             return
 
         entity = result["entity"]
-        console.print(f"[bold]Ownership Analysis: {entity['title']}[/bold] ({entity['id']})")
+        console.print(
+            markup_line("[bold]Ownership Analysis: {}[/bold] ({})", entity["title"], entity["id"])
+        )
         console.print()
 
         if not result["chains"]:
             console.print("[dim]No ownership chains found.[/dim]")
             return
 
-        console.print(f"[green]Ownership Chains ({len(result['chains'])}):[/green]")
+        console.print(markup_line("[green]Ownership Chains ({}):[/green]", len(result["chains"])))
         for i, chain in enumerate(result["chains"], 1):
             path_str = " -> ".join(
                 f"{n['title']} ({n['percentage']}%)" for n in reversed(chain["path"])
             )
             # Keep the entity-title chain literal, just like a filesystem path.
-            console.print(path_line(f"  {i}. ", path_str, f" -> {entity['title']}"))
-            console.print(f"     Effective ownership: {chain['effective_percentage']:.1f}%")
+            console.print(
+                path_line(
+                    markup_line("  {}. ", i), path_str, markup_line(" -> {}", entity["title"])
+                )
+            )
+            console.print(
+                markup_line(
+                    "     Effective ownership: {}%", format(chain["effective_percentage"], ".1f")
+                )
+            )
         console.print()
 
         if result["beneficial_owners"]:
             console.print("[green]Beneficial Owners:[/green]")
             for bo in result["beneficial_owners"]:
-                console.print(f"  - {bo['title']} ({bo['id']})")
+                console.print(markup_line("  - {} ({})", bo["title"], bo["id"]))
             console.print()
 
         if result["shell_indicators"]:
             console.print("[yellow]Shell Company Indicators:[/yellow]")
             for s in result["shell_indicators"]:
-                console.print(f"  ! {s['title']} ({s['id']})")
+                console.print(markup_line("  ! {} ({})", s["title"], s["id"]))
     finally:
         db.close()
 
@@ -774,8 +831,10 @@ def money_flow(
             return
 
         entity = result["entity"]
-        console.print(f"[bold]Money Flow: {entity['title']}[/bold] ({entity['id']})")
-        console.print(f"  Direction: {result['direction']}")
+        console.print(
+            markup_line("[bold]Money Flow: {}[/bold] ({})", entity["title"], entity["id"])
+        )
+        console.print(markup_line("  Direction: {}", result["direction"]))
         console.print()
 
         if not result["flows"] and not result["circular_flows"]:
@@ -793,7 +852,9 @@ def money_flow(
                 for step in flow["path"]:
                     amt = step.get("amount", "?")
                     path_parts.append(f"{step['title']} ({amt})")
-                table.add_row(str(i), " → ".join(path_parts), flow["total_amount"])
+                table.add_row(
+                    literal(str(i)), literal(" → ".join(path_parts)), literal(flow["total_amount"])
+                )
             console.print(table)
 
         if result["circular_flows"]:
@@ -805,7 +866,12 @@ def money_flow(
                     amt = step.get("amount", "?")
                     path_parts.append(f"{step['title']} ({amt})")
                 console.print(
-                    f"  {i}. {' → '.join(path_parts)} → [red]BACK TO {entity['title']}[/red]"
+                    markup_line(
+                        "  {}. {} → [red]BACK TO {}[/red]",
+                        i,
+                        " → ".join(path_parts),
+                        entity["title"],
+                    )
                 )
 
         # Also show aggregate summary
@@ -817,15 +883,25 @@ def money_flow(
                 console.print("  [red]Outflows:[/red]")
                 for o in agg["outflows"]:
                     console.print(
-                        f"    → {o['counterparty']['title']}: {o['total']} ({o['count']} txn(s))"
+                        markup_line(
+                            "    → {}: {} ({} txn(s))",
+                            o["counterparty"]["title"],
+                            o["total"],
+                            o["count"],
+                        )
                     )
             if agg["inflows"]:
                 console.print("  [green]Inflows:[/green]")
                 for i in agg["inflows"]:
                     console.print(
-                        f"    ← {i['counterparty']['title']}: {i['total']} ({i['count']} txn(s))"
+                        markup_line(
+                            "    ← {}: {} ({} txn(s))",
+                            i["counterparty"]["title"],
+                            i["total"],
+                            i["count"],
+                        )
                     )
-            console.print(f"  Net flow: {agg['net_flow']}")
+            console.print(markup_line("  Net flow: {}", agg["net_flow"]))
     finally:
         db.close()
 
@@ -868,14 +944,18 @@ def export_pack(
         if fmt == "markdown":
             content = export_as_markdown(pack)
         else:
-            content = export_as_json(pack)
+            # On stdout, json escapes every control character (DEL and C1
+            # among them) as every other `--format json` output does: the same
+            # document, nothing a terminal acts on. The -o file is unchanged.
+            content = export_as_json(pack, ascii_only=not output)
 
         if output:
             with open(output, "w") as f:
                 f.write(content)
             console.print(path_line("Exported to ", output, style="green"))
         else:
-            console.print(content)
+            # A pre-formatted document: json as written, markdown inert.
+            emit(content, fmt)
     finally:
         db.close()
 
@@ -963,7 +1043,12 @@ def bulk_edges(
             console.print("[bold]Dry run — no entries created[/bold]")
 
         console.print(
-            f"  Created: {result['created']}  Skipped: {result['skipped']}  Errors: {result['errors']}"
+            markup_line(
+                "  Created: {}  Skipped: {}  Errors: {}",
+                result["created"],
+                result["skipped"],
+                result["errors"],
+            )
         )
 
         if result["entries"]:
@@ -981,10 +1066,10 @@ def bulk_edges(
                     "would_create": "dim",
                 }.get(e["status"], "")
                 table.add_row(
-                    e.get("id") or "-",
-                    e.get("type", ""),
-                    e.get("title") or "-",
-                    f"[{status_style}]{e['status']}[/{status_style}]",
+                    literal(e.get("id") or "-"),
+                    literal(e.get("type", "")),
+                    literal(e.get("title") or "-"),
+                    markup_line(f"[{status_style}]{{}}[/{status_style}]", e["status"]),
                 )
             console.print(table)
         exit_unless_whole(result["errors"], result["created"] + result["skipped"])
@@ -1068,11 +1153,19 @@ def ftm_import(
             console.print("[bold]Dry run — no entries imported[/bold]")
 
         console.print(
-            f"  Imported: {result['imported']}  Skipped: {result['skipped']}  Unmapped: {result['unmapped']}  Errors: {result['errors']}"
+            markup_line(
+                "  Imported: {}  Skipped: {}  Unmapped: {}  Errors: {}",
+                result["imported"],
+                result["skipped"],
+                result["unmapped"],
+                result["errors"],
+            )
         )
 
         if result["unmapped_schemas"]:
-            console.print(f"  Unmapped schemas: {', '.join(result['unmapped_schemas'])}")
+            console.print(
+                markup_line("  Unmapped schemas: {}", ", ".join(result["unmapped_schemas"]))
+            )
 
         if result["entries"]:
             table = Table(title="Import Results")
@@ -1089,10 +1182,10 @@ def ftm_import(
                     "would_import": "dim",
                 }.get(e["status"], "")
                 table.add_row(
-                    e.get("id", ""),
-                    e.get("type", ""),
-                    e.get("title", ""),
-                    f"[{status_style}]{e['status']}[/{status_style}]",
+                    literal(e.get("id", "")),
+                    literal(e.get("type", "")),
+                    literal(e.get("title", "")),
+                    markup_line(f"[{status_style}]{{}}[/{status_style}]", e["status"]),
                 )
             console.print(table)
         exit_unless_whole(result["errors"], result["imported"] + result["skipped"])
@@ -1132,7 +1225,11 @@ def ftm_export(
             with open(output, "w") as f:
                 f.write(json_output)
                 f.write("\n")
-            console.print(path_line(f"Exported {len(result)} entities to ", output, style="green"))
+            console.print(
+                path_line(
+                    markup_line("Exported {} entities to ", len(result)), output, style="green"
+                )
+            )
         else:
             sys.stdout.write(json_output)
             sys.stdout.write("\n")
@@ -1203,20 +1300,24 @@ def promote_claim(
             return
 
         if "error" in result:
-            console.print(f"[red]Error:[/red] {result['error']}")
+            console.print(markup_line("[red]Error:[/red] {}", result["error"]))
             raise typer.Exit(1)
 
         if dry_run:
             console.print("[bold]Dry run — no entry created[/bold]")
             proposed = result["proposed"]
-            console.print(f"  Entry ID: {proposed['entry_id']}")
-            console.print(f"  Title: {proposed['title']}")
-            console.print(f"  Type: {proposed['edge_type']}")
-            console.print(f"  Sourced from: {proposed['sourced_from']}")
+            console.print(markup_line("  Entry ID: {}", proposed["entry_id"]))
+            console.print(markup_line("  Title: {}", proposed["title"]))
+            console.print(markup_line("  Type: {}", proposed["edge_type"]))
+            console.print(markup_line("  Sourced from: {}", proposed["sourced_from"]))
         else:
-            console.print(f"[green]Created[/green] {result['edge_type']} edge: {result['created']}")
-            console.print(f"  Title: {result['title']}")
-            console.print(f"  Source claim: {result['source_claim']}")
+            console.print(
+                markup_line(
+                    "[green]Created[/green] {} edge: {}", result["edge_type"], result["created"]
+                )
+            )
+            console.print(markup_line("  Title: {}", result["title"]))
+            console.print(markup_line("  Source claim: {}", result["source_claim"]))
     finally:
         db.close()
 
@@ -1262,29 +1363,46 @@ def dedup(
             console.print("[dim]No duplicate entities found.[/dim]")
             return
 
-        console.print(f"[bold]Duplicate Entity Groups ({len(groups)})[/bold]")
+        console.print(markup_line("[bold]Duplicate Entity Groups ({})[/bold]", len(groups)))
         console.print()
 
         for i, group in enumerate(groups, 1):
             canonical = group["canonical"]
             console.print(
-                f"  [bold]{i}. {canonical['title']}[/bold]"
-                f"  (canonical: {canonical['id']} @ {canonical['kb_name']})"
+                markup_line(
+                    "  [bold]{}. {}[/bold]  (canonical: {} @ {})",
+                    i,
+                    canonical["title"],
+                    canonical["id"],
+                    canonical["kb_name"],
+                )
             )
             for dup in group["duplicates"]:
                 conf_pct = f"{dup['confidence'] * 100:.0f}%"
                 console.print(
-                    f"     - {dup['title']} ({dup['id']} @ {dup['kb_name']}) "
-                    f"[{dup['match_type']}, {conf_pct}]"
+                    markup_line(
+                        "     - {} ({} @ {}) \\[{}, {}]",
+                        dup["title"],
+                        dup["id"],
+                        dup["kb_name"],
+                        dup["match_type"],
+                        conf_pct,
+                    )
                 )
             console.print()
 
         if link:
             linked_total = _auto_link_groups(db, groups, dry_run=dry_run)
             if dry_run:
-                console.print(f"[dim]Dry run: would link {linked_total} duplicate pair(s).[/dim]")
+                console.print(
+                    markup_line(
+                        "[dim]Dry run: would link {} duplicate pair(s).[/dim]", linked_total
+                    )
+                )
             else:
-                console.print(f"[green]Linked {linked_total} duplicate pair(s).[/green]")
+                console.print(
+                    markup_line("[green]Linked {} duplicate pair(s).[/green]", linked_total)
+                )
     finally:
         db.close()
 

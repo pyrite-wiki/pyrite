@@ -804,9 +804,14 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "written; a file that did not load never reaches a save",
     ),
     "pyrite/cli/__init__.py::generate_readme_cmd": (NOT_ENTRY, "writes the KB's README.md"),
-    "pyrite/services/kb_registry_service.py::KBRegistryService._apply_preset": (
+    "pyrite/services/kb_registry_service.py::_Created.write_new": (
         NOT_ENTRY,
-        "creates a new KB's kb.yaml (expect=ABSENT)",
+        "creates a new KB's kb.yaml and _templates files for _apply_preset (expect=ABSENT)",
+    ),
+    "pyrite/services/kb_registry_service.py::_Created.undo": (
+        NOT_ENTRY,
+        "removes the kb.yaml and _templates files this registration created, only while "
+        "their bytes are the ones written",
     ),
     "pyrite/services/schema_service.py::SchemaService._save_kb_yaml": (
         NOT_ENTRY,

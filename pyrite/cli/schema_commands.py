@@ -8,8 +8,9 @@ from typing import Any
 
 import typer
 from rich.table import Table
+from rich.text import Text
 
-from pyrite.cli.output import cli_console, path_line
+from pyrite.cli.output import cli_console, literal, markup_line, path_line
 
 from ..exceptions import KBReadOnlyError
 from ..utils.errors import cli_error, cli_error_from, exit_unless_whole
@@ -302,12 +303,12 @@ def schema_diff(
             )
 
         if not kb_config.kb_yaml_path.exists():
-            console.print(f"[yellow]No kb.yaml found for '{kb_name}'[/yellow]")
+            console.print(markup_line("[yellow]No kb.yaml found for '{}'[/yellow]", kb_name))
             raise typer.Exit(1)
 
         schema = kb_config.kb_schema
-        console.print(f"[bold]Schema for KB '{kb_name}'[/bold]")
-        console.print(f"[dim]Schema version: {schema.schema_version}[/dim]\n")
+        console.print(markup_line("[bold]Schema for KB '{}'[/bold]", kb_name))
+        console.print(markup_line("[dim]Schema version: {}[/dim]\n", schema.schema_version))
 
         types_to_show = (
             {entry_type: schema.types[entry_type]}
@@ -316,7 +317,9 @@ def schema_diff(
         )
 
         for type_name, type_schema in types_to_show.items():
-            console.print(f"[bold cyan]{type_name}[/bold cyan] (v{type_schema.version})")
+            console.print(
+                markup_line("[bold cyan]{}[/bold cyan] (v{})", type_name, type_schema.version)
+            )
             if not type_schema.fields:
                 console.print("  [dim]No typed fields defined[/dim]")
                 continue
@@ -334,7 +337,12 @@ def schema_diff(
                     else ""
                 )
                 req = "yes" if field_schema.required else ""
-                table.add_row(field_name, field_schema.field_type, req, since)
+                table.add_row(
+                    literal(field_name),
+                    literal(field_schema.field_type),
+                    literal(req),
+                    literal(since),
+                )
 
             console.print(table)
             console.print()
@@ -381,12 +389,12 @@ def schema_migrate(
         migrated = result["migrated"]
         errors = len(result["errors"])
 
-        label = "[dim](dry run)[/dim] " if dry_run else ""
-        console.print(f"\n{label}[bold]Migration results for '{kb_name}':[/bold]")
-        console.print(f"  Checked: {checked}")
-        console.print(f"  Migrated: {migrated}")
+        label = Text.from_markup("[dim](dry run)[/dim] " if dry_run else "")
+        console.print(markup_line("\n{}[bold]Migration results for '{}':[/bold]", label, kb_name))
+        console.print(markup_line("  Checked: {}", checked))
+        console.print(markup_line("  Migrated: {}", migrated))
         if errors:
-            console.print(f"  [red]Errors: {errors}[/red] (files left as they were)")
+            console.print(markup_line("  [red]Errors: {}[/red] (files left as they were)", errors))
         elif migrated == 0:
             console.print("  [green]All entries are up to date.[/green]")
         if migrated and not dry_run:
@@ -630,8 +638,10 @@ def schema_validate(
     for file_path_str, file_errors in sorted(by_file.items()):
         console.print(path_line("\n", file_path_str, ":", style="bold"))
         for err in file_errors:
-            icon = "[red]x[/red]" if err["severity"] == "error" else "[yellow]![/yellow]"
-            console.print(f"  {icon} [{err['check']}] {err['message']}")
+            icon = Text.from_markup(
+                "[red]x[/red]" if err["severity"] == "error" else "[yellow]![/yellow]"
+            )
+            console.print(markup_line("  {} \\[{}] {}", icon, err["check"], err["message"]))
 
     # Files with no errors get a checkmark
     clean_files = len(md_files) - len(by_file)

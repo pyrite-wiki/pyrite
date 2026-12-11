@@ -719,10 +719,10 @@ class TestCLI:
         out = self._run(repo, "--explain", "--files", "tests/conftest.py")
         assert "reduced set" in out.stdout and "tests/conftest.py" in out.stdout
 
-    def test_run_dry_run_shows_the_pytest_command_with_four_workers(self, repo):
+    def test_run_dry_run_shows_the_pytest_command_with_two_workers(self, repo):
         out = self._run(repo, "--run", "--dry-run", "--affected", "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
-        assert "pytest -n 4" in out.stdout
+        assert "pytest -n 2" in out.stdout
         assert "tests/test_b.py" in out.stdout
 
     def test_run_uses_the_repository_venv_not_the_shebang_python(self, repo):
@@ -1133,13 +1133,19 @@ class TestBoundedDefault:
         assert sel.full is None and sel.reduced is None
         assert "tests/test_cli_commands.py" not in args
         assert sel.pins, "bounded mode must include the pins layer"
-        # Every @pytest.mark.guard test is always in pins.
-        assert "tests/test_test_rules.py::test_no_test_call_can_wait_forever" in args
-        # Until #2113 adds PINS_TESTS to tests/pins_surface.py, fallback pins
-        # come from check_ratchets_only_shrink.py::REGISTRY.
-        pins_map = root / "tests" / "pins_surface.py"
-        if not pins_map.exists() or ta._read_literal_assignment(pins_map, "PINS_TESTS") is None:
-            assert "tests/test_layer_boundaries.py" in args
+        # Every @pytest.mark.guard test is always in sel.pins (prepended by _pins_items).
+        assert "tests/test_test_rules.py::test_no_test_call_can_wait_forever" in sel.pins
+        # #2113: pins come directly from tests/pins_surface.py (guards, ratchets,
+        # goldens, source-reading contracts), with mixed-file node-id wildcards
+        # expanded to runnable pytest node ids.
+        assert "tests/test_test_rules.py" in args
+        assert "tests/test_layer_boundaries.py" in args
+        assert "tests/test_mcp_schema_snapshots.py" in args
+        assert (
+            "tests/test_reader_reads_where_the_writer_writes.py::"
+            "test_the_unread_fields_are_exactly_these"
+        ) in args
+        assert not any("*" in a for a in args), f"wildcards leaked into pytest args: {args}"
         assert sel.left_to_ci_tests > 0
         # Adding a changed test file includes that file too.
         sel_with_test = ta.select(
@@ -1147,6 +1153,37 @@ class TestBoundedDefault:
         )
         args_with_test = set(ta.pytest_args(sel_with_test, workers=4)[2:])
         assert "tests/test_init_agents_block.py" in args_with_test
+
+    def test_pins_surface_all_test_patterns_and_nodeid_wildcards_expand(self, shaped_repo):
+        (shaped_repo / "tests" / "test_mixed.py").write_text(
+            "def test_pin_one(): pass\ndef test_pin_two(): pass\ndef test_other(): pass\n"
+        )
+        (shaped_repo / "tests" / "pins_surface.py").write_text(
+            "import re\n"
+            "def matches(nid, pat):\n"
+            "    t = nid if '::' in pat else nid.split('::', 1)[0]\n"
+            "    return re.match('^' + '.*'.join(re.escape(p) for p in pat.split('*')) + '$', t) is not None\n"
+            "def all_test_patterns():\n"
+            "    return ('tests/test_mixed.py::test_pin_*', 'tests/test_mixed.py::test_missing_*')\n"
+        )
+        sel = ta.select(shaped_repo, ["pyrite/a.py"])
+        args = set(ta.pytest_args(sel, workers=4)[2:])
+        assert "tests/test_mixed.py::test_pin_one" in args
+        assert "tests/test_mixed.py::test_pin_two" in args
+        assert "tests/test_mixed.py::test_other" not in args
+        # S5 (#2113): an unmatched ::name* wildcard returns nothing instead of
+        # passing a fabricated node id that would make pytest error.
+        assert "tests/test_mixed.py::test_missing_" not in args
+        assert not any("*" in a for a in args)
+
+    def test_broken_pins_surface_warns_on_stderr_and_falls_back(self, shaped_repo, capsys):
+        # S4 (#2113): a broken tests/pins_surface.py warns on stderr instead of
+        # silently shrinking the pre-push pins layer.
+        (shaped_repo / "tests" / "pins_surface.py").write_text("def broken(:\n")
+        sel = ta.select(shaped_repo, ["pyrite/a.py"])
+        err = capsys.readouterr().err
+        assert "warning:" in err and "pins_surface.py" in err
+        assert sel.pins  # fell back cleanly to guards + REGISTRY
 
     def test_real_repo_workflow_change_selects_tooling_not_reduced(self):
         root = SCRIPT.parent.parent

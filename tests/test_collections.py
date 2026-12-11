@@ -318,67 +318,52 @@ class TestCollectionAPI:
     """Tests for collection REST endpoints."""
 
     @pytest.fixture
-    def client(self):
+    def client(self, tmp_path):
         """Create test client with collection data."""
-        fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-        from fastapi.testclient import TestClient
+        pytest.importorskip("fastapi", reason="fastapi not installed")
 
-        from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+        from pyrite.config import KBConfig, KBType
         from pyrite.models.core_types import NoteEntry
         from pyrite.storage.entry_writer import create_entry_text
         from pyrite.storage.repository import new_entry_text
-        from pyrite.server.api import create_app
-        from pyrite.storage.database import PyriteDB
-        from pyrite.storage.index import IndexManager
-        from pyrite.storage.repository import KBRepository
+        from tests._world import build_world
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmpdir = Path(tmpdir)
-            db_path = tmpdir / "index.db"
-            kb_path = tmpdir / "kb"
-            kb_path.mkdir()
+        kb_path = tmp_path / "kb"
+        kb_path.mkdir()
 
-            notes_dir = kb_path / "notes"
-            notes_dir.mkdir()
+        notes_dir = kb_path / "notes"
+        notes_dir.mkdir()
 
-            (notes_dir / "__collection.yaml").write_text(
-                "title: Notes Collection\ndescription: All notes\n"
+        (notes_dir / "__collection.yaml").write_text(
+            "title: Notes Collection\ndescription: All notes\n"
+        )
+
+        for i in range(2):
+            note = NoteEntry(
+                id=f"note-{i}",
+                title=f"Note {i}",
+                body=f"Content {i}",
+            )
+            create_entry_text(
+                notes_dir / f"note-{i}.md",
+                new_entry_text(note),
+                root=(notes_dir / f"note-{i}.md").parent,
             )
 
-            kb_config = KBConfig(name="test-kb", path=kb_path, kb_type=KBType.GENERIC)
-            repo = KBRepository(kb_config)
-
-            for i in range(2):
-                note = NoteEntry(
-                    id=f"note-{i}",
-                    title=f"Note {i}",
-                    body=f"Content {i}",
-                )
-                create_entry_text(
-                    notes_dir / f"note-{i}.md",
-                    new_entry_text(note),
-                    root=(notes_dir / f"note-{i}.md").parent,
-                )
-
-            empty_path = tmpdir / "empty-kb"
-            empty_path.mkdir()
-            config = PyriteConfig(
-                knowledge_bases=[
-                    kb_config,
-                    KBConfig(name="empty-kb", path=empty_path, kb_type=KBType.GENERIC),
-                ],
-                settings=Settings(index_path=db_path),
-            )
-            db = PyriteDB(db_path)
-            IndexManager(db, config).index_all()
-
-            from pyrite.server.api import get_config, get_db
-
-            app = create_app(config)
-            app.dependency_overrides[get_config] = lambda: config
-            app.dependency_overrides[get_db] = lambda: db
-            yield TestClient(app)
-            db.close()
+        empty_path = tmp_path / "empty-kb"
+        empty_path.mkdir()
+        world = build_world(
+            tmp_path,
+            kbs=[
+                KBConfig(name="test-kb", path=kb_path, kb_type=KBType.GENERIC),
+                KBConfig(name="empty-kb", path=empty_path, kb_type=KBType.GENERIC),
+            ],
+        )
+        try:
+            world.index()
+            yield world.client
+        finally:
+            world.close()
 
     def test_get_collections_endpoint(self, client):
         resp = client.get("/api/collections?kb=test-kb")

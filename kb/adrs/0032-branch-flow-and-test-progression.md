@@ -150,6 +150,24 @@ config, CI workflows or shared fixtures no longer selects the full suite: the
 hook runs collection of every module, the core set and the selection, and says
 what it left to CI. A merge of `dev` is judged by the branch's own change.
 
+**Amended 2026-12-10 (#2113).** The structural, guard, ratchet, golden, and
+source-reading contract tests (`tests/pins_surface.py`) carry `@pytest.mark.pins`
+applied by root `conftest.py`. In CI they run together with the circular-import,
+KB-schema, fix-commit, ratchet-shrink, and changelog checks in a dedicated
+unsharded `pins` job (in `gate.needs`), while the 3-shard `test` matrix runs
+`not pins` and `shard-report` proves the union of `pins` and the shards equals
+the unsplit collection. Locally, `scripts/test-affected` and
+`scripts/pr-preflight` run the same pins layer.
+
+**Amended 2026-12-10 (#2114).** The widest low-fire-rate surface-walk test files
+(`tests/wide_surface.py`) carry `@pytest.mark.wide` applied by root
+`conftest.py`. On `pull_request` (when `infra` is unchanged), CI deselects
+untouched wide files (`wide and not pins and not wide_selected`), still running
+any wide file the PR edits directly or affects through a changed test helper;
+`collect`, `pins`, and `test` apply the same expression so `shard-report` stays
+exact. Wide tests are not experimental — they still gate every merge in
+`merge_group` and run again on `dev` pushes and `infra` pull requests.
+
 ### 3a. The value chain (amended 2026-09-18)
 
 Sharper rule for the table above, from running it for a day: **each step may

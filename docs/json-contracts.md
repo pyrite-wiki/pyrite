@@ -78,6 +78,29 @@ every refusal from a prompt or resource, `KB_NOT_FOUND` included; a KB in
 `pyrite://kbs/<kb>/entries/<id>` that does not exist answers `KB_NOT_FOUND`,
 as one the caller cannot read does.
 
+Prompts and resources are charged to the same per-client rate limit as tool
+calls (one bucket per client; over it, `data.error_code` is `RATE_LIMITED`
+with `retryable: true`), and carry the same body bounds as the matching tools:
+`pyrite://kbs/<kb>/entries` spends the per-response budget as
+`kb_list_entries` does, `pyrite://entries/<id>`,
+`pyrite://kbs/<kb>/entries/<id>` and the `summarize_entry` prompt chunk the
+body as `kb_get` does, and `find_connections` fills one budget as
+`kb_batch_read` does. A truncated body carries the `body_*` marker keys;
+continue it with `kb_read_body`. The listings (`tools/list`,
+`prompts/list`, `resources/list`, `resources/templates/list`) are not charged.
+
+The charge comes before any refusal. A `tools/call` naming an unknown tool, a
+tool above the server's tier, an undeclared argument to a write tool, or
+arguments its input schema refuses is charged, then refused; over the limit
+it answers `RATE_LIMITED` instead. The input-schema refusal keeps the SDK's
+own shape (an error result whose text starts `Input validation error:`). An
+unknown prompt name answers the refusal above, `data.error_code`
+`OPERATION_FAILED` and `message` `Unknown prompt: <name>`; before 0.27 it was
+a JSON-RPC error carrying the text alone. The checks that run before a tool,
+prompt or resource handler (KB resolution, the write and landing checks) run
+under the caller's acting context, so a refusal they raise is worded for that
+caller, as the handler's own text is.
+
 REST `GET /api/entries/{id}` without `kb` is refused the same way (`409`,
 `candidate_kbs` in `detail`); the web client's entry links carry `?kb=` (#910).
 
@@ -117,6 +140,9 @@ inventing a release date for older class-level transitions.
 | Domain refusal | Invalid frontmatter | `INVALID_FRONTMATTER` | `VALIDATION_FAILED` | false | ADR-0037 theme 2 | 0.28 |
 | Domain refusal | A file its declared type cannot load: every write, and a read the refusal cannot be isolated for | `ENTRY_UNREADABLE` | `VALIDATION_FAILED` | false | ADR-0042 8a (#1261) | 0.28 |
 | Domain refusal | Conflicting / refused config save | `CONFIG_CONFLICT` / `CONFIG_SAVE_REFUSED` | `CONFIG_ERROR` | false | ADR-0037 theme 2 | 0.28 |
+| `kb_registry_add` | A file where the KB preset makes a folder | `PATH_EXISTS` | `CONFLICT` | false | refused KB registration writes nothing | 0.28 |
+| `kb_registry_add` | A link out of the KB's folder at a path the preset writes | `OUTSIDE_KB_ROOT` | `CONFLICT` | false | KB registration refusals, one code per class | 0.28 |
+| `kb_registry_add` | A preset path the OS will not look up | `KB_UNREADABLE` | `CONFLICT` | false | KB registration refusals, one code per class | 0.28 |
 | Domain refusal | Storage / plugin fault | `STORAGE_ERROR` / `PLUGIN_ERROR` | `REQUEST_REFUSED` | only busy storage is retryable | ADR-0037 theme 2 | 0.28 |
 
 The scoped update refusal happens before the old handler; its legacy code
@@ -280,6 +306,7 @@ CLI and MCP report the code without an HTTP status.
 | `KB_PROTECTED` | REST protected KB operation: 403 | Choose an unprotected KB or ask the operator to change its protection. |
 | `LAST_ADMIN` | REST account role change: 409 | Keep at least one administrator; promote another account first. |
 | `KB_PATH_NOT_ALLOWED` | REST `POST /api/kbs` and MCP `kb_registry_add` from a network caller: 403. The message names no folder. | Ask the operator which folders KBs may be registered in, to add a root (`settings.kb_roots`), or to register the KB locally (`pyrite kb add`). |
+| `PATH_EXISTS` | Registering a KB with a preset (REST `POST /api/kbs`: 409; MCP `kb_registry_add`; CLI `pyrite kb add --type` / `pyrite kb create --type`) where a name that is not a folder stands at a folder the preset makes (one of its directories, or `_templates`): a file, a link inside the KB to a file or through one, or a link loop. Refused before anything is written into the KB's folder: no `kb.yaml`, folder, template or registry row; a folder the registration made to hold the KB (and any it made above it) is removed before it answers. The message names the KB-relative path, never a server path. Also a `/repos` clone code (below). The same unwind follows any failure after the checks (a write that met a change made while it ran, answered `CONFLICT` with `retryable: true` on the CLI, REST and MCP; a write fault; a failed registry update): before it answers, the registration removes only what it itself created (never a name it found taken or another writer made meanwhile, whatever its bytes): each file it wrote while its bytes are still the ones written, each folder it made while it is empty, the folder it made to hold the KB and those above it while empty, and its registry row. `kb.yaml` is written last, so the next registration applies the preset in full. | Move, rename or replace that name, then register the KB again. |
 | `FORBIDDEN` | REST authorization: 403; MCP refusal. A known tool above the connection's tier includes `required_tier`. | For local MCP, start `pyrite mcp --tier <required_tier>`. For HTTP, ask the operator for the required role or grant. |
 | `UNAUTHENTICATED` | REST authentication: 401; MCP refusal | Supply valid credentials before retrying. |
 | `QUERY_TOO_LONG` | Search, REST 422; CLI/MCP | Shorten the query; it is not silently truncated. |
@@ -1250,10 +1277,14 @@ KB's task schema allows. It has no short flag: `-f` was `--format` on the
 
 `pyrite task create` also takes `--due-date <YYYY-MM-DD>` (`-d`) and
 `--link <target[:relation]>` (`-l`, repeatable). With `--link`, the JSON
-document carries `"linked"` and `"failed_links"` (each failed link carries its
-`finish_up` command); a link that did not resolve makes the outcome `partial`
+document carries `"linked"` and `"failed_links"` (each failed link carries
+`target`, `relation`, `error`, an `error_code` — the failing exception's code,
+`VALIDATION_FAILED` for a refused input — and its `finish_up` command); a link
+that did not resolve makes the outcome `partial`
 and the exit `3`, while the created task itself is kept. MCP `task_create`
-accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`).
+accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`);
+its `failed_links` records carry the same keys except `finish_up`, which the
+CLI adds.
 
 `pyrite link <source> <target> -k <kb> -r <relation>` answers
 `{"links": [{"created": true, "source", "relation", "target", "target_kb", "resolved"}], "outcome": "done"}`
@@ -1431,6 +1462,8 @@ replaced by the endpoint's default rather than echoed to the caller:
 | `KB_NAME_CONFLICT` | a KB in the repository has the name of an already-registered KB, or two KBs in it share a name; nothing was subscribed and the clone was removed |
 | `INVALID_KB_NAME` | a KB in the repository has a name that is not a plain KB name (1-64 letters, digits, `-` or `_`, starting with a letter or digit) |
 | `REPO_NAME_CONFLICT` | a repository with that name is already registered |
+| `REMOTE_ADD_FAILED` | `/repos/fork`: the fork's `upstream` remote could not be added; nothing was registered |
+| `REGISTRATION_INCOMPLETE` | a subscribe or fork was refused or failed, and undoing what it had created locally did not finish; `detail.left_behind` names the local remains (below), never a fork on GitHub. Not retryable until those are removed |
 
 `message` is Pyrite's sentence, never git's output: git's stdout and stderr
 are logged at `WARNING` server-side (CodeQL `py/stack-trace-exposure` #51,
@@ -1441,8 +1474,80 @@ per-repo failures nested under `repos` in a 200 body, each with an
 
 Match on `code`, not on `message` text.
 
-Source of truth: `pyrite/server/endpoints/repos.py` (`_PUBLIC_ERROR_CODES`,
-`_error_detail`) and `pyrite/services/git_service.py` (`GitRun.classify`,
+A subscribe or fork (`POST /repos/subscribe`, `POST /repos/fork`, `pyrite
+repo subscribe|fork`, `pyrite-admin repo subscribe|fork`) registers
+completely or not at all. From the first folder it makes in the workspace to
+its answer, a refusal or failure at any step removes what the call created:
+the clone, the workspace folders made above it, its repository and workspace
+rows, its KB registry and index rows and its config entries. For a fork,
+adding the `upstream` remote is a step of the same unit, and so is linking
+the fork to its upstream repository when that repository is registered
+locally; when it is not, the fork registers without the link. A refusal then
+answers its own code; an unexpected failure is an error. When a removal step
+itself fails, the answer is `REGISTRATION_INCOMPLETE`; REST carries
+`detail.left_behind`, a list of labels naming what remains, never a server
+path:
+`repository <owner/repo>`, `KB <name> (config)`, `KB <name> (index)`,
+`workspace folder <owner/repo>` (or a folder above it), `uncommitted index
+changes`, and `a step whose name was withheld` (a step whose label would
+otherwise look like a server path, such as a repository name the caller
+chose that does). `pyrite repo subscribe|fork` and `pyrite-admin repo subscribe|fork`
+answer a refusal with the same code as REST: the service's code when it is
+in the public set above (the CLI and REST read one set,
+`PUBLIC_REPO_ERROR_CODES`), else `SUBSCRIBE_FAILED` or `FORK_FAILED`. These
+commands have no `--format` option: for an incomplete unwind the CLI names
+what remains, by the same labels, in its message.
+
+The undo follows one rule, shared by every operation that uses
+`UndoLog` (`pyrite/services/undo_log.py`; today subscribe and fork):
+each thing is recorded the moment a create proves this call made it (an
+exclusive mkdir, an insert-only claim), and a refused or failed call undoes
+exactly those records, the latest first, and nothing else. A thing that
+existed before the call, or that another writer made first, is never
+recorded, so it is never removed. Once recorded, a row, a config entry or a
+folder above the clone is removed only as this call made it: a folder above
+the clone that is no longer empty is kept and not listed, since it is no
+longer only this call's. The clone folder is the exception: it is removed
+with everything in it, including anything another process wrote into it
+after this call made it (as before). Every undo step that does not
+complete is listed in `left_behind`, and only those: `left_behind` holds
+local undo steps that did not complete, and `REGISTRATION_INCOMPLETE` (not
+retryable) is answered only when one did.
+
+A resource on a host, such as a GitHub fork, is never deleted, is never
+listed in `left_behind`, and is never among what a caller is asked to
+remove. Once GitHub has answered a fork request with the fork, the fork is
+named separately, as `The fork <owner/repo> on GitHub exists and was left in
+place.` GitHub may answer with a fork the caller already had, so the answer
+says the fork exists, not that this call made it. After that answer:
+
+- a refusal keeps its own code and its message ends with that sentence;
+- a failed local undo step answers `REGISTRATION_INCOMPLETE` with only the
+  local steps in `left_behind`, the sentence after its message;
+- an unexpected failure whose local work was all undone is a refusal with no
+  code of its own, answered `FORK_FAILED` (REST and the CLI), naming the fork,
+  not marked unretryable; its cause is in the server log;
+- a Pyrite refusal raised after the fork (such as `CONFIG_SAVE_REFUSED`, when
+  another writer changed the config during the call) is raised as before,
+  with its own code and status; its public message (REST, MCP) ends with the
+  sentence, and the local CLI, which shows the operator's own text, gets the
+  sentence as a WARNING line on stderr;
+- an interrupt is re-raised unchanged after the local undo, and the fork is
+  named in a WARNING line in the operator's log.
+
+A refusal knowable before the host call is answered before it, and no fork is
+asked for: when the caller's GitHub login is known, a repository row or a
+workspace folder already holding the expected fork name `<login>/<repo>`
+answers `REPO_NAME_CONFLICT` or `PATH_EXISTS` first. GitHub may name a new
+fork differently (`<repo>-1` when the caller owns an unrelated `<repo>`), so
+this check can refuse a fork GitHub would have made under another name.
+
+The caller's own user row is identity, not part of the registration: an
+identified subscribe or fork may create or refresh it whatever the outcome,
+as any identified call does.
+
+Source of truth: `pyrite/services/repo_service.py` (`PUBLIC_REPO_ERROR_CODES`),
+`pyrite/server/endpoints/repos.py` (`_error_detail`) and `pyrite/services/git_service.py` (`GitRun.classify`,
 `classify_git_error`).
 
 ## Git operation outcomes
@@ -1481,7 +1586,8 @@ as `push_error`, the push's `message`.
 
 `NOT_A_GIT_REPO` is also an error code, not only a push outcome: `kb commit` (CLI, REST
 `POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`), `kb push` (CLI, REST
-`POST /api/kbs/{kb}/push` 400, MCP `kb_push`) and a per-user worktree refuse a KB whose
+`POST /api/kbs/{kb}/push` 400, MCP `kb_push`), `POST /api/kbs/{kb}/publish` (REST 400)
+and a per-user worktree refuse a KB whose
 directory is not in a git repository with the error shape, not an outcome. It carries a
 `suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
 REST and MCP never do. The CLI exits `1`; MCP also carries `legacy_error_code`
@@ -1592,7 +1698,10 @@ its bytes (a space, a quote, a backslash, a tab, a non-ASCII name, a name
 starting with a special character), a new folder's files one by one. When
 git itself reports that the KB's folder is not in a repository (its output
 says "not a git repository"), the pending-changes read answers no changes and
-publish answers `"Not a git repository"`. git reports some damaged or
+publish is refused before anything is staged or committed, as its commit is:
+`400` in the standard error shape with `error_code` `NOT_A_GIT_REPO` and its
+`hint` naming `git init`, never a bare `success: false` (#2282). git reports
+some damaged or
 incomplete repository folders the same way, and those read as no changes
 too. A repository check that fails any other way (git cannot read the
 repository, cannot start, or answers in another language), a listing git
@@ -1650,7 +1759,10 @@ in git (#1861).
   (an integer). When indexing that KB failed, the row carries
   `entries_indexed: 0` and `indexing_error` (the reason), stderr names
   `pyrite index sync -k <kb>`, and the exit code is `3` (partial): the KB stays
-  registered. Rows for KBs already registered are unchanged.
+  registered. A KB the run could not register because its name is not plain
+  carries `registration_error` (the rule's message), stderr names it, and the
+  run carries on with the remaining KBs; the exit code is unchanged. Rows for
+  KBs already registered are unchanged.
 - **An empty `pyrite sw` list** (`adrs`, `backlog`, `epics`, `standards`,
   `validations`, `conventions`, `milestones`, `review-queue`, `components`)
   keeps its shape: `[]` in JSON, its "No ... found." line in rich. It is
@@ -2737,6 +2849,11 @@ since a wide character needs 2 cells. A projection never changes the
 underlying records. What a command returns when no projection is requested is
 that command's default: the whole record everywhere except `search`, whose
 default row is the lean one above (#54).
+
+Every format a person reads (rich, markdown, plain text, warning and error
+lines) shows a control character from KB content as a visible escape such as
+`\x1b` and Rich markup in it as written. `json`, `yaml` and `csv` are for
+programs and stay byte for byte: `csv` carries content as it is, by design.
 
 Empty projected CSV responses retain their column header and contain no data
 records. Rich retains each command's existing no-results message. JSON and

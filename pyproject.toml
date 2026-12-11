@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrite"
-version = "0.26.5"
+version = "0.27.0"
 description = "Knowledge-as-Code for you and your agents"
 readme = "README.md"
 license = {text = "MIT"}
@@ -140,6 +140,9 @@ python_files = ["test_*.py"]
 # Per-test ceiling in seconds (#766, #2068); TestEveryTestIsBounded pins it <= 120.
 # A test that needs longer is marked @pytest.mark.timeout(N) with a reason.
 timeout = 120
+# Keep the tmp_path trees of failed tests only (#2106): a passing test's tree
+# is never read again, and thousands per run filled local disks (#356).
+tmp_path_retention_policy = "failed"
 # No `timeout_func_only`: the ceiling also covers fixture setup and teardown, so a
 # hanging fixture is killed too (tests/test_test_rules.py proves it).
 # A test still running after this many seconds dumps every thread's stack to
@@ -181,6 +184,19 @@ markers = [
     # hand). Every run keeps them except a pull request's gating CI job when
     # no tooling path changed (the `changes` job in ci.yml decides).
     "tooling: tests the repository's process tooling; skipped on PRs that change no tooling path (tests/tooling_surface.py)",
+    # #2113/#2120: a protected pin test (guards, ratchet tables, goldens/schema
+    # snapshots, source-reading structural contracts). Applied by path/node id
+    # from tests/pins_surface.py (never by hand). Runs in CI's dedicated `pins`
+    # job (deselected from the `test` shards so every test runs once), in
+    # `scripts/test-affected` (bounded pre-push hook), and in `scripts/pr-preflight`.
+    "pins: protected pin test (guards, ratchet tables, goldens, source-reading contracts; tests/pins_surface.py)",
+    # #2114: wide surface-walk test files (every-command/every-tool/every-type/
+    # read-scoping walks). Applied by file path from tests/wide_surface.py (never
+    # by hand). Deselected on ordinary pull_request runs unless the PR edits the
+    # file or a helper it imports (or touches infra); still gates in merge_group
+    # and runs again on dev pushes and local runs.
+    "wide: wide surface-walk test; deselected on pull_request unless edited or infra, gated in merge_group and dev pushes (tests/wide_surface.py)",
+    "wide_selected: wide test re-included on this pull_request because the PR touched it or its helper (tests/wide_surface.py)",
     "experimental: tests an experimental surface; non-blocking, ratcheted (tests/experimental_surface.py)",
     # verify-red (scripts/verify_red_ci.py): a test the PR adds on purpose to
     # pass without the fix too (a "still works" guard), so it is not warned about.

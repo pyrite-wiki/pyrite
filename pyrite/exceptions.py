@@ -632,6 +632,25 @@ class RemoteNotAllowedError(ValidationError):
     error_code = "REMOTE_NOT_ALLOWED"
 
 
+class RegistrationIncompleteError(PyriteError):
+    """A subscribe or fork was refused or failed, and undoing what it had
+    created did not finish: ``left_behind`` names what remains by repository,
+    KB and ``owner/repo``, never by a server path. Not retryable: a retry
+    meets the remains (a repository row still claims the name) until they are
+    removed. Carries ``error_code`` ``REGISTRATION_INCOMPLETE``.
+    """
+
+    error_code = "REGISTRATION_INCOMPLETE"
+    retryable = False
+
+    def __init__(self, name: str, left_behind: list[str]):
+        self.left_behind = list(left_behind)
+        super().__init__(
+            f"The registration of '{name}' failed and could not be fully undone; still "
+            f"present: {', '.join(self.left_behind)}. Remove these before trying again"
+        )
+
+
 class UnsafeDestinationError(ValidationError):
     """A path Pyrite would create or write does not resolve inside the
     directory Pyrite chose for it (a link, or a name leading out of it).
@@ -973,6 +992,22 @@ class KBNameReservedError(ConfigError):
     public_message = None
 
 
+class InvalidKBNameError(ConfigError):
+    """A new KB's name is not a plain name (#2244, finding 2).
+
+    ``KBRegistryService.add_kb`` refuses a name ``is_plain_kb_name`` rejects
+    with ``kb_names.refuse_non_plain_kb_name``, before the registry lookup
+    and before anything touches the disk. Only new registrations are checked:
+    KBs already written by hand in ``config.yaml`` keep their names.
+
+    The message names only the caller's own KB name and the plain-name rule,
+    so it is shown on every transport, unlike the base ``ConfigError``'s
+    fixed sentence; the code stays the base's, like ``KBNameReservedError``.
+    """
+
+    public_message = None
+
+
 class KBAlreadyExistsError(ConfigError):
     """`KBRegistryService.add_kb` refused: a KB with this name is already
     registered (#506, narrowing #501's fixed `ConfigError.public_message`).
@@ -1196,6 +1231,26 @@ class KBPathNotAllowedError(Forbidden):
     """
 
     error_code = "KB_PATH_NOT_ALLOWED"
+
+
+class KBPresetPathTakenError(PyriteError):
+    """Registering a KB with a preset found a name that is not a folder (a
+    file, a link to one or through one, a link loop) where the preset makes a
+    folder (one of its directories, or ``_templates``); nothing was written:
+    no ``kb.yaml``, no folder, no template, no registry row
+    (``KBRegistryService._apply_preset``). The message names the
+    KB-relative path only, never a server path.
+    """
+
+    error_code = "PATH_EXISTS"
+
+    def __init__(self, kb_type: str, rel_path: str) -> None:
+        super().__init__(
+            f"Cannot apply the '{kb_type}' preset: '{rel_path}' in the KB's folder is "
+            "not a folder (a file, or a link that leads to no folder), where the preset "
+            "makes a folder; nothing was written"
+        )
+        self.suggestion = "move, rename or replace that name, then register the KB again"
 
 
 class InvalidQATierError(ValidationError):
