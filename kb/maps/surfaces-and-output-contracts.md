@@ -47,7 +47,7 @@ under [[design]] (P8, P9).
    principal read. **decided** ADR-0043 decision 8. (The `/site/` static
    HTML cache of [[adr-0023]] was removed in #953; publishing is an export.)
 9. The API is the only security boundary; frontends are scoped clients that
-   enforce nothing. **withdrawn** [[adr-0031]] (replaced by ADR-0043).
+   enforce nothing. **withdrawn** [[adr-0031]] (status `superseded` by ADR-0043).
 10. A small surface is supported (files, index, search, CLI, a core of MCP
     tools); the rest is marked experimental; a doc that teaches a command runs
     as its test. **proposed** `kb/designs/alpha-supported-surface.md`; [[design]]
@@ -113,7 +113,7 @@ missing on the others (#2046, #1541).
 
 [[adr-0007]], [[adr-0034]], [[adr-0037]] (sections 3 and 4), [[adr-0006]],
 [[adr-0010]], [[adr-0036]], [[adr-0023]]; the alpha supported-surface entry
-(proposed). Withdrawn: [[adr-0031]]. History only: [[adr-0018]].
+(proposed). Withdrawn (status `superseded`): [[adr-0031]]. History only: [[adr-0018]].
 
 ## Adding a surface
 
@@ -210,7 +210,7 @@ Components [[rest-api]], [[mcp-server]], [[mcp-tool-schemas]], [[cli-system]],
   lists eight AI endpoints and four exist (`/generate`, `/assist` and
   `/expand-query` were not built). The CLI starts the server at the write tier
   while the class defaults to read.
-- Plugins cannot contribute to the frontend ([[adr-0031]], withdrawn); a public
+- Plugins cannot contribute to the frontend ([[adr-0031]], withdrawn, status `superseded`); a public
   reader surface is open there.
 - The alpha entry marks REST, the web UI, `/ws` and AI endpoints
   experimental; the web UI needs a build step and has open defects.
