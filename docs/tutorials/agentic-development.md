@@ -12,6 +12,8 @@ By the end, a fresh agent session with no chat history answers **"why is this mo
 - Any terminal coding agent (Claude Code is the tested example; the prompts and CLI commands work with any agent that can run shell commands).
 - Your own code repository, or the small BSD-3 Python library [`pallets/itsdangerous`](https://github.com/pallets/itsdangerous) pinned at tag `2.2.0` to follow along verbatim (and which CI runs on `dev`).
 
+**How long it takes.** Measured on macOS with a fresh Python 3.13 virtual environment and `v0.27.0` ([2026-12-11 hallway run](../../feedback/2026-12-11-hallway-agentic-development-027.md)): the shell commands took about 1.5 minutes (58 s for the two `pip install` steps, 22 s for the repository and skill clones, and ~12 s for Pyrite CLI commands). The three fresh coding-agent sessions (Antigravity / `gemini-4-neon-high`) took 8 min 47 s in total: Act 2 bootstrap took 4 min 37 s (150k non-cached tokens / 1.87M with cache reads), Act 3 dev session took 2 min 21 s (91k non-cached / 747k total), and Act 4 review took 1 min 49 s (46k non-cached / 446k total). Allow extra time for reading and reviewing diffs.
+
 See the [software-kb extension guide](../../extensions/software-kb/README.md) for the complete entry-type reference, link vocabulary, and backlog state machine.
 
 ---
