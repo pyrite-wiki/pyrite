@@ -17,6 +17,9 @@ No test performs network or git pushes. The `--dry-run` pass over this repo
 runs with every subprocess call monkeypatched.
 """
 
+import os
+import re
+import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -2367,54 +2370,181 @@ class TestDryRunPrintsTheAssembledSection:
 
 class TestFlagshipHallwayRecord:
     """#1669: `scripts/release.py --dry-run` prints a non-gating reminder
-    comparing the latest flagship hallway record date against the last change
-    to `docs/tutorials/a-wiki-in-20-minutes.md` and the research skills."""
+    comparing the latest commit touching `docs/tutorials/a-wiki-in-20-minutes.md`
+    or the research skills against the latest dated flagship hallway record."""
 
-    def _run_with_log_date(self, dry_run, monkeypatch, capsys, log_date: str):
+    def _run_with_commits(
+        self,
+        dry_run,
+        monkeypatch,
+        capsys,
+        *,
+        record_sha: str,
+        watched_sha: str,
+        is_ancestor: bool = True,
+    ):
         orig = release._check_output
 
         def fake(cmd, **kw):
-            if cmd and cmd[0] == "git" and "--format=%cs" in cmd:
-                return f"{log_date}\n"
+            if cmd and cmd[0] == "git" and "--format=%H" in cmd:
+                if any(arg.startswith("feedback/") for arg in cmd):
+                    return f"{record_sha}\n" if record_sha else ""
+                return f"{watched_sha}\n" if watched_sha else ""
+            if (
+                cmd
+                and cmd[0] == "git"
+                and "--is-ancestor" in cmd
+                and cmd[-2:] == [watched_sha, record_sha]
+            ):
+                if is_ancestor:
+                    return ""
+                raise release.ReleaseError("not an ancestor")
             return orig(cmd, **kw)
 
         monkeypatch.setattr(release, "_check_output", fake)
         code, _runner, _calls = dry_run()
         return code, capsys.readouterr().out
 
-    def test_current_record_reports_current(self, dry_run, monkeypatch, capsys):
+    def test_current_record_when_watched_is_ancestor(self, dry_run, monkeypatch, capsys):
         fb = dry_run.repo / "feedback"
         fb.mkdir(exist_ok=True)
         (fb / "TEMPLATE-hallway-flagship-tutorial.md").write_text("# template\n")
         (fb / "2026-12-11-hallway-flagship-tutorial-027.md").write_text("# record\n")
 
-        code, out = self._run_with_log_date(dry_run, monkeypatch, capsys, "2026-12-10")
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha="bbbbbbbbbbbb2222222222222222222222222222",
+            watched_sha="aaaaaaaaaaaa1111111111111111111111111111",
+            is_ancestor=True,
+        )
         assert code == 0
         assert "flagship hallway check: current" in out.lower(), out
         assert "2026-12-11-hallway-flagship-tutorial-027.md" in out
 
-    def test_stale_record_reports_stale_with_both_dates_without_failing(
-        self, dry_run, monkeypatch, capsys
-    ):
+    def test_current_when_page_and_record_change_in_same_commit(self, dry_run, monkeypatch, capsys):
+        """A squash-merge landing the record and timing paragraph on a later day
+        has watched_sha == record_sha and must still report current."""
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "2026-12-11-hallway-flagship-tutorial-027.md").write_text("# record\n")
+        same = "cccccccccccc3333333333333333333333333333"
+
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha=same,
+            watched_sha=same,
+            is_ancestor=False,
+        )
+        assert code == 0
+        assert "flagship hallway check: current" in out.lower(), out
+        assert same[:12] in out
+
+    def test_stale_record_reports_stale_without_failing(self, dry_run, monkeypatch, capsys):
         fb = dry_run.repo / "feedback"
         fb.mkdir(exist_ok=True)
         (fb / "2026-12-01-hallway-flagship-tutorial-026.md").write_text("# older\n")
         (fb / "2026-12-05-hallway-flagship-tutorial-027.md").write_text("# latest\n")
 
-        code, out = self._run_with_log_date(dry_run, monkeypatch, capsys, "2026-12-11")
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha="aaaaaaaaaaaa1111111111111111111111111111",
+            watched_sha="dddddddddddd4444444444444444444444444444",
+            is_ancestor=False,
+        )
         assert code == 0, "hallway staleness is a reminder, not a gate"
         assert "flagship hallway check: stale" in out.lower(), out
-        assert "2026-12-05" in out
-        assert "2026-12-11" in out
+        assert "aaaaaaaaaaaa" in out
+        assert "dddddddddddd" in out
+
+    def test_unknown_when_git_history_is_unavailable(self, dry_run, monkeypatch, capsys):
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "2026-12-11-hallway-flagship-tutorial-027.md").write_text("# record\n")
+
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha="",
+            watched_sha="",
+        )
+        assert code == 0, "unknown hallway history is a reminder, not a gate"
+        assert "flagship hallway check: unknown" in out.lower(), out
 
     def test_template_alone_counts_as_no_dated_record(self, dry_run, monkeypatch, capsys):
         fb = dry_run.repo / "feedback"
         fb.mkdir(exist_ok=True)
         (fb / "TEMPLATE-hallway-flagship-tutorial.md").write_text("# template\n")
 
-        code, out = self._run_with_log_date(dry_run, monkeypatch, capsys, "2026-12-11")
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha="",
+            watched_sha="aaaaaaaaaaaa1111111111111111111111111111",
+        )
         assert code == 0, "missing hallway record is a reminder, not a gate"
         assert "flagship hallway check: no dated record" in out.lower(), out
+
+    def test_real_git_repo_tracks_same_commit_and_later_same_day_edit(self, tmp_path, capsys):
+        """Real git commands (no mocking): same-commit record+page is current,
+        and a later commit to the page on the same day becomes STALE."""
+        repo = tmp_path / "git-repo"
+        repo.mkdir()
+
+        def git(*args: str) -> None:
+            subprocess.run(
+                ["git", "-C", str(repo), *args],
+                check=True,
+                capture_output=True,
+                env={
+                    **os.environ,
+                    "GIT_AUTHOR_NAME": "Test",
+                    "GIT_AUTHOR_EMAIL": "test@example.com",
+                    "GIT_COMMITTER_NAME": "Test",
+                    "GIT_COMMITTER_EMAIL": "test@example.com",
+                },
+            )
+
+        git("init", "-q")
+        tutorial = repo / "docs" / "tutorials" / "a-wiki-in-20-minutes.md"
+        tutorial.parent.mkdir(parents=True)
+        tutorial.write_text("# initial\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "add tutorial")
+
+        # Same commit updates the tutorial timings and adds the dated record.
+        record = repo / "feedback" / "2026-12-11-hallway-flagship-tutorial-027.md"
+        record.parent.mkdir(parents=True)
+        record.write_text("# record\n")
+        tutorial.write_text("# initial\n\n**How long it takes.** 20 min.\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "record and timings")
+
+        ctx = release.Context(
+            repo=repo, version="0.27.0", runner=release.Runner(execute=False), wait_ci_minutes=0
+        )
+        release.step_preconditions(ctx)
+        out = capsys.readouterr().out
+        assert "flagship hallway check: current" in out.lower(), out
+
+        # A same-day edit to the tutorial after the record marks it STALE.
+        tutorial.write_text("# initial\n\nChanged step.\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "edit tutorial after record")
+
+        ctx_after = release.Context(
+            repo=repo, version="0.27.0", runner=release.Runner(execute=False), wait_ci_minutes=0
+        )
+        release.step_preconditions(ctx_after)
+        out_after = capsys.readouterr().out
+        assert "flagship hallway check: stale" in out_after.lower(), out_after
 
     def test_repo_carries_template_procedure_and_cited_timings(self):
         template = REPO / "feedback" / "TEMPLATE-hallway-flagship-tutorial.md"
@@ -2425,5 +2555,7 @@ class TestFlagshipHallwayRecord:
             encoding="utf-8"
         )
         assert "How long it takes" in tutorial
-        assert "2026-12-11-hallway-flagship-tutorial-027.md" in tutorial
+        cited = re.findall(r"\d{4}-\d{2}-\d{2}-hallway-flagship-tutorial[^\s`)]*\.md", tutorial)
+        assert cited, "tutorial must cite a dated flagship hallway record"
+        assert all((REPO / "feedback" / name).is_file() for name in cited), cited
         assert "hallway-check-of-the-flagship-tutorial-before-each-release" in tutorial

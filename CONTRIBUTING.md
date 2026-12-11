@@ -1036,9 +1036,10 @@ base commit, so refreshing this fallback never hides a regression in a PR.
 `docs/tutorials/a-wiki-in-20-minutes.md`, but cannot exercise the agent prompts.
 Run the manual hallway check:
 
-- **When:** before each minor release, and after any edit to
-  `docs/tutorials/a-wiki-in-20-minutes.md` or the research skills under
-  `.claude/skills/kb-research-worker/` and `.claude/skills/kb-research-conductor/`.
+- **When:** before each minor release, and on weekly patch trains (such as
+  `0.27.1`, `0.27.2`) whenever `docs/tutorials/a-wiki-in-20-minutes.md` or the
+  research skills under `.claude/skills/kb-research-worker/` and
+  `.claude/skills/kb-research-conductor/` changed since the last record.
 - **Starting state:** a fresh working folder (`wiki-tutorial/`), a fresh Python
   3.11+ virtual environment installed with the page's own `pip install` line,
   and an isolated `HOME` (plus `PYRITE_CONFIG_DIR` and `PYRITE_DATA_DIR`),
@@ -1056,7 +1057,7 @@ Run the manual hallway check:
   the new record by date (keep the tutorial page agent-neutral; leave model and
   token details in the `feedback/` record).
 
-`scripts/release.py --dry-run` compares the latest dated
-`feedback/YYYY-MM-DD-hallway-flagship-tutorial*.md` record against the latest
-commit touching the page or research skills and prints a reminder (never a
-gate) when the record is missing or stale.
+`scripts/release.py --dry-run` checks whether the latest commit touching the
+page or research skills is an ancestor of (or the same commit as) the latest
+dated `feedback/YYYY-MM-DD-hallway-flagship-tutorial*.md` record, and prints a
+reminder (never a gate) when the record is missing, unknown, or stale.

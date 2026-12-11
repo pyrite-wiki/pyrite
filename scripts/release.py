@@ -1195,8 +1195,15 @@ class Step:
 
 
 def check_flagship_hallway_record(repo: Path) -> tuple[bool, str]:
-    """Compare the latest dated flagship hallway record against the last git
-    commit touching the flagship tutorial or its research skills (#1669).
+    """Compare the latest commit touching the flagship tutorial or its research
+    skills against the latest commit touching a dated flagship hallway record
+    (#1669).
+
+    The record is current when the watched paths' latest commit is the same as,
+    or an ancestor of, the latest dated record's commit — so updating the
+    tutorial's timing paragraph in the same commit as the record (or squash-
+    merging the PR on a later day) stays current, while any edit to the page or
+    skills after the record marks it stale even on the same day.
 
     Returns `(is_current, reminder_message)`. Never raises: this check is a
     pre-release reminder, not a gate.
@@ -1222,50 +1229,60 @@ def check_flagship_hallway_record(repo: Path) -> tuple[bool, str]:
             f"(see {FLAGSHIP_HALLWAY_PROCEDURE})",
         )
 
-    record_date, record_path = max(dated, key=lambda item: (item[0], item[1].name))
+    _record_date, record_path = max(dated, key=lambda item: (item[0], item[1].name))
+    record_rel = f"feedback/{record_path.name}"
     try:
-        raw = _check_output(
+        record_sha = _check_output(
+            ["git", "-C", str(repo), "log", "-1", "--format=%H", "--", record_rel]
+        ).strip()
+        watched_sha = _check_output(
             [
                 "git",
                 "-C",
                 str(repo),
                 "log",
                 "-1",
-                "--format=%cs",
+                "--format=%H",
                 "--",
                 *FLAGSHIP_HALLWAY_WATCH_PATHS,
             ]
         ).strip()
     except ReleaseError:
-        raw = ""
+        record_sha = ""
+        watched_sha = ""
 
-    if not raw:
+    record_sha = record_sha.splitlines()[0].strip() if record_sha else ""
+    watched_sha = watched_sha.splitlines()[0].strip() if watched_sha else ""
+    if not record_sha or not watched_sha:
+        return (
+            False,
+            f"flagship hallway check: unknown ({record_path.name}; "
+            "git history unavailable for record or watched paths)",
+        )
+
+    if watched_sha == record_sha:
         return (
             True,
-            f"flagship hallway check: recorded ({record_path.name}, "
-            f"{record_date.isoformat()}; no git history for tutorial/skills)",
+            f"flagship hallway check: current ({record_path.name} at "
+            f"{record_sha[:12]}, same commit as latest tutorial/skill change)",
         )
 
     try:
-        latest_change = date.fromisoformat(raw.splitlines()[0].strip())
-    except ValueError:
+        _check_output(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor", watched_sha, record_sha]
+        )
+    except ReleaseError:
         return (
-            True,
-            f"flagship hallway check: recorded ({record_path.name}, {record_date.isoformat()})",
+            False,
+            f"flagship hallway check: STALE ({record_path.name} at "
+            f"{record_sha[:12]}, watched tutorial/skill paths moved to "
+            f"{watched_sha[:12]}; see {FLAGSHIP_HALLWAY_PROCEDURE})",
         )
 
-    if record_date >= latest_change:
-        return (
-            True,
-            f"flagship hallway check: current ({record_path.name}, "
-            f"{record_date.isoformat()} >= latest tutorial/skill change "
-            f"{latest_change.isoformat()})",
-        )
     return (
-        False,
-        f"flagship hallway check: STALE ({record_path.name} is "
-        f"{record_date.isoformat()}, older than tutorial/skill change "
-        f"{latest_change.isoformat()}; see {FLAGSHIP_HALLWAY_PROCEDURE})",
+        True,
+        f"flagship hallway check: current ({record_path.name} at "
+        f"{record_sha[:12]} covers tutorial/skill commit {watched_sha[:12]})",
     )
 
 
