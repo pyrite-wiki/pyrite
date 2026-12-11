@@ -14,7 +14,7 @@ import typer
 from rich.table import Table
 
 from ..utils.errors import PARTIAL_EXIT, cli_error
-from .output import cli_console, path_line, validate_output_format
+from .output import cli_console, emit, literal, markup_line, path_line, validate_output_format
 
 logger = logging.getLogger(__name__)
 
@@ -311,14 +311,14 @@ class Test{pascal}Plugin:
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
     else:
-        console.print(f"[green]Created extension:[/green] {name}")
-        console.print(f"  Package: {pkg}")
+        console.print(markup_line("[green]Created extension:[/green] {}", name))
+        console.print(markup_line("  Package: {}", pkg))
         console.print(path_line("  Path: ", out_path))
-        console.print(f"  Files: {len(generated_files)}")
+        console.print(markup_line("  Files: {}", len(generated_files)))
         if type_names:
-            console.print(f"  Types: {', '.join(type_names)}")
+            console.print(markup_line("  Types: {}", ", ".join(type_names)))
         console.print(path_line("\n  Install with: pyrite extension install ", out_path))
 
 
@@ -441,9 +441,9 @@ def extension_install(
 
     formatted = _format_output(output, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
     else:
-        console.print(f"[green]Installed:[/green] {plugin_name}")
+        console.print(markup_line("[green]Installed:[/green] {}", plugin_name))
         console.print(path_line("  Path: ", path))
         if verify:
             if verified:
@@ -479,7 +479,7 @@ def extension_list(
         result = {"plugins": [], "count": 0}
         formatted = _format_output(result, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
         else:
             console.print("[yellow]No extensions installed.[/yellow]")
         return
@@ -513,7 +513,7 @@ def extension_list(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
     table = Table(title="Installed Extensions")
@@ -523,9 +523,9 @@ def extension_list(
 
     for p in plugins_data:
         table.add_row(
-            p["name"],
-            ", ".join(p["entry_types"]) or "-",
-            str(p["tool_count"]),
+            literal(p["name"]),
+            literal(", ".join(p["entry_types"]) or "-"),
+            literal(str(p["tool_count"])),
         )
 
     console.print(table)
@@ -566,6 +566,6 @@ def extension_uninstall(
 
     formatted = _format_output(output, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
     else:
-        console.print(f"[green]Uninstalled:[/green] {name} ({pkg_name})")
+        console.print(markup_line("[green]Uninstalled:[/green] {} ({})", name, pkg_name))

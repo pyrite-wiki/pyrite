@@ -128,6 +128,12 @@ RATCHET_TABLES = PinKind(
         "tests/test_services_use_raw_cursor.py",
         "tests/test_storage_never_imports_services.py",
         "tests/test_tests_drive_the_surface_not_the_mock.py",
+        # Mixed file (the undo-site census + UndoLog contract and fault-injection
+        # cases): pin only the static census checks so the behavioural
+        # registration walks stay in the sharded `test` job.
+        "tests/test_undo_is_one_rule.py::test_every_site_is_in_exactly_one_list_with_its_counts",
+        "tests/test_undo_is_one_rule.py::test_each_list_size_is_pinned",
+        "tests/test_undo_is_one_rule.py::test_the_helper_is_the_only_undo_log_entry",
     ),
     data_paths=(
         "tests/experimental_known_failures.txt",

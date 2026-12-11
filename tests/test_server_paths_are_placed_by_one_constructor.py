@@ -273,10 +273,6 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
         "a workspace path; REST relativizes it (_relativize_path, #195)",
     ),
     ("pyrite/services/repo_service.py", "discover_kbs", "path"): (1, _CONFIG),
-    ("pyrite/services/repo_service.py", "subscribe", "path"): (
-        1,
-        "a workspace path; REST relativizes it (_relativize_path, #195)",
-    ),
     ("pyrite/services/schema_service.py", "migrate_entries", "path"): (
         1,
         "a schema migration's error row: reached from the CLI only (pyrite schema migrate)",
@@ -340,6 +336,7 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
         "a repository row; REST relativizes local_path (_relativize_path, #195)",
     ),
     ("pyrite/storage/user_ops.py", "register_repo", "local_path"): (1, _ORM),
+    ("pyrite/storage/user_ops.py", "insert_new_repo", "local_path"): (1, _ORM),
     ("pyrite/storage/user_ops.py", "upsert_entry_version", "file_path"): (1, _ORM),
     ("pyrite/utils/kb_files.py", "entry_for_caller", "file_path"): (
         1,
@@ -1159,6 +1156,33 @@ def _functions(source: str, module: str = _PLANTED_AT) -> set[str]:
     return {function for _m, function, _k in sites_in(source, module, _known())}
 
 
+def _needs_pep695(source: str) -> bool:
+    """Planted source that uses PEP 695 syntax (type parameters, a ``type``
+    statement), which Python 3.11 cannot parse. Decided with the 3.11 grammar
+    on every interpreter, so the split is the same on 3.11, 3.12 and later."""
+    try:
+        ast.parse(source, feature_version=(3, 11))
+    except SyntaxError:
+        return True
+    return False
+
+
+_PEP695_SKIP = pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="PEP 695 planted source: Python 3.11 cannot parse it"
+)
+
+
+def _cases(sources: list[str], ids: list[str], *rest: list) -> list:
+    """``pytest.param`` per planted case; a PEP 695 case is skipped below
+    3.12 only, and runs unchanged on 3.12 and later."""
+    out = []
+    for at, source in enumerate(sources):
+        values = (source, *(column[at] for column in rest))
+        marks = [_PEP695_SKIP] if _needs_pep695(source) else []
+        out.append(pytest.param(*values, id=ids[at], marks=marks))
+    return out
+
+
 #: Calls of a NOT_ANSWERS name where the binding the call itself sees is not
 #: the listed module, though some other scope of the same module binds it
 #: there: source -> the functions the census must report.
@@ -1330,7 +1354,12 @@ def _skip_if_newer_syntax(source: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "expected"), list(SCOPE_REPORTED.values()), ids=list(SCOPE_REPORTED)
+    ("source", "expected"),
+    _cases(
+        [source for source, _ in SCOPE_REPORTED.values()],
+        list(SCOPE_REPORTED),
+        [expected for _, expected in SCOPE_REPORTED.values()],
+    ),
 )
 def test_a_listed_name_bound_elsewhere_in_the_call_scope_is_reported(source, expected) -> None:
     _skip_if_newer_syntax(source)
@@ -1401,21 +1430,45 @@ SCOPE_EXEMPT = {
 
 
 @pytest.mark.control(reason="calls bound to the listed module stay exempt, before and after")
-@pytest.mark.parametrize("source", list(SCOPE_EXEMPT.values()), ids=list(SCOPE_EXEMPT))
+@pytest.mark.parametrize("source", _cases(list(SCOPE_EXEMPT.values()), list(SCOPE_EXEMPT)))
 def test_a_listed_name_bound_to_its_module_in_the_call_scope_is_exempt(source) -> None:
     _skip_if_newer_syntax(source)
     assert _functions(source) == set(), source
 
 
+_ANNOTATION_SCOPE_SOURCE = (
+    "class Edits:\n    " + _LISTED + "    def answer[T](self) -> Set(str(KB.path), 1): ...\n"
+)
+
+
+@_PEP695_SKIP
 def test_an_annotation_scope_sees_its_class_listed_import() -> None:
     """An annotation scope directly in a class body resolves the name in the
     class's namespace first: a class that binds the listed import exempts
     the call (round 1's model, which skipped the class, reported it)."""
-    source = (
-        "class Edits:\n    " + _LISTED + "    def answer[T](self) -> Set(str(KB.path), 1): ...\n"
-    )
+    source = _ANNOTATION_SCOPE_SOURCE
     _skip_if_newer_syntax(source)
     assert _functions(source) == set(), source
+
+
+#: How many planted cases use PEP 695 syntax (skipped below 3.12 only).
+PEP695_CASES = 15
+
+
+@pytest.mark.control(reason="the 3.11 skip covers only PEP 695 cases, and all of them parse")
+def test_only_pep695_cases_are_skipped_below_312() -> None:
+    """The 3.11 skip is decided by the 3.11 grammar alone: the PEP 695 set is
+    pinned, and on 3.12 and later every planted source parses (a typo cannot
+    hide behind the skip)."""
+    sources = [
+        *(source for source, _ in SCOPE_REPORTED.values()),
+        *SCOPE_EXEMPT.values(),
+        _ANNOTATION_SCOPE_SOURCE,
+    ]
+    assert sum(map(_needs_pep695, sources)) == PEP695_CASES
+    if sys.version_info >= (3, 12):
+        for source in sources:
+            ast.parse(source)
 
 
 _REPOSITORY = "pyrite/storage/repository.py"

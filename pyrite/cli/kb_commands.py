@@ -10,6 +10,7 @@ from typing import Any
 
 import typer
 from rich.table import Table
+from rich.text import Text
 
 from ..config import (
     KBConfig,
@@ -28,6 +29,9 @@ from .outcome import Outcome
 from .output import (
     OUTPUT_FORMAT,
     cli_console,
+    emit,
+    literal,
+    markup_line,
     path_line,
     validate_output_format,
 )
@@ -50,8 +54,10 @@ def _kb_error(exc: Exception, fmt: str = "rich", *, suggestion: str | None = Non
     error_code, and routes through the shared cli_error so JSON callers get the
     canonical shape (cli-error-shape-consistency)."""
     from ..exceptions import (
+        ConflictError,
         EntryNotFoundError,
         KBNotFoundError,
+        KBPresetPathTakenError,
         KBProtectedError,
         ValidationError,
         public_text,
@@ -73,6 +79,15 @@ def _kb_error(exc: Exception, fmt: str = "rich", *, suggestion: str | None = Non
         code = "KB_NOT_FOUND"
     elif isinstance(exc, KBProtectedError):
         code = "PERMISSION_DENIED"
+    elif isinstance(exc, (KBPresetPathTakenError, ConflictError)):
+        # PATH_EXISTS, and CONFLICT for a write that met a change (retryable),
+        # as on REST and MCP.
+        cli_error(
+            message,
+            fmt,
+            error_code=exc.error_code,
+            retryable=bool(getattr(exc, "retryable", False)),
+        )
     elif isinstance(exc, ValidationError):
         code = "VALIDATION_FAILED"
     cli_error(message, fmt, error_code=code, suggestion=suggestion)
@@ -122,7 +137,7 @@ def kb_list(
 
         formatted = _format_output({"kbs": kbs}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
         table = Table(title="Knowledge Bases")
@@ -135,12 +150,14 @@ def kb_list(
 
         for kb in kbs:
             table.add_row(
-                kb["name"] + (" [red](unreadable)[/red]" if kb.get("unreadable") else ""),
-                kb["type"],
-                kb.get("source", "user"),
-                str(kb.get("entries", 0)),
-                kb.get("last_indexed", "never") or "never",
-                kb["path"],
+                markup_line(
+                    "{}[red]{}[/red]", kb["name"], " (unreadable)" if kb.get("unreadable") else ""
+                ),
+                literal(kb["type"]),
+                literal(kb.get("source", "user")),
+                literal(str(kb.get("entries", 0))),
+                literal(kb.get("last_indexed", "never") or "never"),
+                literal(kb["path"]),
             )
 
         console.print(table)
@@ -173,7 +190,9 @@ def kb_add(
             )
             console.print(
                 path_line(
-                    f"[green]Added KB:[/green] {result['name']} ({result['type']}) at ",
+                    markup_line(
+                        "[green]Added KB:[/green] {} ({}) at ", result["name"], result["type"]
+                    ),
                     result["path"],
                 )
             )
@@ -214,7 +233,7 @@ def kb_remove(
 
         try:
             registry.remove_kb(name)
-            console.print(f"[green]Removed:[/green] {name}")
+            console.print(markup_line("[green]Removed:[/green] {}", name))
             console.print(
                 path_line("Note: Files at ", kb["path"], " were not deleted.", style="dim")
             )
@@ -325,7 +344,7 @@ def kb_discover(
     # The requested write must finish before any presentation branch can return.
     formatted = _format_output(data, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         _warn_if_not_registered(not_registered)
         _exit_if_not_indexed(not_indexed)
         return
@@ -339,19 +358,19 @@ def kb_discover(
     for kb, row in zip(discovered, data["discovered"], strict=True):
         existing = config.get_kb(kb.name)
         if existing:
-            status = "[yellow]Already registered[/yellow]"
+            status = Text.from_markup("[yellow]Already registered[/yellow]")
         elif row.get("registration_error"):
-            status = f"[red]Not registered:[/red] {row['registration_error']}"
+            status = markup_line("[red]Not registered:[/red] {}", row["registration_error"])
         else:
-            status = "[green]New[/green]"
-        table.add_row(kb.name, kb.kb_type, str(kb.path), status)
+            status = Text.from_markup("[green]New[/green]")
+        table.add_row(literal(kb.name), literal(kb.kb_type), literal(str(kb.path)), status)
 
     console.print(table)
 
     if added:
-        console.print(f"[green]Added {added} KB(s) to registry.[/green]")
+        console.print(markup_line("[green]Added {} KB(s) to registry.[/green]", added))
     for kb_name, count in indexed_counts:
-        console.print(f"Indexed {kb_name}: {count} entries")
+        console.print(markup_line("Indexed {}: {} entries", kb_name, count))
     _warn_if_not_registered(not_registered)
     _exit_if_not_indexed(not_indexed)
 
@@ -362,7 +381,7 @@ def _warn_if_not_registered(not_registered: list[tuple[str, str]]) -> None:
     `discover --add` carries on with the KBs it can register (#2244 review).
     """
     for kb_name, error in not_registered:
-        typer.echo(f"KB '{kb_name}' was not registered: {error}", err=True)
+        emit(f"KB '{kb_name}' was not registered: {error}", err=True)
 
 
 def _exit_if_not_indexed(not_indexed: list[tuple[str, str]]) -> None:
@@ -373,7 +392,7 @@ def _exit_if_not_indexed(not_indexed: list[tuple[str, str]]) -> None:
     from ..utils.errors import PARTIAL_EXIT
 
     for kb_name, error in not_indexed:
-        typer.echo(
+        emit(
             f"KB '{kb_name}' was registered, but indexing it failed: {error}\n"
             f"Run `pyrite index sync -k {kb_name}` to index it.",
             err=True,
@@ -495,7 +514,7 @@ def kb_validate(
         output_format,
     )
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         if any_structural_errors:
             raise typer.Exit(1)
         if any_drift:
@@ -509,10 +528,10 @@ def kb_validate(
         )
 
     for kb_res in kb_results:
-        console.print(f"\n[bold]Validating {kb_res['name']}...[/bold]")
+        console.print(markup_line("\n[bold]Validating {}...[/bold]", kb_res["name"]))
         if kb_res["errors"]:
             for error in kb_res["errors"]:
-                console.print(f"  [red]✗[/red] {error}")
+                console.print(markup_line("  [red]✗[/red] {}", error))
         else:
             console.print("  [green]✓[/green] Configuration valid")
 
@@ -522,34 +541,47 @@ def kb_validate(
                 from ..services.kb_registry_service import KBRegistryService
 
                 count = KBRegistryService.count_entry_files(matching_kb)
-                console.print(f"  [green]✓[/green] {count} markdown files found")
+                console.print(markup_line("  [green]✓[/green] {} markdown files found", count))
 
         for row in kb_res["malformed_frontmatter"]:
             console.print(path_line("  [red]Malformed:[/red] ", row["path"]))
-            console.print(f"    {row['error']}", markup=False, highlight=False)
+            console.print(markup_line("    {}", row["error"]), markup=False, highlight=False)
 
         if kb_res["undeclared_types"]:
             console.print(
-                f"  [yellow]⚠ {len(kb_res['undeclared_types'])} undeclared entry type(s):[/yellow]"
+                markup_line(
+                    "  [yellow]⚠ {} undeclared entry type(s):[/yellow]",
+                    len(kb_res["undeclared_types"]),
+                )
             )
             for row in kb_res["undeclared_types"][:10]:
-                console.print(f"    • type='{row['type']}' ({row['count']} entries)")
+                console.print(
+                    markup_line("    • type='{}' ({} entries)", row["type"], row["count"])
+                )
         if kb_res["missing_required_fields"]:
             console.print(
-                f"  [yellow]⚠ {len(kb_res['missing_required_fields'])} "
-                "entries missing required fields:[/yellow]"
+                markup_line(
+                    "  [yellow]⚠ {} entries missing required fields:[/yellow]",
+                    len(kb_res["missing_required_fields"]),
+                )
             )
             for row in kb_res["missing_required_fields"][:10]:
-                console.print(f"    • {row['id']} (type={row['type']}): missing {row['missing']}")
+                console.print(
+                    markup_line(
+                        "    • {} (type={}): missing {}", row["id"], row["type"], row["missing"]
+                    )
+                )
         if kb_res["subdirectory_mismatches"]:
             console.print(
-                f"  [yellow]⚠ {len(kb_res['subdirectory_mismatches'])} "
-                "subdirectory mismatch(es):[/yellow]"
+                markup_line(
+                    "  [yellow]⚠ {} subdirectory mismatch(es):[/yellow]",
+                    len(kb_res["subdirectory_mismatches"]),
+                )
             )
             for row in kb_res["subdirectory_mismatches"][:10]:
                 console.print(
                     path_line(
-                        f"    • {row['id']} (type={row['type']}): expected '",
+                        markup_line("    • {} (type={}): expected '", row["id"], row["type"]),
                         row["declared_subdirectory"],
                         "/', found '",
                     )
@@ -593,7 +625,12 @@ def kb_create(
 
                 cli_error(str(e), error_code="VALIDATION_FAILED")
             console.print(
-                path_line(f"[green]Created ephemeral KB:[/green] {name} (TTL: {ttl}s) at ", kb.path)
+                path_line(
+                    markup_line(
+                        "[green]Created ephemeral KB:[/green] {} (TTL: {}s) at ", name, ttl
+                    ),
+                    kb.path,
+                )
             )
             return
 
@@ -606,8 +643,9 @@ def kb_create(
                 suggestion="Pass --path <dir>, or use --ephemeral.",
             )
 
+        # The folder is made by add_kb, inside the registration, so a refused
+        # or failed registration leaves no folder it made.
         resolved_path = path.expanduser().resolve()
-        resolved_path.mkdir(parents=True, exist_ok=True)
 
         try:
             registry.add_kb(
@@ -616,7 +654,9 @@ def kb_create(
                 kb_type=kb_type,
                 description=description,
             )
-            console.print(path_line(f"[green]Created KB:[/green] {name} at ", resolved_path))
+            console.print(
+                path_line(markup_line("[green]Created KB:[/green] {} at ", name), resolved_path)
+            )
         except (PyriteError, ValueError) as e:
             _kb_error(e)
 
@@ -656,34 +696,41 @@ def kb_reindex(
         data = {"name": kb_name, **result}
         formatted = _format_output(data, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             # Folders or files it could not reach: rows kept, named in the
             # output, and the exit says the reindex was not whole (#1546).
             exit_unless_whole(_could_not_reach(result), 1)
             return
 
-        console.print(f"[green]Reindexed:[/green] {kb_name}")
+        console.print(markup_line("[green]Reindexed:[/green] {}", kb_name))
         console.print(
-            f"  Added: {result['added']}, Updated: {result['updated']}, Removed: {result['removed']}"
+            markup_line(
+                "  Added: {}, Updated: {}, Removed: {}",
+                result["added"],
+                result["updated"],
+                result["removed"],
+            )
         )
         skipped = result.get("skipped", [])
         if skipped:
-            console.print(f"  [yellow]Non-regular: {len(skipped)} file(s) skipped[/yellow]")
+            console.print(
+                markup_line("  [yellow]Non-regular: {} file(s) skipped[/yellow]", len(skipped))
+            )
             for entry in skipped[:5]:
                 console.print(
-                    f"    {entry['path']}: {entry['reason']}",
+                    markup_line("    {}: {}", entry["path"], entry["reason"]),
                     markup=False,
                     highlight=False,
                 )
             if len(skipped) > 5:
-                console.print(f"    [dim]... and {len(skipped) - 5} more[/dim]")
+                console.print(markup_line("    [dim]... and {} more[/dim]", len(skipped) - 5))
         duplicates = result.get("duplicates", [])
         if duplicates:
             from .index_commands import _duplicate_lines
 
-            console.print(f"  [yellow]Duplicate ids: {len(duplicates)}[/yellow]")
+            console.print(markup_line("  [yellow]Duplicate ids: {}[/yellow]", len(duplicates)))
             for line in _duplicate_lines(duplicates):
-                console.print(f"    • {line}", markup=False, highlight=False)
+                console.print(markup_line("    • {}", line), markup=False, highlight=False)
         from .index_commands import _print_file_links
 
         _print_file_links(result)
@@ -717,32 +764,47 @@ def kb_health(
 
         formatted = _format_output(result, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
-        status = "[green]Healthy[/green]" if result["healthy"] else "[red]Unhealthy[/red]"
-        console.print(f"\n[bold]{kb_name}[/bold]: {status}")
+        status = Text.from_markup(
+            "[green]Healthy[/green]" if result["healthy"] else "[red]Unhealthy[/red]"
+        )
+        console.print(markup_line("\n[bold]{}[/bold]: {}", kb_name, status))
         console.print(
             path_line(
                 "  Path: ", result["path"], f" ({'exists' if result['path_exists'] else 'MISSING'})"
             )
         )
-        console.print(f"  Files: {result['file_count']}, Indexed entries: {result['entry_count']}")
-        console.print(f"  Last indexed: {result['last_indexed'] or 'never'}")
-        console.print(f"  Source: {result['source']}")
+        console.print(
+            markup_line(
+                "  Files: {}, Indexed entries: {}", result["file_count"], result["entry_count"]
+            )
+        )
+        console.print(markup_line("  Last indexed: {}", result["last_indexed"] or "never"))
+        console.print(markup_line("  Source: {}", result["source"]))
         for err in result.get("schema_errors", []):
             console.print(
-                f"  kb.yaml failed to load: {err['error']}", markup=False, highlight=False
+                markup_line("  kb.yaml failed to load: {}", err["error"]),
+                markup=False,
+                highlight=False,
             )
         if result.get("type_name_drift_total"):
             console.print(
-                f"  [yellow]Type name drift: {result['type_name_drift_total']} group(s); use --format json for spellings[/yellow]"
+                markup_line(
+                    "  [yellow]Type name drift: {} group(s); use --format json for spellings[/yellow]",
+                    result["type_name_drift_total"],
+                )
             )
         if result.get("unlisted_entry_files"):
             count = result["unlisted_entry_files"]
             noun = "entry file" if count == 1 else "entry files"
             console.print(
-                f"  [yellow]{count} {noun} the index does not list; `pyrite index health` names them[/yellow]"
+                markup_line(
+                    "  [yellow]{} {} the index does not list; `pyrite index health` names them[/yellow]",
+                    count,
+                    noun,
+                )
             )
 
 
@@ -751,9 +813,11 @@ def _print_left_out(console, skipped: list[dict] | None) -> None:
     (docs/json-contracts.md, "KB commit answer")."""
     if not skipped:
         return
-    console.print(f"[yellow]Left uncommitted:[/yellow] {len(skipped)}")
+    console.print(markup_line("[yellow]Left uncommitted:[/yellow] {}", len(skipped)))
     for entry in skipped:
-        console.print(path_line("  ", entry["path"], f" ({entry['reason']})", style="dim"))
+        console.print(
+            path_line("  ", entry["path"], markup_line(" ({})", entry["reason"]), style="dim")
+        )
 
 
 class _CommitFailedError(PyriteError):
@@ -814,8 +878,8 @@ def kb_commit(
     if result["success"]:
 
         def rich(console, data: dict) -> None:
-            console.print(f"[green]Committed:[/green] {data['commit_hash'][:8]}")
-            console.print(f"  {data['files_changed']} file(s) changed")
+            console.print(markup_line("[green]Committed:[/green] {}", data["commit_hash"][:8]))
+            console.print(markup_line("  {} file(s) changed", data["files_changed"]))
             for f in data.get("files") or []:
                 console.print(path_line("  ", f, style="dim"))
             _print_left_out(console, data.get("skipped"))
@@ -865,7 +929,7 @@ def kb_push(
             _kb_error(e)
 
         if result["success"]:
-            console.print(f"[green]Pushed:[/green] {result['message']}")
+            console.print(markup_line("[green]Pushed:[/green] {}", result["message"]))
         else:
             from ..utils.errors import cli_error
 
@@ -883,8 +947,10 @@ def kb_gc():
 
         if removed:
             for name in removed:
-                console.print(f"  [red]Removed:[/red] {name}")
-            console.print(f"[green]Garbage collected {len(removed)} expired KB(s).[/green]")
+                console.print(markup_line("  [red]Removed:[/red] {}", name))
+            console.print(
+                markup_line("[green]Garbage collected {} expired KB(s).[/green]", len(removed))
+            )
         else:
             console.print("[dim]No expired ephemeral KBs found.[/dim]")
 
@@ -921,10 +987,10 @@ def schema_show(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
-    console.print(f"\n[bold]Schema for {kb_name}[/bold]")
+    console.print(markup_line("\n[bold]Schema for {}[/bold]", kb_name))
     types = result.get("types", {})
     if types:
         table = Table(title="Types")
@@ -935,11 +1001,11 @@ def schema_show(
         table.add_column("Subdirectory")
         for name, tdef in types.items():
             table.add_row(
-                name,
-                tdef.get("description", ""),
-                ", ".join(tdef.get("required", [])),
-                ", ".join(tdef.get("optional", [])),
-                tdef.get("subdirectory", ""),
+                literal(name),
+                literal(tdef.get("description", "")),
+                literal(", ".join(tdef.get("required", []))),
+                literal(", ".join(tdef.get("optional", []))),
+                literal(tdef.get("subdirectory", "")),
             )
         console.print(table)
     else:
@@ -947,10 +1013,10 @@ def schema_show(
 
     policies = result.get("policies", {})
     if policies:
-        console.print(f"\n  [bold]Policies:[/bold] {policies}")
+        console.print(markup_line("\n  [bold]Policies:[/bold] {}", policies))
     validation = result.get("validation", {})
     if validation:
-        console.print(f"  [bold]Validation:[/bold] {validation}")
+        console.print(markup_line("  [bold]Validation:[/bold] {}", validation))
 
 
 @schema_app.command("add-type")
@@ -992,10 +1058,10 @@ def schema_add_type(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
-    console.print(f"[green]Added type:[/green] {type_name} to {kb_name}")
+    console.print(markup_line("[green]Added type:[/green] {} to {}", type_name, kb_name))
 
 
 @schema_app.command("remove-type")
@@ -1023,10 +1089,10 @@ def schema_remove_type(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
-    console.print(f"[green]Removed type:[/green] {type_name} from {kb_name}")
+    console.print(markup_line("[green]Removed type:[/green] {} from {}", type_name, kb_name))
 
 
 @schema_app.command("set")
@@ -1062,7 +1128,9 @@ def schema_set(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
-    console.print(f"[green]Set schema:[/green] {result['type_count']} types in {kb_name}")
+    console.print(
+        markup_line("[green]Set schema:[/green] {} types in {}", result["type_count"], kb_name)
+    )

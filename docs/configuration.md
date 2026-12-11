@@ -7,6 +7,13 @@ applies `PYRITE_*` environment variables on top. An environment variable always
 wins when it is set. Nothing here is required: a fresh install works with no
 config file at all.
 
+Pyrite reads no `.env` file. `PYRITE_*` variables come only from the process's
+own environment, as the operator set it: a file found beside a checkout, an
+install or the working directory may belong to an untrusted tree, so it is never
+a source of operator settings. To keep variables in a file, have
+whatever starts Pyrite export them (a shell profile, systemd `EnvironmentFile=`,
+Compose `env_file:`).
+
 ## Where things live
 
 | Variable | Default | Meaning |
@@ -598,6 +605,15 @@ Rate limits use the same syntax as slowapi (`"5/minute"`, several joined by
   can lock that account's password login for about a minute.
 - An IPv6 client is keyed by its full address, so one host with many
   addresses in its prefix gets a budget per address.
+
+Every REST route that reaches the network or starts git carries a fixed limit.
+The `/api/repos` routes are counted per principal: a signed-in user has
+one budget whatever address the requests come from, and any other caller (an
+API key, auth off) is keyed by address as above. Subscribe, fork, sync and pull
+request allow 5 a minute, the GitHub repository listing 10, unsubscribe 30, and
+the repository reads 100. `/auth/github/callback` allows 10 a minute per client
+and `/auth/github/status` 30. A route registered without a limit fails
+`tests/test_network_routes_are_rate_limited.py`.
 
 **What a self-registered user can read.** Someone who signs up without an
 invite code (or through GitHub without an `allowed_orgs` or `org_tier_map`

@@ -15,6 +15,7 @@ from ..config import PyriteConfig, load_config
 from ..exceptions import PyriteError, StorageError
 
 if TYPE_CHECKING:
+    from rich.text import Text
     from sqlalchemy.exc import SQLAlchemyError
 
     from ..services.kb_registry_service import KBRegistryService
@@ -222,12 +223,16 @@ def stale_kb_names(config: PyriteConfig, db: PyriteDB, kb_names: list[str] | Non
     return KBService(config, db).stale_kbs(kb_names=kb_names)
 
 
-def stale_index_message(kb_names: list[str]) -> str:
-    """The stderr warning for KBs whose index is behind their files."""
-    return (
-        f"[yellow]Warning:[/yellow] index may be stale for: {', '.join(kb_names)} "
-        f"(a file on disk is newer than the index). Results could be out "
-        f"of date — run [cyan]pyrite index sync[/cyan] to refresh."
+def stale_index_message(kb_names: list[str]) -> Text:
+    """The stderr warning for KBs whose index is behind their files. The KB
+    names fill a hole of our markup (``markup_line``), so they print inert."""
+    from .output import markup_line
+
+    return markup_line(
+        "[yellow]Warning:[/yellow] index may be stale for: {} "
+        "(a file on disk is newer than the index). Results could be out "
+        "of date — run [cyan]pyrite index sync[/cyan] to refresh.",
+        ", ".join(kb_names),
     )
 
 

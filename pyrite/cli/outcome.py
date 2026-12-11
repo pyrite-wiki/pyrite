@@ -134,11 +134,11 @@ def _check(outcome: Outcome) -> None:
 
 def print_fields(console: Any, data: Any) -> None:
     """The rich view of an outcome whose command gave no renderer."""
-    from rich.text import Text
+    from .output import literal
 
     for key, value in (data or {}).items():
         shown = value if isinstance(value, str) else json.dumps(value, default=str)
-        console.print(Text(f"{key}: {shown}"))
+        console.print(literal(f"{key}: {shown}"))
 
 
 def document(outcome: Outcome, fmt: str) -> str:
