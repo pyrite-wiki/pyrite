@@ -69,7 +69,7 @@ def _plan(urls, credentials, *, kb=None, registered=True, token=None, hosts=None
 def _seed_clone(cmd, kb_name: str) -> subprocess.CompletedProcess:
     """Stand in for the network: a clone that lands a repository holding one KB."""
     dest = Path(cmd[-1])
-    dest.mkdir(parents=True)
+    dest.mkdir(parents=True, exist_ok=True)  # git clones into an empty folder
     _git(dest, "init", "-q", "-b", "main")
     (dest / "kb.yaml").write_text(f"name: {kb_name}\nkb_type: generic\n")
     (dest / "a.md").write_text("---\nid: a\ntitle: A\ntype: note\n---\nA\n")
@@ -302,6 +302,7 @@ def test_a_rest_sync_of_a_subscription_uses_the_operator_entry_for_its_remote(
     """The subscribed clone's origin was configured when it was registered:
     an unscoped entry serves its pull (D-U1)."""
     from pyrite.services.repo_service import RepoService
+    from pyrite.services.undo_log import UndoLog
     from tests._world import build_world
 
     monkeypatch.setenv("PYRITE_T1A_TOKEN", OPERATOR_TOKEN)
@@ -317,7 +318,9 @@ def test_a_rest_sync_of_a_subscription_uses_the_operator_entry_for_its_remote(
         _git(tmp_path, "clone", "-q", str(git_host.root / "o" / "r.git"), str(clone))
         _git(clone, "remote", "set-url", "origin", git_host.url)
         (clone / "kb.yaml").write_text("name: subscribed\nkb_type: generic\n")
-        registered = RepoService(w.config, w.db)._register_clone(
+        svc = RepoService(w.config, w.db)
+        registered = svc._register_clone(
+            UndoLog(),
             clone,
             full_name="o/r",
             remote_url=git_host.url,
@@ -325,6 +328,8 @@ def test_a_rest_sync_of_a_subscription_uses_the_operator_entry_for_its_remote(
             branch="main",
             read_only=True,
             workspace_role="subscriber",
+            user=svc._current_user(),
+            upstream=None,
         )
         assert registered["success"], registered
         r = w.client.post("/api/repos/o/r/sync")

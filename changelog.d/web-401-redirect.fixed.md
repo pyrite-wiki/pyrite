@@ -1,1 +1,0 @@
-- Web: when a session expires mid-use (a 401 clears the signed-in user), the page now goes to the login page instead of stopping on "Redirecting to login..." (#2149).

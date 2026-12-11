@@ -65,7 +65,7 @@ error_dict | 12 | pyrite/storage/index.py
 
 unknown_code | 1 | extensions/journalism-investigation/src/pyrite_journalism_investigation/investigation_setup.py
 unknown_code | 1 | extensions/software-kb/src/pyrite_software_kb/cli.py
-unknown_code | 7 | pyrite/admin_cli.py
+unknown_code | 6 | pyrite/admin_cli.py
 unknown_code | 4 | pyrite/cli/__init__.py
 unknown_code | 2 | pyrite/cli/db_commands.py
 unknown_code | 5 | pyrite/cli/entry_commands.py
@@ -74,10 +74,10 @@ unknown_code | 1 | pyrite/cli/ids_commands.py
 unknown_code | 4 | pyrite/cli/index_commands.py
 unknown_code | 1 | pyrite/cli/init_command.py
 unknown_code | 2 | pyrite/cli/kb_commands.py
-unknown_code | 5 | pyrite/cli/repo_commands.py
+unknown_code | 3 | pyrite/cli/repo_commands.py
 unknown_code | 1 | pyrite/read_cli.py
 unknown_code | 52 | pyrite/server/mcp_server.py
-unknown_code | 6 | pyrite/services/repo_service.py
+unknown_code | 4 | pyrite/services/repo_service.py
 unknown_code | 2 | pyrite/utils/errors.py
 
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/ftm.py | import_ftm | boundary-backstop | 1 | puts the failure in an error list or entry of its result

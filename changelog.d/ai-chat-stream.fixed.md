@@ -1,1 +1,0 @@
-- Web: AI chat streaming now routes through `ApiClient` (firing `onUnauthorized` on 401 and sending session cookies), aborts any in-flight stream on a new `send()` or `clear()`, and flushes any trailing `data:` line without a final newline when the stream ends (#2151).

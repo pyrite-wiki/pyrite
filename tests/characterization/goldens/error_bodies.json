@@ -794,6 +794,33 @@
       "status": 403
     }
   },
+  "KBPresetPathTakenError": {
+    "cli": {
+      "error": "Cannot apply the 'software' preset: 'adrs' in the KB's folder is not a folder (a file, or a link that leads to no folder), where the preset makes a folder; nothing was written",
+      "error_code": "PATH_EXISTS",
+      "outcome": "error",
+      "retryable": false,
+      "suggestion": "move, rename or replace that name, then register the KB again"
+    },
+    "mcp": {
+      "error": "Cannot apply the 'software' preset: 'adrs' in the KB's folder is not a folder (a file, or a link that leads to no folder), where the preset makes a folder; nothing was written",
+      "error_code": "PATH_EXISTS",
+      "legacy_error_code": "REQUEST_REFUSED",
+      "retryable": false,
+      "suggestion": "move, rename or replace that name, then register the KB again"
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "PATH_EXISTS",
+          "hint": "move, rename or replace that name, then register the KB again",
+          "message": "Cannot apply the 'software' preset: 'adrs' in the KB's folder is not a folder (a file, or a link that leads to no folder), where the preset makes a folder; nothing was written",
+          "retryable": false
+        }
+      },
+      "status": 409
+    }
+  },
   "KBProtectedError": {
     "cli": {
       "error": "characterization message for KBProtectedError",
@@ -1099,6 +1126,30 @@
         }
       },
       "status": 422
+    }
+  },
+  "RegistrationIncompleteError": {
+    "cli": {
+      "error": "The registration of 'someone/notes' failed and could not be fully undone; still present: repository someone/notes, workspace folder someone/notes. Remove these before trying again",
+      "error_code": "REGISTRATION_INCOMPLETE",
+      "outcome": "error",
+      "retryable": false
+    },
+    "mcp": {
+      "error": "The registration of 'someone/notes' failed and could not be fully undone; still present: repository someone/notes, workspace folder someone/notes. Remove these before trying again",
+      "error_code": "REGISTRATION_INCOMPLETE",
+      "legacy_error_code": "REQUEST_REFUSED",
+      "retryable": false
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "REGISTRATION_INCOMPLETE",
+          "message": "The registration of 'someone/notes' failed and could not be fully undone; still present: repository someone/notes, workspace folder someone/notes. Remove these before trying again",
+          "retryable": false
+        }
+      },
+      "status": 400
     }
   },
   "RemoteNotAllowedError": {

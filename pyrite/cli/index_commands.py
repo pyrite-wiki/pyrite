@@ -9,12 +9,21 @@ from pathlib import Path
 
 import typer
 from rich.table import Table
+from rich.text import Text
 from typer.core import TyperCommand
 
 from ..utils.errors import PARTIAL_EXIT, cli_error, exit_unless_whole
 from .context import cli_db_context, get_config_and_db, require_kb
 from .outcome import Outcome, OutcomeKind
-from .output import OUTPUT_FORMAT_UNASKED, cli_console, path_line, validate_output_format
+from .output import (
+    OUTPUT_FORMAT_UNASKED,
+    cli_console,
+    emit,
+    literal,
+    markup_line,
+    path_line,
+    validate_output_format,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,12 +100,12 @@ def _print_file_links(results: dict, out=None) -> None:
         out.print(f"  [{style}]{line}[/{style}]" if style else f"  {line}")
         for row in rows[:5]:
             out.print(
-                f"    • {row['kb']}: {row['path']} -> {row['target']}",
+                markup_line("    • {}: {} -> {}", row["kb"], row["path"], row["target"]),
                 markup=False,
                 highlight=False,
             )
         if len(rows) > 5:
-            out.print(f"    [dim]… and {len(rows) - 5} more[/dim]")
+            out.print(markup_line("    [dim]… and {} more[/dim]", len(rows) - 5))
 
 
 def _could_not_reach(results: dict) -> int:
@@ -115,13 +124,20 @@ def _print_unreadable_folders(results: dict, indent: str = "  ", out=None) -> No
     if not rows:
         return
     out.print(
-        f"{indent}[red]Unreadable folders: {len(rows)} (could not be listed; "
-        "the rows under them are kept)[/red]"
+        markup_line(
+            "{}[red]Unreadable folders: {} (could not be listed; the rows under them are kept)[/red]",
+            indent,
+            len(rows),
+        )
     )
     for row in rows[:10]:
-        out.print(f"{indent}  • {row['kb']}: {row['path']}", markup=False, highlight=False)
+        out.print(
+            markup_line("{}  • {}: {}", indent, row["kb"], row["path"]),
+            markup=False,
+            highlight=False,
+        )
     if len(rows) > 10:
-        out.print(f"{indent}  [dim]… and {len(rows) - 10} more[/dim]")
+        out.print(markup_line("{}  [dim]… and {} more[/dim]", indent, len(rows) - 10))
 
 
 def _duplicate_lines(duplicates: list[dict], limit: int = 10) -> list[str]:
@@ -170,10 +186,10 @@ def index_build(
             for kb in config.all_kbs():
                 if kb.path.exists():
                     job_ids.append(worker.submit_rebuild(kb.name))
-            console.print(f"[green]Submitted {len(job_ids)} rebuild job(s)[/green]")
+            console.print(markup_line("[green]Submitted {} rebuild job(s)[/green]", len(job_ids)))
             console.print("Use 'pyrite index jobs' to check progress.")
             return
-        console.print(f"[green]Rebuild job submitted:[/green] {job_id}")
+        console.print(markup_line("[green]Rebuild job submitted:[/green] {}", job_id))
         console.print("Use 'pyrite index jobs' to check progress.")
         return
 
@@ -219,7 +235,9 @@ def index_build(
     ) as progress:
         for kb in kbs:
             if not kb.path.exists():
-                console.print(f"[yellow]Skipping {kb.name}: path does not exist[/yellow]")
+                console.print(
+                    markup_line("[yellow]Skipping {}: path does not exist[/yellow]", kb.name)
+                )
                 continue
 
             task = progress.add_task(f"Indexing {kb.name}...", total=None)
@@ -259,14 +277,18 @@ def index_build(
         files = report.get("unreadable_files") or []
         if files:
             console.print(
-                f"  [red]Unreadable files: {len(files)} (could not be read; "
-                "their rows are kept)[/red]"
+                markup_line(
+                    "  [red]Unreadable files: {} (could not be read; their rows are kept)[/red]",
+                    len(files),
+                )
             )
             for row in files[:10]:
                 console.print(path_line("    • ", _kb_relative(config, row["path"]), style="dim"))
         could_not_reach += _could_not_reach(report)
     if unreadable:
-        console.print(f"\n[red]Not rebuilt (unreadable): {', '.join(unreadable)}[/red]")
+        console.print(
+            markup_line("\n[red]Not rebuilt (unreadable): {}[/red]", ", ".join(unreadable))
+        )
     console.print("\n[green]Index build complete.[/green]")
 
     # Auto-embed after build if embeddings are available
@@ -287,8 +309,11 @@ def index_build(
                 stats = svc.embed_all(kb_name=kb_name, force=force)
                 if stats["embedded"] > 0:
                     console.print(
-                        f"[green]Embedded {stats['embedded']} entries[/green] "
-                        f"(skipped {stats['skipped']})"
+                        markup_line(
+                            "[green]Embedded {} entries[/green] (skipped {})",
+                            stats["embedded"],
+                            stats["skipped"],
+                        )
                     )
         except Exception:
             logger.debug("Embedding not available, skipping")
@@ -448,7 +473,7 @@ def index_sync(
 
 
 def _render_submitted(out, data: dict) -> None:
-    out.print(f"[green]Sync job submitted:[/green] {data['job_id']}")
+    out.print(markup_line("[green]Sync job submitted:[/green] {}", data["job_id"]))
     out.print("Use 'pyrite index jobs' to check progress.")
 
 
@@ -457,33 +482,44 @@ def _sync_renderer(config):
 
     def render_sync(out, results: dict) -> None:
         out.print("[green]Sync complete:[/green]")
-        out.print(f"  Added: {results['added']}")
-        out.print(f"  Updated: {results['updated']}")
-        out.print(f"  Removed: {results['removed']}")
+        out.print(markup_line("  Added: {}", results["added"]))
+        out.print(markup_line("  Updated: {}", results["updated"]))
+        out.print(markup_line("  Removed: {}", results["removed"]))
         # Surface malformed-frontmatter files as a summary instead of letting
         # per-file ScannerError tracebacks pollute stderr. Tier A 1080.
         malformed = results.get("malformed", [])
         if malformed:
-            out.print(f"  [yellow]Malformed: {len(malformed)} file(s) skipped[/yellow]")
+            out.print(
+                markup_line("  [yellow]Malformed: {} file(s) skipped[/yellow]", len(malformed))
+            )
             for entry in malformed[:5]:
                 out.print(path_line("    • ", _kb_relative(config, entry["path"]), style="dim"))
             if len(malformed) > 5:
-                out.print(f"    [dim]… and {len(malformed) - 5} more[/dim]")
+                out.print(markup_line("    [dim]… and {} more[/dim]", len(malformed) - 5))
         skipped = results.get("skipped", [])
         if skipped:
-            out.print(f"  [yellow]Non-regular: {len(skipped)} file(s) skipped[/yellow]")
+            out.print(
+                markup_line("  [yellow]Non-regular: {} file(s) skipped[/yellow]", len(skipped))
+            )
             for entry in skipped[:5]:
-                out.print(f"    {entry['path']}: {entry['reason']}", markup=False, highlight=False)
+                out.print(
+                    markup_line("    {}: {}", entry["path"], entry["reason"]),
+                    markup=False,
+                    highlight=False,
+                )
             if len(skipped) > 5:
-                out.print(f"    [dim]... and {len(skipped) - 5} more[/dim]")
+                out.print(markup_line("    [dim]... and {} more[/dim]", len(skipped) - 5))
 
         duplicates = results.get("duplicates", [])
         if duplicates:
             out.print(
-                f"  [yellow]Duplicate ids: {len(duplicates)} (one file indexed per id)[/yellow]"
+                markup_line(
+                    "  [yellow]Duplicate ids: {} (one file indexed per id)[/yellow]",
+                    len(duplicates),
+                )
             )
             for line in _duplicate_lines(duplicates):
-                out.print(f"    • {line}", markup=False, highlight=False)
+                out.print(markup_line("    • {}", line), markup=False, highlight=False)
 
         _print_file_links(results, out=out)
         # Folders it could not list: their rows kept (#1546). A file it could
@@ -491,10 +527,13 @@ def _sync_renderer(config):
         _print_unreadable_folders(results, out=out)
 
         for item in results.get("unreadable_kbs", []):
-            out.print(f"  [red]Not synced: {item['kb']}: {item['error']}[/red]", highlight=False)
+            out.print(
+                markup_line("  [red]Not synced: {}: {}[/red]", item["kb"], item["error"]),
+                highlight=False,
+            )
 
         if results.get("embedded"):
-            out.print(f"  Embedded: {results['embedded']}")
+            out.print(markup_line("  Embedded: {}", results["embedded"]))
 
         if "confirm" in results:
             _render_confirm(out, results["confirm"])
@@ -505,12 +544,21 @@ def _sync_renderer(config):
 def _render_confirm(out, block: dict) -> None:
     rows = block["entries"]
     which = "named" if block["named"] else "added or changed by this sync"
-    out.print(f"Confirm ({which}): {block['confirmed']} of {len(rows)} confirmed", highlight=False)
+    out.print(
+        markup_line("Confirm ({}): {} of {} confirmed", which, block["confirmed"], len(rows)),
+        highlight=False,
+    )
     for row in rows:
-        mark = "[green]ok[/green]" if row["confirmed"] else "[red]NOT CONFIRMED[/red]"
+        mark = Text.from_markup(
+            "[green]ok[/green]" if row["confirmed"] else "[red]NOT CONFIRMED[/red]"
+        )
         where = f" ({row['path']})" if row.get("path") and row["path"] != row["name"] else ""
-        out.print(f"  {mark} ", end="")
-        out.print(f"{row['name']}{where}: {row['status']}", markup=False, highlight=False)
+        out.print(markup_line("  {} ", mark), end="")
+        out.print(
+            markup_line("{}{}: {}", row["name"], where, row["status"]),
+            markup=False,
+            highlight=False,
+        )
         details = []
         if row.get("reason"):
             details.append(row["reason"])
@@ -522,7 +570,9 @@ def _render_confirm(out, block: dict) -> None:
             out.print("      " + "; ".join(details), markup=False, highlight=False)
         for finding in row["findings"]:
             out.print(
-                f"      {finding['severity']}: {finding['message']}", markup=False, highlight=False
+                markup_line("      {}: {}", finding["severity"], finding["message"]),
+                markup=False,
+                highlight=False,
             )
 
 
@@ -544,13 +594,13 @@ def index_stats(
 
     formatted = _format_output(stats, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
     console.print("\n[bold]Index Statistics[/bold]\n")
-    console.print(f"Total entries: {stats['total_entries']}")
-    console.print(f"Total tags: {stats['total_tags']}")
-    console.print(f"Total links: {stats['total_links']}")
+    console.print(markup_line("Total entries: {}", stats["total_entries"]))
+    console.print(markup_line("Total tags: {}", stats["total_tags"]))
+    console.print(markup_line("Total links: {}", stats["total_links"]))
 
     if stats["kbs"]:
         console.print("\n[bold]Knowledge Bases:[/bold]")
@@ -562,10 +612,12 @@ def index_stats(
 
         for name, kb_stats in stats["kbs"].items():
             table.add_row(
-                name,
-                kb_stats.get("kb_type", "-"),
-                str(kb_stats.get("actual_count", 0)),
-                kb_stats.get("last_indexed", "-")[:19] if kb_stats.get("last_indexed") else "-",
+                literal(name),
+                literal(kb_stats.get("kb_type", "-")),
+                literal(str(kb_stats.get("actual_count", 0))),
+                literal(
+                    kb_stats.get("last_indexed", "-")[:19] if kb_stats.get("last_indexed") else "-"
+                ),
             )
         console.print(table)
 
@@ -669,29 +721,37 @@ def index_embed(
 
     embedded, skipped, overshoot = _embed_counts(stats, from_queue, force)
     console.print("\n[green]Embedding complete.[/green]")
-    console.print(f"  Embedded: {embedded}")
-    console.print(f"  Skipped: {skipped}")
+    console.print(markup_line("  Embedded: {}", embedded))
+    console.print(markup_line("  Skipped: {}", skipped))
     if from_queue and not force:
-        console.print(f"  [dim]Of the embedded, {from_queue} came from the embed queue[/dim]")
+        console.print(
+            markup_line("  [dim]Of the embedded, {} came from the embed queue[/dim]", from_queue)
+        )
     if overshoot:
         console.print(
-            f"  [yellow]The queue drain embedded {overshoot} more than the sweep "
-            f"skipped; the two counts overlap or disagree.[/yellow]"
+            markup_line(
+                "  [yellow]The queue drain embedded {} more than the sweep skipped; the two counts overlap or disagree.[/yellow]",
+                overshoot,
+            )
         )
     if other_kbs:
         console.print(
-            f"  [dim]{other_kbs} entries in other KBs were also embedded from the "
-            f"embed queue (not counted above)[/dim]"
+            markup_line(
+                "  [dim]{} entries in other KBs were also embedded from the embed queue (not counted above)[/dim]",
+                other_kbs,
+            )
         )
     if stats.get("truncated"):
         # Surface silent body-truncation count so operators know
         # how many entries had only a prefix embedded (Tier A r2100).
         console.print(
-            f"  [yellow]Truncated: {stats['truncated']}[/yellow]"
-            f" (body clipped to embedding model's char limit)"
+            markup_line(
+                "  [yellow]Truncated: {}[/yellow] (body clipped to embedding model's char limit)",
+                stats["truncated"],
+            )
         )
     if stats["errors"]:
-        console.print(f"  [red]Errors: {stats['errors']}[/red]")
+        console.print(markup_line("  [red]Errors: {}[/red]", stats["errors"]))
         console.print(
             "  [dim]Those entries are still owed an embedding; "
             "`pyrite index embed` retries them.[/dim]"
@@ -799,6 +859,7 @@ def index_health(
     # skip the verdict entirely).
     _report_health(
         formatted,
+        output_format=output_format,
         is_unhealthy=is_unhealthy,
         has_warning=has_warning,
         broken_links=broken_links,
@@ -821,6 +882,7 @@ def index_health(
 def _report_health(
     formatted,
     *,
+    output_format,
     is_unhealthy,
     has_warning,
     broken_links,
@@ -838,7 +900,7 @@ def _report_health(
 ):
     """Print the health report. Returns nothing; the caller sets the exit code."""
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
     console.print("\n[bold]Index Health Check[/bold]\n")
@@ -846,7 +908,9 @@ def _report_health(
     # Information, not a finding: in-KB links to an entry file (#1262).
     aliases = health.get("aliases", [])
     if aliases:
-        console.print(f"{len(aliases)} alias(es): in-KB links to an entry file, not indexed")
+        console.print(
+            markup_line("{} alias(es): in-KB links to an entry file, not indexed", len(aliases))
+        )
 
     if not is_unhealthy and not has_warning:
         console.print("[green]✓ Index is healthy[/green]")
@@ -858,51 +922,62 @@ def _report_health(
     dangling = health.get("dangling_links") or []
     if dangling:
         console.print(
-            f"[yellow]⚠ {len(dangling)} in-KB file link(s) point at a missing file"
-            " (left as they are):[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} in-KB file link(s) point at a missing file (left as they are):[/yellow]",
+                len(dangling),
+            )
         )
         for row in dangling[:10]:
             console.print(
-                f"  • {row['kb']}: {row['path']} -> {row['target']}", markup=False, highlight=False
+                markup_line("  • {}: {} -> {}", row["kb"], row["path"], row["target"]),
+                markup=False,
+                highlight=False,
             )
 
     unlisted = health.get("unlisted_entry_files") or []
     if unlisted:
         console.print(
-            f"[yellow]⚠ {len(unlisted)} entry file(s) where the index walk does not list"
-            " them (not indexed; rename each to a listed name, keep its `id:` line,"
-            " then `pyrite index sync`):[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} entry file(s) where the index walk does not list them (not indexed; rename each to a listed name, keep its `id:` line, then `pyrite index sync`):[/yellow]",
+                len(unlisted),
+            )
         )
         for row in unlisted[:10]:
             console.print(
-                f"  • {row['kb']}: {row['path']} ({row['reason']})", markup=False, highlight=False
+                markup_line("  • {}: {} ({})", row["kb"], row["path"], row["reason"]),
+                markup=False,
+                highlight=False,
             )
 
     if broken_links:
         console.print(
-            f"[yellow]⚠ {broken_links} broken link(s) found.[/yellow]"
-            " Run 'pyrite links check' for details."
+            markup_line(
+                "[yellow]⚠ {} broken link(s) found.[/yellow] Run 'pyrite links check' for details.",
+                broken_links,
+            )
         )
 
     stale_rows = health.get("links_stale_kb") or 0
     if stale_rows:
         console.print(
-            f"[yellow]⚠ {stale_rows} link row(s) point at a different KB than their"
-            " file's prefix now names (a shortname changed since the file was indexed,"
-            " or a row from before the full name was stored).[/yellow]"
-            " Run 'pyrite index build' to rewrite them from the files."
+            markup_line(
+                "[yellow]⚠ {} link row(s) point at a different KB than their file's prefix now names (a shortname changed since the file was indexed, or a row from before the full name was stored).[/yellow] Run 'pyrite index build' to rewrite them from the files.",
+                stale_rows,
+            )
         )
 
     if removed_extensions:
         console.print(
-            f"[yellow]⚠ {len(removed_extensions)} KB(s) still using a removed extension's "
-            "types:[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} KB(s) still using a removed extension's types:[/yellow]",
+                len(removed_extensions),
+            )
         )
         for row in removed_extensions:
-            console.print(f"  • {row['message']}")
+            console.print(markup_line("  • {}", row["message"]))
     for err in health.get("schema_errors", []):
         console.print(
-            f"kb.yaml failed to load for {err['kb']}: {err['error']}",
+            markup_line("kb.yaml failed to load for {}: {}", err["kb"], err["error"]),
             # KB_CONFIG_INVALID: the KB is unusable until the file is fixed (#1547).
             style="red" if err.get("error_code") == "KB_CONFIG_INVALID" else "yellow",
             markup=False,
@@ -911,193 +986,268 @@ def _report_health(
 
     if health.get("type_name_drift_total"):
         console.print(
-            f"[yellow]Type name drift: {health['type_name_drift_total']} group(s)[/yellow]"
+            markup_line(
+                "[yellow]Type name drift: {} group(s)[/yellow]", health["type_name_drift_total"]
+            )
         )
         for group in health["type_name_drift"][:10]:
             names = ", ".join(f"{r['type']} ({r['count']})" for r in group["spellings"][:10])
-            console.print(f"  • {group['kb']}: {names}", markup=False)
+            console.print(markup_line("  • {}: {}", group["kb"], names), markup=False)
         if health["type_name_drift_total"] > 10:
             console.print("  ... use --format json for the bounded report and totals")
 
     if undeclared_types:
         total = sum(row["count"] for row in undeclared_types)
         console.print(
-            f"[yellow]⚠ {len(undeclared_types)} undeclared entry type(s)"
-            f" across {total} entries — not in kb.yaml:[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} undeclared entry type(s) across {} entries — not in kb.yaml:[/yellow]",
+                len(undeclared_types),
+                total,
+            )
         )
         for row in undeclared_types[:10]:
-            console.print(f"  • {row['kb']}: type='{row['type']}' ({row['count']} entries)")
+            console.print(
+                markup_line("  • {}: type='{}' ({} entries)", row["kb"], row["type"], row["count"])
+            )
         if len(undeclared_types) > 10:
-            console.print(f"  ... and {len(undeclared_types) - 10} more")
+            console.print(markup_line("  ... and {} more", len(undeclared_types) - 10))
 
     if missing_required:
         console.print(
-            f"[yellow]⚠ {len(missing_required)} entries missing required fields:[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} entries missing required fields:[/yellow]", len(missing_required)
+            )
         )
         for row in missing_required[:10]:
             console.print(
-                f"  • {row['kb']}/{row['id']} (type={row['type']}): missing {row['missing']}"
+                markup_line(
+                    "  • {}/{} (type={}): missing {}",
+                    row["kb"],
+                    row["id"],
+                    row["type"],
+                    row["missing"],
+                )
             )
         if len(missing_required) > 10:
-            console.print(f"  ... and {len(missing_required) - 10} more")
+            console.print(markup_line("  ... and {} more", len(missing_required) - 10))
 
     if subdirectory_mismatches:
         console.print(
-            f"[yellow]⚠ {len(subdirectory_mismatches)} entries in the wrong"
-            " subdirectory (writer hint, not enforced):[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} entries in the wrong subdirectory (writer hint, not enforced):[/yellow]",
+                len(subdirectory_mismatches),
+            )
         )
         for row in subdirectory_mismatches[:10]:
             console.print(
                 path_line(
-                    f"  • {row['kb']}/{row['id']} (type={row['type']}): expected '",
+                    markup_line(
+                        "  • {}/{} (type={}): expected '", row["kb"], row["id"], row["type"]
+                    ),
                     row["declared_subdirectory"],
                     "/', found '",
                 )
                 + path_line("", row["actual_path"], "/'")
             )
         if len(subdirectory_mismatches) > 10:
-            console.print(f"  ... and {len(subdirectory_mismatches) - 10} more")
+            console.print(markup_line("  ... and {} more", len(subdirectory_mismatches) - 10))
 
     if malformed_frontmatter:
         console.print(
-            f"[yellow]⚠ {len(malformed_frontmatter)} file(s) with malformed"
-            " frontmatter (skipped — fix the YAML to index them):[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} file(s) with malformed frontmatter (skipped — fix the YAML to index them):[/yellow]",
+                len(malformed_frontmatter),
+            )
         )
         for row in malformed_frontmatter[:10]:
-            console.print(path_line(f"  • {row['kb']}: ", row["path"], f" — {row['error']}"))
+            console.print(
+                path_line(
+                    markup_line("  • {}: ", row["kb"]),
+                    row["path"],
+                    markup_line(" — {}", row["error"]),
+                )
+            )
         if len(malformed_frontmatter) > 10:
-            console.print(f"  ... and {len(malformed_frontmatter) - 10} more")
+            console.print(markup_line("  ... and {} more", len(malformed_frontmatter) - 10))
 
     if double_spellings:
         # Andon #994: `metadata.k` is a second spelling of `k`; a file that
         # spells a field twice is read at one spelling and refused for update.
         console.print(
-            f"[yellow]⚠ {len(double_spellings)} field(s) spelled twice in one file "
-            "(the top-level spelling is read; no update reaches the field until one "
-            "spelling is removed):[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} field(s) spelled twice in one file (the top-level spelling is read; no update reaches the field until one spelling is removed):[/yellow]",
+                len(double_spellings),
+            )
         )
         for row in double_spellings[:10]:
             console.print(
-                f"  • {row['kb']}/{row['id']}: {row['field']} as {', '.join(row['spellings'])}"
+                markup_line(
+                    "  • {}/{}: {} as {}",
+                    row["kb"],
+                    row["id"],
+                    row["field"],
+                    ", ".join(row["spellings"]),
+                )
             )
         if len(double_spellings) > 10:
-            console.print(f"  ... and {len(double_spellings) - 10} more")
+            console.print(markup_line("  ... and {} more", len(double_spellings) - 10))
 
     if unmodellable_frontmatter:
         # #760 (b): no write reaches these files; said here, with the line,
         # so they are never invisible.
         console.print(
-            f"[yellow]⚠ {len(unmodellable_frontmatter)} file(s) whose frontmatter Pyrite "
-            "cannot model (no update reaches them; fix the key by hand):[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} file(s) whose frontmatter Pyrite cannot model (no update reaches them; fix the key by hand):[/yellow]",
+                len(unmodellable_frontmatter),
+            )
         )
         for row in unmodellable_frontmatter[:10]:
             console.print(
-                path_line(f"  • {row['kb']}: ", row["path"], f":{row['line']} — {row['reason']}")
+                path_line(
+                    markup_line("  • {}: ", row["kb"]),
+                    row["path"],
+                    markup_line(":{} — {}", row["line"], row["reason"]),
+                )
             )
         if len(unmodellable_frontmatter) > 10:
-            console.print(f"  ... and {len(unmodellable_frontmatter) - 10} more")
+            console.print(markup_line("  ... and {} more", len(unmodellable_frontmatter) - 10))
 
     if invalid_statuses:
         console.print(
-            f"[yellow]⚠ {len(invalid_statuses)} entries with an invalid status"
-            " (not in the type's declared enum):[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} entries with an invalid status (not in the type's declared enum):[/yellow]",
+                len(invalid_statuses),
+            )
         )
         for row in invalid_statuses[:10]:
             allowed = ", ".join(row.get("allowed", [])) or "(see schema)"
             console.print(
-                f"  • {row['kb']}/{row['id']} ({row['type']}):"
-                f" status='{row['status']}' — allowed: {allowed}"
+                markup_line(
+                    "  • {}/{} ({}): status='{}' — allowed: {}",
+                    row["kb"],
+                    row["id"],
+                    row["type"],
+                    row["status"],
+                    allowed,
+                )
             )
         if len(invalid_statuses) > 10:
-            console.print(f"  ... and {len(invalid_statuses) - 10} more")
+            console.print(markup_line("  ... and {} more", len(invalid_statuses) - 10))
 
     if off_list_values:
         console.print(
-            f"[yellow]⚠ {len(off_list_values)} off-list value(s)"
-            " (not in the field's declared enum):[/yellow]"
+            markup_line(
+                "[yellow]⚠ {} off-list value(s) (not in the field's declared enum):[/yellow]",
+                len(off_list_values),
+            )
         )
         for row in off_list_values[:10]:
             allowed = ", ".join(str(a) for a in row.get("allowed", [])) or "(see schema)"
             console.print(
-                f"  • {row['kb']}/{row['id']} ({row['type']}):"
-                f" {row['field']}={row['value']!r} [{row['severity']}] — allowed: {allowed}"
+                markup_line(
+                    "  • {}/{} ({}): {}={} \\[{}] — allowed: {}",
+                    row["kb"],
+                    row["id"],
+                    row["type"],
+                    row["field"],
+                    repr(row["value"]),
+                    row["severity"],
+                    allowed,
+                )
             )
         if len(off_list_values) > 10:
-            console.print(f"  ... and {len(off_list_values) - 10} more")
+            console.print(markup_line("  ... and {} more", len(off_list_values) - 10))
 
     if duplicates:
         console.print(
-            f"[red]{len(duplicates)} id(s) held by more than one file"
-            " (the first path is indexed; the rest are not):[/red]"
+            markup_line(
+                "[red]{} id(s) held by more than one file (the first path is indexed; the rest are not):[/red]",
+                len(duplicates),
+            )
         )
         for line in _duplicate_lines(list(duplicates)):
-            console.print(f"  • {line}", markup=False, highlight=False)
+            console.print(markup_line("  • {}", line), markup=False, highlight=False)
 
     unreadable_kbs = health.get("unreadable_kbs", [])
     if unreadable_kbs:
-        console.print(f"[red]Unreadable knowledge bases ({len(unreadable_kbs)}):[/red]")
+        console.print(
+            markup_line("[red]Unreadable knowledge bases ({}):[/red]", len(unreadable_kbs))
+        )
         for item in unreadable_kbs:
-            console.print(f"  {item['kb']}: {item['error']}")
+            console.print(markup_line("  {}: {}", item["kb"], item["error"]))
     unreadable_folders = health.get("unreadable_folders", [])
     if unreadable_folders:
         console.print(
-            f"[red]Unreadable folders ({len(unreadable_folders)}; the rows under them "
-            "are kept):[/red]"
+            markup_line(
+                "[red]Unreadable folders ({}; the rows under them are kept):[/red]",
+                len(unreadable_folders),
+            )
         )
         for item in unreadable_folders[:10]:
-            console.print(f"  {item['kb']}: {item['path']}", markup=False, highlight=False)
+            console.print(
+                markup_line("  {}: {}", item["kb"], item["path"]), markup=False, highlight=False
+            )
         if len(unreadable_folders) > 10:
-            console.print(f"  ... and {len(unreadable_folders) - 10} more")
+            console.print(markup_line("  ... and {} more", len(unreadable_folders) - 10))
     unreadable_files = health.get("unreadable_files", [])
     if unreadable_files:
-        console.print(f"[red]Unreadable files ({len(unreadable_files)}):[/red]")
+        console.print(markup_line("[red]Unreadable files ({}):[/red]", len(unreadable_files)))
         for item in unreadable_files[:10]:
-            console.print(f"  {item['kb']}: {item['path']}  {item['error']}", markup=False)
+            console.print(
+                markup_line("  {}: {} \x14 {}", item["kb"], item["path"], item["error"]),
+                markup=False,
+            )
         if len(unreadable_files) > 10:
-            console.print(f"  ... and {len(unreadable_files) - 10} more")
+            console.print(markup_line("  ... and {} more", len(unreadable_files) - 10))
 
     orphaned_entries = health.get("orphaned_entries", [])
     if orphaned_entries:
-        console.print(f"[red]Orphaned index entries ({len(orphaned_entries)}):[/red]")
+        console.print(markup_line("[red]Orphaned index entries ({}):[/red]", len(orphaned_entries)))
         for item in orphaned_entries[:10]:
             replacement = f" (now {item['replacement_id']})" if item.get("replacement_id") else ""
             console.print(
-                f"  {item['kb']}/{item['id']}: {item['path']}{replacement}",
+                markup_line("  {}/{}: {}{}", item["kb"], item["id"], item["path"], replacement),
                 markup=False,
             )
         if len(orphaned_entries) > 10:
-            console.print(f"  ... and {len(orphaned_entries) - 10} more")
+            console.print(markup_line("  ... and {} more", len(orphaned_entries) - 10))
 
     if health["missing_files"]:
-        console.print(f"[red]Missing files ({len(health['missing_files'])}):[/red]")
+        console.print(markup_line("[red]Missing files ({}):[/red]", len(health["missing_files"])))
         for item in health["missing_files"][:10]:
-            console.print(f"  • {item['kb']}/{item['id']}")
+            console.print(markup_line("  • {}/{}", item["kb"], item["id"]))
         if len(health["missing_files"]) > 10:
-            console.print(f"  ... and {len(health['missing_files']) - 10} more")
+            console.print(markup_line("  ... and {} more", len(health["missing_files"]) - 10))
 
     if health["unindexed_files"]:
-        console.print(f"[yellow]Unindexed files ({len(health['unindexed_files'])}):[/yellow]")
+        console.print(
+            markup_line("[yellow]Unindexed files ({}):[/yellow]", len(health["unindexed_files"]))
+        )
         for item in health["unindexed_files"][:10]:
-            console.print(f"  • {item['kb']}/{item['id']}")
+            console.print(markup_line("  • {}/{}", item["kb"], item["id"]))
         if len(health["unindexed_files"]) > 10:
-            console.print(f"  ... and {len(health['unindexed_files']) - 10} more")
+            console.print(markup_line("  ... and {} more", len(health["unindexed_files"]) - 10))
 
     if health["stale_entries"]:
-        console.print(f"[yellow]Stale entries ({len(health['stale_entries'])}):[/yellow]")
+        console.print(
+            markup_line("[yellow]Stale entries ({}):[/yellow]", len(health["stale_entries"]))
+        )
         for item in health["stale_entries"][:10]:
-            console.print(f"  • {item['kb']}/{item['id']}")
+            console.print(markup_line("  • {}/{}", item["kb"], item["id"]))
         if len(health["stale_entries"]) > 10:
-            console.print(f"  ... and {len(health['stale_entries']) - 10} more")
+            console.print(markup_line("  ... and {} more", len(health["stale_entries"]) - 10))
 
     content_changed = health.get("content_changed", [])
     if content_changed:
         console.print(
-            f"[yellow]Content changed, mtime unchanged ({len(content_changed)}):[/yellow]"
+            markup_line(
+                "[yellow]Content changed, mtime unchanged ({}):[/yellow]", len(content_changed)
+            )
         )
         for item in content_changed[:10]:
-            console.print(f"  • {item['kb']}/{item['id']}")
+            console.print(markup_line("  • {}/{}", item["kb"], item["id"]))
         if len(content_changed) > 10:
-            console.print(f"  ... and {len(content_changed) - 10} more")
+            console.print(markup_line("  ... and {} more", len(content_changed) - 10))
 
     console.print("\nRun 'pyrite index sync' to fix issues.")
 
@@ -1122,11 +1272,13 @@ def index_reconcile(
 
     result = KBService(config, db).reconcile_templated_subdirectories(kb_name, apply=apply)
     for entry_id, error in result.errors:
-        console.print(f"[yellow]Could not reconcile {entry_id}:[/yellow] {error}")
+        console.print(markup_line("[yellow]Could not reconcile {}:[/yellow] {}", entry_id, error))
     # Checked, and left in place: the user's link would point at nothing (#1262).
     for entry_id, why in result.kept:
         console.print(
-            f"[yellow]Kept in place {entry_id}:[/yellow] {why}", markup=True, highlight=False
+            markup_line("[yellow]Kept in place {}:[/yellow] {}", entry_id, why),
+            markup=True,
+            highlight=False,
         )
 
     if not result.moves:
@@ -1141,14 +1293,14 @@ def index_reconcile(
                 )
             if result.errors:
                 parts.append(f"{len(result.errors)} entry path(s) could not be checked")
-            console.print(f"[yellow]No moves planned; {'; '.join(parts)}.[/yellow]")
+            console.print(markup_line("[yellow]No moves planned; {}.[/yellow]", "; ".join(parts)))
         if result.errors or result.kept:
             # Not everything asked for was done: a file stays misplaced
             # (#1262), or a path could not be checked.
             raise typer.Exit(PARTIAL_EXIT)
         return
 
-    table = Table(title=f"{'[DRY RUN] ' if not apply else ''}Files to move")
+    table = Table(title=("\\[DRY RUN] " if not apply else "") + "Files to move")
     table.add_column("Entry ID", style="cyan")
     table.add_column("Current Path")
     table.add_column("Target Path")
@@ -1161,9 +1313,9 @@ def index_reconcile(
             target_rel = str(target.relative_to(kb_config.path))
         except ValueError:
             target_rel = str(target)
-        table.add_row(entry_id, current_rel, target_rel)
+        table.add_row(literal(entry_id), literal(current_rel), literal(target_rel))
     console.print(table)
-    console.print(f"\nTotal: {len(result.moves)} file(s) to move")
+    console.print(markup_line("\nTotal: {} file(s) to move", len(result.moves)))
 
     if not apply:
         console.print("\n[yellow]Dry run. Use --apply to execute moves.[/yellow]")
@@ -1175,7 +1327,7 @@ def index_reconcile(
         console.print("[red]Cannot move files in a read-only KB.[/red]")
         raise typer.Exit(1)
 
-    console.print(f"\n[green]Moved {result.moved} file(s).[/green]")
+    console.print(markup_line("\n[green]Moved {} file(s).[/green]", result.moved))
     console.print("The index was updated for successfully moved files.")
     # Moves that failed, and files kept in place for a link, were reported
     # above; some moved, some did not.
@@ -1231,13 +1383,13 @@ def index_jobs():
             results_str = job["error"][:40]
 
         table.add_row(
-            job["job_id"],
-            job["kb_name"] or "all",
-            job["operation"],
-            f"[{status_style}]{job['status']}[/{status_style}]",
-            progress,
-            results_str,
-            job["created_at"][:19] if job["created_at"] else "",
+            literal(job["job_id"]),
+            literal(job["kb_name"] or "all"),
+            literal(job["operation"]),
+            markup_line(f"[{status_style}]{{}}[/{status_style}]", job["status"]),
+            literal(progress),
+            literal(results_str),
+            literal(job["created_at"][:19] if job["created_at"] else ""),
         )
 
     console.print(table)

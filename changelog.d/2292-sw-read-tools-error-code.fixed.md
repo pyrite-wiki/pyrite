@@ -1,1 +1,0 @@
-- `sw_epic_detail`, `sw_check_ready` and `sw_context_for_item` now give an `error_code` with their refusals: `ENTRY_NOT_FOUND` for a missing item, and `VALIDATION_FAILED` when `sw_epic_detail` is given an item that is not an epic. They used to answer with an `error` message only, so an agent had to parse English. The messages are unchanged (#2292).

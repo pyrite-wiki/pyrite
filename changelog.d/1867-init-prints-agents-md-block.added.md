@@ -1,1 +1,0 @@
-`pyrite init -t software` prints the `AGENTS.md` project-memory block (rendered with the KB's name and directory) and links `docs/agent-instructions.md` without writing to `AGENTS.md`, and includes `agent_instructions` (`docs_path`, `docs_url`, `block`) in structured output (#1867).

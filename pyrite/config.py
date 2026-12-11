@@ -22,8 +22,6 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from dotenv import load_dotenv
-
 from pyrite.exceptions import (
     ConfigError,
     ConfigFileUnreadableError,
@@ -35,7 +33,11 @@ from pyrite.utils.yaml import dump_yaml_file, load_yaml_file, read_kb_yaml
 
 logger = logging.getLogger(__name__)
 
-load_dotenv()
+# No ``.env`` is read. Operator settings come only from the operator's
+# environment, the trusted config dir or explicit flags: a ``.env`` found by
+# walking up from the install or the working directory may belong to an
+# untrusted checkout, and its PYRITE_* keys would land as trusted overrides
+# (_apply_env_overrides) that _restrict_untrusted refuses from that same tree.
 
 
 class KBType(StrEnum):

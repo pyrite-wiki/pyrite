@@ -632,6 +632,25 @@ class RemoteNotAllowedError(ValidationError):
     error_code = "REMOTE_NOT_ALLOWED"
 
 
+class RegistrationIncompleteError(PyriteError):
+    """A subscribe or fork was refused or failed, and undoing what it had
+    created did not finish: ``left_behind`` names what remains by repository,
+    KB and ``owner/repo``, never by a server path. Not retryable: a retry
+    meets the remains (a repository row still claims the name) until they are
+    removed. Carries ``error_code`` ``REGISTRATION_INCOMPLETE``.
+    """
+
+    error_code = "REGISTRATION_INCOMPLETE"
+    retryable = False
+
+    def __init__(self, name: str, left_behind: list[str]):
+        self.left_behind = list(left_behind)
+        super().__init__(
+            f"The registration of '{name}' failed and could not be fully undone; still "
+            f"present: {', '.join(self.left_behind)}. Remove these before trying again"
+        )
+
+
 class UnsafeDestinationError(ValidationError):
     """A path Pyrite would create or write does not resolve inside the
     directory Pyrite chose for it (a link, or a name leading out of it).
@@ -1212,6 +1231,26 @@ class KBPathNotAllowedError(Forbidden):
     """
 
     error_code = "KB_PATH_NOT_ALLOWED"
+
+
+class KBPresetPathTakenError(PyriteError):
+    """Registering a KB with a preset found a name that is not a folder (a
+    file, a link to one or through one, a link loop) where the preset makes a
+    folder (one of its directories, or ``_templates``); nothing was written:
+    no ``kb.yaml``, no folder, no template, no registry row
+    (``KBRegistryService._apply_preset``). The message names the
+    KB-relative path only, never a server path.
+    """
+
+    error_code = "PATH_EXISTS"
+
+    def __init__(self, kb_type: str, rel_path: str) -> None:
+        super().__init__(
+            f"Cannot apply the '{kb_type}' preset: '{rel_path}' in the KB's folder is "
+            "not a folder (a file, or a link that leads to no folder), where the preset "
+            "makes a folder; nothing was written"
+        )
+        self.suggestion = "move, rename or replace that name, then register the KB again"
 
 
 class InvalidQATierError(ValidationError):

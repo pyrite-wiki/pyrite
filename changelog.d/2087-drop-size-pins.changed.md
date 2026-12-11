@@ -1,1 +1,0 @@
-- **The shrink-only guard lists no longer pin their own length (#2087).** `scripts/check_ratchets_only_shrink.py` already refuses a new row over the pull request's range, so two PRs that remove different rows no longer collide in the merge queue on a shared `*_SIZE` line. Each guard still compares every listed row's count against the tree.

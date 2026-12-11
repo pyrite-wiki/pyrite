@@ -23,8 +23,8 @@ See the [software-kb extension guide](../../extensions/software-kb/README.md) fo
 Install Pyrite and the `pyrite-software-kb` extension directly from the release tag (no clone of Pyrite required):
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"
 ```
 
 ### 2. Enter your repository (or clone the pinned example)
