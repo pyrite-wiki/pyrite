@@ -1791,11 +1791,6 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "returns (ok, detail) to a caller that records it",
     ),
-    ("pyrite/cli/protocol_commands.py", "protocol_check"): (
-        "safe",
-        "a class that cannot be inspected is skipped; failures counted exit 1",
-    ),
-    ("pyrite/cli/protocol_commands.py", "protocol_list"): ("safe", "registry fallback"),
     ("pyrite/cli/schema_commands.py", "detect_id_collisions"): (
         "safe",
         "a title that derives no id (list, mapping, NaN) has nothing to collide; qa reports it (#711)",

@@ -18,14 +18,9 @@ protocol_app = typer.Typer(help="Protocol inspection and satisfaction checking")
 def protocol_list():
     """List all available protocols with their fields and versions."""
     from ..models.protocols import PROTOCOL_REGISTRY
+    from ..plugins import get_registry
 
-    # Also get plugin protocols
-    try:
-        from ..plugins import get_registry
-
-        all_protocols = get_registry().get_all_protocols()
-    except Exception:
-        all_protocols = dict(PROTOCOL_REGISTRY)
+    all_protocols = get_registry().get_all_protocols()
 
     table = Table(title="Available Protocols", show_header=True)
     table.add_column("Protocol", style="cyan")
@@ -90,17 +85,14 @@ def protocol_check(
                 cls = get_entry_class(tn)
                 checks.append((tn, cls, protocols, None))
         # Plugin-contributed types
-        try:
-            from ..plugins import get_registry
+        from ..plugins import get_registry
 
-            plugin_types = get_registry().get_all_entry_types()
-            plugin_meta = get_registry().get_all_type_metadata()
-            for tn, cls in plugin_types.items():
-                protocols = plugin_meta.get(tn, {}).get("protocols", [])
-                if protocols:
-                    checks.append((tn, cls, protocols, None))
-        except Exception:
-            pass
+        plugin_types = get_registry().get_all_entry_types()
+        plugin_meta = get_registry().get_all_type_metadata()
+        for tn, cls in plugin_types.items():
+            protocols = plugin_meta.get(tn, {}).get("protocols", [])
+            if protocols:
+                checks.append((tn, cls, protocols, None))
 
     if not checks:
         console.print("[dim]No types with protocol declarations found.[/dim]")
