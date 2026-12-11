@@ -2503,6 +2503,7 @@ class TestFlagshipHallwayRecord:
                 ["git", "-C", str(repo), *args],
                 check=True,
                 capture_output=True,
+                timeout=30,
                 env={
                     **os.environ,
                     "GIT_AUTHOR_NAME": "Test",
