@@ -12,10 +12,9 @@ import secrets
 from pathlib import Path
 
 import typer
-from rich.console import Console
-
 from pyrite.cli.outcome import Outcome
 from pyrite.cli.output import OUTPUT_FORMAT, cli_console, literal, markup_line, path_line
+from rich.console import Console
 
 from .cli.context import require_kb
 from .config import (
@@ -757,6 +756,7 @@ def user_create(
             console.print(f"[red]Error:[/red] {e}")
             raise typer.Exit(1) from None
     console.print(f"[green]Created user[/green] {user['username']} (role: {user['role']})")
+
 
 # =============================================================================
 # API keys

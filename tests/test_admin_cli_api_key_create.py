@@ -5,11 +5,10 @@ from __future__ import annotations
 import base64
 import json
 
-from typer.testing import CliRunner
-
 from pyrite.admin_cli import app
 from pyrite.config import PyriteConfig, Settings
 from pyrite.services.access_policy import hash_api_key, resolve_api_key_role
+from typer.testing import CliRunner
 
 runner = CliRunner()
 
