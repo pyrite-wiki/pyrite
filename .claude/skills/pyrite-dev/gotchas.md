@@ -218,6 +218,7 @@ When adding or modifying a CLI command or option, several tests walk every regis
 - `tests/test_cli_outcome.py`
 - `tests/test_cli_usage_error_plain.py`
 - `tests/test_doc_kb_lifecycle_skill.py`
+- `tests/test_doc_research_skills.py`
 - `tests/test_help_texts_render.py`
 - `tests/test_kb_walk_cli.py`
 - `tests/test_outcome_boundaries.py`
@@ -571,10 +572,11 @@ rule, every place a DB handle *enters* a surface: `_raw_conn`, any `.db` read
 (so `d = svc.db` and `getattr(svc, "db")` count), `db.<anything>` but
 `close`, `get_db` under any name and `AuthService(` outside `api.py`,
 `PyriteDB`, `sqlite3`, and any import or use of a `pyrite.storage` class.
-Composition roots and the allowlist both pin a count per (function, rule)
-and a list size, so one more reach anywhere fails. The fix is a service
-method plus a provider (`api.py` for REST, `cli/context.py` for the CLI),
-never a new entry: `ALLOWLIST_SIZE` only goes down.
+Composition roots pin a count per (function, rule) and a list size, so one
+more reach anywhere fails. The allowlists pin a count per (function, rule)
+and are guarded as shrink-only by `scripts/check_ratchets_only_shrink.py`.
+The fix is a service method plus a provider (`api.py` for REST,
+`cli/context.py` for the CLI), never a new entry.
 
 Two traps met on the way:
 - `import pyrite.cli.context` imports the whole `pyrite.cli` package (the

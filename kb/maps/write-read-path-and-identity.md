@@ -104,7 +104,7 @@ decision 7 makes migration an explicit command), [[adr-0003]] (superseded).
 ## Where the code starts
 
 Components [[kb-service]], [[kb-repository]], [[document-manager]],
-[[index-manager]], [[entry-model]]. Paths: `pyrite/services/kb_service.py`
+[[index-manager]], [[entry-model]], [[entry-writer]], [[file-operations]]. Paths: `pyrite/services/kb_service.py`
 (`_prepare`, `_update`, `rename_entry`), `pyrite/storage/repository.py`
 (`find_file`, `_load_entry`, `rename`, `new_entry_text`),
 `pyrite/storage/entry_writer.py` (the one publish), `pyrite/storage/document_manager.py`,

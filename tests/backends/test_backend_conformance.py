@@ -220,6 +220,14 @@ class TestTags:
         tags = backend.get_tags_as_dicts(kb_name="test", prefix="topic")
         assert len(tags) == 2
 
+    def test_get_tags_as_dicts_with_literal_prefix(self, backend):
+        backend.upsert_entry(_make_entry("e1", tags=["%_Match", "%_match", "%xMatch"]))
+        backend.upsert_entry(_make_entry("e2", tags=["%_match", "%xMatch"]))
+
+        tags = backend.get_tags_as_dicts(kb_name="test", prefix="%_M", limit=1, literal_prefix=True)
+        assert tags == [{"name": "%_Match", "count": 1}]
+        assert backend.get_tags_as_dicts(prefix="\x00", literal_prefix=True) == []
+
     def test_search_by_tag(self, backend):
         backend.upsert_entry(_make_entry("e1", tags=["alpha"]))
         backend.upsert_entry(_make_entry("e2", tags=["beta"]))
@@ -1331,10 +1339,11 @@ class TestSimilarityConformance:
             ("far", 0.3),
         ]
 
-    def test_rows_do_not_carry_legacy_distance(self, known):
-        """``distance`` left in 0.27 (#1901); rows carry ``similarity`` only."""
+    @pytest.mark.control(reason="`distance` is kept as it was, for one release")
+    def test_rows_still_carry_the_backends_own_distance(self, known):
+        """``distance`` stays for one release; nothing asserts what it means."""
         rows = known.search_semantic(_QUERY, kb_name="test", limit=10)
-        assert all("distance" not in r and isinstance(r["similarity"], float) for r in rows)
+        assert all(isinstance(r["distance"], float) for r in rows)
 
     @pytest.mark.control(
         reason="SQLite already cut here (L2 1.3 is cos 0.155); it is Postgres that cut nothing"

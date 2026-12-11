@@ -166,13 +166,44 @@ class TestCIWorkflow:
     def test_no_duplicate_full_suite_job(self, ci):
         assert "test-optional-deps" not in ci["jobs"]
 
-    def test_matrix_is_one_interpreter_on_pull_requests_and_all_on_pushes(self, ci):
-        # `test (3.12)` is the required check for PRs; dev and main pushes run
-        # the whole matrix (ADR-0032 §3 value chain).
-        matrix = str(ci["jobs"]["test"]["strategy"]["matrix"]["python-version"])
-        assert "github.event_name == 'pull_request'" in matrix
-        assert '["3.12"]' in matrix
-        assert '["3.11", "3.12", "3.13"]' in matrix
+    @pytest.mark.parametrize(
+        ("case", "branch", "documented"),
+        [
+            ("pull_request", 0, r"one interpreter \(Python ([\d.]+)\)"),
+            ("pull_request_infra", 3, r"all three Pythons \(([\d., ]+)\) when"),
+            ("merge_group", 1, r"merge queue runs the backend suite on Python ([\d.]+) on"),
+            ("push_after_queue", 2, r"after a verified queue run covers Python ([\d. and]+) on"),
+            (
+                "push_without_queue",
+                3,
+                r"without a verified queue run covers Python ([\d., and]+)\)",
+            ),
+        ],
+    )
+    def test_documented_interpreters_match_every_matrix_case(self, ci, case, branch, documented):
+        """The five event/classifier cases in #672, without evaluating GitHub expressions."""
+        matrix = ci["jobs"]["test"]["strategy"]["matrix"]["python-version"]
+        assert matrix == ci["jobs"]["collect"]["strategy"]["matrix"]["python-version"]
+        prefix, suffix = "${{ fromJSON(", ") }}"
+        assert matrix.startswith(prefix) and matrix.endswith(suffix), matrix
+        branches = [
+            part.rsplit(" && ", 1) for part in matrix[len(prefix) : -len(suffix)].split(" || ")
+        ]
+        assert [parts[0] if len(parts) == 2 else None for parts in branches] == [
+            "(github.event_name == 'pull_request' && needs.changes.outputs.infra != 'true')",
+            "github.event_name == 'merge_group'",
+            "needs.changes.outputs.queue_passed == 'true'",
+            None,
+        ]
+        versions = json.loads(branches[branch][-1].strip("'"))
+        row = next(
+            line
+            for line in (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8").splitlines()
+            if line.startswith("| On the pull request |")
+        )
+        match = re.search(documented, row)
+        assert match, f"{case}: the contributor table does not name the interpreters: {row}"
+        assert re.findall(r"\d+\.\d+", match.group(1)) == versions, case
 
 
 class TestExtensionsLintParity:
@@ -180,19 +211,67 @@ class TestExtensionsLintParity:
 
     The commit-stage ruff hook already covers extensions/ -- the first person
     to touch one file there inherited the whole extension's lint debt in an
-    unrelated commit (2026-09-17). CI's ruff step covered pyrite/ tests/ only,
+    unrelated commit (2026-09-17). CI's ruff step (now the `lint` job, #2071) covered pyrite/ tests/ only,
     so a PR could go green with extensions/ lint errors a local commit would
     have blocked. See
     kb/backlog/done/ci-parity-lint-extensions-and-enforce-the-fix-needs-a-test-rule.md.
     """
 
     def test_ruff_check_covers_extensions(self, ci):
-        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["test"]["steps"])
+        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
         assert "ruff check pyrite/ tests/ extensions/" in runs, runs
 
     def test_ruff_format_check_covers_extensions(self, ci):
-        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["test"]["steps"])
+        runs = "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
         assert "ruff format --check pyrite/ tests/ extensions/" in runs, runs
+
+
+class TestLintScopeAndRuffPin:
+    """CI lint and pre-commit cover scripts/ and conftest.py at the locked ruff version (#2142)."""
+
+    REQUIRED_TARGETS = ("pyrite/", "tests/", "extensions/", "scripts/", "conftest.py")
+
+    def _lint_run(self, ci) -> str:
+        return "\n".join(str(s.get("run", "")) for s in ci["jobs"]["lint"]["steps"])
+
+    def _ruff_cmd_tokens(self, ci, prefix: str) -> list[str]:
+        for line in self._lint_run(ci).splitlines():
+            stripped = line.strip()
+            if stripped.startswith(prefix):
+                return stripped.split()
+        raise AssertionError(f"No {prefix!r} line in ci.yml lint job:\n{self._lint_run(ci)}")
+
+    def test_ruff_check_covers_scripts_and_conftest(self, ci):
+        tokens = self._ruff_cmd_tokens(ci, "ruff check ")
+        missing = [t for t in self.REQUIRED_TARGETS if t not in tokens]
+        assert not missing, f"CI ruff check missing {missing}: {tokens}"
+
+    def test_ruff_format_check_covers_scripts_and_conftest(self, ci):
+        tokens = self._ruff_cmd_tokens(ci, "ruff format --check ")
+        missing = [t for t in self.REQUIRED_TARGETS if t not in tokens]
+        assert not missing, f"CI ruff format --check missing {missing}: {tokens}"
+
+    def test_pre_commit_ruff_pin_matches_uv_lock(self):
+        lock_text = (REPO / "uv.lock").read_text(encoding="utf-8")
+        lock_match = re.search(
+            r'\[\[package\]\]\s*\nname = "ruff"\s*\nversion = "([^"]+)"',
+            lock_text,
+        )
+        assert lock_match, "Could not find ruff version in uv.lock"
+        locked_version = lock_match.group(1)
+
+        pre_commit_text = (REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+        pin_match = re.search(
+            r"repo:\s*https://github\.com/astral-sh/ruff-pre-commit\s*\n"
+            r"\s*rev:\s*([0-9a-f]{40})\s*#\s*v([^\s]+)",
+            pre_commit_text,
+        )
+        assert pin_match, "Could not find SHA-pinned astral-sh/ruff-pre-commit rev with # vX.Y.Z"
+        pinned_version = pin_match.group(2)
+        assert pinned_version == locked_version, (
+            f".pre-commit-config.yaml pins ruff v{pinned_version}, "
+            f"but uv.lock locks ruff {locked_version}"
+        )
 
 
 class TestFixCommitCheckRunsInCI:
@@ -208,7 +287,7 @@ class TestFixCommitCheckRunsInCI:
     def _step(self, ci: dict) -> dict:
         steps = [
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if "check_fix_commit_has_tests.py" in str(s.get("run", ""))
         ]
         assert len(steps) == 1, "expected exactly one step running the fix-commit check"
@@ -226,7 +305,7 @@ class TestFixCommitCheckRunsInCI:
         # A shallow checkout can't walk base.sha..head across the PR's commits.
         checkout = [
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if s.get("uses", "").startswith("actions/checkout")
         ][0]
         assert checkout.get("with", {}).get("fetch-depth") == 0, checkout
@@ -271,7 +350,7 @@ class TestParallelSuite:
     def test_pre_push_workers_are_capped_and_overridable(self, precommit):
         (hook,) = [h for h in _hooks(precommit) if _runs_tests(h)]
         assert "-n auto" not in hook["entry"], "uncapped workers per push (#356)"
-        assert "${PYRITE_PUSH_WORKERS:-4}" in hook["entry"], hook["entry"]
+        assert "${PYRITE_PUSH_WORKERS:-2}" in hook["entry"], hook["entry"]
 
     @pytest.mark.parametrize(
         ("value", "full"),
@@ -382,16 +461,108 @@ class TestParallelSuite:
         assert ".venv/bin/python" in entry
         assert "exit 1" in entry, "the hook must refuse rather than continue when .venv is missing"
 
+    #: Steps that run serially on purpose (#2331), by job and step name: a
+    #: heavy test that lost xdist workers in the pool runs here in a process of
+    #: its own. Named exactly, so a new serial step is a decision, not a drift.
+    SERIAL_BY_DESIGN = {
+        ("real-kb-walk", "Walk the full real kb/"),
+        ("postgres", "Run the heavy similarity cases without xdist"),
+    }
+
     def test_ci_runs_the_suite_in_parallel(self, ci):
-        runs = [
-            str(step.get("run", ""))
-            for job in ci["jobs"].values()
+        steps = [
+            (name, str(step.get("name", "")), str(step.get("run", "")))
+            for name, job in ci["jobs"].items()
             for step in job["steps"]
             if "pytest" in str(step.get("run", ""))
             and "--collect-only" not in str(step.get("run", ""))
         ]
+        runs = [r for name, step, r in steps if (name, step) not in self.SERIAL_BY_DESIGN]
         assert runs, "no pytest step in CI"
         assert all("-n auto" in r for r in runs), runs
+        serial = {(name, step) for name, step, _r in steps} & self.SERIAL_BY_DESIGN
+        assert serial == self.SERIAL_BY_DESIGN, (
+            f"a serial-by-design step is gone or renamed: {self.SERIAL_BY_DESIGN - serial}"
+        )
+        # A second step under an exempt name would be exempt too (review of #2348).
+        for job_name in {job for job, _step in self.SERIAL_BY_DESIGN}:
+            names = [str(s["name"]) for s in ci["jobs"][job_name]["steps"] if s.get("name")]
+            assert len(names) == len(set(names)), f"{job_name} repeats a step name: {names}"
+
+    #: The cases the `postgres` job runs outside xdist (#2331), written once in
+    #: the workflow-level env so the deselect and the select cannot drift.
+    HEAVY_SIMILARITY = "TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones"
+    WALK_NODE = "tests/test_roundtrip_identity.py::TestRealKBRoundTrip"
+
+    @staticmethod
+    def _selection(run: str) -> dict:
+        """What a one-line `pytest ...` command selects: its positional paths
+        and its -k / -m / -n values. Options that only report (-W, -o,
+        --junitxml, --durations, --disable-warnings) are skipped."""
+        import shlex
+
+        tokens = shlex.split(run)
+        assert tokens[0] == "pytest", run
+        takes_value = {"-W", "-o", "-k", "-m", "-n", "--numprocesses"}
+        out: dict = {"paths": [], "-k": None, "-m": None, "-n": None}
+        i = 1
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in takes_value:
+                value = tokens[i + 1]
+                key = "-n" if tok == "--numprocesses" else tok
+                if key in out:
+                    out[key] = value
+                i += 2
+                continue
+            if not tok.startswith("-"):
+                out["paths"].append(tok)
+            i += 1
+        return out
+
+    def _step_run(self, ci, job: str, name: str) -> str:
+        (step,) = [s for s in ci["jobs"][job]["steps"] if s.get("name") == name]
+        assert "HEAVY_SIMILARITY" not in step.get("env", {}), (
+            "HEAVY_SIMILARITY is defined once, in the workflow env"
+        )
+        return " ".join(str(step["run"]).split())
+
+    def test_each_serial_step_runs_exactly_its_selection(self, ci):
+        """Review of #2348 (option A, maintainer 2026-12-10): the exemption
+        above names the steps; this pins what they run, so an exempt step
+        cannot grow into running more of the suite without xdist."""
+        walk = self._selection(self._step_run(ci, "real-kb-walk", "Walk the full real kb/"))
+        assert walk == {"paths": [self.WALK_NODE], "-k": None, "-m": None, "-n": None}, walk
+
+        heavy = self._selection(
+            self._step_run(ci, "postgres", "Run the heavy similarity cases without xdist")
+        )
+        assert heavy == {
+            "paths": ["tests/backends/"],
+            "-k": "$HEAVY_SIMILARITY",
+            "-m": None,
+            "-n": None,
+        }, heavy
+
+    def test_the_heavy_similarity_cases_are_one_value_deselected_from_xdist(self, ci):
+        """#2331: the parallel `postgres` step deselects exactly what the serial
+        step selects, over the same path, and `experimental` deselects it too;
+        all of them read the one workflow-level value."""
+        assert ci.get("env", {}).get("HEAVY_SIMILARITY") == self.HEAVY_SIMILARITY
+        parallel = self._selection(
+            self._step_run(ci, "postgres", "Run the backend tests against Postgres")
+        )
+        assert parallel == {
+            "paths": ["tests/backends/"],
+            "-k": "not ($HEAVY_SIMILARITY)",
+            "-m": None,
+            "-n": "auto",
+        }, parallel
+        experimental = self._step_run(ci, "experimental", "Run the experimental tests")
+        assert '-k "not ($HEAVY_SIMILARITY)"' in experimental, experimental
+        for job_name, job in ci["jobs"].items():
+            for step in job["steps"]:
+                assert "HEAVY_SIMILARITY" not in step.get("env", {}), (job_name, step.get("name"))
 
 
 class TestCIInstall:
@@ -450,18 +621,190 @@ class TestPinnedTestRunner:
                     ), spec
 
 
+def _collect_items(path: Path) -> list[pytest.Item]:
+    """Collect `path` with pytest itself and return the collected items.
+
+    In-process, not a subprocess: collection only imports the module and
+    its conftest chain; no test body or fixture runs. ``-p no:cacheprovider``
+    keeps the run from writing ``.pytest_cache``, ``-p no:xdist`` keeps a
+    worker's ``-n`` out of the nested run, and ``-o addopts=`` drops the
+    repo's ``-v -m ...`` flags so the nested run is the same whatever the
+    outer run passed.
+    """
+    collected: list[pytest.Item] = []
+
+    class _Collector:
+        @staticmethod
+        def pytest_collection_finish(session: pytest.Session) -> None:
+            collected.extend(session.items)
+
+    rc = pytest.main(
+        [
+            "--collect-only",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:xdist",
+            "-o",
+            "addopts=",
+            str(path),
+        ],
+        plugins=[_Collector()],
+    )
+    assert rc == 0, f"collection of {path} failed (exit {rc})"
+    return collected
+
+
+def _real_kb_walk_timeout_failures(items: list[pytest.Item]) -> list[str]:
+    """One failure string per collected test whose ``real_kb_walk`` budget is
+    short, naming the test; empty when every walker is covered.
+
+    The judgement follows pytest-timeout's own resolution: the closest
+    ``timeout`` marker wins (function, then class, then module), positional
+    or ``timeout=`` keyword, and it must cover fixture setup, so
+    ``func_only=True`` fails. Judging through ``item.get_closest_marker``
+    instead of reading ``pytestmark`` by hand is the whole fix: a keyword
+    mark and a module-level mark are marks pytest sees and the old reader
+    did not (#2263).
+    """
+    failures: list[str] = []
+    for item in items:
+        if "real_kb_walk" not in item.fixturenames:
+            continue
+        marker = item.get_closest_marker("timeout")
+        if marker is None:
+            failures.append(
+                f"{item.nodeid} requests real_kb_walk without an explicit @pytest.mark.timeout(N)"
+            )
+            continue
+        budget = marker.args[0] if marker.args else marker.kwargs.get("timeout")
+        if budget is None:
+            failures.append(f"{item.nodeid} carries a timeout mark with no value")
+            continue
+        if budget < 300:
+            failures.append(f"{item.nodeid} timeout is {budget}s; real_kb_walk needs >= 300s")
+            continue
+        if marker.kwargs.get("func_only"):
+            failures.append(
+                f"{item.nodeid} sets func_only=True, leaving real_kb_walk fixture setup under the 120s default"
+            )
+    return failures
+
+
+_SHAPE_CLASS_TIMEOUT = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+@pytest.mark.timeout(300)
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+
+    def test_b(self, real_kb_walk):
+        assert real_kb_walk
+
+    def test_c(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_KEYWORD_TIMEOUT = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+class TestWalk:
+    @pytest.mark.timeout(timeout=300)
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_MODULE_MARK = """\
+import pytest
+
+pytestmark = pytest.mark.timeout(300)
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_FUNCTION_OVERRIDE = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+@pytest.mark.timeout(300)
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+
+    @pytest.mark.timeout(60)
+    def test_short(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_FUNC_ONLY = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+@pytest.mark.timeout(300, func_only=True)
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+_SHAPE_NO_MARK = """\
+import pytest
+
+
+@pytest.fixture
+def real_kb_walk():
+    return "walk"
+
+
+class TestWalk:
+    def test_a(self, real_kb_walk):
+        assert real_kb_walk
+"""
+
+
 class TestEveryTestIsBounded:
-    """A hung test must end by itself (#766).
+    """A hung test must end by itself (#766, #2068).
 
     On #752 a local verify-red run of tests/test_file_lock.py spun for 2h01m:
     with the guard removed a retry loop never ended, and nothing bounded it.
     pytest-timeout with a default in pyproject.toml bounds every test, on
-    every machine, without a flag anyone has to remember. 600 s is the ceiling
-    (CI's slowest single test is ~40 s); a test that really needs longer says
+    every machine, without a flag anyone has to remember. 120 s is the ceiling
+    (CI's slowest non-marked test is ~53 s); a test that really needs longer says
     so with `@pytest.mark.timeout(N)` and a reason.
     """
 
-    CEILING = 600
+    CEILING = 120
 
     def test_pytest_timeout_is_a_dev_dependency(self, pyproject):
         specs = pyproject["project"]["optional-dependencies"]["dev"]
@@ -472,6 +815,96 @@ class TestEveryTestIsBounded:
         assert "timeout" in opts, "no default `timeout` in [tool.pytest.ini_options]"
         timeout = opts["timeout"]
         assert isinstance(timeout, int | float) and 0 < timeout <= self.CEILING, timeout
+
+    @pytest.mark.control(
+        reason=(
+            "the @pytest.mark.timeout(300) fix lives in tests/test_roundtrip_identity.py, "
+            "a test file that verify-red overlays onto the base alongside this contract test"
+        )
+    )
+    def test_every_real_kb_walk_test_carries_a_timeout_budget(self):
+        """#2236: whichever test requests ``real_kb_walk`` first under xdist pays
+        the full-corpus fixture setup cost (~1010+ files in ``kb/``), so every
+        test requesting it must carry ``@pytest.mark.timeout(N)`` >= 300 covering
+        fixture setup (not ``func_only=True``). #2263: judged the way pytest
+        resolves the mark, by collecting with pytest itself."""
+        items = _collect_items(REPO / "tests" / "test_roundtrip_identity.py")
+        walkers = [item for item in items if "real_kb_walk" in item.fixturenames]
+        assert walkers, (
+            "no test requests real_kb_walk; the guard would pass empty "
+            "(a rename of the fixture must not silently disarm it)"
+        )
+        failures = _real_kb_walk_timeout_failures(items)
+        assert not failures, "\n".join(failures)
+
+    @pytest.mark.parametrize(
+        ("stem", "module", "expected_bad"),
+        [
+            ("class_timeout", _SHAPE_CLASS_TIMEOUT, None),
+            ("keyword_timeout", _SHAPE_KEYWORD_TIMEOUT, None),
+            ("module_mark", _SHAPE_MODULE_MARK, None),
+            ("function_override", _SHAPE_FUNCTION_OVERRIDE, "test_short"),
+            ("func_only", _SHAPE_FUNC_ONLY, "test_a"),
+            ("no_mark", _SHAPE_NO_MARK, "test_a"),
+        ],
+        ids=[
+            "class-timeout-300",
+            "keyword-timeout-300",
+            "module-pytestmark-300",
+            "function-60-overrides-class-300",
+            "func-only-300",
+            "no-mark",
+        ],
+    )
+    def test_timeout_guard_judges_each_marker_shape(
+        self, tmp_path: Path, stem: str, module: str, expected_bad: str | None
+    ):
+        """#2263: the guard must judge the marker the way pytest does -- the
+        keyword form and the module-level mark pass, a narrower function mark
+        and ``func_only`` fail naming the test. The keyword and module-mark
+        shapes are the red cells: they fail on ``dev``'s inspect-based
+        reader."""
+        path = tmp_path / f"test_{stem}.py"
+        path.write_text(module)
+        failures = _real_kb_walk_timeout_failures(_collect_items(path))
+        if expected_bad is None:
+            assert failures == [], failures
+        else:
+            assert len(failures) == 1, failures
+            assert expected_bad in failures[0], failures
+
+    @pytest.mark.control(
+        reason=(
+            "#2251: the full real-kb walk must run where it gates a release; "
+            "a PR run must walk only the sample"
+        )
+    )
+    def test_full_real_kb_walk_runs_in_merge_queue_and_dev_push(self, ci):
+        """#2251: the full walk runs for the merge queue and for pushes to
+        dev/main -- the runs that gate a release -- and never for a pull
+        request, which walks the sample.
+
+        #2331 moved it out of the sharded `test` job: there the full walk lost
+        xdist workers (runs 48105915441, 48118959663). It now lives in the
+        `real-kb-walk` job, which sets the variable, runs the class without
+        `-n`, and is one of `gate`'s needs so the queue still checks it. The
+        `test` job no longer sets the variable on any event."""
+        assert "PYRITE_FULL_REAL_KB_WALK" not in ci["jobs"]["test"].get("env", {}), (
+            "#2331: the sharded test job must walk only the sample"
+        )
+        job = ci["jobs"]["real-kb-walk"]
+        value = str(job.get("env", {}).get("PYRITE_FULL_REAL_KB_WALK", ""))
+        assert "merge_group" in value, value
+        assert "push" in value, value
+        assert "pull_request" not in value, value
+        cond = str(job.get("if", ""))
+        assert "merge_group" in cond and "push" in cond, cond
+        assert "pull_request" not in cond, cond
+        runs = [str(s.get("run", "")) for s in job["steps"] if "pytest" in str(s.get("run", ""))]
+        assert len(runs) == 1, runs
+        assert "tests/test_roundtrip_identity.py::TestRealKBRoundTrip" in runs[0], runs
+        assert not re.search(r"(^|\s)(-n|--numprocesses)(\s|=|$)", runs[0]), runs
+        assert "real-kb-walk" in ci["jobs"]["gate"]["needs"]
 
 
 class TestChangeClassifier:
@@ -760,9 +1193,20 @@ class TestCloudSessionSetup:
     def test_the_repo_ships_only_the_contributor_skills_and_no_loop_agents(self):
         # The maintainer's orchestration loop (conductor, meta-conductor, the
         # loop agents) lives outside the repo; a second copy here drifted from
-        # the real one (#244). What stays is what a contributor's agent loads.
+        # the real one (#244). What stays is what a contributor's agent loads,
+        # plus the two public research skills the tutorial teaches (#1661,
+        # Decision 2; #1665): worked examples written for it, not a copy of
+        # the maintainer's loop.
         skills = {p.name for p in (REPO / ".claude" / "skills").iterdir() if p.is_dir()}
-        assert skills == {"pyrite-dev", "kb", "software-kb", "extension-builder", "kb-lifecycle"}
+        assert skills == {
+            "pyrite-dev",
+            "kb",
+            "software-kb",
+            "extension-builder",
+            "kb-lifecycle",
+            "kb-research-worker",
+            "kb-research-conductor",
+        }
         assert not (REPO / ".claude" / "agents").exists()
 
     def test_the_external_loops_default_log_dir_stays_gitignored(self):
@@ -1196,11 +1640,11 @@ class TestSmokeLayer:
         addopts = pyproject["tool"]["pytest"]["ini_options"]["addopts"]
         assert "not e2e" in addopts, addopts
 
-    def test_smoke_job_is_gated_on_dev_or_dispatch(self, ci):
+    def test_smoke_job_is_gated_on_dev_dispatch_or_matching_pr(self, ci):
         cond = str(ci["jobs"]["smoke"]["if"])
         assert "refs/heads/dev" in cond, cond
         assert "workflow_dispatch" in cond, cond
-        assert "pull_request" not in cond, "smoke must never run on a PR"
+        assert "pull_request" in cond and "needs.changes.outputs.smoke == 'true'" in cond, cond
 
     def test_smoke_job_needs_the_classifier(self, ci):
         assert "changes" in ci["jobs"]["smoke"]["needs"]
@@ -1236,6 +1680,255 @@ class TestSmokeLayer:
         assert script.exists(), "docs-as-tests runner for docs/getting-started.md"
         assert os.access(script, os.X_OK), "must be executable"
         subprocess.run(["bash", "-n", str(script)], check=True, timeout=120)
+
+    def test_classifier_exposes_smoke_output_with_merge_group_false(self, ci):
+        """#2214: changes exposes `smoke` with a merge_group=false fallback."""
+        changes = ci["jobs"]["changes"]
+        assert changes["outputs"]["smoke"] == (
+            "${{ steps.all.outputs.smoke || steps.filter.outputs.smoke }}"
+        )
+        (fallback,) = [s for s in changes["steps"] if s.get("id") == "all"]
+        assert 'echo "smoke=false"' in fallback["run"]
+
+    def test_smoke_filter_matches_exercised_paths_and_skips_unrelated(self, ci):
+        """#2214: filters.smoke covers every tutorial, KB, e2e test, and entry point
+        exercised by smoke, and leaves unrelated PRs unblocked."""
+        import fnmatch
+        import re
+
+        filters = yaml.safe_load(
+            next(
+                s["with"]["filters"]
+                for s in ci["jobs"]["changes"]["steps"]
+                if "with" in s and "filters" in s.get("with", {})
+            )
+        )
+        assert "smoke" in filters, "changes filter step must define a `smoke` path filter (#2214)"
+        patterns: list[str] = filters["smoke"]
+
+        def _matches(path: str) -> bool:
+            for pat in patterns:
+                # Match dorny/paths-filter `**` semantics for nested directory globs.
+                if pat.endswith("/**"):
+                    prefix = pat[: -len("/**")]
+                    if path == prefix or path.startswith(prefix + "/"):
+                        return True
+                elif fnmatch.fnmatch(path, pat):
+                    return True
+            return False
+
+        # Every non-glob entry must still exist on disk.
+        for pat in patterns:
+            if "*" not in pat:
+                assert (REPO / pat).exists(), f"smoke filter path does not exist: {pat!r}"
+
+        # Dynamically verify every tutorial and script invoked by the smoke job is covered.
+        invoked_tutorials = {"docs/getting-started.md"}
+        invoked_scripts: set[str] = set()
+        for step in ci["jobs"]["smoke"]["steps"]:
+            for line in str(step.get("run", "")).splitlines():
+                match = re.search(r"scripts/run_tutorial\.sh[ \t]+([^\s]+)", line)
+                if match:
+                    invoked_tutorials.add(match.group(1))
+                for script_match in re.finditer(r"scripts/[A-Za-z0-9_.-]+\.(?:sh|py)", line):
+                    invoked_scripts.add(script_match.group(0))
+        assert len(invoked_tutorials) >= 4, invoked_tutorials
+        for tutorial in sorted(invoked_tutorials):
+            assert _matches(tutorial), f"smoke tutorial {tutorial!r} not covered by filters.smoke"
+        assert invoked_scripts >= {
+            "scripts/run_tutorial.sh",
+            "scripts/lock-constraints.sh",
+            "scripts/junit_slowest.py",
+        }, invoked_scripts
+        for script_path in sorted(invoked_scripts):
+            assert _matches(script_path), (
+                f"smoke script {script_path!r} not covered by filters.smoke"
+            )
+
+        # Wider scope (maintainer decision 2026-12-08): every backend/extension/
+        # tutorial/KB/e2e/packaging path that `smoke` installs or exercises.
+        exercised = [
+            "docs/getting-started.md",
+            "docs/tutorials/pyrite-in-20-minutes.md",
+            "docs/tutorials/agentic-development.md",
+            "docs/tutorials/a-wiki-in-20-minutes.md",
+            "kb/maps/development-process-and-releases.md",
+            "scripts/run_tutorial.sh",
+            "scripts/run_tutorial.py",
+            "scripts/lock-constraints.sh",
+            "scripts/junit_slowest.py",
+            "tests/e2e/test_rest_flow.py",
+            "tests/e2e/test_mcp_stdio.py",
+            "pyrite/cli/init_command.py",
+            "pyrite/cli/kb_commands.py",
+            "pyrite/services/kb_service.py",
+            "pyrite/storage/index.py",
+            "pyrite/models/entry.py",
+            "pyrite/schema/validators.py",
+            "pyrite/server/api.py",
+            "pyrite/server/mcp_server.py",
+            "pyrite/server/mcp_routes.py",
+            "pyrite/server/endpoints/entries.py",
+            "extensions/software-kb/src/pyrite_software_kb/cli.py",
+            "extensions/encyclopedia/pyproject.toml",
+            "pyproject.toml",
+            "uv.lock",
+            ".github/workflows/ci.yml",
+        ]
+        for path in exercised:
+            assert _matches(path), f"exercised path {path!r} not matched by filters.smoke"
+
+        unrelated = [
+            "README.md",
+            "CHANGELOG.md",
+            "web/src/routes/+page.svelte",
+            "docs/architecture.md",
+            "tests/test_search.py",
+            ".github/workflows/release.yml",
+        ]
+        for path in unrelated:
+            assert not _matches(path), f"unrelated path {path!r} must not trigger smoke"
+
+    def test_smoke_filter_has_explanatory_comments(self):
+        """#2214: the single path list in ci.yml explains why each path is included."""
+        text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        # Locate the `smoke:` block inside `filters: |`.
+        in_filters = False
+        in_smoke = False
+        smoke_lines: list[str] = []
+        for line in text.splitlines():
+            if line.strip() == "filters: |":
+                in_filters = True
+                continue
+            if in_filters and not in_smoke and line.strip() == "smoke:":
+                in_smoke = True
+                continue
+            if in_smoke:
+                stripped = line.strip()
+                if stripped and not stripped.startswith(("#", "-")):
+                    break
+                smoke_lines.append(stripped)
+        assert smoke_lines, "filters.smoke block not found in ci.yml"
+        comments = [ln for ln in smoke_lines if ln.startswith("#")]
+        entries = [ln for ln in smoke_lines if ln.startswith("-")]
+        assert entries, "filters.smoke has no path entries"
+        assert len(comments) >= 5, (
+            f"filters.smoke should comment why each path group is listed; found {len(comments)}"
+        )
+
+    def test_smoke_if_evaluates_for_dev_dispatch_and_matching_pr_only(self, ci):
+        """Parse and evaluate ci.yml's `jobs.smoke.if` boolean expression (#2214)."""
+        import ast
+
+        expr = " ".join(str(ci["jobs"]["smoke"]["if"]).split())
+
+        def _eval_node(node: ast.AST, env: dict[str, str]) -> object:
+            if isinstance(node, ast.Expression):
+                return _eval_node(node.body, env)
+            if isinstance(node, ast.BoolOp):
+                if isinstance(node.op, ast.And):
+                    return all(_eval_node(v, env) for v in node.values)
+                if isinstance(node.op, ast.Or):
+                    return any(_eval_node(v, env) for v in node.values)
+            if isinstance(node, ast.Compare) and len(node.ops) == 1:
+                left = _eval_node(node.left, env)
+                right = _eval_node(node.comparators[0], env)
+                if isinstance(node.ops[0], ast.Eq):
+                    return left == right
+                if isinstance(node.ops[0], ast.NotEq):
+                    return left != right
+            if isinstance(node, ast.Constant):
+                return node.value
+            if isinstance(node, ast.Attribute):
+                parts: list[str] = []
+                cur: ast.AST = node
+                while isinstance(cur, ast.Attribute):
+                    parts.append(cur.attr)
+                    cur = cur.value
+                assert isinstance(cur, ast.Name), ast.dump(node)
+                parts.append(cur.id)
+                key = ".".join(reversed(parts))
+                assert key in env, f"unexpected expression variable {key!r} in {expr!r}"
+                return env[key]
+            raise AssertionError(f"unsupported expression node {ast.dump(node)} in {expr!r}")
+
+        tree = ast.parse(expr.replace("&&", " and ").replace("||", " or "), mode="eval")
+        cases = [
+            ("push", "refs/heads/dev", "false", True),
+            ("workflow_dispatch", "refs/heads/feature/x", "false", True),
+            ("pull_request", "refs/pull/42/merge", "true", True),
+            ("pull_request", "refs/pull/42/merge", "false", False),
+            ("merge_group", "refs/heads/gh-readonly-queue/dev/pr-42", "false", False),
+            ("push", "refs/heads/main", "false", False),
+        ]
+        for event, ref, smoke_out, expected in cases:
+            actual = bool(
+                _eval_node(
+                    tree,
+                    {
+                        "github.event_name": event,
+                        "github.ref": ref,
+                        "needs.changes.outputs.smoke": smoke_out,
+                    },
+                )
+            )
+            assert actual is expected, (
+                f"smoke.if evaluated to {actual} for {(event, ref, smoke_out)}, "
+                f"expected {expected}: {expr}"
+            )
+
+    def test_adr_0032_and_contributing_document_pr_smoke(self):
+        """#2214: ADR-0032 and CONTRIBUTING record advisory PR-time smoke and point at ci.yml."""
+        adr = (REPO / "kb" / "adrs" / "0032-branch-flow-and-test-progression.md").read_text(
+            encoding="utf-8"
+        )
+        contributing = (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        assert "#2214" in adr
+        assert "changes.outputs.smoke" in adr
+        assert "matching pull requests" in adr
+        assert "#2214" in contributing
+        assert "changes.outputs.smoke" in contributing
+        assert "matching PRs" in contributing
+
+
+class TestMacOSFilesystemLayer:
+    """Case-insensitive filesystem CI layer (#2073, item 1).
+
+    Ubuntu CI runs on a case-sensitive volume, so real-filesystem tests in
+    tests/test_folder_case_preservation.py skip there. An advisory macos job
+    runs them plus tests/test_writes_land_where_the_walk_lists.py and the
+    `filesystem`-marked suite on macos-latest on pushes to dev, failing if any
+    test skips for "case-sensitive".
+    """
+
+    def test_filesystem_marker_is_declared(self, pyproject):
+        markers = pyproject["tool"]["pytest"]["ini_options"]["markers"]
+        assert any(m.startswith("filesystem:") for m in markers), markers
+
+    def test_macos_job_runs_on_macos_latest_one_interpreter(self, ci):
+        job = ci["jobs"]["macos"]
+        assert job["runs-on"] == "macos-latest", job
+        assert "strategy" not in job, "macos job should run one interpreter, not a matrix"
+
+    def test_macos_job_is_gated_on_dev_or_dispatch(self, ci):
+        cond = str(ci["jobs"]["macos"]["if"])
+        assert "refs/heads/dev" in cond, cond
+        assert "workflow_dispatch" in cond, cond
+        assert "pull_request" not in cond, "macos job runs on push to dev / dispatch only"
+
+    def test_macos_job_is_advisory_and_not_in_gate(self, ci):
+        assert "macos" not in ci["jobs"]["gate"]["needs"]
+        assert ci["jobs"]["macos"].get("continue-on-error") is True
+
+    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, ci):
+        steps = ci["jobs"]["macos"]["steps"]
+        runs = "\n".join(str(s.get("run", "")) for s in steps)
+        assert "tests/test_folder_case_preservation.py" in runs, runs
+        assert "tests/test_writes_land_where_the_walk_lists.py" in runs, runs
+        assert "filesystem" in runs, runs
+        assert "case-sensitive" in runs, runs
+        envs = {k for s in steps for k in (s.get("env") or {})}
+        assert "PYRITE_REQUIRE_CASE_INSENSITIVE" in envs, envs
 
 
 class TestNoTrackedFileIsGitignored:
@@ -1495,13 +2188,20 @@ class TestExperimentalLayer:
     the job summary only.
     """
 
-    NOT_EXPERIMENTAL = '-m "not slow and not e2e and not experimental"'
+    # #2066/#2113: the -m is built in a `marks` variable so `pins` and `test`
+    # partition the non-experimental selection and `changes.select` appends
+    # the process-tooling deselection on a PR run.
+    NOT_EXPERIMENTAL_TEST = 'marks="not slow and not e2e and not experimental and not pins"'
+    NOT_EXPERIMENTAL_PINS = 'marks="not slow and not e2e and not experimental and pins"'
 
     def _runs(self, job: dict) -> str:
         return "\n".join(str(s.get("run", "")) for s in job["steps"])
 
     def test_the_gating_job_deselects_experimental_tests(self, ci):
-        assert self.NOT_EXPERIMENTAL in self._runs(ci["jobs"]["test"])
+        test_runs = self._runs(ci["jobs"]["test"])
+        pins_runs = self._runs(ci["jobs"]["pins"])
+        assert self.NOT_EXPERIMENTAL_TEST in test_runs and '-m "$marks"' in test_runs
+        assert self.NOT_EXPERIMENTAL_PINS in pins_runs and '-m "$marks"' in pins_runs
 
     @pytest.mark.control(reason="a still-true guard: #657 must not change it")
     def test_the_gating_matrix_is_unchanged(self, ci):
@@ -1630,7 +2330,7 @@ class TestAVerifiedCommitIsNotTestedAgain:
         (hook,) = [h for h in _hooks(precommit) if _runs_tests(h)]
         entry = " ".join(hook["entry"].split())
         assert entry.endswith(
-            'exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-4}"\''
+            'exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-2}"\''
         )
         for word in ("gh ", "verified", "gate", "SKIP", "curl"):
             assert word not in entry, f"{word!r} in the hook entry"
@@ -1822,13 +2522,18 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
         # `shard-report` (tests Q2) is the shards' union proof; the shard legs are
         # `test (<py>, <k>)` and are aggregated by `gate`, never required by name.
         # `verify-red` (#1074) is advisory: never in `gate`'s needs.
+        # `real-kb-walk` (#2331) is the full real-kb walk the shards used to
+        # run in the merge queue; `gate` needs it so the queue still checks it.
         assert ci["jobs"]["gate"]["needs"] == [
             "changes",
             "kb",
             "lock",
+            "lint",
+            "pins",
             "test",
             "shard-report",
             "frontend",
+            "real-kb-walk",
         ]
         assert "name" not in ci["jobs"]["test"], "`test (<python>)` is the matrix leg's name"
         assert "name" not in ci["jobs"]["gate"], "`gate` is looked up by exact name"
@@ -1923,23 +2628,34 @@ class TestTheTestJobIsShardedAndProvesItRanEverything:
         assert len(ran) == 10 and len(set(ran)) == 10
 
     def test_the_lint_and_pr_hygiene_steps_run_once_per_interpreter(self, ci):
+        # #2113: circular-import and KB-validation steps moved from shard 1 of
+        # `test` to the unsharded `pins` job (once per interpreter).
+        assert "shard" not in ci["jobs"]["pins"]["strategy"]["matrix"]
+        pins_names = [str(s.get("name", "")) for s in ci["jobs"]["pins"]["steps"]]
+        assert "Check for circular imports" in pins_names
+        assert "Validate KB entries" in pins_names
         for step in ci["jobs"]["test"]["steps"]:
             name = str(step.get("name", ""))
-            if name.startswith(("Lint with ruff", "Check for circular", "Validate KB")):
-                assert "matrix.shard == 1" in str(step["if"]), name
+            assert not name.startswith(("Lint with ruff", "Check for circular", "Validate KB")), (
+                name
+            )
 
     def test_shard_report_is_part_of_the_gate_and_runs_after_the_shards(self, ci):
         job = ci["jobs"]["shard-report"]
-        assert {"test", "collect"} <= set(job["needs"])
+        assert {"pins", "test", "collect"} <= set(job["needs"])
         assert "shard-report" in ci["jobs"]["gate"]["needs"]
         # The proof cannot be switched off or narrowed by a later edit:
         step = next(
             s for s in job["steps"] if "check_shard_union.py check" in str(s.get("run", ""))
         )
         assert "--shards 3" in step["run"]
+        assert "--with-pins" in step["run"]
         assert "|| true" not in step["run"], "a swallowed exit status is no proof"
         assert "continue-on-error" not in step and "continue-on-error" not in job
-        assert str(step["if"]).strip() == "${{ needs.test.result == 'success' }}"
+        assert (
+            str(step["if"]).strip()
+            == "${{ needs.test.result == 'success' && needs.pins.result == 'success' }}"
+        )
         assert str(job["if"]).strip() == "${{ !cancelled() && needs.test.result != 'skipped' }}"
 
     def test_the_collection_count_uses_the_shards_selection(self, ci):

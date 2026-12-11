@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
+from ...arguments import SEARCH_LIMIT
 from ...exceptions import ValidationError, public_text
 from ...services.access_policy import KB, Action, ReadScope
 from ...services.kb_service import KBService
@@ -14,6 +15,7 @@ from ..api import (
     limiter,
     negotiate_response,
 )
+from ..arguments import query_bounds
 from ..authz import authorize
 from ..errors import error_response
 from ..schemas import SearchResponse, SearchResult
@@ -38,7 +40,7 @@ def search(
     tags: str | None = Query(None, description="Comma-separated tags"),
     date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
-    limit: int = Query(20, ge=1, le=100),
+    limit: int = Query(20, **query_bounds(SEARCH_LIMIT)),
     mode: str = Query("keyword", description="Search mode: keyword, semantic, hybrid"),
     expand: bool = Query(False, description="Use AI query expansion for additional search terms"),
     include_body: bool = Query(
@@ -96,9 +98,13 @@ def search(
         # The one assembler (#668): rows, verdict and warnings. Every key but
         # `results` goes into the response as it is. The verdict is the
         # query's, so `group_by_kb` and the projection below do not touch it.
+        # `body_truncated_by_model` is not part of the verdict: it is a fact
+        # about the entries returned, so the `group_by_kb` path below narrows
+        # it to the rows it keeps.
         response = search_svc.search_response(
             kb_names=None if kb else scope.as_set(),
             query=q,
+            listing="rest",  # a tag hint names GET /api/entries?tag= (#2055)
             caller_wrote_query=True,  # the caller's own words, as written
             kb_name=kb,
             entry_type=type,
@@ -142,6 +148,9 @@ def search(
                 for k in exhausted:
                     del remaining[k]
             results = grouped[:limit]
+            # The flag was derived from every fetched row; grouping just
+            # dropped some of them, so narrow it to the rows kept.
+            search_svc.narrow_body_truncated_to(response, results)
 
         # Apply field projection or strip body. One rule for every read
         # surface (#193).

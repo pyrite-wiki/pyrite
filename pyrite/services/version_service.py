@@ -13,7 +13,6 @@ from pathlib import Path
 from ..config import PyriteConfig
 from ..exceptions import InvalidGitRefError
 from ..storage.database import PyriteDB
-from ..utils.git_hardening import git_env
 
 logger = logging.getLogger(__name__)
 
@@ -143,19 +142,21 @@ class VersionService:
         return text is not None and entry_id_from_markdown(text) == entry_id
 
     def get_entry_at_version(self, entry_id: str, kb_name: str, commit_hash: str) -> str | None:
-        """Get entry content at a specific git commit.
+        """Get entry content at one of the entry's recorded versions.
 
-        Returns None when the KB, the entry or the object is unknown, or the
-        entry's file does not exist at that commit.
+        `commit_hash` is matched, as a case-insensitive prefix, against the
+        entry's recorded commit hashes before anything reaches git. None (the
+        caller's 404) when the KB or the entry is unknown, when the id matches
+        none of the recorded versions or more than one, or when the version's
+        path held no regular file git could read (`GitService.version_servability`).
+        An unrecorded id therefore answers as a missing one does, and git is
+        never asked about it: what git holds outside the recorded versions
+        (another object, a tag, an unrecorded commit) is not learned.
 
         Raises:
             InvalidGitRefError: `commit_hash` is not a hex object id (checked
-                before any lookup or git call), or it names an object that is
-                not a commit, such as a tree or a blob. This service is the
-                only path from a caller-supplied hash to git.
+                before any lookup or git call).
         """
-        import subprocess
-
         if not _COMMIT_HASH_RE.fullmatch(commit_hash):
             raise InvalidGitRefError("Invalid commit hash: expected a hex object id")
 
@@ -164,54 +165,25 @@ class VersionService:
         kb_config = self.config.get_kb(kb_name)
         if not kb_config:
             return None
-
         kb_path = kb_config.path
-        if not GitService.is_git_repo(kb_path):
-            return None
 
-        # Find the file path for this entry
         entry = self.db.get_entry(entry_id, kb_name)
         if not entry or not entry.get("file_path"):
             return None
 
-        def _rev_parse(rev: str) -> str | None:
-            result = subprocess.run(
-                ["git", "rev-parse", "--verify", "--quiet", "--end-of-options", rev],
-                cwd=str(kb_path),
-                capture_output=True,
-                text=True,
-                timeout=10,
-                env=git_env(),
-            )
-            return result.stdout.strip() if result.returncode == 0 else None
-
-        try:
-            # The id must name a commit (an annotated tag peels to its commit).
-            # `<tree>:<path>` would otherwise read a path from any tree.
-            if _rev_parse(f"{commit_hash}^{{object}}") is None:
-                return None
-            commit = _rev_parse(f"{commit_hash}^{{commit}}")
-        except Exception:
-            logger.warning("Git rev-parse failed for KB", exc_info=True)
+        # The id must name exactly one of THIS entry's recorded versions (#415):
+        # the full hash comes from the record, never from git resolving the
+        # caller's spelling. Zero matches and several answer alike.
+        matches = self.db.recorded_version_hashes(entry_id, kb_name, commit_hash.lower())
+        if len(matches) != 1:
             return None
-        if commit is None:
-            raise InvalidGitRefError("Invalid commit hash: the object is not a commit")
-
-        # The commit must be one of THIS entry's recorded versions -- not
-        # merely any commit that exists in the repo. Without this, any
-        # commit id served whatever content that commit's tree happened to
-        # have at this entry's path, including commits that never touched
-        # this entry (#415). Membership is checked on the peeled, full
-        # commit id so an abbreviated form of a recorded hash still matches.
-        if not self.db.entry_version_exists(entry_id, kb_name, commit):
+        [commit] = matches
+        if not GitService.is_git_repo(kb_path):
             return None
 
-        # Read at the path this *version* had, if recorded (#432) -- a
-        # renamed entry's pre-rename commits have their own path, which can
-        # differ from the entry's current one. Looked up by the peeled full
-        # commit id, since that's what was stored, not the caller's
-        # possibly-abbreviated hash. Falls back to the entry's current path
-        # for rows recorded before #432 (no stored path), same as today.
+        # Read at the path this *version* had, if recorded (#432): a renamed
+        # entry's pre-rename commits have their own path. Rows recorded before
+        # #432 have none and fall back to the entry's current path.
         versioned_path = self.db.get_entry_version_file_path(entry_id, kb_name, commit)
         try:
             current_rel_path = str(Path(entry["file_path"]).relative_to(kb_path))

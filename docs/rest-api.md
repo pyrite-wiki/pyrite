@@ -1,5 +1,7 @@
 # Call the REST API
 
+> **Experimental:** the web UI, `pyrite serve` and the REST API are experimental in 0.27.
+
 How to start the server, authenticate and read the API's own reference.
 Result and error shapes are in [JSON contracts](json-contracts.md); this page
 does not repeat them.
@@ -94,7 +96,13 @@ The complete worked search, get and create calls are below.
   reports `{"detail": {"code", "message", "retryable", ...}}`; match on `code`.
 - Successes: [Write success shapes](json-contracts.md#write-success-shapes)
   (the REST rows) and the [entry envelope](json-contracts.md#entry-envelope).
-- A write that loses a race is `409 CONFLICT`; re-read and repeat it.
+- A write that loses a race is `409 CONFLICT`; re-read and repeat it. To lose no race in the first place, carry the `content_hash` from your read: `GET /api/entries/{id}` returns one, and a `PUT`/`PATCH` carrying it is refused with `409 CONFLICT` when the file changed since that read, instead of overwriting a hand edit. See [Update conflict guard](json-contracts.md#update-conflict-guard). The hash below is the one for the `hello` entry as seeded in the worked example; take your entry's hash from its own `GET`.
+
+```bash
+curl -X PATCH -H "X-API-Key: my-key" -H "Content-Type: application/json" -d '{"kb":"test-kb","field":"title","value":"Hello, revised","content_hash":"8266ea08e62961a9ad5bcf31cd83a2be4a2be929734acebda86a8d835c13f4cf"}' "http://127.0.0.1:8088/api/entries/hello"
+```
+
+- Links: there is no `links` field on `POST /api/entries` (unknown keys are refused) and no link route. Link entries by writing `[[entry-id]]` wikilinks in the body. Typed relations are written through the CLI (`pyrite link`) or MCP (`kb_link`).
 
 ## Search, read and create in a scratch KB
 

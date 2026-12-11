@@ -5,10 +5,12 @@ from collections.abc import Callable
 from datetime import UTC
 from typing import Any, ClassVar
 
+from pyrite.arguments import SW_BACKLOG_GROUP_BY, SW_BACKLOG_SORT
 from pyrite.exceptions import PyriteError, SchemaViolationError, public_text, refusal_fields
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
 from pyrite.plugins.scoping import kb_scope_clause
+from pyrite.services.body_bounds import MARKER_SCHEMAS
 
 from .adr_listing import adr_relations, adr_sort_key
 from .entry_types import (
@@ -111,6 +113,23 @@ class SoftwareKBPlugin:
         from pyrite.config import load_config
 
         return load_config()
+
+    def get_field_schemas(self) -> dict[str, dict[str, dict]]:
+        """The preset's typed fields (#232).
+
+        The same dicts ``SOFTWARE_KB_PRESET`` writes, so the hook and the
+        template cannot drift. Core reads them through ``KBSchema.type_fields``
+        by type name: a ``backlog_item`` gains ``kind``, ``status``,
+        ``priority`` and ``effort``; a ``note`` does not.
+        """
+        import copy
+
+        out: dict[str, dict[str, dict]] = {}
+        for name, spec in SOFTWARE_KB_PRESET["types"].items():
+            fields = spec.get("fields") if isinstance(spec, dict) else None
+            if isinstance(fields, dict) and fields:
+                out[name] = copy.deepcopy(fields)
+        return out
 
     def get_entry_types(self) -> dict[str, type]:
         return {
@@ -375,12 +394,12 @@ class SoftwareKBPlugin:
                         },
                         "sort": {
                             "type": "string",
-                            "enum": ["priority", "rank", "created"],
+                            **SW_BACKLOG_SORT.json_schema("mcp"),
                             "description": "Sort order (default: priority)",
                         },
                         "group_by": {
                             "type": "string",
-                            "enum": ["epic"],
+                            **SW_BACKLOG_GROUP_BY.json_schema("mcp"),
                             "description": "Group results by epic",
                         },
                         "limit": {
@@ -471,6 +490,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "item_ids": {
                             "type": "array",
@@ -503,6 +523,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "title": {"type": "string", "description": "ADR title"},
                         "tags": {
@@ -538,6 +559,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "assignee": {
@@ -556,6 +578,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "outcome": {
@@ -580,6 +603,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                     },
@@ -593,6 +617,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "kb_name": {"type": "string", "description": "KB name"},
                         "title": {"type": "string", "description": "Item title"},
                         "kind": {
@@ -626,6 +651,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {"type": "string", "description": "Backlog item ID"},
                         "kb_name": {"type": "string", "description": "KB name"},
                         "to_status": {"type": "string", "description": "Target status"},
@@ -644,6 +670,7 @@ class SoftwareKBPlugin:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
+                        **MARKER_SCHEMAS,
                         "item_id": {
                             "type": "string",
                             "description": "Backlog item ID this session is for",
@@ -1379,7 +1406,10 @@ class SoftwareKBPlugin:
             )
             row = db._raw_conn.execute(query, (epic_id, kb_name)).fetchone()
             if not row:
-                return {"error": f"Epic '{epic_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Epic '{epic_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if row["metadata"]:
@@ -1389,7 +1419,10 @@ class SoftwareKBPlugin:
                     pass
 
             if meta.get("kind") != "epic":
-                return {"error": f"Item '{epic_id}' is not an epic (kind: {meta.get('kind', '')})"}
+                return {
+                    "error": f"Item '{epic_id}' is not an epic (kind: {meta.get('kind', '')})",
+                    "error_code": "VALIDATION_FAILED",
+                }
 
             progress = self._get_epic_progress(db, epic_id, kb_name, readable_kbs=readable_kbs)
 
@@ -1980,15 +2013,11 @@ class SoftwareKBPlugin:
                 if status != "review":
                     continue
 
-                # Count prior changes_requested reviews for rework count
-                rework_count = 0
-                try:
-                    prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
-                    rework_count = sum(
-                        1 for r in prior_reviews if r["result"] == "changes_requested"
-                    )
-                except Exception:
-                    pass
+                # Count prior changes_requested reviews for rework count.
+                # A failed review read raises: a damaged index must not
+                # answer as if the item had no rework (#2293).
+                prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
+                rework_count = sum(1 for r in prior_reviews if r["result"] == "changes_requested")
 
                 items.append(
                     {
@@ -2380,7 +2409,10 @@ class SoftwareKBPlugin:
             )
             row = db._raw_conn.execute(query, (item_id, kb_name)).fetchone()
             if not row:
-                return {"error": f"Backlog item '{item_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Backlog item '{item_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if row["metadata"]:
@@ -2570,7 +2602,10 @@ class SoftwareKBPlugin:
             # Get the item itself
             entry = db.get_entry(item_id, kb_name)
             if not entry:
-                return {"error": f"Entry '{item_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Entry '{item_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if entry.get("metadata"):
@@ -2605,21 +2640,19 @@ class SoftwareKBPlugin:
                 "is_blocked": dep_status["is_blocked"],
             }
 
-            # Surface review history
-            reviews = []
-            try:
-                review_records = db.get_reviews(item_id, kb_name)
-                reviews = [
-                    {
-                        "reviewer": r["reviewer"],
-                        "result": r["result"],
-                        "details": r.get("details"),
-                        "created_at": r.get("created_at", ""),
-                    }
-                    for r in review_records
-                ]
-            except Exception:
-                pass
+            # Surface review history. A failed review read raises: a
+            # damaged index must not answer as if the item had no reviews
+            # (#2293).
+            review_records = db.get_reviews(item_id, kb_name)
+            reviews = [
+                {
+                    "reviewer": r["reviewer"],
+                    "result": r["result"],
+                    "details": r.get("details"),
+                    "created_at": r.get("created_at", ""),
+                }
+                for r in review_records
+            ]
 
             return {"item": item_info, "dependencies": dependencies, "reviews": reviews, **buckets}
         finally:

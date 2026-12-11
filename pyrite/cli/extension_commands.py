@@ -14,7 +14,7 @@ import typer
 from rich.table import Table
 
 from ..utils.errors import PARTIAL_EXIT, cli_error
-from .output import cli_console, path_line, validate_output_format
+from .output import cli_console, emit, literal, markup_line, path_line, validate_output_format
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +116,10 @@ __all__ = ["{pascal}Plugin"]
     preset_return = f'{{"{snake}": {snake.upper()}_PRESET}}'
 
     (src_dir / "plugin.py").write_text(f'''"""{pascal} plugin for Pyrite."""
+
+from typing import ClassVar
+
+from pyrite.plugins.capabilities import Capability
 {type_import}{validator_import}{preset_import}
 
 
@@ -123,6 +127,13 @@ class {pascal}Plugin:
     """Pyrite plugin: {description}."""
 
     name = "{snake}"
+    # The registry skips every method whose capability is not declared here.
+    capabilities: ClassVar[set[Capability]] = {{
+        Capability.SCHEMA,  # get_entry_types
+        Capability.STORAGE,  # get_validators
+        Capability.SURFACE,  # get_kb_presets, get_cli_commands, get_mcp_tools
+        Capability.CONTEXT,  # set_context
+    }}
 
     def get_entry_types(self):
         """Return custom entry types."""
@@ -157,18 +168,29 @@ class {pascal}Plugin:
             t_snake = t.replace("-", "_").lower()
             t_pascal = "".join(p.capitalize() for p in t_snake.split("_"))
             type_classes.append(f'''
-class {t_pascal}Entry:
+@dataclass
+class {t_pascal}Entry(Entry):
     """Custom entry type: {t}."""
 
-    entry_type = "{t_snake}"
+    @property
+    def entry_type(self) -> str:
+        return "{t_snake}"
 
-    def __init__(self, **kwargs):
-        for k, v in kwargs.items():
-            setattr(self, k, v)
+    def to_frontmatter(self) -> dict[str, Any]:
+        return self._base_frontmatter()
+
+    @classmethod
+    def from_frontmatter(cls, meta: dict[str, Any], body: str) -> "{t_pascal}Entry":
+        return cls(**cls._base_kwargs(meta, body))
 ''')
             type_map_entries.append(f'    "{t_snake}": {t_pascal}Entry,')
 
-        types_content = '"""Custom entry types."""\n'
+        types_content = (
+            '"""Custom entry types."""\n\n'
+            "from dataclasses import dataclass\n"
+            "from typing import Any\n\n"
+            "from pyrite.models import Entry\n\n"
+        )
         types_content += "\n".join(type_classes)
         types_content += "\n\nENTRY_TYPES = {\n"
         types_content += "\n".join(type_map_entries)
@@ -216,7 +238,7 @@ def get_validators():
             types_str += '            "required": ["title"],\n'
             types_str += '            "optional": [],\n'
             types_str += f'            "subdirectory": "{t_def["subdirectory"]}",\n'
-            types_str += "        }},\n"
+            types_str += "        },\n"
         types_str += "    }"
         dirs_str = str(preset_dirs)
     else:
@@ -289,14 +311,14 @@ class Test{pascal}Plugin:
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
     else:
-        console.print(f"[green]Created extension:[/green] {name}")
-        console.print(f"  Package: {pkg}")
+        console.print(markup_line("[green]Created extension:[/green] {}", name))
+        console.print(markup_line("  Package: {}", pkg))
         console.print(path_line("  Path: ", out_path))
-        console.print(f"  Files: {len(generated_files)}")
+        console.print(markup_line("  Files: {}", len(generated_files)))
         if type_names:
-            console.print(f"  Types: {', '.join(type_names)}")
+            console.print(markup_line("  Types: {}", ", ".join(type_names)))
         console.print(path_line("\n  Install with: pyrite extension install ", out_path))
 
 
@@ -419,9 +441,9 @@ def extension_install(
 
     formatted = _format_output(output, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
     else:
-        console.print(f"[green]Installed:[/green] {plugin_name}")
+        console.print(markup_line("[green]Installed:[/green] {}", plugin_name))
         console.print(path_line("  Path: ", path))
         if verify:
             if verified:
@@ -457,7 +479,7 @@ def extension_list(
         result = {"plugins": [], "count": 0}
         formatted = _format_output(result, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
         else:
             console.print("[yellow]No extensions installed.[/yellow]")
         return
@@ -491,7 +513,7 @@ def extension_list(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
     table = Table(title="Installed Extensions")
@@ -501,9 +523,9 @@ def extension_list(
 
     for p in plugins_data:
         table.add_row(
-            p["name"],
-            ", ".join(p["entry_types"]) or "-",
-            str(p["tool_count"]),
+            literal(p["name"]),
+            literal(", ".join(p["entry_types"]) or "-"),
+            literal(str(p["tool_count"])),
         )
 
     console.print(table)
@@ -544,6 +566,6 @@ def extension_uninstall(
 
     formatted = _format_output(output, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
     else:
-        console.print(f"[green]Uninstalled:[/green] {name} ({pkg_name})")
+        console.print(markup_line("[green]Uninstalled:[/green] {} ({})", name, pkg_name))

@@ -9,7 +9,10 @@
 #   commit     fast checks only (seconds): ruff, file hygiene, import cycles,
 #              KB schema validation. No pytest.
 #   commit-msg `fix:` commits must touch tests/.
-#   pre-push   core + affected tests (scripts/test-affected), only when the
+#   pre-push   core + pins + changed tests (scripts/test-affected, #2112;
+#              --affected for import reach, tooling tests for workflow/hook
+#              config, collection + core + pins + selection for conftest or
+#              pytest config: the rest is left to CI), only when the
 #              pushed range touches code, and not again on a tree whose run
 #              already passed or a tip commit CI already verified (`gate`
 #              green on that exact SHA; scripts/verified_commit.py);
@@ -30,9 +33,9 @@ default_install_hook_types: [pre-commit, commit-msg, pre-push]
 default_stages: [pre-commit]
 
 repos:
-  # Ruff - fast Python linter and formatter
+  # Ruff - fast Python linter and formatter (pinned to match uv.lock, #2142)
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: a27a2e47c7751b639d2b5badf0ef6ff11fee893f  # v0.15.4
+    rev: 2700fd5671c633760d912769c041bfcde2b9a01b  # v0.15.22
     hooks:
       # Linter
       - id: ruff
@@ -111,12 +114,16 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
       - id: pytest-full
-        name: pytest core + affected tests (pre-push, code changes only)
-        # Runs scripts/test-affected: the core set plus every test that
-        # imports what the branch changed, on ${PYRITE_PUSH_WORKERS:-4}
-        # workers; the full suite when the branch touches conftest, pytest
-        # config, this file or CI. PYRITE_PUSH_FULL=1 (or true/yes; read by the
-        # script) forces the full suite.
+        name: pytest core + pins + changed tests (pre-push, code changes only)
+        # Runs scripts/test-affected (#2112): by default the bounded set -- the
+        # core set, the pins layer (guards + ratchet REGISTRY / pins_surface),
+        # and changed test files -- on ${PYRITE_PUSH_WORKERS:-2} workers,
+        # printing how many import-affected tests were left to CI. Workflow and
+        # hook config edits select the process-tooling tests. Conftest, pytest
+        # config, shared fixtures, or widely imported test helpers run the
+        # reduced set (collection + core + pins + selection; #2166). Pass
+        # --affected for the import-affected set, or --full / PYRITE_PUSH_FULL=1
+        # (or true/yes; read by the script) for the full suite.
         # The full suite at every push filled the disk and pushed load past 25
         # on 2026-09-24 with several worktrees pushing (#356); CI on the PR
         # runs everything, so this is feedback, not the gate.
@@ -158,7 +165,7 @@ repos:
           checkout, so this push is refused. Create one with
           scripts/new-worktree.sh, or run
           uv venv && uv pip install -e \".[all,dev]\"" >&2; exit 1; fi;
-          exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-4}"'
+          exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-2}"'
         language: system
         pass_filenames: false
         # Matched against the files changed in the pushed range: a docs- or

@@ -34,10 +34,11 @@ from ..exceptions import (
     public_attribute,
     public_text,
 )
-from ..models.base import lifecycle_validation_error
+from ..models.base import _is_blank_title, lifecycle_validation_error
 from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
 from ..schema.core_types import SYSTEM_INTENT, resolve_type_metadata, settled_statuses
+from ..schema.validators import metadata_shape_warning
 from ..storage import effective_status
 from ..storage.backends.base_backend import kb_names_clause
 from ..storage.database import PyriteDB
@@ -47,6 +48,7 @@ from ..utils.kb_files import (
     KBFileReadOutsideRootError,
     KBFiles,
     KBFilesUnreadableError,
+    location_for_caller,
 )
 from ..utils.metadata import parse_metadata
 from .importance_reading import row_importance_warning
@@ -119,6 +121,19 @@ def _jaccard(left: set[str], right: set[str]) -> float:
         return 0.0
     union = left | right
     return len(left & right) / len(union)
+
+
+def _shown(root: Path, file_path: Path) -> str | Path:
+    """A QA issue's ``path``: the file relative to its KB root, as every
+    check has always shown it. A file whose path does not start with the
+    root's spelling (a root registered through a link) is placed by
+    ``kb_files.location_for_caller``: absolute for the local process,
+    KB-relative or "" (nothing to name) for a network caller."""
+    try:
+        return file_path.relative_to(root)
+    except ValueError:
+        location = location_for_caller(root, file_path)
+        return location if location is not None else ""
 
 
 class QAService:
@@ -1099,16 +1114,19 @@ class QAService:
     def _check_missing_titles(
         self, issues: list[dict[str, Any]], kb_name: str | None = None
     ) -> None:
-        sql = (
-            "SELECT id, kb_name, entry_type FROM entry "
-            f"WHERE (title IS NULL OR title = '') AND {content_only()}"
-        )
+        # The decision is Python's, so the whole-KB run and the single-entry
+        # run share one predicate: SQL's TRIM takes an explicit character set
+        # and would disagree with `str.strip()` on other Unicode whitespace
+        # (#2192).
+        sql = f"SELECT id, kb_name, entry_type, title FROM entry WHERE {content_only()}"
         params: dict[str, Any] = {}
         if kb_name:
             sql += " AND kb_name = :kb_name"
             params["kb_name"] = kb_name
 
         for row in self.db.execute_sql(sql, params):
+            if not _is_blank_title(row["title"]):
+                continue
             issues.append(
                 {
                     "entry_id": row["id"],
@@ -1425,7 +1443,7 @@ class QAService:
         entry_type = entry.get("entry_type", "")
 
         # Missing title
-        if not entry.get("title"):
+        if _is_blank_title(entry.get("title")):
             issues.append(
                 {
                     "entry_id": entry_id,
@@ -1607,7 +1625,10 @@ class QAService:
                     "rule": "frontmatter_unmodellable",
                     "severity": "warning",
                     "field": "frontmatter",
-                    "path": row["path"],
+                    # As the caller may see it: absolute for the local
+                    # process, as before; inside its KB for a network caller
+                    # (the walk never reached here before).
+                    "path": location_for_caller(kb_config.path, row["path"]) or "",
                     "line": row["line"],
                     "message": (
                         f"frontmatter Pyrite cannot model at line {row['line']}: "
@@ -1698,10 +1719,7 @@ class QAService:
                 return sources
 
         for entry, file_path in entries:
-            try:
-                shown = file_path.relative_to(kb_config.path)
-            except ValueError:
-                shown = file_path
+            shown = _shown(kb_config.path, file_path)
             self._check_reserved_key_collisions(issues, kb_name, entry, shown)
             self._check_task_priority(issues, kb_name, entry, shown)
             self._check_task_park(issues, kb_name, entry, shown)
@@ -1722,6 +1740,15 @@ class QAService:
                     }
                 )
             if entry._source_frontmatter is not None:
+                if warning := metadata_shape_warning(entry._source_frontmatter.get("metadata")):
+                    issues.append(
+                        {
+                            **warning,
+                            "entry_id": entry.id,
+                            "kb_name": kb_name,
+                            "message": f"{shown}: {warning['message']}",
+                        }
+                    )
                 leaked = leaked_frontmatter_line(entry._source_frontmatter, entry.body or "")
                 if leaked is not None:
                     key, line = leaked
@@ -1758,6 +1785,7 @@ class QAService:
         kb_config = self.config.get_kb(kb_name)
         if not kb_config or not kb_config.kb_yaml_present:
             return
+        self._check_ignored_declarations(issues, kb_name, kb_config)
         for type_name, field_name, expected in _CORE_TYPED_FIELDS:
             type_schema = kb_config.kb_schema.types.get(type_name)
             field_schema = type_schema.fields.get(field_name) if type_schema else None
@@ -1779,6 +1807,25 @@ class QAService:
                         f"{field_name} is {expected} in Pyrite's model. Remove the "
                         f"field from kb.yaml or declare it a number."
                     ),
+                }
+            )
+
+    def _check_ignored_declarations(
+        self, issues: list[dict[str, Any]], kb_name: str, kb_config: Any
+    ) -> None:
+        """Report any declarations in kb.yaml that Pyrite does not honour because they use reserved names."""
+        schema = kb_config.kb_schema if kb_config else None
+        if schema is None or not getattr(schema, "ignored_declarations", None):
+            return
+        for decl in schema.ignored_declarations:
+            issues.append(
+                {
+                    "entry_id": "",
+                    "kb_name": kb_name,
+                    "rule": "ignored_declaration",
+                    "severity": "error",
+                    "field": decl["field"],
+                    "message": decl["reason"],
                 }
             )
 
@@ -1990,10 +2037,7 @@ class QAService:
                 kind = "NaN"
             else:
                 continue
-            try:
-                shown = file_path.relative_to(kb_config.path)
-            except ValueError:
-                shown = file_path
+            shown = _shown(kb_config.path, file_path)
             issues.append(
                 {
                     "entry_id": "",

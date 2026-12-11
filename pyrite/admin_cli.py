@@ -12,7 +12,7 @@ from pathlib import Path
 
 import typer
 
-from pyrite.cli.output import cli_console, path_line
+from pyrite.cli.output import cli_console, markup_line, path_line
 
 from .cli.context import require_kb
 from .config import (
@@ -383,19 +383,23 @@ def repo_subscribe(
 ):
     """Subscribe to a remote repository."""
     from .cli.context import index_db_context
+    from .cli.repo_commands import refuse_registration
     from .services.repo_service import RepoService
 
     config = load_config()
     with index_db_context(config) as db:
         svc = RepoService(config, db)
         result = svc.subscribe(url, name=name, branch=branch)
-        console.print(f"[green]Subscribed:[/green] {result['name']}")
+    if not result.get("success"):
+        refuse_registration(result, "SUBSCRIBE_FAILED")
+    console.print(markup_line("[green]Subscribed:[/green] {}", result["repo"]))
 
 
 @repo_app.command("fork")
 def repo_fork(url: str = typer.Argument(..., help="GitHub repo URL to fork")):
     """Fork a GitHub repository and clone locally."""
     from .cli.context import index_db_context
+    from .cli.repo_commands import refuse_registration
     from .services.repo_service import RepoService
 
     config = load_config()
@@ -403,8 +407,8 @@ def repo_fork(url: str = typer.Argument(..., help="GitHub repo URL to fork")):
         svc = RepoService(config, db)
         result = svc.fork_and_subscribe(url)
     if not result.get("success"):
-        cli_error(result.get("error", "Fork failed"), error_code="FORK_FAILED")
-    console.print(f"[green]Forked and cloned:[/green] {result['repo']}")
+        refuse_registration(result, "FORK_FAILED")
+    console.print(markup_line("[green]Forked and cloned:[/green] {}", result["repo"]))
 
 
 @repo_app.command("sync")

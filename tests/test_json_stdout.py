@@ -1,8 +1,6 @@
 """Machine-readable CLI output must survive pipes and terminal styling."""
 
 import json
-from contextlib import contextmanager
-from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
@@ -10,15 +8,9 @@ from typer.testing import CliRunner
 
 from pyrite import admin_cli
 from pyrite.cli import qa_commands
-from pyrite.services.url_checker import URLChecker, URLCheckResult
+from pyrite.services.url_checker import URLChecker
 
 runner = CliRunner()
-
-
-@contextmanager
-def _fake_cli_context(*args, **kwargs):
-    """Same shape as cli_context(): a context manager yielding (config, db, svc)."""
-    yield None, None, None
 
 
 @pytest.fixture(params=[False, True])
@@ -33,16 +25,15 @@ def json_console(request, monkeypatch):
 @pytest.mark.control(
     reason="pre-existing; #468 only gave the stub KB the kb_type a real KBConfig has"
 )
-def test_admin_schema_json_preserves_long_values(monkeypatch, json_console):
+def test_admin_schema_json_preserves_long_values(monkeypatch, cli_world, json_console):
+    from pyrite.schema import KBSchema
+
     expected = {"description": "[bold]schema[/bold] " + "description " * 20}
-    kb = SimpleNamespace(
-        kb_type="generic",
-        kb_schema=SimpleNamespace(to_agent_schema=lambda *, kb_type: expected),
-    )
-    monkeypatch.setattr(admin_cli, "load_config", lambda: SimpleNamespace(get_kb=lambda _: kb))
+    cli_world()
+    monkeypatch.setattr(KBSchema, "to_agent_schema", lambda self, *, kb_type: expected)
     monkeypatch.setattr(admin_cli, "console", json_console)
 
-    result = runner.invoke(admin_cli.app, ["schema", "test"])
+    result = runner.invoke(admin_cli.app, ["schema", "test-kb"])
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == expected
@@ -50,19 +41,20 @@ def test_admin_schema_json_preserves_long_values(monkeypatch, json_console):
 
 
 @pytest.mark.parametrize("has_urls", [False, True])
-def test_check_urls_json_is_one_document(monkeypatch, json_console, has_urls):
-    url = "https://example.invalid/" + "long-path/" * 20
-    entries = {url: ["source"]} if has_urls else {}
-    monkeypatch.setattr(qa_commands, "console", json_console)
-    monkeypatch.setattr(qa_commands, "cli_context", _fake_cli_context)
-    monkeypatch.setattr(URLChecker, "collect_urls", lambda self, kb: entries)
-    monkeypatch.setattr(
-        URLChecker,
-        "check_url",
-        lambda self, url: URLCheckResult(url=url, status_code=404, ok=False),
-    )
+def test_check_urls_json_is_one_document(monkeypatch, cli_world, json_console, has_urls):
+    import urllib.error
 
-    result = runner.invoke(qa_commands.qa_app, ["check-urls", "test", "--format", "json"])
+    url = "https://example.invalid/" + "long-path/" * 20
+    world = cli_world()
+    world.add_entry("test-kb", _note("source", "Source", sources=[url] if has_urls else ()))
+
+    def not_found(self, req):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(qa_commands, "console", json_console)
+    monkeypatch.setattr(URLChecker, "_urlopen", not_found)
+
+    result = world.cli("qa", "check-urls", "test-kb", "--format", "json")
 
     assert result.exit_code == 0, result.output
     data = json.loads(result.stdout)

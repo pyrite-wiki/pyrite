@@ -1,16 +1,16 @@
 """Tests for `pyrite links bulk-create` command."""
 
-import tempfile
-from pathlib import Path
+import json
 
 import pytest
 import yaml
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
 from pyrite.models import NoteEntry
-from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
@@ -18,27 +18,19 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def bulk_env():
+def bulk_env(tmp_path):
     """Environment with two entries for bulk link tests."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
+    notes_path = tmp_path / "notes"
+    notes_path.mkdir()
 
-        notes_path = tmpdir / "notes"
-        notes_path.mkdir()
-
-        notes_kb = KBConfig(
-            name="test-notes",
-            path=notes_path,
-            kb_type=KBType.GENERIC,
-        )
-
-        config = PyriteConfig(
-            knowledge_bases=[notes_kb],
-            settings=Settings(index_path=db_path),
-        )
-
-        repo = KBRepository(notes_kb)
+    notes_kb = KBConfig(
+        name="test-notes",
+        path=notes_path,
+        kb_type=KBType.GENERIC,
+    )
+    world = build_world(tmp_path, kbs=[notes_kb], rest=False)
+    try:
+        repo = KBRepository(world.config.knowledge_bases[0])
         for eid in ("entry-a", "entry-b", "entry-c"):
             entry = NoteEntry(
                 id=eid,
@@ -47,25 +39,15 @@ def bulk_env():
             )
             repo.save(entry)
 
-        db = PyriteDB(db_path)
-        IndexManager(db, config).index_all()
-        db.close()
-
-        yield {"config": config, "tmpdir": tmpdir, "notes_path": notes_path}
+        IndexManager(world.db, world.config).index_all()
+        yield {"config": world.config, "tmpdir": tmp_path, "notes_path": notes_path, "world": world}
+    finally:
+        world.close()
 
 
 def _patch_config(env):
-    """Patch load_config to return test config."""
-    import contextlib
-    from unittest.mock import patch
-
-    @contextlib.contextmanager
-    def _multi_patch():
-        with patch("pyrite.cli.load_config", return_value=env["config"]):
-            with patch("pyrite.cli.context.load_config", return_value=env["config"]):
-                yield
-
-    return _multi_patch()
+    """Point CLI config loading at the real world on disk."""
+    return env["world"].pointed()
 
 
 @pytest.mark.cli
@@ -206,6 +188,17 @@ class TestBulkCreate:
             assert "1 failed" in result.output
             assert "source entry not found" in result.output
 
+        # A caller reading --format json must tell "no such source" from a
+        # refused relation without parsing English (#2290).
+        with _patch_config(bulk_env):
+            result = runner.invoke(
+                app,
+                ["links", "bulk-create", str(yaml_file), "--kb", "test-notes", "--format", "json"],
+            )
+            assert result.exit_code == 1
+            body = json.loads(result.output)
+            assert body["results"][0]["error_code"] == "ENTRY_NOT_FOUND", body
+
     def test_invalid_yaml(self, bulk_env):
         """Invalid YAML input produces an error."""
         yaml_file = bulk_env["tmpdir"] / "bad.yaml"
@@ -318,7 +311,11 @@ class TestBulkCreate:
         """
         other = bulk_env["tmpdir"] / "other"
         other.mkdir()
+        from pyrite.config import save_config
+
         bulk_env["config"].add_kb(KBConfig(name="other-kb", path=other, kb_type=KBType.GENERIC))
+        with _patch_config(bulk_env):
+            save_config(bulk_env["config"])
         links = [
             {"source": "entry-a", "target": "ext-entry", "target_kb": "other-kb"},
         ]

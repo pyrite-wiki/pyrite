@@ -7,11 +7,12 @@ Creates a new knowledge base from a template with zero prompts.
 import copy
 import logging
 from pathlib import Path
+from typing import Any
 
 import typer
 
 from ..models.task import TASK_KB_PRESET, TASK_STATUSES
-from .output import cli_console, path_line, validate_output_format
+from .output import cli_console, emit, markup_line, path_line, validate_output_format
 
 logger = logging.getLogger(__name__)
 
@@ -634,7 +635,12 @@ def init_kb(
     name: str | None = typer.Option(
         None, "--name", "-n", help="KB name (defaults to directory name)"
     ),
-    no_examples: bool = typer.Option(False, "--no-examples", help="Skip creating example entries"),
+    no_examples: bool = typer.Option(
+        False,
+        "--no-examples",
+        help="Deprecated (removed in 0.28): accepted for compatibility; init creates no "
+        "example entries",
+    ),
     schema_file: Path | None = typer.Option(
         None, "--schema-file", help="Custom schema YAML file to use as preset override"
     ),
@@ -651,9 +657,19 @@ def init_kb(
     and runs initial indexing. Zero interactive prompts.
     """
     from ..config import KBConfig, load_config, save_config
+    from ..exceptions import UnsafeDestinationError
     from ..services.kb_service import KBService
-    from ..utils.yaml import dump_yaml_file, load_yaml_file
+    from ..utils.errors import cli_error_from
+    from ..utils.no_follow import NoFollowWriter, no_link
+    from ..utils.yaml import dump_yaml_text, load_yaml_file
     from .context import open_index_db
+
+    if no_examples:
+        typer.echo(
+            "Warning: --no-examples is deprecated and does nothing; init creates no "
+            "example entries. It will be removed in 0.28.",
+            err=True,
+        )
 
     path = path.expanduser().resolve()
     kb_name = name or path.name
@@ -667,15 +683,36 @@ def init_kb(
 
         cli_error(str(exc), error_code="INVALID_KB_NAME")
 
+    from ..exceptions import KBNotFoundError
+
+    config = load_config()
+    try:
+        existing = config.require_kb(kb_name)
+    except KBNotFoundError:
+        existing = None
+    if existing is not None and Path(existing.path).resolve() != path:
+        from ..exceptions import KBAlreadyExistsError
+        from ..utils.errors import cli_error_from
+
+        conflict = KBAlreadyExistsError(f"KB '{kb_name}' already exists")
+        cli_error_from(conflict, output_format)
+
     if schema_file is not None:
         from .context import input_file_or_exit
 
         input_file_or_exit(schema_file, "Schema file", output_format)
 
-    # Idempotency: if kb.yaml exists, warn and return
+    # A link at kb.yaml (dangling or not) is refused, never followed or
+    # taken for an existing KB: the one file init writes stays inside `path`.
     kb_yaml_path = path / "kb.yaml"
+    try:
+        no_link(kb_yaml_path)  # `path` is resolved: only a link at kb.yaml differs
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, output_format)
+
+    # Idempotency: if kb.yaml exists, warn and return
     if kb_yaml_path.exists():
-        result = {
+        result: dict[str, Any] = {
             "status": "exists",
             "name": kb_name,
             "path": str(path),
@@ -683,7 +720,7 @@ def init_kb(
         }
         formatted = _format_output(result, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
         else:
             console.print(
                 path_line("[yellow]Warning:[/yellow] ", path, "/kb.yaml already exists. Skipping.")
@@ -704,7 +741,9 @@ def init_kb(
         if preset is None:
             available = ", ".join(available_templates())
             console.print(
-                f"[red]Error:[/red] Unknown template '{template}'. Available: {available}"
+                markup_line(
+                    "[red]Error:[/red] Unknown template '{}'. Available: {}", template, available
+                )
             )
             raise typer.Exit(1)
 
@@ -713,15 +752,24 @@ def init_kb(
     for subdir in preset.get("directories", []):
         (path / subdir).mkdir(parents=True, exist_ok=True)
 
-    # Write kb.yaml
-    kb_yaml_data = {
-        "name": kb_name,
-        "description": preset.get("description", ""),
-        "types": preset.get("types", {}),
-        "policies": preset.get("policies", {}),
-        "validation": preset.get("validation", {}),
-    }
-    dump_yaml_file(kb_yaml_data, kb_yaml_path)
+    # Write kb.yaml. A plugin preset's KB type goes into the file, not only
+    # into this machine's registry: kb.yaml is what a clone has, and
+    # `kb discover` reads the type from it (ADR-0039 amendment, #1861).
+    kb_yaml_data: dict = {"name": kb_name}
+    if kb_type != "generic":
+        kb_yaml_data["kb_type"] = kb_type
+    kb_yaml_data.update(
+        {
+            "description": preset.get("description", ""),
+            "types": preset.get("types", {}),
+            "policies": preset.get("policies", {}),
+            "validation": preset.get("validation", {}),
+        }
+    )
+    try:
+        NoFollowWriter(path).put_text("kb.yaml", dump_yaml_text(kb_yaml_data))
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, output_format)
 
     # Register KB in config
     config = load_config()
@@ -762,16 +810,41 @@ def init_kb(
     if index_error:
         result["indexing_error"] = index_error
 
+    agent_instructions: dict[str, str] | None = None
+    if template == "software" and schema_file is None:
+        from .agent_instructions import (
+            AGENT_INSTRUCTIONS_DOCS_PATH,
+            AGENT_INSTRUCTIONS_DOCS_URL,
+            render_software_agent_instructions,
+        )
+
+        agent_instructions = {
+            "docs_path": AGENT_INSTRUCTIONS_DOCS_PATH,
+            "docs_url": AGENT_INSTRUCTIONS_DOCS_URL,
+            "block": render_software_agent_instructions(kb_name, path),
+        }
+        result["agent_instructions"] = agent_instructions
+
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
     else:
-        console.print(f"[green]Created KB:[/green] {kb_name}")
+        console.print(markup_line("[green]Created KB:[/green] {}", kb_name))
         console.print(path_line("  Path: ", path))
-        console.print(f"  Template: {template}")
+        console.print(markup_line("  Template: {}", template))
         if type_names:
-            console.print(f"  Types: {', '.join(type_names)}")
-        console.print(f"  Entries indexed: {entries_indexed}")
+            console.print(markup_line("  Types: {}", ", ".join(type_names)))
+        console.print(markup_line("  Entries indexed: {}", entries_indexed))
+        if agent_instructions is not None:
+            typer.echo("")
+            typer.echo("Add this block to your repository's AGENTS.md (or CLAUDE.md / GEMINI.md):")
+            typer.echo("")
+            typer.echo(agent_instructions["block"])
+            typer.echo("")
+            typer.echo(
+                f"Guide and developer skills: {agent_instructions['docs_path']} "
+                f"({agent_instructions['docs_url']})"
+            )
 
     _say_if_software_kb_is_missing(template)
 
@@ -779,7 +852,7 @@ def init_kb(
         # The KB exists and is registered; the index is what is missing (#526).
         from ..utils.errors import PARTIAL_EXIT
 
-        typer.echo(
+        emit(
             f"KB '{kb_name}' was created, but its initial indexing failed: {index_error}\n"
             f"Run `pyrite index sync -k {kb_name}` to index it.",
             err=True,

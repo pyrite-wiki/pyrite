@@ -30,7 +30,7 @@ from pyrite.services.search_service import SearchService
 from pyrite.storage.database import PyriteDB
 from tests.auth_seed import seed_and_sign_in
 from tests.cli_help import plain
-from tests.search_verdict_seed import install_fake_model, vector_at
+from tests.search_verdict_seed import FakeModel, install_fake_model, vector_at
 
 OPEN, SECRET = "open", "secret"
 SECRET_SCORES = (0.87, 0.86)  # the similarities seeded into `secret` below
@@ -89,15 +89,19 @@ def env(tmp_path, monkeypatch):
         db.close()
 
 
-def cli(env, *args):
+def invoke(config, argv, **kwargs):
+    """Run the CLI with ``config`` as its loaded config."""
     from pyrite.cli import app
 
-    config = env["config"]
     with (
         patch("pyrite.cli.context.load_config", return_value=config),
         patch("pyrite.cli.search_commands.load_config", return_value=config),
     ):
-        result = CliRunner().invoke(app, ["search", *args, "--format", "json"])
+        return CliRunner().invoke(app, argv, **kwargs)
+
+
+def cli(env, *args):
+    result = invoke(env["config"], ["search", *args, "--format", "json"])
     assert result.exit_code == 0, result.output
     return json.loads(result.stdout)
 
@@ -266,6 +270,29 @@ class TestEverySearchSaysWhatItSearched:
         for surface, payload in walk(env, "falcon", mode).items():
             assert payload["searched"] == want, surface
             assert payload.get("body_prefix_chars") == service.get("body_prefix_chars"), surface
+            assert payload.get("body_truncated_by_model") == service.get(
+                "body_truncated_by_model"
+            ), surface
+
+    def test_a_model_window_cut_is_named_on_every_surface(self, env, monkeypatch):
+        """#1785: when the model's token window cut a returned entry's
+        body, every surface carries the flag, in the same words."""
+
+        class _WordTokenizer:
+            def __call__(self, text):
+                return {"input_ids": text.split()}
+
+        class _WindowedModel(FakeModel):
+            max_seq_length = 3
+            tokenizer = _WordTokenizer()
+
+        install_fake_model(monkeypatch, _WindowedModel())
+        service = SearchService(env["db"], settings=env["config"].settings).search_response(
+            "falcon", kb_name=OPEN, mode="semantic"
+        )
+        assert service["body_truncated_by_model"] is True
+        for surface, payload in walk(env, "falcon", "semantic").items():
+            assert payload.get("body_truncated_by_model") is True, surface
 
     def test_present_on_a_miss_and_under_projection(self, env):
         payloads = walk(env, ABSENT, "keyword")
@@ -389,6 +416,71 @@ class TestTheVerdictSurvivesRowShaping:
         assert grouped["match"] == "strong"
 
 
+class TestRestGroupByKbNarrowsTheTruncationFlag:
+    """#1785, REST only: `group_by_kb` fetches `limit * 5` rows and keeps
+    `grouped[:limit]`. The flag is a fact about the entries returned, so a
+    cut in a row grouping dropped must not mark the response, and a cut in
+    a row it keeps must. CLI and MCP never cut after `search_response`, so
+    they cannot drift this way."""
+
+    LONG_BODY = " ".join(f"word{i}" for i in range(40))
+
+    @pytest.fixture
+    def windowed(self, env, monkeypatch):
+        class _WordTokenizer:
+            def __call__(self, text):
+                return {"input_ids": text.split()}
+
+        class _WindowedModel(FakeModel):
+            max_seq_length = 10
+            tokenizer = _WordTokenizer()
+
+        install_fake_model(monkeypatch, _WindowedModel())
+        return env
+
+    def _seed_pair(self, env, first, second):
+        """Two entries in two KBs; `first` ranks above `second`."""
+        from pyrite.storage.index import IndexManager
+
+        for kb, entry_id, title, body, _cosine, _axis in (first, second):
+            root = env["config"].get_kb(kb).path
+            (root / f"{entry_id}.md").write_text(
+                f"---\nid: {entry_id}\ntype: note\ntitle: {title}\n---\n\n{body}\n"
+            )
+        for kb in (OPEN, SECRET):
+            IndexManager(env["db"], env["config"]).index_kb(kb)
+        for kb, entry_id, _title, _body, cosine, axis in (first, second):
+            assert env["db"].backend.upsert_embedding(entry_id, kb, vector_at(cosine, axis))
+
+    def test_a_cut_in_a_row_grouping_dropped_does_not_mark_the_response(self, windowed):
+        env = windowed
+        self._seed_pair(
+            env,
+            (OPEN, "kept", "Kept", "short body", 0.90, 10),
+            (SECRET, "dropped", "Dropped", self.LONG_BODY, 0.80, 11),
+        )
+        payload = rest(env["admin"], q="falcon", mode="semantic", group_by_kb="true", limit=1)
+        assert [r["id"] for r in payload["results"]] == ["kept"]
+        assert payload["body_prefix_chars"] == 500
+        assert "body_truncated_by_model" not in payload
+        # The same grouped search, keeping every row, still carries the
+        # flag: the narrowing is the cut's doing, not grouping's.
+        whole = rest(env["admin"], q="falcon", mode="semantic", group_by_kb="true", limit=10)
+        assert "dropped" in [r["id"] for r in whole["results"]]
+        assert whole["body_truncated_by_model"] is True
+
+    def test_a_cut_in_a_row_grouping_kept_marks_the_response(self, windowed):
+        env = windowed
+        self._seed_pair(
+            env,
+            (OPEN, "cutkept", "Cutkept", self.LONG_BODY, 0.90, 12),
+            (SECRET, "plain", "Plain", "short body", 0.80, 13),
+        )
+        payload = rest(env["admin"], q="falcon", mode="semantic", group_by_kb="true", limit=1)
+        assert [r["id"] for r in payload["results"]] == ["cutkept"]
+        assert payload["body_truncated_by_model"] is True
+
+
 class TestAScopedCallerOnTheSurfaces:
     """The peer reads `open` only. Asked across every KB, each surface answers
     as it does for `open` alone: the best hit, in `secret`, changes nothing."""
@@ -453,6 +545,141 @@ class TestTheLeakCheckItself:
         assert leaks(payload) == []
         mutate(payload)
         assert leaks(payload) != []
+
+
+class TestAMissOnATagNamesTheListing:
+    """#2055: a keyword search that matches nothing, for a query that is a tag
+    in the KBs searched, says so and names the listing that finds the entries:
+    `list-entries --tag` on the CLI, `kb_list_entries` on MCP,
+    `GET /api/entries?tag=` on REST. Search itself does not read tags (#1776)."""
+
+    TAG = "zebrafish"
+    LISTING = {
+        "cli": "pyrite list-entries -k open --tag zebrafish",
+        "mcp": 'kb_list_entries with kb_name="open" and tag="zebrafish"',
+        "rest": "GET /api/entries?kb=open&tag=zebrafish",
+    }
+
+    @pytest.fixture
+    def tagged(self, env):
+        svc = KBService(env["config"], env["db"])
+        svc.create_entry(OPEN, "hello", "Hello world", "note", "about apples", tags=[self.TAG])
+        svc.create_entry(OPEN, "deep", "Deep", "note", "plain", tags=["marine/reef"])
+        svc.create_entry(SECRET, "covert", "Covert", "note", "plain", tags=[self.TAG, "hidden"])
+        svc.create_entry(SECRET, "covert2", "Covert two", "note", "plain", tags=["hidden"])
+        return env
+
+    @staticmethod
+    def _walk(env, query, kb=OPEN, **extra):
+        cli_extra = ["--tag", extra["tags"]] if "tags" in extra else []
+        mcp_extra = {"tags": [extra["tags"]]} if "tags" in extra else {}
+        return {
+            "cli": cli(env, query, "-k", kb, "--mode", "keyword", *cli_extra),
+            "mcp": mcp(env, query=query, kb_name=kb, mode="keyword", **mcp_extra),
+            "rest": rest(env["admin"], q=query, kb=kb, mode="keyword", **extra),
+        }
+
+    def test_the_issue_s_reproduction_on_every_surface(self, tagged):
+        service = SearchService(tagged["db"], settings=tagged["config"].settings).search_response(
+            self.TAG, kb_name=OPEN, mode="keyword"
+        )
+        want = [{"tag": self.TAG, "kb": OPEN, "count": 1}]
+        assert service["tag_matches"] == want
+        for surface, payload in self._walk(tagged, self.TAG).items():
+            assert payload["count"] == 0 and payload["match"] == "none", surface
+            assert payload["tag_matches"] == want, surface
+            assert payload["hint"] == (
+                f'"zebrafish" is a tag in open (1 entry). Try: {self.LISTING[surface]}'
+            ), surface
+
+    @pytest.mark.parametrize("output_format", ["rich", "json"])
+    @pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
+    def test_the_cli_prints_the_hint(self, tagged, batch, output_format):
+        if batch:
+            argv = ["search", "--batch", "-", "-k", OPEN, "--mode", "keyword"]
+            stdin = json.dumps([{"query": self.TAG}])
+        else:
+            argv, stdin = ["search", self.TAG, "-k", OPEN, "--mode", "keyword"], None
+        result = invoke(
+            tagged["config"],
+            [*argv, "--format", output_format],
+            input=stdin,
+            terminal_width=200,
+        )
+        assert result.exit_code == 0, result.output
+        said = f'"zebrafish" is a tag in open (1 entry). Try: {self.LISTING["cli"]}'
+        if output_format == "json":
+            payload = json.loads(result.stdout)
+            payload = payload["searches"][0] if batch else payload
+            assert payload["hint"] == said
+            return
+        text = " ".join(plain(result.output).split())
+        assert "No results found." in text
+        assert said in text
+
+    def test_each_suggested_listing_runs_and_finds_the_entry(self, tagged):
+        result = invoke(tagged["config"], self.LISTING["cli"].split()[1:])
+        assert result.exit_code == 0, result.output
+        assert [e["id"] for e in json.loads(result.stdout)["entries"]] == ["hello"]
+
+        listed = tagged["mcp"]._dispatch_tool("kb_list_entries", {"kb_name": OPEN, "tag": self.TAG})
+        assert [e["id"] for e in listed["entries"]] == ["hello"]
+
+        resp = tagged["admin"].get(self.LISTING["rest"].split(" ", 1)[1])
+        assert resp.status_code == 200, resp.text
+        assert [e["id"] for e in resp.json()["entries"]] == ["hello"]
+
+    @pytest.mark.parametrize("query", ["  ZebraFish ", "marine/reef"])
+    def test_case_whitespace_and_a_hierarchical_tag(self, tagged, query):
+        want_tag = query.strip().lower()
+        for surface, payload in self._walk(tagged, query).items():
+            assert payload["tag_matches"] == [{"tag": want_tag, "kb": OPEN, "count": 1}], surface
+            assert f'"{want_tag}" is a tag in open (1 entry)' in payload["hint"], surface
+
+    def test_a_search_over_every_kb_counts_per_kb(self, tagged):
+        payload = rest(tagged["admin"], q=self.TAG, mode="keyword")
+        assert payload["tag_matches"] == [
+            {"tag": self.TAG, "kb": OPEN, "count": 1},
+            {"tag": self.TAG, "kb": SECRET, "count": 1},
+        ]
+        assert payload["hint"] == (
+            '"zebrafish" is a tag in open (1 entry) and in secret (1 entry). '
+            "Try: GET /api/entries?kb=open&tag=zebrafish or "
+            "GET /api/entries?kb=secret&tag=zebrafish"
+        )
+
+    def test_a_tag_in_an_unreadable_kb_is_never_hinted(self, tagged):
+        scoped = rest(tagged["peer"], q=self.TAG, mode="keyword")
+        assert scoped["tag_matches"] == [{"tag": self.TAG, "kb": OPEN, "count": 1}]
+        assert leaks(scoped) == []
+        only_secret = rest(tagged["peer"], q="hidden", mode="keyword")
+        assert "hint" not in only_secret and "tag_matches" not in only_secret
+        server = tagged["mcp"]
+        scoped_mcp = server._kb_search({"query": "hidden", "mode": "keyword"}, readable_kbs={OPEN})
+        assert "hint" not in scoped_mcp and "tag_matches" not in scoped_mcp
+        assert server._kb_search({"query": "hidden", "mode": "keyword"})["tag_matches"] == [
+            {"tag": "hidden", "kb": SECRET, "count": 2}
+        ]
+
+    @pytest.mark.parametrize(
+        ("query", "extra"),
+        [
+            ("apples", {}),
+            ("zzzabsent", {}),
+            ("zebrafish", {"tags": "zebrafish"}),
+            ("zebrafish extra", {}),
+        ],
+        ids=["the-search-has-hits", "not-a-tag", "a-tag-filter-is-given", "not-the-whole-query"],
+    )
+    def test_no_hint(self, tagged, query, extra):
+        for surface, payload in self._walk(tagged, query, **extra).items():
+            assert "hint" not in payload and "tag_matches" not in payload, (surface, payload)
+
+    @pytest.mark.parametrize("mode", ["semantic", "hybrid"])
+    def test_a_keyword_miss_only(self, tagged, mode):
+        """A vector leg that ran returns its nearest rows and its own verdict."""
+        for surface, payload in walk(tagged, self.TAG, mode).items():
+            assert "hint" not in payload and "tag_matches" not in payload, (surface, payload)
 
 
 class TestHowToReadIt:

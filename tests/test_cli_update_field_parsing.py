@@ -11,14 +11,12 @@ never store the one tag ``alpha,beta``.
 
 import json
 from pathlib import Path
-from unittest.mock import patch
-
 import pytest
 from typer.testing import CliRunner
 
 from pyrite.cli import app
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-from pyrite.storage.database import PyriteDB
+from pyrite.config import KBConfig, KBType
+from tests._world import build_world
 from pyrite.utils.yaml import load_yaml
 
 runner = CliRunner()
@@ -31,19 +29,17 @@ types:
 """
 
 
-def _make_env(tmp_path: Path) -> tuple[PyriteConfig, Path]:
+def _make_env(tmp_path: Path) -> tuple[object, Path]:
     kb_path = tmp_path / "kb"
     kb_path.mkdir()
     (kb_path / "kb.yaml").write_text(KB_YAML, encoding="utf-8")
-    db_path = tmp_path / "index.db"
-    PyriteDB(db_path).close()
     kb = KBConfig(name="notes", path=kb_path, kb_type=KBType.GENERIC)
-    config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=db_path))
-    return config, kb_path
+    world = build_world(tmp_path / "world", kbs=[kb], rest=False)
+    return world, kb_path
 
 
-def _invoke(config: PyriteConfig, args: list[str]):
-    with patch("pyrite.cli.context.load_config", return_value=config):
+def _invoke(world, args: list[str]):
+    with world.pointed():
         return runner.invoke(app, args)
 
 
@@ -58,12 +54,48 @@ def _entry_id(kb_path: Path) -> str:
     return files[0].stem
 
 
-def _create_note(config: PyriteConfig) -> None:
+def _create_note(world) -> None:
     result = _invoke(
-        config,
+        world,
         ["create", "-k", "notes", "-t", "note", "--title", "Tag probe", "-b", "body"],
     )
     assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize("flag", ["--append", "--remove"])
+def test_update_item_flag_without_equals_names_the_flag(tmp_path, flag):
+    world, kb_path = _make_env(tmp_path)
+    _create_note(world)
+    entry_id = _entry_id(kb_path)
+    path = list(kb_path.rglob("*.md"))[0]
+    before = path.read_bytes()
+
+    result = _invoke(world, ["update", entry_id, "-k", "notes", flag, "tags", "--format", "json"])
+
+    assert result.exit_code == 1, result.output
+    payload = _json_payload(result)
+    assert payload["error_code"] == "VALIDATION_FAILED", payload
+    assert payload["errors"][0]["field"] == flag, payload
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("flag", ["--append", "--remove"])
+def test_update_item_flag_with_empty_field_names_the_operation(tmp_path, flag):
+    world, kb_path = _make_env(tmp_path)
+    _create_note(world)
+    entry_id = _entry_id(kb_path)
+    path = list(kb_path.rglob("*.md"))[0]
+    before = path.read_bytes()
+
+    result = _invoke(world, ["update", entry_id, "-k", "notes", flag, "=x", "--format", "json"])
+
+    assert result.exit_code == 1, result.output
+    payload = _json_payload(result)
+    assert payload["error_code"] == "VALIDATION_FAILED", payload
+    assert flag.removeprefix("--") in payload["error"].lower(), payload
+    assert "empty field name" in payload["error"].lower(), payload
+    assert "got dict" not in payload["error"].lower(), payload
+    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize("key", ["tags", "metadata.tags"])
@@ -204,7 +236,7 @@ def test_create_dedicated_tags_flag_writes_two_tags(tmp_path):
 # would remove nothing and exit 0.
 
 
-def _tagged_note(config: PyriteConfig, kb_path: Path) -> tuple[str, Path]:
+def _tagged_note(config, kb_path: Path) -> tuple[str, Path]:
     result = _invoke(
         config,
         ["create", "-k", "notes", "-t", "note", "--title", "Tag probe", "-b", "body",

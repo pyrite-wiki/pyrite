@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyrite"
-version = "0.26.4"
+version = "0.27.0"
 description = "Knowledge-as-Code for you and your agents"
 readme = "README.md"
 license = {text = "MIT"}
@@ -47,6 +47,11 @@ dependencies = [
     # below that has no such module to import and resources/read fails at
     # import time instead of at the call.
     "mcp>=1.27.2,<2.0.0",  # 1.27.2: SSE same-owner check (mcp_routes._session_owner)
+    # build_sdk_server validates tool arguments itself: the SDK's own
+    # check would pre-empt the dispatcher's #1758 answer for an
+    # undeclared key (#1779). The mcp SDK already requires jsonschema;
+    # this declares the direct use.
+    "jsonschema>=4.20.0",
 ]
 
 [project.optional-dependencies]
@@ -132,14 +137,17 @@ include = ["pyrite", "pyrite.*"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "extensions"]
 python_files = ["test_*.py"]
-# Per-test ceiling in seconds (#766); TestEveryTestIsBounded pins it <= 600.
+# Per-test ceiling in seconds (#766, #2068); TestEveryTestIsBounded pins it <= 120.
 # A test that needs longer is marked @pytest.mark.timeout(N) with a reason.
-timeout = 600
+timeout = 120
+# Keep the tmp_path trees of failed tests only (#2106): a passing test's tree
+# is never read again, and thousands per run filled local disks (#356).
+tmp_path_retention_policy = "failed"
 # No `timeout_func_only`: the ceiling also covers fixture setup and teardown, so a
 # hanging fixture is killed too (tests/test_test_rules.py proves it).
 # A test still running after this many seconds dumps every thread's stack to
 # stderr, so a hang names its culprit (#372) even before the ceiling kills it.
-faulthandler_timeout = 300
+faulthandler_timeout = 60
 addopts = "-v --tb=short -m 'not slow and not e2e'"
 markers = [
     "integration: tests requiring full environment setup (DB, indexing, network)",
@@ -162,11 +170,33 @@ markers = [
     # guard). scripts/test-affected runs these whenever a changed path is in a
     # test root, because that is the only change that can fail them.
     "guard: scans test sources; scripts/test-affected runs it when a test path changes",
+    # ADR-0054: the slack half of a ratchet guard (a row whose site is gone, a
+    # count above the tree). Skipped unless PYRITE_RATCHET_TIGHTEN names a file;
+    # the weekly .github/workflows/ratchet-tighten.yml runs it (tests/_ratchet.py).
+    "ratchet_slack: reports a ratchet list's slack to the weekly tighten job; skipped otherwise",
     # #657: a test of a surface kb/designs/alpha-supported-surface.md calls
     # experimental. Applied by path from tests/experimental_surface.py (never
     # by hand). The gating CI job and the pre-push hook run -m "not
     # experimental"; the `experimental` CI job runs the rest against
     # tests/experimental_known_failures.txt and does not block a merge.
+    # #2066: a test of the process tooling (scripts/, .github/, hooks, test
+    # configuration). Applied by path from tests/tooling_surface.py (never by
+    # hand). Every run keeps them except a pull request's gating CI job when
+    # no tooling path changed (the `changes` job in ci.yml decides).
+    "tooling: tests the repository's process tooling; skipped on PRs that change no tooling path (tests/tooling_surface.py)",
+    # #2113/#2120: a protected pin test (guards, ratchet tables, goldens/schema
+    # snapshots, source-reading structural contracts). Applied by path/node id
+    # from tests/pins_surface.py (never by hand). Runs in CI's dedicated `pins`
+    # job (deselected from the `test` shards so every test runs once), in
+    # `scripts/test-affected` (bounded pre-push hook), and in `scripts/pr-preflight`.
+    "pins: protected pin test (guards, ratchet tables, goldens, source-reading contracts; tests/pins_surface.py)",
+    # #2114: wide surface-walk test files (every-command/every-tool/every-type/
+    # read-scoping walks). Applied by file path from tests/wide_surface.py (never
+    # by hand). Deselected on ordinary pull_request runs unless the PR edits the
+    # file or a helper it imports (or touches infra); still gates in merge_group
+    # and runs again on dev pushes and local runs.
+    "wide: wide surface-walk test; deselected on pull_request unless edited or infra, gated in merge_group and dev pushes (tests/wide_surface.py)",
+    "wide_selected: wide test re-included on this pull_request because the PR touched it or its helper (tests/wide_surface.py)",
     "experimental: tests an experimental surface; non-blocking, ratcheted (tests/experimental_surface.py)",
     # verify-red (scripts/verify_red_ci.py): a test the PR adds on purpose to
     # pass without the fix too (a "still works" guard), so it is not warned about.
@@ -174,6 +204,7 @@ markers = [
     # The root conftest hashes passwords at bcrypt cost 4 in tests (tests-t2a); a test
     # that asserts the stored hash's format or cost opts out and sees production cost 12.
     "production_bcrypt_cost: opt out of the cheap test bcrypt cost; the test sees the production cost",
+    "filesystem: file-operation, path, and case-sensitivity tests run on the advisory macos CI job (#2073)",
     "control(reason): a deliberate negative control; verify-red expects it to pass without the fix",
 ]
 

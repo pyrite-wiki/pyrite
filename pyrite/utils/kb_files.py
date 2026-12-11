@@ -77,8 +77,9 @@ import logging
 import os
 import secrets
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from typing import Literal
 
 from ..exceptions import KBUnreadableError, ValidationError
 from .atomic_write import ABSENT, FileChanged, HardLinked
@@ -265,6 +266,147 @@ def _parts_below(real_root: str, real: str) -> tuple[str, ...] | None:
             cur = up
     except OSError:
         return None
+
+
+def location_for_caller(root: Path | str | None, path: Path | str | None) -> str | None:
+    """Where ``path`` is, as the current caller may be told: the one
+    constructor of every server location placed in an answer
+    (ADR-0052 decisions 3 and 5).
+
+    The local process (the CLI, stdio MCP under it; ``is_local_process``)
+    is the operator and gets ``path`` as given. A network caller -- REST, MCP
+    over HTTP, at any tier or role, an operator key included -- gets the
+    KB-relative POSIX path of a file inside ``root`` (``Folder.label``'s
+    form), and None for the KB root itself, for a path that resolves outside
+    the root (``..``, a link out), and when there is no root to measure
+    against. A relative ``path`` is taken as KB-relative. The root may be
+    registered through a link: both its spelling and its resolved folder
+    count as the root.
+
+    None means "leave it out": a caller drops the key rather than send an
+    absolute path or a guess. No path (None or "") is no location: None,
+    except that the local process keeps "" as it was.
+    """
+    from ..services.acting import is_local_process
+
+    if path is None:
+        return None
+    if is_local_process():
+        return str(path)
+    if root is None or str(path) == "":
+        return None
+    given = Path(path) if Path(path).is_absolute() else Path(root) / path
+    real_root = os.path.realpath(root)
+    if not _parts_below(real_root, os.path.realpath(given)):
+        return None  # the root itself, or a path that resolves outside it
+    lexical = os.path.normpath(given)
+    for base in (os.path.normpath(root), real_root):
+        try:
+            if os.path.commonpath([base, lexical]) == base and lexical != base:
+                return os.path.relpath(lexical, base).replace(os.sep, "/")
+        except ValueError:
+            continue
+    parts = _parts_below(real_root, os.path.realpath(given))
+    return "/".join(parts) if parts else None
+
+
+def kb_path_for_caller(root: Path | str | None) -> str | None:
+    """A KB's own path as the caller may be told it: as configured for the
+    local process, None (leave it out) for every network caller."""
+    return location_for_caller(root, root)
+
+
+def placed(row: dict, key: str, location: str | None) -> dict:
+    """``row`` with ``key`` set to ``location`` where a ``location_for_caller``
+    result is placed, and without it when that is None: left out, never
+    null or a stand-in. Keeps the key's place in the row."""
+    if location is None:
+        row.pop(key, None)
+    else:
+        row[key] = location
+    return row
+
+
+def entry_for_caller(row: dict | None, root_of: Callable[[str | None], Path | None]) -> dict | None:
+    """An entry row (a read's answer) with its ``file_path`` -- the entry's
+    location, a column every read carries -- made by ``location_for_caller``
+    against its KB's root (``root_of(kb_name)``). A location the caller may
+    not be told is left out (the key is absent). Only that column is
+    touched: an entry's own fields, a plugin type's ``path:`` included, are
+    entry data. A copy; the local process gets the row itself."""
+    from ..services.acting import is_local_process
+
+    if not isinstance(row, dict) or "file_path" not in row or is_local_process():
+        return row
+    shaped = dict(row)
+    location = location_for_caller(root_of(row.get("kb_name")), row["file_path"])
+    if location is None:
+        del shaped["file_path"]
+    else:
+        shaped["file_path"] = location
+    return shaped
+
+
+def entries_for_caller(
+    rows: list[dict], root_of: Callable[[str | None], Path | None]
+) -> list[dict]:
+    """``entry_for_caller`` for each row of a list."""
+    from ..services.acting import is_local_process
+
+    if is_local_process():
+        return rows
+    return [entry_for_caller(row, root_of) for row in rows]  # type: ignore[misc]
+
+
+def config_roots(config) -> Callable[[str | None], Path | None]:
+    """``root_of`` for ``entry_for_caller``: a KB's configured root, None for
+    a KB the configuration does not hold."""
+
+    roots: dict[str, Path] | None = None
+
+    def root_of(kb_name: str | None) -> Path | None:
+        nonlocal roots
+        if roots is None:  # once per call, on the first row
+            roots = {kb.name: kb.path for kb in config.all_kbs()}
+        return roots.get(kb_name) if kb_name else None
+
+    return root_of
+
+
+#: What a removal of one name would remove, as it stood when read
+#: (:meth:`KBFiles.removal_state`): ``("bytes", data)`` for a regular file
+#: with one name, else ``("name", ...)`` the name's identity (a link, a file
+#: with more than one hard link, anything that is not a regular file); None
+#: for no name. The two shapes are typed exactly, so a ``state[0]`` check
+#: narrows the rest: ``state[3]`` of a "name" state is the file-type bits
+#: from ``stat.S_IFMT``, an int.
+RemovalState = (
+    tuple[Literal["bytes"], bytes | None]
+    | tuple[Literal["name"], int, int, int, int, int, int, int]
+    | None
+)
+#: Told of each name a write itself created: ``(path under the root as the KB
+#: names it, "folder" | "file")``. The record an undo may trust: a name found
+#: taken, or made by another writer meanwhile, is never reported.
+OnCreate = Callable[[Path, str], None]
+
+
+def _removal_state(d: Folder, name: str) -> RemovalState:
+    st = d.lstat(name)
+    if st is None:
+        return None
+    if stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+        return ("bytes", d.read(name, one_name=True))
+    return (
+        "name",
+        st.st_dev,
+        st.st_ino,
+        stat.S_IFMT(st.st_mode),
+        st.st_nlink,
+        st.st_size,
+        st.st_mtime_ns,
+        st.st_ctime_ns,
+    )
 
 
 class Folder:
@@ -576,6 +718,11 @@ class Folder:
     def unlink(self, name: str) -> None:
         os.unlink(self._p(name), **self._at(name))
 
+    def rmdir(self, name: str) -> None:
+        """Remove the empty folder ``name`` (never a link: ``rmdir`` of one
+        is ENOTDIR)."""
+        os.rmdir(self._p(name), **self._at(name))
+
     def remove(self, name: str) -> None:
         with contextlib.suppress(FileNotFoundError):
             self.unlink(name)
@@ -656,17 +803,28 @@ class KBFiles:
 
     # -- opening beneath the root ---------------------------------------------
 
-    def _open_dir(self, parts: tuple[str, ...], *, create: bool = False) -> int:
+    def _open_dir(
+        self,
+        parts: tuple[str, ...],
+        *,
+        create: bool = False,
+        on_create: OnCreate | None = None,
+    ) -> int:
         fd = os.open(self.real_root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
         try:
-            for name in parts:
+            for i, name in enumerate(parts):
                 try:
                     nfd = os.open(name, os.O_RDONLY | _DIR_FLAGS, dir_fd=fd)
                 except FileNotFoundError:
                     if not create:
                         raise
-                    with contextlib.suppress(FileExistsError):
+                    try:
                         os.mkdir(name, 0o777, dir_fd=fd)
+                    except FileExistsError:
+                        pass  # made by another writer meanwhile: not this call's
+                    else:
+                        if on_create is not None:
+                            on_create(self.root.joinpath(*parts[: i + 1]), "folder")
                     nfd = os.open(name, os.O_RDONLY | _DIR_FLAGS, dir_fd=fd)
                 except OSError as e:
                     if e.errno in (errno.ELOOP, errno.ENOTDIR):
@@ -680,9 +838,25 @@ class KBFiles:
             os.close(fd)
             raise
 
+    def _make_levels(self, parts: tuple[str, ...], on_create: OnCreate | None) -> None:
+        """Off POSIX: make each missing folder of ``parts`` under the real
+        root, reporting each this call made (``on_create``)."""
+        for i in range(len(parts)):
+            try:
+                Path(self.real_root, *parts[: i + 1]).mkdir()
+            except FileExistsError:
+                continue
+            if on_create is not None:
+                on_create(self.root.joinpath(*parts[: i + 1]), "folder")
+
     @contextlib.contextmanager
     def folder(
-        self, path: str | os.PathLike[str], *, named: bool = False, create: bool = False
+        self,
+        path: str | os.PathLike[str],
+        *,
+        named: bool = False,
+        create: bool = False,
+        on_create: OnCreate | None = None,
     ) -> Iterator[tuple[Folder, str]]:
         """``path``'s folder, opened beneath the root without following a
         link, and the file's name in it: the resolved file (a link inside
@@ -696,10 +870,10 @@ class KBFiles:
         real = Path(self.real_root, *rel)
         if not _HAS_DIR_FD:
             if create:
-                real.mkdir(parents=True, exist_ok=True)
+                self._make_levels(rel, on_create)
             yield Folder(None, real, rel), parts[-1]
             return
-        fd = self._open_dir(rel, create=create)
+        fd = self._open_dir(rel, create=create, on_create=on_create)
         try:
             yield Folder(fd, real, rel), parts[-1]
         finally:
@@ -775,18 +949,56 @@ class KBFiles:
             raise KBPresenceUnknownError() from e
         return True
 
-    def make_dirs(self, path: str | os.PathLike[str]) -> None:
+    def not_a_folder(self, path: str | os.PathLike[str]) -> str | None:
+        """The first name on ``path`` (below the root, as the KB names it)
+        that is there and is not a folder, KB-relative, or None when every
+        name on it is a folder or absent: what ``make_dirs(path)`` would fail
+        on, decided before anything is written. A link inside the KB counts
+        as what it points at, as ``make_dirs`` writes through it (a dangling
+        one is absent: ``make_dirs`` makes its target). Call it on a path
+        ``contains`` accepted.
+
+        A name the OS will not resolve to anything because of what it is
+        is named too: a link whose target passes through a file (ENOTDIR;
+        a file standing where a folder is named on the way is caught one
+        step earlier, as itself) and a link loop (ELOOP). A name no file
+        can have (ENAMETOOLONG) is absent, as for ``present``. Where the OS
+        will not say for any other reason (a folder this process cannot
+        search, an I/O error), the answer is ``KBPresenceUnknownError``, as
+        for ``present``."""
+        p = Path(path)
+        parts = p.relative_to(self.root).parts if p.is_absolute() else p.parts
+        here = self.root
+        for i, name in enumerate(parts):
+            here = here / name
+            try:
+                st = os.stat(here)
+            except OSError as e:
+                if e.errno in (errno.ENOENT, errno.ENAMETOOLONG):
+                    return None
+                if e.errno in (errno.ENOTDIR, errno.ELOOP):
+                    return "/".join(parts[: i + 1])
+                raise KBPresenceUnknownError() from e
+            if not stat.S_ISDIR(st.st_mode):
+                return "/".join(parts[: i + 1])
+        return None
+
+    def make_dirs(self, path: str | os.PathLike[str], *, on_create: OnCreate | None = None) -> None:
         """Make the folder ``path`` and any missing folders above it,
         beneath the root, each opened without following a link
         (``_open_dir(create=True)``, as a write makes a file's folder). A
         path that resolves outside the root, or a folder on the way swapped
         for a link, is ``KBFileOutsideRootError`` and nothing is made,
-        whatever lies outside."""
+        whatever lies outside.
+
+        ``on_create(path, "folder")`` is called for each folder this call
+        itself made, as soon as it is made (before anything else can fail):
+        never for one already there, or made by another writer meanwhile."""
         parts = self._rel_resolved(path)
         if not _HAS_DIR_FD:
-            Path(self.real_root, *parts).mkdir(parents=True, exist_ok=True)
+            self._make_levels(parts, on_create)
             return
-        os.close(self._open_dir(parts, create=True))
+        os.close(self._open_dir(parts, create=True, on_create=on_create))
 
     # -- the write rules ----------------------------------------------------
 
@@ -857,6 +1069,7 @@ class KBFiles:
         expect_folder: tuple[int, int] | None = None,
         in_place: bool = True,
         lock_timeout: float = LOCK_TIMEOUT,
+        on_create: OnCreate | None = None,
     ) -> bool:
         """Replace (or, with ``expect=ABSENT``, create) the file at ``path``
         with ``data``, inside the root; return whether it ran under the lock.
@@ -872,6 +1085,10 @@ class KBFiles:
         ``in_place=False``: never fall back to writing the file in place; a
         temp file that cannot be made, or given the original's owner and
         group, is a refusal (the ``OSError``, ``OwnerNotKeptError``) instead.
+        ``on_create(path, kind)``: called for each folder this call made on
+        the way (``"folder"``) and, with ``ABSENT``, for the file once this
+        call has published it (``"file"``), before anything after can fail;
+        never for a name the exclusive create found taken.
         """
         if (
             expect is not None
@@ -884,7 +1101,7 @@ class KBFiles:
         if expect is not None:
             check_timeout(lock_timeout)
         creating = expect is ABSENT
-        with self.folder(path, create=creating) as (d, name):
+        with self.folder(path, create=creating, on_create=on_create) as (d, name):
             if expect_folder is not None and d.fd is not None:
                 here = os.fstat(d.fd)
                 if (here.st_dev, here.st_ino) != expect_folder:
@@ -902,6 +1119,8 @@ class KBFiles:
                         raise FileExistsError(d.label(name))
                     assert tmp is not None  # a new file: write_temp raises rather than None
                     d.link_exclusive(tmp, d, name)
+                    if on_create is not None:
+                        on_create(self.root.joinpath(*d.rel, name), "file")
                     return
                 if st is not None:
                     self._refuse_unwritable(d, name, st)
@@ -1016,6 +1235,84 @@ class KBFiles:
             except BaseException:
                 t.unlink(tname)  # one name, not two
                 raise
+
+    def removal_state(self, path: str | os.PathLike[str]) -> RemovalState:
+        """What removing the name ``path`` would remove, read now: the bytes
+        of a regular file with one name (the bytes a load reads), else the
+        name's identity, never what a link points at. The state
+        :meth:`unlink_unchanged` compares."""
+        self.require_removable(path)
+        with self.folder(path, named=True) as (d, name):
+            return _removal_state(d, name)
+
+    def unlink_unchanged(
+        self,
+        expected: Sequence[tuple[str | os.PathLike[str], RemovalState]],
+        *,
+        lock_timeout: float = LOCK_TIMEOUT,
+    ) -> bool:
+        """Remove every name in ``expected`` as one write under the momentary
+        lock of all of them, only if each still is the state given
+        (:meth:`removal_state`); return whether it ran locked. One that
+        changed is ``FileChanged`` and nothing is removed. A name expected
+        absent (None) must still be absent. Each comparison and unlink goes
+        through the folder opened beneath the root; outside git, without the
+        lock, as every write there. A link name is compared but not locked:
+        the lock is its target's, whose bytes a removal of the link keeps."""
+        check_timeout(lock_timeout)
+        for path, _state in expected:
+            self.require_removable(path)
+        if not expected:
+            return False  # nothing to remove, nothing to lock
+        with contextlib.ExitStack() as stack:
+            opened = [
+                (*stack.enter_context(self.folder(path, named=True)), state)
+                for path, state in expected
+            ]
+
+            def step() -> None:
+                for d, name, state in opened:
+                    if _removal_state(d, name) != state:
+                        raise FileChanged(d.real / name, None)
+                for d, name, state in opened:
+                    if state is not None:
+                        # Two names in ``expected`` can reach one file (a
+                        # folder link inside the KB): the second finds it gone.
+                        d.remove(name)
+
+            # The lock is a file's (``lock_key`` follows a link to its
+            # target), and a link is removed as a name, never the bytes it
+            # points at: a link name is compared, not locked.
+            held = [
+                (d, name)
+                for d, name, state in opened
+                if not (state is not None and state[0] == "name" and stat.S_ISLNK(state[3]))
+            ]
+            if held:
+                locked = self._locked(
+                    [d.real / name for d, name in held], [d for d, _ in held], lock_timeout, step
+                )
+            else:
+                step()
+                locked = False
+            for d, _, _ in opened:
+                d.fsync()
+            return locked
+
+    def remove_empty_folder(self, path: str | os.PathLike[str]) -> bool:
+        """Remove the folder named ``path`` if it is still an empty folder,
+        beneath the root, opened without following a link; whether it was
+        removed. A name that is gone, holds anything, or is not a folder (a
+        link to one included) is left as it is: the undo of a folder this
+        process made, which takes nothing that arrived since."""
+        try:
+            with self.folder(path, named=True) as (d, name):
+                d.rmdir(name)
+        except OSError as e:
+            if e.errno in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR):
+                return False
+            raise
+        return True
 
     def unlink(self, path: str | os.PathLike[str], *, missing_ok: bool = True) -> None:
         """Remove the name ``path`` (a link as a link), inside the root."""

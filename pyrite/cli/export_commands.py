@@ -1,38 +1,76 @@
 """Export commands — export KB entries to external formats."""
 
+import contextlib
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import typer
-from rich.markup import escape
 
-from pyrite.cli.output import cli_console, path_line
+from pyrite.arguments import EXPORT_BUNDLE, EXPORT_SOURCES
+from pyrite.cli.arguments import typer_bounds
+from pyrite.cli.output import cli_console, markup_line, path_line
 
 from ..cli.context import cli_context
-from ..exceptions import EntryLoadError
+from ..exceptions import EntryLoadError, UnsafeDestinationError
 from ..services.access_policy import UNSCOPED
-from ..utils.errors import exit_unless_whole
+from ..utils.errors import cli_error_from, exit_unless_whole
 from ..utils.frontmatter import Frontmatter, split_frontmatter
 
 if TYPE_CHECKING:
     from ..models.base import Entry
 
 logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def _refused_destination_exits() -> Iterator[None]:
+    """A link at an output path (UNSAFE_DESTINATION) ends the command as the
+    CLI's error shape, not a traceback."""
+    try:
+        yield
+    except UnsafeDestinationError as exc:
+        cli_error_from(exc, "rich")
+
+
 console = cli_console()
 
 export_app = typer.Typer(help="Export KB entries to external formats")
 
 
-def _resolve_target(target: str | None, valid: tuple[str, ...]) -> str:
-    """The export target from ``--target``.
+def _legacy_format_option():
+    """`--format`/`-f` named the export target until #873 gave `--format` to the
+    shared output option (ADR-0046). Kept as a hidden alias until 0.28."""
+    return typer.Option(None, "--format", "-f", hidden=True)
 
-    A value the command cannot produce is a usage error (exit 2), before
-    anything is written. The first of ``valid`` is the default.
+
+def _resolve_target(target: str | None, legacy_format: str | None, valid: tuple[str, ...]) -> str:
+    """The export target, from `--target` or its deprecated alias `--format`/`-f`.
+
+    Both given with different values is a usage error (exit 2); the old spelling
+    alone warns once on stderr (the deprecation pattern of #303). A value the
+    command cannot produce is a usage error too, before anything is written.
+    The first of ``valid`` is the default.
     """
-    if target is not None and target not in valid:
-        raise typer.BadParameter(f"unknown target {target!r}; valid targets: {', '.join(valid)}.")
-    return target if target is not None else valid[0]
+    if legacy_format is not None and target is not None and target != legacy_format:
+        raise typer.BadParameter(
+            f"--target {target} and --format {legacy_format} disagree; "
+            "use --target only (--format is deprecated)."
+        )
+    for given in (target, legacy_format):
+        if given is not None and given not in valid:
+            raise typer.BadParameter(
+                f"unknown target {given!r}; valid targets: {', '.join(valid)}."
+            )
+    if legacy_format is None:
+        return target if target is not None else valid[0]
+    typer.echo(
+        "Warning: --format/-f on `pyrite export` is deprecated and will be removed in "
+        f"0.28; use --target {legacy_format}.",
+        err=True,
+    )
+    return legacy_format
 
 
 @export_app.command("collection")
@@ -43,9 +81,17 @@ def export_collection(
     kb: str = typer.Option(None, "-k", "--kb", help="Knowledge base name"),
     output: Path = typer.Option(Path("./export"), "-o", "--output", help="Output directory"),
     bundle: str = typer.Option(
-        "auto", "--bundle", help="Bundle strategy: auto, none, by-type, single"
+        "auto",
+        "--bundle",
+        **typer_bounds(EXPORT_BUNDLE),
+        help="Bundle strategy: auto, none, by-type, single",
     ),
-    sources: str = typer.Option("public", "--sources", help="Source mode: public, full, redact"),
+    sources: str = typer.Option(
+        "public",
+        "--sources",
+        **typer_bounds(EXPORT_SOURCES),
+        help="Source mode: public, full, redact",
+    ),
     depth: int = typer.Option(
         0, "--depth", min=0, help="Link-following depth (0=no following, 1=direct links, etc.)"
     ),
@@ -53,6 +99,7 @@ def export_collection(
     target: str = typer.Option(
         None, "--target", help="Export target (currently: notebooklm; the default)"
     ),
+    legacy_format: str = _legacy_format_option(),
 ):
     """Export a collection of KB entries for NotebookLM.
 
@@ -70,7 +117,7 @@ def export_collection(
         # Bundle into fewer files for large collections
         pyrite export collection my-collection --bundle by-type
     """
-    _resolve_target(target, ("notebooklm",))
+    _resolve_target(target, legacy_format, ("notebooklm",))
 
     from ..models.base import Entry
     from ..renderers.notebooklm import BundleStrategy, SourceMode
@@ -83,11 +130,7 @@ def export_collection(
         "by-type": BundleStrategy.BY_TYPE,
         "single": BundleStrategy.SINGLE,
     }
-    bundle_strategy = bundle_map.get(bundle)
-    if bundle_strategy is None:
-        console.print(f"[red]Unknown bundle strategy: {bundle}[/red]")
-        console.print(f"Valid options: {', '.join(bundle_map.keys())}")
-        raise typer.Exit(1)
+    bundle_strategy = bundle_map[bundle]
 
     # Parse source mode
     source_map = {
@@ -95,11 +138,7 @@ def export_collection(
         "full": SourceMode.FULL,
         "redact": SourceMode.REDACT,
     }
-    source_mode = source_map.get(sources)
-    if source_mode is None:
-        console.print(f"[red]Unknown source mode: {sources}[/red]")
-        console.print(f"Valid options: {', '.join(source_map.keys())}")
-        raise typer.Exit(1)
+    source_mode = source_map[sources]
 
     with cli_context(kbs=(kb,), output_format="rich") as (config, db, svc):
         entries: list[Entry] = []
@@ -114,7 +153,7 @@ def export_collection(
             if kb:
                 query.kb_name = kb
             results, total = evaluate_query(query, db, readable_kbs=UNSCOPED)
-            console.print(f"Query matched {total} entries")
+            console.print(markup_line("Query matched {} entries", total))
 
             # Load full Entry objects from disk
             for result in results:
@@ -128,16 +167,16 @@ def export_collection(
             try:
                 collection = svc.load_entry_from_disk(collection_id, kb or "")
             except EntryLoadError as e:
-                console.print(f"[red]{escape(str(e))}[/red]")
+                console.print(markup_line("[red]{}[/red]", str(e)))
                 raise typer.Exit(1) from None
             if not collection:
-                console.print(f"[red]Collection not found: {collection_id}[/red]")
+                console.print(markup_line("[red]Collection not found: {}[/red]", collection_id))
                 raise typer.Exit(1)
 
             from ..models.collection import CollectionEntry
 
             if not isinstance(collection, CollectionEntry):
-                console.print(f"[red]Entry {collection_id} is not a collection[/red]")
+                console.print(markup_line("[red]Entry {} is not a collection[/red]", collection_id))
                 raise typer.Exit(1)
 
             if collection.source_type == "query" and collection.query:
@@ -206,18 +245,21 @@ def export_collection(
 
         # Export
         export_title = title or f"Export: {collection_id}"
-        result = ExportService.export_collection_entries(
-            entries=entries,
-            output_dir=output,
-            bundle_strategy=bundle_strategy,
-            source_mode=source_mode,
-            title=export_title,
-        )
+        with _refused_destination_exits():
+            result = ExportService.export_collection_entries(
+                entries=entries,
+                output_dir=output,
+                bundle_strategy=bundle_strategy,
+                source_mode=source_mode,
+                title=export_title,
+            )
 
         console.print(
-            f"[green]Exported {_count(result['entries_exported'], 'entry', 'entries')}[/green]"
+            markup_line(
+                "[green]Exported {}[/green]", _count(result["entries_exported"], "entry", "entries")
+            )
         )
-        console.print(f"  Files created: {result['files_created']}")
+        console.print(markup_line("  Files created: {}", result["files_created"]))
         console.print(path_line("  Manifest: ", output / "_manifest.md"))
         console.print(path_line("  Output: ", output))
         exit_unless_whole(len(unreadable), result["entries_exported"])
@@ -230,6 +272,7 @@ def export_site(
     target: str = typer.Option(
         None, "--target", help="Site target (currently: quartz; the default)"
     ),
+    legacy_format: str = _legacy_format_option(),
     exclude_types: str = typer.Option(
         None, "--exclude-types", help="Comma-separated entry types to exclude"
     ),
@@ -261,7 +304,7 @@ def export_site(
         pyrite export site -k my-kb -o ./my-site \\
             --exclude-types backlog_item,note --exclude-status draft,done
     """
-    _resolve_target(target, ("quartz",))
+    _resolve_target(target, legacy_format, ("quartz",))
 
     from ..renderers.quartz import export_site as quartz_export
     from ..renderers.quartz import scaffold_quartz_project
@@ -274,12 +317,13 @@ def export_site(
     with cli_context(kbs=(kb,), output_format="rich") as (config, db, svc):
         kb_config = config.get_kb(kb)
         if not kb_config:
-            console.print(f"[red]KB not found: {kb}[/red]")
+            console.print(markup_line("[red]KB not found: {}[/red]", kb))
             raise typer.Exit(1)
 
         # Scaffold project if --init
         if init:
-            scaffolded = scaffold_quartz_project(output, kb_name=kb_config.name)
+            with _refused_destination_exits():
+                scaffolded = scaffold_quartz_project(output, kb_name=kb_config.name)
             for f in scaffolded:
                 console.print(path_line("  Created ", f, style="dim"))
 
@@ -316,21 +360,26 @@ def export_site(
         content_dir = (
             output / "content" if init or (output / "quartz.config.ts").exists() else output
         )
-        result = quartz_export(
-            entries=entries,
-            output_dir=content_dir,
-            kb_name=kb_config.name,
-            kb_description=kb_config.description,
-            exclude_types=type_filter,
-            exclude_statuses=status_filter,
-        )
+        with _refused_destination_exits():
+            result = quartz_export(
+                entries=entries,
+                output_dir=content_dir,
+                kb_name=kb_config.name,
+                kb_description=kb_config.description,
+                exclude_types=type_filter,
+                exclude_statuses=status_filter,
+                # The folder the operator chose: a link at content/ is refused.
+                inside=output,
+            )
 
         console.print(
-            f"[green]Exported {_count(result['entries_exported'], 'entry', 'entries')}[/green]"
+            markup_line(
+                "[green]Exported {}[/green]", _count(result["entries_exported"], "entry", "entries")
+            )
         )
         if result["skipped"]:
-            console.print(f"  Skipped: {result['skipped']} (filtered)")
-        console.print(f"  Files created: {result['files_created']}")
+            console.print(markup_line("  Skipped: {} (filtered)", result["skipped"]))
+        console.print(markup_line("  Files created: {}", result["files_created"]))
         console.print(path_line("  Output: ", content_dir))
 
         if init:
@@ -389,11 +438,13 @@ def _report_left_out(left_out: list[tuple[str, str]]) -> None:
     if not left_out:
         return
     console.print(
-        f"[yellow]{_count(len(left_out), 'entry', 'entries')} left out, "
-        f"could not be loaded:[/yellow]"
+        markup_line(
+            "[yellow]{} left out, could not be loaded:[/yellow]",
+            _count(len(left_out), "entry", "entries"),
+        )
     )
     for name, reason in left_out:
-        console.print(f"  {escape(name)}: {escape(reason)}")
+        console.print(markup_line("  {}: {}", name, reason))
 
 
 def _entry_from_file(path, root):

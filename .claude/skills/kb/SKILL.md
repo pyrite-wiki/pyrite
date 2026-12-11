@@ -4,7 +4,7 @@ Use when working with pyrite knowledge bases: searching, reading, creating, upda
 
 ## Quick Reference
 
-One entry point: `pyrite`. Rich table output. Run `pyrite index build` before first use.
+One entry point: `pyrite`. Most commands print JSON; `--format rich` prints a table where a command offers it. A write is indexed as part of the write, and a search on an empty index builds it first.
 
 ```bash
 pyrite --help                                   # All commands + plugin sub-apps
@@ -16,6 +16,8 @@ pyrite sw adrs                                  # List ADRs (software KB plugin)
 ```
 
 Plugin sub-apps: `pyrite sw` (software), `pyrite zettel` (zettelkasten), `pyrite wiki` (encyclopedia), `pyrite social`.
+
+Research queues (`pyrite task`): work one ticket into a KB with [`kb-research-worker`](../kb-research-worker/SKILL.md); run several in a bounded loop with [`kb-research-conductor`](../kb-research-conductor/SKILL.md).
 
 ---
 
@@ -36,7 +38,7 @@ FTS5 syntax: simple terms, `"exact phrase"`, `auth*` prefix, `storage -legacy` e
 ### Get, list, timeline, tags, backlinks
 
 ```bash
-pyrite get <entry-id>                           # Search all KBs
+pyrite get <entry-id>                           # Any KB; AMBIGUOUS if two hold it
 pyrite get <entry-id> --kb=pyrite               # Specific KB
 pyrite list                                     # All KBs with entry counts
 pyrite timeline                                 # All events
@@ -114,7 +116,7 @@ pyrite delete <entry-id> --kb=pyrite --force     # Skip confirmation
 ### Index management
 
 ```bash
-pyrite index build                              # Full rebuild (required before search works)
+pyrite index build                              # Full rebuild from the files
 pyrite index build --kb=pyrite                  # Rebuild single KB
 pyrite index sync                               # Incremental sync (fast)
 pyrite index sync -k <kb> --confirm <id> ...    # Sync, then confirm each entry is indexed and searchable (exit 3 if not)
@@ -179,7 +181,7 @@ Core types also available: `note`, `person`, `organization`, `event`, `document`
 ### Status enums
 
 - **ADR**: `proposed` -> `accepted` -> `deprecated` | `superseded`
-- **Backlog**: `proposed` -> `accepted` -> `in_progress` -> `done` | `wont_fix`
+- **Backlog**: `proposed` -> `accepted` -> `in_progress` -> `done` | `wont_do`
 - **Backlog priority**: `critical`, `high`, `medium`, `low`
 - **Backlog effort**: `XS`, `S`, `M`, `L`, `XL`
 
@@ -204,7 +206,7 @@ directly and is the source of truth — there is no `BACKLOG.md` to keep in sync
 
 1. Update the item's status via CLI (validates + syncs index automatically):
    ```bash
-   pyrite update <item-id> -k <kb> -f status=completed
+   pyrite update <item-id> -k <kb> -f status=done
    ```
    **Never hand-edit YAML frontmatter for field updates** — the CLI validates values and keeps the index in sync. Hand-editing skips validation and leaves the index stale.
 2. Move the file from `kb/backlog/` to `kb/backlog/done/` with `git mv`
@@ -230,8 +232,8 @@ pyrite index sync
 ---
 type: backlog_item
 title: "Human-readable title"
-kind: feature | improvement | bug
-status: proposed | in_progress | completed
+kind: feature | bug | tech_debt | improvement | spike | enhancement | documentation | docs | task | epic | refactor | chore | process
+status: proposed | planned | accepted | in_progress | review | done | retired | deferred | superseded | wont_do
 priority: high | medium | low
 effort: S | M | L | XL
 tags: [relevant, tags]
@@ -253,9 +255,9 @@ Run this before researching to identify what the KB is missing.
 **Step 1 — Inventory what exists:**
 
 ```bash
-pyrite search "*" --kb=<name> --limit=200 --format=json   # All entries
+pyrite list-entries -k <name> --limit 200                 # All entries
 pyrite tags --kb=<name>                                     # Tag coverage
-pyrite search "*" --kb=<name> --mode=semantic --limit=50    # Semantic clusters
+pyrite search "<topic>" --kb=<name> --mode=semantic --limit=50  # Semantic neighbours of a topic
 ```
 
 Read a sample of entries to assess depth and quality.
@@ -276,7 +278,7 @@ Read a sample of entries to assess depth and quality.
 
 ```bash
 # Find orphan entries (no links in or out)
-pyrite search "*" --kb=<name> --format=json | # check for entries with no wikilinks in body
+pyrite list-entries -k <name> --limit 200 --fields id,body | # check for entries with no wikilinks in body
 ```
 
 Entries that reference concepts not yet in the KB should be noted — these are implicit "wanted pages."

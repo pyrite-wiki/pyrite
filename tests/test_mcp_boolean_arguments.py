@@ -18,7 +18,12 @@ Guards, widest first:
   every plugin's `get_mcp_tools()`) declares 26 booleans today, 21 on
   core tools and 5 on the journalism-investigation plugin's tools. The
   count is pinned: a new declared boolean must update it on purpose.
-- structural: `_dispatch_tool_checked` calls the one normaliser.
+  `body_truncated` is not counted here: it is declared boolean in every
+  write tool's schema, but the ADR-0034 guard reads it, not this
+  normaliser (#1966), so the shapes and sweep below do not apply to it;
+  its readings are pinned in tests/test_mcp_unknown_arguments.py.
+- structural: `_dispatch_tool_checked` calls the one normaliser, and the two
+  link handlers do not read booleans themselves (#1960).
 - shapes: the normaliser itself, over every declared (tool, argument)
   pair and every shape the groom lists.
 - sweep: through the real dispatcher, every declared boolean of every
@@ -41,6 +46,8 @@ import pytest
 import pyrite.server.mcp_server as mcp_server_module
 from pyrite.exceptions import InvalidParameterError
 from pyrite.server.mcp_server import _normalise_boolean_arguments
+from pyrite.services.access_policy import Principal
+from pyrite.services.body_bounds import TRUNCATION_MARKER
 from tests._world import mcp_server as _make_mcp_server
 from tests.mcp_seed import STANDARD_KB_DEFS
 
@@ -73,12 +80,16 @@ def server(env):
 def _declared_booleans(server) -> dict[str, set[str]]:
     """tool name -> its declared-boolean argument names, from the live
     tool table (core plus plugins), enumerated here, not by the code
-    under test."""
+    under test. ADR-0034's `body_truncated` is left out: it is declared
+    boolean in the schema, but the truncation guard reads it, not the
+    normaliser (#1966)."""
     out: dict[str, set[str]] = {}
     for tool, meta in server.tools.items():
         props = (meta.get("inputSchema") or {}).get("properties", {})
         names = set()
         for n, spec in props.items():
+            if n == TRUNCATION_MARKER:
+                continue
             declared = (spec or {}).get("type")
             if declared == "boolean" or (isinstance(declared, list) and "boolean" in declared):
                 names.add(n)
@@ -117,8 +128,14 @@ def test_the_tool_table_declares_26_booleans(declared):
 
 
 def test_the_dispatcher_calls_the_one_normaliser():
-    source = textwrap.dedent(
+    # The dispatcher's checks run past the rate-limit seam, in
+    # `_dispatch_tool_admitted`, which only `_dispatch_tool_checked` calls.
+    checked = textwrap.dedent(
         inspect.getsource(mcp_server_module.PyriteMCPServer._dispatch_tool_checked)
+    )
+    assert "self._dispatch_tool_admitted(" in checked
+    source = textwrap.dedent(
+        inspect.getsource(mcp_server_module.PyriteMCPServer._dispatch_tool_admitted)
     )
     tree = ast.parse(source)
     calls = {
@@ -127,6 +144,23 @@ def test_the_dispatcher_calls_the_one_normaliser():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
     }
     assert "_normalise_boolean_arguments" in calls
+
+
+def test_the_link_handlers_do_not_read_booleans_themselves():
+    """#1960: `_kb_batch_suggest` and `_kb_discover_neighbors` read
+    `include_empty` through the dispatcher now; neither handler calls
+    `_boolean_arg`."""
+    for name in ("_kb_batch_suggest", "_kb_discover_neighbors"):
+        source = textwrap.dedent(
+            inspect.getsource(getattr(mcp_server_module.PyriteMCPServer, name))
+        )
+        tree = ast.parse(source)
+        calls = {
+            node.func.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        }
+        assert "_boolean_arg" not in calls, name
 
 
 # ---------------------------------------------------------------------------
@@ -269,8 +303,10 @@ def test_operator_override_string_true_is_read_as_true(server):
         {"kb_name": KB, "task_id": made["entry_id"], "assignee": "me"},
     )
     assert "error_code" not in claimed, claimed
-    parked = _call(
-        server,
+    # The local (stdio) session, the operator the override is for: the
+    # write's holder recheck judges the bound account, never the `by` label,
+    # so a call with no principal is judged as no one and refused.
+    parked = server._dispatch_tool(
         "task_park",
         {
             "kb_name": KB,
@@ -279,6 +315,9 @@ def test_operator_override_string_true_is_read_as_true(server):
             "reason": "waiting on a person",
             "operator_override": "true",
         },
+        client_id="stdio",
+        client_kind="local",
+        principal=Principal.local(),
     )
     assert parked.get("error_code") != "INVALID_PARAMETER", parked
     assert "error_code" not in parked, parked

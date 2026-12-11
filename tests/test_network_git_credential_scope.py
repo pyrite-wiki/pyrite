@@ -69,7 +69,7 @@ def _plan(urls, credentials, *, kb=None, registered=True, token=None, hosts=None
 def _seed_clone(cmd, kb_name: str) -> subprocess.CompletedProcess:
     """Stand in for the network: a clone that lands a repository holding one KB."""
     dest = Path(cmd[-1])
-    dest.mkdir(parents=True)
+    dest.mkdir(parents=True, exist_ok=True)  # git clones into an empty folder
     _git(dest, "init", "-q", "-b", "main")
     (dest / "kb.yaml").write_text(f"name: {kb_name}\nkb_type: generic\n")
     (dest / "a.md").write_text("---\nid: a\ntitle: A\ntype: note\n---\nA\n")
@@ -302,6 +302,7 @@ def test_a_rest_sync_of_a_subscription_uses_the_operator_entry_for_its_remote(
     """The subscribed clone's origin was configured when it was registered:
     an unscoped entry serves its pull (D-U1)."""
     from pyrite.services.repo_service import RepoService
+    from pyrite.services.undo_log import UndoLog
     from tests._world import build_world
 
     monkeypatch.setenv("PYRITE_T1A_TOKEN", OPERATOR_TOKEN)
@@ -317,7 +318,9 @@ def test_a_rest_sync_of_a_subscription_uses_the_operator_entry_for_its_remote(
         _git(tmp_path, "clone", "-q", str(git_host.root / "o" / "r.git"), str(clone))
         _git(clone, "remote", "set-url", "origin", git_host.url)
         (clone / "kb.yaml").write_text("name: subscribed\nkb_type: generic\n")
-        registered = RepoService(w.config, w.db)._register_clone(
+        svc = RepoService(w.config, w.db)
+        registered = svc._register_clone(
+            UndoLog(),
             clone,
             full_name="o/r",
             remote_url=git_host.url,
@@ -325,6 +328,8 @@ def test_a_rest_sync_of_a_subscription_uses_the_operator_entry_for_its_remote(
             branch="main",
             read_only=True,
             workspace_role="subscriber",
+            user=svc._current_user(),
+            upstream=None,
         )
         assert registered["success"], registered
         r = w.client.post("/api/repos/o/r/sync")
@@ -684,6 +689,306 @@ def test_an_encoded_separator_in_an_ssh_url_is_never_under_a_prefix(url, tmp_pat
     with local_process(False), pytest.raises(RemoteNotAllowedError):
         # An ssh remote needs an operator key that serves it; none does.
         _plan([url], [entry], registered=False)
+
+
+#: A path whose bytes could mean something other where it is matched than where
+#: a server uses it: (form, the path segment after "team/"). Each would lead the
+#: prefix "team/" if compared as written; a server that folds the character
+#: into "/" or "." would serve another repository.
+_UNPLAIN_SEGMENTS = [
+    ("percent", "x%2f..%2fother"),
+    ("non-ASCII letter", "caf\u00e9"),
+    ("division slash", "r\u2215..\u2215..\u2215other"),
+    ("fullwidth solidus", "r\uff0f..\uff0f..\uff0fother"),
+    ("fraction slash", "r\u2044..\u2044..\u2044other"),
+    ("fullwidth dot segment", "r/\uff0e\uff0e/\uff0e\uff0e/other"),
+    ("backslash", "r\\..\\..\\other"),
+    # A path-parameter separator some server stacks strip: "..;" read as "..",
+    # "team;x" read as "team".
+    ("semicolon", "r;x/other"),
+    ("dot-dot-semicolon", "r/..;/..;/other"),
+]
+#: Refused at match time before this rule too: "%" by its own check, and a
+#: backslash by the host rule (`_endpoint` refuses the whole URL).
+_ALREADY_REFUSED = {"percent", "backslash"}
+_RUNTIME_CASES = [
+    pytest.param(
+        form,
+        segment,
+        id=form,
+        marks=[pytest.mark.control(reason="refused at match time before this rule")]
+        if form in _ALREADY_REFUSED
+        else [],
+    )
+    for form, segment in _UNPLAIN_SEGMENTS
+]
+
+
+@pytest.mark.parametrize(("form", "segment"), _RUNTIME_CASES)
+def test_a_url_whose_path_could_mean_another_gets_no_operator_credential(
+    form, segment, monkeypatch
+):
+    monkeypatch.setenv("T_OP", "op-token")
+    entry = GitCredential(
+        host="github.com", token_env="T_OP", url_prefixes=("https://github.com/team/",)
+    )
+    url = f"https://github.com/team/{segment}/r"
+    assert not GitService._under_prefix(url, "https://github.com/team/")
+    with local_process(False):
+        try:
+            plan = _plan([url], [entry], registered=False)
+        except RemoteNotAllowedError:
+            plan = None
+    assert plan is None or plan.credential == "none"
+
+
+@pytest.mark.control(reason="an ASCII path under the prefix is served before and after")
+def test_a_plain_ascii_url_under_the_prefix_gets_the_operator_credential(monkeypatch):
+    monkeypatch.setenv("T_OP", "op-token")
+    entry = GitCredential(
+        host="github.com", token_env="T_OP", url_prefixes=("https://github.com/team/",)
+    )
+    url = "https://github.com/team/Repo_1-x.y/r.git"
+    assert GitService._under_prefix(url, "https://github.com/team/")
+    with local_process(False):
+        assert _plan([url], [entry], registered=False).credential == "operator-token"
+
+
+#: One host, two spellings (Unicode, punycode); the accepted form is ASCII.
+#: The second is a non-ASCII spelling that lower-casing folds into ASCII
+#: (U+212A KELVIN SIGN lowers to "k").
+_HOST_SPELLINGS = [
+    pytest.param("bücher.example", "xn--bcher-kva.example", id="idn"),
+    pytest.param("Key.example", "key.example", id="folds-to-ascii"),
+]
+
+#: At match time the IDN spelling was already refused (not an allowed key,
+#: or not a host to the ssh rule); the spelling that folds into ASCII was not.
+_MATCH_SPELLINGS = [
+    pytest.param(
+        *_HOST_SPELLINGS[0].values,
+        marks=pytest.mark.control(reason="not on the allowed list, so already refused"),
+        id="idn",
+    ),
+    _HOST_SPELLINGS[1],
+]
+
+
+def _entry(transport: str, host: str, prefix_host: str | None = None) -> dict:
+    if transport == "https":
+        entry = {"host": host, "token_env": "T_OP"}
+        prefix = f"https://{prefix_host}/team/" if prefix_host else None
+    else:
+        entry = {"host": host, "ssh_key": "/k", "known_hosts": "/kh"}
+        prefix = f"git@{prefix_host}:team/" if prefix_host else None
+    return {**entry, "url_prefixes": [prefix]} if prefix else entry
+
+
+@pytest.mark.parametrize("transport", ["https", "ssh"])
+@pytest.mark.parametrize(("unicode", "puny"), _HOST_SPELLINGS)
+def test_a_credential_host_in_unicode_is_refused_at_load_naming_the_xn_form(
+    unicode, puny, transport
+):
+    with pytest.raises(ValueError) as e:
+        Settings(git_credentials=[_entry(transport, unicode)])
+    assert "settings.git_credentials[0].host" in str(e.value)
+    assert "punycode" in str(e.value) and "xn--" in str(e.value)
+
+
+@pytest.mark.parametrize("transport", ["https", "ssh"])
+@pytest.mark.parametrize(("unicode", "puny"), _HOST_SPELLINGS)
+def test_a_url_prefix_host_in_unicode_is_refused_at_load_naming_the_xn_form(
+    unicode, puny, transport
+):
+    with pytest.raises(ValueError) as e:
+        Settings(git_credentials=[_entry(transport, puny, prefix_host=unicode)])
+    assert "settings.git_credentials[0].url_prefixes" in str(e.value)
+    assert "punycode" in str(e.value) and "xn--" in str(e.value)
+
+
+@pytest.mark.parametrize(
+    ("prefix", "transport"),
+    [
+        ("https://Key.example/team/", "https"),
+        ("ssh://git@Key.example/team/", "ssh"),
+        ("git@Key.example:team/", "ssh"),
+        ("ssh://gït@key.example/team/", "ssh"),
+        ("gït@key.example:team/", "ssh"),
+    ],
+)
+def test_the_url_prefix_host_helper_keys_no_non_ascii_authority(prefix, transport):
+    """`_url_prefix_host` holds the one-form rule alone: a prefix
+    whose host (or the user before it) is not ASCII names no host, even
+    where lower-casing would fold it into the ASCII one."""
+    from pyrite.config import _url_prefix_host
+
+    assert _url_prefix_host(prefix, transport) is None
+
+
+#: Prefixes with a "://" whose scheme is not the entry's transport. The
+#: helper reads a host only from a URL of its own scheme or an scp-style
+#: prefix, so the ASCII check and the host read cover the same text.
+_OTHER_SCHEME_PREFIXES = [
+    pytest.param("ftp://key.example/team/", "ssh", id="ascii-other-scheme-ssh"),
+    pytest.param("ftp://key.example/team/", "https", id="ascii-other-scheme-https"),
+    pytest.param("https://key.example/team/", "ssh", id="https-scheme-on-ssh"),
+    pytest.param("ssh://git@key.example/team/", "https", id="ssh-scheme-on-https"),
+    pytest.param("http\u017f://key.example/team/", "ssh", id="non-ascii-scheme-ssh"),
+    pytest.param("http\u017f://key.example/team/", "https", id="non-ascii-scheme-https"),
+    pytest.param("git@\u212aey.example:team/x://y/", "ssh", id="scp-host-before-a-scheme-mark"),
+]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "transport"),
+    [
+        p
+        if p.values[1] == "ssh"
+        else pytest.param(
+            *p.values,
+            id=p.id,
+            marks=pytest.mark.control(reason="the https URL branch already checked the scheme"),
+        )
+        for p in _OTHER_SCHEME_PREFIXES
+    ],
+)
+def test_the_url_prefix_host_helper_reads_no_host_from_another_scheme(prefix, transport):
+    from pyrite.config import _url_prefix_host
+
+    assert _url_prefix_host(prefix, transport) is None
+
+
+@pytest.mark.control(reason="refused at load before; pins it now the helper refuses it alone")
+@pytest.mark.parametrize(("prefix", "transport"), _OTHER_SCHEME_PREFIXES)
+def test_a_url_prefix_of_another_scheme_is_refused_at_load(prefix, transport):
+    if transport == "https":
+        entry = {"host": "key.example", "token_env": "T_OP", "url_prefixes": [prefix]}
+    else:
+        entry = {
+            "host": "key.example",
+            "ssh_key": "/k",
+            "known_hosts": "/kh",
+            "url_prefixes": [prefix],
+        }
+    with pytest.raises(ValueError) as e:
+        Settings(git_credentials=[entry])
+    assert "settings.git_credentials[0].url_prefixes" in str(e.value)
+
+
+@pytest.mark.parametrize("transport", ["https", "ssh"])
+def test_a_non_ascii_url_prefix_host_is_named_as_the_host(transport):
+    with pytest.raises(ValueError) as e:
+        Settings(git_credentials=[_entry(transport, "key.example", prefix_host="Key.example")])
+    message = str(e.value)
+    assert "settings.git_credentials[0].url_prefixes" in message
+    assert "non-ASCII character in its host" in message
+    assert "punycode" in message and "xn--" in message
+
+
+@pytest.mark.parametrize("prefix", ["gït@key.example:team/", "ssh://gït@key.example/team/"])
+def test_a_non_ascii_url_prefix_user_is_named_as_the_user_part(prefix):
+    """The url_prefixes message says where the non-ASCII character is:
+    in the user part, punycode (a host form) is not the fix."""
+    entry = {"host": "key.example", "ssh_key": "/k", "known_hosts": "/kh", "url_prefixes": [prefix]}
+    with pytest.raises(ValueError) as e:
+        Settings(git_credentials=[entry])
+    message = str(e.value)
+    assert "settings.git_credentials[0].url_prefixes" in message
+    assert "non-ASCII character in its user part" in message
+    assert "punycode" not in message and "host" not in message.split("url_prefixes", 1)[1]
+
+
+def test_a_credential_host_port_out_of_range_gets_the_port_message():
+    with pytest.raises(ValueError) as e:
+        Settings(git_credentials=[{"host": "git.example:70000", "token_env": "T_OP"}])
+    assert "settings.git_credentials[0].host" in str(e.value)
+    assert "port must be a number from 1 to 65535" in str(e.value)
+    assert "punycode" not in str(e.value)
+
+
+@pytest.mark.control(reason="an all-punycode entry loaded before and after")
+@pytest.mark.parametrize("transport", ["https", "ssh"])
+@pytest.mark.parametrize(("unicode", "puny"), _HOST_SPELLINGS)
+def test_a_credential_written_in_punycode_loads(unicode, puny, transport):
+    [cred] = Settings(git_credentials=[_entry(transport, puny, prefix_host=puny)]).git_credentials
+    assert cred.host == puny
+
+
+@pytest.mark.parametrize(("unicode", "puny"), _MATCH_SPELLINGS)
+def test_only_the_punycode_spelling_of_an_https_remote_gets_the_credential(
+    unicode, puny, monkeypatch
+):
+    monkeypatch.setenv("T_OP", "op-token")
+    settings = Settings(
+        git_allowed_hosts=[puny], git_credentials=[_entry("https", puny, prefix_host=puny)]
+    )
+    with local_process(False):
+        plan = _plan(
+            [f"https://{puny}/team/r"],
+            settings.git_credentials,
+            registered=False,
+            hosts=settings.git_allowed_hosts,
+        )
+        assert plan.credential == "operator-token"
+        with pytest.raises(RemoteNotAllowedError):
+            _plan(
+                [f"https://{unicode}/team/r"],
+                settings.git_credentials,
+                registered=False,
+                hosts=settings.git_allowed_hosts,
+            )
+    assert not GitService._under_prefix(f"https://{unicode}/team/r", f"https://{puny}/team/")
+
+
+@pytest.mark.parametrize(("unicode", "puny"), _MATCH_SPELLINGS)
+def test_only_the_punycode_spelling_of_an_ssh_remote_gets_the_key(unicode, puny, tmp_path):
+    key, known = tmp_path / "k", tmp_path / "kh"
+    key.write_text("k\n")
+    known.write_text("")
+    entry = GitCredential(
+        host=puny, ssh_key=key, known_hosts=known, url_prefixes=(f"git@{puny}:team/",)
+    )
+    with local_process(False):
+        plan = _plan([f"git@{puny}:team/r"], [entry], registered=False, hosts=[puny])
+        assert plan.credential != "none"
+        with pytest.raises(RemoteNotAllowedError):
+            _plan([f"git@{unicode}:team/r"], [entry], registered=False, hosts=[puny])
+    assert not GitService._under_prefix(f"git@{unicode}:team/r", f"git@{puny}:team/")
+
+
+@pytest.mark.parametrize(("form", "segment"), _RUNTIME_CASES)
+def test_a_prefix_whose_path_could_mean_another_covers_nothing(form, segment):
+    """The runtime rule holds for an entry built without config load (a
+    prefix load would refuse): nothing is under it, not even itself."""
+    prefix = f"https://github.com/{segment}/"
+    for url in (f"https://github.com/{segment}/r", f"https://github.com/{segment}"):
+        assert not GitService._under_prefix(url, prefix)
+    ssh_prefix = f"git@github.com:{segment}/"
+    assert not GitService._under_prefix(f"git@github.com:{segment}/r", ssh_prefix)
+
+
+@pytest.mark.parametrize(
+    ("form", "segment"),
+    [s for s in _UNPLAIN_SEGMENTS if s[0] != "percent"],
+    ids=[f for f, _ in _UNPLAIN_SEGMENTS if f != "percent"],
+)
+@pytest.mark.parametrize("transport", ["https", "ssh"])
+def test_a_prefix_whose_path_could_mean_another_fails_load_naming_the_setting(
+    form, segment, transport
+):
+    if transport == "https":
+        entry = {"host": "github.com", "token_env": "A"}
+        prefix = f"https://github.com/{segment}/"
+    else:
+        entry = {"host": "github.com", "ssh_key": "/k", "known_hosts": "/kh"}
+        prefix = f"git@github.com:{segment}/"
+    with pytest.raises(ValueError) as e:
+        Settings(git_credentials=[{**entry, "url_prefixes": [prefix]}])
+    assert "settings.git_credentials[0].url_prefixes" in str(e.value)
+    assert "plain ASCII" in str(e.value)
+    # The message names the character to change.
+    bad = next(c for c in segment if not (" " <= c <= "~") or c in "\\;")
+    assert f"{bad!r}" in str(e.value)
 
 
 @pytest.mark.parametrize(

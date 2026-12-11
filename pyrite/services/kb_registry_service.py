@@ -6,6 +6,7 @@ Config.yaml KBs are seeded as source="config"; user-added KBs are source="user".
 """
 
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -14,16 +15,20 @@ from typing import Any
 from ..config import KBConfig, PyriteConfig
 from ..exceptions import (
     ConfigError,
+    ConflictError,
     KBAlreadyExistsError,
     KBDefinedInConfigError,
     KBNotFoundError,
     KBPathNotAllowedError,
+    KBPresetPathTakenError,
     KBProtectedError,
     ValidationError,
 )
 from ..storage.database import PyriteDB
 from ..storage.index import IndexManager
-from ..utils.kb_files import KBFiles
+from ..utils.atomic_write import ABSENT, FileChanged, HardLinked
+from ..utils.file_lock import LockTimeout
+from ..utils.kb_files import KBFiles, kb_path_for_caller, placed
 from .credential_events import announce_kb_policy_change
 from .qa_cache import index_fingerprint
 
@@ -50,10 +55,120 @@ def _health_lock(key: tuple[str, str]) -> threading.Lock:
 _KEPT_CLOSED_LOGGED: set[tuple[str, str]] = set()
 
 
+#: The write faults that mean something changed the KB's folder while a
+#: registration wrote into it: a name it creates exclusively appeared
+#: (``FileExistsError``), a folder or file was replaced under the lock
+#: (``FileChanged``, ``KBFolderChanged``), a file gained a second name
+#: (``HardLinked``), or another writer held the lock (``LockTimeout``). After
+#: the unwind, ``add_kb`` answers each as ``ConflictError`` (``CONFLICT``,
+#: retryable) on every surface. Any other fault is the server's and is
+#: re-raised as it is, after the unwind.
+_CONCURRENT_CHANGE = (FileExistsError, FileChanged, HardLinked, LockTimeout)
+
+
+class _Created:
+    """What one ``add_kb`` call created, so its unwind removes exactly that.
+
+    Only what this call itself created is ever recorded, and each is
+    recorded the moment it is created, before anything after it can fail:
+
+    - ``outer``: the KB's folder and the folders above it, each recorded
+      when its own ``mkdir`` returns (one level at a time); a folder found
+      there, or made by another writer meanwhile, is not recorded.
+    - ``folders``: preset folders inside the KB, reported by
+      ``KBFiles.make_dirs`` for each ``mkdir`` it made itself.
+    - ``files``: ``kb.yaml`` and templates, reported by ``KBFiles.write_bytes``
+      once its exclusive create has published the file; a create refused
+      because the name was taken is never reported.
+
+    The undo removes through ``KBFiles`` inside the KB (a folder only while
+    empty, a file only while its bytes are the ones written) and with
+    ``rmdir`` outside it (empty only).
+    """
+
+    def __init__(self, kb_path: Path):
+        self.kb_path = kb_path
+        self.outer: list[Path] = []  # deepest first
+        self.folders: list[Path] = []
+        self.files: list[tuple[Path, bytes]] = []
+
+    def make_kb_folder(self) -> None:
+        """Make the KB's folder and any missing above it, top down, one
+        ``mkdir`` each; record each this call made as it is made."""
+        missing = []
+        here = self.kb_path
+        while not os.path.lexists(here) and here != here.parent:
+            missing.append(here)
+            here = here.parent
+        for folder in reversed(missing):
+            try:
+                folder.mkdir()
+            except FileExistsError:
+                continue  # made by another writer meanwhile: not this call's
+            self.outer.insert(0, folder)
+        if not missing:
+            self.kb_path.mkdir(exist_ok=True)  # there: a file at the path is refused
+
+    def _folder_made(self, path: Path, kind: str) -> None:
+        self.folders.append(path)
+
+    def make_dirs(self, inside: KBFiles, folder: Path) -> None:
+        """Make ``folder`` through ``KBFiles.make_dirs``, recording each
+        folder that call itself made, as it makes it."""
+        inside.make_dirs(folder, on_create=self._folder_made)
+
+    def write_new(self, inside: KBFiles, path: Path, data: bytes) -> None:
+        """Create ``path`` with ``data`` exclusively; record the file once
+        this call has published it (and any folder it made on the way)."""
+
+        def made(created: Path, kind: str) -> None:
+            if kind == "file":
+                self.files.append((created, data))
+            else:
+                self.folders.append(created)
+
+        inside.write_bytes(path, data, expect=ABSENT, on_create=made)
+
+    def undo(self, name: str) -> None:
+        """Remove what was recorded: files whose bytes are unchanged, then
+        empty folders deepest first, then the outer folders. Never raises:
+        what cannot be removed is logged and left, and the caller's failure
+        is the answer."""
+        inside = KBFiles(self.kb_path)
+        for path, data in reversed(self.files):
+            try:
+                inside.unlink_unchanged([(path, ("bytes", data))])
+            except FileChanged:
+                logger.warning("KB '%s': %s changed since it was written; kept", name, path)
+            except Exception:
+                logger.error("KB '%s': could not remove %s on unwind", name, path, exc_info=True)
+        for folder in sorted(self.folders, key=lambda p: len(p.parts), reverse=True):
+            try:
+                inside.remove_empty_folder(folder)
+            except Exception:
+                logger.error("KB '%s': could not remove %s on unwind", name, folder, exc_info=True)
+        for folder in self.outer:
+            try:
+                folder.rmdir()
+            except FileNotFoundError:
+                continue  # removed by someone else meanwhile
+            except OSError:
+                break  # no longer empty: something else uses it now
+
+
 KB_TYPE_REQUIRED = (
     "kb_type cannot be cleared: a KB always has a type. "
     "Omit kb_type to keep it, or send the type to change it to."
 )
+
+
+def _health_for_caller(report: dict[str, Any]) -> dict[str, Any]:
+    """A KB health report as the current caller may see it (a copy): the
+    root is the local process's to see, left out for a network caller.
+    ``path_exists`` stays: it says whether the root the operator
+    configured exists, and names no path."""
+    shaped = dict(report)
+    return placed(shaped, "path", kb_path_for_caller(report.get("path")))
 
 
 class KBRegistryService:
@@ -214,7 +329,7 @@ class KBRegistryService:
             kb_info = {
                 "name": r["name"],
                 "type": r.get("kb_type", "generic"),
-                "path": r.get("path", ""),
+                "path": None,  # placed below: the local process's to see
                 "description": r.get("description", ""),
                 "source": r.get("source", "user"),
                 "read_only": cfg.read_only if cfg else False,
@@ -228,7 +343,7 @@ class KBRegistryService:
                 kb_info["default_role_editable"] = (
                     self._yaml_origin(r["name"], r.get("repo_id")) != "hand"
                 )
-            result.append(kb_info)
+            result.append(placed(kb_info, "path", kb_path_for_caller(r.get("path", ""))))
         return result
 
     def get_kb(self, name: str) -> dict[str, Any] | None:
@@ -240,10 +355,10 @@ class KBRegistryService:
             return None
         cfg = self.config.get_kb(name)
         stats = self.db.get_kb_stats(name) or {}
-        return {
+        info = {
             "name": kb.name,
             "type": kb.kb_type,
-            "path": kb.path,
+            "path": None,  # placed below: the local process's to see
             "description": kb.description or "",
             "source": kb.source or "user",
             "read_only": cfg.read_only if cfg else False,
@@ -254,6 +369,7 @@ class KBRegistryService:
             "default_role": kb.default_role,
             "default_role_editable": self._yaml_origin(name, kb.repo_id) != "hand",
         }
+        return placed(info, "path", kb_path_for_caller(kb.path))
 
     def add_kb(
         self,
@@ -269,13 +385,22 @@ class KBRegistryService:
         A directory that already has a kb.yaml is registered as it stands and
         nothing is written inside it (#945).
 
+        All or nothing: a refusal or failure at any step after the checks
+        removes what this call created (``_Created``) and its registry row
+        before it is raised, so the folder is as it was. A write that met a
+        change made meanwhile is raised as ``ConflictError``.
+
         Raises KBAlreadyExistsError (a ConfigError) if a KB with the same
-        name already exists.
+        name already exists, and InvalidKBNameError (also a ConfigError) if
+        the name is not a plain one; both are checked before anything is
+        written. A KB already written by hand in config.yaml is not
+        re-validated: only a new registration is checked.
         """
         from ..storage.models import KB
-        from .kb_names import refuse_reserved_kb_name
+        from .kb_names import refuse_non_plain_kb_name, refuse_reserved_kb_name
 
         refuse_reserved_kb_name(name)
+        refuse_non_plain_kb_name(name)
         existing = self.db.session.get(KB, name)
         if existing:
             raise KBAlreadyExistsError(f"KB '{name}' already exists")
@@ -284,45 +409,78 @@ class KBRegistryService:
         self.config.refuse_outside_tree(path, f"adding KB '{name}'")
         resolved = Path(path).expanduser().resolve()
         self._refuse_outside_kb_roots(resolved)
-        resolved.mkdir(parents=True, exist_ok=True)
+        if resolved.exists() and not resolved.is_dir():
+            # A file at the KB's path is refused with a typed error before
+            # anything is created; the folder itself is made inside the unit
+            # below (``_Created.make_kb_folder``), so a refusal writes nothing.
+            raise ValidationError(
+                f"'{path}' is a file, not a directory; adding KB '{name}' needs a directory"
+            )
 
-        # Apply plugin preset if kb_type matches one
-        self._apply_preset(resolved, name, kb_type, description)
+        # One unit from the first folder made to the registry row: when any
+        # step fails, what this call created is removed before it answers
+        # (``_Created.undo``), so the folder is as it was and the next attempt
+        # applies the preset in full. ADR-0042: only what this call wrote, and
+        # a file only if its bytes are still the ones written.
+        created = _Created(resolved)
+        folder_made = row_written = False
+        try:
+            created.make_kb_folder()
+            folder_made = True
+            self._apply_preset(resolved, name, kb_type, description, created)
+            self.db.register_kb(
+                name=name,
+                kb_type=kb_type,
+                path=str(resolved),
+                description=description,
+                source="user",
+            )
+            row_written = True
 
-        self.db.register_kb(
-            name=name,
-            kb_type=kb_type,
-            path=str(resolved),
-            description=description,
-            source="user",
-        )
-
-        # config._db_kb_cache is only populated once, on first DB access
-        # (create_app()'s _app_get_db() calls db.merge_registered_kbs()
-        # lazily and then never again). Without this, a KB registered here
-        # is invisible to config.get_kb()/all_kbs() -- and therefore to
-        # KBService.get_kb() and entry creation -- for the rest of this
-        # process's life, even though it's already committed to the DB.
-        # Update the in-memory cache immediately so it's usable in the same
-        # request/process, not just after a restart.
-        self.config.register_db_kbs(
-            [
-                {
-                    "name": name,
-                    "path": str(resolved),
-                    "kb_type": kb_type,
-                    "description": description,
-                    "default_role": None,
-                }
-            ]
-        )
+            # config._db_kb_cache is only populated once, on first DB access
+            # (create_app()'s _app_get_db() calls db.merge_registered_kbs()
+            # lazily and then never again). Without this, a KB registered here
+            # is invisible to config.get_kb()/all_kbs() -- and therefore to
+            # KBService.get_kb() and entry creation -- for the rest of this
+            # process's life, even though it's already committed to the DB.
+            # Update the in-memory cache immediately so it's usable in the same
+            # request/process, not just after a restart.
+            self.config.register_db_kbs(
+                [
+                    {
+                        "name": name,
+                        "path": str(resolved),
+                        "kb_type": kb_type,
+                        "description": description,
+                        "default_role": None,
+                    }
+                ]
+            )
+        except BaseException as exc:
+            if row_written:
+                # The name was refused above if it existed, so the row is ours.
+                self._forget_new_row(name)
+            created.undo(name)
+            # Making the KB's folder itself is not a write into it: a file at
+            # the path is the caller's to fix, not a change made meanwhile.
+            if folder_made and isinstance(exc, _CONCURRENT_CHANGE):
+                raise ConflictError(
+                    f"Registering KB '{name}' met a change in its folder made meanwhile "
+                    "(a file or folder created or replaced while it wrote); what it had "
+                    "written was removed. Retry."
+                ) from exc
+            raise
 
         return self.get_kb(name)  # type: ignore[return-value]
 
     def _refuse_outside_kb_roots(self, resolved: Path) -> None:
         """A network caller registers a KB only in a folder under one of
-        ``settings.kb_roots`` (``KBPathNotAllowedError`` otherwise, naming the
-        roots); the local operator (``is_local_process``) registers any path.
+        ``settings.kb_roots`` (``KBPathNotAllowedError`` otherwise); the local
+        operator (``is_local_process``) registers any path.
+
+        The refusal is raised to a network caller only, so its text names no
+        root: a server path reaches no network caller, an admin's refusal
+        included (the operator tells an admin where KBs may go).
 
         ``resolved`` is the requested path fully resolved (symbolic links and
         ``..`` followed, as far as the path exists), and each root is resolved
@@ -344,16 +502,39 @@ class KBRegistryService:
             )
         raise KBPathNotAllowedError(
             "A KB registered over the network must be in a folder under one of the "
-            f"configured kb_roots: {', '.join(str(r) for r in roots)}"
+            "configured kb_roots. The operator can tell you which folders those are, "
+            "or register this path with `pyrite kb add`."
         )
 
-    def _apply_preset(self, kb_path: Path, name: str, kb_type: str, description: str) -> None:
+    def _forget_new_row(self, name: str) -> None:
+        """Remove the registry row ``add_kb`` wrote, on its unwind."""
+        try:
+            self.db.unregister_kb(name)
+        except Exception:
+            logger.error(
+                "KB '%s': could not remove its registry row on unwind", name, exc_info=True
+            )
+        try:
+            self.config.forget_db_kb(name)
+        except Exception:
+            logger.error("KB '%s': could not forget it in memory on unwind", name, exc_info=True)
+
+    def _apply_preset(
+        self,
+        kb_path: Path,
+        name: str,
+        kb_type: str,
+        description: str,
+        created: "_Created | None" = None,
+    ) -> None:
         """Materialize a plugin preset into the KB directory.
 
-        Writes kb.yaml with type definitions, creates subdirectories,
-        and generates entry templates for each type.
+        Creates subdirectories, generates entry templates for each type, and
+        writes kb.yaml with type definitions last: a kb.yaml means "already a
+        KB" to the next registration (#945), so it is written only once
+        everything else is there. Each folder and file this call creates is
+        recorded in ``created``, for ``add_kb``'s unwind.
         """
-        from ..utils.atomic_write import ABSENT
         from ..utils.kb_files import KBFileOutsideRootError
         from ..utils.yaml import dump_yaml_text
 
@@ -413,11 +594,17 @@ class KBRegistryService:
         if types_section:
             kb_yaml["types"] = types_section
 
-        # Every path the preset makes is decided before anything is
-        # written: one that resolves outside the folder (a link out, dangling
+        # Every path the preset makes, and its kind, is decided before
+        # anything is written, so a refused preset leaves the folder as it
+        # was. A path that resolves outside the folder (a link out, dangling
         # or not, or a folder on the way that is one) refuses the whole
-        # preset with KBFiles' refusal, whatever lies outside, so a
-        # registration never stops half-way with kb.yaml written and no row.
+        # preset with KBFiles' refusal (OUTSIDE_KB_ROOT), whatever lies
+        # outside. A file (or a link that is not to a folder) where the
+        # preset makes a folder refuses it with PATH_EXISTS, naming the
+        # KB-relative path. A template path that is taken (by anything) is
+        # left as it is, below. A failure after the first write (a change
+        # made meanwhile, a write fault, the registry write) is undone by
+        # add_kb from what ``created`` recorded.
         kb_yaml_path = kb_path / "kb.yaml"
         templates_dir = kb_path / "_templates"
         folders = [kb_path / d for d in preset.get("directories", [])] + [templates_dir]
@@ -429,21 +616,30 @@ class KBRegistryService:
             if not inside.contains(planned):
                 logger.warning("KB '%s': %s leads outside its folder", name, planned)
                 raise KBFileOutsideRootError()
+        for folder in folders:
+            taken = inside.not_a_folder(folder)
+            if taken is not None:
+                logger.warning("KB '%s': %s is not a folder; preset not applied", name, taken)
+                raise KBPresetPathTakenError(kb_type, taken)
 
-        # kb.yaml is absent (the early return above); created exclusively.
-        inside.write_bytes(kb_yaml_path, dump_yaml_text(kb_yaml).encode("utf-8"), expect=ABSENT)
-        logger.info("Wrote kb.yaml for KB '%s'", name)
+        if created is None:
+            created = _Created(kb_path)
 
         # Create subdirectories, beneath the folder, no link followed.
         for folder in folders:
-            inside.make_dirs(folder)
+            created.make_dirs(inside, folder)
 
         # Generate entry templates; one already there is left as it is.
         for template_path, type_name, type_info in templates:
             if inside.present(template_path):
                 continue
             template_content = self._generate_template(type_name, type_info)
-            inside.write_bytes(template_path, template_content.encode("utf-8"), expect=ABSENT)
+            created.write_new(inside, template_path, template_content.encode("utf-8"))
+
+        # kb.yaml last, created exclusively: it was absent (the early return
+        # above), and one that appeared meanwhile refuses the write.
+        created.write_new(inside, kb_yaml_path, dump_yaml_text(kb_yaml).encode("utf-8"))
+        logger.info("Wrote kb.yaml for KB '%s'", name)
 
         logger.info(
             "Preset '%s' applied: %d types, %d directories, %d templates",
@@ -658,7 +854,7 @@ class KBRegistryService:
         the shared config or written back.
         """
         if max_age <= 0:
-            return self._health_kb(name)
+            return _health_for_caller(self._health_kb(name))
         key = (str(self.db.db_path), name)
         with _health_lock(key):
             # Reused only while the index of this KB is unchanged, so an
@@ -666,12 +862,12 @@ class KBRegistryService:
             fingerprint = index_fingerprint(self.db, [name])
             hit = _HEALTH_CACHE.get(key)
             if hit is not None and hit[1] == fingerprint and time.monotonic() - hit[0] < max_age:
-                return dict(hit[2])
+                return _health_for_caller(hit[2])
             result = self._health_kb(name)
             if len(_HEALTH_CACHE) >= _HEALTH_CACHE_MAX:
                 _HEALTH_CACHE.clear()
             _HEALTH_CACHE[key] = (time.monotonic(), fingerprint, result)
-            return dict(result)
+            return _health_for_caller(result)
 
     def _health_kb(self, name: str) -> dict[str, Any]:
         from ..storage.models import KB
@@ -718,6 +914,8 @@ class KBRegistryService:
         # results give them to a network caller, through the one function.
         drift["unreadable_folders"] = network_shape(health)["unreadable_folders"]
 
+        # The report as computed, the root included: ``health_kb`` caches it
+        # for every caller and places the root per caller on the way out.
         return {
             "name": name,
             "healthy": healthy,

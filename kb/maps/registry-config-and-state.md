@@ -68,6 +68,11 @@ configuration or content?". Layer 2 under [[design]] (P5, P7).
 - Ephemerals are never in the library file ([[adr-0029]] section 3).
 - A load and save of a host file with no change is byte-identical or refused
   (the guest standard, property 3).
+- U1 a creating operation that is refused or fails removes exactly what it
+  recorded as created (`UndoLog`, `pyrite/services/undo_log.py`), in reverse
+  order, and nothing else; every undo step that does not complete is named
+  (`left_behind`); a host resource is never removed. Slice 1 covers
+  subscribe and fork, `add_kb` and ephemeral create follow.
 
 ## ADRs in reading order
 
@@ -80,7 +85,7 @@ database the registry), ADR-0043 (accepted; which plane config belongs to),
 ## Where the code starts
 
 Components [[config-system]], [[kb-registry-service]], [[ephemeral-service]],
-[[settings-service]], [[repo-service]]. Paths: `pyrite/config.py`
+[[settings-service]], [[repo-service]], [[kb-resolver]]. Paths: `pyrite/config.py`
 (`_db_kb_cache`, `save_config`), `pyrite/services/kb_registry_service.py`,
 `pyrite/services/ephemeral_service.py`.
 
@@ -88,7 +93,7 @@ Components [[config-system]], [[kb-registry-service]], [[ephemeral-service]],
 
 `tests/test_config.py`, `tests/test_config_atomic_save.py`,
 `tests/test_config_isolation.py`, `tests/test_kb_config_reconciliation.py`,
-`tests/test_ephemeral_kbs.py`. No ADR names a test for the registry; ADR-0039
+`tests/test_ephemeral_kbs.py`, `tests/test_undo_is_one_rule.py` (U1). No ADR names a test for the registry; ADR-0039
 proposes an invariant harness (R1 to R10, two views on one index file).
 
 ## Known gaps

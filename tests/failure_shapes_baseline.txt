@@ -1,8 +1,8 @@
 # tests/test_a_failure_is_never_a_success.py: four shrink-only baselines (T4-1, #1531).
-# Never add or raise a line: lower or delete it when a site is removed. One line per file (or
-# per handler group), so two honest pull requests never touch the same line (#1608).
-# Neighbouring lines can still conflict in git; the pull request that lands second
-# resolves by keeping dev's line and its own line.
+# Never add or raise a line. A pull request that removes a site of shapes 1-3 need not
+# edit this file: the weekly tighten job lowers or deletes the line (ADR-0054). One line
+# per file (or per handler group), so two honest pull requests never touch the same line
+# (#1608). On a conflict, take dev's copy and redo only your own lines.
 #
 # http_exception | <count> | <path>   HTTPException( calls outside server/errors.py and
 #                                     server/endpoints/write_refusal.py (target 0)
@@ -16,7 +16,7 @@
 # Counts are dev's at the commit this file was written; the commands are in the test's docstring.
 
 http_exception | 8 | pyrite/server/api.py
-http_exception | 25 | pyrite/server/auth_endpoints.py
+http_exception | 19 | pyrite/server/auth_endpoints.py
 http_exception | 1 | pyrite/server/auth_rate_limit.py
 http_exception | 2 | pyrite/server/authz.py
 http_exception | 1 | pyrite/server/branding_endpoints.py
@@ -42,12 +42,9 @@ http_exception | 1 | pyrite/server/static.py
 
 error_dict | 2 | extensions/encyclopedia/src/pyrite_encyclopedia/plugin.py
 error_dict | 2 | extensions/journalism-investigation/src/pyrite_journalism_investigation/cli.py
-error_dict | 1 | extensions/journalism-investigation/src/pyrite_journalism_investigation/investigation_setup.py
 error_dict | 11 | extensions/journalism-investigation/src/pyrite_journalism_investigation/plugin.py
 error_dict | 10 | extensions/journalism-investigation/src/pyrite_journalism_investigation/promote.py
-error_dict | 2 | extensions/journalism-investigation/src/pyrite_journalism_investigation/queries.py
-error_dict | 29 | extensions/software-kb/src/pyrite_software_kb/plugin.py
-error_dict | 2 | extensions/zettelkasten/src/pyrite_zettelkasten/plugin.py
+error_dict | 25 | extensions/software-kb/src/pyrite_software_kb/plugin.py
 error_dict | 1 | pyrite/cli/__init__.py
 error_dict | 2 | pyrite/cli/entry_commands.py
 error_dict | 3 | pyrite/cli/qa_commands.py
@@ -56,19 +53,19 @@ error_dict | 1 | pyrite/server/api.py
 error_dict | 2 | pyrite/server/endpoints/repos.py
 error_dict | 1 | pyrite/server/endpoints/worktree.py
 error_dict | 1 | pyrite/server/mcp_server.py
-error_dict | 4 | pyrite/services/export_service.py
-error_dict | 13 | pyrite/services/git_service.py
-error_dict | 9 | pyrite/services/kb_service.py
+error_dict | 2 | pyrite/services/export_service.py
+error_dict | 6 | pyrite/services/git_service.py
+error_dict | 8 | pyrite/services/kb_service.py
 error_dict | 1 | pyrite/services/qa_analytics_service.py
-error_dict | 17 | pyrite/services/repo_service.py
+error_dict | 16 | pyrite/services/repo_service.py
 error_dict | 3 | pyrite/services/schema_service.py
-error_dict | 2 | pyrite/services/task_service.py
+error_dict | 1 | pyrite/services/task_service.py
 error_dict | 1 | pyrite/services/url_checker.py
 error_dict | 12 | pyrite/storage/index.py
 
 unknown_code | 1 | extensions/journalism-investigation/src/pyrite_journalism_investigation/investigation_setup.py
 unknown_code | 1 | extensions/software-kb/src/pyrite_software_kb/cli.py
-unknown_code | 7 | pyrite/admin_cli.py
+unknown_code | 6 | pyrite/admin_cli.py
 unknown_code | 4 | pyrite/cli/__init__.py
 unknown_code | 2 | pyrite/cli/db_commands.py
 unknown_code | 5 | pyrite/cli/entry_commands.py
@@ -76,14 +73,13 @@ unknown_code | 3 | pyrite/cli/extension_commands.py
 unknown_code | 1 | pyrite/cli/ids_commands.py
 unknown_code | 4 | pyrite/cli/index_commands.py
 unknown_code | 1 | pyrite/cli/init_command.py
-unknown_code | 3 | pyrite/cli/kb_commands.py
-unknown_code | 5 | pyrite/cli/repo_commands.py
+unknown_code | 2 | pyrite/cli/kb_commands.py
+unknown_code | 3 | pyrite/cli/repo_commands.py
 unknown_code | 1 | pyrite/read_cli.py
 unknown_code | 52 | pyrite/server/mcp_server.py
-unknown_code | 6 | pyrite/services/repo_service.py
+unknown_code | 4 | pyrite/services/repo_service.py
 unknown_code | 2 | pyrite/utils/errors.py
 
-broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/cli.py | bulk_edges | logs-and-re-raises | 1 | prints the failure and exits 1
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/ftm.py | import_ftm | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/investigation_setup.py | build_investigation_status | swallow-to-default | 2 |
 broad_except | extensions/journalism-investigation/src/pyrite_journalism_investigation/plugin.py | JournalismInvestigationPlugin._mcp_create_claim | boundary-backstop | 1 | returns an {error} dict to the caller (shape 2)
@@ -97,10 +93,8 @@ broad_except | extensions/social/src/pyrite_social/hooks.py | after_delete_adjus
 broad_except | extensions/social/src/pyrite_social/hooks.py | after_save_update_counts | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/adr_listing.py | resolve_adr_kb | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/cli.py | sw_migrate_standards | swallow-to-default | 1 |
-broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_context_for_item | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_create_backlog_item | boundary-backstop | 1 | returns an {error} dict to the caller (shape 2)
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_prioritize | boundary-backstop | 1 | puts the failure in an error list or entry of its result
-broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin._mcp_review_queue | swallow-to-default | 1 |
 broad_except | extensions/software-kb/src/pyrite_software_kb/plugin.py | SoftwareKBPlugin.get_orient_supplement | swallow-to-default | 2 |
 broad_except | pyrite/cli/__init__.py | _LazyPluginTyper._mount_plugin_cli | swallow-to-default | 1 |
 broad_except | pyrite/cli/__init__.py | import_entries | boundary-backstop | 1 | reports through the CLI error path
@@ -114,7 +108,6 @@ broad_except | pyrite/cli/index_commands.py | index_sync | swallow-to-default | 
 broad_except | pyrite/cli/init_command.py | available_templates | swallow-to-default | 1 |
 broad_except | pyrite/cli/init_command.py | init_kb | swallow-to-default | 1 |
 broad_except | pyrite/cli/init_command.py | resolve_template | swallow-to-default | 1 |
-broad_except | pyrite/cli/kb_commands.py | kb_commit | boundary-backstop | 1 | reports through the CLI error path
 broad_except | pyrite/cli/kb_commands.py | kb_push | boundary-backstop | 1 | reports through the CLI error path
 broad_except | pyrite/cli/link_commands.py | links_bulk_create | logs-and-re-raises | 1 | re-raises as a ValidationError
 broad_except | pyrite/cli/mcp_setup_command.py | _setup_claude_code | boundary-backstop | 1 | returns a failure value the caller reports
@@ -139,7 +132,6 @@ broad_except | pyrite/logging.py | _takes_a_value | swallow-to-default | 1 |
 broad_except | pyrite/migrations.py | load_plugin_migrations | swallow-to-default | 1 |
 broad_except | pyrite/models/base.py | _pristine_frontmatter | swallow-to-default | 1 |
 broad_except | pyrite/models/base.py | capture_extra_frontmatter | swallow-to-default | 1 |
-broad_except | pyrite/models/base.py | parse_datetime | swallow-to-default | 1 |
 broad_except | pyrite/models/core_types.py | entry_id_from_markdown | swallow-to-default | 1 |
 broad_except | pyrite/models/core_types.py | explicit_entry_id | swallow-to-default | 1 |
 broad_except | pyrite/models/core_types.py | get_entry_class | swallow-to-default | 1 |
@@ -168,6 +160,7 @@ broad_except | pyrite/schema/field_aliases.py | field_aliases | swallow-to-defau
 broad_except | pyrite/schema/field_aliases.py | field_aliases_findings | swallow-to-default | 1 |
 broad_except | pyrite/schema/kb_schema.py | KBSchema.type_fields | swallow-to-default | 1 |
 broad_except | pyrite/schema/kb_schema.py | KBSchema.validate_entry | swallow-to-default | 1 |
+broad_except | pyrite/schema/kb_schema.py | _plugin_field_schemas | swallow-to-default | 1 | a failing plugin registry leaves kb.yaml's fields, so the schema block still answers (#232)
 broad_except | pyrite/schema/provenance.py | get_all_relationship_types | swallow-to-default | 1 |
 broad_except | pyrite/server/api.py | create_app | swallow-to-default | 1 |
 broad_except | pyrite/server/auth_endpoints.py | github_connection_status | swallow-to-default | 1 |
@@ -191,6 +184,7 @@ broad_except | pyrite/services/auth_service.py | AuthService.get_github_token_fo
 broad_except | pyrite/services/auth_service.py | AuthService.get_user_api_key | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_service.py | EmbeddingService.embed_all | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | pyrite/services/embedding_service.py | EmbeddingService.prewarm | swallow-to-default | 1 |
+broad_except | pyrite/services/embedding_service.py | EmbeddingService.body_cut_by_window | swallow-to-default | 1 | a raising tokenizer only drops the body_truncated_by_model side note, so the search still answers (#2003)
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker._entry_is_gone | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker._get_embedding_svc | swallow-to-default | 1 |
 broad_except | pyrite/services/embedding_worker.py | EmbeddingWorker.has_pending | swallow-to-default | 1 |
@@ -215,7 +209,6 @@ broad_except | pyrite/services/kb_service.py | KBService._schema_result | swallo
 broad_except | pyrite/services/kb_service.py | KBService._update | logs-and-re-raises | 1 | re-raises as EntryNotFoundError
 broad_except | pyrite/services/kb_service.py | KBService.add_links | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | pyrite/services/kb_service.py | KBService.bulk_create_entries | boundary-backstop | 1 | puts the failure in an error list or entry of its result
-broad_except | pyrite/services/kb_service.py | KBService.claim_entry | boundary-backstop | 1 | returns an {error} dict to the caller (shape 2)
 broad_except | pyrite/services/kb_service.py | KBService.orient | swallow-to-default | 1 |
 broad_except | pyrite/services/kb_service.py | KBService.publish_changes | boundary-backstop | 1 | puts the failure in an error list or entry of its result
 broad_except | pyrite/services/kb_service.py | KBService.reconcile_templated_subdirectories | boundary-backstop | 2 | puts the failure in an error list or entry of its result
@@ -240,7 +233,6 @@ broad_except | pyrite/services/starred_service.py | StarredService._resolve_titl
 broad_except | pyrite/services/task_service.py | TaskService.list_tasks | swallow-to-default | 1 |
 broad_except | pyrite/services/url_checker.py | URLChecker.check_url | boundary-backstop | 1 | returns a failure value the caller reports
 broad_except | pyrite/services/user_service.py | UserService.get_current_user | swallow-to-default | 1 |
-broad_except | pyrite/services/version_service.py | VersionService.get_entry_at_version | swallow-to-default | 1 |
 broad_except | pyrite/storage/backends/base_backend.py | DeclaredFieldTypes._kb_path | swallow-to-default | 1 |
 broad_except | pyrite/storage/backends/base_backend.py | DeclaredFieldTypes._schema | swallow-to-default | 2 |
 broad_except | pyrite/storage/backends/postgres_backend.py | _announce_experimental | swallow-to-default | 4 |
@@ -287,4 +279,3 @@ broad_except | pyrite/utils/errors.py | _emit | boundary-backstop | 1 | the CLI 
 broad_except | pyrite/utils/errors.py | _flush | swallow-to-default | 1 |
 broad_except | pyrite/utils/errors.py | _flush_c_stdio | swallow-to-default | 1 |
 broad_except | pyrite/utils/errors.py | _named | swallow-to-default | 1 |
-broad_except | pyrite/utils/frontmatter.py | leaked_frontmatter_line | swallow-to-default | 1 |

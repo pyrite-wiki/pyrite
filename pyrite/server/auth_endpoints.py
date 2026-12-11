@@ -3,6 +3,13 @@ Auth endpoints for web UI authentication.
 
 Mounted at /auth (outside /api) to bypass API key verification.
 Provides register, login, logout, session introspection, and OAuth flows.
+
+Who the caller is is decided by the one credential resolver
+(``credentials.py``), never by reading the session cookie here: a route that
+needs a signed-in user asks ``session_user`` (on ``credentials.resolve_session``), so a presented key or session
+that does not verify is refused (401), and a verified operator key is no
+signed-in user. Register, login, config and the OAuth start read no
+credential; logout ends whatever session the browser holds.
 """
 
 import logging
@@ -13,11 +20,26 @@ from pydantic import BaseModel
 
 from ..config import PyriteConfig
 from ..exceptions import LastAdminError, public_text
-from ..services.access_policy import ROLES
+from ..services.access_policy import ROLES, AccessPolicy
 from ..services.auth_service import AuthService, RegistrationClosedError
 from ..services.oauth_providers import GitHubOAuthProvider
-from .api import _anonymized_key_func, get_auth_service, get_config, requires_tier, verify_api_key
+from .api import (
+    _anonymized_key_func,
+    get_access_policy,
+    get_auth_service,
+    get_config,
+    limiter,
+    requires_tier,
+    verify_api_key,
+)
 from .auth_rate_limit import get_auth_rate_limiter
+from .credentials import (
+    CREDENTIAL_REFUSED,
+    Outcome,
+    refusal_headers,
+    refusal_response,
+    resolve_session,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,6 +132,33 @@ def _set_oauth_binding_cookie(response: Response, binding: str, request: Request
 
 def _clear_oauth_binding_cookie(response: Response) -> None:
     response.delete_cookie(key=OAUTH_BINDING_COOKIE, path=_OAUTH_COOKIE_PATH)
+
+
+# ---------------------------------------------------------------------------
+# Who the caller is: the one resolver, never a hand read of the cookie
+# ---------------------------------------------------------------------------
+
+
+def session_user(request: Request, config: PyriteConfig, policy: AccessPolicy) -> dict | None:
+    """The signed-in user, decided by the one resolver (``resolve_session``),
+    never by reading the cookie: a presented key or session that does not
+    verify is refused with 401 (clearing a failing cookie); None when there
+    is no session (no credential, or a verified operator key)."""
+    resolution = resolve_session(request, config, policy)
+    if resolution.outcome is Outcome.FAILED:
+        raise HTTPException(
+            status_code=401, detail=CREDENTIAL_REFUSED, headers=refusal_headers(resolution)
+        )
+    return resolution.session_user
+
+
+def _require_session_auth(request: Request, config: PyriteConfig, policy: AccessPolicy) -> dict:
+    """The signed-in user, or 401: ``session_user``, with "no session" (no
+    credential, or a verified credential that is no session) refused too."""
+    user = session_user(request, config, policy)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return user
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +337,12 @@ def logout(
     response: Response,
     auth_service: AuthService = Depends(get_auth_service),
 ) -> dict:
-    """Clear session cookie and delete server-side session."""
+    """Clear session cookie and delete server-side session.
+
+    Reads the cookie itself, not through the resolver: it decides nothing
+    about the caller, only ends the session the browser holds. A session
+    that no longer verifies is cleared, never refused.
+    """
     token = request.cookies.get(COOKIE_NAME)
     if token:
         auth_service.logout(token)
@@ -299,16 +353,12 @@ def logout(
 @auth_router.get("/me")
 def get_current_user(
     request: Request,
+    config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> AuthUserResponse:
-    """Return current user from session cookie, or 401."""
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
-    user = auth_service.verify_session(token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Session expired or invalid")
+    """Return the signed-in user, or 401."""
+    user = _require_session_auth(request, config, policy)
 
     # Include per-KB permissions
     kb_perms = auth_service.get_user_kb_permissions(user["id"])
@@ -348,21 +398,25 @@ def github_oauth_start(
 
 
 @auth_router.get("/github/callback")
+@limiter.limit("10/minute")  # reaches the GitHub API
 async def github_oauth_callback(
     request: Request,
     code: str = "",
     state: str = "",
     error: str = "",
     config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
-) -> RedirectResponse:
+) -> Response:
     """Handle GitHub OAuth callback.
 
     Completes only in the browser that started the flow (the binding
     cookie), and -- for the connect flow -- only for the session user who
     started it. The binding cookie is cleared whatever the outcome.
     """
-    response = await _github_oauth_callback(request, code, state, error, config, auth_service)
+    response = await _github_oauth_callback(
+        request, code, state, error, config, policy, auth_service
+    )
     _clear_oauth_binding_cookie(response)
     return response
 
@@ -373,8 +427,9 @@ async def _github_oauth_callback(
     state: str,
     error: str,
     config: PyriteConfig,
+    policy: AccessPolicy,
     auth_service: AuthService,
-) -> RedirectResponse:
+) -> Response:
     """Every synchronous DB call this handler makes -- state and session
     verification, storing a connected token, and the login itself -- runs in
     the threadpool (``run_in_threadpool``, #131 criterion 4). Called inline
@@ -401,15 +456,15 @@ async def _github_oauth_callback(
 
     # A connect callback completes only for the session user who started it.
     # Checked before the exchange, so a refused callback never spends the code.
+    # A presented credential that does not verify is refused (401); the
+    # login flow reads no credential.
     if state_data.get("flow") == "connect":
         connect_user_id = state_data.get("user_id")
-        session_token = request.cookies.get(COOKIE_NAME)
-        session_user = (
-            await run_in_threadpool(auth_service.verify_session, session_token)
-            if session_token
-            else None
-        )
-        if not connect_user_id or not session_user or session_user["id"] != connect_user_id:
+        resolution = await run_in_threadpool(resolve_session, request, config, policy)
+        if resolution.outcome is Outcome.FAILED:
+            return refusal_response(resolution)
+        signed_in = resolution.session_user
+        if not connect_user_id or not signed_in or signed_in["id"] != connect_user_id:
             logger.warning("GitHub connect callback without the initiating user's session")
             return RedirectResponse(url="/settings/kbs?error=connect_failed", status_code=302)
 
@@ -466,20 +521,14 @@ CONNECT_SCOPES = "read:user read:org public_repo"
 def github_connect_start(
     request: Request,
     config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> RedirectResponse:
     """Redirect logged-in user to GitHub with public_repo scope for repo operations."""
+    user = _require_session_auth(request, config, policy)
     gh_config = config.settings.auth.providers.get("github")
     if not gh_config or not gh_config.client_id:
         raise HTTPException(status_code=404, detail="GitHub OAuth is not configured")
-
-    # Require authenticated user
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    user = auth_service.verify_session(token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Session expired")
 
     provider = GitHubOAuthProvider(
         gh_config.client_id, gh_config.client_secret, proxy=config.settings.git_proxy
@@ -504,22 +553,24 @@ def github_connect_start(
 
 
 @auth_router.get("/github/status")
+@limiter.limit("30/minute")  # reaches the GitHub API
 def github_connection_status(
     request: Request,
     config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> dict:
-    """Check if current user has a connected GitHub token."""
+    """Check if current user has a connected GitHub token.
+
+    Never answers ``connected: true`` for a token it could not check: a
+    check that raised answers ``connected: false`` with reason
+    ``unverified`` (and keeps the token; it may be a network fault).
+    """
+    user = session_user(request, config, policy)
     gh_config = config.settings.auth.providers.get("github")
     if not gh_config or not gh_config.client_id:
         return {"connected": False, "github_configured": False}
-
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        return {"connected": False, "github_configured": True}
-
-    user = auth_service.verify_session(token)
-    if not user:
+    if user is None:
         return {"connected": False, "github_configured": True}
 
     gh_token, scopes = auth_service.get_github_token_for_user(user["id"])
@@ -539,7 +590,8 @@ def github_connection_status(
             auth_service.clear_github_token(user["id"])
             return {"connected": False, "github_configured": True, "reason": "token_expired"}
     except Exception:
-        pass
+        logger.warning("GitHub token check failed; not reporting it connected", exc_info=True)
+        return {"connected": False, "github_configured": True, "reason": "unverified"}
 
     return {
         "connected": True,
@@ -552,16 +604,12 @@ def github_connection_status(
 @auth_router.delete("/github/connect")
 def github_disconnect(
     request: Request,
+    config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> dict:
     """Disconnect GitHub by removing stored token."""
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
-    user = auth_service.verify_session(token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Session expired")
+    user = _require_session_auth(request, config, policy)
 
     auth_service.clear_github_token(user["id"])
     return {"ok": True, "message": "GitHub disconnected"}
@@ -576,24 +624,15 @@ class StoreApiKeyRequest(BaseModel):
     model: str = ""
 
 
-def _require_session_auth(request: Request, auth_service: AuthService) -> dict:
-    """Authenticate via session cookie and return user dict, or raise 401."""
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    user = auth_service.verify_session(token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Session expired or invalid")
-    return user
-
-
 @auth_router.get("/api-keys")
 def list_user_api_keys(
     request: Request,
+    config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> dict:
     """List the current user's configured LLM providers (no keys exposed)."""
-    user = _require_session_auth(request, auth_service)
+    user = _require_session_auth(request, config, policy)
     keys = auth_service.list_user_api_keys(user["id"])
     return {"keys": keys}
 
@@ -602,10 +641,12 @@ def list_user_api_keys(
 def store_user_api_key(
     body: StoreApiKeyRequest,
     request: Request,
+    config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> dict:
     """Store or update the current user's API key for a provider."""
-    user = _require_session_auth(request, auth_service)
+    user = _require_session_auth(request, config, policy)
     valid_providers = ("anthropic", "openai", "gemini", "openrouter", "ollama")
     if body.provider not in valid_providers:
         raise HTTPException(
@@ -620,10 +661,12 @@ def store_user_api_key(
 def delete_user_api_key(
     provider: str,
     request: Request,
+    config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ) -> dict:
     """Delete the current user's API key for a provider."""
-    user = _require_session_auth(request, auth_service)
+    user = _require_session_auth(request, config, policy)
     deleted = auth_service.delete_user_api_key(user["id"], provider)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"No API key found for provider: {provider}")
@@ -640,13 +683,15 @@ class CreateInviteRequest(BaseModel):
 
 
 @auth_router.post("/invite-codes")
-async def create_invite_code(
+def create_invite_code(
     body: CreateInviteRequest,
     request: Request,
+    config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ):
     """Create a new invite code (admin only)."""
-    user = _require_session_auth(request, auth_service)
+    user = _require_session_auth(request, config, policy)
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     return auth_service.create_invite_code(
@@ -658,25 +703,29 @@ async def create_invite_code(
 
 
 @auth_router.get("/invite-codes")
-async def list_invite_codes(
+def list_invite_codes(
     request: Request,
+    config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ):
     """List all invite codes (admin only)."""
-    user = _require_session_auth(request, auth_service)
+    user = _require_session_auth(request, config, policy)
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     return {"codes": auth_service.list_invite_codes()}
 
 
 @auth_router.delete("/invite-codes/{code}")
-async def delete_invite_code(
+def delete_invite_code(
     code: str,
     request: Request,
+    config: PyriteConfig = Depends(get_config),
+    policy: AccessPolicy = Depends(get_access_policy),
     auth_service: AuthService = Depends(get_auth_service),
 ):
     """Delete an unused invite code (admin only)."""
-    user = _require_session_auth(request, auth_service)
+    user = _require_session_auth(request, config, policy)
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     try:

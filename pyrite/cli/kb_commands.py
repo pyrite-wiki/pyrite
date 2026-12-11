@@ -4,18 +4,20 @@ KB management commands for pyrite CLI.
 Commands: list, add, remove, discover, validate, create, reindex, health, commit, push, gc
 """
 
+import logging
 from pathlib import Path
 from typing import Any
 
 import typer
 from rich.table import Table
+from rich.text import Text
 
 from ..config import (
     KBConfig,
     auto_discover_kbs,
     load_config,
 )
-from ..exceptions import PyriteError
+from ..exceptions import InvalidKBNameError, NotAGitRepoError, PyriteError, ValidationError
 from .context import (
     cli_context,
     cli_registry_context,
@@ -23,10 +25,20 @@ from .context import (
     open_index_for_validation,
     require_kb,
 )
-from .output import cli_console, path_line, validate_output_format
+from .outcome import Outcome
+from .output import (
+    OUTPUT_FORMAT,
+    cli_console,
+    emit,
+    literal,
+    markup_line,
+    path_line,
+    validate_output_format,
+)
 
 kb_app = typer.Typer(help="Knowledge base management")
 console = cli_console()
+logger = logging.getLogger(__name__)
 
 
 def _format_output(data: dict, fmt: str) -> str | None:
@@ -35,15 +47,17 @@ def _format_output(data: dict, fmt: str) -> str | None:
     return format_output(data, fmt)
 
 
-def _kb_error(exc: Exception, fmt: str = "rich") -> None:
+def _kb_error(exc: Exception, fmt: str = "rich", *, suggestion: str | None = None) -> None:
     """Emit a structured error for a caught KB-command exception and exit.
 
     Maps the exception type to a machine code so scripts/agents get a stable
     error_code, and routes through the shared cli_error so JSON callers get the
     canonical shape (cli-error-shape-consistency)."""
     from ..exceptions import (
+        ConflictError,
         EntryNotFoundError,
         KBNotFoundError,
+        KBPresetPathTakenError,
         KBProtectedError,
         ValidationError,
         public_text,
@@ -65,9 +79,18 @@ def _kb_error(exc: Exception, fmt: str = "rich") -> None:
         code = "KB_NOT_FOUND"
     elif isinstance(exc, KBProtectedError):
         code = "PERMISSION_DENIED"
+    elif isinstance(exc, (KBPresetPathTakenError, ConflictError)):
+        # PATH_EXISTS, and CONFLICT for a write that met a change (retryable),
+        # as on REST and MCP.
+        cli_error(
+            message,
+            fmt,
+            error_code=exc.error_code,
+            retryable=bool(getattr(exc, "retryable", False)),
+        )
     elif isinstance(exc, ValidationError):
         code = "VALIDATION_FAILED"
-    cli_error(message, fmt, error_code=code)
+    cli_error(message, fmt, error_code=code, suggestion=suggestion)
 
 
 @kb_app.command("list")
@@ -114,7 +137,7 @@ def kb_list(
 
         formatted = _format_output({"kbs": kbs}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
         table = Table(title="Knowledge Bases")
@@ -127,12 +150,14 @@ def kb_list(
 
         for kb in kbs:
             table.add_row(
-                kb["name"] + (" [red](unreadable)[/red]" if kb.get("unreadable") else ""),
-                kb["type"],
-                kb.get("source", "user"),
-                str(kb.get("entries", 0)),
-                kb.get("last_indexed", "never") or "never",
-                kb["path"],
+                markup_line(
+                    "{}[red]{}[/red]", kb["name"], " (unreadable)" if kb.get("unreadable") else ""
+                ),
+                literal(kb["type"]),
+                literal(kb.get("source", "user")),
+                literal(str(kb.get("entries", 0))),
+                literal(kb.get("last_indexed", "never") or "never"),
+                literal(kb["path"]),
             )
 
         console.print(table)
@@ -165,9 +190,18 @@ def kb_add(
             )
             console.print(
                 path_line(
-                    f"[green]Added KB:[/green] {result['name']} ({result['type']}) at ",
+                    markup_line(
+                        "[green]Added KB:[/green] {} ({}) at ", result["name"], result["type"]
+                    ),
                     result["path"],
                 )
+            )
+        except InvalidKBNameError as e:
+            # A directory called `My Notes` becomes this name when --name is
+            # omitted; the rule is the service's, the way out is the CLI's.
+            _kb_error(
+                e,
+                suggestion="Pass --name with a plain name, for example `--name my-kb`.",
             )
         except (PyriteError, ValueError) as e:
             _kb_error(e)
@@ -199,7 +233,7 @@ def kb_remove(
 
         try:
             registry.remove_kb(name)
-            console.print(f"[green]Removed:[/green] {name}")
+            console.print(markup_line("[green]Removed:[/green] {}", name))
             console.print(
                 path_line("Note: Files at ", kb["path"], " were not deleted.", style="dim")
             )
@@ -210,7 +244,9 @@ def kb_remove(
 @kb_app.command("discover")
 def kb_discover(
     search_path: Path | None = typer.Argument(None, help="Path to search for KBs"),
-    add: bool = typer.Option(False, "--add", "-a", help="Add discovered KBs to registry"),
+    add: bool = typer.Option(
+        False, "--add", "-a", help="Add discovered KBs to the registry and index them"
+    ),
     output_format: str = typer.Option(
         "json",
         "--format",
@@ -218,7 +254,13 @@ def kb_discover(
         help="Output format: json, rich, markdown, csv, yaml",
     ),
 ):
-    """Auto-discover knowledge bases by finding kb.yaml files."""
+    """Auto-discover knowledge bases by finding kb.yaml files.
+
+    The type comes from each kb.yaml's `kb_type` (generic when it has none).
+    With --add, each KB not yet registered is registered and then indexed, so
+    a fresh clone is ready to read; a KB it could not index is named on
+    stderr with `pyrite index sync -k <kb>`, and the exit code is 3.
+    """
     config = load_config()
 
     search_paths = [search_path] if search_path else [Path.cwd()]
@@ -227,6 +269,15 @@ def kb_discover(
     if not discovered:
         console.print("[yellow]No KB configurations found.[/yellow]")
         return
+
+    # "Already registered" means this machine's registry holds the name: its
+    # config.yaml or its index's KB table, where `discover --add` and `kb add`
+    # register. load_config() reads only the file, so a second `discover --add`
+    # answered false for the KB the first one registered (#2204). Only an
+    # existing index is read: a plain discover on a fresh machine creates none.
+    if config.settings.index_path.exists():
+        for kb in discovered:
+            config = get_config_with_registered_kbs(config, name=kb.name)
 
     # Snapshot discovery before registration so output keeps its original status.
     data = {
@@ -242,11 +293,19 @@ def kb_discover(
     }
 
     added = 0
+    # Each KB this run registered, by row: its entry count, or why it was not
+    # indexed. Registering without indexing left every read answering "none"
+    # for files on disk (#1861), so --add indexes what it adds, as `init` does.
+    not_indexed: list[tuple[str, str]] = []
+    not_registered: list[tuple[str, str]] = []
+    indexed_counts: list[tuple[str, int]] = []
     if add:
+        from sqlalchemy.exc import SQLAlchemyError
+
         from ..exceptions import KBAlreadyExistsError
 
-        with cli_registry_context() as (_, _, _, registry):
-            for kb in discovered:
+        with cli_registry_context() as (_, _, svc, registry):
+            for kb, row in zip(discovered, data["discovered"], strict=True):
                 if not config.get_kb(kb.name):
                     try:
                         registry.add_kb(
@@ -257,14 +316,37 @@ def kb_discover(
                         )
                         added += 1
                     except KBAlreadyExistsError:
-                        pass  # Already registered, including duplicate discovered names.
+                        continue  # Already registered, including duplicate discovered names.
+                    except InvalidKBNameError as exc:
+                        # A discovered folder or kb.yaml can hold a name the
+                        # registry refuses, such as `My Notes`; one bad KB must
+                        # not stop the run before the KBs after it are tried.
+                        reason = str(exc)
+                        row["registration_error"] = reason
+                        not_registered.append((kb.name, reason))
+                        continue
                     except (PyriteError, ValueError) as exc:
                         _kb_error(exc, output_format)
+                    # The KB is registered; a failure here leaves only the index missing,
+                    # which the row, stderr and the exit code say (#1861).
+                    try:
+                        count = svc.index_kb(kb.name)
+                    except (PyriteError, OSError, SQLAlchemyError) as exc:
+                        logger.warning("Indexing failed for %s", kb.name, exc_info=True)
+                        reason = str(exc) or type(exc).__name__
+                        row["entries_indexed"] = 0
+                        row["indexing_error"] = reason
+                        not_indexed.append((kb.name, reason))
+                    else:
+                        row["entries_indexed"] = count
+                        indexed_counts.append((kb.name, count))
 
     # The requested write must finish before any presentation branch can return.
     formatted = _format_output(data, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
+        _warn_if_not_registered(not_registered)
+        _exit_if_not_indexed(not_indexed)
         return
 
     table = Table(title="Discovered Knowledge Bases")
@@ -273,18 +355,49 @@ def kb_discover(
     table.add_column("Path")
     table.add_column("Status")
 
-    for kb in discovered:
+    for kb, row in zip(discovered, data["discovered"], strict=True):
         existing = config.get_kb(kb.name)
         if existing:
-            status = "[yellow]Already registered[/yellow]"
+            status = Text.from_markup("[yellow]Already registered[/yellow]")
+        elif row.get("registration_error"):
+            status = markup_line("[red]Not registered:[/red] {}", row["registration_error"])
         else:
-            status = "[green]New[/green]"
-        table.add_row(kb.name, kb.kb_type, str(kb.path), status)
+            status = Text.from_markup("[green]New[/green]")
+        table.add_row(literal(kb.name), literal(kb.kb_type), literal(str(kb.path)), status)
 
     console.print(table)
 
     if added:
-        console.print(f"[green]Added {added} KB(s) to registry.[/green]")
+        console.print(markup_line("[green]Added {} KB(s) to registry.[/green]", added))
+    for kb_name, count in indexed_counts:
+        console.print(markup_line("Indexed {}: {} entries", kb_name, count))
+    _warn_if_not_registered(not_registered)
+    _exit_if_not_indexed(not_indexed)
+
+
+def _warn_if_not_registered(not_registered: list[tuple[str, str]]) -> None:
+    """Name each discovered KB the registry refused, and why, on stderr.
+
+    `discover --add` carries on with the KBs it can register (#2244 review).
+    """
+    for kb_name, error in not_registered:
+        emit(f"KB '{kb_name}' was not registered: {error}", err=True)
+
+
+def _exit_if_not_indexed(not_indexed: list[tuple[str, str]]) -> None:
+    """Name each KB `discover --add` registered but could not index, and the
+    command that indexes it; exit PARTIAL_EXIT, as `init` does (#526)."""
+    if not not_indexed:
+        return
+    from ..utils.errors import PARTIAL_EXIT
+
+    for kb_name, error in not_indexed:
+        emit(
+            f"KB '{kb_name}' was registered, but indexing it failed: {error}\n"
+            f"Run `pyrite index sync -k {kb_name}` to index it.",
+            err=True,
+        )
+    raise typer.Exit(PARTIAL_EXIT)
 
 
 @kb_app.command("validate")
@@ -303,12 +416,15 @@ def kb_validate(
     frontmatter, undeclared types, missing required fields and subdirectory
     mismatches. A KB name limits the report to that KB.
 
-    Exit code: 0 clean, 1 if any KB has structural errors or the index is
-    corrupt (STORAGE_ERROR: the check cannot be made), 2 if only
-    content-drift warnings. Suitable for CI gating — `pyrite kb validate
-    && deploy` blocks on structural errors; scripts that want to gate on
-    drift too can check for exit code 2.
+    Exit code: 0 clean, 1 if any KB has structural errors, ignored field
+    declarations (reserved names), or the index is corrupt (STORAGE_ERROR:
+    the check cannot be made), 2 if only content-drift warnings. Suitable
+    for CI gating — `pyrite kb validate && deploy` blocks on structural
+    errors; scripts that want to gate on drift too can check for exit code 2.
     """
+    from ..exceptions import public_text
+    from ..utils.kb_files import KB_YAML_REFUSALS
+
     config = load_config()
     require_kb(config, name, output_format=output_format)
 
@@ -344,6 +460,24 @@ def kb_validate(
     any_drift = False
     for kb in kbs:
         errors = kb.validate()
+
+        ignored_decls = []
+        if kb.path.is_dir():
+            try:
+                schema = kb.kb_schema
+            except KB_YAML_REFUSALS as exc:
+                # One KB's kb.yaml that cannot be read or loaded (KB_UNREADABLE,
+                # KB_CONFIG_INVALID, OUTSIDE_KB_ROOT) is that KB's structural error;
+                # the other KBs are still reported.
+                errors.append(f"{exc.error_code}: {public_text(exc)}")
+                schema = None
+            if schema and getattr(schema, "ignored_declarations", None):
+                ignored_decls = schema.ignored_declarations
+
+        if ignored_decls:
+            for decl in ignored_decls:
+                errors.append(decl["reason"])
+
         if errors:
             any_structural_errors = True
 
@@ -362,6 +496,7 @@ def kb_validate(
                 "name": kb.name,
                 "valid": len(errors) == 0,
                 "errors": errors,
+                "ignored_declarations": ignored_decls,
                 "undeclared_types": undeclared,
                 "missing_required_fields": missing_req,
                 "subdirectory_mismatches": sub_mismatch,
@@ -379,7 +514,7 @@ def kb_validate(
         output_format,
     )
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         if any_structural_errors:
             raise typer.Exit(1)
         if any_drift:
@@ -393,10 +528,10 @@ def kb_validate(
         )
 
     for kb_res in kb_results:
-        console.print(f"\n[bold]Validating {kb_res['name']}...[/bold]")
+        console.print(markup_line("\n[bold]Validating {}...[/bold]", kb_res["name"]))
         if kb_res["errors"]:
             for error in kb_res["errors"]:
-                console.print(f"  [red]✗[/red] {error}")
+                console.print(markup_line("  [red]✗[/red] {}", error))
         else:
             console.print("  [green]✓[/green] Configuration valid")
 
@@ -406,34 +541,47 @@ def kb_validate(
                 from ..services.kb_registry_service import KBRegistryService
 
                 count = KBRegistryService.count_entry_files(matching_kb)
-                console.print(f"  [green]✓[/green] {count} markdown files found")
+                console.print(markup_line("  [green]✓[/green] {} markdown files found", count))
 
         for row in kb_res["malformed_frontmatter"]:
             console.print(path_line("  [red]Malformed:[/red] ", row["path"]))
-            console.print(f"    {row['error']}", markup=False, highlight=False)
+            console.print(markup_line("    {}", row["error"]), markup=False, highlight=False)
 
         if kb_res["undeclared_types"]:
             console.print(
-                f"  [yellow]⚠ {len(kb_res['undeclared_types'])} undeclared entry type(s):[/yellow]"
+                markup_line(
+                    "  [yellow]⚠ {} undeclared entry type(s):[/yellow]",
+                    len(kb_res["undeclared_types"]),
+                )
             )
             for row in kb_res["undeclared_types"][:10]:
-                console.print(f"    • type='{row['type']}' ({row['count']} entries)")
+                console.print(
+                    markup_line("    • type='{}' ({} entries)", row["type"], row["count"])
+                )
         if kb_res["missing_required_fields"]:
             console.print(
-                f"  [yellow]⚠ {len(kb_res['missing_required_fields'])} "
-                "entries missing required fields:[/yellow]"
+                markup_line(
+                    "  [yellow]⚠ {} entries missing required fields:[/yellow]",
+                    len(kb_res["missing_required_fields"]),
+                )
             )
             for row in kb_res["missing_required_fields"][:10]:
-                console.print(f"    • {row['id']} (type={row['type']}): missing {row['missing']}")
+                console.print(
+                    markup_line(
+                        "    • {} (type={}): missing {}", row["id"], row["type"], row["missing"]
+                    )
+                )
         if kb_res["subdirectory_mismatches"]:
             console.print(
-                f"  [yellow]⚠ {len(kb_res['subdirectory_mismatches'])} "
-                "subdirectory mismatch(es):[/yellow]"
+                markup_line(
+                    "  [yellow]⚠ {} subdirectory mismatch(es):[/yellow]",
+                    len(kb_res["subdirectory_mismatches"]),
+                )
             )
             for row in kb_res["subdirectory_mismatches"][:10]:
                 console.print(
                     path_line(
-                        f"    • {row['id']} (type={row['type']}): expected '",
+                        markup_line("    • {} (type={}): expected '", row["id"], row["type"]),
                         row["declared_subdirectory"],
                         "/', found '",
                     )
@@ -477,7 +625,12 @@ def kb_create(
 
                 cli_error(str(e), error_code="VALIDATION_FAILED")
             console.print(
-                path_line(f"[green]Created ephemeral KB:[/green] {name} (TTL: {ttl}s) at ", kb.path)
+                path_line(
+                    markup_line(
+                        "[green]Created ephemeral KB:[/green] {} (TTL: {}s) at ", name, ttl
+                    ),
+                    kb.path,
+                )
             )
             return
 
@@ -490,8 +643,9 @@ def kb_create(
                 suggestion="Pass --path <dir>, or use --ephemeral.",
             )
 
+        # The folder is made by add_kb, inside the registration, so a refused
+        # or failed registration leaves no folder it made.
         resolved_path = path.expanduser().resolve()
-        resolved_path.mkdir(parents=True, exist_ok=True)
 
         try:
             registry.add_kb(
@@ -500,7 +654,9 @@ def kb_create(
                 kb_type=kb_type,
                 description=description,
             )
-            console.print(path_line(f"[green]Created KB:[/green] {name} at ", resolved_path))
+            console.print(
+                path_line(markup_line("[green]Created KB:[/green] {} at ", name), resolved_path)
+            )
         except (PyriteError, ValueError) as e:
             _kb_error(e)
 
@@ -540,34 +696,41 @@ def kb_reindex(
         data = {"name": kb_name, **result}
         formatted = _format_output(data, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             # Folders or files it could not reach: rows kept, named in the
             # output, and the exit says the reindex was not whole (#1546).
             exit_unless_whole(_could_not_reach(result), 1)
             return
 
-        console.print(f"[green]Reindexed:[/green] {kb_name}")
+        console.print(markup_line("[green]Reindexed:[/green] {}", kb_name))
         console.print(
-            f"  Added: {result['added']}, Updated: {result['updated']}, Removed: {result['removed']}"
+            markup_line(
+                "  Added: {}, Updated: {}, Removed: {}",
+                result["added"],
+                result["updated"],
+                result["removed"],
+            )
         )
         skipped = result.get("skipped", [])
         if skipped:
-            console.print(f"  [yellow]Non-regular: {len(skipped)} file(s) skipped[/yellow]")
+            console.print(
+                markup_line("  [yellow]Non-regular: {} file(s) skipped[/yellow]", len(skipped))
+            )
             for entry in skipped[:5]:
                 console.print(
-                    f"    {entry['path']}: {entry['reason']}",
+                    markup_line("    {}: {}", entry["path"], entry["reason"]),
                     markup=False,
                     highlight=False,
                 )
             if len(skipped) > 5:
-                console.print(f"    [dim]... and {len(skipped) - 5} more[/dim]")
+                console.print(markup_line("    [dim]... and {} more[/dim]", len(skipped) - 5))
         duplicates = result.get("duplicates", [])
         if duplicates:
             from .index_commands import _duplicate_lines
 
-            console.print(f"  [yellow]Duplicate ids: {len(duplicates)}[/yellow]")
+            console.print(markup_line("  [yellow]Duplicate ids: {}[/yellow]", len(duplicates)))
             for line in _duplicate_lines(duplicates):
-                console.print(f"    • {line}", markup=False, highlight=False)
+                console.print(markup_line("    • {}", line), markup=False, highlight=False)
         from .index_commands import _print_file_links
 
         _print_file_links(result)
@@ -601,33 +764,75 @@ def kb_health(
 
         formatted = _format_output(result, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
-        status = "[green]Healthy[/green]" if result["healthy"] else "[red]Unhealthy[/red]"
-        console.print(f"\n[bold]{kb_name}[/bold]: {status}")
+        status = Text.from_markup(
+            "[green]Healthy[/green]" if result["healthy"] else "[red]Unhealthy[/red]"
+        )
+        console.print(markup_line("\n[bold]{}[/bold]: {}", kb_name, status))
         console.print(
             path_line(
                 "  Path: ", result["path"], f" ({'exists' if result['path_exists'] else 'MISSING'})"
             )
         )
-        console.print(f"  Files: {result['file_count']}, Indexed entries: {result['entry_count']}")
-        console.print(f"  Last indexed: {result['last_indexed'] or 'never'}")
-        console.print(f"  Source: {result['source']}")
+        console.print(
+            markup_line(
+                "  Files: {}, Indexed entries: {}", result["file_count"], result["entry_count"]
+            )
+        )
+        console.print(markup_line("  Last indexed: {}", result["last_indexed"] or "never"))
+        console.print(markup_line("  Source: {}", result["source"]))
         for err in result.get("schema_errors", []):
             console.print(
-                f"  kb.yaml failed to load: {err['error']}", markup=False, highlight=False
+                markup_line("  kb.yaml failed to load: {}", err["error"]),
+                markup=False,
+                highlight=False,
             )
         if result.get("type_name_drift_total"):
             console.print(
-                f"  [yellow]Type name drift: {result['type_name_drift_total']} group(s); use --format json for spellings[/yellow]"
+                markup_line(
+                    "  [yellow]Type name drift: {} group(s); use --format json for spellings[/yellow]",
+                    result["type_name_drift_total"],
+                )
             )
         if result.get("unlisted_entry_files"):
             count = result["unlisted_entry_files"]
             noun = "entry file" if count == 1 else "entry files"
             console.print(
-                f"  [yellow]{count} {noun} the index does not list; `pyrite index health` names them[/yellow]"
+                markup_line(
+                    "  [yellow]{} {} the index does not list; `pyrite index health` names them[/yellow]",
+                    count,
+                    noun,
+                )
             )
+
+
+def _print_left_out(console, skipped: list[dict] | None) -> None:
+    """The changes a commit left uncommitted, each as ``path (reason)``
+    (docs/json-contracts.md, "KB commit answer")."""
+    if not skipped:
+        return
+    console.print(markup_line("[yellow]Left uncommitted:[/yellow] {}", len(skipped)))
+    for entry in skipped:
+        console.print(
+            path_line("  ", entry["path"], markup_line(" ({})", entry["reason"]), style="dim")
+        )
+
+
+class _CommitFailedError(PyriteError):
+    """The commit was asked for and git did not make it: a hook rejected it,
+    another commit held the index, staging failed, or a merge is in progress.
+    The message is the commit's own fixed text (git's is in the log)."""
+
+    error_code = "COMMIT_FAILED"
+
+
+class _CommitPathRefusedError(ValidationError):
+    """A caller's commit path was refused before anything was staged (absolute,
+    empty, a NUL byte, or leaving the KB); the message says which."""
+
+    error_code = "OUTSIDE_KB_ROOT"
 
 
 @kb_app.command("commit")
@@ -635,41 +840,70 @@ def kb_commit(
     kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
     message: str = typer.Option(..., "--message", "-m", help="Commit message"),
     paths: list[str] | None = typer.Option(
-        None, "--path", "-p", help="Specific file paths to commit"
+        None,
+        "--path",
+        "-p",
+        help="A KB-relative name to commit, with everything under it (repeatable; "
+        "every change of the KB if omitted). Literal, not a pattern",
     ),
     sign_off: bool = typer.Option(False, "--signoff", "-s", help="Add Signed-off-by line"),
-):
-    """Commit changes in a KB's git repository."""
-    from ..utils.errors import cli_error
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
+    """Commit changes in a KB's git repository.
 
-    with cli_context(kbs=(kb_name,), output_format="rich") as (config, db, svc):
+    The answer is the commit answer REST and MCP give (docs/json-contracts.md,
+    "KB commit answer"): files committed and skipped (each change left
+    out, with its reason). The exit code follows what happened (ADR-0046):
+    0 when every change was committed or there was nothing to commit, 3 when
+    a commit was made and a change was left out, 1 when changes were left out
+    and nothing could be committed, and 1 with the error shape when the
+    commit was refused or failed. A --path that names no change is left
+    out (no_change), so kb commit -p <unchanged file> alone exits 1.
+
+    JSON is the default. Pass --format text (also known as rich) for human output.
+    """
+    with cli_context(kbs=(kb_name,)) as (config, db, svc):
         from ..services.export_service import ExportService
 
-        export_svc = ExportService(config, db)
         try:
-            result = export_svc.commit_kb(
+            result = ExportService(config, db).commit_kb(
                 kb_name, message=message, paths=paths, sign_off=sign_off, run_hooks=True
             )
-            if result["success"]:
-                console.print(f"[green]Committed:[/green] {result['commit_hash'][:8]}")
-                console.print(f"  {result['files_changed']} file(s) changed")
-                if result.get("files"):
-                    for f in result["files"]:
-                        console.print(path_line("  ", f, style="dim"))
-            elif result.get("error") == "No changes to commit":
-                # Nothing to do is the asked-for end state, not a failure.
-                console.print("[yellow]No commit:[/yellow] No changes to commit")
-            else:
-                # A hook rejected it, staging failed, ...: the commit was asked for
-                # and did not happen (#526).
-                cli_error(
-                    result.get("error", "Unknown error"),
-                    error_code="COMMIT_FAILED",
-                )
-        except typer.Exit:
+        except NotAGitRepoError as e:
+            # The local CLI may show the KB's path; REST and MCP may not (#2054).
+            e.suggestion = e.local_suggestion
             raise
-        except Exception as e:
-            _kb_error(e)
+
+    skipped = result.get("skipped") or []
+    if result["success"]:
+
+        def rich(console, data: dict) -> None:
+            console.print(markup_line("[green]Committed:[/green] {}", data["commit_hash"][:8]))
+            console.print(markup_line("  {} file(s) changed", data["files_changed"]))
+            for f in data.get("files") or []:
+                console.print(path_line("  ", f, style="dim"))
+            _print_left_out(console, data.get("skipped"))
+
+        # A commit with a change left out did part of what was asked.
+        return Outcome.from_counts(1, len(skipped), result, rich=rich)
+
+    if result.get("error") == "No changes to commit" and "error_code" not in result:
+
+        def rich_none(console, data: dict) -> None:
+            console.print("[yellow]No commit:[/yellow] No changes to commit")
+            _print_left_out(console, data.get("skipped"))
+
+        # Nothing to commit is the asked-for end state (done); changes left
+        # out with nothing committed is none of what was asked (nothing).
+        return Outcome.from_counts(0, len(skipped), result, rich=rich_none)
+
+    # A path was refused (its code kept), a hook rejected the commit, the index
+    # was locked: the commit was asked for and did not happen (#526). The
+    # cause is the commit's error, whatever was also left out.
+    error = result.get("error", "Unknown error")
+    if result.get("error_code") == "OUTSIDE_KB_ROOT":
+        raise _CommitPathRefusedError(error)
+    raise _CommitFailedError(error)
 
 
 @kb_app.command("push")
@@ -685,11 +919,17 @@ def kb_push(
         export_svc = ExportService(config, db)
         try:
             result = export_svc.push_kb(kb_name, remote=remote, branch=branch)
+        except NotAGitRepoError as e:
+            # The local CLI may show the KB's path; REST and MCP may not (#2098).
+            from ..utils.errors import cli_error_from
+
+            e.suggestion = e.local_suggestion
+            cli_error_from(e)
         except Exception as e:
             _kb_error(e)
 
         if result["success"]:
-            console.print(f"[green]Pushed:[/green] {result['message']}")
+            console.print(markup_line("[green]Pushed:[/green] {}", result["message"]))
         else:
             from ..utils.errors import cli_error
 
@@ -707,8 +947,10 @@ def kb_gc():
 
         if removed:
             for name in removed:
-                console.print(f"  [red]Removed:[/red] {name}")
-            console.print(f"[green]Garbage collected {len(removed)} expired KB(s).[/green]")
+                console.print(markup_line("  [red]Removed:[/red] {}", name))
+            console.print(
+                markup_line("[green]Garbage collected {} expired KB(s).[/green]", len(removed))
+            )
         else:
             console.print("[dim]No expired ephemeral KBs found.[/dim]")
 
@@ -745,10 +987,10 @@ def schema_show(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
-    console.print(f"\n[bold]Schema for {kb_name}[/bold]")
+    console.print(markup_line("\n[bold]Schema for {}[/bold]", kb_name))
     types = result.get("types", {})
     if types:
         table = Table(title="Types")
@@ -759,11 +1001,11 @@ def schema_show(
         table.add_column("Subdirectory")
         for name, tdef in types.items():
             table.add_row(
-                name,
-                tdef.get("description", ""),
-                ", ".join(tdef.get("required", [])),
-                ", ".join(tdef.get("optional", [])),
-                tdef.get("subdirectory", ""),
+                literal(name),
+                literal(tdef.get("description", "")),
+                literal(", ".join(tdef.get("required", []))),
+                literal(", ".join(tdef.get("optional", []))),
+                literal(tdef.get("subdirectory", "")),
             )
         console.print(table)
     else:
@@ -771,10 +1013,10 @@ def schema_show(
 
     policies = result.get("policies", {})
     if policies:
-        console.print(f"\n  [bold]Policies:[/bold] {policies}")
+        console.print(markup_line("\n  [bold]Policies:[/bold] {}", policies))
     validation = result.get("validation", {})
     if validation:
-        console.print(f"  [bold]Validation:[/bold] {validation}")
+        console.print(markup_line("  [bold]Validation:[/bold] {}", validation))
 
 
 @schema_app.command("add-type")
@@ -814,17 +1056,12 @@ def schema_add_type(
     except (PyriteError, ValueError) as e:
         _kb_error(e, output_format)
 
-    if "error" in result:
-        from ..utils.errors import cli_error
-
-        cli_error(result["error"], output_format, error_code="VALIDATION_FAILED")
-
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
-    console.print(f"[green]Added type:[/green] {type_name} to {kb_name}")
+    console.print(markup_line("[green]Added type:[/green] {} to {}", type_name, kb_name))
 
 
 @schema_app.command("remove-type")
@@ -850,17 +1087,12 @@ def schema_remove_type(
     except (PyriteError, ValueError) as e:
         _kb_error(e, output_format)
 
-    if "error" in result:
-        from ..utils.errors import cli_error
-
-        cli_error(result["error"], output_format, error_code="VALIDATION_FAILED")
-
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
-    console.print(f"[green]Removed type:[/green] {type_name} from {kb_name}")
+    console.print(markup_line("[green]Removed type:[/green] {} from {}", type_name, kb_name))
 
 
 @schema_app.command("set")
@@ -896,7 +1128,9 @@ def schema_set(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
-    console.print(f"[green]Set schema:[/green] {result['type_count']} types in {kb_name}")
+    console.print(
+        markup_line("[green]Set schema:[/green] {} types in {}", result["type_count"], kb_name)
+    )

@@ -134,7 +134,7 @@ def repo(tmp_path: Path) -> Path:
 
 def _run(repo: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(repo), "--run", "-n", "2", *args],
+        [sys.executable, str(SCRIPT), "--root", str(repo), "--run", "--affected", "-n", "2", *args],
         capture_output=True,
         text=True,
         env={**os.environ, **env},
@@ -250,7 +250,17 @@ class TestStoppingTestAffected:
         for var in ("CI", "GITHUB_ACTIONS"):
             env.pop(var, None)
         holder = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "--root", str(repo), "--run", "-n", "2", "--force"],
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(repo),
+                "--run",
+                "--affected",
+                "-n",
+                "2",
+                "--force",
+            ],
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -351,7 +361,7 @@ class TestWithoutFcntl:
         assert "Traceback" not in out.stderr
 
     def test_run_goes_ahead_without_the_lock(self, repo):
-        out = self._run(repo, "--run", "-n", "2", "--force")
+        out = self._run(repo, "--run", "--affected", "-n", "2", "--force")
         assert out.returncode == 0, out.stderr
         assert "no fcntl" in out.stderr
         assert len(_calls()) == 1
@@ -750,3 +760,75 @@ class TestRealPytest:
         assert "1 passed" in out.stdout
         assert _stamps(plain) == []
         assert "no .venv" in out.stderr
+
+
+class TestBoundedScopeStamps:
+    """#2112 acceptance #5: a pass of the bounded set is stamped as its own
+    scope and never vouches for --affected or --full."""
+
+    @pytest.fixture
+    def bounded_repo(self, repo: Path) -> Path:
+        _write(
+            repo,
+            "tests/test_core.py",
+            "import pytest\n\n@pytest.mark.core\ndef test_core():\n    pass\n",
+        )
+        _git(repo, "add", "tests/test_core.py")
+        _git(repo, "commit", "-qm", "add core test")
+        # Now edit only pyrite/b.py on a fresh commit so bounded selects core
+        # while --affected also selects tests/test_b.py.
+        (repo / "pyrite" / "b.py").write_text("def func():\n    return 9\n")
+        _git(repo, "commit", "-qam", "edit b only")
+        return repo
+
+    def _run_default(self, repo: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(repo), "--run", "-n", "2", *args],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+    def test_bounded_pass_skips_repeat_bounded_but_never_covers_affected_or_full(
+        self, bounded_repo
+    ):
+        # 1. Default bounded pass runs core only (not test_b.py) and stamps it.
+        first = self._run_default(bounded_repo, "--files", "pyrite/b.py")
+        assert first.returncode == 0, first.stderr
+        assert len(_calls()) == 1
+        assert "left to CI:" in first.stderr
+        (stamp,) = _stamps(bounded_repo)
+        assert "tests/test_core.py::test_core" in stamp["selection"]
+        assert "tests/test_b.py" not in stamp["selection"]
+
+        # 2. Repeat bounded run on the same tree skips.
+        repeat = self._run_default(bounded_repo, "--files", "pyrite/b.py")
+        assert repeat.returncode == 0, repeat.stderr
+        assert len(_calls()) == 1
+        assert "skipping" in repeat.stderr
+
+        # 3. --affected needs tests/test_b.py, so the bounded stamp MUST NOT vouch for it.
+        affected = self._run_default(bounded_repo, "--affected", "--files", "pyrite/b.py")
+        assert affected.returncode == 0, affected.stderr
+        assert len(_calls()) == 2, "bounded pass wrongly skipped --affected"
+
+        # 4. --full needs the full suite, so the stamp MUST NOT vouch for it either.
+        full = self._run_default(bounded_repo, "--full")
+        assert full.returncode == 0, full.stderr
+        assert len(_calls()) == 3, "bounded/affected pass wrongly skipped --full"
+
+    def test_affected_pass_covers_subsequent_bounded_run(self, bounded_repo):
+        affected = self._run_default(bounded_repo, "--affected", "--files", "pyrite/b.py")
+        assert affected.returncode == 0, affected.stderr
+        assert len(_calls()) == 1
+        bounded = self._run_default(bounded_repo, "--files", "pyrite/b.py")
+        assert bounded.returncode == 0, bounded.stderr
+        assert len(_calls()) == 1, "--affected pass should cover its bounded subset"
+        assert "skipping" in bounded.stderr
+
+    def test_empty_selection_writes_no_stamp_and_does_not_cover_empty(self, repo):
+        # A repo with no core tests or pins selects 0 tests on a non-test edit.
+        # That empty pass must never write a 0-test stamp that skips later checks.
+        out = self._run_default(repo, "--files", "pyrite/b.py")
+        assert out.returncode == 0, out.stderr
+        assert _stamps(repo) == []

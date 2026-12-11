@@ -16,10 +16,12 @@ Separately, the embedding model loader never runs code shipped with a model,
 and never takes a bare model name as a path relative to the cwd.
 """
 
+import importlib.util
 import logging
 import os
 import re
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -338,18 +340,30 @@ class TestWorktreeFlow:
 # ── the model loader itself ──────────────────────────────────────────────
 
 
+def _fake_sentence_transformers(monkeypatch, model_class) -> None:
+    """Put a stand-in ``sentence_transformers`` in ``sys.modules`` (#2106).
+
+    The real package imports torch (369 MB per xdist worker); these tests
+    only check what reaches its constructor, so the loader's
+    ``from sentence_transformers import SentenceTransformer`` gets the fake
+    and nothing heavy is imported."""
+    module = types.ModuleType("sentence_transformers")
+    module.SentenceTransformer = model_class  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "sentence_transformers", module)
+
+
+@pytest.mark.embeddings
 class TestModelLoader:
     @pytest.fixture
     def fake_sentence_transformer(self, monkeypatch):
         """Record what reaches sentence-transformers instead of loading it."""
-        sentence_transformers = pytest.importorskip("sentence_transformers")
         calls: list[str] = []
 
         class FakeModel:
             def __init__(self, name, **kwargs):
                 calls.append(name)
 
-        monkeypatch.setattr(sentence_transformers, "SentenceTransformer", FakeModel)
+        _fake_sentence_transformers(monkeypatch, FakeModel)
         return calls
 
     def test_a_bare_name_that_is_also_a_directory_under_the_cwd_is_refused(
@@ -383,7 +397,9 @@ class TestModelLoader:
         assert MARKER_MODULE not in sys.modules
 
     def test_the_loader_never_enables_custom_code(self, monkeypatch):
-        sentence_transformers = pytest.importorskip("sentence_transformers")
+        # The loader quiets transformers' logging around the constructor.
+        if importlib.util.find_spec("transformers") is None:
+            pytest.skip("transformers is not installed")
         from pyrite.services import embedding_service
 
         seen: list[dict] = []
@@ -392,7 +408,7 @@ class TestModelLoader:
             def __init__(self, name, **kwargs):
                 seen.append({"name": name, **kwargs})
 
-        monkeypatch.setattr(sentence_transformers, "SentenceTransformer", FakeModel)
+        _fake_sentence_transformers(monkeypatch, FakeModel)
         embedding_service._load_model("all-MiniLM-L6-v2")
         assert seen and seen[0].get("trust_remote_code") is False
 

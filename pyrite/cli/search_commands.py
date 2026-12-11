@@ -9,9 +9,10 @@ import os
 import re
 
 import typer
-from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
+from ..arguments import SEARCH_LIMIT
 from ..config import load_config
 from ..exceptions import (
     PyriteError,
@@ -29,8 +30,17 @@ from ..services.read_shaping import (
     unmatched_search_fields,
 )
 from ..utils.errors import exit_unless_whole
-from .context import ROW_COUNT_MAX, get_config_with_registered_kbs, require_kb
-from .output import cli_console, print_rich_entry_warnings, validate_output_format
+from .arguments import typer_bounds
+from .context import get_config_with_registered_kbs, require_kb
+from .output import (
+    _iso_date,
+    cli_console,
+    emit,
+    literal,
+    markup_line,
+    print_rich_entry_warnings,
+    validate_output_format,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,16 +58,18 @@ def _warn_if_stale(config, db, kb_name: str | None) -> None:
     never break a search). Scoped to ``kb_name`` when the caller passed ``-k``.
     """
     try:
-        from ..services.kb_service import KBService
+        from .context import stale_kb_names
 
-        stale = KBService(config, db).stale_kbs(kb_name)
+        stale = stale_kb_names(config, db, [kb_name] if kb_name else None)
         if not stale:
             return
-        kbs = ", ".join(stale)
         err_console.print(
-            f"[yellow]Warning:[/yellow] index may be stale for: {kbs} "
-            f"(a file on disk is newer than the index). Results could be out "
-            f"of date — run [cyan]pyrite index sync[/cyan] to refresh."
+            markup_line(
+                "[yellow]Warning:[/yellow] index may be stale for: {} (a file on disk is "
+                "newer than the index). Results could be out of date — run "
+                "[cyan]pyrite index sync[/cyan] to refresh.",
+                ", ".join(stale),
+            )
         )
     except Exception:
         logger.debug("Staleness probe failed; continuing with search", exc_info=True)
@@ -84,8 +96,12 @@ def register_search_command(app: typer.Typer):
             help=("Remove this type from the results; repeat to exclude several"),
         ),
         tag: str | None = typer.Option(None, "--tag", help="Filter by tag"),
-        date_from: str | None = typer.Option(None, "--from", help="Events from date (YYYY-MM-DD)"),
-        date_to: str | None = typer.Option(None, "--to", help="Events until date (YYYY-MM-DD)"),
+        date_from: str | None = typer.Option(
+            None, "--from", callback=_iso_date, help="Events from date (YYYY-MM-DD)"
+        ),
+        date_to: str | None = typer.Option(
+            None, "--to", callback=_iso_date, help="Events until date (YYYY-MM-DD)"
+        ),
         fips: str | None = typer.Option(
             None, "--fips", help="Filter by county FIPS code (e.g. 12086)"
         ),
@@ -102,7 +118,7 @@ def register_search_command(app: typer.Typer):
             ),
         ),
         limit: int = typer.Option(
-            20, "--limit", "-n", min=1, max=ROW_COUNT_MAX, help="Max results"
+            20, "--limit", "-n", **typer_bounds(SEARCH_LIMIT), help="Max results"
         ),
         mode: str = typer.Option(
             None, "--mode", "-m", help="Search mode: keyword, semantic, hybrid"
@@ -327,18 +343,22 @@ def register_search_command(app: typer.Typer):
                 # corrupts --format json on stdout.
                 # escape(): a warning names `pip install pyrite[semantic]`, and
                 # Rich reads `[semantic]` as a style tag and prints nothing there.
-                err_console.print(f"[yellow]warning:[/yellow] {escape(warning)}", soft_wrap=True)
+                err_console.print(
+                    markup_line("[yellow]warning:[/yellow] {}", warning), soft_wrap=True
+                )
 
             if debug and search_trace is not None:
                 # Trace goes to stderr so it never corrupts --format json on stdout.
                 err_console.print(
-                    "[dim]trace:[/dim] "
-                    f"mode={search_trace.get('requested_mode')} "
-                    f"actual={search_trace.get('actual_mode')} "
-                    f"reason={search_trace.get('reason') or '-'} "
-                    f"results={search_trace.get('result_count')} "
-                    f"latency_ms={search_trace.get('latency_ms')} "
-                    f"relaxed={search_trace.get('relaxed')}"
+                    markup_line(
+                        "[dim]trace:[/dim] mode={} actual={} reason={} results={} latency_ms={} relaxed={}",
+                        search_trace.get("requested_mode"),
+                        search_trace.get("actual_mode"),
+                        search_trace.get("reason") or "-",
+                        search_trace.get("result_count"),
+                        search_trace.get("latency_ms"),
+                        search_trace.get("relaxed"),
+                    )
                 )
 
             # `fields_list` is what the caller asked for (--fields or the variable):
@@ -356,9 +376,11 @@ def register_search_command(app: typer.Typer):
                         output_format,
                         fields=fields_list,
                     )
-                    typer.echo(content)
+                    emit(content, output_format)
                 else:
                     console.print("[yellow]No results found.[/yellow]")
+                    if "hint" in response:
+                        console.print(literal(response["hint"]), soft_wrap=True)
                 return
 
             # Apply field projection. One rule for every read surface (#193).
@@ -384,7 +406,7 @@ def register_search_command(app: typer.Typer):
                     from .output import note_entry_warnings
 
                     note_entry_warnings(resp_data)
-                typer.echo(content)
+                emit(content, output_format)
                 return
 
             if fields_list:
@@ -408,21 +430,24 @@ def register_search_command(app: typer.Typer):
                 date = r.get("date", "")[:10] if r.get("date") else ""
                 raw_snippet = r.get("snippet", "") or ""
                 snippet = (raw_snippet[:97] + "...") if len(raw_snippet) > 100 else raw_snippet
-                parts = re.split(r"(</?mark>)", snippet)
-                snippet = "".join(
-                    "[bold]" if p == "<mark>" else "[/bold]" if p == "</mark>" else escape(p)
-                    for p in parts
-                )
+                # The index marks matches with <mark>; everything else is content.
+                shown = Text()
+                marked = False
+                for part in re.split(r"(</?mark>)", snippet):
+                    if part in ("<mark>", "</mark>"):
+                        marked = part == "<mark>"
+                    else:
+                        shown.append_text(literal(part, "bold" if marked else ""))
+                snippet = shown
                 raw_title = r.get("title", "") or ""
                 title = (raw_title[:37] + "...") if len(raw_title) > 40 else raw_title
-                title = escape(title)
                 cells = [
-                    r.get("kb_name", ""),
-                    r.get("id", ""),
-                    r.get("entry_type", ""),
-                    title,
+                    literal(r.get("kb_name", "")),
+                    literal(r.get("id", "")),
+                    literal(r.get("entry_type", "")),
+                    literal(title),
                 ]
-                table.add_row(*cells, *([date] if show_date else []), snippet)
+                table.add_row(*cells, *([literal(date)] if show_date else []), literal(snippet))
 
             console.print(table)
             print_rich_entry_warnings(console, {"results": results})
@@ -438,11 +463,8 @@ def register_search_command(app: typer.Typer):
             cli_error(
                 str(e),
                 output_format,
-                error_code="QUERY_SYNTAX",
-                suggestion=(
-                    "quote tokens containing - : . yourself when your query "
-                    "uses AND/OR/NOT or phrase quotes"
-                ),
+                error_code=e.error_code,
+                suggestion=e.suggestion or e.quoting_suggestion,
                 retryable=False,
             )
         except StorageError as e:
@@ -454,6 +476,25 @@ def register_search_command(app: typer.Typer):
             # corrupt index from a bad query from a locked DB — the one-line
             # messages below are not enough to troubleshoot from.
             logger.debug("Index search failed for query %r", query, exc_info=True)
+            if isinstance(e, ValidationError):
+                # A refused request (an unknown --mode) is not an index
+                # failure: falling back to file search answered a question
+                # the caller did not ask, with exit 0 (#1006). Refuse on
+                # every format in the standard error shape (#1969): the
+                # ad-hoc object below is off-contract for a classified
+                # error. cli_error carries the shape for the other formats;
+                # YAML goes through the format's own serializer, as this
+                # command's results do, because cli_error prints JSON
+                # under --format yaml.
+                from ..utils.errors import build_error, cli_error
+
+                if output_format == "yaml":
+                    from ..formats import format_response
+
+                    payload = build_error(str(e), "VALIDATION_FAILED", retryable=False)
+                    emit(format_response(payload, output_format)[0], output_format)
+                    raise typer.Exit(1)
+                cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             if output_format != "rich":
                 import json
 
@@ -469,15 +510,9 @@ def register_search_command(app: typer.Typer):
                     )
                 )
                 raise typer.Exit(1)
-            if isinstance(e, ValidationError):
-                # A refused request (an unknown --mode) is not an index
-                # failure: falling back to file search answered a question the
-                # caller did not ask, with exit 0 (#1006). Refuse on every
-                # format, as the machine formats already did.
-                from ..utils.errors import cli_error
-
-                cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
-            console.print(f"[red]Search error ({type(e).__name__}):[/red] {e}")
+            console.print(
+                markup_line("[red]Search error ({}):[/red]", type(e).__name__), literal(e)
+            )
             console.print("[dim]Falling back to file search...[/dim]")
             _warn_fields_not_applied(fields)
             _search_files(config, query, kb_name, entry_types, exclude_types, limit)
@@ -546,10 +581,7 @@ def _error_fields(exc: PyriteError) -> dict:
         return build_error(
             str(exc),
             exc.error_code,
-            suggestion=(
-                "quote tokens containing - : . yourself when your query "
-                "uses AND/OR/NOT or phrase quotes"
-            ),
+            suggestion=exc.suggestion or exc.quoting_suggestion,
         )
     if isinstance(exc, QueryTooLongError):
         return build_error(str(exc), exc.error_code, suggestion="shorten the query")
@@ -755,15 +787,21 @@ def _run_batch(
                 results = response.pop("results")
                 for warning in warnings:
                     err_console.print(
-                        f"[yellow]warning:[/yellow] query {position}: {escape(warning)}",
+                        markup_line("[yellow]warning:[/yellow] query {}: {}", position, warning),
                         soft_wrap=True,
                     )
                 if trace is not None:
                     err_console.print(
-                        f"[dim]trace:[/dim] query {position}: "
-                        f"mode={trace.get('requested_mode')} actual={trace.get('actual_mode')} "
-                        f"reason={trace.get('reason') or '-'} results={trace.get('result_count')} "
-                        f"latency_ms={trace.get('latency_ms')} relaxed={trace.get('relaxed')}"
+                        markup_line(
+                            "[dim]trace:[/dim] query {}: mode={} actual={} reason={} results={} latency_ms={} relaxed={}",
+                            position,
+                            trace.get("requested_mode"),
+                            trace.get("actual_mode"),
+                            trace.get("reason") or "-",
+                            trace.get("result_count"),
+                            trace.get("latency_ms"),
+                            trace.get("relaxed"),
+                        )
                     )
                 results, missing = _shape_rows(results, row_fields, asked, include_body)
                 if missing:
@@ -799,23 +837,31 @@ def _print_batch(data: dict, output_format: str) -> None:
     if output_format != "rich":
         from ..formats import format_response
 
-        typer.echo(format_response(data, output_format)[0])
+        emit(format_response(data, output_format)[0], output_format)
         return
     for position, slot in enumerate(data["searches"], start=1):
         query_str = _safe_rich(slot.get("query"))
-        console.print(f"[bold]{position}. {escape(query_str)}[/bold]")
+        console.print(markup_line("[bold]{}. {}[/bold]", position, query_str))
         if "error" in slot:
             err_code = _safe_rich(slot.get("error_code", ""))
             err_msg = _safe_rich(slot.get("error", ""))
-            console.print(f"  [red]{escape(err_code)}:[/red] {escape(err_msg)}")
+            console.print(markup_line("  [red]{}:[/red] {}", err_code, err_msg))
             continue
         if not slot["results"]:
             console.print("  [yellow]No results found.[/yellow]")
+            if "hint" in slot:
+                console.print(
+                    Text.assemble("  ", literal(_safe_rich(slot["hint"]))), soft_wrap=True
+                )
         for r in slot["results"]:
             kb = _safe_rich(r.get("kb_name", ""))
             rid = _safe_rich(r.get("id", ""))
             title = _safe_rich(r.get("title", ""))
-            console.print(f"  [cyan]{escape(kb)}[/cyan] [dim]{escape(rid)}[/dim] {escape(title)}")
+            console.print(
+                Text.assemble(
+                    "  ", literal(kb, "cyan"), " ", literal(rid, "dim"), " ", literal(title)
+                )
+            )
         print_rich_entry_warnings(console, slot)
 
 
@@ -861,7 +907,7 @@ def _search_files(
         console.print("[yellow]No knowledge bases configured.[/yellow]")
         return
 
-    console.print(f"[dim]Searching for '{query}'...[/dim]")
+    console.print(markup_line("[dim]Searching for '{}'...[/dim]", query))
 
     from ..services.file_search import search_kb_files
 
@@ -894,7 +940,9 @@ def _search_files(
     table.add_column("Title")
 
     for kb_name, entry, _path in results:
-        table.add_row(kb_name, entry.id, entry.entry_type, entry.title)
+        table.add_row(
+            literal(kb_name), literal(entry.id), literal(entry.entry_type), literal(entry.title)
+        )
 
     console.print(table)
     exit_unless_whole(unreadable, scanned)

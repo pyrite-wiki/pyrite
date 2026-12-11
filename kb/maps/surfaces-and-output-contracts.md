@@ -52,6 +52,42 @@ under [[design]] (P8, P9).
     tools); the rest is marked experimental; a doc that teaches a command runs
     as its test. **proposed** `kb/designs/alpha-supported-surface.md`; [[design]]
     P9. The CLI contract is alpha (#303).
+11. A bounded argument is declared once. See "Bounded arguments" below.
+    **decided, partly built** (#2046; the maintainer's decisions of
+    2026-12-02).
+
+## Bounded arguments
+
+A bounded argument limits what it accepts: a numeric range, a closed choice
+set, a value format, a string length or a list's item count. The same
+argument usually reaches one operation through the CLI, MCP and REST, and
+each surface used to declare the bound itself, so a limit added on one was
+missing on the others (#2046, #1541).
+
+- **One declaration.** The bound is an `Arg` in `pyrite/arguments.py`
+  (`SEARCH_LIMIT`, for example). A plugin builds its own `Arg`s from the same
+  class; the module is plugin-facing and alpha (ADR-0040).
+- **Each surface derives its own.** MCP splats `ARG.json_schema("mcp")` into
+  the property; REST splats `query_bounds(ARG)` into `Query`/`Field`, or
+  annotates with `choice_type(ARG)` (`pyrite/server/arguments.py`); the CLI
+  splats `typer_bounds(ARG)` into `typer.Option` (`pyrite/cli/arguments.py`).
+- **Each surface keeps its own refusal.** Click's usage error (exit 2,
+  ADR-0046), the MCP SDK's schema check, FastAPI's 422. The spec decides the
+  value, never the shape (`docs/json-contracts.md`; #1508 and #1987 are the
+  shape work).
+- **Which surface may differ, and why.** One value everywhere is the default.
+  A surface may differ when that serves its own primary user (P10): the CLI is
+  complete by default and bounds a row count only at `ROW_COUNT_MAX`, SQLite's
+  integer maximum; MCP reads are bounded for agents' context ([[adr-0034]]);
+  REST pages for coding agents. A difference is written in the same entry
+  (`per_surface={"cli": {"max": ...}}`), and the entry must say `why`. A bound
+  that one surface has and another lacks is allowed, not required to be
+  listed in a parity map: the guard enforces where a bound comes from, not
+  that every surface has one.
+- **Not covered.** A choice set that comes from a KB's own `kb.yaml`
+  (`search --status`) is dynamic per KB and is validated by the service
+  against the KB's schema. Python API callers of a service bypass all three
+  surfaces; service-level checks stay where they are.
 
 ## Invariants a test could check
 
@@ -68,12 +104,72 @@ under [[design]] (P8, P9).
   ([[adr-0037]] section 3).
 - Concealment answers are byte-identical to not-found on every surface
   ([[adr-0037]] section 4).
+- No surface writes a bound keyword of its own (typer `min`/`max`, pydantic
+  `ge`/`le`/`pattern`/`Literal`, JSON Schema `minimum`/`maximum`/`enum`/...):
+  it splats the adapter of an `Arg`. The sites that predate #2046 are a
+  shrink-only allowlist (`tests/test_argument_bounds_have_one_source.py`).
 
 ## ADRs in reading order
 
 [[adr-0007]], [[adr-0034]], [[adr-0037]] (sections 3 and 4), [[adr-0006]],
 [[adr-0010]], [[adr-0036]], [[adr-0023]]; the alpha supported-surface entry
 (proposed). Withdrawn: [[adr-0031]]. History only: [[adr-0018]].
+
+## Adding a surface
+
+### CLI command
+
+1. Put the command in its `pyrite/cli/*_commands.py` module. Existing Typer
+   groups already have a parent. Mount a new core group with `app.add_typer()`
+   in `pyrite/cli/__init__.py`. For a new root command, follow
+   `register_search_command(app)` or `register_entry_commands(app)`. A plugin
+   supplies groups through `get_cli_commands()` in `pyrite/plugins/protocol.py`.
+2. Invoke the command by its public name in a CLI test. An unmounted command
+   never enters the registry, so the inventory cannot discover it. Once
+   registered, it must have exactly one effect classification in
+   `tests/test_requested_effect_exit_code.py`. That test also rejects stale
+   classifications.
+3. Exercise a refusal through the CLI as well as a successful invocation.
+   Follow the exit codes and JSON error envelope in `docs/json-contracts.md`.
+   `PyriteCLIGroup` in `pyrite/utils/errors.py` renders the shared errors.
+   `tests/test_cli_errors.py` covers the renderer. The command's own test
+   covers its inputs and output.
+
+### MCP tool
+
+1. Add the core schema to `READ_TOOLS`, `WRITE_TOOLS` or `ADMIN_TOOLS` in
+   `pyrite/server/tool_schemas.py`. Implement `PyriteMCPServer._<tool_name>`
+   in `pyrite/server/mcp_server.py`. Registration looks up that exact method.
+   `tests/test_mcp_tiers.py` constructs the live servers at each tier.
+2. Pick the tier the operation requires. The dispatcher gets it from
+   registration. `pyrite/services/access_policy.py` defines the corresponding
+   KB actions. If an admin operation writes no KB file and should work on a
+   read-only KB, check the narrowly defined `_READ_ONLY_KB_SAFE` cases and
+   `tests/test_mcp_write_check_refuses_read_only_kbs.py`. Check whether the
+   schema or handler places the tool in the KB access cases derived by
+   `tests/characterization/surfaces.py`. Account for a tool outside those
+   cases with a reason. `test_surface_completeness.py` checks that coverage
+   and pins the live tool count.
+3. Update the core tool names and count in the `README.md` tier table.
+   `tests/test_readme_mcp_tool_table.py` compares it with the schemas and
+   verifies that `docs/getting-started.md` points to the generated counts.
+   `tests/test_mcp_help_tool_counts.py` compares the actual `pyrite mcp --help`
+   with the registry, including plugin tools.
+
+### REST endpoint
+
+1. Define the operation on the appropriate `APIRouter` under
+   `pyrite/server/endpoints/`. For a new router, import it into
+   `pyrite/server/endpoints/__init__.py` and put it in `all_routers`.
+   `pyrite/server/api.py` mounts those routers under `/api`. Put fixed paths
+   before competing dynamic paths, as for `/kbs/ephemeral` and
+   `/kbs/{kb_name}`. Exercise the actual URL so a missing mount or the wrong
+   route order fails the endpoint's own test.
+2. Add the operation's access requirement and test it through the mounted
+   app. `tests/test_api_authorization_coverage.py` checks mutating routes
+   with a read-tier caller. `tests/characterization/test_surface_completeness.py`
+   checks the live route count and the characterized or explicitly excluded
+   operations in `tests/characterization/surfaces.py`.
 
 ## Where the code starts
 
@@ -94,9 +190,18 @@ Components [[rest-api]], [[mcp-server]], [[mcp-tool-schemas]], [[cli-system]],
 `tests/characterization/goldens/error_bodies.json`),
 `tests/test_mcp_refusal_error_codes.py`, `tests/test_cli_errors.py`,
 `tests/test_readme_mcp_tool_table.py`, `tests/test_mcp_help_tool_counts.py`
-(the last two pin README counts; no ADR states them).
+(the last two pin README counts; no ADR states them),
+`tests/test_argument_bounds_have_one_source.py` and `tests/test_arguments_spec.py`
+(bounded arguments), `tests/test_cli_numeric_options_declare_a_range.py`
+(every numeric CLI option refuses outside a range, #1541).
 
 ## Known gaps
+
+- Most bounded arguments still declare their bounds per surface: the
+  guard's `ALLOWLIST` holds them (182 rows when #2046 slice 0 landed), and
+  #2046 slices a-g migrate them. The guard does not see a choice set declared
+  by a Python `Enum` annotation on a typer parameter or by a `callback=`
+  validator.
 
 - REST emits several error body shapes until the endpoint conversions of
   [[adr-0037]] themes 3b and 3c land. Theme 2 was to correct

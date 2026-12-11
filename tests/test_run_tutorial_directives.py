@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
+import sys
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parent.parent
-DOC = REPO / "docs" / "tutorials" / "pyrite-in-20-minutes.md"
 KNOWN_DIRECTIVES = {"expect-ids", "expect-text", "expect-exit", "seed", "health-kb"}
 # Caches pytest and pytest-cov write into the repository root during a run.
 # Hypothesis is not one: the root conftest moves its home out of the checkout.
@@ -126,26 +127,62 @@ class TestStandInForTheClone:
         ]
 
 
-@pytest.fixture(scope="module")
-def items(runner):
-    return runner.extract_items(DOC)
+#: Every tutorial page CI and `scripts/release.py` run with the runner, in the
+#: order both run them (#1666). The page checks below are parametrised over
+#: this one list, and `TestTheListIsWhatCiAndReleaseRun` holds it to what the
+#: workflow and the release script actually run. docs/getting-started.md is
+#: run too, as the runner's default document; it predates the directives.
+TUTORIAL_PAGES = (
+    "docs/tutorials/pyrite-in-20-minutes.md",
+    "docs/tutorials/agentic-development.md",
+    "docs/tutorials/a-wiki-in-20-minutes.md",
+)
+
+#: How many `seed` directives each page has: one per step only an agent can do.
+SEEDS = {
+    "docs/tutorials/pyrite-in-20-minutes.md": 0,
+    "docs/tutorials/agentic-development.md": 1,
+    # Schema, populate and the agent tick (#1666); the loop step is not seeded.
+    "docs/tutorials/a-wiki-in-20-minutes.md": 3,
+}
+
+#: Keyword searches a page may run without `expect-ids` after them. The
+#: 20-minute page's first "andon" demo is repeated under an assertion in Act one.
+UNASSERTED_SEARCHES = {
+    "docs/tutorials/pyrite-in-20-minutes.md": ['pyrite search "andon" -k tps --fields id,title'],
+}
 
 
-class TestTheTwentyMinuteTutorial:
-    def test_every_directive_is_one_the_runner_knows(self, items):
-        directives = [text for kind, text in items if kind == "directive"]
+def _items(runner, page):
+    return runner.extract_items(REPO / page)
+
+
+@pytest.mark.parametrize("page", TUTORIAL_PAGES)
+class TestEveryRunTutorialPage:
+    """The checks every page CI runs must pass, from one list (#1666, P8)."""
+
+    def test_every_directive_is_one_the_runner_knows(self, runner, page):
+        directives = [text for kind, text in _items(runner, page) if kind == "directive"]
         assert directives, "the tutorial promises results; the runner is what checks them"
         for text in directives:
             assert text.split()[0] in KNOWN_DIRECTIVES, text
 
-    def test_the_seed_fixture_exists_and_is_entries(self, items):
+    def test_every_seed_fixture_exists_and_is_entries(self, runner, page):
+        items = _items(runner, page)
         seeds = [t.split() for k, t in items if k == "directive" and t.startswith("seed ")]
-        assert len(seeds) == 1
-        fixture = REPO / seeds[0][1]
-        assert list(fixture.rglob("*.md")), f"{fixture} has no entries to seed"
+        assert len(seeds) == SEEDS[page]
+        for seed in seeds:
+            fixture = REPO / seed[1]
+            assert list(fixture.rglob("*.md")) or list(fixture.rglob("kb.yaml")), (
+                f"{fixture} has no entries to seed"
+            )
 
-    def test_every_search_the_tutorial_promises_names_the_entries_it_finds(self, items):
-        """A search block with no `expect-ids` after it proves only that it exits 0."""
+    def test_every_search_the_tutorial_promises_names_the_entries_it_finds(self, runner, page):
+        """A search block with no `expect-ids` after it proves only that it exits 0.
+
+        A `--mode semantic` search is left out: it needs a model CI does not have.
+        """
+        items = _items(runner, page)
         unasserted = []
         for index, (kind, text) in enumerate(items):
             if kind != "block" or "pyrite search" not in text or "--mode semantic" in text:
@@ -153,17 +190,36 @@ class TestTheTwentyMinuteTutorial:
             follows = items[index + 1] if index + 1 < len(items) else ("", "")
             if follows[0] != "directive" or not follows[1].startswith("expect-ids"):
                 unasserted.append(text.strip().splitlines()[0])
-        # Allowed: the first keyword demo ("andon", which Act one repeats under an
-        # assertion) and the semantic-only block (needs a model CI does not have).
-        assert unasserted == ['pyrite search "andon" -k tps --fields id,title'], unasserted
+        assert unasserted == UNASSERTED_SEARCHES.get(page, []), unasserted
 
-    def test_ci_and_the_release_script_run_it(self):
+    def test_no_block_it_runs_has_an_and_list(self, runner, page):
+        for block in runner.extract_blocks(REPO / page):
+            if not runner.should_skip(block):
+                runner.assert_no_and_lists(block)
+
+    def test_ci_and_the_release_script_run_it(self, page):
         ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
         release = (REPO / "scripts" / "release.py").read_text()
-        assert "run_tutorial.sh docs/tutorials/pyrite-in-20-minutes.md" in ci
-        assert "docs/tutorials/pyrite-in-20-minutes.md" in release
-        assert "run_tutorial.sh docs/tutorials/agentic-development.md" in ci
-        assert "docs/tutorials/agentic-development.md" in release
+        assert f"run_tutorial.sh {page}" in ci
+        assert f'"{page}"' in release
+
+
+class TestTheListIsWhatCiAndReleaseRun:
+    """A page CI or the release script stops running, or starts running without
+    the page checks, fails here."""
+
+    def test_ci_runs_exactly_the_listed_pages_in_order(self):
+        ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+        ran = re.findall(r"run_tutorial\.sh (docs/\S+\.md)", ci)
+        assert tuple(ran) == TUTORIAL_PAGES
+
+    def test_the_release_script_runs_exactly_the_listed_pages_in_order(self):
+        sys.path.insert(0, str(REPO / "scripts"))
+        try:
+            import release
+        finally:
+            sys.path.pop(0)
+        assert release.TUTORIAL_PAGES == TUTORIAL_PAGES
 
 
 class TestSearchesAreAssertedOneByOne:
@@ -231,11 +287,7 @@ class TestAndListsAreRefused:
         assert result.returncode == 0 and "ran" in result.stdout
 
     def test_the_pages_the_runner_runs_have_none(self, runner):
-        for doc in (
-            REPO / "docs" / "getting-started.md",
-            REPO / "docs" / "tutorials" / "pyrite-in-20-minutes.md",
-            REPO / "docs" / "tutorials" / "agentic-development.md",
-        ):
+        for doc in (REPO / "docs" / "getting-started.md", *(REPO / p for p in TUTORIAL_PAGES)):
             for block in runner.extract_blocks(doc):
                 if not runner.should_skip(block):
                     runner.assert_no_and_lists(block)

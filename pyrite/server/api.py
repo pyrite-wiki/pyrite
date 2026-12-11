@@ -81,6 +81,18 @@ def _anonymized_key_func(request: Request) -> str:
     return client_key(request)
 
 
+def principal_rate_key(request: Request) -> str:
+    """Rate-limit key per principal: a signed-in user's own budget,
+    whatever address the requests come from; any other caller (an API key,
+    the anonymous visitor, auth off) is keyed by its client network, as
+    ``_anonymized_key_func`` keys it. Read from what ``verify_api_key``
+    recorded, which runs before a route's handler (and its limit check)."""
+    auth_user = getattr(request.state, "auth_user", None)
+    if isinstance(auth_user, dict) and auth_user.get("id") is not None:
+        return f"user:{auth_user['id']}"
+    return _anonymized_key_func(request)
+
+
 # =============================================================================
 # Dependencies (imported by endpoint modules)
 #
@@ -594,10 +606,10 @@ async def verify_api_key(
     from starlette.concurrency import run_in_threadpool
 
     from .credentials import (
-        SESSION_COOKIE,
         Outcome,
         needs_threadpool,
         presented_credential,
+        refusal_headers,
         resolve_credential,
     )
 
@@ -622,21 +634,19 @@ async def verify_api_key(
             request.state.auth_user = ctx["user"]
         return
 
-    headers = None
     if resolution.outcome is Outcome.NONE:
         if config.settings.auth.enabled and config.settings.auth.anonymous_tier:
             request.state.api_role = config.settings.auth.anonymous_tier
             # Not an operator key: per-KB roles apply (a private KB is hidden).
             request.state.anonymous = True
             return
-    elif resolution.failed_cookie:
-        # Presented and not verified: refused below whatever the anonymous
-        # tier says. A stale cookie is also cleared.
-        clear = Response()
-        clear.delete_cookie(key=SESSION_COOKIE, path="/")
-        headers = {"set-cookie": clear.headers["set-cookie"]}
 
-    raise HTTPException(status_code=401, detail="Invalid or missing API key", headers=headers)
+    # NONE without an anonymous tier, or presented and not verified (refused
+    # whatever the anonymous tier says). A failing cookie is also cleared:
+    # credentials.refusal_headers, the one copy of that rule.
+    raise HTTPException(
+        status_code=401, detail="Invalid or missing API key", headers=refusal_headers(resolution)
+    )
 
 
 def requires_tier(tier: str):

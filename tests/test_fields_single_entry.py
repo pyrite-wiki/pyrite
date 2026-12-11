@@ -17,6 +17,7 @@ from typer.testing import CliRunner
 from pyrite.cli import app
 from pyrite.formats import format_response
 from pyrite.services.read_shaping import project_fields
+from pyrite.storage.index import IndexManager
 
 FIELDS = ["status", "missing"]
 ENTRY = {
@@ -70,18 +71,27 @@ def test_get_projects_in_every_format(fmt, console_width):
         assert list(csv.reader(io.StringIO(out)))[0] == ["id", "kb_name", "status", "missing"]
 
 
+def _client_with_entry(make_client):
+    client, config, db = make_client(kb_name="kb")
+    (config.get_kb("kb").path / "entry-1.md").write_text(
+        "---\nid: entry-1\ntitle: T\ntype: task\nstatus: blocked\n---\nexcluded secret\n",
+        encoding="utf-8",
+    )
+    IndexManager(db, config).index_all()
+    return client
+
+
 def test_rest_get_entry_csv_projects(make_client):
-    client, _, _ = make_client(kb_name="kb")
-    with patch("pyrite.services.kb_service.KBService.get_entry", return_value=deepcopy(ENTRY)):
-        response = client.get(
-            "/api/entries/entry-1",
-            params={"fields": ",".join(FIELDS), "kb": "kb"},
-            headers={"Accept": "text/csv"},
-        )
+    client = _client_with_entry(make_client)
+    response = client.get(
+        "/api/entries/entry-1",
+        params={"fields": ",".join(FIELDS), "kb": "kb"},
+        headers={"Accept": "text/csv"},
+    )
     assert response.status_code == 200, response.text
     assert list(csv.reader(io.StringIO(response.text))) == [
         ["id", "kb_name", "status", "missing"],
-        ["entry-1", "kb", "waiting", ""],
+        ["entry-1", "kb", "blocked", ""],
     ]
 
 
@@ -142,19 +152,18 @@ def test_empty_projected_markdown_is_empty():
         ("text/markdown", lambda t: t.splitlines()[0] == "| id | kb_name | status | missing |"),
         pytest.param(
             "text/yaml",
-            lambda t: "missing" not in t and "waiting" in t,
+            lambda t: "missing" not in t and "blocked" in t,
             marks=pytest.mark.control(reason="YAML already projected"),
         ),
     ],
 )
 def test_rest_get_entry_markdown_and_yaml(make_client, accept, check):
-    client, _, _ = make_client(kb_name="kb")
-    with patch("pyrite.services.kb_service.KBService.get_entry", return_value=deepcopy(ENTRY)):
-        response = client.get(
-            "/api/entries/entry-1",
-            params={"fields": ",".join(FIELDS), "kb": "kb"},
-            headers={"Accept": accept},
-        )
+    client = _client_with_entry(make_client)
+    response = client.get(
+        "/api/entries/entry-1",
+        params={"fields": ",".join(FIELDS), "kb": "kb"},
+        headers={"Accept": accept},
+    )
     assert response.status_code == 200, response.text
     assert check(response.text), response.text
     assert "excluded secret" not in response.text

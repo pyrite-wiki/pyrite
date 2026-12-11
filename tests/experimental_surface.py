@@ -267,6 +267,7 @@ NEVER_EXPERIMENTAL: dict[str, str] = {
     "tests/test_role_ladder_has_one_home.py": AUTHZ,
     "tests/test_settings_secret_authz.py": AUTHZ,
     "tests/test_untrusted_local_config.py": AUTHZ,
+    "tests/test_task_claim_concurrency.py::*test_the_holder_rule_reads_the_file*": AUTHZ,
     "tests/test_repo_endpoints.py::*requires_github_token*": AUTHZ,
     "tests/test_repo_endpoints.py::*requires_token*": AUTHZ,
     "extensions/journalism-investigation/tests/test_mcp_tools.py::*no_tools_for_invalid_tier*": AUTHZ,
@@ -279,6 +280,15 @@ NEVER_EXPERIMENTAL: dict[str, str] = {
     # finish requires the caller to hold the task; operators have an explicit override
     "tests/test_task_finish_walk.py::*hold*": AUTHZ,
     "tests/test_task_finish_walk.py::*override*": AUTHZ,
+    # a cross-KB task dependency resolves only through the caller's read
+    "tests/test_task_dispatchable.py::*cross_kb*": AUTHZ,
+    "tests/test_task_dispatchable.py::*without_read*": AUTHZ,
+    "tests/test_task_dispatchable.py::*readable_set*": AUTHZ,
+    "tests/test_task_dispatchable.py::*registered_while*": AUTHZ,
+    "tests/test_task_dispatchable.py::*colliding*": AUTHZ,
+    "tests/test_task_dispatchable.py::*full_name_wins*": AUTHZ,
+    "tests/test_task_dispatchable.py::*may_not_read*": AUTHZ,
+    "tests/test_task_dispatchable.py::test_counts_cover_every_task_in_scope": AUTHZ,
     # park and unpark follow the holder rule task finish follows (#1688)
     "tests/test_task_park.py::*hold*": AUTHZ,
     "tests/test_task_park.py::*override*": AUTHZ,
@@ -361,6 +371,21 @@ NEVER_EXPERIMENTAL: dict[str, str] = {
     "tests/test_branding_endpoints.py::*traversal*": CONTAIN,
     "tests/test_branding_endpoints.py::TestBrokenBrandingDoesNotLeakOnPublicRoutes::*": ESCAPE,
     "tests/test_branding_service.py::*traversal*": CONTAIN,
+    # Publish and the pending-changes read never take a failed or unreadable
+    # repository or status for a clean tree, see every changed name, and
+    # report what a publish left out: the KB's git state answered as it is.
+    "tests/test_pending_changes.py::TestAStatusFailureIsNeverACleanTree::*": CONTAIN,
+    "tests/test_pending_changes.py::TestAListingThatCannotBeReadIsNeverClean::*": CONTAIN,
+    "tests/test_pending_changes.py::TestAChangeIsSeenWhateverItsName::*": CONTAIN,
+    "tests/test_pending_changes.py::TestAPublishReportsWhatItLeftOut::*": CONTAIN,
+    "tests/test_pending_changes.py::TestARepositoryCheckThatFailsIsNeverClean::*": CONTAIN,
+    "tests/test_pending_changes.py::test_an_unparseable_record_fails_*": CONTAIN,
+    "tests/test_pending_changes.py::test_rest_*": CONTAIN,
+    "tests/test_pending_changes.py::test_a_folder_outside_git_has_no_changes": CONTAIN,
+    "tests/test_pending_changes.py::test_publish_outside_git_raises_the_commit_s_refusal": CONTAIN,
+    "tests/test_pending_changes.py::test_no_changes_is_never_built_from_an_unread_status": CONTAIN,
+    "tests/test_pending_changes.py::test_get_status_counts_a_nested_repository_*": CONTAIN,
+    "tests/test_pending_changes.py::test_in_repository_answers_three_ways": CONTAIN,
     # -- credential handling --
     "tests/test_auth_endpoints.py": CRED,
     "tests/test_auth_service.py": CRED,
@@ -429,8 +454,6 @@ REVIEWED_EXPERIMENTAL: dict[str, str] = {
     "tests/test_export_service.py::TestExportKBToDirectory::*": _WRITABLE_MOCK,
     "tests/test_export_service.py::TestCommitKB::*": _WRITABLE_MOCK,
     "tests/test_export_service.py::TestPushKB::*": _WRITABLE_MOCK,
-    "tests/test_overlay_backend.py::TestOverlayLinks::test_relation_identity": "identity of a link relation, not of a principal; no security property",
-    "tests/test_overlay_backend.py::TestOverlayLinks::test_two_prefixes_of_one_link_survive_the_merge": "identity of a written link prefix in the overlay merge; no security property",
     "extensions/journalism-investigation/tests/test_claim_entry.py::TestClaimEntry::test_round_trip": _FIXTURE_LEAK,
     "extensions/journalism-investigation/tests/test_entity_types.py::TestDocumentSourceEntry::test_round_trip": _FIXTURE_LEAK,
     "extensions/journalism-investigation/tests/test_entity_types.py::TestDocumentSourceEntry::test_classification_values": _FIXTURE_LEAK,
@@ -462,6 +485,9 @@ REVIEWED_EXPERIMENTAL: dict[str, str] = {
     "tests/test_task_service.py::TestListTasks::test_list_preserves_priority": "'readable' in a docstring; priority round-trip",
     "tests/test_task_start.py::test_start_refuses_a_file_its_type_cannot_load_before_the_compare_and_set": "an unloadable file (ADR-0042 8a), a data-integrity refusal; no access decision. tests/test_unloadable_file_is_never_written.py pins it for task start too",
     "tests/test_task_priority_type.py::test_a_row_holding_a_string_a_word_or_nothing_reads_as_an_int": "passes readable_kbs=None (unscoped) on direct service calls; the test checks priority typing, no access decision",
+    "extensions/encyclopedia/tests/test_protect_assess_write.py::test_protect_writes_the_level_to_the_file_and_index": (
+        "asserts a protect write lands on disk and in the index; readable_kbs scopes the read-back to the one test KB, an argument the call must pass, not an access decision"
+    ),
 }
 
 

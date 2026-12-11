@@ -1,6 +1,6 @@
 ---
 name: pyrite-dev
-description: "This skill should be used by an agent developing Pyrite code — fixing a bug, adding a feature, writing or running tests, debugging, completing a backlog item, changing or removing a CLI flag, MCP argument, REST field or error code, or writing a proposal, groom or refactor plan for the codebase — on its own branch in its own worktree. Enforces TDD, root-cause debugging and evidence-before-claims, the rules for public surfaces (no one-step removals; removals are the maintainer's call), and checked references in proposals; ends with a report for the PR. Opens a draft PR after the first push; the maintainer reviews and merges it. Process commands (setup, hooks, branches, PRs) live in CONTRIBUTING.md."
+description: "This skill should be used by an agent developing Pyrite code — fixing a bug, adding a feature, writing or running tests, debugging, completing a backlog item, changing or removing a CLI flag, MCP argument, REST field or error code, or writing a proposal or refactor plan for the codebase — on its own branch in its own worktree. Enforces TDD, root-cause debugging and evidence-before-claims, the rules for public surfaces (no one-step removals; removals are the maintainer's call), and checked references in proposals; ends with a report for the PR. Opens a draft PR after the first push; the maintainer reviews and merges it. Process commands (setup, hooks, branches, PRs) live in CONTRIBUTING.md."
 ---
 
 # Pyrite Development Skill
@@ -16,6 +16,11 @@ it.
 
 A theme produces code and what was learned building it; record both. Why each
 rule exists: [history.md](history.md).
+
+All you need to start is a GitHub issue or a local request. Some tickets also
+carry material from the maintainer's own loop, such as a `## Groom` comment;
+the steps below say what to do when it is there and when it is not, and the
+[Glossary](#glossary) says what each such term means.
 
 ## The Iron Laws
 
@@ -48,20 +53,28 @@ pwd                           # your checkout; a worktree under ../pyrite-wt/ if
 0. Read `kb/design.md`. A ticket's suggested fix is evidence, not the plan: if
    the work as described runs against a principle there, stop and say so on
    the ticket.
-1. Read the ticket and its `## Groom` (`gh issue view N`, `pyrite get <id> -k
-   pyrite`), then the contracts and pointers it names. With no groom, find
-   them: `pyrite search "<topic>" -k pyrite`, `pyrite sw adrs`,
-   [architecture.md](architecture.md).
-2. **Test the groom's riskiest assumption first**: its "this groom is wrong
-   if" line, then its out-of-scope list. Use one command or one failing test,
-   and post the result on the draft PR. If it changes the scope, stop.
-3. **A mission brief (a goal state and invariants, not steps) gets a plan
-   before code**: one page on the draft PR, led by the result of step 2. It
-   states the goal as properties, the surfaces and callers found by grep, what
-   must not change, the tests (negative, environment and concurrency cases
-   included), what is out of scope, and open questions. Wait for the answer.
-4. The groom's open questions are yours to explore; overturn its
-   recommendation when the evidence says so.
+1. Read the issue (`gh issue view N --comments`, or `pyrite get <id> -k
+   pyrite` for a backlog item), or the request you were given, and its
+   `## Groom` comment if it has one, then the contracts and pointers it names.
+   With no groom, find them yourself: `pyrite search "<topic>" -k pyrite`,
+   `pyrite sw adrs`, [architecture.md](architecture.md).
+2. **If the issue has a `## Groom`, test the groom's riskiest assumption
+   first**: its "this groom is wrong if" line, then its out-of-scope list.
+   With no groom, name your own riskiest assumption (the one that, if false,
+   changes the fix) and test that first. Either way, use one command or one
+   failing test, and post the result on the draft PR. If it changes the scope,
+   stop.
+3. **If you were given a mission brief (a goal state and invariants, not
+   steps), it gets a plan before code**; so does a design-shaped or
+   cross-cutting change without one. The plan is one page on the draft PR,
+   led by the result of step 2. It states the goal as properties, the
+   surfaces and callers found by grep, what must not change, the tests
+   (negative, environment and concurrency cases included), what is out of
+   scope, and open questions. Wait for the answer. A small, local fix needs
+   no plan.
+4. If the issue has a `## Groom`, the groom's open questions are yours to
+   explore; overturn its recommendation when the evidence says so. With no
+   groom, the same holds for any fix the issue suggests (step 0).
 5. **When the property says "every" or "all", list the instances before you
    write code.** Find them by searching the code, not from the ticket: each
    caller, reader, writer, entry point and extension the property covers. Put
@@ -101,15 +114,18 @@ Code that is right can still break these, so they carry rules of their own:
 - **Update every place the interface is described** in the same PR: the tool
   description and input schema, the other surfaces, `docs/json-contracts.md`,
   the goldens, a changelog fragment (CONTRIBUTING, "Regenerating goldens").
-- **A test you are told not to edit stops you.** Some guard tests are
-  protected because they catch exactly the change you are making. If one
-  blocks you, say so on the PR and ask; never weaken it to pass. The
-  maintainer may let you remove one entry; that is their call, not yours.
+- **A test you are told not to edit stops you.** `tests/pins_surface.py` lists
+  protected tests and baselines by kind (guards, ratchet tables, goldens/schema
+  snapshots, and source-reading contract tests) with the edit each kind allows,
+  and drives `@pytest.mark.pins` and the CI `pins` job; they are protected
+  because they catch exactly the change you are making. If one blocks you, say
+  so on the PR and ask; never weaken it to pass. The maintainer may let you
+  remove one entry; that is their call, not yours.
 
 ## Proposing instead of building
 
-A proposal, a groom or a refactor plan is read as authoritative, so its
-references must be real. Cite every function as `file:function` (and a line
+A proposal or a refactor plan (or a groom, if you are asked to write one) is
+read as authoritative, so its references must be real. Cite every function as `file:function` (and a line
 only if you read it), checked on a named `dev` commit, and mark each claim
 **checked** (you read the code) or **assumed** (you did not). A name that does
 not exist, or a line range that is off, costs the reviewer more than leaving
@@ -148,27 +164,23 @@ finding, not a failure.
 Run the command that proves the claim, read its output, then claim. "Should
 work" is not evidence.
 
-**CI is the verification gate.** Locally, run the tests of the files you
-changed; then push to your draft PR and read its CI. Don't hold a push for a
-slow local run of the whole affected set (how the hooks, the heavy-run lock
-and a verified commit work: CONTRIBUTING, [Running the
-tests](../../../CONTRIBUTING.md#running-the-tests)).
-
-**The exception: run the full suite before pushing** a change to a public
-surface, storage or migrations, or anything cross-cutting
-(`PYRITE_PUSH_FULL=1 git push`, which runs it in the pre-push hook, or
-`scripts/test-affected --run --full` on a committed tree, which stamps the
-tree so the push skips; a bare `pytest` run records nothing and the hook
-would test again).
-Tests across the repo pin flags, keys and messages by name, and the affected
-selection does not find them all: a removed flag once failed 25 to 37 tests
-per CI shard in files the change never touched.
+**CI is the verification gate** for the full suite. Locally, run the tests of
+the files you changed and let `scripts/test-affected --run` (and the pre-push
+hook) run the bounded set — core, pins (guards + ratchet tests), and changed
+test files — printing how many import-affected tests are left to CI; then push
+to your draft PR and read its CI. For wide public-surface, storage, or
+cross-cutting changes (where a renamed flag or interface edit can trip tests
+across many files outside the bounded set), run `scripts/test-affected --run`
+plus the pins layer before pushing — the draft PR's CI and the merge queue run
+the full suite (or opt in locally with `--affected` or `--full` /
+`PYRITE_PUSH_FULL=1`; how the hooks, the heavy-run lock and a verified commit
+work: CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tests)).
 
 | Claim | Run | Look for |
 |---|---|---|
 | Backend tests pass (local) | `scripts/test-affected --run` | `N passed, 0 failed` |
-| Backend tests pass (all) | the draft PR's CI: `gh pr checks <n>` (the whole suite locally: `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 4 -q`) | `gate` passes (it waits for every `test (<py>, <shard>)` leg) |
-| The tests guard the change (every branch that changes code, `feat` included) | `scripts/verify-red.sh`, once (CI's `verify-red` job runs the same code) | `verify-red: N red · 0 import-only · 0 unexpected pass · 0 n/a`; paste its summary line into the report |
+| Backend tests pass (all) | the draft PR's CI: `gh pr checks <n>` (the whole suite locally: `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 2 -q`) | `gate` passes (it waits for every `test (<py>, <shard>)` leg) |
+| The tests guard the change (every branch that changes code, `feat` included) | `scripts/verify-red.sh`, once, or read the draft PR's `verify-red` job (it runs the same code) | `verify-red: N red · 0 import-only · 0 unexpected pass · 0 n/a`; paste its summary line, from either source, into the report |
 | Each guard is tested | delete that guard alone, run the tests | a test fails, for every guard you added |
 | A new error class, refusal message, result key or error code obeys the contracts (the tests that read the source, which your own tests never run) | the tests named in [gotchas.md](gotchas.md), "A New Error Class or Message: Run the Source-Reading Tests", and the rest its `grep` finds | all pass, before the push; CI is otherwise the first place they fail (#1542) |
 | A new CLI command or option passes the tests that walk the CLI tree | the tests named in [gotchas.md](gotchas.md), "A new CLI option" | all pass before the push |
@@ -191,15 +203,17 @@ per CI shard in files the change never touched.
   write a test that fails on the bug's or the feature's behaviour without the
   change, or say why none can. A passing test proves nothing until it has
   been seen to fail without the change (retro 2026-10-03: in 2 of 3 themes a
-  cold read found tests that passed with the change removed; #701's 15 parity
-  tests passed with alias handling disabled, and its worker had skipped
+  cold read ([Glossary](#glossary)) found tests that passed with the change
+  removed; #701's 15 parity tests passed with alias handling disabled, and
+  its worker had skipped
   verify-red as "a feat branch with no bug").
 - Commit each passing step as you reach it, with the reason in the message.
   Uncommitted work and the thinking behind it are lost when a session stops
   (2026-10-02: a worker died with eight files edited and no note of why).
 - Open a draft PR right after your first push, with `Fixes #N` in the body;
-  its CI is the authority. Leave it a draft until your report is done (steps
-  and fork flags: CONTRIBUTING, [Branches, hooks and pull
+  its CI is the authority. Mark it ready when you think it is done, which is
+  after your report is in it, unless whoever dispatched you marks it ready
+  (steps and fork flags: CONTRIBUTING, [Branches, hooks and pull
   requests](../../../CONTRIBUTING.md#branches-hooks-and-pull-requests)).
 - Test each tree once, and after a load-caused failure re-run only the
   failures (`scripts/test-affected --run -- --lf`). Never start a second heavy
@@ -214,7 +228,7 @@ Put each finding where the next person will meet it, the first that fits:
 - behaviour the code must keep: a test named for the property;
 - code that looks wrong and is right, or the reverse: a comment at that line;
 - how a component works, where its doc is silent or wrong: `kb/components/`;
-- the groom was wrong: a comment on the ticket, with file:line;
+- the issue or its groom was wrong: a comment on the ticket, with file:line;
 - a decision that could have gone another way: `pyrite sw new-adr "Title" -k
   pyrite --status proposed` (accepting it is the maintainer's);
 - a trap with no closer home: [gotchas.md](gotchas.md).
@@ -237,46 +251,68 @@ Use the CLI on your branch; never hand-edit frontmatter.
 Done means the whole theme, with evidence for every claim. Then, in order:
 
 1. **Diff your footprint**: `git diff --name-only origin/dev...HEAD`. A file on
-   the out-of-scope list is not yours: find how it got in.
-2. **Clean the history.** You committed at every passing step; the reviewer
-   reads commits, not checkpoints. Rewrite the branch into the few commits the
-   idea needs, each one coherent with a message that says why: `git fetch
-   origin dev`, `git rebase origin/dev`, note that head, then `git reset
-   --soft origin/dev` and recommit by explicit paths (or `git commit --fixup`
-   as you go and `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash
-   origin/dev`). `git diff <noted-head> HEAD` must be empty: the rewrite
-   changes history, never content. Then `git push --force-with-lease`. Only your own branch, and only before the PR
-   is marked ready.
-3. **Push**: in a cloud container, first run
+   the out-of-scope list (the groom's, your plan's, or the issue's) is not
+   yours: find how it got in.
+2. **Clean the history (optional).** The merge queue squashes each PR into one
+   commit on `dev` (CONTRIBUTING, "Branches, hooks and pull requests"), so you
+   need not rewrite anything. A tidy history helps review: you committed at
+   every passing step, and the reviewer reads commits, not checkpoints. To
+   tidy it, rewrite the branch into the few commits the idea needs, each one
+   coherent with a message that says why: `git fetch origin dev`, `git rebase
+   origin/dev`, note that head, then `git reset --soft origin/dev` and
+   recommit by explicit paths (or `git commit --fixup` as you go and
+   `GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash origin/dev`). `git diff
+   <noted-head> HEAD` must be empty: the rewrite changes history, never
+   content. Then `git push --force-with-lease`. Only your own branch, only
+   before the PR is marked ready, and never once review has started. Skip
+   this step if whoever dispatched you says not to rewrite or force-push.
+3. **Push**: run `scripts/pr-preflight` before pushing (ruff, changelog fragment, goldens, Python 3.11 scan, about a minute). In a cloud container, first run
    `python3 scripts/known_cloud_failures.py`, the reading path for
    `scripts/known-cloud-failures.json`. Compare exact test nodes; do not
    spend a task rediscovering a recorded cloud-only failure. Do not waive a
    changed test or CI. Keep newly observed failures distinct.
    (CONTRIBUTING, "Branches, hooks and pull requests"). A red
-   pre-push in a test your change touches is yours to fix. If you push past an
-   unrelated flake as that section allows, name the test in the report.
-4. **Report with the pushed SHA.** The PR stays a draft.
+   pre-push in a test your change touches is yours to fix. Never `--no-verify`:
+   if the hook fails in a test your change does not touch, re-run that test
+   alone and push again once it passes, and name the test in the report. The
+   hook hands off to CI by itself when it cannot finish locally. If it still
+   cannot pass for a reason unrelated to your change, say so on the PR and
+   stop.
+4. **Report with the pushed SHA**, in the PR body. Then mark the PR ready
+   when you think it is done (CONTRIBUTING), unless whoever dispatched you
+   marks it ready; in that case it stays a draft.
+
+Every PR gives the core report. Leave out a line that does not apply (`Covers`
+when the property does not say "every" or "all"), never one that does:
 
 ```
-Branch:      fix/what-it-fixes      Worktree: ../pyrite-wt/fix-what-it-fixes
-Pushed:      <sha> == origin/<branch>
+Branch:      fix/what-it-fixes
 Commits:     <n>, one line each
 Closes:      #N, #M  (or backlog item ids)
 Evidence:    the test-affected line; the draft PR's CI on the pushed SHA; the
              `verify-red: ...` line, with a reason for each non-red test; lint;
-             Regimes, one line each
+             Regimes (the conditions the tests ran under: a live server,
+             Postgres, concurrency, a fresh install), one line each
 Guards:      each check you added -> the test that fails when it alone is removed
-Changed:     files, new vs existing; the count against the groom's prediction
 Covers:      for a property that says "every" or "all": the list from "Before
              you build" step 5, updated: guarded (test) | already safe (why) |
              out of scope (why)
-Learned:     the riskiest-assumption result, then what the groom got wrong,
-             what the code turned out to do, contracts you found; one line
-             each, with file:line
+Learned:     the riskiest-assumption result, then what the issue or its groom
+             got wrong, what the code turned out to do, contracts you found;
+             one line each, with file:line
 Captured in: per Learned line, the test, doc path or commented line holding it
-Tokens:      as the harness reports them, or "not reported"
 Unsure:      what a reviewer should look at twice
 Left:        anything in the theme you did not finish, and why
+```
+
+When you were dispatched with a groom (by the maintainer's loop or anyone
+else who asks for it), add this block as well:
+
+```
+Worktree:    ../pyrite-wt/fix-what-it-fixes
+Pushed:      <sha> == origin/<branch>
+Changed:     files, new vs existing; the count against the groom's prediction
+Tokens:      as the harness reports them, or "not reported"
 ```
 
 A `Learned` line with nothing in `Captured in` is not captured yet.
@@ -286,3 +322,15 @@ A `Learned` line with nothing in `Captured in` is not captured yet.
 [testing.md](testing.md); [data-pipelines.md](data-pipelines.md) (the entry
 lifecycle); [extensions.md](extensions.md) (building a plugin);
 [gotchas.md](gotchas.md) (read before touching hooks, DB access or entry ids).
+
+## Glossary
+
+Terms from the maintainer's loop, which runs outside this repository. You may
+meet them on a ticket; you never need to produce one.
+
+- **Groom**: a `## Groom` comment on an issue naming the principle at stake, the contracts that apply, a recommended fix, a predicted footprint, and a "this groom is wrong if" line (its riskiest assumption).
+- **Mission brief**: a task given as a goal state and invariants rather than steps.
+- **Cold read**: a review by an agent that sees only the diff and checks the claimed property everywhere it must hold.
+- **Andon**: stopping the work when it churns, by commenting on the ticket with the evidence (see "Debugging"); the `andon` label marks such a stop.
+- **Tick**: one pass of the maintainer's loop; a tick log is its record.
+- **verify-red**: the one term here you do use: `scripts/verify-red.sh` and CI's `verify-red` job run your new tests without your code change and report whether they fail ("Verification").

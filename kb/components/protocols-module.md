@@ -7,7 +7,7 @@ tags:
 - architecture
 - protocols
 links:
-- target: "0017-entry-protocol-mixins"
+- target: "adr-0017"
   relation: "implements"
 kind: module
 path: "pyrite/models/protocols.py"

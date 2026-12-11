@@ -998,7 +998,17 @@ def test_every_field_a_read_returns_reaches_every_surface(
         for name, shape in shapes.items():
             missing = [k for k in read if k not in shape]
             assert not missing, f"{name} drops {missing} of the read of {entry_id}"
-            differing = {k: (read[k], shape[k]) for k in read if shape[k] != read[k]}
+            # The location is the one field that differs by caller: the
+            # read, REST and MCP are network-shaped (KB-relative); the CLI is
+            # the local process and names the same file absolutely.
+            if name == "cli":
+                rel = read["file_path"]
+                assert Path(shape["file_path"]).resolve() == (kb_path / rel).resolve(), shape
+            differing = {
+                k: (read[k], shape[k])
+                for k in read
+                if shape[k] != read[k] and not (name == "cli" and k == "file_path")
+            }
             assert not differing, f"{name} differs from the read of {entry_id} on {differing}"
 
 

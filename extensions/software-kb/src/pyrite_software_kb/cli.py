@@ -10,10 +10,20 @@ from typing import TYPE_CHECKING, Any
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
+from pyrite.arguments import SW_BACKLOG_GROUP_BY, SW_BACKLOG_SORT
+from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.context import require_entry_kb, require_kb
 from pyrite.cli.outcome import Outcome
-from pyrite.cli.output import OUTPUT_FORMAT, cli_console, output_format_choice, path_line
+from pyrite.cli.output import (
+    OUTPUT_FORMAT,
+    cli_console,
+    literal,
+    markup_line,
+    output_format_choice,
+    path_line,
+)
 from pyrite.config import load_config
 
 from .adr_listing import (
@@ -119,6 +129,26 @@ def _json_output(items: list[dict]) -> None:
     print(json.dumps(items, separators=(",", ":"), default=str))
 
 
+def _answer_none(kb_name: str | None, fmt: str, message: str, entry_types: tuple[str, ...]) -> None:
+    """Every `sw` list read that found nothing answers through here (#1861).
+
+    The answer keeps its shape: ``[]`` in JSON, ``message`` in rich. An empty
+    answer is a claim that none exist, so it is then checked against the files
+    (``warn_if_empty_answer_is_stale``, the probe `search` runs): when the
+    index is behind the files of a KB the read covered (``kb_name``, else the
+    KBs that hold ``entry_types``), a warning naming `pyrite index sync` goes
+    to stderr. ``test_clone_discover_indexes_and_keeps_type.py`` fails when a
+    verb prints an empty answer of its own.
+    """
+    from pyrite.cli.context import warn_if_empty_answer_is_stale
+
+    if fmt == "json":
+        _json_output([])
+    else:
+        console.print(markup_line("[dim]{}[/dim]", message))
+    warn_if_empty_answer_is_stale(kb_name, entry_types)
+
+
 @sw_app.command("adrs")
 def sw_adrs(
     status: str | None = typer.Option(None, "--status", "-s", help="Filter by status"),
@@ -166,10 +196,7 @@ def sw_adrs(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No ADRs found.[/dim]")
+            _answer_none(kb_name, fmt, "No ADRs found.", ("adr",))
             return
 
         if fmt == "json":
@@ -203,13 +230,13 @@ def sw_adrs(
             num = str(meta.get("adr_number", ""))
             relations = adr_relations(db, row, readable_kbs=None)
             table.add_row(
-                row["kb_name"],
-                row["id"],
-                num,
-                row["title"],
-                row.get("status") or meta.get("status", "proposed"),
-                row.get("date") or meta.get("date", ""),
-                format_adr_relations(relations),
+                literal(row["kb_name"]),
+                literal(row["id"]),
+                literal(num),
+                literal(row["title"]),
+                literal(row.get("status") or meta.get("status", "proposed")),
+                literal(row.get("date") or meta.get("date", "")),
+                literal(format_adr_relations(relations)),
             )
 
         console.print(table)
@@ -368,9 +395,16 @@ def sw_new_adr(
                 }
             )
         else:
-            console.print(f"[green]Created {entry.id} (ADR-{next_num:04d}):[/green] {title}")
+            console.print(
+                markup_line(
+                    "[green]Created {} (ADR-{}):[/green] {}",
+                    entry.id,
+                    format(next_num, "04d"),
+                    title,
+                )
+            )
             console.print(path_line("  File: ", file_path, path_style="cyan"))
-            console.print(f"  Status: [yellow]{status}[/yellow]")
+            console.print(markup_line("  Status: [yellow]{}[/yellow]", status))
     finally:
         db.close()
 
@@ -381,8 +415,15 @@ def sw_backlog(
     priority: str | None = typer.Option(None, "--priority", "-p", help="Filter by priority"),
     kind: str | None = typer.Option(None, "--kind", "-t", help="Filter by kind"),
     epic: str | None = typer.Option(None, "--epic", "-e", help="Filter to subtasks of this epic"),
-    sort: str = typer.Option("priority", "--sort", help="Sort: priority (default), rank, created"),
-    group_by: str | None = typer.Option(None, "--group-by", "-g", help="Group by: epic"),
+    sort: str = typer.Option(
+        "priority",
+        "--sort",
+        **typer_bounds(SW_BACKLOG_SORT),
+        help="Sort: priority (default), rank, created",
+    ),
+    group_by: str | None = typer.Option(
+        None, "--group-by", "-g", **typer_bounds(SW_BACKLOG_GROUP_BY), help="Group by: epic"
+    ),
     limit: int | None = typer.Option(
         None,
         "--limit",
@@ -432,7 +473,11 @@ def sw_backlog(
             _json_output(groups)
             return
         for group in groups:
-            table = Table(title=f"Epic: {group['epic_title']} ({group['count']} items)")
+            table = Table(
+                title=Text.assemble(
+                    "Epic: ", literal(group["epic_title"]), f" ({group['count']} items)"
+                )
+            )
             table.add_column("ID", style="cyan", no_wrap=True, overflow="fold")
             table.add_column("Title")
             table.add_column("Kind", style="blue")
@@ -443,12 +488,12 @@ def sw_backlog(
                 table.add_column("Rank", style="magenta")
             for item in group["items"]:
                 row_data = [
-                    item["id"],
-                    item["title"],
-                    item.get("kind", ""),
-                    item["status"],
-                    item["priority"],
-                    item.get("effort", ""),
+                    literal(item["id"]),
+                    literal(item["title"]),
+                    literal(item.get("kind", "")),
+                    literal(item["status"]),
+                    literal(item["priority"]),
+                    literal(item.get("effort", "")),
                 ]
                 if sort == "rank":
                     row_data.append(str(item.get("rank", 0)) if item.get("rank") else "")
@@ -459,10 +504,7 @@ def sw_backlog(
 
     items = result.get("items", [])
     if not items:
-        if fmt == "json":
-            _json_output([])
-        else:
-            console.print("[dim]No backlog items found.[/dim]")
+        _answer_none(kb_name, fmt, "No backlog items found.", ("backlog_item",))
         return
 
     if fmt == "json":
@@ -481,12 +523,12 @@ def sw_backlog(
 
     for item in items:
         row_data = [
-            item["id"],
-            item["title"],
-            item.get("kind", ""),
-            item["status"],
-            item["priority"],
-            item.get("effort", ""),
+            literal(item["id"]),
+            literal(item["title"]),
+            literal(item.get("kind", "")),
+            literal(item["status"]),
+            literal(item["priority"]),
+            literal(item.get("effort", "")),
         ]
         if sort == "rank":
             row_data.append(str(item.get("rank", 0)) if item.get("rank") else "")
@@ -516,10 +558,7 @@ def sw_epics(
     epics = result.get("epics", [])
 
     if not epics:
-        if fmt == "json":
-            _json_output([])
-        else:
-            console.print("[dim]No epics found.[/dim]")
+        _answer_none(kb_name, fmt, "No epics found.", ("backlog_item",))
         return
 
     if fmt == "json":
@@ -537,11 +576,11 @@ def sw_epics(
         pct = ep["completion_pct"]
         bar = f"{ep['done']}/{ep['total']} ({pct}%)"
         table.add_row(
-            ep["id"],
-            ep["title"],
-            ep["status"],
-            ep["priority"],
-            bar,
+            literal(ep["id"]),
+            literal(ep["title"]),
+            literal(ep["status"]),
+            literal(ep["priority"]),
+            literal(bar),
         )
 
     console.print(table)
@@ -568,17 +607,23 @@ def sw_epic_detail(
     result = plugin._mcp_epic_detail({"epic_id": epic_id, "kb_name": home})
 
     if "error" in result:
-        console.print(f"[red]Error: {result['error']}[/red]")
+        console.print(markup_line("[red]Error: {}[/red]", result["error"]))
         raise typer.Exit(1)
 
     if fmt == "json":
         print(json.dumps(result, separators=(",", ":"), default=str))
         return
 
-    console.print(f"[bold]{result['title']}[/bold]")
+    console.print(markup_line("[bold]{}[/bold]", result["title"]))
     console.print(
-        f"Status: {result['status']}  Priority: {result['priority']}  "
-        f"Progress: {result['done']}/{result['total']} ({result['completion_pct']}%)"
+        markup_line(
+            "Status: {}  Priority: {}  Progress: {}/{} ({}%)",
+            result["status"],
+            result["priority"],
+            result["done"],
+            result["total"],
+            result["completion_pct"],
+        )
     )
     console.print()
 
@@ -587,9 +632,9 @@ def sw_epic_detail(
         items = result.get("by_status", {}).get(status, [])
         if not items:
             continue
-        console.print(f"[bold yellow]{status}[/bold yellow] ({len(items)})")
+        console.print(markup_line("[bold yellow]{}[/bold yellow] ({})", status, len(items)))
         for item in items:
-            console.print(f"  {item['id']}  {item['title']}")
+            console.print(markup_line("  {}  {}", item["id"], item["title"]))
     console.print()
 
 
@@ -622,14 +667,14 @@ def sw_prioritize(
     result = plugin._mcp_prioritize(args)
 
     if "error" in result:
-        console.print(f"[red]Error: {result['error']}[/red]")
+        console.print(markup_line("[red]Error: {}[/red]", result["error"]))
         raise typer.Exit(1)
 
     for item in result.get("updated", []):
         if "error" in item:
-            console.print(f"  [red]{item['id']}: {item['error']}[/red]")
+            console.print(markup_line("  [red]{}: {}[/red]", item["id"], item["error"]))
         else:
-            console.print(f"  {item['id']} → rank {item['rank']}")
+            console.print(markup_line("  {} → rank {}", item["id"], item["rank"]))
     from pyrite.utils.errors import exit_unless_whole
 
     failed = sum(1 for item in result.get("updated", []) if "error" in item)
@@ -682,10 +727,12 @@ def sw_standards(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No standards found.[/dim]")
+            _answer_none(
+                kb_name,
+                fmt,
+                "No standards found.",
+                ("standard", "programmatic_validation", "development_convention"),
+            )
             return
 
         if fmt == "json":
@@ -711,7 +758,12 @@ def sw_standards(
         for row in rows:
             meta = row["_meta"]
             enforced = "Yes" if meta.get("enforced") else "No"
-            table.add_row(row["title"], row["entry_type"], meta.get("category", ""), enforced)
+            table.add_row(
+                literal(row["title"]),
+                literal(row["entry_type"]),
+                literal(meta.get("category", "")),
+                literal(enforced),
+            )
 
         console.print(table)
     finally:
@@ -744,10 +796,9 @@ def sw_validations(
             rows = [r for r in rows if r["_meta"].get("category", "") == category]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No programmatic validations found.[/dim]")
+            _answer_none(
+                kb_name, fmt, "No programmatic validations found.", ("programmatic_validation",)
+            )
             return
 
         if fmt == "json":
@@ -771,7 +822,11 @@ def sw_validations(
 
         for row in rows:
             meta = row["_meta"]
-            table.add_row(row["title"], meta.get("category", ""), meta.get("check_command", ""))
+            table.add_row(
+                literal(row["title"]),
+                literal(meta.get("category", "")),
+                literal(meta.get("check_command", "")),
+            )
 
         console.print(table)
     finally:
@@ -804,10 +859,9 @@ def sw_conventions(
             rows = [r for r in rows if r["_meta"].get("category", "") == category]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No development conventions found.[/dim]")
+            _answer_none(
+                kb_name, fmt, "No development conventions found.", ("development_convention",)
+            )
             return
 
         if fmt == "json":
@@ -828,7 +882,7 @@ def sw_conventions(
 
         for row in rows:
             meta = row["_meta"]
-            table.add_row(row["title"], meta.get("category", ""))
+            table.add_row(literal(row["title"]), literal(meta.get("category", "")))
 
         console.print(table)
     finally:
@@ -886,9 +940,15 @@ def sw_migrate_standards(
             else:
                 conventions.append(row)
 
-        console.print(f"Found [cyan]{len(rows)}[/cyan] standard entries:")
-        console.print(f"  [green]{len(validations)}[/green] enforced -> programmatic_validation")
-        console.print(f"  [blue]{len(conventions)}[/blue] non-enforced -> development_convention")
+        console.print(markup_line("Found [cyan]{}[/cyan] standard entries:", len(rows)))
+        console.print(
+            markup_line("  [green]{}[/green] enforced -> programmatic_validation", len(validations))
+        )
+        console.print(
+            markup_line(
+                "  [blue]{}[/blue] non-enforced -> development_convention", len(conventions)
+            )
+        )
 
         if not apply:
             console.print("\n[yellow]Dry run — pass --apply to migrate.[/yellow]")
@@ -899,14 +959,16 @@ def sw_migrate_standards(
         for row in rows:
             file_path = row.get("file_path") or row.get("source_path", "")
             if not file_path:
-                console.print(f"  [red]Skip[/red] {row['title']}: no file_path")
+                console.print(markup_line("  [red]Skip[/red] {}: no file_path", row["title"]))
                 skipped += 1
                 continue
 
             path = Path(file_path)
             row_kb = config.get_kb(row.get("kb_name") or "")
             if row_kb is None:
-                console.print(f"  [red]Skip[/red] {row['title']}: its KB is not registered")
+                console.print(
+                    markup_line("  [red]Skip[/red] {}: its KB is not registered", row["title"])
+                )
                 skipped += 1
                 continue
             try:
@@ -914,13 +976,17 @@ def sw_migrate_standards(
                 # check every writer asks (`KBConfig.refuse_writes`).
                 row_kb.refuse_writes()
             except KBReadOnlyError:
-                console.print(f"  [red]Skip[/red] {row['title']}: its KB is read-only")
+                console.print(
+                    markup_line("  [red]Skip[/red] {}: its KB is read-only", row["title"])
+                )
                 skipped += 1
                 continue
             root = row_kb.path
             if not path.exists():
                 console.print(
-                    path_line(f"  [red]Skip[/red] {row['title']}: file not found at ", path)
+                    path_line(
+                        markup_line("  [red]Skip[/red] {}: file not found at ", row["title"]), path
+                    )
                 )
                 skipped += 1
                 continue
@@ -942,7 +1008,9 @@ def sw_migrate_standards(
             text = raw.decode("utf-8")
             split = split_frontmatter(text)
             if not isinstance(split, Frontmatter):
-                console.print(f"  [red]Skip[/red] {row['title']}: {describe(split)}")
+                console.print(
+                    markup_line("  [red]Skip[/red] {}: {}", row["title"], describe(split))
+                )
                 skipped += 1
                 continue
             # A row can be older than the file: one its type can no longer
@@ -950,7 +1018,9 @@ def sw_migrate_standards(
             try:
                 KBRepository(row_kb).load_entry_from_bytes(path, raw)
             except EntryLoadError as e:
-                console.print(f"  [red]Skip[/red] {row['title']}: {e}", markup=False)
+                console.print(
+                    markup_line("  [red]Skip[/red] {}: {}", row["title"], e), markup=False
+                )
                 skipped += 1
                 continue
             except Exception:  # noqa: BLE001 - not this rule's cause; apply() decides
@@ -975,13 +1045,17 @@ def sw_migrate_standards(
                     # refused move leaves the KB as it was.
                     move_entry_text(path, raw, new_path, new_text, root=root)
                 except (KBFileOutsideRootError, KBFileIsLinkError, HardLinked) as e:
-                    console.print(f"  [red]Skip[/red] {row['title']}: {_link_reason(e)}")
+                    console.print(
+                        markup_line("  [red]Skip[/red] {}: {}", row["title"], _link_reason(e))
+                    )
                     skipped += 1
                     continue
                 except FileExistsError:
                     console.print(
                         path_line(
-                            f"  [red]Skip[/red] {row['title']}: ", new_path, " already exists"
+                            markup_line("  [red]Skip[/red] {}: ", row["title"]),
+                            new_path,
+                            " already exists",
                         )
                     )
                     skipped += 1
@@ -989,36 +1063,52 @@ def sw_migrate_standards(
                 except FileChanged:
                     console.print(
                         path_line(
-                            f"  [red]Skip[/red] {row['title']}: ", path, " changed; run again"
+                            markup_line("  [red]Skip[/red] {}: ", row["title"]),
+                            path,
+                            " changed; run again",
                         )
                     )
                     skipped += 1
                     continue
                 except ValidationError as e:
-                    console.print(f"  [red]Skip[/red] {row['title']}: {e}", markup=False)
+                    console.print(
+                        markup_line("  [red]Skip[/red] {}: {}", row["title"], e), markup=False
+                    )
                     skipped += 1
                     continue
-                console.print(path_line(f"  [green]Migrated[/green] {row['title']} -> ", new_path))
+                console.print(
+                    path_line(
+                        markup_line("  [green]Migrated[/green] {} -> ", row["title"]), new_path
+                    )
+                )
             else:
                 try:
                     publish_entry_text(path, new_text, expect=raw, root=root)
                 except (KBFileOutsideRootError, HardLinked) as e:
-                    console.print(f"  [red]Skip[/red] {row['title']}: {_link_reason(e)}")
+                    console.print(
+                        markup_line("  [red]Skip[/red] {}: {}", row["title"], _link_reason(e))
+                    )
                     skipped += 1
                     continue
                 except FileChanged:
                     console.print(
                         path_line(
-                            f"  [red]Skip[/red] {row['title']}: ", path, " changed; run again"
+                            markup_line("  [red]Skip[/red] {}: ", row["title"]),
+                            path,
+                            " changed; run again",
                         )
                     )
                     skipped += 1
                     continue
-                console.print(f"  [green]Migrated[/green] {row['title']} (type updated in place)")
+                console.print(
+                    markup_line(
+                        "  [green]Migrated[/green] {} (type updated in place)", row["title"]
+                    )
+                )
 
             migrated += 1
 
-        console.print(f"\n[green]{migrated}[/green] entries migrated.")
+        console.print(markup_line("\n[green]{}[/green] entries migrated.", migrated))
         console.print("[dim]Run `pyrite index sync` to update the index.[/dim]")
         from pyrite.utils.errors import exit_unless_whole
 
@@ -1054,10 +1144,7 @@ def sw_milestones(
             rows = [r for r in rows if r["_meta"].get("status", "open") == status]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No milestones found.[/dim]")
+            _answer_none(kb_name, fmt, "No milestones found.", ("milestone",))
             return
 
         # Compute completion for each milestone
@@ -1105,7 +1192,7 @@ def sw_milestones(
 
         for r in results:
             progress = f"{r['completed_items']}/{r['total_items']} ({r['completion_pct']}%)"
-            table.add_row(r["title"], r["status"], progress)
+            table.add_row(literal(r["title"]), literal(r["status"]), literal(progress))
 
         console.print(table)
     finally:
@@ -1230,10 +1317,12 @@ def sw_board_cmd(
             wip_str = str(lane.get("wip_limit", "")) if "wip_limit" in lane else "-"
             status_str = ""
             if lane.get("over_limit"):
-                status_str = "[red]OVER LIMIT[/red]"
+                status_str = Text.from_markup("[red]OVER LIMIT[/red]")
             elif "wip_limit" in lane:
-                status_str = "[green]OK[/green]"
-            table.add_row(lane["name"], str(lane["count"]), wip_str, status_str)
+                status_str = Text.from_markup("[green]OK[/green]")
+            table.add_row(
+                literal(lane["name"]), literal(str(lane["count"])), literal(wip_str), status_str
+            )
 
         console.print(table)
     finally:
@@ -1270,10 +1359,7 @@ def sw_review_queue(
         review_items.sort(key=lambda r: r.get("updated_at", "") or "")
 
         if not review_items:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No items in review.[/dim]")
+            _answer_none(kb_name, fmt, "No items in review.", ("backlog_item",))
             return
 
         if fmt == "json":
@@ -1300,10 +1386,10 @@ def sw_review_queue(
         for row in review_items:
             meta = row["_meta"]
             table.add_row(
-                row["title"],
-                row.get("priority") or meta.get("priority", "medium"),
-                row.get("assignee") or meta.get("assignee", ""),
-                str(row.get("updated_at", "")),
+                literal(row["title"]),
+                literal(row.get("priority") or meta.get("priority", "medium")),
+                literal(row.get("assignee") or meta.get("assignee", "")),
+                literal(str(row.get("updated_at", ""))),
             )
 
         console.print(table)
@@ -1333,7 +1419,7 @@ def sw_claim(
         rows = _query_entries(db, "backlog_item", kb_name)
         match = [r for r in rows if r["id"] == item_id]
         if not match:
-            console.print(f"[red]Error:[/red] Backlog item '{item_id}' not found.")
+            console.print(markup_line("[red]Error:[/red] Backlog item '{}' not found.", item_id))
             raise typer.Exit(1)
 
         row = match[0]
@@ -1344,8 +1430,11 @@ def sw_claim(
             allowed = get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
             targets = [t["to"] for t in allowed]
             console.print(
-                f"[red]Error:[/red] Cannot transition from '{current_status}' to 'in_progress'. "
-                f"Allowed: {', '.join(targets) or 'none'}"
+                markup_line(
+                    "[red]Error:[/red] Cannot transition from '{}' to 'in_progress'. Allowed: {}",
+                    current_status,
+                    ", ".join(targets) or "none",
+                )
             )
             raise typer.Exit(1)
 
@@ -1359,11 +1448,13 @@ def sw_claim(
         )
 
         if result.get("claimed"):
-            console.print(f"[green]Claimed:[/green] {row['title']}")
-            console.print(f"  Assignee: [cyan]{assignee}[/cyan]")
+            console.print(markup_line("[green]Claimed:[/green] {}", row["title"]))
+            console.print(markup_line("  Assignee: [cyan]{}[/cyan]", assignee))
             console.print("  Status: [yellow]in_progress[/yellow]")
         else:
-            console.print(f"[red]Failed:[/red] {result.get('error', 'Unknown error')}")
+            console.print(
+                markup_line("[red]Failed:[/red] {}", result.get("error", "Unknown error"))
+            )
             raise typer.Exit(1)
     finally:
         db.close()
@@ -1390,7 +1481,7 @@ def sw_submit(
         rows = _query_entries(db, "backlog_item", kb_name)
         match = [r for r in rows if r["id"] == item_id]
         if not match:
-            console.print(f"[red]Error:[/red] Backlog item '{item_id}' not found.")
+            console.print(markup_line("[red]Error:[/red] Backlog item '{}' not found.", item_id))
             raise typer.Exit(1)
 
         row = match[0]
@@ -1399,8 +1490,10 @@ def sw_submit(
 
         if not can_transition(BACKLOG_WORKFLOW, current_status, "review", "write"):
             console.print(
-                f"[red]Error:[/red] Cannot transition from '{current_status}' to 'review'. "
-                f"Item must be 'in_progress'."
+                markup_line(
+                    "[red]Error:[/red] Cannot transition from '{}' to 'review'. Item must be 'in_progress'.",
+                    current_status,
+                )
             )
             raise typer.Exit(1)
 
@@ -1415,10 +1508,12 @@ def sw_submit(
         )
 
         if result.get("claimed"):
-            console.print(f"[green]Submitted for review:[/green] {row['title']}")
+            console.print(markup_line("[green]Submitted for review:[/green] {}", row["title"]))
             console.print("  Status: [yellow]review[/yellow]")
         else:
-            console.print(f"[red]Failed:[/red] {result.get('error', 'Unknown error')}")
+            console.print(
+                markup_line("[red]Failed:[/red] {}", result.get("error", "Unknown error"))
+            )
             raise typer.Exit(1)
     finally:
         db.close()
@@ -1454,7 +1549,7 @@ def sw_transition(
         rows = _query_entries(db, "backlog_item", kb_name)
         match = [r for r in rows if r["id"] == item_id]
         if not match:
-            console.print(f"[red]Error:[/red] Backlog item '{item_id}' not found.")
+            console.print(markup_line("[red]Error:[/red] Backlog item '{}' not found.", item_id))
             raise typer.Exit(1)
 
         row = match[0]
@@ -1465,15 +1560,22 @@ def sw_transition(
             allowed = get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
             targets = [t["to"] for t in allowed]
             console.print(
-                f"[red]Error:[/red] Cannot transition from '{current_status}' to '{to_status}'. "
-                f"Allowed: {', '.join(targets) or 'none'}"
+                markup_line(
+                    "[red]Error:[/red] Cannot transition from '{}' to '{}'. Allowed: {}",
+                    current_status,
+                    to_status,
+                    ", ".join(targets) or "none",
+                )
             )
             raise typer.Exit(1)
 
         if requires_reason(BACKLOG_WORKFLOW, current_status, to_status) and not reason:
             console.print(
-                f"[red]Error:[/red] Reason is required for transition from '{current_status}' to '{to_status}'. "
-                f"Use --reason."
+                markup_line(
+                    "[red]Error:[/red] Reason is required for transition from '{}' to '{}'. Use --reason.",
+                    current_status,
+                    to_status,
+                )
             )
             raise typer.Exit(1)
 
@@ -1488,12 +1590,14 @@ def sw_transition(
         )
 
         if result.get("claimed"):
-            console.print(f"[green]Transitioned:[/green] {row['title']}")
-            console.print(f"  {current_status} -> [yellow]{to_status}[/yellow]")
+            console.print(markup_line("[green]Transitioned:[/green] {}", row["title"]))
+            console.print(markup_line("  {} -> [yellow]{}[/yellow]", current_status, to_status))
             if reason:
-                console.print(f"  Reason: {reason}")
+                console.print(markup_line("  Reason: {}", reason))
         else:
-            console.print(f"[red]Failed:[/red] {result.get('error', 'Unknown error')}")
+            console.print(
+                markup_line("[red]Failed:[/red] {}", result.get("error", "Unknown error"))
+            )
             raise typer.Exit(1)
     finally:
         db.close()
@@ -1523,22 +1627,22 @@ def sw_pull_next(
 
     rec = result.get("recommendation")
     if not rec:
-        console.print(f"[dim]{result.get('reason', 'No items available')}[/dim]")
+        console.print(markup_line("[dim]{}[/dim]", result.get("reason", "No items available")))
         return
 
     table = Table(title="Recommended Next Item")
     table.add_column("Field", style="cyan")
     table.add_column("Value")
-    table.add_row("ID", rec["id"])
-    table.add_row("Title", rec["title"])
-    table.add_row("Kind", rec.get("kind", ""))
-    table.add_row("Priority", rec.get("priority", ""))
-    table.add_row("Effort", rec.get("effort", ""))
+    table.add_row("ID", literal(rec["id"]))
+    table.add_row("Title", literal(rec["title"]))
+    table.add_row("Kind", literal(rec.get("kind", "")))
+    table.add_row("Priority", literal(rec.get("priority", "")))
+    table.add_row("Effort", literal(rec.get("effort", "")))
 
     wip = result.get("wip_status", {})
     if wip:
         limit_str = str(wip.get("limit", "-"))
-        table.add_row("WIP", f"{wip.get('current', 0)}/{limit_str}")
+        table.add_row("WIP", markup_line("{}/{}", wip.get("current", 0), limit_str))
 
     console.print(table)
 
@@ -1577,11 +1681,13 @@ def sw_review_cmd(
     result = _refusal_rendered(lambda: plugin._mcp_review(args), "rich")
 
     if result.get("reviewed"):
-        console.print(f"[green]Reviewed:[/green] {item_id}")
-        console.print(f"  Outcome: [yellow]{outcome}[/yellow]")
-        console.print(f"  New status: [yellow]{result.get('new_status', '')}[/yellow]")
+        console.print(markup_line("[green]Reviewed:[/green] {}", item_id))
+        console.print(markup_line("  Outcome: [yellow]{}[/yellow]", outcome))
+        console.print(
+            markup_line("  New status: [yellow]{}[/yellow]", result.get("new_status", ""))
+        )
     else:
-        console.print(f"[red]Error:[/red] {result.get('error', 'Unknown error')}")
+        console.print(markup_line("[red]Error:[/red] {}", result.get("error", "Unknown error")))
         raise typer.Exit(1)
 
 
@@ -1613,12 +1719,12 @@ def sw_log_cmd(
     )
 
     if result.get("created"):
-        console.print(f"[green]Logged:[/green] {result['id']}")
-        console.print(f"  Item: {item_id}")
-        console.print(f"  Date: {result.get('date', '')}")
+        console.print(markup_line("[green]Logged:[/green] {}", result["id"]))
+        console.print(markup_line("  Item: {}", item_id))
+        console.print(markup_line("  Date: {}", result.get("date", "")))
         console.print(path_line("  File: ", result.get("filename", ""), path_style="cyan"))
     else:
-        console.print(f"[red]Error:[/red] {result.get('error', 'Unknown error')}")
+        console.print(markup_line("[red]Error:[/red] {}", result.get("error", "Unknown error")))
         if result.get("suggestion"):
             console.print(result["suggestion"], markup=False, highlight=False)
         raise typer.Exit(1)
@@ -1666,10 +1772,7 @@ def sw_components(
         rows = rows[offset : offset + effective_limit] if effective_limit else rows[offset:]
 
         if not rows:
-            if fmt == "json":
-                _json_output([])
-            else:
-                console.print("[dim]No components found.[/dim]")
+            _answer_none(kb_name, fmt, "No components found.", ("component",))
             return
 
         if fmt == "json":
@@ -1698,11 +1801,11 @@ def sw_components(
         for row in rows:
             meta = row["_meta"]
             table.add_row(
-                row["id"],
-                row["title"],
-                meta.get("kind", ""),
-                meta.get("path", ""),
-                meta.get("owner", ""),
+                literal(row["id"]),
+                literal(row["title"]),
+                literal(meta.get("kind", "")),
+                literal(meta.get("path", "")),
+                literal(meta.get("owner", "")),
             )
 
         console.print(table)
@@ -1733,27 +1836,35 @@ def sw_check_ready(
     )
 
     if "error" in result:
-        console.print(f"[red]Error:[/red] {result['error']}")
+        console.print(markup_line("[red]Error:[/red] {}", result["error"]))
         raise typer.Exit(1)
 
     if fmt == "json":
         _json_output(result)
         return
 
-    ready_str = "[green]Ready[/green]" if result["ready"] else "[red]Not Ready[/red]"
-    console.print(f"{ready_str}  [cyan]{result['item_id']}[/cyan]  {result['title']}")
+    ready_str = Text.from_markup(
+        "[green]Ready[/green]" if result["ready"] else "[red]Not Ready[/red]"
+    )
+    console.print(
+        markup_line("{}  [cyan]{}[/cyan]  {}", ready_str, result["item_id"], result["title"])
+    )
 
     gate = result.get("gate")
     if gate and gate.get("criteria"):
         for c in gate["criteria"]:
             if c["passed"]:
                 if c["type"] in ("judgment", "agent_responsibility"):
-                    console.print(f"  [dim]⚑[/dim] {c['text']} [dim]({c['type']})[/dim]")
+                    console.print(
+                        markup_line("  [dim]⚑[/dim] {} [dim]({})[/dim]", c["text"], c["type"])
+                    )
                 else:
-                    console.print(f"  [green]✓[/green] {c['text']}")
+                    console.print(markup_line("  [green]✓[/green] {}", c["text"]))
             else:
                 msg = c.get("message", "")
-                console.print(f"  [red]✗[/red] {c['text']}" + (f" — {msg}" if msg else ""))
+                console.print(
+                    markup_line("  [red]✗[/red] {}{}", c["text"], f" — {msg}" if msg else "")
+                )
 
 
 @sw_app.command("refine")
@@ -1787,34 +1898,44 @@ def sw_refine_cmd(
     ready = summary.get("ready", 0)
 
     if not_ready == 0 and ready == 0:
-        console.print("[dim]No proposed/accepted items found.[/dim]")
+        _answer_none(kb_name, fmt, "No proposed/accepted items found.", ("backlog_item",))
         return
 
     if not_ready > 0:
-        console.print(f"[bold]DoR Gaps[/bold] ({not_ready} with issues, {ready} ready)\n")
+        console.print(
+            markup_line("[bold]DoR Gaps[/bold] ({} with issues, {} ready)\n", not_ready, ready)
+        )
     else:
-        console.print(f"[bold green]All {ready} items ready to claim[/bold green]\n")
+        console.print(markup_line("[bold green]All {} items ready to claim[/bold green]\n", ready))
 
     for item in result.get("items", []):
         if item["ready"]:
             continue
         priority = item.get("priority", "medium")
         console.print(
-            f"  [yellow]\\[{priority}][/yellow] [cyan]{item['id']}[/cyan]  {item['title']}"
+            markup_line(
+                "  [yellow]\\[{}][/yellow] [cyan]{}[/cyan]  {}", priority, item["id"], item["title"]
+            )
         )
         gate = item.get("gate")
         if gate and gate.get("criteria"):
             for c in gate["criteria"]:
                 if c["passed"]:
                     if c["type"] in ("judgment", "agent_responsibility"):
-                        console.print(f"    [dim]⚑[/dim] {c['text']} [dim]({c['type']})[/dim]")
+                        console.print(
+                            markup_line("    [dim]⚑[/dim] {} [dim]({})[/dim]", c["text"], c["type"])
+                        )
                 else:
                     msg = c.get("message", "")
-                    console.print(f"    [red]✗[/red] {c['text']}" + (f" — {msg}" if msg else ""))
+                    console.print(
+                        markup_line("    [red]✗[/red] {}{}", c["text"], f" — {msg}" if msg else "")
+                    )
 
     if ready > 0:
         console.print(
-            f"\n  [green]✓[/green] {ready} item{'s' if ready != 1 else ''} ready to claim"
+            markup_line(
+                "\n  [green]✓[/green] {} item{} ready to claim", ready, "s" if ready != 1 else ""
+            )
         )
 
 
@@ -1835,10 +1956,13 @@ def sw_context_for_item(
     from .plugin import SoftwareKBPlugin
 
     plugin = SoftwareKBPlugin()
-    result = plugin._mcp_context_for_item({"item_id": item_id, "kb_name": kb_name})
+    result = _refusal_rendered(
+        lambda: plugin._mcp_context_for_item({"item_id": item_id, "kb_name": kb_name}),
+        fmt,
+    )
 
     if "error" in result:
-        console.print(f"[red]Error:[/red] {result['error']}")
+        console.print(markup_line("[red]Error:[/red] {}", result["error"]))
         raise typer.Exit(1)
 
     if fmt == "json":
@@ -1847,14 +1971,14 @@ def sw_context_for_item(
 
     # Rich output
     item = result.get("item", {})
-    console.print(f"\n[bold]{item.get('title', '')}[/bold]")
-    console.print(f"  ID: [cyan]{item.get('id', '')}[/cyan]")
-    console.print(f"  Status: [yellow]{item.get('status', '')}[/yellow]")
-    console.print(f"  Kind: {item.get('kind', '')}")
-    console.print(f"  Priority: [red]{item.get('priority', '')}[/red]")
+    console.print(markup_line("\n[bold]{}[/bold]", item.get("title", "")))
+    console.print(markup_line("  ID: [cyan]{}[/cyan]", item.get("id", "")))
+    console.print(markup_line("  Status: [yellow]{}[/yellow]", item.get("status", "")))
+    console.print(markup_line("  Kind: {}", item.get("kind", "")))
+    console.print(markup_line("  Priority: [red]{}[/red]", item.get("priority", "")))
 
     if item.get("body"):
-        console.print(f"\n[dim]{item['body'][:500]}[/dim]")
+        console.print(markup_line("\n[dim]{}[/dim]", item["body"][:500]))
 
     # Dependencies
     deps = result.get("dependencies", {})
@@ -1863,14 +1987,21 @@ def sw_context_for_item(
     if deps.get("blocked_by"):
         console.print("\n[bold]Blocked By:[/bold]")
         for d in deps["blocked_by"]:
-            status_style = "[green]" if d.get("status") == "done" else "[red]"
+            status_style = "green" if d.get("status") == "done" else "red"
             console.print(
-                f"  {status_style}{d.get('status', '')!s}[/] {d.get('id', '')} — {d.get('title', '')}"
+                markup_line(
+                    f"  [{status_style}]{{}}[/] {{}} — {{}}",
+                    str(d.get("status", "")),
+                    d.get("id", ""),
+                    d.get("title", ""),
+                )
             )
     if deps.get("blocks"):
         console.print("\n[bold]Blocks:[/bold]")
         for d in deps["blocks"]:
-            console.print(f"  [cyan]{d.get('id', '')}[/cyan] — {d.get('title', '')}")
+            console.print(
+                markup_line("  [cyan]{}[/cyan] — {}", d.get("id", ""), d.get("title", ""))
+            )
 
     # Linked context sections
     _section_labels = [
@@ -1885,24 +2016,33 @@ def sw_context_for_item(
     for key, label in _section_labels:
         items = result.get(key, [])
         if items:
-            console.print(f"\n[bold]{label}:[/bold]")
+            console.print(markup_line("\n[bold]{}:[/bold]", label))
             for entry in items:
                 relation = f" ({entry['relation']})" if entry.get("relation") else ""
                 console.print(
-                    f"  [cyan]{entry.get('id', '')}[/cyan] {entry.get('title', '')}{relation}"
+                    markup_line(
+                        "  [cyan]{}[/cyan] {}{}",
+                        entry.get("id", ""),
+                        entry.get("title", ""),
+                        relation,
+                    )
                 )
                 if entry.get("body_preview"):
-                    console.print(f"    [dim]{entry['body_preview']}[/dim]")
+                    console.print(markup_line("    [dim]{}[/dim]", entry["body_preview"]))
 
     # Reviews
     reviews = result.get("reviews", [])
     if reviews:
         console.print("\n[bold]Reviews:[/bold]")
         for r in reviews:
-            result_style = "[green]" if r.get("result") == "approved" else "[yellow]"
+            result_style = "green" if r.get("result") == "approved" else "yellow"
             console.print(
-                f"  {result_style}{r.get('result', '')}[/] by {r.get('reviewer', '')} "
-                f"[dim]{r.get('created_at', '')}[/dim]"
+                markup_line(
+                    f"  [{result_style}]{{}}[/] by {{}} [dim]{{}}[/dim]",
+                    r.get("result", ""),
+                    r.get("reviewer", ""),
+                    r.get("created_at", ""),
+                )
             )
             if r.get("details"):
-                console.print(f"    {r['details']}")
+                console.print(markup_line("    {}", r["details"]))

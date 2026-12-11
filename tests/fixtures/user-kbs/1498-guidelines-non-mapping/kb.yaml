@@ -1,0 +1,12 @@
+name: hand-edited
+kb_type: generic
+description: "Hand-edited kb.yaml with non-mapping guidelines and goals (#1498)"
+guidelines:
+  - "Keep notes atomic."
+  - "Cite sources."
+goals: 3
+types:
+  note:
+    description: "General knowledge note"
+    required:
+      - title

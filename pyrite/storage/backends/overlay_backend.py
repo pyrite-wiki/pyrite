@@ -14,7 +14,21 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .protocol import DEFAULT_MIN_SIMILARITY
+from .protocol import DEFAULT_MIN_SIMILARITY, SemanticRows
+
+#: Rows requested per call when the merge pages through a half's results.
+#: The merge needs every row of both halves before it can order and slice, so
+#: it pages instead of asking for one fixed-size window (#2150).
+_MERGE_PAGE_SIZE = 1000
+
+#: Where a change set records an entry it deleted from main (#2150). The table
+#: lives in the diff database, so it travels with the change set, and the
+#: overlay creates it on first use: a diff database that never deletes from
+#: main never gets the table.
+_TOMBSTONE_DDL = (
+    "CREATE TABLE IF NOT EXISTS overlay_tombstone ("
+    "entry_id TEXT NOT NULL, kb_name TEXT NOT NULL, PRIMARY KEY (entry_id, kb_name))"
+)
 
 
 class OverlaySearchBackend:
@@ -50,14 +64,119 @@ class OverlaySearchBackend:
 
     def upsert_entry(self, entry_data: dict[str, Any]) -> None:
         self._diff.upsert_entry(entry_data)
+        # A write brings the entry back: it is the diff's row now.
+        self._clear_tombstone(entry_data["id"], entry_data["kb_name"])
 
     def delete_entry(self, entry_id: str, kb_name: str) -> bool:
-        # Delete from diff if present there
-        result = self._diff.delete_entry(entry_id, kb_name)
-        # If the entry exists in main, we'd need a tombstone for full correctness.
-        # For V1, deleting from diff is sufficient — the entry reappears from main
-        # on read, which is acceptable (admin merge handles actual deletion).
-        return result
+        """Delete from the change set; hide an entry that main holds.
+
+        Main is shared and read-only here, so a main entry is hidden by a
+        tombstone in the diff database (#2150). Returns True when the entry
+        was visible through the overlay before the call.
+        """
+        was_visible = self.get_entry(entry_id, kb_name) is not None
+        self._diff.delete_entry(entry_id, kb_name)
+        if self._main.get_entry(entry_id, kb_name) is not None:
+            self._add_tombstone(entry_id, kb_name)
+        return was_visible
+
+    # ── tombstones ──────────────────────────────────────────────────
+
+    def _tombstone_cursor(self):
+        return self._diff._raw_cursor()
+
+    def _add_tombstone(self, entry_id: str, kb_name: str) -> None:
+        with self._tombstone_cursor() as cur:
+            cur.execute(_TOMBSTONE_DDL)
+            cur.execute(
+                "INSERT OR IGNORE INTO overlay_tombstone (entry_id, kb_name) VALUES (?, ?)",
+                (entry_id, kb_name),
+            )
+            self._diff._raw_conn.commit()
+
+    def _clear_tombstone(self, entry_id: str, kb_name: str) -> None:
+        with self._tombstone_cursor() as cur:
+            if not self._has_tombstone_table(cur):
+                return
+            cur.execute(
+                "DELETE FROM overlay_tombstone WHERE entry_id = ? AND kb_name = ?",
+                (entry_id, kb_name),
+            )
+            self._diff._raw_conn.commit()
+
+    @staticmethod
+    def _has_tombstone_table(cur: Any) -> bool:
+        return (
+            cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'overlay_tombstone'"
+            ).fetchone()
+            is not None
+        )
+
+    def _tombstones(self) -> set[tuple[str, str]]:
+        """The ``(id, kb_name)`` of every main entry this change set deleted."""
+        with self._tombstone_cursor() as cur:
+            if not self._has_tombstone_table(cur):
+                return set()
+            rows = cur.execute("SELECT entry_id, kb_name FROM overlay_tombstone").fetchall()
+        return {(row[0], row[1]) for row in rows}
+
+    def _without_tombstoned(
+        self,
+        rows: list[dict[str, Any]],
+        id_field: str = "id",
+        kb_field: str = "kb_name",
+        tombstones: set[tuple[str, str]] | None = None,
+    ) -> list[dict[str, Any]]:
+        dead = self._tombstones() if tombstones is None else tombstones
+        if not dead:
+            return rows
+        return [r for r in rows if (r.get(id_field), r.get(kb_field)) not in dead]
+
+    @staticmethod
+    def _all_pages(
+        fetch: Callable[[int, int], list[dict[str, Any]]],
+        key_fields: tuple[str, ...] = ("id", "kb_name"),
+    ) -> list[dict[str, Any]]:
+        """Every row ``fetch(limit, offset)`` can return, one page at a time.
+
+        A half's sort can tie (search ranks, backlinks without an ORDER BY),
+        so two offset pages may repeat a row or skip one. Offsets count fetched
+        rows, not kept rows, and repeats are dropped on ``key_fields``.
+        """
+        rows: list[dict[str, Any]] = []
+        seen: set[tuple[Any, ...]] = set()
+        fetched = 0
+        while True:
+            page = fetch(_MERGE_PAGE_SIZE, fetched)
+            fetched += len(page)
+            for row in page:
+                key = tuple(row.get(field, "") for field in key_fields)
+                if key in seen:
+                    continue
+                seen.add(key)
+                rows.append(row)
+            if len(page) < _MERGE_PAGE_SIZE:
+                return rows
+
+    def _window(self, limit: int) -> int:
+        """Rows to ask main for so *limit* survive the merge.
+
+        Main rows the diff overrides or a tombstone hides drop out of the
+        merge, so main is asked for that many extra.
+        """
+        return limit + len(self._tombstones()) + self._diff_row_count()
+
+    def _diff_window(self) -> int:
+        """Rows to ask the diff for so none of its overrides is cut off.
+
+        A main hit whose edited version sorts past the diff's own *limit*
+        would otherwise come back stale.
+        """
+        return max(self._diff_row_count(), 1)
+
+    def _diff_row_count(self) -> int:
+        return self._diff.count_entries(include_archived=True)
 
     # ── entry CRUD reads → merge ────────────────────────────────────
 
@@ -66,10 +185,12 @@ class OverlaySearchBackend:
         diff_entry = self._diff.get_entry(entry_id, kb_name)
         if diff_entry is not None:
             return diff_entry
+        if (entry_id, kb_name) in self._tombstones():
+            return None
         return self._main.get_entry(entry_id, kb_name)
 
     def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
-        main_entries = self._main.get_entries(ids)
+        main_entries = self._without_tombstoned(self._main.get_entries(ids))
         diff_entries = self._diff.get_entries(ids)
         # Build lookup by (id, kb_name) — diff wins
         merged: dict[tuple[str, str], dict[str, Any]] = {}
@@ -93,33 +214,27 @@ class OverlaySearchBackend:
         status: str | None = None,
         min_importance: int | None = None,
     ) -> list[dict[str, Any]]:
-        # Get all from main (without limit — we need to merge before paginating)
-        main_results = self._main.list_entries(
-            kb_name=kb_name,
-            kb_names=kb_names,
-            entry_type=entry_type,
-            tag=tag,
-            sort_by=sort_by,
-            sort_order=sort_order,
-            limit=10000,  # fetch all for merge
-            offset=0,
-            include_archived=include_archived,
-            status=status,
-            min_importance=min_importance,
+        # The merge needs every row of both halves before it can order and
+        # slice, so page through them (#2150).
+        main_results, diff_results = (
+            self._all_pages(
+                lambda page, at, half=half: half.list_entries(
+                    kb_name=kb_name,
+                    kb_names=kb_names,
+                    entry_type=entry_type,
+                    tag=tag,
+                    sort_by=sort_by,
+                    sort_order=sort_order,
+                    limit=page,
+                    offset=at,
+                    include_archived=include_archived,
+                    status=status,
+                    min_importance=min_importance,
+                )
+            )
+            for half in (self._main, self._diff)
         )
-        diff_results = self._diff.list_entries(
-            kb_name=kb_name,
-            kb_names=kb_names,
-            entry_type=entry_type,
-            tag=tag,
-            sort_by=sort_by,
-            sort_order=sort_order,
-            limit=10000,
-            offset=0,
-            include_archived=include_archived,
-            status=status,
-            min_importance=min_importance,
-        )
+        main_results = self._without_tombstoned(main_results)
         merged = self._merge_entry_lists(main_results, diff_results, sort_by, sort_order)
         return merged[offset : offset + limit] if limit else merged
 
@@ -133,35 +248,20 @@ class OverlaySearchBackend:
         status: str | None = None,
         min_importance: int | None = None,
     ) -> int:
-        main_count = self._main.count_entries(
-            kb_name=kb_name,
-            kb_names=kb_names,
-            entry_type=entry_type,
-            tag=tag,
-            include_archived=include_archived,
-            status=status,
-            min_importance=min_importance,
-        )
-        diff_entries = self._diff.list_entries(
-            kb_name=kb_name,
-            kb_names=kb_names,
-            entry_type=entry_type,
-            tag=tag,
-            limit=10000,
-            include_archived=include_archived,
-            status=status,
-            min_importance=min_importance,
-        )
-        # New entries in diff (not in main) add to count
-        # Modified entries in diff don't change count
-        main_ids = set()
-        if diff_entries:
-            main_all = self._main.list_entries(
-                kb_name=kb_name, kb_names=kb_names, entry_type=entry_type, tag=tag, limit=10000
+        # One definition of the set: whatever list_entries would return, so
+        # the count cannot drift from it under any filter (#2150).
+        return len(
+            self.list_entries(
+                kb_name=kb_name,
+                kb_names=kb_names,
+                entry_type=entry_type,
+                tag=tag,
+                limit=0,
+                include_archived=include_archived,
+                status=status,
+                min_importance=min_importance,
             )
-            main_ids = {(e["id"], e["kb_name"]) for e in main_all}
-        new_in_diff = sum(1 for e in diff_entries if (e["id"], e["kb_name"]) not in main_ids)
-        return main_count + new_in_diff
+        )
 
     def get_distinct_types(
         self,
@@ -200,52 +300,41 @@ class OverlaySearchBackend:
         status: str | None = None,
         non_empty: bool = False,
     ) -> list[dict[str, Any]]:
-        main_results = self._main.search(
-            query,
-            kb_name=kb_name,
-            kb_names=kb_names,
-            entry_type=entry_type,
-            entry_types=entry_types or None,
-            exclude_types=exclude_types or None,
-            tags=tags,
-            date_from=date_from,
-            date_to=date_to,
-            limit=10000,  # fetch all for merge
-            offset=0,
-            include_archived=include_archived,
-            lifecycle=lifecycle,
-            fips=fips,
-            state=state,
-            status=status,
-            non_empty=non_empty,
+        main_results, diff_results = (
+            self._all_pages(
+                lambda page, at, half=half: half.search(
+                    query,
+                    kb_name=kb_name,
+                    kb_names=kb_names,
+                    entry_type=entry_type,
+                    entry_types=entry_types or None,
+                    exclude_types=exclude_types or None,
+                    tags=tags,
+                    date_from=date_from,
+                    date_to=date_to,
+                    limit=page,
+                    offset=at,
+                    include_archived=include_archived,
+                    lifecycle=lifecycle,
+                    fips=fips,
+                    state=state,
+                    status=status,
+                    non_empty=non_empty,
+                )
+            )
+            for half in (self._main, self._diff)
         )
-        diff_results = self._diff.search(
-            query,
-            kb_name=kb_name,
-            kb_names=kb_names,
-            entry_type=entry_type,
-            entry_types=entry_types or None,
-            exclude_types=exclude_types or None,
-            tags=tags,
-            date_from=date_from,
-            date_to=date_to,
-            limit=10000,
-            offset=0,
-            include_archived=include_archived,
-            lifecycle=lifecycle,
-            fips=fips,
-            state=state,
-            status=status,
-            non_empty=non_empty,
-        )
+        main_results = self._without_tombstoned(main_results)
         merged = self._merge_entry_lists(main_results, diff_results)
         return merged[offset : offset + limit] if limit else merged
 
     def search_by_tag(
         self, tag: str, kb_name: str | None = None, limit: int = 50
     ) -> list[dict[str, Any]]:
-        main = self._main.search_by_tag(tag, kb_name, limit=10000)
-        diff = self._diff.search_by_tag(tag, kb_name, limit=10000)
+        main = self._without_tombstoned(
+            self._main.search_by_tag(tag, kb_name, limit=self._window(limit))
+        )
+        diff = self._diff.search_by_tag(tag, kb_name, limit=self._diff_window())
         return self._merge_entry_lists(main, diff)[:limit]
 
     def search_by_date_range(
@@ -255,15 +344,21 @@ class OverlaySearchBackend:
         kb_name: str | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
-        main = self._main.search_by_date_range(date_from, date_to, kb_name, limit=10000)
-        diff = self._diff.search_by_date_range(date_from, date_to, kb_name, limit=10000)
+        main = self._without_tombstoned(
+            self._main.search_by_date_range(date_from, date_to, kb_name, limit=self._window(limit))
+        )
+        diff = self._diff.search_by_date_range(
+            date_from, date_to, kb_name, limit=self._diff_window()
+        )
         return self._merge_entry_lists(main, diff)[:limit]
 
     def search_by_tag_prefix(
         self, prefix: str, kb_name: str | None = None, limit: int = 50
     ) -> list[dict[str, Any]]:
-        main = self._main.search_by_tag_prefix(prefix, kb_name, limit=10000)
-        diff = self._diff.search_by_tag_prefix(prefix, kb_name, limit=10000)
+        main = self._without_tombstoned(
+            self._main.search_by_tag_prefix(prefix, kb_name, limit=self._window(limit))
+        )
+        diff = self._diff.search_by_tag_prefix(prefix, kb_name, limit=self._diff_window())
         return self._merge_entry_lists(main, diff)[:limit]
 
     # ── edge endpoints → merge ───────────────────────────────────────
@@ -278,13 +373,17 @@ class OverlaySearchBackend:
         if self._diff.get_entry(entry_id, kb_name) is not None:
             rows = self._diff.get_edge_endpoints(entry_id, kb_name)
             return self._fill_titles(rows, "endpoint_id", "endpoint_kb")
+        if (entry_id, kb_name) in self._tombstones():
+            return []
         return self._main.get_edge_endpoints(entry_id, kb_name)
 
     def get_edges_by_endpoint(self, endpoint_id: str, kb_name: str) -> list[dict[str, Any]]:
         diff_rows = self._diff.get_edges_by_endpoint(endpoint_id, kb_name)
         main_rows = [
             row
-            for row in self._main.get_edges_by_endpoint(endpoint_id, kb_name)
+            for row in self._without_tombstoned(
+                self._main.get_edges_by_endpoint(endpoint_id, kb_name)
+            )
             if self._diff.get_entry(row["id"], row["kb_name"]) is None
         ]
         return main_rows + diff_rows
@@ -293,7 +392,7 @@ class OverlaySearchBackend:
         diff_rows = self._diff.get_edges_between(id_a, id_b, kb_name)
         main_rows = [
             row
-            for row in self._main.get_edges_between(id_a, id_b, kb_name)
+            for row in self._without_tombstoned(self._main.get_edges_between(id_a, id_b, kb_name))
             if self._diff.get_entry(row["id"], row["kb_name"]) is None
         ]
         return main_rows + diff_rows
@@ -309,8 +408,16 @@ class OverlaySearchBackend:
         *,
         readable_kbs: set[str] | None,
     ) -> list[dict[str, Any]]:
-        main = self._main.get_backlinks(entry_id, kb_name, limit=10000, readable_kbs=readable_kbs)
-        diff = self._diff.get_backlinks(entry_id, kb_name, limit=10000, readable_kbs=readable_kbs)
+        main, diff = (
+            self._all_pages(
+                lambda page, at, half=half: half.get_backlinks(
+                    entry_id, kb_name, limit=page, offset=at, readable_kbs=readable_kbs
+                ),
+                key_fields=("id", "kb_name", "forward_relation", "prefix"),
+            )
+            for half in (self._main, self._diff)
+        )
+        main = self._without_tombstoned(main)
         # The inverse relation may be shared by distinct custom relations, and
         # one source may write the same target twice through two prefixes:
         # rows are per written link (#1009), so the prefix is part of the
@@ -330,6 +437,15 @@ class OverlaySearchBackend:
         merged = self._merge_entry_lists(
             main, diff, key_fields=("id", "kb_name", "relation", "prefix")
         )
+        dead = self._tombstones()
+        if dead:
+            # Main's join still sees a tombstoned target; the overlay does not.
+            merged = [
+                {**row, "title": None, "entry_type": None, "resolved": False}
+                if (row.get("id"), row.get("kb_name")) in dead
+                else row
+                for row in merged
+            ]
         return self._resolve_over_both(merged, readable_kbs)
 
     def _resolve_over_both(
@@ -363,6 +479,9 @@ class OverlaySearchBackend:
         for half in (self._main, self._diff):
             for target, kbs in half.get_kbs_holding(ids, readable_kbs=readable_kbs).items():
                 names.setdefault(target, set()).update(kbs)
+        dead = self._tombstones()
+        for target, kbs in names.items():
+            kbs.difference_update({kb for kb in kbs if (target, kb) in dead})
         out = []
         for row in merged:
             if row.get("resolved", True):
@@ -407,12 +526,14 @@ class OverlaySearchBackend:
         )
 
     def get_most_linked(self, kb_name: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
-        return self._main.get_most_linked(kb_name, limit)
+        # Ask for the tombstoned rows too, so dropping them leaves a full page.
+        rows = self._main.get_most_linked(kb_name, limit + len(self._tombstones()))
+        return self._without_tombstoned(rows)[:limit]
 
     def get_orphans(
         self, kb_name: str | None = None, *, readable_kbs: set[str] | None
     ) -> list[dict[str, Any]]:
-        return self._main.get_orphans(kb_name, readable_kbs=readable_kbs)
+        return self._without_tombstoned(self._main.get_orphans(kb_name, readable_kbs=readable_kbs))
 
     # ── tags → merge ────────────────────────────────────────────────
 
@@ -435,10 +556,17 @@ class OverlaySearchBackend:
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
         # Delegate to main for V1 — tag counts from diff are minimal
         return self._main.get_tags_as_dicts(
-            kb_name=kb_name, limit=limit, offset=offset, prefix=prefix, kb_names=kb_names
+            kb_name=kb_name,
+            limit=limit,
+            offset=offset,
+            prefix=prefix,
+            kb_names=kb_names,
+            literal_prefix=literal_prefix,
         )
 
     # ── timeline → delegate to main ─────────────────────────────────
@@ -494,11 +622,12 @@ class OverlaySearchBackend:
         non_empty: bool = False,
     ) -> list[dict[str, Any]]:
         # For V1, semantic search from main only. Filters pass straight through
-        # so the overlay honours them exactly as main does (#56).
-        return self._main.search_semantic(
+        # so the overlay honours them exactly as main does (#56). Main is asked
+        # for extra rows so tombstoned ones can be dropped without a short page.
+        results = self._main.search_semantic(
             embedding,
             kb_name,
-            limit,
+            limit + len(self._tombstones()) if limit else limit,
             min_similarity,
             kb_names=kb_names,
             entry_type=entry_type,
@@ -513,6 +642,11 @@ class OverlaySearchBackend:
             include_archived=include_archived,
             non_empty=non_empty,
         )
+        kept = self._without_tombstoned(results)
+        rows = SemanticRows(kept[:limit] if limit else kept)
+        # Keep main's "could not consider every candidate" signal (#668).
+        rows.capped = getattr(results, "capped", False)
+        return rows
 
     def has_embeddings(
         self, kb_name: str | None = None, kb_names: set[str] | list[str] | None = None
@@ -915,7 +1049,8 @@ _READS_FROM_MAIN = frozenset(
         "get_orphans", "get_related", "get_repo", "get_review",
         "get_reviews", "get_schema_version", "get_setting", "get_tag_tree", "get_tags_as_dicts",
         "get_timeline", "get_type_counts", "get_user", "get_workspace_repos",
-        "list_entries_in_folder", "list_entry_version_rows", "list_repos", "search_by_date_range",
+        "list_entries_in_folder", "list_entry_version_rows", "list_repos", "recorded_version_hashes",
+        "search_by_date_range",
         "search_by_tag", "search_by_tag_prefix",
     }
 )  # fmt: skip
@@ -961,7 +1096,7 @@ _RECORDS_REFUSED = {
 _WRITES_REFUSED = frozenset(
     {"set_setting", "delete_setting", "upsert_user", "get_local_user", "insert_new_kb",
      "unregister_kb", "update_kb_default_role", "merge_registered_kbs", "register_repo",
-     "add_workspace_repo", "delete_repo", "remove_workspace_repo", "link_kb_to_repo",
+     "insert_new_repo", "add_workspace_repo", "delete_repo", "delete_repo_by_id", "remove_workspace_repo", "link_kb_to_repo",
      "set_repo_upstream", "update_repo_synced", "update_workspace_role", "transaction",
      "_init_connection", "_run_migrations", "_create_plugin_tables",
      "_create_table_from_def", "_record_private_policy", "_prepare_schema",

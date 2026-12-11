@@ -617,6 +617,27 @@ def test_mcp_refuses_a_malformed_operation_argument(tmp_path: Path, args: dict[s
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize("operation", ["append", "remove"])
+def test_mcp_names_an_empty_operation_field(tmp_path: Path, operation: str):
+    from pyrite.server.mcp_server import PyriteMCPServer
+
+    config, path = _build(tmp_path)
+    before = path.read_bytes()
+    server = PyriteMCPServer(config, tier="write")
+    try:
+        result = server._dispatch_tool(
+            "kb_update", {"kb_name": KB, "entry_id": ID, operation: {"": "x"}}
+        )
+    finally:
+        server.close()
+
+    assert result.get("error_code") == "VALIDATION_FAILED", result
+    assert "empty field name" in result["error"].lower(), result
+    assert operation in result["error"].lower(), result
+    assert "got dict" not in result["error"].lower(), result
+    assert path.read_bytes() == before
+
+
 def _fix(config, rule: str) -> dict:
     from pyrite.services.access_policy import UNSCOPED
     from pyrite.services.qa_service import QAService

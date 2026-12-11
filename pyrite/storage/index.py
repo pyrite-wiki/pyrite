@@ -13,7 +13,7 @@ import os
 import re
 import sqlite3
 import stat as stat_module
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -55,6 +55,8 @@ from ..utils.kb_files import (
     KBFiles,
     KBFilesUnreadableError,
     KBPresenceUnknownError,
+    kb_path_for_caller,
+    placed,
 )
 from ..utils.metadata import parse_metadata
 from . import entry_paths
@@ -768,7 +770,7 @@ class IndexManager:
 
         # For GenericEntry types: promote protocol fields from metadata to DB columns
         # This handles kb.yaml types that declare protocols: [temporal, assignable, ...]
-        if hasattr(entry, "metadata") and entry.metadata:
+        if isinstance(entry.metadata, Mapping):
             for key in PROTOCOL_COLUMN_KEYS:
                 if key not in data and key in entry.metadata:
                     value = entry.metadata[key]
@@ -778,7 +780,7 @@ class IndexManager:
 
         # Promote fips/state from metadata or entry attributes to DB columns
         # for geographic filtering (cross-KB FIPS queries)
-        if hasattr(entry, "metadata") and entry.metadata:
+        if isinstance(entry.metadata, Mapping):
             if "fips" not in data and "fips" in entry.metadata:
                 data["fips"] = entry.metadata["fips"]
             if "state" not in data and "state" in entry.metadata:
@@ -860,11 +862,16 @@ class IndexManager:
                     note = f"#{heading}"
                 elif block_id:
                     note = f"^{block_id}"
-                if target and _is_valid_link_target(target) and target != entry.id:
+                target_kb = self._link_kb(kb_prefix, kb_name)
+                if (
+                    target
+                    and _is_valid_link_target(target)
+                    and (target, target_kb) != (entry.id, kb_name)
+                ):
                     data["links"].append(
                         {
                             "target": target,
-                            "kb": self._link_kb(kb_prefix, kb_name),
+                            "kb": target_kb,
                             "prefix": kb_prefix or None,
                             "relation": "wikilink",
                             "note": note,
@@ -912,7 +919,7 @@ class IndexManager:
                     ref_kb = self._link_kb(ref_prefix, kb_name)
                 else:
                     ref_kb, ref_id = kb_name, ref_str
-                if ref_id and ref_id != entry.id:
+                if ref_id and (ref_id, ref_kb) != (entry.id, kb_name):
                     data["links"].append(
                         {
                             "target": ref_id,
@@ -935,11 +942,16 @@ class IndexManager:
                     note = f"#{heading}"
                 elif block_id:
                     note = f"^{block_id}"
-                if target and _is_valid_link_target(target) and target != entry.id:
+                target_kb = self._link_kb(kb_prefix, kb_name)
+                if (
+                    target
+                    and _is_valid_link_target(target)
+                    and (target, target_kb) != (entry.id, kb_name)
+                ):
                     data["links"].append(
                         {
                             "target": target,
-                            "kb": self._link_kb(kb_prefix, kb_name),
+                            "kb": target_kb,
                             "prefix": kb_prefix or None,
                             "relation": "transclusion",
                             "note": note,
@@ -1811,6 +1823,9 @@ class IndexManager:
                 continue
             kb_stats = self.db.get_kb_stats(kb.name)
             if kb_stats:
+                if "path" in kb_stats:
+                    # The KB record's root: the local process's to see.
+                    kb_stats = placed(dict(kb_stats), "path", kb_path_for_caller(kb_stats["path"]))
                 stats["kbs"][kb.name] = kb_stats
                 stats["total_entries"] += kb_stats.get("actual_count", 0)
 

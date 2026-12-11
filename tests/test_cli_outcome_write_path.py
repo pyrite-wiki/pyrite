@@ -394,24 +394,13 @@ def test_rename_dry_run_and_link_report(env):
 
 def test_a_bidirectional_link_whose_inverse_fails_is_partial(env):
     seed(env)
-    seed(env, "World")
-    from pyrite.services.kb_service import KBService
-
-    real = KBService.add_link
-    calls = []
-
-    def flaky(self, *a, **kw):
-        calls.append(a)
-        if len(calls) == 2:
-            raise ValueError("inverse refused")
-        return real(self, *a, **kw)
-
-    with patch.object(KBService, "add_link", flaky):
-        out = run(env, "link", "hello", "world", "-k", "notes", "--bidi")
+    make_read_only(env)
+    out = run(env, "link", "hello", "world", "-k", "notes", "--target-kb", "ro", "--bidi")
     assert out.exit_code == 3, out.output
     payload = doc(out)
     assert payload["outcome"] == "partial"
-    assert "inverse refused" in payload["failed"][0]["error"]
+    assert payload["links"][0]["created"] is True
+    assert "read-only" in payload["failed"][0]["error"]
 
 
 def test_create_template_is_the_skeleton_in_rich_and_a_document_in_json(env):
@@ -672,22 +661,11 @@ def test_every_link_outcome_names_the_targets_kb_target_kb(env):
 
 def test_a_failed_bidi_inverse_names_its_target_kb_too(env):
     seed(env)
-    seed(env, "World")
-    from pyrite.services.kb_service import KBService
-
-    real = KBService.add_link
-    calls = []
-
-    def flaky(self, *a, **kw):
-        calls.append(a)
-        if len(calls) == 2:
-            raise ValueError("inverse refused")
-        return real(self, *a, **kw)
-
-    with patch.object(KBService, "add_link", flaky):
-        out = run(env, "link", "hello", "world", "-k", "notes", "--bidi")
+    make_read_only(env)
+    out = run(env, "link", "hello", "world", "-k", "notes", "--target-kb", "ro", "--bidi")
     document = doc(out)
     assert out.exit_code == 3
+    assert document["outcome"] == "partial"
     assert document["failed"][0]["target_kb"] == "notes"
     assert _target_kb_names(document) == []
 

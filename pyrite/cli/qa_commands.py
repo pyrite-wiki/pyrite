@@ -7,12 +7,23 @@ Commands: validate, duplicates, status, assess
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
+from ..arguments import QA_SEVERITY
 from ..exceptions import ValidationError
 from ..services.access_policy import UNSCOPED, named_kb
+from .arguments import typer_bounds
 from .context import cli_context, require_entry_kb
 from .outcome import Outcome
-from .output import OUTPUT_FORMAT, cli_console, output_format_choice, validate_output_format
+from .output import (
+    OUTPUT_FORMAT,
+    cli_console,
+    emit,
+    literal,
+    markup_line,
+    output_format_choice,
+    validate_output_format,
+)
 
 
 def _unit_interval(value: str) -> float:
@@ -55,7 +66,11 @@ def qa_validate(
         help="Output format: json, rich, markdown, csv, yaml",
     ),
     severity: str | None = typer.Option(
-        None, "--severity", "-s", help="Minimum severity filter: error, warning, info"
+        None,
+        "--severity",
+        "-s",
+        **typer_bounds(QA_SEVERITY),
+        help="Minimum severity filter: error, warning, info",
     ),
 ):
     """Validate KB structural integrity.
@@ -85,10 +100,10 @@ def qa_validate(
             for kb in result["kbs"]:
                 issues.extend(kb["issues"])
 
-        # Filter by severity
+        # Filter by severity: the parser let through only a QA_SEVERITY value (#2301).
         if severity:
             severity_order = {"error": 0, "warning": 1, "info": 2}
-            min_level = severity_order.get(severity, 2)
+            min_level = severity_order[severity]
             issues = [
                 i for i in issues if severity_order.get(i.get("severity", "info"), 2) <= min_level
             ]
@@ -99,7 +114,7 @@ def qa_validate(
         # `--format json` (the default) hid a failing check behind exit 0.
         error_count = sum(1 for i in issues if i.get("severity") == "error")
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             if error_count > 0:
                 raise typer.Exit(1)
             return
@@ -121,11 +136,14 @@ def qa_validate(
         for issue in issues:
             sev = issue.get("severity", "info")
             table.add_row(
-                issue.get("kb_name", ""),
-                issue.get("entry_id", ""),
-                issue.get("rule", ""),
-                f"[{severity_styles.get(sev, 'dim')}]{sev}[/{severity_styles.get(sev, 'dim')}]",
-                issue.get("message", ""),
+                literal(issue.get("kb_name", "")),
+                literal(issue.get("entry_id", "")),
+                literal(issue.get("rule", "")),
+                markup_line(
+                    f"[{severity_styles.get(sev, 'dim')}]{{}}[/{severity_styles.get(sev, 'dim')}]",
+                    sev,
+                ),
+                literal(issue.get("message", "")),
             )
 
         console.print(table)
@@ -135,10 +153,13 @@ def qa_validate(
         warn_count = sum(1 for i in issues if i.get("severity") == "warning")
         info_count = sum(1 for i in issues if i.get("severity") == "info")
         console.print(
-            f"\n[bold]Total:[/bold] {len(issues)} issues "
-            f"([red]{error_count} errors[/red], "
-            f"[yellow]{warn_count} warnings[/yellow], "
-            f"[dim]{info_count} info[/dim])"
+            markup_line(
+                "\n[bold]Total:[/bold] {} issues ([red]{} errors[/red], [yellow]{} warnings[/yellow], [dim]{} info[/dim])",
+                len(issues),
+                error_count,
+                warn_count,
+                info_count,
+            )
         )
 
         if error_count > 0:
@@ -195,20 +216,33 @@ def qa_duplicates(
 
     def render(console: Console, data: dict) -> None:
         for row in data.get("unreadable_kbs", []):
-            console.print(f"Not compared: {row['kb']}: {row['error']}", markup=False)
+            console.print(
+                markup_line("Not compared: {}: {}", row["kb"], row["error"]), markup=False
+            )
         if data["skipped_tokens"]:
             console.print(
-                f"Common-token expansion skipped for {data['skipped_tokens']} tokens; "
-                "near-match coverage is incomplete. Exact token-set matches are included."
+                markup_line(
+                    "Common-token expansion skipped for {} tokens; near-match coverage is incomplete. Exact token-set matches are included.",
+                    data["skipped_tokens"],
+                )
             )
         if not data["pairs"]:
-            console.print(f"No candidate duplicates of type {data['entry_type']!r}.")
+            console.print(
+                markup_line("No candidate duplicates of type {}.", repr(data["entry_type"]))
+            )
             return
         for pair in data["pairs"]:
             first, second = pair["a"], pair["b"]
             console.print(
-                f"{pair['score']:.2f}  {first['kb_name']}/{first['id']}"
-                f"  ~  {second['kb_name']}/{second['id']}  [{pair['signal']}]",
+                markup_line(
+                    "{}  {}/{}  ~  {}/{}  \\[{}]",
+                    format(pair["score"], ".2f"),
+                    first["kb_name"],
+                    first["id"],
+                    second["kb_name"],
+                    second["id"],
+                    pair["signal"],
+                ),
                 markup=False,
                 highlight=False,
             )
@@ -318,17 +352,17 @@ def qa_assess(
 
         formatted = _format_output(data, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             if output_format in ("csv", "markdown"):
                 # These formats render `results` only; what was not assessed,
                 # and tasks not created, still reach the reader (#795).
                 for f in data.get("failed", []):
-                    typer.echo(
+                    emit(
                         f"not assessed: {f['entry_id']}: {f['error_code']}: {f['reason']}",
                         err=True,
                     )
                 for t in data.get("tasks_failed", []):
-                    typer.echo(f"task not created: {t['entry_id']}: {t['reason']}", err=True)
+                    emit(f"task not created: {t['entry_id']}: {t['reason']}", err=True)
             return
 
         # Rich output
@@ -337,16 +371,22 @@ def qa_assess(
                 result["qa_status"], ""
             )
             console.print(
-                f"[bold]Assessment:[/bold] {result['assessment_id']}\n"
-                f"  Target: {result['target_entry']}\n"
-                f"  Status: [{status_style}]{result['qa_status']}[/{status_style}]\n"
-                f"  Issues: {result['issues_found']}"
+                markup_line(
+                    f"[bold]Assessment:[/bold] {{}}\n  Target: {{}}\n  Status: [{status_style}]{{}}[/{status_style}]\n  Issues: {{}}",
+                    result["assessment_id"],
+                    result["target_entry"],
+                    result["qa_status"],
+                    result["issues_found"],
+                )
             )
         else:
             console.print(
-                f"[bold]KB Assessment: {kb_name}[/bold]\n"
-                f"  Assessed: {result['assessed']}\n"
-                f"  Skipped: {result['skipped']}"
+                markup_line(
+                    "[bold]KB Assessment: {}[/bold]\n  Assessed: {}\n  Skipped: {}",
+                    kb_name,
+                    result["assessed"],
+                    result["skipped"],
+                )
             )
             if result["results"]:
                 table = Table(title="Results")
@@ -358,19 +398,28 @@ def qa_assess(
                 for r in result["results"]:
                     s = r["qa_status"]
                     table.add_row(
-                        r["target_entry"],
-                        f"[{status_styles.get(s, '')}]{s}[/{status_styles.get(s, '')}]",
-                        str(r["issues_found"]),
+                        literal(r["target_entry"]),
+                        markup_line(
+                            f"[{status_styles.get(s, '')}]{{}}[/{status_styles.get(s, '')}]", s
+                        ),
+                        literal(str(r["issues_found"])),
                     )
                 console.print(table)
             for f in result["failed"]:
                 console.print(
-                    f"  [red]not assessed[/red] {f['entry_id']}: {f['error_code']}: {f['reason']}"
+                    markup_line(
+                        "  [red]not assessed[/red] {}: {}: {}",
+                        f["entry_id"],
+                        f["error_code"],
+                        f["reason"],
+                    )
                 )
         for t in result.get("tasks_failed") or (
             [result["task_failed"]] if "task_failed" in result else []
         ):
-            console.print(f"  [red]task not created[/red] for {t['entry_id']}: {t['reason']}")
+            console.print(
+                markup_line("  [red]task not created[/red] for {}: {}", t["entry_id"], t["reason"])
+            )
 
 
 @qa_app.command("status")
@@ -396,36 +445,36 @@ def qa_status(
 
         formatted = _format_output(status, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
         # Rich output
         console.print("\n[bold]QA Status[/bold]")
-        console.print(f"  Total entries: {status['total_entries']}")
-        console.print(f"  Total issues: {status['total_issues']}")
+        console.print(markup_line("  Total entries: {}", status["total_entries"]))
+        console.print(markup_line("  Total issues: {}", status["total_issues"]))
 
         if status["issues_by_severity"]:
             console.print("\n[bold]By Severity:[/bold]")
             for sev, count in sorted(status["issues_by_severity"].items()):
                 style = {"error": "red", "warning": "yellow", "info": "dim"}.get(sev, "")
-                console.print(f"  [{style}]{sev}: {count}[/{style}]")
+                console.print(markup_line(f"  [{style}]{{}}: {{}}[/{style}]", sev, count))
 
         if status["issues_by_rule"]:
             console.print("\n[bold]By Rule:[/bold]")
             for rule, count in sorted(status["issues_by_rule"].items(), key=lambda x: -x[1]):
-                console.print(f"  {rule}: {count}")
+                console.print(markup_line("  {}: {}", rule, count))
 
         if "coverage" in status:
             cov = status["coverage"]
             console.print("\n[bold]Coverage:[/bold]")
-            console.print(f"  Total entries: {cov['total']}")
-            console.print(f"  Assessed: {cov['assessed']}")
-            console.print(f"  Unassessed: {cov['unassessed']}")
-            console.print(f"  Coverage: {cov['coverage_pct']}%")
+            console.print(markup_line("  Total entries: {}", cov["total"]))
+            console.print(markup_line("  Assessed: {}", cov["assessed"]))
+            console.print(markup_line("  Unassessed: {}", cov["unassessed"]))
+            console.print(markup_line("  Coverage: {}%", cov["coverage_pct"]))
             if cov.get("by_status"):
                 for s, cnt in cov["by_status"].items():
                     style = {"pass": "green", "warn": "yellow", "fail": "red"}.get(s, "")
-                    console.print(f"    [{style}]{s}: {cnt}[/{style}]")
+                    console.print(markup_line(f"    [{style}]{{}}: {{}}[/{style}]", s, cnt))
 
 
 @qa_app.command("checkers")
@@ -483,10 +532,10 @@ def _show_all_checkers(output_format: str) -> None:
         fn = all_checkers[name]
         source = "core" if name in core_names else name.split(".")[0] if "." in name else "plugin"
         doc = (fn.__doc__ or "").split("\n")[0].strip()
-        table.add_row(name, source, doc)
+        table.add_row(literal(name), literal(source), literal(doc))
 
     console.print(table)
-    console.print(f"\n[bold]{len(all_checkers)}[/bold] checkers available")
+    console.print(markup_line("\n[bold]{}[/bold] checkers available", len(all_checkers)))
 
 
 def _show_kb_coverage(kb_name: str, output_format: str) -> None:
@@ -498,7 +547,7 @@ def _show_kb_coverage(kb_name: str, output_format: str) -> None:
     with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
         kb_config = config.get_kb(kb_name)
         if not kb_config:
-            console.print(f"[red]KB '{kb_name}' not found[/red]")
+            console.print(markup_line("[red]KB '{}' not found[/red]", kb_name))
             raise typer.Exit(1)
 
         kb_schema = kb_config.kb_schema
@@ -523,7 +572,9 @@ def _show_kb_coverage(kb_name: str, output_format: str) -> None:
         # System-level rubric (always applies)
         system_rubric = SYSTEM_INTENT.get("evaluation_rubric", [])
         if system_rubric:
-            console.print(f"\n[bold]System rubric ({len(system_rubric)} items):[/bold]")
+            console.print(
+                markup_line("\n[bold]System rubric ({} items):[/bold]", len(system_rubric))
+            )
             for item in system_rubric:
                 label, kind = _classify_rubric_item(item, all_checkers)
                 _print_rubric_line(label, kind, item)
@@ -532,7 +583,7 @@ def _show_kb_coverage(kb_name: str, output_format: str) -> None:
         # KB-level rubric
         kb_rubric = (kb_schema.evaluation_rubric if kb_schema else []) or []
         if kb_rubric:
-            console.print(f"\n[bold]KB-level rubric ({len(kb_rubric)} items):[/bold]")
+            console.print(markup_line("\n[bold]KB-level rubric ({} items):[/bold]", len(kb_rubric)))
             for item in kb_rubric:
                 label, kind = _classify_rubric_item(item, all_checkers)
                 _print_rubric_line(label, kind, item)
@@ -544,15 +595,21 @@ def _show_kb_coverage(kb_name: str, output_format: str) -> None:
             rubric = type_meta.get("evaluation_rubric", [])
             if not rubric:
                 continue
-            console.print(f"\n[bold]Type: {entry_type} ({len(rubric)} items):[/bold]")
+            console.print(
+                markup_line("\n[bold]Type: {} ({} items):[/bold]", entry_type, len(rubric))
+            )
             for item in rubric:
                 label, kind = _classify_rubric_item(item, all_checkers)
                 _print_rubric_line(label, kind, item)
                 _count_item(kind)
 
         console.print(
-            f"\n[bold]Summary:[/bold] {total_checker} checker-bound, "
-            f"{total_schema} schema-covered, {total_judgment} judgment-only"
+            markup_line(
+                "\n[bold]Summary:[/bold] {} checker-bound, {} schema-covered, {} judgment-only",
+                total_checker,
+                total_schema,
+                total_judgment,
+            )
         )
 
 
@@ -575,16 +632,16 @@ def _classify_rubric_item(item: str | dict, checkers: dict) -> tuple[str, str]:
 def _print_rubric_line(text: str, kind: str, item: str | dict) -> None:
     """Print a single rubric item with classification tag."""
     styles = {
-        "checker": "[green][checker][/green]",
-        "schema": "[blue][schema][/blue]",
-        "judgment": "[yellow][judgment][/yellow]",
-        "unknown": "[red][unknown][/red]",
+        "checker": "[green]\\[checker][/green]",
+        "schema": "[blue]\\[schema][/blue]",
+        "judgment": "[yellow]\\[judgment][/yellow]",
+        "unknown": "[red]\\[unknown][/red]",
     }
-    tag = styles.get(kind, "[dim][?][/dim]")
+    tag = Text.from_markup(styles.get(kind, "[dim]\\[?][/dim]"))
     checker_info = ""
     if isinstance(item, dict) and item.get("checker"):
         checker_info = f" → {item['checker']}"
-    console.print(f'  {tag}  "{text}"{checker_info}')
+    console.print(markup_line('  {}  "{}"{}', tag, text, checker_info))
 
 
 @qa_app.command("gaps")
@@ -620,7 +677,7 @@ def qa_gaps(
         result = qa.analyze_gaps(kb_name, threshold=threshold)
 
         if "error" in result:
-            console.print(f"[red]{result['error']}[/red]")
+            console.print(markup_line("[red]{}[/red]", result["error"]))
             raise typer.Exit(1)
 
         if output_format == "json":
@@ -628,77 +685,90 @@ def qa_gaps(
             return
 
         # Rich output
-        console.print(f"\n[bold]Coverage Gaps Report: {kb_name}[/bold]")
-        console.print(f"  Total entries: {result['total_entries']}")
-        console.print(f"  Threshold: {result['threshold']}")
+        console.print(markup_line("\n[bold]Coverage Gaps Report: {}[/bold]", kb_name))
+        console.print(markup_line("  Total entries: {}", result["total_entries"]))
+        console.print(markup_line("  Threshold: {}", result["threshold"]))
 
         # Empty types
         if result["empty_types"]:
             console.print(
-                f"\n[bold yellow]Empty types ({len(result['empty_types'])}):[/bold yellow]"
+                markup_line(
+                    "\n[bold yellow]Empty types ({}):[/bold yellow]", len(result["empty_types"])
+                )
             )
             for t in result["empty_types"]:
-                console.print(f"  [yellow]- {t}[/yellow]")
+                console.print(markup_line("  [yellow]- {}[/yellow]", t))
         else:
             console.print("\n[green]No empty types[/green]")
 
         # Sparse types
         if result["sparse_types"]:
             console.print(
-                f"\n[bold yellow]Sparse types (<{threshold} entries, "
-                f"{len(result['sparse_types'])}):[/bold yellow]"
+                markup_line(
+                    "\n[bold yellow]Sparse types (<{} entries, {}):[/bold yellow]",
+                    threshold,
+                    len(result["sparse_types"]),
+                )
             )
             for item in result["sparse_types"]:
-                console.print(f"  [yellow]- {item['type']}: {item['count']} entries[/yellow]")
+                console.print(
+                    markup_line("  [yellow]- {}: {} entries[/yellow]", item["type"], item["count"])
+                )
 
         # Unused tags
         if result["unused_tags"]:
             console.print(
-                f"\n[bold yellow]Tags from kb.yaml with 0 entries "
-                f"({len(result['unused_tags'])}):[/bold yellow]"
+                markup_line(
+                    "\n[bold yellow]Tags from kb.yaml with 0 entries ({}):[/bold yellow]",
+                    len(result["unused_tags"]),
+                )
             )
             for t in result["unused_tags"]:
-                console.print(f"  [yellow]- #{t}[/yellow]")
+                console.print(markup_line("  [yellow]- #{}[/yellow]", t))
 
         # No outlinks
         no_out = result["no_outlinks"]
         if no_out:
-            console.print(f"\n[bold]Entries with no outbound links ({len(no_out)}):[/bold]")
+            console.print(
+                markup_line("\n[bold]Entries with no outbound links ({}):[/bold]", len(no_out))
+            )
             table = Table()
             table.add_column("ID", style="cyan")
             table.add_column("Type", style="dim")
             table.add_column("Title")
             for e in no_out[:50]:
-                table.add_row(e["id"], e["type"], e["title"])
+                table.add_row(literal(e["id"]), literal(e["type"]), literal(e["title"]))
             console.print(table)
             if len(no_out) > 50:
-                console.print(f"  [dim]... and {len(no_out) - 50} more[/dim]")
+                console.print(markup_line("  [dim]... and {} more[/dim]", len(no_out) - 50))
 
         # No inlinks
         no_in = result["no_inlinks"]
         if no_in:
-            console.print(f"\n[bold]Entries with no inbound links ({len(no_in)}):[/bold]")
+            console.print(
+                markup_line("\n[bold]Entries with no inbound links ({}):[/bold]", len(no_in))
+            )
             table = Table()
             table.add_column("ID", style="cyan")
             table.add_column("Type", style="dim")
             table.add_column("Title")
             for e in no_in[:50]:
-                table.add_row(e["id"], e["type"], e["title"])
+                table.add_row(literal(e["id"]), literal(e["type"]), literal(e["title"]))
             console.print(table)
             if len(no_in) > 50:
-                console.print(f"  [dim]... and {len(no_in) - 50} more[/dim]")
+                console.print(markup_line("  [dim]... and {} more[/dim]", len(no_in) - 50))
 
         # Distribution
         dist = result["distribution"]
         if dist["entries_per_type"]:
             console.print("\n[bold]Entries per type:[/bold]")
             for t, c in sorted(dist["entries_per_type"].items(), key=lambda x: -x[1]):
-                console.print(f"  {t}: {c}")
+                console.print(markup_line("  {}: {}", t, c))
 
         if dist["top_tags"]:
             console.print("\n[bold]Top tags (up to 20):[/bold]")
             for item in dist["top_tags"]:
-                console.print(f"  #{item['tag']}: {item['count']}")
+                console.print(markup_line("  #{}: {}", item["tag"], item["count"]))
 
         if dist["importance"]:
             console.print("\n[bold]Entries per importance:[/bold]")
@@ -707,7 +777,7 @@ def qa_gaps(
                 key=lambda x: (x[0] == "unset", x[0]),
             ):
                 label = f"importance={band}" if band != "unset" else "importance unset"
-                console.print(f"  {label}: {c}")
+                console.print(markup_line("  {}: {}", label, c))
 
 
 @qa_app.command("fix")
@@ -750,12 +820,14 @@ def qa_fix(
             return
 
         # Rich output
-        mode_label = "[bold yellow]DRY RUN[/bold yellow] — " if dry_run else ""
-        console.print(f"\n{mode_label}[bold]QA Fix Report: {kb_name}[/bold]")
+        mode_label = Text.from_markup("[bold yellow]DRY RUN[/bold yellow] — " if dry_run else "")
+        console.print(markup_line("\n{}[bold]QA Fix Report: {}[/bold]", mode_label, kb_name))
 
         # Fixed
         if result["fixed"]:
-            console.print(f"\n[bold green]Fixed ({result['fixed_count']}):[/bold green]")
+            console.print(
+                markup_line("\n[bold green]Fixed ({}):[/bold green]", result["fixed_count"])
+            )
             table = Table()
             table.add_column("Entry", style="cyan")
             table.add_column("Rule", style="dim")
@@ -764,10 +836,10 @@ def qa_fix(
 
             for f in result["fixed"]:
                 table.add_row(
-                    f.get("entry_id", ""),
-                    f.get("rule", ""),
-                    f.get("field", ""),
-                    f.get("message", ""),
+                    literal(f.get("entry_id", "")),
+                    literal(f.get("rule", "")),
+                    literal(f.get("field", "")),
+                    literal(f.get("message", "")),
                 )
             console.print(table)
         elif not result["failed"]:
@@ -775,7 +847,9 @@ def qa_fix(
 
         # Failed: the fix was attempted and its write did not land (#788)
         if result["failed"]:
-            console.print(f"\n[bold red]Failed ({result['failed_count']}):[/bold red]")
+            console.print(
+                markup_line("\n[bold red]Failed ({}):[/bold red]", result["failed_count"])
+            )
             table = Table()
             table.add_column("Entry", style="cyan")
             table.add_column("Rule", style="dim")
@@ -783,17 +857,20 @@ def qa_fix(
             table.add_column("Reason", style="red")
             for f in result["failed"]:
                 table.add_row(
-                    f.get("entry_id", ""),
-                    f.get("rule", ""),
-                    f.get("message", ""),
-                    f.get("reason", ""),
+                    literal(f.get("entry_id", "")),
+                    literal(f.get("rule", "")),
+                    literal(f.get("message", "")),
+                    literal(f.get("reason", "")),
                 )
             console.print(table)
 
         # Manual
         if result["manual"]:
             console.print(
-                f"\n[bold yellow]Needs manual attention ({result['manual_count']}):[/bold yellow]"
+                markup_line(
+                    "\n[bold yellow]Needs manual attention ({}):[/bold yellow]",
+                    result["manual_count"],
+                )
             )
             table = Table()
             table.add_column("Entry", style="cyan")
@@ -803,24 +880,30 @@ def qa_fix(
 
             for m in result["manual"]:
                 table.add_row(
-                    m.get("entry_id", ""),
-                    m.get("rule", ""),
-                    m.get("message", ""),
-                    m.get("reason", ""),
+                    literal(m.get("entry_id", "")),
+                    literal(m.get("rule", "")),
+                    literal(m.get("message", "")),
+                    literal(m.get("reason", "")),
                 )
             console.print(table)
 
         # Skipped
         if result["skipped"]:
             console.print(
-                f"\n[dim]Skipped: {result['skipped_count']} (filtered by --fix-rule)[/dim]"
+                markup_line(
+                    "\n[dim]Skipped: {} (filtered by --fix-rule)[/dim]", result["skipped_count"]
+                )
             )
 
         # Summary
         console.print(
-            f"\n[bold]Summary:[/bold] {result['fixed_count']} fixed, "
-            f"{result['failed_count']} failed, "
-            f"{result['manual_count']} manual, {result['skipped_count']} skipped"
+            markup_line(
+                "\n[bold]Summary:[/bold] {} fixed, {} failed, {} manual, {} skipped",
+                result["fixed_count"],
+                result["failed_count"],
+                result["manual_count"],
+                result["skipped_count"],
+            )
         )
 
         if dry_run and result["fixed_count"] > 0:
@@ -860,11 +943,15 @@ def qa_stale(
 
     formatted = _format_output(data, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
     if not results:
-        console.print(f"[green]No stale entries in '{kb_name}' (threshold: {max_age} days)[/green]")
+        console.print(
+            markup_line(
+                "[green]No stale entries in '{}' (threshold: {} days)[/green]", kb_name, max_age
+            )
+        )
         return
 
     table = Table(title=f"Stale entries in '{kb_name}' (>{max_age} days)")
@@ -875,11 +962,14 @@ def qa_stale(
 
     for entry in results:
         table.add_row(
-            entry["entry_id"], entry["entry_type"], entry["title"], str(entry["days_stale"])
+            literal(entry["entry_id"]),
+            literal(entry["entry_type"]),
+            literal(entry["title"]),
+            literal(str(entry["days_stale"])),
         )
 
     console.print(table)
-    console.print(f"\n[yellow]{len(results)} stale entries found[/yellow]")
+    console.print(markup_line("\n[yellow]{} stale entries found[/yellow]", len(results)))
 
 
 @qa_app.command("compact")
@@ -917,12 +1007,16 @@ def qa_compact(
 
     formatted = _format_output(data, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
     if not results:
         console.print(
-            f"[green]No archival candidates in '{kb_name}' (threshold: {min_age} days)[/green]"
+            markup_line(
+                "[green]No archival candidates in '{}' (threshold: {} days)[/green]",
+                kb_name,
+                min_age,
+            )
         )
         return
 
@@ -935,15 +1029,15 @@ def qa_compact(
 
     for entry in results:
         table.add_row(
-            entry["entry_id"],
-            entry["entry_type"],
-            entry["title"],
-            entry["reason"],
-            str(entry["days_old"]),
+            literal(entry["entry_id"]),
+            literal(entry["entry_type"]),
+            literal(entry["title"]),
+            literal(entry["reason"]),
+            literal(str(entry["days_old"])),
         )
 
     console.print(table)
-    console.print(f"\n[yellow]{len(results)} archival candidates found[/yellow]")
+    console.print(markup_line("\n[yellow]{} archival candidates found[/yellow]", len(results)))
     console.print(
         "[dim]Use 'pyrite update <id> -k <kb> --lifecycle archived' to archive entries[/dim]"
     )
@@ -976,7 +1070,7 @@ def qa_check_urls(
 
     cache_path = Path(cache_file) if cache_file else None
     if output_format != "json":
-        console.print(f"Collecting URLs from '{kb_name}'...")
+        console.print(markup_line("Collecting URLs from '{}'...", kb_name))
     # cli_context() closes the database on exit, so collect_urls (the only
     # step that reads it) must run inside the block. The HTTP checks below
     # use no database and run after it.
@@ -998,7 +1092,7 @@ def qa_check_urls(
         urls = random.sample(urls, sample)
 
     if output_format != "json":
-        console.print(f"Checking {len(urls)} unique URL(s)...")
+        console.print(markup_line("Checking {} unique URL(s)...", len(urls)))
     results = checker.check_urls(urls) if urls else []
     report = checker.build_report(url_entries, results)
 
@@ -1009,7 +1103,12 @@ def qa_check_urls(
         return
 
     console.print(
-        f"\n[green]OK: {report['ok']}[/green]  [red]Broken: {report['broken']}[/red]  Total: {report['total_urls']}"
+        markup_line(
+            "\n[green]OK: {}[/green]  [red]Broken: {}[/red]  Total: {}",
+            report["ok"],
+            report["broken"],
+            report["total_urls"],
+        )
     )
 
     if report["broken_details"]:
@@ -1027,7 +1126,7 @@ def qa_check_urls(
                 if detail["status_code"]
                 else detail.get("error", "error")
             )
-            table.add_row(detail["url"], status, entries)
+            table.add_row(literal(detail["url"]), literal(status), literal(entries))
 
         console.print(table)
 
@@ -1077,7 +1176,7 @@ def qa_coverage(
                     )
                 )
             else:
-                console.print(f"[red]KB '{kb_name}' not found[/red]")
+                console.print(markup_line("[red]KB '{}' not found[/red]", kb_name))
             raise typer.Exit(1)
 
         analytics = QAAnalyticsService(config, db)
@@ -1089,28 +1188,44 @@ def qa_coverage(
 
     # Rich output — summary box that mirrors the ticket's example shape.
     scope = f" ({entry_type})" if entry_type else ""
-    console.print(f"\n[bold]{kb_name}{scope} coverage:[/bold]")
-    console.print(f"  Entries: {stats['total_entries']}")
+    console.print(markup_line("\n[bold]{}{} coverage:[/bold]", kb_name, scope))
+    console.print(markup_line("  Entries: {}", stats["total_entries"]))
 
     if stats["by_type"] and not entry_type:
         types = ", ".join(f"{t}={n}" for t, n in sorted(stats["by_type"].items()))
-        console.print(f"  By type: {types}")
+        console.print(markup_line("  By type: {}", types))
 
     if stats["by_status"]:
         # Drop empty-string status from the human view if it's the only one.
         statuses = ", ".join(f"{s or '<unset>'}={n}" for s, n in sorted(stats["by_status"].items()))
-        console.print(f"  By status: {statuses}")
+        console.print(markup_line("  By status: {}", statuses))
 
     bc = stats["body_coverage"]
-    console.print(f"  Body: {bc['with_body']}/{bc['total']} have content ({bc['fraction']:.1%})")
+    console.print(
+        markup_line(
+            "  Body: {}/{} have content ({})",
+            bc["with_body"],
+            bc["total"],
+            format(bc["fraction"], ".1%"),
+        )
+    )
 
     lc = stats["link_coverage"]
     console.print(
-        f"  Links: {lc['with_outlinks']}/{lc['total']} have outlinks, "
-        f"avg {lc['avg_per_entry']:.2f} per entry"
+        markup_line(
+            "  Links: {}/{} have outlinks, avg {} per entry",
+            lc["with_outlinks"],
+            lc["total"],
+            format(lc["avg_per_entry"], ".2f"),
+        )
     )
 
     sc = stats["source_coverage"]
     console.print(
-        f"  Sources (structured): {sc['with_sources']}/{sc['total']} ({sc['fraction']:.1%})"
+        markup_line(
+            "  Sources (structured): {}/{} ({})",
+            sc["with_sources"],
+            sc["total"],
+            format(sc["fraction"], ".1%"),
+        )
     )

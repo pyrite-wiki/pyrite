@@ -386,13 +386,57 @@ def test_a_kb_argument_is_the_dispatchers_on_every_tool(server, key):
     """Every KB argument name is read by the dispatcher on every call (the
     resolver, the read and write checks, the read-only check, the landing
     rule), so it is never an unknown key: on a write tool that does not list
-    it (`kb_registry_health`, admin) it is not refused as one, and on a read
-    tool that does not list it (`kb_list`) it is not reported."""
+    it it is not refused as one, and on a read tool that does not list it
+    (`kb_list`) it is not reported. Since #1966 every real write tool
+    declares a KB argument of its own, so the write side is driven by a
+    probe registered here with none."""
     value = [KB] if key == "kb_names" else KB
-    write = _call(server, "kb_registry_health", {"name": KB, key: value})
-    assert not any(r.get("rule") == "unknown_field" for r in write.get("errors", [])), write
+    name = "probe_no_kb_argument_1758"
+    _register(server, name, "write", {"title": {"type": "string"}})
+    try:
+        # The call may still be refused for another reason (a write tool
+        # with no KB of its own needs `kb_name` to know where it writes);
+        # the point is the key itself is never an unknown one.
+        write = _call(server, name, {"title": "t", key: value})
+        assert not any(r.get("rule") == "unknown_field" for r in write.get("errors", [])), write
+    finally:
+        server.tools.pop(name)
+        server._tool_tiers.pop(name)
     read = _call(server, "kb_list", {key: value})
-    assert "ignored_arguments" not in read, read
+    assert read.get("ignored_arguments") == [key], read
+
+
+def test_kb_orient_reports_undeclared_kb_argument(server):
+    result = _call(server, "kb_orient", {"kb": KB})
+    assert result.get("ignored_arguments") == ["kb"], result
+
+
+def test_every_read_tool_reports_undeclared_kb_arguments(server):
+    kb_names = {"kb_name", "kb", "source_kb", "target_kb", "center_kb", "kb_names", "kb_a", "kb_b"}
+    wrong = []
+    for name, meta in sorted(server.tools.items()):
+        if _is_write(server, name) or name in FREE_FORM:
+            continue
+        props = set(meta["inputSchema"].get("properties") or {})
+        base = _minimal_arguments(meta["inputSchema"])
+        for extra in sorted(kb_names - props):
+            val = [KB] if extra == "kb_names" else KB
+            res = _call(server, name, {**base, extra: val})
+            if extra not in res.get("ignored_arguments", []):
+                wrong.append(f"{name}: {extra} not in ignored_arguments: {str(res)[:200]}")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_read_tool_with_unreadable_kb_under_undeclared_name_is_refused(server):
+    result = server._dispatch_tool(
+        "kb_orient",
+        {"kb": "private-kb"},
+        client_id="stdio",
+        client_kind="local",
+        readable_kbs={KB},
+    )
+    assert "error_code" in result, result
+    assert result.get("ignored_arguments") == ["kb"], result
 
 
 @pytest.mark.parametrize(
@@ -530,6 +574,103 @@ def test_a_false_truncation_marker_on_a_write_is_accepted(server):
         {"kb_name": KB, "title": "Whole 1758", "body": "all", "body_truncated": False},
     )
     assert result.get("created") is True, result
+
+
+@pytest.mark.control(reason="ADR-0034 marker; the guard reads it, not the boolean normaliser")
+def test_a_zero_truncation_marker_on_a_create_is_not_a_refusal(server):
+    """#1967 review item 2: `body_truncated: 0` (or `"0"`) on a create with a
+    body is falsy to the ADR-0034 guard, so the entry is created, as on dev
+    before the marker was declared boolean and the normaliser refused it."""
+    for sent, label in ((0, "int"), ("0", "str")):
+        result = _call(
+            server,
+            "kb_create",
+            {
+                "kb_name": KB,
+                "entry_type": "note",
+                "title": f"Zero trunc 1967 {label}",
+                "body": "whole",
+                "body_truncated": sent,
+            },
+        )
+        assert result.get("created") is True, (sent, result)
+
+
+@pytest.mark.control(reason="ADR-0034 marker; the guard's guidance must survive")
+def test_a_yes_truncation_marker_on_a_create_keeps_the_re_read_guidance(server):
+    """#1967 review item 2: `body_truncated: "yes"` (or `1`) on a create with
+    a body is refused by the ADR-0034 guard, not by the boolean normaliser,
+    so the refusal still tells the caller to re-read the whole body."""
+    for sent, label in (("yes", "word"), (1, "int")):
+        result = _call(
+            server,
+            "kb_create",
+            {
+                "kb_name": KB,
+                "entry_type": "note",
+                "title": f"Yes trunc 1967 {label}",
+                "body": "part",
+                "body_truncated": sent,
+            },
+        )
+        assert result.get("error_code") == "VALIDATION_FAILED", (sent, result)
+        assert "kb_read_body" in result.get("error", ""), (sent, result)
+
+
+@pytest.mark.control(reason="ADR-0034 marker; a write with no body writes nothing truncated")
+def test_a_truncation_marker_on_a_write_with_no_body_is_accepted(server):
+    """#1967 review item 2: a write carrying the marker but no body writes
+    nothing truncated, so the guard (`has_body`) lets it through, as on dev.
+    The marker is sent as `"yes"`, the string shape a JSON-ish client sends:
+    on the current head the boolean normaliser refuses it before the guard
+    ever sees it."""
+    result = _call(
+        server,
+        "kb_create",
+        {
+            "kb_name": KB,
+            "entry_type": "note",
+            "title": "No-body trunc 1967",
+            "body_truncated": "yes",
+        },
+    )
+    assert result.get("created") is True, result
+
+
+# ---------------------------------------------------------------------------
+# Declared dispatcher-accepted arguments (#1966)
+# ---------------------------------------------------------------------------
+
+#: The ADR-0034 transport markers and the type each is declared with on a
+#: write tool (#1966). A client that echoes a truncated read back into a
+#: write sends them as typed values, not as strings the schema never gave
+#: a type: `body_truncated` decides the refusal, the other three describe
+#: the slice it came from.
+MARKER_TYPES = {
+    "body_truncated": "boolean",
+    "body_length": "integer",
+    "body_offset": "integer",
+    "body_chunk_size": "integer",
+}
+
+
+def test_every_write_tool_declares_the_truncation_markers(server):
+    """#1966: the dispatcher accepts the ADR-0034 markers on every write
+    tool, so every one declares them with their types. A tool that takes no
+    body still declares them: the guard reads them before any handler runs,
+    and a client that validates against the schema sends typed values."""
+    wrong = []
+    for name, meta in sorted(server.tools.items()):
+        if not _is_write(server, name):
+            continue
+        props = (meta.get("inputSchema") or {}).get("properties") or {}
+        for key, kind in sorted(MARKER_TYPES.items()):
+            spec = props.get(key)
+            if spec is None:
+                wrong.append(f"{name}: {key} not declared")
+            elif spec.get("type") != kind:
+                wrong.append(f"{name}: {key} has type {spec.get('type')!r}, expected {kind!r}")
+    assert not wrong, "\n".join(wrong)
 
 
 def test_the_server_instructions_state_the_rule():

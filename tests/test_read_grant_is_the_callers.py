@@ -285,8 +285,41 @@ def _probe_every_tool(server, **dispatch) -> tuple[dict, dict]:
     return seen, refused
 
 
+#: The caller's writable set differs from its readable set ({"a"}), so a
+#: grant built from the wrong one answers yes for ``b``: wider than the read
+#: set, and unscoped (None) while the read set is scoped.
+WRITABLE_SETS = {"wider": {"a", "b"}, "unscoped": None}
+
+
+def _mcp_grant_problems(
+    seen: dict, refused: dict, tools: dict, writes: set[str], writable
+) -> list[str]:
+    """What is wrong with a probe of every tool for a caller reading ``{a}``:
+    a grant other than (a: yes, b: no); a tool that never reached its handler,
+    except, for a writable set of None, the write tools, refused FORBIDDEN (a
+    scoped caller with no writable set writes nothing)."""
+    problems = []
+    if writable is None:
+        if set(refused) != writes:
+            problems.append(f"refused other than the write tools: {sorted(set(refused) ^ writes)}")
+        problems += [
+            f"{n} refused other than FORBIDDEN" for n, w in refused.items() if "FORBIDDEN" not in w
+        ]
+        if set(seen) != set(tools) - writes:
+            problems.append("a read tool did not reach its handler")
+    elif refused:
+        problems.append(f"these tools never reached their handler: {refused}")
+    problems += [f"{n}: grant {g}" for n, g in sorted(seen.items()) if g != (True, False)]
+    return problems
+
+
+@pytest.mark.control(
+    reason="holds on dev; red on a grant built from the writable set, shown by "
+    "test_the_mcp_grant_check_fails_on_a_grant_from_the_writable_set"
+)
+@pytest.mark.parametrize("writable", sorted(WRITABLE_SETS))
 @pytest.mark.parametrize("tier", ["read", "write", "admin"])
-def test_mcp_binds_only_the_kbs_the_caller_reads_for_every_tool(mcp_world, tier):
+def test_mcp_binds_only_the_kbs_the_caller_reads_for_every_tool(mcp_world, tier, writable):
     from pyrite.services.access_policy import Principal
 
     server = mcp_world.mcp(tier)
@@ -296,12 +329,28 @@ def test_mcp_binds_only_the_kbs_the_caller_reads_for_every_tool(mcp_world, tier)
         seen, refused = _probe_every_tool(
             server,
             readable_kbs={"a"},
-            writable_kbs={"a"},
+            writable_kbs=WRITABLE_SETS[writable],
             principal=Principal.user(7, "admin"),
         )
-    assert refused == {}, f"these tools never reached their handler: {refused}"
-    wider = {name: grant for name, grant in seen.items() if grant != (True, False)}
-    assert wider == {}, f"a grant other than the caller's own: {wider}"
+    writes = {n for n in server.tools if server._tool_tiers.get(n, "read") != "read"}
+    problems = _mcp_grant_problems(seen, refused, server.tools, writes, WRITABLE_SETS[writable])
+    assert problems == [], problems
+
+
+@pytest.mark.control(reason="tests the MCP grant check on planted probe results")
+@pytest.mark.parametrize("writable", sorted(WRITABLE_SETS))
+def test_the_mcp_grant_check_fails_on_a_grant_from_the_writable_set(writable):
+    """What the probe sees when the dispatcher binds the writable set instead
+    of the readable one: ``b`` answers yes. The check reports it."""
+    tools = {"kb_get": {}, "kb_create": {}}
+    writes = {"kb_create"}
+    from_writable = {"kb_get": (True, True)}
+    refused = {"kb_create": "FORBIDDEN"} if WRITABLE_SETS[writable] is None else {}
+    if WRITABLE_SETS[writable] is not None:
+        from_writable["kb_create"] = (True, True)
+    assert _mcp_grant_problems(from_writable, refused, tools, writes, WRITABLE_SETS[writable])
+    honest = dict.fromkeys(from_writable, (True, False))
+    assert _mcp_grant_problems(honest, refused, tools, writes, WRITABLE_SETS[writable]) == []
 
 
 def test_mcp_anonymous_principal_binds_no_grant(mcp_world):
@@ -340,8 +389,10 @@ GRANT_BINDINGS: dict[tuple[str, str], tuple[int, str]] = {
         "test_rest_binds_only_the_kbs_the_signed_in_caller_reads",
     ),
     # The caller's readable set, and None for an anonymous principal (D4).
-    ("pyrite/server/mcp_server.py", "PyriteMCPServer._dispatch_tool_checked"): (
-        2,
+    # The MCP dispatch seam, for every request kind: tools here;
+    # prompts and resources in tests/test_mcp_every_request_passes_the_seam.py.
+    ("pyrite/server/mcp_server.py", "PyriteMCPServer._acting_bindings"): (
+        1,
         "test_mcp_binds_only_the_kbs_the_caller_reads_for_every_tool",
     ),
     ("pyrite/server/api.py", "NobodyActingMiddleware.__call__"): (
@@ -352,6 +403,83 @@ GRANT_BINDINGS: dict[tuple[str, str], tuple[int, str]] = {
     ),
 }
 _BINDERS = {"read_grant", "bind_read_grant"}
+#: The grant's context variable (``acting._READ_GRANT``) and its name.
+_CONTEXT = "_READ_GRANT"
+_CONTEXT_NAME = "pyrite_read_grant"
+
+
+def _dotted_name(node: ast.AST) -> str:
+    """The last name of ``x``, ``a.x`` or ``a.b.x``; "" for anything else."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return ""
+
+
+def _grant_scan(tree: ast.Module) -> tuple[dict[str, int], list[str]]:
+    """``(bindings per function, bans)`` for one module.
+
+    A binding is a direct call of a binder (``read_grant(...)``,
+    ``acting.bind_read_grant(...)``). A ban is any other way to reach the
+    grant, where the scan cannot see which call binds it (the same forms
+    ``test_response_text_is_pyrites._mark_scan`` bans for marks):
+
+    - the context variable named, as a bare name or a module attribute
+      (``_READ_GRANT``, ``acting._READ_GRANT``), or imported;
+    - the context variable's name spelled as a string;
+    - a binder imported under another name, used as a value (``bind =
+      read_grant``, ``map(acting.read_grant, ...)``), or named in a string
+      (``getattr(acting, "read_grant")``).
+
+    A module imported under another name is no gap: ``a.read_grant(...)`` is
+    still a call by the binder's own name, so it is counted.
+
+    Stated limits (held by review, not by this scan): the grant reached
+    through ``importlib``, ``globals()``, ``vars()``, ``eval`` or ``exec``.
+    """
+    found: dict[str, int] = {}
+    bans: list[str] = []
+    called = {
+        id(node.func)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute))
+    }
+
+    def walk(node: ast.AST, stack: list[str]) -> None:
+        for child in ast.iter_child_nodes(node):
+            named = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            if named:
+                stack.append(child.name)
+            where = ".".join(stack) or "<module>"
+            if isinstance(child, ast.Call) and _dotted_name(child.func) in _BINDERS:
+                found[where] = found.get(where, 0) + 1
+            if isinstance(child, (ast.Name, ast.Attribute)) and _dotted_name(child) == _CONTEXT:
+                bans.append(f"{where}: reaches the grant's context directly")
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                if child.value == _CONTEXT_NAME:
+                    bans.append(f"{where}: names the grant's context")
+                elif child.value in _BINDERS or child.value == _CONTEXT:
+                    bans.append(f"{where}: names {child.value} in a string")
+            if isinstance(child, ast.ImportFrom):
+                for alias in child.names:
+                    if alias.name in _BINDERS and alias.asname not in (None, alias.name):
+                        bans.append(f"{where}: imports {alias.name} as {alias.asname}")
+                    if alias.name == _CONTEXT:
+                        bans.append(f"{where}: imports the grant's context")
+            if (
+                isinstance(child, (ast.Name, ast.Attribute))
+                and _dotted_name(child) in _BINDERS
+                and id(child) not in called
+                and not isinstance(getattr(child, "ctx", None), ast.Store)
+            ):
+                bans.append(f"{where}: uses {_dotted_name(child)} as a value")
+            walk(child, stack)
+            if named:
+                stack.pop()
+
+    walk(tree, [])
+    return found, bans
 
 
 def _grant_bindings() -> tuple[dict[tuple[str, str], int], list[str]]:
@@ -363,32 +491,10 @@ def _grant_bindings() -> tuple[dict[tuple[str, str], int], list[str]]:
             rel = str(path.relative_to(REPO))
             if "__pycache__" in path.parts or rel == "pyrite/services/acting.py":
                 continue
-
-            def walk(node, stack, rel=rel):
-                for child in ast.iter_child_nodes(node):
-                    named = isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                    if named:
-                        stack.append(child.name)
-                    where = ".".join(stack) or "<module>"
-                    func = getattr(child, "func", None)
-                    name = (
-                        func.id
-                        if isinstance(func, ast.Name)
-                        else func.attr
-                        if isinstance(func, ast.Attribute)
-                        else ""
-                    )
-                    if isinstance(child, ast.Call) and name in _BINDERS:
-                        found[(rel, where)] = found.get((rel, where), 0) + 1
-                    if isinstance(child, ast.Name) and child.id == "_READ_GRANT":
-                        bans.append(f"{rel}: {where}: reaches the grant's context directly")
-                    if isinstance(child, ast.Constant) and child.value == "pyrite_read_grant":
-                        bans.append(f"{rel}: {where}: names the grant's context")
-                    walk(child, stack)
-                    if named:
-                        stack.pop()
-
-            walk(ast.parse(path.read_text(encoding="utf-8")), [])
+            marks, banned = _grant_scan(ast.parse(path.read_text(encoding="utf-8")))
+            for where, n in marks.items():
+                found[(rel, where)] = found.get((rel, where), 0) + n
+            bans += [f"{rel}: {b}" for b in banned]
     return found, bans
 
 
@@ -411,3 +517,71 @@ def test_every_grant_binding_names_how_it_is_held(site):
 
     how = GRANT_BINDINGS[site][1]
     assert how.startswith("reading: ") or how in _test_names(), f"{site}: {how}"
+
+
+_BANNED_GRANTS = {
+    "the context as a bare name": """
+from pyrite.services.acting import _READ_GRANT
+
+def f():
+    _READ_GRANT.set(lambda kb: True)
+""",
+    "the context as a module attribute": """
+from pyrite.services import acting
+
+def f():
+    acting._READ_GRANT.set(lambda kb: True)
+""",
+    "the context's name spelled as a string": """
+import contextvars
+
+GRANT = contextvars.ContextVar("pyrite_read_grant")
+""",
+    "a binder imported under another name": """
+from pyrite.services.acting import read_grant as grant
+
+def f():
+    with grant(lambda kb: True):
+        pass
+""",
+    "a binder bound to a name": """
+from pyrite.services.acting import bind_read_grant
+
+def f():
+    bind = bind_read_grant
+    bind(lambda kb: True)
+""",
+    "a binder passed as a value": """
+from pyrite.services import acting
+
+def f(checks):
+    return list(map(acting.read_grant, checks))
+""",
+    "a binder reached through getattr": """
+from pyrite.services import acting
+
+def f():
+    getattr(acting, "bind_read_grant")(lambda kb: True)
+""",
+}
+
+
+@pytest.mark.control(reason="tests the grant scan on planted source, not the tree")
+@pytest.mark.parametrize("shape", sorted(_BANNED_GRANTS))
+def test_a_grant_reached_around_the_listed_calls_is_banned(shape):
+    assert _grant_scan(ast.parse(_BANNED_GRANTS[shape]))[1], shape
+
+
+@pytest.mark.control(reason="tests the grant scan on planted source, not the tree")
+def test_a_direct_binding_is_counted_not_banned():
+    found, bans = _grant_scan(
+        ast.parse(
+            "from pyrite.services import acting\n"
+            "from pyrite.services.acting import read_grant\n"
+            "class S:\n"
+            "    def f(self, ok):\n"
+            "        with read_grant(None) if ok else acting.read_grant(lambda kb: ok):\n"
+            "            acting.bind_read_grant(lambda kb: ok)\n"
+        )
+    )
+    assert found == {"S.f": 3} and bans == []

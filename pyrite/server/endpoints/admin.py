@@ -25,6 +25,7 @@ from ...services.kb_registry_service import KBRegistryService
 from ...services.llm_service import LLMService
 from ...services.llm_usage_service import LLMUsageService
 from ...storage.index import IndexManager
+from ...utils.kb_files import kb_path_for_caller, placed
 from ..api import (
     get_access_policy,
     get_auth_service,
@@ -101,6 +102,13 @@ def sync_index(
     ``pyrite index sync --confirm`` prints (``services.index_confirm``,
     #1691). It needs ``wait=true`` and ``kb``.
     """
+    if confirm is not None:
+        # A blank kb names no KB: refused before anything syncs, with the
+        # one code every surface gives (#1747). (An absent kb is refused
+        # below, as before.)
+        from ...services.index_confirm import refuse_blank_confirm_kb
+
+        refuse_blank_confirm_kb(kb)
     resolved = None
     if kb is not None:
         # Through the one resolver, for the caller: an unknown name is 404
@@ -142,13 +150,14 @@ def sync_index(
             result["confirm"] = confirm_entries(index_mgr, resolved, confirm, result)
         # What a network caller gets of the result (#1546, #1552), the confirm
         # block included: one place decides it.
-        shaped = network_shape(result)
+        shaped = network_shape(result, [k.path for k in index_mgr.config.all_kbs()])
         response = SyncResponse(
             synced=True,
             added=result.get("added", 0),
             updated=result.get("updated", 0),
             removed=result.get("removed", 0),
-            skipped=result.get("skipped", []),
+            # Each skipped file named inside its KB (``network_shape``).
+            skipped=shaped.get("skipped", []),
             unreadable_kbs=result.get("unreadable_kbs", []),
             # Unreadable folders and files are reported as counts.
             unreadable_folders=shaped["unreadable_folders"],
@@ -254,7 +263,12 @@ def create_kb(
             raise HTTPException(
                 status_code=400, detail={"code": "INVALID_KB_NAME", "message": public_text(e)}
             ) from None
-        return {"created": True, "name": kb.name, "path": str(kb.path), "ephemeral": True}
+        # The root is the local process's to see; REST is never local.
+        return placed(
+            {"created": True, "name": kb.name, "path": None, "ephemeral": True},
+            "path",
+            kb_path_for_caller(kb.path),
+        )
 
     try:
         result = registry.add_kb(name=name, path=path, kb_type=kb_type, description=description)
@@ -352,7 +366,9 @@ def reindex_kb(
         raise HTTPException(
             status_code=404, detail={"code": "NOT_FOUND", "message": f"KB '{name}' not found"}
         )
-    return KBReindexResponse(name=name, **network_shape(result))
+    kb_config = registry.get_kb_config(name)
+    roots = [kb_config.path] if kb_config is not None else []
+    return KBReindexResponse(name=name, **network_shape(result, roots))
 
 
 @router.post("/kbs/gc", dependencies=[Depends(requires_tier("admin"))])
@@ -530,6 +546,20 @@ def update_kb_default_role(
 # =============================================================================
 
 
+def _plugin_tools_by_lowest_tier(registry, plugin) -> dict[str, tuple[dict, str]]:
+    """The tools ``plugin`` serves, as ``{name: (tool, lowest tier)}``.
+
+    Reads `PluginRegistry.mcp_tools_by_tier` at the top tier, which holds each
+    tool once under the lowest tier it is registered at, and keeps the tools
+    this plugin owns. A name the registry refused (a core name, or one an
+    earlier plugin owns) is not listed.
+    """
+    if not hasattr(plugin, "get_mcp_tools"):
+        return {}
+    tools: dict[str, tuple[dict, str]] = registry.plugin_mcp_tools_by_tier(plugin.name, ROLES[-1])
+    return tools
+
+
 @router.get("/plugins")
 @limiter.limit("100/minute")
 def list_plugins(request: Request):
@@ -579,11 +609,7 @@ def list_plugins(request: Request):
         except Exception:
             logger.warning("Failed to get hooks for plugin %s", name, exc_info=True)
         try:
-            for tier in ROLES:
-                if hasattr(plugin, "get_mcp_tools"):
-                    tools = plugin.get_mcp_tools(tier)
-                    if tools:
-                        info["tools"].extend(list(tools.keys()))
+            info["tools"].extend(_plugin_tools_by_lowest_tier(registry, plugin))
         except Exception:
             logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
         plugins.append(info)
@@ -630,15 +656,11 @@ def get_plugin_detail(request: Request, name: str):
 
     tools_all: dict = {}
     try:
-        for tier in ROLES:
-            if hasattr(plugin, "get_mcp_tools"):
-                tools = plugin.get_mcp_tools(tier)
-                if tools:
-                    for tool_name, tool_def in tools.items():
-                        tools_all[tool_name] = {
-                            "tier": tier,
-                            "description": tool_def.get("description", ""),
-                        }
+        for tool_name, (tool_def, tier) in _plugin_tools_by_lowest_tier(registry, plugin).items():
+            tools_all[tool_name] = {
+                "tier": tier,
+                "description": tool_def.get("description", ""),
+            }
     except Exception:
         logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
     info["tools"] = tools_all

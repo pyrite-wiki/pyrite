@@ -5,8 +5,10 @@ from datetime import UTC, datetime
 import typer
 from rich.table import Table
 
+from pyrite.arguments import SOCIAL_VOTE_DIRECTION
+from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.context import ROW_COUNT_MAX, require_entry_kb, require_kb
-from pyrite.cli.output import cli_console
+from pyrite.cli.output import cli_console, literal, markup_line
 from pyrite.config import load_config
 
 social_app = typer.Typer(help="Social knowledge base commands")
@@ -16,16 +18,14 @@ console = cli_console()
 @social_app.command("vote")
 def social_vote(
     entry_id: str = typer.Argument(..., help="Entry ID to vote on"),
-    direction: str = typer.Argument("up", help="Vote direction: up or down"),
+    direction: str = typer.Argument(
+        "up", **typer_bounds(SOCIAL_VOTE_DIRECTION), help="Vote direction: up or down"
+    ),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
     user: str = typer.Option("local", "--user", "-u", help="Voter user ID"),
 ):
     """Cast a vote on a writeup."""
     from pyrite.storage.database import PyriteDB
-
-    if direction not in ("up", "down"):
-        console.print("[red]Error:[/red] Direction must be 'up' or 'down'")
-        raise typer.Exit(1)
 
     value = 1 if direction == "up" else -1
     config = load_config()
@@ -45,9 +45,9 @@ def social_vote(
             (entry_id, kb_name, user, value, now, value, now),
         )
         db._raw_conn.commit()
-        console.print(f"[green]Voted {direction} on {entry_id}[/green]")
+        console.print(markup_line("[green]Voted {} on {}[/green]", direction, entry_id))
     except Exception as e:
-        console.print(f"[red]Error:[/red] {e}")
+        console.print(markup_line("[red]Error:[/red] {}", e))
         raise typer.Exit(1)
     finally:
         db.close()
@@ -83,12 +83,14 @@ def social_reputation(
         log_rep = log_row["total"] if log_row else 0
 
         total = rep + log_rep
-        console.print(f"[bold cyan]{user_id}[/bold cyan]: reputation [bold]{total}[/bold]")
-        console.print(f"  From votes: {rep}")
+        console.print(
+            markup_line("[bold cyan]{}[/bold cyan]: reputation [bold]{}[/bold]", user_id, total)
+        )
+        console.print(markup_line("  From votes: {}", rep))
         if log_rep:
-            console.print(f"  From adjustments: {log_rep}")
+            console.print(markup_line("  From adjustments: {}", log_rep))
     except Exception as e:
-        console.print(f"[yellow]Could not compute reputation: {e}[/yellow]")
+        console.print(markup_line("[yellow]Could not compute reputation: {}[/yellow]", e))
         raise typer.Exit(1) from None  # the answer asked for was not produced (#526)
     finally:
         db.close()
@@ -140,11 +142,11 @@ def social_newest(
                 except (json.JSONDecodeError, TypeError):
                     pass
             table.add_row(
-                row["id"],
-                row["title"],
-                meta.get("author_id", ""),
-                meta.get("writeup_type", "essay"),
-                str(row["created_at"] or "")[:10],
+                literal(row["id"]),
+                literal(row["title"]),
+                literal(meta.get("author_id", "")),
+                literal(meta.get("writeup_type", "essay")),
+                literal(str(row["created_at"] or "")[:10]),
             )
 
         console.print(table)
@@ -152,9 +154,26 @@ def social_newest(
         db.close()
 
 
+def _validate_period(value: str) -> str:
+    """Refuse a --period outside week, month, all before the query runs (#1978).
+
+    Any other value used to fall through to the all-time list while the table
+    title printed it as given, so a typo looked like a real answer.
+    """
+    if value in ("week", "month", "all"):
+        return value
+    raise typer.BadParameter(f"unknown period {value!r}; choose one of: week, month, all")
+
+
 @social_app.command("top")
 def social_top(
-    period: str = typer.Option("all", "--period", "-p", help="Time period: week, month, all"),
+    period: str = typer.Option(
+        "all",
+        "--period",
+        "-p",
+        callback=_validate_period,
+        help="Time period: week, month, all",
+    ),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
     limit: int = typer.Option(
         10, "--limit", "-n", min=1, max=ROW_COUNT_MAX, help="Number of results"
@@ -211,10 +230,10 @@ def social_top(
                 except (json.JSONDecodeError, TypeError):
                     pass
             table.add_row(
-                str(row["score"]),
-                row["id"],
-                row["title"],
-                meta.get("author_id", ""),
+                literal(str(row["score"])),
+                literal(row["id"]),
+                literal(row["title"]),
+                literal(meta.get("author_id", "")),
             )
 
         console.print(table)

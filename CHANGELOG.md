@@ -13,6 +13,767 @@ asserts that `[Unreleased]` stays empty.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-11
+
+The alpha: one operator, their agents, their repository. Pyrite 0.27 is for one person who keeps a knowledge base in a git repository and works it with their own agents, through the CLI and MCP; [KNOWN-ISSUES.md](KNOWN-ISSUES.md) describes the limits, including the multi-user, REST and web surfaces that stay experimental. This release carries security fixes: text the CLI prints for a person shows KB content inert, Pyrite reads no `.env` file, every MCP request kind and every REST route that reaches the network or starts git is rate limited, and KB registration, subscribe and fork leave nothing behind when they fail. Also new: `pyrite init -t software` prints the `AGENTS.md` block, a keyword search that misses on a tag says so, one declaration for every bounded argument, two research skills and the *A wiki in 20 minutes* tutorial.
+
+**Upgrade notes.**
+- Pyrite reads no `.env` file. If you kept `PYRITE_*` or AI provider variables in one, export them from whatever starts Pyrite (a shell profile, systemd `EnvironmentFile=`, Compose `env_file:`).
+- `pyrite kb commit` defaults to JSON. Pass `--format text` (or `--format rich`) for the former human-readable output; the answer and exit codes are unchanged.
+- MCP `prompts/get` and `resources/read` are charged to the client's rate limit, and the `/api/repos` and GitHub auth routes are rate limited. A client may now see `RATE_LIMITED` (MCP) or 429 (REST): honour `retry_after` / `Retry-After`.
+- `pyrite repo subscribe|fork` and `pyrite-admin repo subscribe|fork` answer each refusal with its specific code (as REST does) instead of `SUBSCRIBE_FAILED` or `FORK_FAILED`; scripts that matched the generic code should match the specific one. An unknown MCP prompt name is refused with the error envelope (`OPERATION_FAILED`).
+- Every deprecation that was due to leave in 0.27 keeps working and warning, and now leaves in 0.28. `pyrite init --no-examples` is deprecated and leaves in 0.28.
+- `kb validate` exits 1 when a `kb.yaml` declares a reserved field name or cannot be loaded.
+- A KB made with `pyrite init -t <plugin>` before this release has no `kb_type` in `kb.yaml`: add it by hand so a clone registers the right type.
+
+Every step, in order, is in [Upgrade Pyrite](docs/upgrading.md#upgrading-from-026x-to-027).
+
+### Added
+
+- **Two public skills run a research queue on a Pyrite KB (#1665).** `kb-research-worker` works one ticket into a KB with sources (claim, research, write, verify, close, follow up) and never commits; `kb-research-conductor` runs several workers per tick, then syncs, validates and commits only the KB and the queue. Its `loop.sh` repeats the tick within a tick cap, a time cap, a per-tick budget and a stop file, and stops on an empty queue or a tick that closes nothing.
+
+- A new tutorial, [A wiki in 20 minutes, at AI speed](docs/tutorials/a-wiki-in-20-minutes.md): install from the release tag, clone the demo collection, edit a file by hand, start a knowledge base for Ward Cunningham, track its research as tickets in a `research-queue`, and work one ticket by hand with the commands of the `kb-research-worker` skill's tick, from Pick to Report in its order (its Orient step is the `orient` and `qa checkers` run earlier on the page). CI and `scripts/release.py` run every step that needs no model except two: the install line, which the runner skips because the package is already installed, and the clone of Pyrite for the skills, for which the runner stands in with the checkout under test. Fixtures stand in for the agent steps (#1666).
+
+`pyrite init -t software` prints the `AGENTS.md` project-memory block (rendered with the KB's name and directory) and links `docs/agent-instructions.md` without writing to `AGENTS.md`, and includes `agent_instructions` (`docs_path`, `docs_url`, `block`) in structured output (#1867).
+
+Bounded arguments have one declaration: `pyrite/arguments.py` declares a range, choice set, format, length or item count once as an `Arg`, with any per-surface value in the same entry, and the CLI (`typer_bounds`), REST (`query_bounds`, `choice_type`) and MCP (`Arg.json_schema()`) derive their own validation from it. Search `limit` is the first argument declared this way; its accepted values are unchanged on every surface. `pyrite.arguments` is alpha plugin-facing API (ADR-0040) (#2046).
+
+- **A keyword search that misses on a tag says so (#2055).** When a keyword search finds nothing, has no tag filter, and the whole query (trimmed, any case) is a tag in the KBs the caller may read, the response carries `tag_matches` (`[{tag, kb, count}]`) and a `hint` naming the listing that finds those entries: `pyrite list-entries -k <kb> --tag <tag>` on the CLI (also printed under "No results found."), `kb_list_entries` on MCP, `GET /api/entries?kb=&tag=` on REST. The web search page links to the entries list filtered by that tag.
+
+### Changed
+
+`kb validate` now exits 1 when a kb.yaml declares a reserved name under `fields:`, and lists it under `ignored_declarations`. It also exits 1, naming that KB, when a KB's kb.yaml cannot be loaded or read (`KB_CONFIG_INVALID`, `KB_UNREADABLE`, `OUTSIDE_KB_ROOT`); the other KBs are still reported (on dev such a KB reported `all_valid: true`). The service `set_schema` and `add_type` (and MCP `kb_manage`) refuse a reserved name under `fields:` before writing. `qa validate` reports it as `ignored_declaration`. (#1756, carries #1769)
+
+The 0.27 docs say what this release does and does not do (#1897). `KNOWN-ISSUES.md` is headed for 0.27, drops the fixed `init --template software` line, folds the "release-tag install has no web UI" line into one line saying the web UI and `pyrite serve` are experimental in 0.27 and a release-tag install has no built frontend (with the build command), moves the `before_save` hook line from #955 (closed) to #730, and names the limits 0.27 leaves open, each with its issue (#670, #639, #1288, #1776, #688, #1515). The web UI and `pyrite serve` are marked experimental in 0.27 on every page that mentions them, and the REST API is marked experimental in 0.27 on its reference page and in the README. The #1515 line says the write and admin tiers list about 100 tools and each tier gains its plugins' tools for that tier. The journalism-investigation notice now names 0.29 as the release of the alpha plugin/API contract. The MCP `kb_get` and `kb_read_body` descriptions of `kb_name` say an id held by more than one readable KB is refused as `AMBIGUOUS` with `candidate_kbs`, instead of promising to search every KB (#941). The kb skill's commands match what they do on this release. `kb/designs/alpha-supported-surface.md` now says Approved in its body, as its frontmatter does. The README links the agentic-development tutorial and points to demo.pyrite.wiki for the public demo.
+
+`pyrite kb commit` now uses JSON by default, and no longer emits the deprecation warning introduced in 0.26.5. Pass `--format text` (or `--format rich`) for the previous human-readable output. The commit answer and exit codes are unchanged.
+
+- **`content_hash` stale-write guard is now documented for REST and MCP integrators (#1985).** `docs/rest-api.md` and `docs/agent-write-path.md` say to carry the `content_hash` from a read with an update, `kb_get` names it as the value for `kb_update`, and `docs/json-contracts.md` gains the `Update conflict guard` section the `VALIDATION_FAILED` row already referenced.
+
+RemovalState is now typed as its two exact shapes, so a `state[0]` check narrows the rest (#1996). No behaviour change.
+
+- Run the real URL check in the `qa check-urls` tests of `tests/test_qa_commands_run.py` and `tests/test_json_stdout.py`, patching only the HTTP request (#1999).
+
+Seed a real task entry in the REST tests of `tests/test_fields_single_entry.py` instead of patching `KBService.get_entry` (#1999).
+
+Use the real `make_client` fixture in `tests/test_collection_views.py` instead of overriding `get_db` and `get_config` (#2001).
+
+Move `tests/test_search_mode_validation.py` off `load_config` patching onto `tests._world.build_world` (#2004).
+
+Use `build_world` real config in `tests/test_search_query_length_cap.py` instead of patching `load_config` (#2004).
+
+Move `tests/test_link_bulk_create.py` off `load_config` patching onto `tests._world.build_world` (#2005).
+
+Move `tests/test_link_commands.py` off `load_config` patching onto `tests._world.build_world` (#2005).
+
+Move `tests/test_link_mode_validation.py` off `load_config` patching onto `tests._world.build_world` (#2005).
+
+Move `tests/test_link_suggest.py` off `load_config` patching onto `tests._world.build_world` (#2005).
+
+Use `build_world` real config in `tests/test_task_cli_create_title.py` instead of patching `load_config` (#2006).
+
+Use `build_world` real config in `tests/test_task_cli_get.py` instead of patching `load_config` (#2006).
+
+Use the `cli_world` real config in `tests/test_task_list_priority.py` instead of patching `load_config` (#2006).
+
+Move `tests/test_index_health_exit_code.py` off `load_config` monkeypatching onto `tests._world.build_world` (#2007).
+
+Move `tests/test_cli_update_field_parsing.py` off `load_config` monkeypatching onto `tests._world.build_world` (#2007).
+
+Move `tests/test_frontmatter_yaml11_safe.py` off `load_config` monkeypatching onto `tests._world.build_world` (#2007).
+
+Use the real `make_client` fixture in `tests/test_settings.py` instead of overriding `get_db` and `get_config` (#2008).
+
+Drop the shadowing `rest_api_env` override in `tests/test_formats.py` so tests use the real `conftest` `rest_api_env` fixture (#2009).
+
+Use the real `make_client` fixture in `tests/test_graph_centrality.py` instead of overriding `get_db`, `get_config`, and `get_index_mgr` (#2009).
+
+Use the real `make_client` fixture in `tests/test_plugin_endpoints.py` instead of overriding `get_db`, `get_config`, and `get_index_mgr` (#2009).
+
+Drive real undeclared-type validation in `tests/test_kb_bulk_create_description.py` instead of patching `kb_service.build_entry` (#2010).
+
+Move `extensions/journalism-investigation/tests/test_cli.py` off `load_config` monkeypatching onto `tests._world.build_world` with real on-disk config loading (#2012).
+
+Move `extensions/journalism-investigation/tests/test_qa_report.py` off `load_config` monkeypatching onto `tests._world.build_world` with real on-disk config loading (#2012).
+
+Move `extensions/journalism-investigation/tests/test_search_query_length_cap.py` off `load_config` monkeypatching onto `tests._world.build_world` with real on-disk config loading (#2012).
+
+Document in `kb/standards/testing-standards.md` that `tests/test_production_wiring_guard.py` refuses new `load_config` patches and new tests should use `build_world` or `cli_world` (#2040).
+
+Move `pyrite mcp-setup` report and troubleshooting details from `docs/getting-started.md` to `docs/mcp-setup.md` so the getting-started guide stays concise (#2056).
+
+- **A lint failure is now the first red thing on a pull request (#2071).** CI runs `ruff check` and `ruff format --check` in their own `lint` job, which installs only ruff at the version `uv.lock` pins, and the test shards wait for it instead of running 15-26 minutes after a format error. New `scripts/pr-preflight` runs the same lint, the changelog-fragment check, the golden checks and a Python 3.11 compatibility scan on your changed files in about a minute, and prints the fix command for each failure.
+
+- **The shrink-only guard lists no longer pin their own length (#2087).** `scripts/check_ratchets_only_shrink.py` already refuses a new row over the pull request's range, so two PRs that remove different rows no longer collide in the merge queue on a shared `*_SIZE` line. Each guard still compares every listed row's count against the tree.
+
+Tests under scripts/test-affected: the pre-push hook no longer runs the full suite when a change touches `conftest.py` or config: it runs collection, the core set and the selection and leaves the rest to CI; a merge of `dev` is judged by the branch's own change; Postgres tests skip when no server answers (#2166).
+
+- MCP `kb_manage` schema refusals now carry their own `error_code`: a duplicate
+  `add_type`, a reserved field name (`add_type`/`set_schema`) and a `remove_type`
+  of a type that is not declared answer `VALIDATION_FAILED`, and a registered KB
+  whose folder is gone answers `KB_NOT_FOUND`. Where a caller used to see
+  `OPERATION_FAILED`, that code stays in `legacy_error_code` until its
+  removal in 0.28.
+  `SchemaService.remove_type` raises `ValidationError` instead of returning an
+  error dict, and the CLI's dead `"error" in result` branch is gone (#2227).
+
+Every deprecation or compatibility bridge that was due to leave in 0.27 now leaves in 0.28 (maintainer decision, 2026-12-08). Each one keeps working and keeps warning through 0.27; nothing is removed and no behaviour changes. The warnings, code comments and docs now name 0.28 (#2259):
+
+- MCP `legacy_error_code` (use `error_code`), and the MCP code transitions table in `docs/json-contracts.md`: 0.28.
+- The search `distance` key, kept beside `similarity`: 0.28.
+- `pyrite task status` (use `task get`): the warning now says it is removed in 0.28.
+- `pyrite export --format` / `-f`, a hidden alias for `--target`: the warning now says 0.28.
+- `-f` as `--format` on the `task` commands: the warning now says 0.28.
+- The deprecated `orient` guidance keys (`schema.guidelines`, `schema.goals`, `schema.evaluation_rubric`, the per-type `ai_instructions`, `guidelines`, `goals`, `evaluation_rubric`, and top-level `guidelines`): 0.28.
+
+Use `build_world` real config in `tests/test_cli_create_type_guard.py` instead of patching `load_config`.
+
+Use `build_world` real config in `tests/test_frontmatter_body_cli.py` instead of patching `load_config`.
+
+- *Pyrite in 20 minutes* now focuses on asking Pyrite about itself and links
+  to *A wiki in 20 minutes, at AI speed* for building and researching a
+  knowledge base (#2015).
+
+Use `build_world` in `tests/test_llm_usage_endpoints.py` instead of overriding `get_db`.
+
+Use `build_world` in `tests/test_wikilink_resolve_kb.py` instead of overriding `get_db` and `get_config`.
+
+### Deprecated
+
+- **`pyrite init --no-examples` is deprecated and will be removed in 0.28 (#2048).** The flag never selected anything: `init` creates no example entries. It is still accepted, warns on stderr, and the `--help` text says so. Remove it from scripts; no replacement is needed.
+
+### Fixed
+
+- A corrupt index now answers `STORAGE_ERROR` with the `pyrite index build` advice from code that reads it through the raw SQLite connection: the software-kb, social and encyclopedia commands and tools, `pyrite worktree`, the index worker and user lookups. They used to fail with a bare database error and no advice. Locks and query errors keep their current behaviour (#1222).
+
+- `scripts/release.py` now requires a green `smoke` run on the release commit
+  as well as `gate`. `smoke` runs only after the merge to `dev`, so a commit it
+  failed on could be tagged, as 0.26.2 was. Wait for the push to `dev` to
+  finish, or pass a longer `--wait-ci`. An explicit `--require-check` still
+  replaces the default (#1454).
+
+- `pyrite schema migrate` no longer rewrites a file whose migrated result its type's loader would refuse (a plugin migration that leaves a non-numeric `rank`, or a `metadata:` that is not a mapping). That file keeps its bytes and is listed under `errors` with its KB-relative path and the loader's refusal, it is not counted as migrated, and the other files still migrate. `--dry-run` reports the same refusal, so it predicts the real run. Error rows now name the file by its KB-relative path, not an absolute one. A file that already did not load before the migration (for example `metadata: abc`) is now refused too, where it used to be stamped and left broken (#1852, #1463).
+
+- `pyrite task list --dispatchable` (and the REST and MCP task listings) no longer offer an open task when the operating system will not say whether its file is still there, for example a folder Pyrite cannot search. The task is left out with the reason `unreadable`; it was listed as claimable, and the claim then failed. The listing still succeeds and its counts still add up (#1741).
+
+- `index sync --confirm` now agrees on every surface (#1747): the confirm `outcome` is computed once in `pyrite/services/index_confirm.py` from the rows AND the sync's unreadable folders and files for the KB, so a folder or file the sync could not reach, that no name pointed at, makes the MCP and REST `outcome` `partial` as it already made the CLI exit 3; and a whitespace-only KB name with a confirm is refused before any sync as `VALIDATION_FAILED` on the CLI, MCP and REST (CLI exit 1, REST 422). MCP and REST also use `VALIDATION_FAILED` for an empty KB name, while the CLI treats an empty `-k ""` like an omitted `-k`: `USAGE_ERROR`, exit 2.
+
+`pyrite kb discover --add` on a fresh clone now leaves a committed software KB registered as `software` and indexed (#1861). `pyrite init` writes the plugin's `kb_type` into `kb.yaml` (a KB made before this needs `kb_type` added by hand; see docs/upgrading.md); `discover --add` indexes each KB it registers and reports `entries_indexed` per KB, or `indexing_error` with `pyrite index sync -k <kb>` on stderr and exit code 3. A `pyrite sw` list that finds nothing on a KB it read whose index is behind its files keeps printing `[]` and adds a stderr warning naming `pyrite index sync`, as `pyrite search` does; a KB with no files adds no warning.
+
+- A `--format rich` table squeezed every column but the first into blank cells behind a long id when stdout was piped or captured: Rich fell back to 80 columns (or sized to stdin/stderr). When the output stream is not a terminal and `COLUMNS` is unset, `cli_console()` now widens well past any real table's width so the table sizes to its content instead. Interactive terminal sizing and an explicit `COLUMNS` are unchanged. The same widened console also means a `--fields` projection (`search`, `get`, `list-entries`, `batch-read`, `recent`, `task list`) renders its table rather than the narrow stacked `field: value` layout when stdout is piped and `COLUMNS` is unset (#1866).
+
+Validate `--direction` on `pyrite investigation money-flow` and `--format` on `pyrite investigation export` with exit code 2 on unknown values, and declare the `direction` enum on the `investigation_money_flow` MCP tool schema (#1977).
+
+Narrow `leaked_frontmatter_line()` exception handling from broad `Exception` to `(FrontmatterError, ValueError)` so unexpected runtime errors propagate (#2011).
+
+Narrow `parse_datetime()` exception handling from broad `Exception` to `ValueError` so unexpected runtime errors are not silently swallowed (#2011).
+
+- **`pyrite task list --status` refuses an unknown status (#2018).** Any value was accepted, so a typo or a wrong case (`--status OPEN`) listed nothing and exited 0. A value outside the eight task statuses (`open`, `claimed`, `in_progress`, `blocked`, `review`, `done`, `failed`, `cancelled`) now exits 2 with `USAGE_ERROR`, naming `--status` and the statuses it accepts, as the MCP tool already did. A task file hand-edited to a status outside that set can no longer be listed with `-s <that status>`.
+
+- **`pyrite search --from` / `--to` refuse a value that is not a date (#2019).** Any string was accepted and compared to entry dates as text, so `--from bogus` answered "nothing matched" and `--to bogus` returned entries it should have excluded, both with exit 0. A value that is not a calendar date written `YYYY-MM-DD` (for example `03/04/2026`, `2026` or `2026-13-45`) is now a usage error (exit 2, `USAGE_ERROR`) naming the option, before any search runs, including with `--batch`.
+
+- **`pyrite init` refuses a name already registered to another path (#2052).** It used to write the new directory and `kb.yaml`, answer `status: created`, and skip registration, so every later `-k` command read the other KB. It now exits 1 with `CONFLICT` before writing anything; a repeated `init` on the same path still answers `status: exists`.
+
+Report undeclared KB argument names (such as `kb` on `kb_orient`) in `ignored_arguments` on MCP read tools instead of silently accepting them (#2053).
+
+- `kb commit` on a KB outside a git repository answers `NOT_A_GIT_REPO` with a `suggestion` naming `git init` and the KB on the CLI, REST and MCP (the CLI also names the path; REST and MCP never do), instead of `INTERNAL_ERROR`, `COMMIT_FAILED` and `OPERATION_FAILED`. The per-user worktree refusal for the same cause now carries the same code. (#2054)
+
+- `kb push` on a KB outside a git repository answers `NOT_A_GIT_REPO` with a `suggestion` naming `git init` and the KB on the CLI, REST and MCP (the CLI also names the path; REST and MCP never do), the same refusal `kb commit` gives, instead of `ERROR`, `PUSH_FAILED` and `OPERATION_FAILED`. MCP keeps `legacy_error_code` `OPERATION_FAILED` until 0.28. (#2098)
+
+- **`pyrite timeline` and `pyrite-read timeline` refuse a `--from` / `--to` that is not a date (#2101).** Any string was accepted and compared to entry dates as text, so `--from bogus` answered "No timeline events found." and `--to bogus` returned an event it should have excluded, both with exit 0. A value that is not a calendar date written `YYYY-MM-DD` (for example `03/04/2026`, `2026` or `2026-13-45`) is now a usage error (exit 2, `USAGE_ERROR` under `--format json`) naming the option, before the query runs. Same rule as `pyrite search` (#2019).
+
+Validate `--from`/`--to` on `pyrite investigation timeline`, `sources` and `money-flow` as a real calendar date (`YYYY-MM-DD`): a value like `bogus` or `03/04/2026` is now a usage error (exit 2) naming the option, instead of filtering the dates as text and answering wrongly with exit 0 (#2102).
+
+- `pyrite update --unset updated_at` (and MCP `kb_update` or REST update with `unset: ["updated_at"]`, or a `Set` of `updated_at` through `apply_operations`) no longer gets a fresh `updated_at` written back. An update that names `updated_at` in any operation keeps what was asked, so the file holds it; an update that does not name it still bumps it as before (#2132).
+
+- The indexer no longer drops a link as a self-link when only its id matches the source entry's. A link `[[notes:intro]]`, a `references: ["notes:intro"]` entry or a `![[notes:intro]]` transclusion inside `docs:intro` names a different entry in another KB, and is now indexed, so backlinks, the graph and link health see it. A link is a self-link only when both the id and the KB it resolves to are the source's (#2133).
+
+A SQLite index migration now runs its statements and records its schema version in one transaction, so a migration that fails part-way leaves the schema and version as they were; `executescript` committed each statement as it ran (#2134).
+
+- **`IndexWorker` no longer retains finished background threads for the life of the process (#2137).** Completed sync and rebuild threads are now pruned under the worker lock on each submit and after `wait_for_idle()`.
+
+- `pyrite extension init` now scaffolds a plugin that contributes what it generates. The plugin declares `capabilities` (schema, storage, surface, context), so the registry no longer skips its entry types, preset and validators. Scaffolded entry classes subclass `Entry`, and `preset.py` is valid Python when `--types` is given (it had a stray `}}`). A new test scaffolds with zero, one and two types, registers the plugin with a `PluginRegistry` and finds the types, preset and validator through the registry's aggregators (#2138).
+
+Serialize `EmbeddingWorker` raw SQLite queries and per-row commits through `ConnectionMixin._raw_cursor()` under `_raw_lock`, preventing concurrent `enqueue()` / `get_status()` / `process_batch()` calls from colliding on the shared connection (#2144).
+
+`/mcp` now builds every tier's server on the app's database, so the tiers leave one connection pool and the plugin context names the database the calls use (#2146).
+
+`GET /api/plugins` listed each plugin tool once per tier it is served at (a read tool three times), and `GET /api/plugins/{name}` labelled every tool `admin`. Both now read `PluginRegistry.mcp_tools_by_tier()`: each tool appears once, labelled with the lowest tier that exposes it (#2147). Thanks to @pkray2012, whose #2161 covered the single-plugin case first.
+
+- The encyclopedia example's `wiki_protect` and `wiki_assess_quality` tools now write `protection_level` and `quality` to the article through `KBService` and answer with the stored value. They used to answer `protected: true` / `assessed: true` and write nothing. A missing entry, an invalid value, or a quality the article does not qualify for (for example GA without three sources) is an error and changes nothing. `protection_level` stays a recorded field that nothing enforces (#2148).
+
+- The overlay backend's `count_entries` now equals `len(list_entries(...))` for the same arguments, including `include_archived`, `status` and `min_importance` (the two lookups it made were filtered differently). Deleting an entry that exists in main now records a tombstone in the change set's own database (an `overlay_tombstone` table, created on first use), so the entry no longer comes back in `get`, `get_entries`, list, search, backlink or count reads, and writing it again clears the tombstone. Methods that a `WorktreeDB` answers from main (for example `get_orphans`, `get_most_linked`, `search_by_tag`, `search_by_date_range` and `get_tags_as_dicts`) are unchanged and do not apply the tombstone filter. The merge pages through both halves instead of capping each at 10000 rows (#2150).
+
+`--tags` on `pyrite create`, `pyrite update` and `pyrite task create` no longer writes an empty-string tag for an empty item: a doubled comma, a trailing comma, a blank item or an empty value is dropped instead (#2183).
+
+`pyrite create` and `pyrite update` now refuse a title that is only whitespace (spaces, tabs) the way they already refused an empty title, with the same `VALIDATION_FAILED` row (`title is required` on create, `Entry must have a title` on update) (#2184).
+
+`pyrite qa validate` now reports `missing_title` for an entry whose title is only whitespace (spaces, a tab or a newline), in the whole-KB run and with `-e`, as it already did for an empty title (#2192).
+
+- Indexed search reports an empty or whitespace-only query as `QUERY_SYNTAX` with a hint to provide at least one search term (#2193).
+
+`pyrite kb discover` now reports `"already_registered": true` for a KB this machine registered with an earlier `discover --add` or `kb add` (#2204). Before, it read only `config.yaml` and answered false for a KB the index already held. The agentic-development tutorial's teammate-clone step now gives the clone its own `PYRITE_DATA_DIR`, as well as `HOME` and `PYRITE_CONFIG_DIR`, so the clone does not open the first machine's config and index.
+
+- Web AI chat: stopping an answer before its first token, or asking a new question while one is still waiting, no longer leaves an empty assistant bubble on screen or sends it to the model as an empty reply in the next request's history. (#2228)
+
+- An `append` or `remove` mapping whose field name is not a string is now
+  refused with "field names must be strings" instead of "must be non-empty
+  strings". The empty-name case has its own message one branch below, so the
+  old wording described a fault that could not reach it (#2241).
+
+- **`pyrite kb discover --add` skips a discovered KB whose name is not plain
+  (#2244).** A `kb.yaml`, or a folder, named such as `My Notes` is left
+  unregistered and named on stderr with the rule; its row carries
+  `registration_error` in `--format json`, and the run carries on with the KBs
+  it can register.
+- **`pyrite kb add` refuses a KB name that is not a plain name (#2244).**
+  A new registration through the CLI, `POST /api/kbs` or the MCP
+  `kb_registry_add` tool now refuses a blank name, a name holding a path
+  separator (such as `a/b` or `..`), a name starting with `-` and a name
+  longer than 64 characters. The rule is the one ephemeral and subscribed KBs
+  already follow: 1-64 letters, digits, `-` or `_`, starting with a letter or
+  digit. `kb add` without `--name` uses the directory's name, so a directory
+  such as `My Notes` is now refused with a hint to pass `--name`. KBs already
+  written by hand in `config.yaml` are untouched; only new registrations are
+  checked.
+
+- Journalism-investigation: `investigation_network` on a missing entry and `investigation_evidence_chain` on a missing claim now answer with `error_code: ENTRY_NOT_FOUND`, and `investigation_start` with a blank or whitespace-only title answers with `error_code: VALIDATION_FAILED` (also on the CLI: `pyrite investigation start --title "" --json`). Each answer also gains a `suggestion`; the `error` text is unchanged (#2277).
+
+- REST `POST /api/kbs/{kb}/publish` on a KB whose folder is not in a git repository now answers `400` with `error_code` `NOT_A_GIT_REPO` and a `hint` naming `git init`, the code `kb commit` and `kb push` already answer for the same refusal, instead of an uncoded `{"success": false, "error": "Not a git repository"}`. A client matching on `error_code` can now tell this refusal from any other `success: false` (#2282).
+
+- **Each `failed_links` record from `pyrite task create --link` now carries an `error_code` (#2286).** MCP `task_create` returns the same code, so a caller reading `--format json` can tell a missing target (`ENTRY_NOT_FOUND`) from a refused input (`VALIDATION_FAILED`) without parsing the English in `error`.
+
+- `zettel_graph` now carries `error_code` on its two refusals (#2288): a bad
+  `depth` is `VALIDATION_FAILED` and a missing entry is `ENTRY_NOT_FOUND`,
+  so an MCP caller can branch on the code instead of parsing English. The
+  `error` text and a successful graph answer are unchanged.
+
+- `pyrite links bulk-create` now puts `error_code: ENTRY_NOT_FOUND` on a spec
+  whose source entry does not exist, so a `--format json` caller can tell it
+  from a refused relation (`VALIDATION_FAILED`) or a missing `target_kb`
+  (`KB_NOT_FOUND`) without parsing English (#2290). The `error` text, `status`,
+  counts and exit code are unchanged.
+
+- `sw_epic_detail`, `sw_check_ready` and `sw_context_for_item` now give an `error_code` with their refusals: `ENTRY_NOT_FOUND` for a missing item, and `VALIDATION_FAILED` when `sw_epic_detail` is given an item that is not an epic. They used to answer with an `error` message only, so an agent had to parse English. The messages are unchanged (#2292).
+
+`sw_context_for_item` and `sw_review_queue` no longer answer as if an item had no reviews when the review read fails: a failed read now raises, so a damaged index surfaces instead of reporting `reviews: []` / `rework_count: 0` (#2293).
+
+- **`pyrite qa validate --severity` and `pyrite ci --severity` refuse an unknown severity (#2301).** Any value was accepted and quietly read as a default, so a typo or a different case (`--severity bogus`, `-s ERROR`) answered a different question and exited as if it had succeeded: `qa validate` reported every issue, as for `info`, and `ci` judged as for `warning`. A value other than `error`, `warning` or `info`, an empty one included, now exits 2 with `USAGE_ERROR` naming `--severity` and the accepted values, before any validation runs. The three values, and the defaults when `--severity` is left out (no filter for `qa validate`, `warning` for `ci`), give the same results as before. MCP `kb_qa_validate` declares its `severity` values from the same place; they are unchanged.
+
+- Refuse an unknown `--sort` or `--group-by` value on `pyrite sw backlog` as a usage error (exit 2) that names the accepted values, where it used to fall back to the priority-sorted, ungrouped list (#2302).
+
+`pyrite sw context-for-item` now renders storage/index errors in the standard CLI error shape (`INTERNAL`, non-zero exit) instead of exiting with a raw traceback (#2313).
+
+- `pyrite investigation bulk-edges` and `pyrite investigation ftm-import` now refuse input they cannot read in the CLI error shape. Under `--json` an unparseable file, a `bulk-edges` document that is not a list of edges or `{"edges": [...]}`, and an `ftm-import` file that is not a JSON array or object (or has a line that is not JSON) print one JSON object with `error`, `error_code: "VALIDATION_FAILED"` and `retryable: false`; without `--json` they print the shared `ERROR [VALIDATION_FAILED]: ...` line. They used to print a plain `Error: ...` line in both modes. `bulk-edges` also stops catching every exception when it falls back to YAML and catches only what the YAML reader raises for bad input (YAML errors, the YAML size limit, input nested too deep, an impossible date) (#2319).
+
+- `pyrite wiki review`, `pyrite social vote` and `pyrite export collection --bundle/--sources` refuse an unknown word before the command runs, as a usage error (exit 2, `USAGE_ERROR`) that lists the accepted words, instead of a plain refusal with exit 1 (#2321).
+
+- `pyrite wiki quality <id> <level>` now writes the level to the article's `quality` field and prints the stored value. It used to print `Quality for <id> set to <level>` and write nothing, even for an id that does not exist. A missing id is `NOT_FOUND`, an id held by two KBs without `-k` is `AMBIGUOUS`, a quality the article does not qualify for is refused, and an unknown level is a usage error (exit 2) that lists the levels. None of these changes the file (#2322).
+
+- **`task claim` and `task start` on a missing task now carry `error_code: "ENTRY_NOT_FOUND"` (#2332).** Both `KBService.claim_entry` and `KBService._claim_in_change_set` now include `"error_code": "ENTRY_NOT_FOUND"` alongside `"claimed": false` and `"error"` when the target entry does not exist.
+
+- Web: AI chat streaming now routes through `ApiClient` (firing `onUnauthorized` on 401 and sending session cookies), aborts any in-flight stream on a new `send()` or `clear()`, and flushes any trailing `data:` line without a final newline when the stream ends (#2151).
+
+- AI provider calls and knowledge-base searches in AI chat and link
+  suggestions now run off the server event loop. Chat still streams tokens
+  as they arrive, and health checks can respond during AI requests (#2143).
+  Anthropic streaming also no longer passes a redundant `stream` argument
+  to `messages.stream`.
+
+- Web: `ApiClient` requests that pass their own headers now still send `Content-Type: application/json`; the caller's headers were replacing the merged set (#2151).
+
+- **SQLite index migration rollbacks are atomic (#2229).** If a rollback step
+  fails, its schema changes are undone and its recorded version stays intact.
+
+- **`task claim` and `task start` decide on the task's file, not on its index row.** A row
+  that had fallen behind the file (after a `git pull`, a hand edit, or an
+  `index sync` that ran across a claim) said `open` for a task the file said
+  was `claimed`, and a second `pyrite task claim` (CLI, MCP `task_claim`,
+  REST, `task start` on every surface, and software-kb's `claim_entry`
+  transitions) answered `claimed: true`
+  and rewrote the file with the new assignee. A claim now reads the status and
+  the assignee from the file and writes only if the file still holds them at
+  the instant of the write; a refusal reports the file's status and repairs
+  a row that is behind the file, never one that marks another claim in
+  flight. The reverse also holds: a task released in the file is claimable
+  though its row still says `claimed`, and a task file with no row yet is
+  claimable instead of "not found". When the row was behind, a caller the
+  holder rule refuses on the file's assignee now gets `Forbidden` rather than
+  a `File update failed` payload.
+
+- A fork request refused or failed after GitHub made the fork (`pyrite repo fork`, `pyrite-admin repo fork`, `POST /api/repos/fork`) now says that the fork exists and names it; Pyrite leaves the fork in place and never lists it among the things to remove before a retry (`left_behind` and `REGISTRATION_INCOMPLETE` cover local leftovers only). On the CLI, a refusal raised with its own code (such as a config save refused) names the fork in a warning line. When the caller's GitHub login is known, a request whose expected fork name is already registered or present in the workspace is refused before any fork is asked for.
+
+- Web: search highlighting no longer matches inside HTML entities, so a query like `amp` no longer corrupts a snippet that contains `&` (#2151).
+
+- Tasks with non-mapping frontmatter metadata now load and stay editable without changing the authored value. QA and unrelated writes warn for every entry type, and the index still reads non-task entries and their top-level references when metadata is not a mapping ([#1332](https://github.com/pyrite-wiki/pyrite/issues/1332)).
+
+- Report each task’s priority, not its importance, in `task_subtree`.
+
+- Timeline results omit entries with empty dates and expose the entry type and effective status in CLI, MCP, and REST output. Both Rich CLI tables show the type and status. (#1505)
+
+- **`pyrite update --append/--remove` reports the argument that needs fixing (#2222).** An empty field name now gets a specific error, and a pair without `=` is attributed to the flag that received it.
+
+- Web: when a session expires mid-use (a 401 clears the signed-in user), the page now goes to the login page instead of stopping on "Redirecting to login..." (#2149).
+
+### Security
+
+- Text the CLI prints for a person (rich output, markdown, plain tables, error and summary lines) shows every control character from KB content as a visible escape such as `\x1b`, whether or not stdout is a terminal, and the listing, reading and result lines print Rich markup in content literally. Content is data, never terminal instructions. `--format json`, `yaml` and `csv` output is unchanged.
+- `pyrite readme` printed to stdout, `pyrite get --format markdown` and `pyrite ids missing --format text` now show these escapes too; for a byte-faithful copy of a README, write it with `pyrite readme -o FILE`.
+
+- Schema-warning lines after `create`, `update`, `import` and task writes print a warning's values, field values included, with Rich markup as written and control characters shown as visible escapes. The rich error line, a usage error's stderr line, csv's stderr notes, `pyrite-read tags --format markdown` and `pyrite investigation export --format markdown` on stdout show control characters as visible escapes too, none dropped. `pyrite investigation export` in json (the default) on stdout is the document as serialised, with every control character and non-ASCII character written as a JSON escape (`\u` for most), as every other `--format json` output; a file written with `-o` is unchanged. `--format json`, `yaml` and `csv` output is otherwise unchanged.
+
+- **A KB registration that fails after its checks leaves the operator's folder as it was.**
+  `pyrite kb add`, `pyrite kb create`, REST `POST /api/kbs` and MCP `kb_registry_add` remove what the registration created before they answer, whichever step failed: the `kb.yaml`, preset folders and templates it wrote, the folder it made to hold the KB and any it made above it, and its registry row. Only what the registration itself created is removed: never a file or folder that was already there or that another writer made meanwhile, even with the same bytes. A file is removed only while its bytes are still the ones written, and a folder only while it is empty, so anything changed since stays. `kb.yaml` is written last, so the next registration applies the preset in full.
+  These refusals of a registration carry the same code on the CLI, REST and MCP: `PATH_EXISTS` where a folder the preset makes is not a folder (a file, a link to or through a file, a link loop), `OUTSIDE_KB_ROOT` for a link out of the KB's folder at a path the preset writes, `KB_UNREADABLE` for a preset path the operating system will not look up, and `CONFLICT` (retryable) for a write that met a change made while it ran.
+
+- **Every MCP request kind passes through one dispatch seam.** `prompts/get` and `resources/read` are charged to the same per-client rate limit as tool calls (one bucket per client), and run with the same acting context, so text quoting a KB's files is shown only to a caller who reads that KB. The registry listings (`tools/list`, `prompts/list`, `resources/list`, `resources/templates/list`) pass through the seam uncharged. The ADR-0034 body bounds now hold for prompts and resources as for the matching tools: `pyrite://kbs/{name}/entries` spends the per-response body budget as `kb_list_entries` does, `pyrite://entries/{id}`, `pyrite://kbs/{name}/entries/{id}` and the `summarize_entry` prompt chunk the body as `kb_get` does, and `find_connections` fills one response budget as `kb_batch_read` does. A truncated body carries the `body_truncated` marker; continue it with `kb_read_body`. No operator action is needed; a client that reads resources heavily may now see `RATE_LIMITED` and should honour `retry_after`. The charge comes first: a `tools/call` naming an unknown tool, a tool above the server's tier, an undeclared argument to a write tool, or arguments its input schema refuses is charged before it is refused (the input-schema refusal keeps the SDK's text), and so is a `prompts/get` with an unknown name. Two answers change: an unknown prompt name is now refused with the error envelope (`data.error_code` `OPERATION_FAILED`, message `Unknown prompt: <name>`) instead of a bare JSON-RPC error message; and the checks that run before a tool, prompt or resource handler now run under the caller's acting context, so a refusal they raise is worded for that caller.
+
+- **Every REST route that reaches the network or starts git is rate limited.**
+  The `/api/repos` routes are limited per principal: subscribe, fork, sync and
+  pull request at 5 a minute, the GitHub repository listing at 10, unsubscribe
+  at 30, and the repository reads at 100; `/auth/github/callback` (10) and
+  `/auth/github/status` (30) per client. An over-limit request gets 429 with
+  `Retry-After` and starts no git or GitHub work. A test fails for any new
+  route registered without a limit.
+
+- **Pyrite reads no `.env` file.** Operator settings (`PYRITE_*` variables) come
+  only from the operator's environment, the trusted config directory or
+  explicit flags. If you kept `PYRITE_*` (or AI provider) variables in a
+  `.env`, export them from whatever starts Pyrite instead: a shell profile,
+  systemd `EnvironmentFile=`, or Compose `env_file:`.
+
+- Registering a KB with a preset (`pyrite kb add --type`, `pyrite kb create --type`, `POST /api/kbs`, MCP `kb_registry_add`) writes nothing into the folder when the preset is refused because a file stands where it makes a folder. When a file already stands where the preset puts a folder (one of its type folders, or `_templates`), the registration is refused before anything is written: no `kb.yaml`, no folders, no templates and no registry row. The refusal is `PATH_EXISTS` on the CLI, REST (409) and MCP alike, and its message names the KB-relative path. Remove or rename the file and register again.
+
+- **`pyrite repo subscribe` and `pyrite repo fork` (and the REST subscribe and fork endpoints) register a clone all or nothing.**
+  Registering the cloned repository either completes or leaves the config file, the KB registry, the repository table, the index and the workspace exactly as they were, and the caller gets an error. Registration never modifies or deletes a repository row it did not create: a repository name already registered is refused with `REPO_NAME_CONFLICT` and the clone is removed.
+
+- **A subscribe or fork that fails leaves nothing it created behind, and says so when it cannot.**
+  `pyrite repo subscribe`, `pyrite repo fork`, `pyrite-admin repo subscribe` and `pyrite-admin repo fork`, and REST `POST /api/repos/subscribe` and `POST /api/repos/fork` form one unit from the first folder they make in the workspace to their answer. A failure at any step, before or after the repository name is claimed (reading the clone's KBs or head commit, an index error while claiming the name, a clone that raises, linking the fork to its upstream, adding the `upstream` remote), removes the clone, the workspace folders the call made above it, its repository row, its workspace row, its KB registry and index rows, and its config entries. A fork registers with its `upstream` remote or not at all, and with its upstream link when the upstream repository is registered locally (otherwise without the link).
+  When a step of that removal itself fails, the answer is `REGISTRATION_INCOMPLETE` (not retryable), naming by repository, KB and `owner/repo` (never a server path) what remains: in the CLI's message, and in REST's `detail.left_behind`. It is never a plain refusal while a repository row still claims the name.
+  `pyrite repo subscribe|fork` and `pyrite-admin repo subscribe|fork` answer each refusal with the same code as REST, no longer the generic `SUBSCRIBE_FAILED` or `FORK_FAILED`: `REPO_NAME_CONFLICT`, `KB_NAME_CONFLICT`, `INVALID_KB_NAME`, `PATH_EXISTS`, `INVALID_REQUEST`, `REMOTE_NOT_ALLOWED`, `REMOTE_REDIRECTED`, `REPO_NOT_FOUND`, `AUTH_REQUIRED`, `BRANCH_NOT_FOUND`, `CLONE_FAILED`, `CLONE_TIMEOUT`, `REMOTE_ADD_FAILED` (fork) or `REGISTRATION_INCOMPLETE`. `SUBSCRIBE_FAILED` and `FORK_FAILED` remain for a refusal with no more specific code. Scripts that matched the generic code on these commands match the specific one.
+  REST `POST /api/repos/subscribe` and `POST /api/repos/fork` add the codes `REGISTRATION_INCOMPLETE` and `REMOTE_ADD_FAILED` to their public set and the field `detail.left_behind`; a fork whose `upstream` remote cannot be added is refused (`REMOTE_ADD_FAILED`) and leaves nothing registered.
+  `pyrite-admin repo subscribe` reports its outcome, a subscription or a refusal with its code, instead of failing with a `KeyError`.
+  The caller's own user row is identity, not part of the registration: an identified call may create or refresh it whatever the outcome.
+
+## [0.26.5] - 2026-12-01
+
+A security release, with the public fixes of the last two weeks. A network caller (REST, MCP over HTTP) is told no server filesystem path and gets Pyrite's own classification of a git outcome, never git's output. A commit Pyrite makes holds only the KB's own content and says what it left out. Every write and removal of a task file meets the holder rule. Export writes stay inside the folder you chose, the entry version route answers only recorded versions, git hosts are compared in one ASCII form, and the `/auth` routes decide who the caller is through the same resolver as `/api`, `/mcp` and `/ws`. Also new: `pyrite task start`, `task park`, `task list --dispatchable`, `pyrite search --batch` and REST task finish.
+
+**Upgrade notes.**
+- The deprecations scheduled for 0.27 still work in 0.26.5 and still warn: `pyrite export --format`/`-f` (use `--target`), `-f` as `--format` on the `task` commands, `pyrite task status` (use `task get`), the search `distance` key (read `similarity`), MCP `legacy_error_code` (match `error_code`) and the old mixed guidance keys in `orient`. They leave in 0.27. `pyrite sw standards`, `db.conn`, `FRONTMATTER_ALIASES` and the global `git_identity` fallback for network commits now leave in 0.28.
+- `pyrite kb commit` (and MCP `kb_commit`, REST commit and publish, a worktree submission) commits only the KB; links out of the KB, absolute-target links and hard-linked files are left uncommitted and listed in `skipped`. Commit `paths` are KB-relative literal names, not patterns.
+- `pyrite kb commit` keeps text as its default output in 0.26.5, with a deprecation warning on stderr: 0.27 makes JSON the default. Pass `--format json` for the commit answer, or `--format rich` to keep text and silence the warning. It may exit `3` (committed, a change left out) or `1` (changes left out, nothing committed) where it exited `0`. A worktree submission that would leave a change out is refused and commits nothing.
+- A network caller gets an entry's `file_path` as its KB-relative path, and no KB `path`. Python code that embeds Pyrite and binds nothing is treated as a network caller; bind `pyrite.services.acting.local_process(True)` for absolute paths.
+- A git host, `git_allowed_hosts` entry, `git_credentials` host or `url_prefixes` entry with a non-ASCII character stops the configuration from loading: write hosts in ASCII (`xn--` for an internationalised name) and prefix paths in plain ASCII.
+- `GET /api/entries/{id}/versions/{hash}` answers 404 for any id that is not one of the entry's recorded versions; `INVALID_REF` (400) now means only "not hex".
+- Only the task's holder (or the operator) can complete, park, reassign or remove it; anyone else is refused with `FORBIDDEN`. A task nothing holds can be cancelled, parked or removed by any caller who may write the KB.
+- Markdown links to entry files are links now: run `pyrite index sync` once after upgrading; `pyrite links check` may newly exit 1.
+- Creating a workflow-typed entry (such as a `task`) in a status other than its initial one is refused.
+- REST git operations on a read-only KB answer `403` `KB_READ_ONLY`.
+
+- An update carrying a stale `content_hash` is refused with `CONFLICT` and the file is left as it is; a `content_hash` that is not 64 lowercase hex characters is refused with `VALIDATION_FAILED`. `content_hash` is never written into frontmatter: a `content_hash:` key an older release wrote there is refused as managed by every update, so delete that line by hand (#1900).
+- `pyrite search --mode <unknown>` answers in the standard error shape (`VALIDATION_FAILED`, exit 1) on every format, without the old `error_type`, `query`, `count` and `results` keys; match on `error_code` (#1969).
+- `pyrite social top --period` other than `week`, `month` or `all` is a usage error (exit 2) (#1978).
+
+Every step, in order, is in [Upgrade Pyrite](docs/upgrading.md#upgrading-from-0264-to-0265).
+
+### Added
+
+- **`pyrite task start` claims and starts a task in one write; `pyrite task finish --walk`
+  walks it to done in one write (#1685).** `task start <id> -k <kb> -a <who>` moves an open
+  task to `in_progress` through `claimed`, decided by the same compare-and-set as `task claim`:
+  of two concurrent starts one wins, and the loser exits 1 with `claimed: false` and
+  `current_status`, as a lost claim does. A task the same assignee already claimed moves on to
+  `in_progress`, only while that assignee still holds it: a claim someone else took meanwhile is
+  refused, naming them, and kept. The result carries the task with its body and `parent: {id, title, body}`.
+  `task finish <id> -k <kb> --by <holder> [--walk] [--reason R]` moves a held task to `done`: with
+  `--walk` through every intermediate state of the task workflow (claimed → in_progress → done, blocked →
+  in_progress → done), without it only a direct edge, and the refusal names the path. Both
+  record one `status_change_log` item per edge, each judged by the task workflow; the
+  transition table is unchanged. Finish requires the caller to hold the task; operators have
+  an explicit override (`--operator-override`, MCP `operator_override: true`), recorded on
+  each item as `by: operator`, `override: true`. A caller who does not hold the task, or no
+  caller, is refused (`FORBIDDEN`) and nothing is written. Finish is guarded on the CLI and
+  MCP; REST has no finish route yet (see #1745). Edges are
+  judged by the workflow every update uses: a KB's declared task `state_machine`, else the
+  core table. A start whose file write is refused puts the index row back as it was,
+  holder included; a plain `task claim`'s rollback is unchanged. MCP adds `task_start`
+  and `task_finish` (write tier); REST adds `POST /api/tasks/{id}/start`.
+
+- **`pyrite task list --dispatchable` lists the tasks a worker can take now (#1686).**
+  Open tasks with no assignee, no `parked_awaiting` reason, every dependency resolved and no
+  children, highest priority first, then oldest. The JSON adds `counts` (tasks per reason left
+  out) and `excluded` (each open task left out, with its reason: `empty_status`, `orphaned`,
+  `has_children`, `assigned`, `parked`, `blocked` or `unreadable`). For a caller who may claim,
+  every task it lists is one `task claim` accepts now. `--fields id,priority` projects each
+  row, as on search (`id` and `kb_name` are always kept; an unknown name is named on stderr). MCP `task_list` takes
+  `dispatchable` and `fields`, and REST `GET /api/tasks` takes `?dispatchable=true&fields=...`;
+  all three give the same answer.
+  Without the new options `task list` returns what it did before.
+
+`pyrite task create` and `pyrite task update` take `--body-file <path>` (`-` reads stdin) and `--stdin`, and `task update` takes `--body`. Two body sources are a usage error (exit 2); a `--body-file` that is missing or a directory is refused as every input file is (exit 1, `NOT_FOUND` / `VALIDATION_FAILED`). A file or stdin text that opens with frontmatter is refused (`VALIDATION_FAILED`) with a pointer to `pyrite create -t task --body-file`. (#1687)
+
+- **A first-class park for tasks: `pyrite task park` / `task unpark`, with a kind and a recheck
+  date (#1688).** `task park <id> -k <kb> --reason R [--kind person|external]
+  [--retest-after YYYY-MM-DD]` records why a task waits, who must act and when to look again,
+  in two new optional fields of the core `task` type (`park_kind`, `retest_after`) beside
+  `parked_awaiting`; the status never changes, and `task unpark` removes the three keys. One
+  predicate decides a task's park state (`none`, `parked`, `due`, `person`) from those fields
+  and today's date, and every view reads it: `task list --dispatchable` leaves a parked task
+  out until its date, then lists an open one with `recheck: true` and every other live one
+  (in progress, claimed, blocked) under the new `due_rechecks`; a `person` park never returns
+  to agents. `task list --parked/--unparked` (MCP `task_list` `parked`, REST
+  `GET /tasks?parked=`) filters by it. MCP adds `task_park` and `task_unpark` (write tier).
+  Park and unpark follow the holder rule `task finish` follows: a task another caller holds
+  is refused (`FORBIDDEN`) unless the caller is its holder (`--by`; MCP `by` or the signed-in
+  account) or the operator passes the explicit override (`--operator-override`; MCP
+  `operator_override: true`); a task no one holds may be parked by anyone. Parking a task
+  that is `done` or `cancelled` is refused and writes nothing; such a task can still be
+  unparked. REST has no park route.
+  `qa validate` reports an unknown `park_kind`, a `retest_after` that is not a date and a date
+  with no reason (rule `task_park`). A whitespace-only `parked_awaiting` now reads as no reason
+  on every `task list` path.
+
+- `pyrite index sync -k <kb> --confirm <id-or-path> ...` syncs, then says for each named entry whether it is indexed and searchable: one row per name with a `status` (`indexed`, `not_indexed`, `not_found`, `malformed`, `duplicate`, `skipped`), its schema findings, and its embedding state (`embedded`, `queued`, `unavailable`; never waited on). It exits 0 when every named entry is confirmed and 3 when any is not, a schema error on a named entry included. A path relative to the KB's folder confirms a file with no `id:`; `--confirm` alone confirms every entry the sync added or changed, reporting schema findings without failing. MCP `kb_index_sync` takes `confirm: [names]` and REST `POST /api/index/sync` takes `confirm` (with `wait=true` and the new `kb`); network answers follow index health's shape (#1552). A blank name names nothing, on every surface. `--confirm` with `--background` is refused. The keyword lookup reads the first 1,000 results for the id and then the title; past that a real entry reads `not_indexed` (#1691).
+- The sync result (`IndexManager.sync_incremental`, `reconcile_kb`, and `pyrite index sync --format json`) lists the entries it changed under a new `changed` key, `{kb, id, path, change}` (#1691).
+
+- **`pyrite search --batch queries.json` runs many searches in one process (#1692).**
+  The file (`-` for stdin) is a JSON list of `{"query", "kb", "type", "mode", "limit",
+  "fields", "status", "tag"}` objects, at most 50; the command-line options are the
+  defaults. The answer is `{"count": N, "searches": [...]}` in input order, each slot
+  what a single `pyrite search` prints for the same arguments, with one config load,
+  one index and one embedding-model load. A refused query (syntax, length, unknown KB,
+  unknown key) fills its own slot with the error shape and does not fail the others:
+  exit 3 if some were refused, 1 if all. `--expand` and `--files` cannot be combined
+  with `--batch`. CLI only.
+
+- **REST `POST /api/tasks/{task_id}/finish` finishes a held task with the same rules as
+  CLI `task finish` and MCP `task_finish` (#1745).** Delegates directly to
+  `TaskService.finish_task` beside `/claim` and `/start`, accepting `?kb=<kb>` and JSON
+  body `{walk?, reason?, by?, operator_override?}`. Enforces the holder rule (a signed-in
+  caller acts as themselves; a non-holder is refused with 403 `FORBIDDEN` and nothing is
+  written) and the explicit operator override (`operator_override: true`, recorded as
+  `by: "operator", override: true`), walks the declared workflow to `done` with evidence,
+  returns the same answer shape as CLI/MCP, and answers holder-rule and task
+  validation refusals with the canonical REST error shape; the KB write-tier refusal keeps the
+  existing guard answer. Guarded via the migrated ADR-0037 `authorize(Action.KB_WRITE, KB)`
+  dependency so `REST_NOT_YET_MIGRATED_SIZE` does not grow.
+
+Every search response (CLI `--format json`, MCP `kb_search`, REST `GET /api/search`) carries `searched`, the entry parts the legs that ran read, taken from the backend that ran the search, and never more than were read: on SQLite every FTS column (narrowed to the columns an FTS5 column filter such as `title:hawk`, `"title":`, `{a b}:` or `- title:` leaves, nested filters intersecting; a query it cannot follow lists none), on Postgres title, summary and body; `[]` when no leg ran; and for a semantic-only search `body_prefix` with `body_prefix_chars`, because the vectors hold only the start of a body. `body_prefix_chars` is the character cut: the model's token window may cut sooner. Tags and declared field values are not indexed yet, so a miss on one is not an absence (#1757).
+
+- **CI now runs the Postgres backend tests (#1766).** A dedicated `postgres` job in `ci.yml` starts a Postgres service container, sets `PYRITE_TEST_PG_URL`, and runs `tests/backends/` (the Postgres test modules and the backend conformance suite) on Python 3.12. A Postgres schema or migration change (`ensure_schema`, mark-for-reread) is now exercised by CI instead of being judged by reading; previously those tests were deselected with the experimental surface in the gating matrix and tolerated by the experimental job's ratchet.
+
+Every search response that carries `body_prefix_chars` (a semantic-only search, on the CLI `--format json`, MCP `kb_search` and REST `GET /api/search`) now also carries `body_truncated_by_model: true` when the embedding model's token window cut the body of an entry the response returns before that many characters, so the number is stated as the upper bound it is. The flag is derived at response time from each returned entry as it reads now, so it is true only of the entries returned. The flag was chosen over reporting the characters the model actually read because that number differs per entry: title and summary take a different share of the window for each. The flag's absence claims nothing either way (#1785).
+
+- `sw new-adr` accepts `--body-file` and `--stdin` for decision text, section flags (`--context`, `--decision`, `--consequences`), and comma-separated `--deciders`. MCP `sw_create_adr` accepts optional `body` and shares the unified ADR body builder; an ADR created over MCP with no sections now receives the `# ADR-NNNN: title` heading and full-sentence placeholders instead of a bare `TODO` (#1862).
+
+### Changed
+
+- `sw new-adr` accepts comma-separated `--tags` and prints the created entry ID (for example, `adr-0001`) for use with `get` and `update`. The MCP `sw_create_adr` tool also accepts an optional array of tags (#1518).
+
+- In a bulk create, import, or dry run, paths taken by earlier items in the batch are compared ignoring letter case and Unicode normalisation (and trailing dots or spaces Windows drops) on every disk. On a case-sensitive disk (Linux), two entries in the same batch whose paths differ only in letter case (`Abc` and `abc`) now step the second entry to `-2` (or refuse a colliding `file_pattern` name) rather than writing two files that would collide when cloned on a case-insensitive disk (macOS or Windows). Dry run and real write agree on all platforms. Separate creates are unchanged: on a case-sensitive disk they still write both names. (#1623)
+
+- A cancelled child no longer counts toward its parent's completion. A task with children and a non-terminal own status is complete by its children only when at least one child is `done` and every other child is `done` or `cancelled`. A parent whose remaining children are all cancelled (one cancelled child included) now keeps its own status: it stays in `task list --status open`, every status filter matches it as open, and it can be claimed. A grandparent follows the same rule. No file is rewritten. A KB that cancelled a parent's last child on purpose, to close the parent, now closes the parent itself: `pyrite task update <parent> -k <kb> --status cancelled`, or claim it and walk it to `done`. The `open` to `done` shortcut stays for a parent complete by its children, so it no longer applies to a parent whose children are all cancelled (#1683).
+
+Creating an entry of a type with a workflow or state machine (such as `task`) in any status other than its initial state (`open`) is now refused on every create surface (`pyrite create`, body-file frontmatter, MCP `kb_create`, and REST). The refusal message directs callers to `task claim` or `task update --status`. Ingest paths (`add`, `import`, and `sync`) are exempt and record the file's status as given.
+
+- `pyrite index sync` honours `PYRITE_FORMAT` and takes `--format` (`json`, `yaml`, `rich`) like every command on the outcome contract: with `PYRITE_FORMAT=json` or `--format json` it prints the sync result, and any refusal, as JSON with an `outcome` key, where it printed text before. With no format asked for, it answers as before: its text, counts, refusals and exit codes are unchanged, except that a storage fault's JSON error shape now also carries the `outcome` key every refusal on the outcome contract carries (additive) (#1691).
+
+- A declared `number` whose file spelling is not the number's own `repr` now reads as text on MCP, REST and the CLI, where it used to read as a JSON number. `7.50`, `1.5e10` and `.5` come back as the spelling the current YAML loader reproduces (`"7.50"`, `"1.5e10"`, `".5"`). A spelling that loader reproduces and whose text is the number's own `repr` (`7`, `2.5`, `7.0`) still reads as a JSON number. The loader does not keep every source spelling: a file's `1_000.5` is stored and read as `01000.5`. An index built before this upgrade keeps the old JSON number for a file whose bytes have not changed, so a single read (it parses the file) can disagree with list and search (they return the stored row) until the rows are rewritten. After upgrading, run `pyrite index build`. `pyrite index sync` re-reads only a file whose stat moved, or whose content hash changed when `--verify` is set, so it leaves an unchanged file's old row until that file is next edited. (#1697)
+
+- **An update that only respells a number is reported unchanged (#1704).**
+  One comparison now decides whether an update changes a value, for the
+  write itself and for the `unchanged` report alike, where the two used
+  to disagree. A number in another spelling is the same value: sending
+  `5` or `5.0` over a file's `importance: 5.0` is reported unchanged and
+  the file is left untouched, on MCP `kb_update`, REST `PUT`/`PATCH` and
+  CLI `update -f`. The file also keeps its own wording: a file holding
+  `importance: high`, which reads back as `5`, echoed with `5.0` over
+  MCP or REST `PUT` is reported unchanged and still says `high`, instead
+  of being rewritten to `importance: 5`. An accepted importance is still
+  stored as an int when the update actually changes the value (#1588).
+
+- A KB's declared task state machine (`types.task.state_machine` in `kb.yaml`: strict with its own transition table, or relaxed with `enforce_transitions: false` and `require_reason_on_transition`) now applies to every update of a task in that KB, on `pyrite task update`, `pyrite update`, MCP and REST, and on `task claim` and `task reset`, which write through the same update. Before, those writes were always judged by the core task table, so a relaxed KB refused `open -> done` with a reason and a strict KB's own table was never consulted. Consequences to know: `open -> claimed` is exempt from `require_reason_on_transition`, so `task claim` (which passes no reason) keeps working in a relaxed reasons-required KB, and so does a plain `task update --status claimed` from `open`, which is the same edge; every other move there still needs its reason; the declared machine applies to any type whose kb.yaml declares a `state_machine` and whose entry class carries a `status`, not only `task`; and in a KB whose declared machine omits a status already in use, a strict table leaves a task in that status with no way out (no declared edge leaves it), and a relaxed machine refuses a move to that status but lets a task in it move to a declared one. A KB that declares no state machine is unchanged (#1709).
+
+- A Markdown link from an entry body to an entry file in the same KB (`[text](other.md)`, `[text](../folder/other.md#heading)`, angle form, title, `%20`, reference-style; `[text](other)` when `other.md` exists) is now a link row with relation `markdown_link` (inverse `markdown_linked_by`), so `backlinks`, the graph, `links check`, `index health` and QA see it like a wikilink. The row names the entry indexed at that path now, whatever order files are written in: an id change with the file kept is followed, and a moved or deleted target makes it broken. URLs, images, links in code, self-links, root-relative or absolute paths, paths that leave the KB and paths the index walk does not list (`README.md`, `_templates/`, hidden folders) are not links; a listed `.md` file that is not indexed as an entry gives a broken link, and a link spelled in another case than the file is broken. The index schema moves to v30 (`link.target_path`), and its first open (SQLite's migration, or Postgres's startup when the column is new) marks every entry to be read once, so the first `pyrite index sync` after upgrading reads every file and reports nothing changed. After that sync, `backlinks` and the graph may grow, and `pyrite links check` may newly exit 1: an in-KB `.md` link with nothing at its path is a broken link (#1723).
+
+- **`task list --dispatchable` resolves a `kb:id` dependency in the KB it names (#1739).**
+  A dependency on a task in another KB, written with that KB's full name or its shortname,
+  is resolved by that task's status when the caller may read that KB; done or cancelled makes
+  the dependent dispatchable. A KB the caller may not read answers as a KB that does not
+  exist: the task stays `blocked`. The local CLI reads every registered KB, so an operator
+  with cross-KB dependencies now sees tasks dispatchable that were `blocked` before. MCP
+  `task_list` and REST `GET /api/tasks` resolve only in the KBs the caller may read.
+
+- A declared-boolean MCP argument sent as the string `"false"` no longer reads as true. The dispatcher normalises every declared-boolean argument once, before the tool runs: JSON `true`/`false` pass, the strings `"true"`/`"false"` (stripped, any case) become a bool, `null` is treated as absent so the argument's default applies, and any other value (`0`, `1`, `"yes"`, a list) answers `INVALID_PARAMETER` naming the argument. Plugin tools are covered by the same dispatcher rule (#1744).
+
+- A credential that does not verify now gets 401 where it used to be served as anonymous: with `anonymous_tier` set, a wrong, empty, expired or revoked API key (`X-API-Key`, `Authorization: Bearer`, or `?api_key` on REST and the live-update socket) or session cookie is refused on REST, `/mcp` and the live-update socket instead of silently getting the anonymous visitor's access. Only a request with no credential is anonymous. A wrong key next to a valid cookie is refused too. REST now accepts `Authorization: Bearer` carrying an API key or a session token, as `/mcp` and the live-update socket do. Two accepted behaviour changes: a request that carries a Bearer token together with `X-API-Key` is judged by the Bearer token alone (it is read first on REST, `/mcp` and the live-update socket, which share one resolver), so a deployment whose proxy adds its own Bearer token while clients send `X-API-Key` is now refused; and two Pyrite instances on one host share the `pyrite_session` cookie name (browsers do not separate cookies by port), so signing in to one can clear the other's session cookie: the other instance refuses it with 401 and, on REST, clears it, signing the user out there. (#1754)
+
+- MCP no longer drops an argument key a tool does not declare without saying so. A write tool refuses the call before writing, with `VALIDATION_FAILED`. The refusal names each unknown key, suggests a near miss (`task_create` `due` -> `due_date`) and lists the accepted keys. A read tool runs the call and lists the undeclared keys in the result's `ignored_arguments`. A write tool also refuses a KB argument it does not declare (such as `kb` on `sw_claim`, which writes to `kb_name`), except the `kb_registry_*` tools, which declare none. `kb_create` and `kb_update` still take a type's own fields at the top level, and nested maps (`metadata`, `fields`) are unchanged (#1758).
+
+- An entry's `links` in a single-entry read (CLI `get --format json`, REST `GET /api/entries/{id}`, MCP `kb_get`) now say when a Markdown link is broken: an item for a Markdown link to an entry file carries `target_path` and `broken: true|false`, so a broken link whose path text equals another entry's id no longer reads as a link to that entry (#1765).
+
+Pytest now refuses to run when Pyrite or an extension imports from a different checkout.
+
+- MCP `tools/list` now says which tools refuse undeclared argument keys (#1758): every checked tool's `inputSchema` publishes `"additionalProperties": false`, and the free-form tools (`kb_create`, `kb_update`) publish `true`, so a client can tell a closed tool from an open one before calling it (#1779).
+
+- `pyrite create` and `pyrite update` given more than one body source (`--body`, `--body-file`, `--stdin`) now refuse with a usage error (exit 2) naming the sources given, before anything is written. They used to silently write one of them (stdin, then the file, then `--body`) and drop the rest. `task create` and `task update` already refused; the entry commands now share their check. One source behaves exactly as before (#1780).
+
+The Postgres backend no longer builds the HNSW index on `entry.embedding`. Since #1401 semantic search on Postgres has been an exact nearest-neighbour scan that never used the index, which was still maintained on every write. An existing database drops the index at its next start (alembic revision 013, run by the startup schema upgrade); a new database never creates it. Semantic search answers are unchanged (exact), and writes are cheaper. SQLite is unaffected. (#1822)
+
+- The plugin contract and the plugin-writing guide now state that a loader must accept a mapping of only `type`, `id` and `title`, the base keys a partial read probes first. A test checks every in-tree plugin type against that rule. Loader behavior is unchanged. (#1855)
+
+- **REST git operations now answer `403` `KB_READ_ONLY` (`retryable: false`) through the central handler for a read-only KB (#1950).** `POST /api/kbs/{kb}/commit`, `POST /api/kbs/{kb}/push`, and `POST /api/kbs/{kb}/publish` delegate `KBReadOnlyError` to the central handler instead of raising route-local HTTPExceptions or reporting `PUBLISH_FAILED`. Work originated in #1945 by @DhyaanKanoja11 and #1949 by @markramm.
+
+- `kb_batch_suggest` and `kb_discover_neighbors` read `include_empty` only through the dispatcher's boolean normaliser (#1788); no change to argument names, schemas, error codes or answers (#1960).
+
+- Every write MCP tool declares the ADR-0034 transport markers (`body_truncated`, `body_length`, `body_offset`, `body_chunk_size`) with their types, so a client echoing a truncated read back sends typed values instead of strings (#1966).
+
+- `pyrite search --mode <unknown>` now refuses in the standard error shape on every format (#1969): `error_code: VALIDATION_FAILED`, `retryable: false`, exit 1, and `--format yaml` prints the shape as YAML instead of JSON. The error no longer carries the ad-hoc keys `error_type`, `query`, `count` or `results`. `--format rich` is unchanged.
+
+- A commit Pyrite makes (`pyrite kb commit`, MCP `kb_commit`, REST commit and publish, a worktree submission) holds only the KB's own content: changes under the KB's folder that are regular files, deletions or in-KB links with a relative target. The repository's index outside the KB stays as you left it, staged or not, and the answer's `files` are KB-relative. Links out of the KB, links with an absolute target and hard-linked files stay uncommitted and are listed in a new `skipped` field, which the CLI prints with each reason. Commit `paths` are KB-relative names, not patterns: a glob such as `*.md` commits nothing and is listed as `no_change`, an absolute path is refused with `OUTSIDE_KB_ROOT` (pass it relative to the KB), and so is a path that leaves the KB; `.` and `./` name the whole KB. A worktree submission is not recorded while the KB holds a change that cannot be committed, and the refusal names each one; a repository mid-merge or mid-rebase is not committed into. In a KB that is a folder of a larger repository, commit the rest with `git` (see docs/upgrading.md).
+
+- A commit's outcome reads as data from `pyrite kb commit`, REST and MCP commit, and a worktree submission (publish does not yet report the changes it leaves out). `pyrite kb commit` is on the outcome contract: with `--format json` (or `PYRITE_FORMAT=json`) it prints the same commit answer REST and MCP give (`success`, `files`, `skipped`) plus `outcome`, and its exit code follows what happened: `0` when every change was committed or there was nothing to commit, `3` when a commit was made and a change was left out, `1` when changes were left out and nothing could be committed, and `1` with the error shape (`OUTSIDE_KB_ROOT`, `COMMIT_FAILED`) when the commit was refused or failed. Before, it exited `0` whenever changes were left out. A path given with `-p` that names no change counts as left out (`no_change`), so `pyrite kb commit -p <unchanged file>` alone exits `1`.
+- A worktree submission holds every change of the KB or nothing. When any change would be left out it is refused before anything is staged: nothing is committed, and the user's branch, its index and its work tree stay as they were (before, the other changes were committed and the submission refused). The submission is decided by the commit's own judgement of the KB's changes, so a change whose name git quotes (non-ASCII, a quote, a tab) is committed rather than missed, and a listing git cannot give is a failure rather than a clean tree. The refusal names each `path (reason)` with advice true for that reason, and REST answers it, like a submission for a KB no longer configured, with `400` in the standard error shape (a user with no worktree: `NOT_FOUND`).
+- A nested repository named in commit `paths` is reported once; a commit path containing a NUL byte is refused (`OUTSIDE_KB_ROOT`) with a message that says so. The MCP `kb_commit` `paths` description says the names are KB-relative and literal.
+
+- `pyrite kb commit`, REST and MCP commit and a worktree submission never answer done while a change they judged part of the KB stays uncommitted. A tracked folder replaced by a file or a link that is itself not committed (git ignores it, it is left out, or it is not named in `paths`) leaves the deletion of each tracked name under it uncommitted; each such name is now reported in `skipped` with reason `folder_replaced` from `pyrite kb commit`, REST and MCP commit, and a worktree submission is refused with nothing written. A nested repository is reported by its own name with reason `nested_repository`, once, also when `paths` names a path inside it. A worktree submission refused for changes left out carries them as data, `skipped` (`[{path, reason}]`), beside its message. REST and MCP answer a commit that failed (git could not list, stage or commit the changes) with `error_code` `COMMIT_FAILED`, so it is told apart from nothing to commit, which carries no `error_code`.
+
+CONTRIBUTING now says how to refresh the MCP input-schema snapshots, which the characterization regenerate command does not cover, and lists what a public-interface change updates in the same PR (tool description and schema, the other surfaces, json-contracts, goldens, changelog).
+
+CONTRIBUTING's test-stage table names the Python each CI stage runs: 3.12 on a pull request (all three when test infrastructure changes), 3.13 in the merge queue, and 3.11 and 3.12 at the push to `dev` after a verified queue run (all three without one); ADR-0032 says the same (#1811).
+
+AGENTS.md now has a short "Before you change a public surface" list (full suite before pushing, no one-step removals, removals and design choices are the maintainer's, stop at protected tests, update every place an interface is described), and CONTRIBUTING documents how a public option is removed: a release that warns, then a release that removes.
+
+- Every write to a task file meets the holder rule. A caller who does not hold a task cannot complete it, set or clear its park, or reassign it through any update: CLI `update -f` and `task update`, MCP `kb_update` and `task_update`, REST `PATCH` and `PUT /api/entries/{id}`, and the task commands. The refusal is `FORBIDDEN`. A task nothing holds can be cancelled or parked by any caller who may write the KB. The operator (the local CLI, stdio MCP, an operator key, auth off) is not held to the rule; a signed-in account, an admin included, is not the operator. See `docs/tasks.md`, "The holder rule holds on every write path".
+
+The pyrite-dev skill now carries the public-surface rules (no one-step removals, removals are the maintainer's call, update every place an interface is described, stop at a protected test), lists instances before coding an "every/all" property, stops on a red baseline, requires checked references in proposals, and says when to run the full suite before pushing.
+
+- The minimum supported Python is now 3.11.5 (was 3.11.0), because the `soupsieve` release that fixes its open advisories needs Python 3.11.5 or newer; on 3.11.0 to 3.11.4, upgrade Python.
+
+- REST entry writes to a read-only KB now return `KB_READ_ONLY` with `retryable: false`; the legacy `READ_ONLY` response is removed from these routes.
+
+- `docs/tasks.md` now names who catches a stale task holder in a KB whose writes land in a change set (`landing: review`): an admin reviewing the change set in the merge queue. Merging or rejecting a change set takes the admin role, and the merge does not judge task changes again by the holder rule. Earlier wording called this "the operator's review", but a signed-in admin is not the operator.
+
+- The getting-started guide now shows how to share a knowledge base, export a Quartz site and prepare a NotebookLM bundle. The site export help lists the frontmatter it keeps (#1285).
+
+- Removing a task file meets the holder rule, the same rule as cancelling it. While a task names an assignee (a done or cancelled task that still names one included), only its holder or the operator can remove it through CLI `delete`, MCP `kb_delete`, REST `DELETE /api/entries/{id}` or a delete on a `landing: review` KB; a task nothing holds can be removed by any caller who may write the KB. The rule is judged on every file the removal would delete before the first goes, and the bytes removed are the bytes judged: the files are compared and removed as one write under the momentary write lock, and a file that changed in between makes the delete `CONFLICT` (retryable). A lock held too long is the retryable storage refusal and an unusable lock directory the storage refusal, as for an update. A refusal before the first file is removed (the holder rule's `FORBIDDEN`, `CONFLICT`, a lock refusal) leaves every file and the index row in place; an OS error on the unlink of a later file can leave a multi-file removal partial, answered as the non-retryable storage refusal (`STORAGE_ERROR`) with the index row kept. See `docs/tasks.md`, "The holder rule holds on every write path".
+
+- **A first-party extension command typed without the extension now names an install line that works without a clone (#1457).** `pyrite sw adrs` still refuses with exit 2, `USAGE_ERROR` and `No such command 'sw'.`; only the suggestion changes, from `pyrite has: <commands>. Try 'pyrite --help' for help.` to `Install it with 'pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v<version>#subdirectory=extensions/software-kb"', or from a clone 'pip install -e extensions/software-kb'.`, pinned to the running Pyrite's version. The same holds for `zettel`, `wiki`, `social` and `investigation`. `pyrite init -t software` prints the same line on stderr when the software-kb extension is not installed, and the README and getting-started give the no-clone line beside the clone one.
+
+### Deprecated
+
+- **Text as the default output of `pyrite kb commit` is deprecated; 0.27 makes JSON the default.** In 0.26.5 `kb commit` with no `--format` and no `PYRITE_FORMAT` still prints text, and prints a deprecation warning on stderr naming 0.27. Pass `--format json` to get the commit answer now, or `--format rich` to keep text.
+
+- **Re-dated `pyrite sw standards`, `db.conn`, `FRONTMATTER_ALIASES`, and the global `git_identity` fallback for network commits to 0.28 (#1901).** `pyrite sw standards` now emits a runtime deprecation warning on stderr naming `0.28.0`; `db.conn`, `FRONTMATTER_ALIASES`, and `git_identity` warnings and documentation also name `0.28` (`0.28.0`) as the removal release.
+
+### Removed
+
+- Removed the unused backend and `PyriteDB` methods `get_all_backlinks_for_kb`, `get_all_outlinks_for_kb` and `get_all_sources_for_kb` (#1434). The bulk link rows no longer matched the documented per-entry results. Callers should use the existing per-entry readers (`get_backlinks`, `get_outlinks`, or entry reads with sources) instead; link reads retain their explicit `readable_kbs` scope.
+
+- Remove dead `TaskService` writers `unblock_dependents` and `aggregate_evidence_to_parent`, which have no callers on any surface and wrote entries other than the target entry (#1847).
+
+The root `.env.example` and the example YAML config at the repository root are gone: no setting read them (they held upstream variable names and a stale model id). `docs/configuration.md` is the reference for `PYRITE_*` settings and the config file.
+
+- **The retired `pyrite.ink` deploy template (`deploy/ink/`) is removed**, and `deploy/journalists/update.sh` now pulls and redeploys the journalists compose stack (`deploy/journalists/docker-compose.yml`) instead of `deploy/selfhost`'s. The release script's post-tag checklist no longer prints deploy commands for the retired `ink` and `cascade` deployments.
+
+### Fixed
+
+- `pyrite rename --dry-run` shows the entry's retained KB-relative path and reports `renamed: false` in JSON (#1271).
+
+Semantic search on the Postgres backend no longer loses matching entries behind its vector index. With a selective filter (an entry type, a tag, a KB), the planner could serve the search from the HNSW index, which looks at only the 40 nearest embeddings before filtering. The result then came back empty or short, depending on table statistics, without saying it was capped. The search is now an exact nearest-neighbour scan over every row the filters admit, and rows at equal distance come back in a fixed order. (#1401)
+
+- `pyrite init --template <name>` now registers the new KB with the plugin's KB type when an installed plugin supplies that template and declares a KB type of the same name (`software`, `zettelkasten`, `encyclopedia`, `social`, `journalism-investigation`, `known-entities`), so its validators, save hooks and `orient` block run, as for the same files added with `pyrite kb add <path> --type <type>`. Before, every such KB was registered `generic`. Built-in templates, `--schema-file` and an already-registered name behave as before. A KB made by `init` before this change stays `generic`: run `pyrite config` to find the registry `config.yaml`, change that KB's `kb_type:` to the plugin's type, and its files are untouched. (`pyrite kb remove` does not work for it, because `init` registered it in `config.yaml`.) Thanks to @swastiktawate (#1405, #1408).
+
+- **`task checkpoint --confidence 0` is now recorded (#1406).** `--confidence 0` (and MCP `confidence: 0`) was reported in the response but not written, so the task kept the previous checkpoint's confidence. An omitted confidence now returns `null` instead of `0.0` and adds no Confidence line; the task's earlier confidence is left untouched.
+
+- **`pyrite orient --recent` refuses a negative value** instead of listing every entry in the KB (SQLite reads `LIMIT -1` as "no limit"). A negative `--recent` is now a usage error (exit 2), the way `--offset -1` already is; the same refusal reaches REST (`422`) and MCP (`VALIDATION_FAILED`); the published MCP schema for `kb_orient` now declares `recent_limit` with `minimum: 0`.
+
+- `pyrite-read timeline` now refuses `--min-importance` outside 1-10 and `--limit` outside 1-500 with a usage error (exit 2), the same bounds as `pyrite timeline` and the REST timeline; a negative `--limit` used to drop the last event (#1412).
+
+- `pyrite tags` and `pyrite-read tags` apply `--prefix` before `--limit`
+  (#1417). Prefixes follow SQL `LIKE` semantics. `_` and `%` are wildcards,
+  and SQLite matches ASCII letters without regard to case.
+- When no tags match, both commands emit an empty `tags` list and `count: 0`
+  in JSON and YAML, or an empty CSV stream (#1417).
+
+- **`pyrite-read` now shows the local operator's error details (#1460).** `pyrite-read`
+  now binds `local_process(True)` and `acting_as(OPERATOR)` in its root callback,
+  matching `pyrite` and `pyrite-admin`. Messages built with `outside_text` no longer
+  fall back to "the server log has the details" for local reads.
+
+- A KB-level `guidelines:` written as a string in `kb.yaml` no longer breaks the schema export: MCP `kb_schema` answered `INTERNAL` and `orient` returned `"schema": {}`. The string is now one guideline, under `general`; a list or a number is left out with a logged warning that names the key (#1498).
+
+- Keyword search's OR-relaxed retry no longer counts lowercase stop words as a hit: a query whose only overlap with an entry was "is" or "the" now reports `keyword_match: none` instead of `some_terms`. Capitalised acronyms such as IT and US are still searched. The `kb_search` description now states that keyword search reads titles and bodies only, and that `tag` is the filter for tags (#1509).
+
+- `pyrite collections query --limit` now rejects values outside 1–1000 with a usage error before opening a KB, including zero, which was previously ignored (#1557).
+
+- `pyrite task list --priority` now refuses a value outside 1-10 with a usage error (exit 2, `USAGE_ERROR`), like `task create` and `task update` already do, instead of answering an empty list that read as "no tasks have that priority". A task file with a hand-written priority outside 1-10 can no longer be filtered for; `pyrite qa validate` reports such a file (#1559).
+
+- Reject zero and negative `--limit` values in `pyrite social newest` and `pyrite social top` (#1561).
+
+- **`pyrite investigation` options declare valid numeric ranges (#1562).**
+  Numeric CLI options across `pyrite investigation` subcommands now declare their
+  ranges and refuse out-of-range values as usage errors (exit 2) before executing:
+  `--min-importance` (0 to 10), `--limit` (minimum 1), `ownership --depth` (minimum 1),
+  `money-flow --hops` (minimum 1), `qa --stale-days` (minimum 0), and `dedup --threshold`
+  (0.0 to 1.0).
+
+`pyrite investigation qa --stale-days N` and the `stale_days` argument of the MCP tool `investigation_qa_report` now do something: the report gains `claims.stale_unverified`, the number of unverified claims whose `updated_at` is more than N days old (a missing or unparseable `updated_at` counts as stale, as in `pyrite qa stale`). A non-zero count adds a warning, and the table output prints it. Before, both accepted the value and ignored it.
+
+- A KB stored under a dot-folder (or with a dot-prefixed name) now discovers and lists its collections and reports correct file counts for `kb health` and `kb validate`, rather than treating parts above the KB root as hidden; a `__collection.yaml` under `_templates` (any letter case) is no longer indexed, counted, or seen by `ids pin` (its row is retired at the next sync), and `kb health` `file_count` and `kb validate` counts no longer include `README.md`, `_templates`, or links to another entry file (#1575).
+
+- **`pyrite collections list` on a KB with no collections prints the empty envelope in JSON and YAML (#1577).** It used to print the sentence "No collections found." in every format, so a script parsing the default JSON output failed on a successful, empty answer. JSON is `{"collections": [], "total": 0}`; YAML is `collections: []` / `total: 0`. `--format rich` still prints the sentence.
+
+- `scripts/release.py` stops, before anything is written, when the README install tag, `pyrite-mcp`'s version, its `pyrite @ git+...@v<tag>` dependency or `pyrite-mcp/README.md`'s install tags disagree with the requested version, and names each file; a test keeps them equal to `pyproject.toml`'s version, so Pyrite and `pyrite-mcp` carry one version. Carries #1449 by @lyshuen (#1436, #1582).
+
+- A `kb.yaml` whose `types` block, a type definition, or a type's `fields` or `endpoints` block is a scalar or a list is now refused with `KB_CONFIG_INVALID` on every surface, instead of a traceback or a silently dropped type. A null block reads as absent: `types: null` declares no types, `types: {memo: }` declares `memo` with defaults, and a bare `fields:` or `endpoints:` declares none (#1591).
+
+- **`pyrite create -k <kb> -t <type> --template` now shows the fields a create of that type in that KB would write (#1598).** The skeleton used to come from the core types only, so a `backlog_item` skeleton had none of the fields a real create writes, and a type the KB does not declare was not refused. Without `-k`, the skeleton is unchanged.
+
+- `pyrite create -k <kb> -t <type> --template` reports the stored type in its result's `entry_type` (a mapped plugin type such as `event` in a journalism-investigation KB reports `investigation_event`), as a real create does, and is tested against a real create's frontmatter across several (KB, type) pairs and under `--allow-undeclared` (#1598).
+
+- On a case-insensitive filesystem (macOS APFS, Windows NTFS), creating, moving, or reconciling an entry into a folder that already exists under another letter case now reports that folder's on-disk spelling in the entry's `file_path` and in the index row (#1624).
+
+`sw migrate-standards` reports a standard whose destination name the index walk does not list as skipped, instead of stopping with a traceback (#1625).
+
+- Batch taken paths are compared ignoring letter case and Unicode normalisation on every disk (#1623), so two items whose paths differ only in case step the second to `-2` or refuse a colliding `file_pattern` (#1659).
+
+- Fields declared `text`, `string`, `object-ref`, `date`, or `datetime` preserve their typed string value on CLI `-f` / `--field` instead of being parsed as numbers or booleans (e.g. `version=1.10` is stored as `"1.10"` rather than `1.1`) (#1672).
+
+- `pyrite task get` and MCP `task_status` now return the task's body text from the file on disk, with ADR-0034 truncation markers applied on MCP when exceeding the chunk default (#1681).
+
+- A value in a field `kb.yaml` declares `object-ref` now indexes as the entry it names in four spellings: `x` and `[[x]]` give one reference to `x` in the same KB, and `other:x` and `[[other:x]]` give one reference to `x` in the KB `other` (a registered KB's full name or shortname, the check wikilinks use). Any other value, including one with a colon and no registered KB before it (`doi:10.1000-x`, `https://ex.org/x`), is the whole id in the same KB, as before. An empty `[[]]` is no reference, and a list that names one entry twice gives one reference. Before, `[[x]]` and `other:x` were stored as written, in the source KB, so they matched no entry and the reverse lookup (`get_refs_to`) missed the source. Not handled, and no worse than before: `[[x|text]]`, `[[x#h]]`, `[[x^b]]`, a prefix with uppercase letters or `_`, and an unquoted YAML `[[x]]` (YAML reads it as a nested list). Only derived index rows change: no entry file is written. After upgrading, run `pyrite index build` to repopulate the existing rows: `pyrite index sync` re-reads only files that changed, so it leaves rows already indexed as written until their file is next edited. (#1693)
+
+Building an entry with `dataclasses.replace(entry, importance=X)` resets `_importance_given` when it disagrees with `importance`, so `validation_errors` judges the replaced attribute (#1703).
+
+- REST and MCP sync and reindex return an `unreadable_files` count. Reindex reports files it could not read in that count and omits them from its `malformed` list (#1719, #1700).
+
+- A folder named `*.md` whose type the OS will not give (e.g. DT_UNKNOWN) now keeps the rows under it and is reported under `unreadable_folders` (#1720). In an unsearchable folder on an untyped filesystem, real files (`*.md`, `__collection.yaml`) are also named under `unreadable_folders` as well as `unreadable_files`.
+
+- `-f metadata.tags=...` on entry create and update is now refused as a usage error pointing at `--tags`, matching `-f tags=...`; similarly, `--append` and `--remove metadata.tags=...` with a comma outside a JSON list is refused (#1725).
+
+- `pyrite task create` now refuses repeated `--field` keys (`VALIDATION_FAILED`, exit 2) with a hint to send several values as one JSON array, aligning with `pyrite create` and preventing silently dropping all but the last value (#1726).
+
+- Object-ref index rows no longer vanish between writes (#1733). A write back from a read (the dedup merge) keeps the entry's `entry_ref`, `block` and `edge_endpoint` rows instead of dropping them until the next index: derived rows are replaced only by a write made from the entry's file, or one carrying the rows itself. Reads through a change-set overlay now see the refs and edge endpoints written into the diff, removals included. An edge endpoint spelled `other:x` stores the endpoint in KB `other`, by the same prefix rule as object-refs; run `pyrite index build --force` to restamp cross-KB endpoints indexed before this fix.
+
+- **`task list --dispatchable` leaves out a task parked in its file after the last index (#1743).** The same answer is on the CLI, MCP `task_list` and REST `GET /tasks`. An index row that still says parked keeps the task out until `pyrite index sync`, even when the file no longer does.
+
+`qa assess` no longer changes what `qa validate`, `qa status`, `qa gaps` and `export site` report: the `qa_assessment` records it writes are no longer counted as content, flagged as orphans, or exported as a `qa_assessment` folder in the site. `qa validate` `total` and `checked` now count content entries only, and `qa validate` no longer checks the `qa_assessment` records themselves (title, body, date, importance).
+
+- `priority` is now one JSON type, an integer, from every task reader: `TaskService.get_task` returns the row shaped by the new `task_view` helper (as `get_task_detail` and `list_tasks` now read from it too), so a task whose index row holds `"8"`, a word such as `medium`, or nothing reads as the integer the task model uses on `task get`, `task list`, the create/update answers, MCP `task_status` and the REST task endpoints alike (#1759).
+
+- Appending to a declared list field that contains a string now names a repair command that preserves the current value, on CLI, MCP and REST. A refused append leaves the file unchanged.
+
+A refused `importance` (a scalar the rule refuses: 7.5, 0, 11, "high", NaN) is no longer shown silently. `qa validate`, for the whole KB and for one entry (`--entry`, REST, MCP), reports it as `importance_range` ("a whole number 1-10", no "rename the key" advice) from the file's own value; a mapping or list under `importance` keeps the rename advice. `get` and `search` rows carry an `entry_warnings` list on that entry (CLI, REST and MCP, whole and under `fields`), and CSV output writes a note per entry to stderr. Readers still show the legacy whole-number reading; a missing or accepted `importance` (5.0, "05") says nothing (#1761).
+
+- Reject row-count limit and offset option values exceeding SQLite's 64-bit integer range as usage errors (#1800).
+
+Refused `importance` warnings (`entry_warnings`) now appear on every remaining entry reader: MCP `kb_batch_read`, `kb_list_entries`, `kb_recent`, and `pyrite://kbs/{name}/entries`; REST `GET /api/entries` and `POST /api/entries/batch`; CLI `list-entries`, `batch-read`, `recent`, and `pyrite-read get`; `--format rich` and `--format markdown` (whole and under `--fields`, using frontmatter YAML comments on single-entry Markdown so `pyrite import` round-trips cleanly); and worktree overlay rows read through the owning KB's `KBFiles`. Also fixed `OverlaySearchBackend.search` to accept `kb_names` so keyword search through a `WorktreeDB` no longer raises `TypeError` (#1805).
+
+- Pyrite now warns and ignores a custom field named `entry_warnings` in a
+  `kb.yaml` type definition. Choose another field name so it cannot collide
+  with the warnings Pyrite adds to get and search results (#1807).
+
+- `pyrite task park` and MCP `task_park` now re-check the task's status during the guarded write so that a task completed or cancelled concurrently between the status check and the write is refused, leaving the file's bytes unchanged (#1817).
+
+- Partial entry reads preserve fields a plugin loader accepts when their companion fields are present (#1856).
+
+- OpenAPI documents when single-entry reads report load problems and omit refused columns (#1858).
+
+- MCP `kb_recent` and `pyrite recent` now apply `since` before `limit` and answer with the list envelope (`total`, `limit`, `offset`, `has_more`): with `since`, the page holds up to `limit` entries updated at or after it and `has_more` is counted over that filtered set, so paging with `offset` (a new `kb_recent` argument and `pyrite recent --offset`) reaches every changed entry exactly once instead of silently dropping the ones past the limit (#1859).
+- `total` from `pyrite list-entries`, MCP `kb_list_entries` and REST `GET /entries` now leaves out archived entries and counts one id in two KBs as two entries, matching the listings those totals describe. Callers that ask "is anything indexed?" — `pyrite search`, `pyrite index embed`, REST search's `INDEX_EMPTY` 503, and the repo-status entry counts — count archived entries too (`count_entries(include_archived=True)`), so an index holding only archived entries is no longer reported empty and rebuilt on every search. Orient and README generation keep excluding archived entries from their displayed totals (#1859, #1860).
+- `kb_recent`'s `offset`/`limit` declare `minimum: 0` (and `maximum: 200` on `limit`) in the MCP schema and the envelope echoes the clamped values; the `since` scan runs to the end of the list, so a text-sorted `updated_at` with mixed UTC offsets cannot hide a newer row past an older-looking one, and listings order by `..., id, kb_name` so a tied page edge never repeats or skips a row (#1859, #1860).
+
+- **`scripts/test-affected` selects tests reaching plugins via helpers (#1886).**
+  Changes under `extensions/*/src/` now select tests that reach the plugin
+  registry through imported helpers (such as `world.py` in characterization
+  tests) or conftest fixtures.
+
+- **New YAML nesting depth limit (`MAX_YAML_DEPTH = 200`) and deterministic `RecursionError` cleanup (#1899).** `pyrite.utils.yaml` now refuses YAML documents nested past `200` mapping/sequence levels iteratively during pre-load event inspection with a shallow `RecursionError` before parser recursion begins (a new file-format limit: deeper files that previously fit on the Python call stack are now refused), and `read_kb_yaml` clears any caught `RecursionError` traceback and `__context__` so no deep parser frame chain survives the read.
+
+- **Entry updates carrying a stale `content_hash` are refused with `CONFLICT` instead of overwriting concurrent hand edits (#1900).** `KBService.update`, MCP `kb_update`, REST `PUT`/`PATCH /api/entries/{id}`, and CLI `pyrite update --content-hash` (or `-f content_hash=<sha256>`) now compare a supplied `content_hash` against the file's current bytes on disk before applying changes, leaving the file untouched when the digest no longer matches the read it came from. A non-echo `content_hash: null` or a `content_hash` value that is not 64 lowercase hex characters is refused with `VALIDATION_FAILED`, and `pyrite update -f content_hash=...`, REST `PATCH` on `field: "content_hash"`, and `metadata.content_hash` are refused or consumed as the precondition rather than writing a `content_hash:` key into frontmatter.
+
+- `pyrite social top` now refuses a `--period` outside `week`, `month`, `all` with a usage error (exit 2); an unknown value used to print the all-time list with the bad value in the table title (#1978).
+
+- **`pyrite collections query` prints an empty envelope instead of a sentence (#1968).** When a query page was empty, the command printed `No entries matched the query.` in every format, so a script parsing the default JSON output failed. Machine formats now print the same `{"entries": [], "total": N, "query": ...}` envelope as a non-empty answer; only `--format rich` still prints the sentence.
+
+- **`pyrite orient` names the fields a plugin declares for a type (#232).**
+  The schema block (`orient`, `kb_orient`, `kb_schema`, REST `orient` /
+  `schema`, and `pyrite-admin schema`) lists each declared type's fields from
+  the same merge create already uses: core, then `get_field_schemas()`, then
+  `kb.yaml`. A `kb.yaml` field replaces the plugin's declaration of that
+  field. software-kb publishes the select options its preset already uses, so
+  a `backlog_item` lists `kind`, `status`, `priority` and `effort`. A
+  plugin's fields stay on the type it named. orient now publishes `type_fields`
+  for every declared type, including core types; a title-only create of a
+  software-kb type writes the preset's empty fields (`kind: ""`, `effort: ""`,
+  etc.). A core type the KB does not declare keeps its legacy field spellings,
+  with no plugin fields added. If the plugin registry fails, the schema block
+  still lists the `kb.yaml` fields. `pyrite kb schema show` is unchanged: it
+  prints the KB's `kb.yaml` as written.
+
+- **Postgres startup no longer hides an existing instance behind a new, empty one (#718).** When the connection's own schema holds no Pyrite tables but a later schema on its `search_path` does, startup refuses with `POSTGRES_SCHEMA_SHADOWED`, naming both schemas; `PYRITE_POSTGRES_ALLOW_NEW_INSTANCE=1` creates the new instance there on purpose.
+
+- **A Postgres database upgrades to the schema this release reads (#718).**
+  `alembic upgrade head` failed on every database: revision 004 forked the
+  chain, 001 and 002 were SQLite-only DDL, 005 and 006 failed on columns that
+  already existed, and the chain stopped at 006 while SQLite's migrations
+  reached v30. The chain now has one head and reaches the tables, columns and
+  indexes `PyriteDB` builds, from an empty database, from one stamped 006, and
+  from one never stamped. Users, grants and stars are kept: existing stars
+  become the instance's own list and existing users keep global access, as on
+  SQLite. `ensure_schema` runs the chain on every startup instead of patching
+  columns itself. A test fails when a SQLite migration lands without its alembic
+  answer. Revision 007, the regression test and the env.py driver fix were
+  contributed by Rudra (#1021).
+
+- **Field schema refusals, warnings, and `--importance` errors now name the accepted form and show a fix (#1753).** Schema type errors and QA warnings replace internal class names (`ScalarInt`, `ScalarFloat`, `str`, `int`) and `"numeric value"` with plain words and concrete `suggestion` examples, and `create -i` / `update -i` route `7.5`, `0`, and text through the shared `1-10` importance rule instead of failing in the CLI argument parser.
+
+A recorded version whose path holds a folder at that commit is refused, as one holding a link or a gitlink is: the versions route answers 404, re-attribution deletes the version row, and neither the rename check nor pending changes read text at that path.
+
+- A `git_allowed_hosts` or `git_credentials` `host` entry with a port outside 1 to 65535, a scheme, a wildcard or a space is now refused with an error naming that fault, even when the entry also has a non-ASCII character; the punycode `xn--` form is named only when nothing else is wrong. A `url_prefixes` error says whether the non-ASCII character is in the host or in the user name. Only ASCII spaces around an entry are trimmed.
+
+Correct kb-lifecycle skill CLI examples, cross-KB link application, and bounded first-pass guidance; add executable documentation regression tests.
+
+- Publish and the pending-changes read (`POST /api/kbs/{kb}/publish`, `GET /api/kbs/{kb}/changes`) never treat a failed or unreadable `git status` as a clean tree, and never miss a change because of how its name is spelled (spaces, quotes, backslashes, non-ASCII names, a new folder's files). A failed repository check or a status that cannot be read is answered `STORAGE_ERROR` by the pending-changes read and `COMMIT_FAILED` by publish, with nothing committed, except where git itself reports the folder as not in a repository (git also reports some damaged or incomplete repository folders that way), which reads as no changes. A publish reports the changes its commit left out in `skipped`, with their reasons, and keeps the commit's `error_code` when the commit fails.
+
+- A KB marked `read_only` takes no change set. A worktree submission (`POST /api/worktree/submit`) for such a KB answers 403 `KB_READ_ONLY` (`retryable: false`), the answer commit, push and the admin merge give, and stages, commits and records nothing. A REST write by a granted user to a read-only `landing: review` KB makes no worktree, branch or worktree record and answers 403 `KB_READ_ONLY`, the documented code (the entry handler's answer for it was 403 `READ_ONLY`). Resetting, deleting or rejecting a change set that already exists stays possible.
+
+- **`GET /api/tags` applies the prefix before the limit (#1972).** A tag
+  matching the requested prefix can appear even when higher-frequency
+  nonmatching tags fill the unfiltered page. Prefix matching is literal
+  and case-sensitive.
+
+- **`pyrite search` in rich output no longer raises `UnicodeEncodeError` on non-UTF-8 characters (#1767).**
+  A query or KB name with lone surrogates or non-UTF-8 bytes is refused with `VALIDATION_FAILED` (exit 1) on a single search, safely escaped in `--batch` rich output, and never ends with a traceback.
+
+- **Built-in `software` init template now declares `work_log`, `milestone`, `programmatic_validation`, and `development_convention` (#1762).** Running `pyrite init -t software` before installing `pyrite-software-kb` previously omitted those types and their subdirectories from `kb.yaml`, causing `pyrite sw log` to fail once the extension was installed.
+
+### Security
+
+- `@sveltejs/kit` (web UI, GHSA-3r8g-jcqq-3p5j) is now 3.1.1 or later, the patched version, with the adapters, vite 8 and vite-plugin-svelte 7 it requires (#1535). If you build the web UI from source, rebuild it (`npm ci && npm run build` in `web/`); building now needs node 22.17 or later, and vite 8's default build target raises the browser floor to Chrome and Edge 111, Firefox 114 and Safari 16.4.
+
+The `/auth` routes that need a signed-in user (`/auth/me`, the GitHub connect, status and disconnect routes, `/auth/api-keys` and `/auth/invite-codes`) now decide who the caller is through the same credential resolver as `/api`, `/mcp` and `/ws`. A presented API key, Bearer token or session cookie that does not verify is refused with 401 there too, and a refusal caused by the session cookie clears it; a verified operator key on these routes gets the answer for a caller with no session. `/auth` does not read the `api_key` query parameter. The GitHub connection status reports a token connected only when its check ran (otherwise `connected: false`, `reason: "unverified"`).
+
+- Every file `pyrite export collection`, `pyrite export site` (its `--init` scaffold included) and the KB export write lands inside the folder you chose, through one writer that does not follow links: an existing symbolic link or hard-linked file at an output path, or a link at any folder between the chosen folder and the file, is refused with `UNSAFE_DESTINATION` and nothing outside the chosen folder changes. `pyrite init` writes `kb.yaml` through the same writer, so a link at that path is refused.
+
+- The web clipper and the QA URL checker now connect only to an address their public-destination check judged, on the first hop and on every redirect: the address connected to is the address that was checked; the Host header, TLS SNI and certificate verification still use the URL's name. No operator action is needed.
+
+Every git command Pyrite builds now passes each variable value (a path, a branch, a ref, a remote, a URL) after `--` or `--end-of-options`, as the value of an option that takes one, or after a check that refuses a leading "-", and a structural test catches new git argv literals that break that rule (its limits are tracked in #1881).
+
+- A git host is compared in one form, ASCII: a remote's host, a `git_allowed_hosts` entry, a `git_credentials` `host` and a `url_prefixes` host are each written in ASCII, and an internationalised name in its punycode `xn--` form (for example `xn--bcher-kva.example`). A host with any non-ASCII character is refused at load, with an error naming the setting and the `xn--` form, and a remote whose host is written with one is refused before git runs and is never given a credential.
+
+- A `git_credentials` URL prefix, and a remote URL matched against one, is used only when its path is plain printable ASCII with no `%`, `\`, `;` or `.`/`..` segment: any other path gets no operator credential, and a prefix with one stops the configuration from loading, naming the setting.
+
+- A network caller (a REST request, an MCP call over HTTP) now gets Pyrite's classification of a git operation's outcome, a stable code and Pyrite's own sentence, for push, pull, publish, repo sync, clone, worktree creation and worktree merges, and never git's output. `POST /api/kbs/{kb}/push` and MCP `kb_push` answer a `code` (`PUSHED`, `PUSH_REJECTED_NON_FAST_FORWARD`, ...) beside `message`; a failed repo sync names its `error_code`. A merge conflict is reported without the list of conflicting files. GitHub API refusals carry the HTTP status, not the provider's text. The CLI and stdio MCP are unchanged: they still show git's own words. See `docs/json-contracts.md`, "Git operation outcomes".
+
+- A network caller (REST, MCP over HTTP), at every tier and role, is told no server filesystem path, in an answer or a refusal: an entry's `file_path` is its KB-relative path, and a KB's own `path` is absent from `GET /api/kbs`, KB get and health, stats, ephemeral KB answers and the MCP KB tools and resources. The refusal for registering a KB outside `settings.kb_roots` names no root. `KBInfo.path`, `KBHealthResponse.path` and `EntryResponse.file_path` are now optional and absent when there is nothing to tell. `pyrite`, `pyrite-admin`, `pyrite-read` and stdio MCP keep absolute paths. Python code that embeds Pyrite and binds nothing is now treated as a network caller and gets KB-relative paths; bind `pyrite.services.acting.local_process(True)` for absolute ones. See `docs/json-contracts.md`, "Server paths: what a network caller is told".
+
+- A QA report reused from the server's short-lived cache (`/api/qa/validate`, `/api/qa/status`, and the MCP QA tools) is now keyed by the caller's read grant as well as its readable set, so a report that quotes a KB file's parser error is only ever reused for a caller who may see that quote; an anonymous visitor gets Pyrite's own message instead.
+
+- The entry version route (`GET /api/entries/{id}/versions/{hash}`) answers only the entry's recorded versions: an id is matched against them before git is asked anything, and an id that matches none of them, or more than one, answers 404 `NOT_FOUND`, whatever git holds under it. `INVALID_REF` (400) means only that the id is not hex. A version, and a pending change's previous text, is served only from a regular file: where the entry's path held a symbolic link or a submodule, nothing is served.
+
 ## [0.26.4] - 2026-11-18
 
 Note typing and symlink identity, with the bugs of a short train. A create stores the type you named (#468), and a link to another entry file of the same KB is an alias of that entry, indexed once (#1262). A KB, folder or `kb.yaml` Pyrite cannot read no longer stops every command or empties the index: it is named, and its rows are kept (#1542, #1546, #1547). A write never lands where the index walk does not look (#1552). `importance`, declared numbers and checkboxes, and declared lists have one rule on every write and one JSON type on every read (#1588, #1503, #1502). A `board.yaml` that cannot be loaded refuses instead of turning the gates off (#1538), and a gate's checker sees the item's own fields (#1587). New: `pyrite qa duplicates`, a `research-queue` init template, and `task_create` due dates and links.

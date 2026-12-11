@@ -6,6 +6,7 @@ from ...exceptions import (
     InvalidGitRefError,
     KBNotFoundError,
     KBReadOnlyError,
+    NotAGitRepoError,
     PyriteError,
     public_text,
 )
@@ -59,7 +60,7 @@ def publish_changes(
     resolve_named_kb(request, policy, kb_name)  # the one resolver first (#952)
     try:
         return svc.publish_changes(kb_name, summary=summary)
-    except KBReadOnlyError:
+    except (KBReadOnlyError, NotAGitRepoError):
         raise
     except KBNotFoundError:
         raise HTTPException(
@@ -87,7 +88,7 @@ def commit_kb(
     try:
         result = export_svc.commit_kb(kb_name, message=message, paths=paths, sign_off=sign_off)
         return result
-    except KBReadOnlyError:
+    except (KBReadOnlyError, NotAGitRepoError):
         raise
     except KBNotFoundError:
         raise HTTPException(
@@ -114,7 +115,7 @@ def push_kb(
     try:
         result = export_svc.push_kb(kb_name, remote=remote, branch=branch)
         return result
-    except KBReadOnlyError:
+    except (KBReadOnlyError, NotAGitRepoError):
         raise
     except KBNotFoundError:
         raise HTTPException(

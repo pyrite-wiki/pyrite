@@ -5,8 +5,10 @@ from datetime import UTC, datetime
 import typer
 from rich.table import Table
 
+from pyrite.arguments import WIKI_REVIEW_ACTION
+from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.context import require_entry_kb, require_kb
-from pyrite.cli.output import cli_console
+from pyrite.cli.output import cli_console, literal, markup_line
 from pyrite.config import load_config
 
 wiki_app = typer.Typer(help="Encyclopedia (wiki) commands")
@@ -16,17 +18,15 @@ console = cli_console()
 @wiki_app.command("review")
 def wiki_review(
     entry_id: str = typer.Argument(..., help="Article entry ID"),
-    action: str = typer.Argument(..., help="Action: approve, reject, or comment"),
+    action: str = typer.Argument(
+        ..., **typer_bounds(WIKI_REVIEW_ACTION), help="Action: approve, reject, or comment"
+    ),
     comment: str = typer.Option("", "--comment", "-c", help="Review comment"),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
     user: str = typer.Option("local", "--user", "-u", help="Reviewer ID"),
 ):
     """Submit a review for an article."""
     from pyrite.storage.database import PyriteDB
-
-    if action not in ("approve", "reject", "comment"):
-        console.print("[red]Error:[/red] Action must be 'approve', 'reject', or 'comment'")
-        raise typer.Exit(1)
 
     config = load_config()
 
@@ -46,27 +46,42 @@ def wiki_review(
         db._raw_conn.commit()
 
         if action == "approve":
-            console.print(f"[green]Approved {entry_id}[/green]")
+            console.print(markup_line("[green]Approved {}[/green]", entry_id))
             console.print("[dim]Update review_status to 'published' to complete.[/dim]")
         elif action == "reject":
-            console.print(f"[yellow]Rejected {entry_id}[/yellow]")
+            console.print(markup_line("[yellow]Rejected {}[/yellow]", entry_id))
             console.print("[dim]Update review_status to 'draft' to send back.[/dim]")
         else:
-            console.print(f"[blue]Comment added to {entry_id}[/blue]")
+            console.print(markup_line("[blue]Comment added to {}[/blue]", entry_id))
     finally:
         db.close()
+
+
+def _validate_quality(value: str | None) -> str | None:
+    """Callback for the level argument: refuse an unknown level as a usage error
+    (exit 2), before anything is read or written. ``QUALITY_LEVELS`` stays the
+    one list; the MCP handler reads it too."""
+    from .entry_types import QUALITY_LEVELS
+
+    if value is None or value in QUALITY_LEVELS:
+        return value
+    raise typer.BadParameter(
+        f"unknown quality {value!r}; choose one of: {', '.join(QUALITY_LEVELS)}"
+    )
 
 
 @wiki_app.command("quality")
 def wiki_quality(
     entry_id: str = typer.Argument(..., help="Article entry ID"),
-    new_quality: str | None = typer.Argument(None, help="New quality level"),
+    new_quality: str | None = typer.Argument(
+        None,
+        help="New quality level, written to the article's quality field",
+        callback=_validate_quality,
+    ),
     kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name"),
 ):
     """Assess or set article quality level."""
     from pyrite.storage.database import PyriteDB
-
-    from .entry_types import QUALITY_LEVELS
 
     config = load_config()
 
@@ -75,13 +90,20 @@ def wiki_quality(
 
     try:
         if new_quality:
-            if new_quality not in QUALITY_LEVELS:
-                console.print(
-                    f"[red]Error:[/red] Quality must be one of: {', '.join(QUALITY_LEVELS)}"
-                )
-                raise typer.Exit(1)
-            console.print(f"[green]Quality for {entry_id} set to {new_quality}[/green]")
-            console.print("[dim]Update the article's frontmatter to apply.[/dim]")
+            from pyrite.exceptions import PyriteError
+            from pyrite.services.kb_service import KBService
+            from pyrite.utils.errors import cli_error_from
+
+            # The one KB that holds the id: a missing id is NOT_FOUND and an id in
+            # two KBs is AMBIGUOUS, as on the read path below.
+            home = require_entry_kb(entry_id, kb_name, entry_type="article", output_format="rich")
+            try:
+                updated = KBService(config, db).update_entry(entry_id, home, quality=new_quality)
+            except PyriteError as e:  # read-only KB, validation, lock timeout
+                cli_error_from(e, "rich")
+            console.print(
+                markup_line("[green]Quality for {} set to {}[/green]", entry_id, updated.quality)
+            )
         else:
             # Show current quality from index, in the one KB that holds the
             # id (#911: a loop over config.yaml picked the first KB and
@@ -104,11 +126,13 @@ def wiki_quality(
                         pass
                 quality = meta.get("quality", entry.get("quality", "stub"))
                 review = meta.get("review_status", entry.get("review_status", "draft"))
-                console.print(f"[bold cyan]{entry.get('title', entry_id)}[/bold cyan]")
-                console.print(f"  Quality: [yellow]{quality}[/yellow]")
-                console.print(f"  Review status: {review}")
+                console.print(
+                    markup_line("[bold cyan]{}[/bold cyan]", entry.get("title", entry_id))
+                )
+                console.print(markup_line("  Quality: [yellow]{}[/yellow]", quality))
+                console.print(markup_line("  Review status: {}", review))
             else:
-                console.print(f"[red]Error:[/red] Entry '{entry_id}' not found")
+                console.print(markup_line("[red]Error:[/red] Entry '{}' not found", entry_id))
                 raise typer.Exit(1)
     finally:
         db.close()
@@ -168,13 +192,13 @@ def wiki_stats(
         for level in QUALITY_LEVELS:
             count = quality_counts.get(level, 0)
             pct = (count / total * 100) if total > 0 else 0
-            qt.add_row(level, str(count), f"{pct:.0f}%")
+            qt.add_row(literal(level), literal(str(count)), markup_line("{}%", format(pct, ".0f")))
         console.print(qt)
 
         # Review queue
         queue_len = review_counts.get("under_review", 0)
-        console.print(f"\n[bold]Review queue:[/bold] {queue_len} article(s)")
-        console.print(f"[bold]Total articles:[/bold] {total}")
+        console.print(markup_line("\n[bold]Review queue:[/bold] {} article(s)", queue_len))
+        console.print(markup_line("[bold]Total articles:[/bold] {}", total))
     finally:
         db.close()
 
@@ -228,13 +252,13 @@ def wiki_stubs(
 
         for row in stubs:
             table.add_row(
-                row["id"],
-                row["title"],
-                row["kb_name"],
-                str(row["created_at"] or "")[:10],
+                literal(row["id"]),
+                literal(row["title"]),
+                literal(row["kb_name"]),
+                literal(str(row["created_at"] or "")[:10]),
             )
 
         console.print(table)
-        console.print(f"\n[dim]{len(stubs)} stub(s) found[/dim]")
+        console.print(markup_line("\n[dim]{} stub(s) found[/dim]", len(stubs)))
     finally:
         db.close()

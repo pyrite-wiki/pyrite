@@ -5,10 +5,17 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from ...exceptions import PyriteError, StorageError, public_text
+from ...exceptions import (
+    EntryNotFoundError,
+    KBReadOnlyError,
+    PyriteError,
+    StorageError,
+    public_text,
+)
 from ...services.access_policy import AccessPolicy
 from ..api import get_access_policy, get_worktree_resolver, limiter, requires_tier
 from ..authz import resolve_named_kb
+from ..errors import error_response
 
 logger = logging.getLogger(__name__)
 
@@ -153,11 +160,21 @@ def worktree_submit(
     wt_svc = resolver.worktree_service
     try:
         wt = wt_svc.submit(req.kb, auth_user["id"])
-    except StorageError:
-        # Keep the central STORAGE_ERROR shape and safe public text.
+    except (StorageError, KBReadOnlyError):
+        # Keep the central shape and status: STORAGE_ERROR with safe public
+        # text; KB_READ_ONLY as 403, the answer commit and merge give.
         raise
     except PyriteError as e:
-        raise HTTPException(status_code=400, detail=public_text(e))
+        # A refused submission (changes left out, the KB gone) is a 400 in the
+        # standard error shape: the refusal's code, its public message and
+        # ``retryable`` (docs/json-contracts.md). Nothing was written.
+        _status, body = error_response(e)
+        detail = body["detail"]
+        if isinstance(e, EntryNotFoundError):
+            # The user has no worktree in the KB: no entry is involved, so the
+            # documented generic NOT_FOUND, not ENTRY_NOT_FOUND.
+            detail["code"] = "NOT_FOUND"
+        raise HTTPException(status_code=400, detail=detail)
 
     return SubmitResponse(
         submitted=True,

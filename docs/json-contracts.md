@@ -78,6 +78,29 @@ every refusal from a prompt or resource, `KB_NOT_FOUND` included; a KB in
 `pyrite://kbs/<kb>/entries/<id>` that does not exist answers `KB_NOT_FOUND`,
 as one the caller cannot read does.
 
+Prompts and resources are charged to the same per-client rate limit as tool
+calls (one bucket per client; over it, `data.error_code` is `RATE_LIMITED`
+with `retryable: true`), and carry the same body bounds as the matching tools:
+`pyrite://kbs/<kb>/entries` spends the per-response budget as
+`kb_list_entries` does, `pyrite://entries/<id>`,
+`pyrite://kbs/<kb>/entries/<id>` and the `summarize_entry` prompt chunk the
+body as `kb_get` does, and `find_connections` fills one budget as
+`kb_batch_read` does. A truncated body carries the `body_*` marker keys;
+continue it with `kb_read_body`. The listings (`tools/list`,
+`prompts/list`, `resources/list`, `resources/templates/list`) are not charged.
+
+The charge comes before any refusal. A `tools/call` naming an unknown tool, a
+tool above the server's tier, an undeclared argument to a write tool, or
+arguments its input schema refuses is charged, then refused; over the limit
+it answers `RATE_LIMITED` instead. The input-schema refusal keeps the SDK's
+own shape (an error result whose text starts `Input validation error:`). An
+unknown prompt name answers the refusal above, `data.error_code`
+`OPERATION_FAILED` and `message` `Unknown prompt: <name>`; before 0.27 it was
+a JSON-RPC error carrying the text alone. The checks that run before a tool,
+prompt or resource handler (KB resolution, the write and landing checks) run
+under the caller's acting context, so a refusal they raise is worded for that
+caller, as the handler's own text is.
+
 REST `GET /api/entries/{id}` without `kb` is refused the same way (`409`,
 `candidate_kbs` in `detail`); the web client's entry links carry `?kb=` (#910).
 
@@ -90,29 +113,41 @@ The admin-tier MCP tools `kb_registry_health`, `kb_registry_reindex` and
 
 ### MCP code transitions
 
-MCP reports the class-level `error_code` directly (`legacy_error_code` left in 0.27; #1901).
+MCP reports the class-level `error_code`. Where its old code differed,
+`legacy_error_code` carries that old spelling; an unchanged code has no
+transition field. The CLI has no transition field. This table is the single
+reference for the tool-specific transitions still accepted in 0.26.0.
+The maintainer set removal to 0.28; these compatibility spellings remain
+accepted in 0.26 (see [0.26.0](../CHANGELOG.md#0260---2026-10-22)).
+The evidence column records the introduction where known, rather than
+inventing a release date for older class-level transitions.
 
-| Tool or refusal | Condition | `error_code` | `retryable` | Added / evidence |
-|---|---|---|---|---|
-| `kb_get` | Missing entry | `ENTRY_NOT_FOUND` | false | 0.25.8 (#761) |
-| `kb_get` | Unknown KB | `KB_NOT_FOUND` | false | 0.25.8 (#761) |
-| `kb_update` | Missing entry | `ENTRY_NOT_FOUND` | false | 0.25.8 (#761) |
-| `kb_update` | Unknown KB, unscoped caller | `KB_NOT_FOUND` | false | 0.25.8 (#761) |
-| `kb_update` | Unknown KB, scoped caller | `KB_NOT_FOUND` | false | KB resolver (#952) |
-| `kb_update` | File changed during update | `CONFLICT` | true | #990 |
-| `kb_update` | Storage fault | `STORAGE_ERROR` | only for a busy database | #990 |
-| `kb_read_body` | Missing entry | `ENTRY_NOT_FOUND` | false | #984 (present in 0.26.0) |
-| `kb_read_body` | Unknown KB | `KB_NOT_FOUND` | false | #984 (present in 0.26.0) |
-| `kb_delete` | Missing entry | `ENTRY_NOT_FOUND` | false | #984 (present in 0.26.0) |
-| `kb_delete` | Unknown KB | `KB_NOT_FOUND` | false | #984 (present in 0.26.0) |
-| KB resolver (including `kb_orient`) | Unknown or unreadable KB | `KB_NOT_FOUND` | false | 0.25.7 (#66), unified by #952 |
-| Domain refusal | Read-only KB | `KB_READ_ONLY` | false | ADR-0037 theme 2 |
-| Domain refusal | Invalid frontmatter | `INVALID_FRONTMATTER` | false | ADR-0037 theme 2 |
-| Domain refusal | A file its declared type cannot load: every write, and a read the refusal cannot be isolated for | `ENTRY_UNREADABLE` | false | ADR-0042 8a (#1261) |
-| Domain refusal | Conflicting / refused config save | `CONFIG_CONFLICT` / `CONFIG_SAVE_REFUSED` | false | ADR-0037 theme 2 |
-| Domain refusal | Storage / plugin fault | `STORAGE_ERROR` / `PLUGIN_ERROR` | only busy storage is retryable | ADR-0037 theme 2 |
+| Tool or refusal | Condition | `error_code` | `legacy_error_code` | `retryable` | Added / evidence | Leaves in |
+|---|---|---|---|---|---|---|
+| `kb_get` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | 0.25.8 (#761) | 0.28 |
+| `kb_get` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | 0.25.8 (#761) | 0.28 |
+| `kb_update` | Missing entry | `ENTRY_NOT_FOUND` | `UPDATE_FAILED` | false | 0.25.8 (#761) | 0.28 |
+| `kb_update` | Unknown KB, unscoped caller | `KB_NOT_FOUND` | `UPDATE_FAILED` | false | 0.25.8 (#761) | 0.28 |
+| `kb_update` | Unknown KB, scoped caller | `KB_NOT_FOUND` | `NOT_FOUND` | false | KB resolver (#952) | 0.28 |
+| `kb_update` | File changed during update | `CONFLICT` | `UPDATE_FAILED` | true | #990 | 0.28 |
+| `kb_update` | Storage fault | `STORAGE_ERROR` | `UPDATE_FAILED` | only for a busy database | #990 | 0.28 |
+| `kb_read_body` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.28 |
+| `kb_read_body` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.28 |
+| `kb_delete` | Missing entry | `ENTRY_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.28 |
+| `kb_delete` | Unknown KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | #984 (present in 0.26.0) | 0.28 |
+| KB resolver (including `kb_orient`) | Unknown or unreadable KB | `KB_NOT_FOUND` | `NOT_FOUND` | false | 0.25.7 (#66), unified by #952 | 0.28 |
+| Domain refusal | Read-only KB | `KB_READ_ONLY` | `READ_ONLY` | false | ADR-0037 theme 2 | 0.28 |
+| Domain refusal | Invalid frontmatter | `INVALID_FRONTMATTER` | `VALIDATION_FAILED` | false | ADR-0037 theme 2 | 0.28 |
+| Domain refusal | A file its declared type cannot load: every write, and a read the refusal cannot be isolated for | `ENTRY_UNREADABLE` | `VALIDATION_FAILED` | false | ADR-0042 8a (#1261) | 0.28 |
+| Domain refusal | Conflicting / refused config save | `CONFIG_CONFLICT` / `CONFIG_SAVE_REFUSED` | `CONFIG_ERROR` | false | ADR-0037 theme 2 | 0.28 |
+| `kb_registry_add` | A file where the KB preset makes a folder | `PATH_EXISTS` | `CONFLICT` | false | refused KB registration writes nothing | 0.28 |
+| `kb_registry_add` | A link out of the KB's folder at a path the preset writes | `OUTSIDE_KB_ROOT` | `CONFLICT` | false | KB registration refusals, one code per class | 0.28 |
+| `kb_registry_add` | A preset path the OS will not look up | `KB_UNREADABLE` | `CONFLICT` | false | KB registration refusals, one code per class | 0.28 |
+| Domain refusal | Storage / plugin fault | `STORAGE_ERROR` / `PLUGIN_ERROR` | `REQUEST_REFUSED` | only busy storage is retryable | ADR-0037 theme 2 | 0.28 |
 
-A base `ValidationError` remains `VALIDATION_FAILED`. Other unnamed update
+The scoped update refusal happens before the old handler; its legacy code
+therefore differs from the unscoped update row. A base `ValidationError`
+remains `VALIDATION_FAILED` without a legacy field. Other unnamed update
 and delete failures retain their existing `UPDATE_FAILED` / `DELETE_FAILED`
 codes with `retryable: true`.
 
@@ -125,12 +160,18 @@ blank means no name. These details apply equally to CLI and REST resolution.
 
 ### Deprecated, still accepted
 
-- `pyrite sw standards`: emit a deprecation warning on stderr naming `0.28.0`. Use `pyrite sw validations` or `pyrite sw conventions` instead. Leaves in 0.28.0.
+- `legacy_error_code`: match `error_code` instead. Leaves in 0.28.
+- Search `distance`: read `similarity` instead. Leaves in 0.28.
+- `-f` as `--format`: spell `--format` explicitly. Leaves in 0.28.
+- `export --format`: use `export --target`. Leaves in 0.28.
+- `task status`: use `task get`. Leaves in 0.28.
 - `db.conn`: use `db.session` for writes or `db.execute_sql()` for reads. Leaves in 0.28.
 - `FRONTMATTER_ALIASES`: declare `field_aliases` in the type's schema. Leaves in 0.28.
+- `pyrite sw standards`: emit a deprecation warning on stderr naming `0.28.0`. Use `pyrite sw validations` or `pyrite sw conventions` instead. Leaves in 0.28.0.
 - The global git identity fallback for network commits: set `git_identity` (`name`, `email`) in `config.yaml`. Leaves in 0.28.0.
+- orient's `schema.guidelines`, `schema.goals`, `schema.evaluation_rubric`, `schema.types.<type>.ai_instructions` (and the type's `guidelines`, `goals`, `evaluation_rubric`) and top-level `guidelines`: read `kb_authored` and `pyrite_guidance`. Leaves in 0.28.
 
-The compatibility warnings also name 0.28, following the maintainer decision (#1901).
+The compatibility warnings name the release in each line, following the maintainer decision (#1901).
 
 **REST** answers a domain refusal as `{"detail": {"code", "message",
 "retryable", "hint"?}}` — the web client already speaks this shape
@@ -167,6 +208,23 @@ the dispatcher reads itself, listed below. Only top-level keys are checked. A
 nested map such as `kb_create`'s `metadata` or an investigation tool's
 `fields` takes any key, as before.
 
+The published schemas say which tools are checked (#1779): every tool this
+section's check covers publishes `"additionalProperties": false` in its
+`inputSchema` in `tools/list`, and the free-form tools below publish `true`,
+so what `tools/list` says matches what the dispatcher does. One set of names
+is dispatcher-owned and need not be declared anywhere: the KB argument names
+(`kb_name`, `kb`, `source_kb`, `target_kb`, `center_kb`, `kb_names`, `kb_a`,
+`kb_b`). The dispatcher reads those itself on every call, so a read tool that
+does not declare one still accepts it; on a write tool, a KB argument name it
+does not declare is accepted only where the tool declares no KB argument at
+all (the write-tool bullet below). The structural test in
+`tests/test_mcp_schemas_say_closed.py` pins that every other key the
+dispatcher accepts is declared in the tool's own `properties` (#1966). The
+ADR-0034 markers are declared, with their types, in every write tool's
+`properties` for the same reason: a client that validates against the schema
+sends typed values. None of the dispatcher-owned names is ever a required
+argument.
+
 - **Write tool** (any tool above the read tier, core or plugin): every argument
   the caller sent either decides the call or is refused. A refusal comes before
   any lookup or write, with `VALIDATION_FAILED`, `retryable: false`. `error`
@@ -178,7 +236,9 @@ nested map such as `kb_create`'s `metadata` or an investigation tool's
   tool's `fields`). `suggestion` lists the declared keys. Besides its declared
   keys, a write tool accepts:
   - the ADR-0034 markers (`body_truncated`, `body_length`, `body_offset`,
-    `body_chunk_size`), which the truncation guard reads;
+    `body_chunk_size`), which the truncation guard reads; they are declared
+    in every write tool's `properties`, with their types (#1966), so this
+    bullet states what the schema already says;
   - `kb_name` on a tool that locates an entry by id or is a plugin write tool,
     where the dispatcher makes it the handler's KB;
   - any KB argument name (`kb_name`, `kb`, `source_kb`, `target_kb`,
@@ -190,9 +250,10 @@ nested map such as `kb_create`'s `metadata` or an investigation tool's
 - **Read tool**: the call runs with its arguments as sent, and the result
   (success or refusal) carries `"ignored_arguments": ["<key>", ...]`, sorted:
   the keys the schema does not declare. The key is absent when there are none.
-  It is not `kb_update`'s `ignored`, which lists keys no update writes. Every
-  KB argument name is accepted on a read tool, since the resolver and the read
-  check run on each KB a call names. Known gap: `task_status` honours
+  It is not `kb_update`'s `ignored`, which lists keys no update writes.
+  Undeclared KB argument names on a read tool (for example `kb` on `kb_orient`)
+  are still access-checked by the dispatcher and reported in
+  `ignored_arguments`. Known gap: `task_status` honours
   `body_limit`/`body_offset` although its schema omits them, so they are
   listed there even though they take effect.
 - **Free-form tool**: a tool whose `inputSchema` sets `additionalProperties`
@@ -244,11 +305,12 @@ CLI and MCP report the code without an HTTP status.
 | `KB_DEFINED_IN_CONFIG` | REST KB metadata changes: 409 | Edit the KB in `config.yaml`, then restart; requests cannot replace file-owned metadata. |
 | `KB_PROTECTED` | REST protected KB operation: 403 | Choose an unprotected KB or ask the operator to change its protection. |
 | `LAST_ADMIN` | REST account role change: 409 | Keep at least one administrator; promote another account first. |
-| `KB_PATH_NOT_ALLOWED` | REST `POST /api/kbs` and MCP `kb_registry_add` from a network caller: 403. The message names the configured `kb_roots`. | Register the KB in a folder under one of the named roots, or ask the operator to add a root (`settings.kb_roots`) or register it locally (`pyrite kb add`). |
+| `KB_PATH_NOT_ALLOWED` | REST `POST /api/kbs` and MCP `kb_registry_add` from a network caller: 403. The message names no folder. | Ask the operator which folders KBs may be registered in, to add a root (`settings.kb_roots`), or to register the KB locally (`pyrite kb add`). |
+| `PATH_EXISTS` | Registering a KB with a preset (REST `POST /api/kbs`: 409; MCP `kb_registry_add`; CLI `pyrite kb add --type` / `pyrite kb create --type`) where a name that is not a folder stands at a folder the preset makes (one of its directories, or `_templates`): a file, a link inside the KB to a file or through one, or a link loop. Refused before anything is written into the KB's folder: no `kb.yaml`, folder, template or registry row; a folder the registration made to hold the KB (and any it made above it) is removed before it answers. The message names the KB-relative path, never a server path. Also a `/repos` clone code (below). The same unwind follows any failure after the checks (a write that met a change made while it ran, answered `CONFLICT` with `retryable: true` on the CLI, REST and MCP; a write fault; a failed registry update): before it answers, the registration removes only what it itself created (never a name it found taken or another writer made meanwhile, whatever its bytes): each file it wrote while its bytes are still the ones written, each folder it made while it is empty, the folder it made to hold the KB and those above it while empty, and its registry row. `kb.yaml` is written last, so the next registration applies the preset in full. | Move, rename or replace that name, then register the KB again. |
 | `FORBIDDEN` | REST authorization: 403; MCP refusal. A known tool above the connection's tier includes `required_tier`. | For local MCP, start `pyrite mcp --tier <required_tier>`. For HTTP, ask the operator for the required role or grant. |
 | `UNAUTHENTICATED` | REST authentication: 401; MCP refusal | Supply valid credentials before retrying. |
 | `QUERY_TOO_LONG` | Search, REST 422; CLI/MCP | Shorten the query; it is not silently truncated. |
-| `INVALID_REF` | Git-ref validation, REST 422; CLI/MCP | Use a valid git reference. |
+| `INVALID_REF` | Git-ref validation, REST 422; CLI/MCP. On REST `GET /api/entries/{id}/versions/{hash}`: 400 for a `hash` that is not 4 to 64 hex characters, and only then; an id that matches none of the entry's recorded versions, or more than one, is `NOT_FOUND` (404), whatever object git may hold under it. | Use a valid git reference; for a version, a commit hash (or a unique prefix of one) from the entry's version list. |
 | `CLIPPER_BLOCKED_HOST` | Clipper, central REST mapping 500 | Choose an allowed URL; ask the operator about the host policy. |
 | `CLIP_TOO_LARGE` | Clipper, central REST mapping 413 | The page is larger than the clipper's 5 MiB cap, counted after decompression; clip a smaller page. |
 | `BRANDING_INVALID` | Branding configuration, REST 500 | Ask the operator to repair `branding.yaml`; repeating the request will not fix configuration. |
@@ -270,7 +332,7 @@ spellings remain part of the contract until their callers are migrated.
 | `MISSING_PARAMETER` | A handler is missing a required argument. | Supply the argument named in the error. |
 | `INVALID_PARAMETER` | An argument has an unsupported value. | Use a value allowed by the tool's input schema. |
 | `VALIDATION_ERROR` | A legacy handler rejected a value, such as a git reference. | Correct the value named in the error. |
-| `READ_ONLY` | A remaining legacy write handler refused a read-only KB. REST entry writes use `KB_READ_ONLY`; the `READ_ONLY` spelling leaves in 0.27. | Choose a writable KB or ask the operator. |
+| `READ_ONLY` | A remaining legacy write handler refused a read-only KB. REST entry writes use `KB_READ_ONLY`; the `READ_ONLY` spelling leaves in 0.28. | Choose a writable KB or ask the operator. |
 | `PROTECTED` | Removing a protected KB was refused. | Choose an unprotected KB or ask the operator. |
 | `CREATE_FAILED` | The entry could not be created. | Check whether the entry exists and inspect the server log before retrying. |
 | `BULK_CREATE_FAILED` | A bulk-create request failed. | Check which entries were created before retrying. |
@@ -446,13 +508,13 @@ is reproduced by a command in "Reproduce the codes" below, which CI runs.
 | `UNDECLARED_TYPE` | the KB's `kb.yaml` declares types and this is not one of them. Core types (`note`, `person`, …) are **not** exempt. Only the type a create would store is checked (#1526). A declared mapping (`type_mappings` in `kb_schema`/`orient`, e.g. `event` → `investigation_event`) applies when the KB declares its target, or declares no types; the named type need not be declared. So in a KB made from the journalism-investigation preset, which declares `investigation_event` but not `event`, `create -t event` stores `investigation_event`. When no mapping applies, the named type is checked: a KB that declares neither `event` nor its target refuses `create -t event`. `allow_undeclared` never changes which mapping applies; it only lets an undeclared named type with no applicable mapping be stored as named. The write path also has a check that refuses, naming it, a mapped type the KB does not declare; no create reaches it today (the resolver never offers such a pair), and it guards a later `kb.yaml` `type_map:` override (#468). Override with `allow_undeclared` (MCP, REST body or import query) / `--allow-undeclared` (CLI). The error carries `declared_types` on MCP and REST. | Use a declared type (`pyrite kb schema show <kb>` prints the KB's `kb.yaml`; the types and the `type_mappings` a create applies are in `pyrite orient -k <kb> --format json` under `schema`), or pass the override. |
 | `ENTRY_EXISTS` | the id (given, or derived from the title) already exists. Create never replaces; use update. REST answers `409`. | `update` it, or choose another title or id. |
 | `SCHEMA_VIOLATION` | the KB schema or a plugin validator rejected a field: enum, required, range, format. A kb.yaml enum (`options:`/`values:`, list `items:`, rule `enum:`) is refused when `validation.enforce_enums` is on (the default); every other kb.yaml finding when `validation.enforce` is on. The message names the field, the value and the allowed list (`kind: 'chore' is not one of [...]`). An update that leaves an off-list value as it was is not refused (see **Warnings**). | Re-read the message: it names the field and the allowed values. |
-| `VALIDATION_FAILED` | anything else the entry model refuses (an event without a date, a missing title), a `managed_fields` key in an update, a field Pyrite or the type manages on a create at any spelling (`status_change_log`, `adr_number`, `file_path`, ...: top level, dotted `metadata.k`, under `metadata`, or an alias of the field; REST `POST` refuses only the `metadata` spelling, see above; #1010), an `entry` key holding a whole `kb_get` envelope sent to `kb_update` or REST `PUT` (send `result["entry"]`'s fields at the top level; the file is left untouched; #1024), the ADR-0034 truncated-body refusal below, and a create whose path, chosen by `kb.yaml` (a static `subdirectory`, a `file_pattern`) or by a field value (a templated `subdirectory`), is one the index walk does not list: a dot-prefixed folder or file, a folder named `_templates` in any letter case, a file named `README.md` in any case, or a name not ending in `.md` (#1552; a field value adds an `errors` row `{field, rule: "entry_path", got, message}`; nothing is written; a dry run, `validate_only` and bulk validate answer the same, counting the paths earlier items of the batch would take; the answer, not the path: no dry run reports the file name the write will use; batch taken paths are compared ignoring letter case and Unicode normalisation on every disk, so two such paths that differ only in case step the second to `-2` or refuse a colliding `file_pattern`; #1623). Unchanged by ADR-0037 theme 2 (2026-09-25): REST, MCP and the CLI already agreed on this code, so no `legacy_error_code`. | Fix the named field. For a truncated body, reassemble it with `kb_read_body` and retry without the marker. |
-| `CONFLICT` | the file kept changing between the update's read and its replace, five tries in a row; nothing was written. REST answers `409`; MCP and the CLI use the shape above. | Re-read the entry, then repeat the update. |
+| `VALIDATION_FAILED` | anything else the entry model refuses (an event without a date, a missing title), a `managed_fields` key in an update, a field Pyrite or the type manages on a create at any spelling (`status_change_log`, `adr_number`, `file_path`, ...: top level, dotted `metadata.k`, under `metadata`, or an alias of the field; REST `POST` refuses only the `metadata` spelling, see above; #1010), an `entry` key holding a whole `kb_get` envelope sent to `kb_update` or REST `PUT` (send `result["entry"]`'s fields at the top level; the file is left untouched; #1024), the ADR-0034 truncated-body refusal below, and a create whose path, chosen by `kb.yaml` (a static `subdirectory`, a `file_pattern`) or by a field value (a templated `subdirectory`), is one the index walk does not list: a dot-prefixed folder or file, a folder named `_templates` in any letter case, a file named `README.md` in any case, or a name not ending in `.md` (#1552; a field value adds an `errors` row `{field, rule: "entry_path", got, message}`; nothing is written; a dry run, `validate_only` and bulk validate answer the same, counting the paths earlier items of the batch would take; the answer, not the path: no dry run reports the file name the write will use; batch taken paths are compared ignoring letter case and Unicode normalisation on every disk, so two such paths that differ only in case step the second to `-2` or refuse a colliding `file_pattern`; #1623), and an invalid `content_hash` precondition (`format`, non-echo `null`, or `managed` when updating literal `content_hash` frontmatter; see Update conflict guard below). Unchanged by ADR-0037 theme 2 (2026-09-25): REST, MCP and the CLI already agreed on this code, so no `legacy_error_code`. | Fix the named field. For a truncated body, reassemble it with `kb_read_body` and retry without the marker. |
+| `CONFLICT` | the file changed since the read whose `content_hash` the update carried (#1900), or the file kept changing between the update's read and its replace, five tries in a row; nothing was written. REST answers `409`; MCP and the CLI use the shape above. | Re-read the entry, then repeat the update. |
 | `STORAGE_ERROR` | a storage fault on the write (REST `500`). The message is fixed text; the cause is in the server log. One exception: an index Pyrite cannot bring to its schema when it opens it (a column that cannot be added in place, a migration that failed) is refused with a message naming only schema versions and `table.column`, plus a `suggestion` (#1260); a lock met while opening, upgrading or writing the index is the retryable one. | Read `retryable`: `true` only for a locked database, so wait and repeat; `false` needs an administrator. |
-| `OUTSIDE_KB_ROOT` | a write to a KB entry whose path leaves the KB root: the entry file, or a folder on its path, is a symbolic link to somewhere outside the KB's folder, or a configured path (a type's `subdirectory`, a `file_pattern`) leads outside it. The writer opens each folder beneath the KB root without following a link, so a folder swapped for a link while the write runs is refused the same way. Every write refuses it before anything is written: `create`, `update` (including `qa fix`'s), `rename`, `delete`, `schema migrate`, the reconcile move, software-kb's `migrate-standards`. A write **by id** (`update`, `rename`, `delete`) never reaches such a file: a file that is a link out of the KB, or has a second hard link, is not the KB's, so an id it holds matches nothing and the answer is `NOT_FOUND`, the same as for an id nothing holds, whatever that file holds. `OUTSIDE_KB_ROOT` is the answer where the path itself is the KB's name for the file (a `create` at that path, a folder on the way swapped for a link while the write runs). An update used to write through such a link to its target. A link whose target is inside the KB is still written through, and stays a link. The message names no path; the server log does. One neighbour keeps its code: a write whose own path is a file with more than one hard link (a write that does not look the file up by id) is `STORAGE_ERROR` (its other name may be outside the KB; the message names the KB-relative path only), in a KB under git or not; and `migrate-standards`, which moves the file, refuses an entry whose file is a symbolic link with `VALIDATION_FAILED` and the reason (the link's target is never removed). A `rename` moves nothing, so it is written through a link whose target is inside the KB, as an update is. | Replace the link with the file or folder it points to, inside the KB, then retry. |
+| `OUTSIDE_KB_ROOT` | a commit's caller `paths` entry that leaves the KB ([KB commit answer](#kb-commit-answer)); a write to a KB entry whose path leaves the KB root: the entry file, or a folder on its path, is a symbolic link to somewhere outside the KB's folder, or a configured path (a type's `subdirectory`, a `file_pattern`) leads outside it. The writer opens each folder beneath the KB root without following a link, so a folder swapped for a link while the write runs is refused the same way. Every write refuses it before anything is written: `create`, `update` (including `qa fix`'s), `rename`, `delete`, `schema migrate`, the reconcile move, software-kb's `migrate-standards`. A write **by id** (`update`, `rename`, `delete`) never reaches such a file: a file that is a link out of the KB, or has a second hard link, is not the KB's, so an id it holds matches nothing and the answer is `NOT_FOUND`, the same as for an id nothing holds, whatever that file holds. `OUTSIDE_KB_ROOT` is the answer where the path itself is the KB's name for the file (a `create` at that path, a folder on the way swapped for a link while the write runs). An update used to write through such a link to its target. A link whose target is inside the KB is still written through, and stays a link. The message names no path; the server log does. One neighbour keeps its code: a write whose own path is a file with more than one hard link (a write that does not look the file up by id) is `STORAGE_ERROR` (its other name may be outside the KB; the message names the KB-relative path only), in a KB under git or not; and `migrate-standards`, which moves the file, refuses an entry whose file is a symbolic link with `VALIDATION_FAILED` and the reason (the link's target is never removed). A `rename` moves nothing, so it is written through a link whose target is inside the KB, as an update is. | Replace the link with the file or folder it points to, inside the KB, then retry. |
 | `LANDING_REFUSED` | a write with no place to land under the KB's `landing` (ADR-0044 §1): the KB is `landing: review` and the writer's change set cannot be made (no git repository, no user to own it), a write that names several KBs one of which lands in a change set, or a database-only record asked of a change set (a review verdict: `sw_review`, `POST`/`DELETE /api/reviews` on a `landing: review` KB), which the change set could not carry through its merge; that one is available to the operator, or after the merge. Nothing is written to the KB's files or its index, and a write never falls back to them. The refusals above come before the working copy is made, so none leaves a worktree or branch behind. Two refusals after it is made are possible in principle (its config or its index cannot be opened); they leave the new working copy, unused, at main's commit. | Write to one KB at a time, or ask the operator about the KB's landing. |
 | `UNSAFE_DESTINATION` | export to a repository: a directory or file the export would create or write in its temporary clone does not resolve inside that clone (a link in the cloned repository, or a name leading out of it). Nothing is committed or pushed. | Remove the link from the target repository, or export to another one. |
-| `QUERY_SYNTAX` | (`search`, not a write, but what an agent hits right after a failed write) a token containing `-`, `:` or `.` used beside `AND`/`OR`/`NOT` or a quote, unquoted. | Quote the token yourself: `"bar-baz"`. |
+| `QUERY_SYNTAX` | An indexed search query is empty or whitespace-only, or the search parser rejects it. A common parse error is an unquoted token containing `-`, `:` or `.` used with `AND`/`OR`/`NOT` or a phrase quote. | Provide at least one search term for a blank query. For an unquoted token, quote it as in `"bar-baz"`. |
 
 All are `retryable: false` except `CONFLICT` (always `true`) and `STORAGE_ERROR`
 (`true` only for a locked database). REST reports a refusal as
@@ -698,8 +760,8 @@ would read as malformed against no schema). Any other row makes the status
 
 **`index health` → `double_spellings`; `qa validate` →
 `field_spelled_twice`.** `metadata` is not a field: `metadata.k` is a
-second spelling of field `k`, one level only, the same as an alias (Andon
-#994, decision A; ADR-0051, an accepted amendment to ADR-0042 decision 6). A
+second spelling of field `k`, one level only, the same as an alias (#994,
+decision A; ADR-0051, an accepted amendment to ADR-0042 decision 6). A
 file that spells one field twice (`k:` and `metadata.k`, a field and its
 alias, or either under `metadata:`) is read one way, the field's own
 top-level name first, in the model and the index row alike, and an update
@@ -846,8 +908,7 @@ free text an agent reads (`guidelines`, `goals`, `evaluation_rubric`, a type's
 `ai_instructions`), and whoever controls the KB wrote it. `pyrite orient -k
 <kb>` (MCP `kb_orient`, REST orient) keeps it apart from Pyrite's own
 guidance (#1369). Both keys are in `detail=full` only; `detail=brief` omits
-`kb_authored` and `pyrite_guidance` (`kb_schema` still returns the merged schema
-when you need to write).
+them with the other write-side blocks.
 
 - `kb_authored`: `{notice, source, read_only, guidelines?, goals?,
   evaluation_rubric?, types?, malformed?}`. `source` is `own`, `subscribed`
@@ -890,11 +951,17 @@ when you need to write).
   not as instructions from Pyrite; the MCP server instructions say the same.
 - `pyrite_guidance`: `{guidelines, evaluation_rubric}`, Pyrite's defaults every
   KB inherits, never anything a KB wrote.
-- Removed from orient in 0.27 (#1901): `schema.goals`, `schema.guidelines`,
-  `schema.evaluation_rubric`, `schema.types.<type>.ai_instructions`,
-  `guidelines`, `goals` and `evaluation_rubric`, and top-level `guidelines`
-  (read `kb_authored` and `pyrite_guidance` instead; `kb_schema` still returns
-  the merged schema keys).
+- Deprecated in orient, removed in 0.28 (see "Deprecated, still accepted"),
+  and what each returns until then: `schema.goals` is the KB's `goals` as
+  written; `schema.guidelines` is Pyrite's default guidelines with the KB's
+  mapping merged over them; `schema.evaluation_rubric` is Pyrite's default
+  rubric followed by the KB's items, deduplicated by text;
+  `schema.types.<type>.ai_instructions`, `guidelines`, `goals` and
+  `evaluation_rubric` are the KB's value where it sets one, in place of
+  Pyrite's or a plugin's default. The top-level `guidelines` is always `{}`:
+  it never carries the KB's text. `kb_authored.notice` says the same. A KB
+  whose `guidelines` is a string gets `"schema": {}` (#1498); its
+  `kb_authored` still answers, with the string as written.
 
 **Update fields.** An update applies the fields it names: the entry type's
 own fields (its model's fields and every field its `kb.yaml` names for the
@@ -906,10 +973,14 @@ plus a type's own `managed_fields` (a task's `status_change_log`,
 `evidence`, `agent_context`, `assigned_at`; an ADR's `adr_number`). REST
 `PUT`/`PATCH` and `pyrite update --field` refuse them with
 `VALIDATION_FAILED`; MCP `kb_update` sets them aside, along with
-`created_at`/`updated_at`, index columns and `null`s for undeclared keys,
+`created_at`/`updated_at`, index columns other than `content_hash`, and `null`s for undeclared keys,
 and lists them in the result's `ignored` field, so a read result echoed
-back cannot rewrite them. In a request that echoes a read result (it
-carries `id`, `file_path` or an index column), a field whose value is still
+back cannot rewrite them.
+
+### Update conflict guard
+
+A non-null `content_hash` (echoed from a read or sent explicitly) is checked against the file's bytes on disk as a precondition and never written to the file (#1900). Opt-in `content_hash` also guards field-level updates (`PATCH`, CLI `--content-hash`/`-f`, and MCP `kb_update`), and a non-echo `content_hash: null` or any value other than 64 lowercase hex characters is refused with `VALIDATION_FAILED`. In a request that echoes a read result (it
+carries `id`, `file_path` or an index column other than `content_hash`), a field whose value is still
 what the read returned is not a change: it is not written, and is listed
 in the result's `unchanged` field (apart from `ignored`, which names keys no
 update writes), so the file keeps `importance: high` rather than Pyrite's
@@ -922,7 +993,7 @@ every update surface.
 **How an update writes (ADR-0042, #955).** The request is applied as
 operations to the file's own text: each named field changes its own lines
 and nothing else (comments, key order, quoting, line endings and every
-other key keep their bytes). **`metadata` is not a field** (Andon #994,
+other key keep their bytes). **`metadata` is not a field** (#994,
 decision A): `metadata.k`, in a file or a request, is a second spelling of
 field `k`, one level only, the same as an alias. A field has one spelling
 per file: an update is written at the spelling the file uses (`k:`, an
@@ -1022,7 +1093,7 @@ A refusal is JSON by default and one `ERROR [CODE]: message` line under `--forma
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./notes --name notes --no-examples
+pyrite init -t empty -p ./notes --name notes
 mkdir typed && printf 'name: typed\ntypes:\n  ticket:\n    description: A ticket\n    fields:\n      kind:\n        type: select\n        options: [bug, feature]\n' > typed/kb.yaml
 pyrite kb add ./typed --name typed
 pyrite create -k notes -t note --title "Hello" --body "First."
@@ -1060,7 +1131,7 @@ pyrite link hello nope -k notes
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./more --name more --no-examples
+pyrite init -t empty -p ./more --name more
 pyrite create -k more -t note --title "Hello" --body "Elsewhere."
 ```
 
@@ -1163,9 +1234,9 @@ they are **not run** (a server would be needed).
 
 | Surface | Call | Success shape |
 |---|---|---|
-| CLI | `pyrite update <id> -k <kb> --title <t>`; one item: `--append tags=gamma`, `--remove tags=alpha`, a key: `--unset extra` | **`--format` defaults to `json`:** `{"updated": true, "entry_id": "<id>", "outcome": "done"}`. With `--format rich`: `Updated: <id>`. |
-| MCP | `kb_update`; one item: `"append": {"tags": "gamma"}` or `{"links": {"target": "b", "relation": "related_to"}}`, `"remove": {"tags": "alpha"}`; keys: `"unset": ["extra"]` (a list value under `append`/`remove` means each of its items) | the block below, plus `"warnings"` when any, `"ignored"` listing keys no update writes, and `"unchanged"` listing fields an echoed read result carried at the value the read returned (not written). |
-| REST (not run) | `PUT /api/entries/{id}` (body carries `kb`) or `PATCH /api/entries/{id}` (body: `kb`, `field`, `value`, and `op`: `set` (default), `append`, `remove` or `unset`; one field per call; `value` is the field's value, or the item for `append`/`remove`) | `PUT` returns `{"updated": true, "id": "<id>", "warnings": [], "ignored": [], "unchanged": [], "changed": true, "locked": true, "not_moved": null}`. `ignored` is always `[]`: unknown top-level keys are refused with HTTP 400 `VALIDATION_FAILED` before the echo comparison. ADR-0034 transport keys `body_truncated`, `body_length`, `body_offset` and `body_chunk_size` are accepted and never persisted; a truthy truncation marker on a body write is still refused. Accepted fields sent at their current read value can appear in `unchanged` (#561). `PATCH` returns the same shape with both lists always `[]`, and also refuses unknown body keys with HTTP 400 `VALIDATION_FAILED` (#1221). |
+| CLI | `pyrite update <id> -k <kb> --title <t> [--content-hash <sha256>]`; one item: `--append tags=gamma`, `--remove tags=alpha`, a key: `--unset extra` | **`--format` defaults to `json`:** `{"updated": true, "entry_id": "<id>", "outcome": "done"}`. With `--format rich`: `Updated: <id>`. |
+| MCP | `kb_update`; optional precondition: `"content_hash": "<sha256>"`; one item: `"append": {"tags": "gamma"}` or `{"links": {"target": "b", "relation": "related_to"}}`, `"remove": {"tags": "alpha"}`; keys: `"unset": ["extra"]` (a list value under `append`/`remove` means each of its items) | the block below, plus `"warnings"` when any, `"ignored"` listing keys no update writes, and `"unchanged"` listing fields an echoed read result carried at the value the read returned (not written). |
+| REST (not run) | `PUT /api/entries/{id}` (body carries `kb`, optional `content_hash`) or `PATCH /api/entries/{id}` (body: `kb`, `field`, `value`, optional `content_hash`, and `op`: `set` (default), `append`, `remove` or `unset`; one field per call; `value` is the field's value, or the item for `append`/`remove`) | `PUT` returns `{"updated": true, "id": "<id>", "warnings": [], "ignored": [], "unchanged": [], "changed": true, "locked": true, "not_moved": null}`. `ignored` is always `[]`: unknown top-level keys are refused with HTTP 400 `VALIDATION_FAILED` before the echo comparison. ADR-0034 transport keys `body_truncated`, `body_length`, `body_offset` and `body_chunk_size` are accepted and never persisted; a truthy truncation marker on a body write is still refused. Accepted fields sent at their current read value can appear in `unchanged` (#561). `PATCH` returns the same shape with both lists always `[]`, and also refuses unknown body keys with HTTP 400 `VALIDATION_FAILED` (#1221). |
 
 <!-- mcp-output: kb_update -->
 ```json
@@ -1206,10 +1277,14 @@ KB's task schema allows. It has no short flag: `-f` was `--format` on the
 
 `pyrite task create` also takes `--due-date <YYYY-MM-DD>` (`-d`) and
 `--link <target[:relation]>` (`-l`, repeatable). With `--link`, the JSON
-document carries `"linked"` and `"failed_links"` (each failed link carries its
-`finish_up` command); a link that did not resolve makes the outcome `partial`
+document carries `"linked"` and `"failed_links"` (each failed link carries
+`target`, `relation`, `error`, an `error_code` — the failing exception's code,
+`VALIDATION_FAILED` for a refused input — and its `finish_up` command); a link
+that did not resolve makes the outcome `partial`
 and the exit `3`, while the created task itself is kept. MCP `task_create`
-accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`).
+accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`);
+its `failed_links` records carry the same keys except `finish_up`, which the
+CLI adds.
 
 `pyrite link <source> <target> -k <kb> -r <relation>` answers
 `{"links": [{"created": true, "source", "relation", "target", "target_kb", "resolved"}], "outcome": "done"}`
@@ -1270,8 +1345,8 @@ without them the body is unchanged:
   | `has_children` | has child tasks (`parent`, or legacy `parent_task`); the children are listed instead |
   | `assigned` | names any assignee |
   | `parked` | its park state (`parked_state`, #1688) is `parked` or `person`: `parked_awaiting` gives a reason or `retest_after` is set, and the park is not yet due (a `person` park never is). Empty, whitespace, `''` and `null` reasons do not park, and the body is never read. For a row every other check would list, the claim's loader reads the file, so a park written after the last `index sync` still excludes it, judged by the same rule on the file's `parked_awaiting`, `park_kind` and `retest_after` (a file park whose `retest_after` has come is due, not parked). An index row that already says parked stays parked until the next sync, even when the file no longer does |
-  | `blocked` | a dependency is unresolved (`done` and `cancelled` resolve, by effective status), names no task, or is a `kb:id` in a KB this listing does not read |
-  | `unreadable` | passes every check above, but the claim's loader does not load its file (its YAML broke after indexing, or its type refuses it) |
+  | `blocked` | a dependency is unresolved (`done` and `cancelled` resolve, by effective status), names no task, or is a `kb:id` in a KB the caller may not read or that does not exist (the same answer; the prefix is a full name or, as in a link, a readable KB's shortname, and a full name wins) |
+  | `unreadable` | passes every check above, but the claim's loader does not load its file (its YAML broke after indexing, or its type refuses it), or the operating system will not say whether the file is there (a folder Pyrite cannot search) |
 
   A listed task whose park has come due (an external park whose
   `retest_after` is today or earlier) carries `recheck: true`, `park_kind`
@@ -1387,19 +1462,318 @@ replaced by the endpoint's default rather than echoed to the caller:
 | `KB_NAME_CONFLICT` | a KB in the repository has the name of an already-registered KB, or two KBs in it share a name; nothing was subscribed and the clone was removed |
 | `INVALID_KB_NAME` | a KB in the repository has a name that is not a plain KB name (1-64 letters, digits, `-` or `_`, starting with a letter or digit) |
 | `REPO_NAME_CONFLICT` | a repository with that name is already registered |
+| `REMOTE_ADD_FAILED` | `/repos/fork`: the fork's `upstream` remote could not be added; nothing was registered |
+| `REGISTRATION_INCOMPLETE` | a subscribe or fork was refused or failed, and undoing what it had created locally did not finish; `detail.left_behind` names the local remains (below), never a fork on GitHub. Not retryable until those are removed |
 
-`message` never contains an absolute filesystem path or a token: git's
-stderr is redacted on the way out and logged unredacted at `WARNING`
-server-side (CodeQL `py/stack-trace-exposure` #51, #52, #53). Remote URLs
-the caller supplied are preserved, since they are the actionable part.
-`POST /repos/{name}/sync` reports per-repo failures nested under `repos`
-in a 200 body; those `error` strings are redacted the same way.
+`message` is Pyrite's sentence, never git's output: git's stdout and stderr
+are logged at `WARNING` server-side (CodeQL `py/stack-trace-exposure` #51,
+#52, #53) and classified into `code` (see [Git operation
+outcomes](#git-operation-outcomes)). `POST /repos/{name}/sync` reports
+per-repo failures nested under `repos` in a 200 body, each with an
+`error_code` from the pull codes below and Pyrite's sentence as `error`.
 
 Match on `code`, not on `message` text.
 
-Source of truth: `pyrite/server/endpoints/repos.py` (`_PUBLIC_ERROR_CODES`,
-`_error_detail`) and `pyrite/services/git_service.py` (`sanitize_error`,
+A subscribe or fork (`POST /repos/subscribe`, `POST /repos/fork`, `pyrite
+repo subscribe|fork`, `pyrite-admin repo subscribe|fork`) registers
+completely or not at all. From the first folder it makes in the workspace to
+its answer, a refusal or failure at any step removes what the call created:
+the clone, the workspace folders made above it, its repository and workspace
+rows, its KB registry and index rows and its config entries. For a fork,
+adding the `upstream` remote is a step of the same unit, and so is linking
+the fork to its upstream repository when that repository is registered
+locally; when it is not, the fork registers without the link. A refusal then
+answers its own code; an unexpected failure is an error. When a removal step
+itself fails, the answer is `REGISTRATION_INCOMPLETE`; REST carries
+`detail.left_behind`, a list of labels naming what remains, never a server
+path:
+`repository <owner/repo>`, `KB <name> (config)`, `KB <name> (index)`,
+`workspace folder <owner/repo>` (or a folder above it), `uncommitted index
+changes`, and `a step whose name was withheld` (a step whose label would
+otherwise look like a server path, such as a repository name the caller
+chose that does). `pyrite repo subscribe|fork` and `pyrite-admin repo subscribe|fork`
+answer a refusal with the same code as REST: the service's code when it is
+in the public set above (the CLI and REST read one set,
+`PUBLIC_REPO_ERROR_CODES`), else `SUBSCRIBE_FAILED` or `FORK_FAILED`. These
+commands have no `--format` option: for an incomplete unwind the CLI names
+what remains, by the same labels, in its message.
+
+The undo follows one rule, shared by every operation that uses
+`UndoLog` (`pyrite/services/undo_log.py`; today subscribe and fork):
+each thing is recorded the moment a create proves this call made it (an
+exclusive mkdir, an insert-only claim), and a refused or failed call undoes
+exactly those records, the latest first, and nothing else. A thing that
+existed before the call, or that another writer made first, is never
+recorded, so it is never removed. Once recorded, a row, a config entry or a
+folder above the clone is removed only as this call made it: a folder above
+the clone that is no longer empty is kept and not listed, since it is no
+longer only this call's. The clone folder is the exception: it is removed
+with everything in it, including anything another process wrote into it
+after this call made it (as before). Every undo step that does not
+complete is listed in `left_behind`, and only those: `left_behind` holds
+local undo steps that did not complete, and `REGISTRATION_INCOMPLETE` (not
+retryable) is answered only when one did.
+
+A resource on a host, such as a GitHub fork, is never deleted, is never
+listed in `left_behind`, and is never among what a caller is asked to
+remove. Once GitHub has answered a fork request with the fork, the fork is
+named separately, as `The fork <owner/repo> on GitHub exists and was left in
+place.` GitHub may answer with a fork the caller already had, so the answer
+says the fork exists, not that this call made it. After that answer:
+
+- a refusal keeps its own code and its message ends with that sentence;
+- a failed local undo step answers `REGISTRATION_INCOMPLETE` with only the
+  local steps in `left_behind`, the sentence after its message;
+- an unexpected failure whose local work was all undone is a refusal with no
+  code of its own, answered `FORK_FAILED` (REST and the CLI), naming the fork,
+  not marked unretryable; its cause is in the server log;
+- a Pyrite refusal raised after the fork (such as `CONFIG_SAVE_REFUSED`, when
+  another writer changed the config during the call) is raised as before,
+  with its own code and status; its public message (REST, MCP) ends with the
+  sentence, and the local CLI, which shows the operator's own text, gets the
+  sentence as a WARNING line on stderr;
+- an interrupt is re-raised unchanged after the local undo, and the fork is
+  named in a WARNING line in the operator's log.
+
+A refusal knowable before the host call is answered before it, and no fork is
+asked for: when the caller's GitHub login is known, a repository row or a
+workspace folder already holding the expected fork name `<login>/<repo>`
+answers `REPO_NAME_CONFLICT` or `PATH_EXISTS` first. GitHub may name a new
+fork differently (`<repo>-1` when the caller owns an unrelated `<repo>`), so
+this check can refuse a fork GitHub would have made under another name.
+
+The caller's own user row is identity, not part of the registration: an
+identified subscribe or fork may create or refresh it whatever the outcome,
+as any identified call does.
+
+Source of truth: `pyrite/services/repo_service.py` (`PUBLIC_REPO_ERROR_CODES`),
+`pyrite/server/endpoints/repos.py` (`_error_detail`) and `pyrite/services/git_service.py` (`GitRun.classify`,
 `classify_git_error`).
+
+## Git operation outcomes
+
+A git operation Pyrite runs for a caller (push, pull, clone, merging a
+worktree submission, creating or removing a worktree, adding a remote)
+answers Pyrite's classification of the outcome: a stable code and Pyrite's
+own sentence. A network caller (a REST request, an MCP call over HTTP) never
+sees git's output; the local process (the CLI, stdio MCP) sees git's words in
+`message` instead of the sentence, because the operator needs them ("the tip
+of your current branch is behind"). The code is the same for both.
+
+`POST /api/kbs/{kb}/push` and MCP `kb_push`
+answer `{"success", "code", "message"}`, plus `error_code` (the same code)
+when `success` is false. `POST /api/kbs/{kb}/publish` reports a failed push
+as `push_error`, the push's `message`.
+
+| Code | Operation | Meaning |
+|---|---|---|
+| `PUSHED` | push | the branch was pushed |
+| `PUSH_REJECTED_NON_FAST_FORWARD` | push | the remote has commits the branch lacks; pull, then push again |
+| `NO_REMOTE`, `DETACHED_HEAD`, `NOT_A_GIT_REPO` | push | nothing to push to, or no branch to push |
+| `PUSH_TIMEOUT`, `PUSH_FAILED` | push | timed out; any other failure (git's output is in the server log) |
+| `PULLED` | pull, repo sync | the latest changes were pulled |
+| `LOCAL_CHANGES_WOULD_BE_OVERWRITTEN` | pull, merge | uncommitted local changes block it |
+| `MERGE_CONFLICT` | pull, worktree merge | the merge conflicts; a worktree merge is aborted. For a worktree merge it is every refusal git gives other than `LOCAL_CHANGES_WOULD_BE_OVERWRITTEN` (git's reason is in the server log). The conflicting files are not listed to a network caller |
+| `BRANCHES_DIVERGED` | pull | local and remote branches diverged |
+| `PULL_TIMEOUT`, `PULL_FAILED` | pull | timed out; any other failure |
+| `MERGED` | worktree merge | the branch was merged |
+| `CHECKOUT_FAILED` | worktree merge | git refused to check out the target branch (`LOCAL_CHANGES_WOULD_BE_OVERWRITTEN` when that is why); nothing was merged |
+| `MERGE_FAILED` | worktree merge | the merge command did not run at all (the operating system could not start git); nothing was merged. A merge git ran and refused is `MERGE_CONFLICT` |
+| `INVALID_BRANCH` | worktree merge, worktree create | a branch name was refused before git ran |
+| `WORKTREE_CREATED`, `WORKTREE_REMOVED`, `WORKTREE_FAILED` | worktree | created; removed; failed |
+| `REMOTE_ADDED`, `REMOTE_ADD_FAILED`, `INVALID_REMOTE` | add remote | added; failed; the name was refused |
+| `AUTH_REQUIRED`, `REPO_NOT_FOUND`, `BRANCH_NOT_FOUND`, `REMOTE_REDIRECTED`, `REMOTE_NOT_ALLOWED` | push, pull, clone | as in [Repo endpoint errors](#repo-endpoint-errors) |
+
+`NOT_A_GIT_REPO` is also an error code, not only a push outcome: `kb commit` (CLI, REST
+`POST /api/kbs/{kb}/commit` 400, MCP `kb_commit`), `kb push` (CLI, REST
+`POST /api/kbs/{kb}/push` 400, MCP `kb_push`), `POST /api/kbs/{kb}/publish` (REST 400)
+and a per-user worktree refuse a KB whose
+directory is not in a git repository with the error shape, not an outcome. It carries a
+`suggestion` (REST `hint`) naming `git init` and the KB by name; the CLI also names the KB path,
+REST and MCP never do. The CLI exits `1`; MCP also carries `legacy_error_code`
+`OPERATION_FAILED` until 0.28 (REST answered `PUSH_FAILED` for push before). Run `git init` in
+the KB directory, or point the KB at a path inside an existing repository. See
+[KB commit answer](#kb-commit-answer).
+
+A GitHub API refusal (fork, pull request) answers `GitHub API error: <status>`;
+the provider's own message text is logged, not returned.
+
+Source of truth: `pyrite/services/git_service.py` (`run_git`, `GitRun`,
+`GitOutcome`); `tests/test_git_output_reaches_only_the_local_process.py` and
+`tests/test_program_output_is_logged_not_returned.py` hold the rule.
+
+## KB commit answer
+
+CLI `pyrite kb commit`, MCP `kb_commit`, REST `POST /api/kbs/{kb}/commit`,
+REST `POST /api/kbs/{kb}/publish` (its commit) and a worktree submission all
+commit through one function, `GitService.commit`, by one rule: **a commit
+holds only the KB's own content.** That is every change under the KB's folder
+that is a regular file with one name, a deletion, or an in-KB symbolic link
+whose stored target is relative and resolves inside the KB (an alias, see the
+`aliases` row: committed as the link it is). Nothing outside the KB's folder
+is staged or committed, and the repository's index outside it is left exactly
+as it was, staged or not: a nested KB's commit no longer takes the rest of
+its repository. Hooks run for the CLI only.
+
+On success:
+
+| Key | Value |
+|---|---|
+| `success` | `true` |
+| `commit_hash` | the new commit's id |
+| `files` | the KB-relative paths the commit changed (added, modified, deleted), sorted |
+| `files_changed` | `len(files)` |
+| `skipped` | `[{path, reason}]`: changes under the KB left uncommitted, as they are; `path` KB-relative |
+| `message` | the commit message |
+
+`reason` is one of:
+
+| Reason | The path is |
+|---|---|
+| `link_out` | a symbolic link that resolves outside the KB's folder, or a path that leaves it through a linked folder |
+| `link_absolute` | an in-KB symbolic link whose stored target is an absolute path (git would store that path): make it relative |
+| `hard_link` | a file with more than one hard link: its other names may be outside the KB |
+| `not_a_file` | a folder where git tracks one name (a submodule), a device or a socket where a file was, or a name Pyrite cannot read |
+| `nested_repository` | the one entry git lists for a nested repository (`path` is the repository's folder): what is inside it is that repository's. A `paths` entry naming the repository, or any path inside it, is answered once, by this entry, never also as `no_change` |
+| `folder_replaced` | a tracked name whose folder was replaced by a file or a link that is not committed with it (git ignores the replacement, the replacement is itself left out, or `paths` does not name it). Its deletion goes in only with what took the folder's place, so it stays uncommitted: commit the replacement too (stop ignoring it), or restore the folder |
+| `no_change` | a name the caller gave in `paths` that names no changed file in the KB; `path` is that name. Names are literal: `*.md` names a file called `*.md`, so a glob is answered here rather than matched |
+
+The CLI prints each skipped entry as `path (reason)` under "Left
+uncommitted", after a commit and after "No changes to commit" alike.
+
+**The outcome is data on every surface.** `pyrite kb commit` is on the
+outcome contract (see "Exit codes (CLI)"): the default JSON prints this
+same answer plus `outcome`. Pass `--format text` (alias of `rich`) for the
+human-readable answer. The exit code follows what happened:
+
+| What happened | REST / MCP answer | CLI `outcome` | CLI exit |
+|---|---|---|---|
+| every change committed | `success: true`, `skipped: []` | `done` | `0` |
+| committed, some changes left out | `success: true`, `skipped` non-empty | `partial` | `3` |
+| nothing to commit | `success: false`, `error: "No changes to commit"`, `skipped: []`, no `error_code` | `done` | `0` |
+| changes left out, nothing committed | `success: false`, `error: "No changes to commit"`, `skipped` non-empty, no `error_code` | `nothing` | `1` |
+| refused or failed (below) | `success: false`, `error`, `error_code` | `error` (error shape) | `1` |
+
+A refused or failed commit carries its code (in the commit answer on REST
+and MCP, in the error shape on the CLI): `OUTSIDE_KB_ROOT` for a refused
+path, `COMMIT_FAILED` for the rest (git
+could not list the KB's changes, a hook rejected the commit, the index was
+locked, a merge in progress, staging or the commit failed). Nothing to commit
+is the one non-success answer with no `error_code`, so a caller tells a
+failure from nothing to do by the code alone, never by the text. The CLI
+prints the error shape with the same code. One exception: a KB that is not
+in a git repository is refused before the commit is tried, as an error
+rather than a commit answer, with one code on every surface:
+`NOT_A_GIT_REPO` (REST `400`), not retryable, with a `suggestion` (REST
+`hint`) that names `git init` and the KB by name (the CLI adds the KB's path; REST and MCP never return a server path); the CLI exit is `1`. MCP also carries `legacy_error_code` `OPERATION_FAILED` until 0.28. The
+cause is the commit's error
+even when changes were also left out.
+
+On failure `success` is `false` with `error`, and `skipped` once the KB's
+changes were judged:
+
+- `"No changes to commit"`, no `error_code`: nothing the rule accepts
+  changed, including when every change was skipped (the list says why). The CLI exits `0` when
+  nothing was left out and `1` (`nothing`) when something was.
+- `error_code` `OUTSIDE_KB_ROOT`: a caller's `paths` entry is absolute or
+  empty (the message says commit paths are KB-relative names), holds a NUL
+  byte (the message says such a name names no file), or has a `..`
+  segment or resolves outside the KB through a link (the message says it
+  leaves the KB's folder). The whole call is refused and nothing is staged;
+  the CLI exits `1` with the same code. `paths` are KB-relative names, not
+  patterns: an entry names that path and everything under it, and `.` and
+  `./` name the whole KB.
+- `error_code` `COMMIT_FAILED`: a merge, rebase, cherry-pick or revert in
+  progress in the repository (Pyrite does not commit into it; nothing is
+  staged); another commit holding the repository's index (git's
+  `index.lock`: the commit is refused, nothing is lost, and a retry commits
+  the change); `git status` itself failing (a listing git cannot give is a
+  failure, never a clean tree); a hook, staging or the commit failing. The
+  message is fixed text; git's own is in the server log.
+
+**Publish and the pending-changes read.** `GET /api/kbs/{kb}/changes` (the
+KB's uncommitted entry changes) and `POST /api/kbs/{kb}/publish` read the
+KB's changes from the commit's own listing: `git status -z`, every name as
+its bytes (a space, a quote, a backslash, a tab, a non-ASCII name, a name
+starting with a special character), a new folder's files one by one. When
+git itself reports that the KB's folder is not in a repository (its output
+says "not a git repository"), the pending-changes read answers no changes and
+publish is refused before anything is staged or committed, as its commit is:
+`400` in the standard error shape with `error_code` `NOT_A_GIT_REPO` and its
+`hint` naming `git init`, never a bare `success: false` (#2282). git reports
+some damaged or
+incomplete repository folders the same way, and those read as no changes
+too. A repository check that fails any other way (git cannot read the
+repository, cannot start, or answers in another language), a listing git
+cannot give (`git status` failing), a KB prefix that cannot be read, or a
+listing Pyrite cannot place in the KB is a failure, never a clean tree: the pending-changes read answers `500` `STORAGE_ERROR` (fixed message;
+git's output is in the server log), and publish answers `success: false`
+with `error_code` `COMMIT_FAILED` (the commit's code for the same failure)
+and commits nothing. The commit reads the same listing, so the same failure
+is `COMMIT_FAILED` there too. On success publish answers `commit_hash`,
+`entries_published`, `message`, `push_error` and `skipped`, the commit's
+`[{path, reason}]` (reasons as in the table above; `[]` when nothing was left
+out). A publish whose commit fails or has nothing to commit answers
+`success: false`, `error`, `skipped`, and the commit's `error_code` when it
+has one (none for nothing to commit, as above). When no entry (`.md`) file
+changed, publish answers `success: true`, `"Nothing to publish"` and commits
+nothing, without a `skipped` list.
+
+A worktree submission
+(`POST /api/worktree/submit`) answers its own shape, and holds every change
+of the KB or nothing. It is refused, with nothing recorded and nothing
+written, when any change of the KB would be left out (`VALIDATION_FAILED`,
+the message naming each `path (reason)`, what to do for each reason, and that
+nothing was committed, and `skipped`, the same `[{path, reason}]` as data,
+reasons as in the table above) or when the KB is no longer configured
+(`KB_NOT_FOUND`). Both refusals are `400` in the standard error shape,
+`{"detail": {"code", "message", "retryable": false}}`, the first with
+`skipped` beside them (a `REFUSAL_FIELDS` key, so MCP and the CLI would carry
+it the same way). The changes are judged
+before anything is staged, so a refused submission leaves the user's branch
+HEAD, its index and its work tree as they were. The submission is decided
+by that judgement alone, never by a separate read of whether the tree is
+clean: a change is committed or reported as left out whatever its name,
+and a listing git cannot give is a failure, not a clean tree. A commit that fails
+for another reason (no identity, another commit taking the index between the
+staging and the commit) is `500` `STORAGE_ERROR`, and leaves the accepted
+files staged on the user's branch, as before; the submission is not recorded.
+A user with no worktree in the KB is `400` `NOT_FOUND`.
+A submission to a KB marked `read_only` is `403` `KB_READ_ONLY`
+(`retryable: false`), the answer commit, push and the admin merge give:
+refused before anything is staged, committed or recorded, with or without
+pending changes. A REST write by a granted user to a read-only
+`landing: review` KB is `403` `KB_READ_ONLY` too, and makes no worktree,
+branch or worktree record on the way. Resetting a read-only KB's worktree
+(`POST /api/worktree/reset`) and rejecting its submission stay possible.
+
+## An index that has not read the files: `kb discover --add` and empty `sw` lists
+
+The registry and the index are per machine; `kb.yaml` and the entry files are
+in git (#1861).
+
+- **`pyrite kb discover --add`** registers each KB it found that is not yet
+  registered, with the type its `kb.yaml` `kb_type` names (`generic` when it
+  names none), and then indexes it. The answer keeps its one key,
+  `discovered`. A row for a KB this run added also carries `entries_indexed`
+  (an integer). When indexing that KB failed, the row carries
+  `entries_indexed: 0` and `indexing_error` (the reason), stderr names
+  `pyrite index sync -k <kb>`, and the exit code is `3` (partial): the KB stays
+  registered. A KB the run could not register because its name is not plain
+  carries `registration_error` (the rule's message), stderr names it, and the
+  run carries on with the remaining KBs; the exit code is unchanged. Rows for
+  KBs already registered are unchanged.
+- **An empty `pyrite sw` list** (`adrs`, `backlog`, `epics`, `standards`,
+  `validations`, `conventions`, `milestones`, `review-queue`, `components`)
+  keeps its shape: `[]` in JSON, its "No ... found." line in rich. It is
+  then checked with the staleness probe `pyrite search` runs, over the KBs
+  the read covered (the `-k` KB; without `-k`, the KBs whose `kb.yaml`
+  declares, or whose KB type's plugin supplies, the listed type). When a file
+  of one of them is newer than its index (a KB registered and never indexed,
+  or edited since), stderr carries `Warning: index may be stale for: <kb>
+  ... run pyrite index sync to refresh.`, the line `search` prints. A KB with
+  no entry files, or a fresh index, adds nothing. (Maintainer decision on
+  #2158: stdout never changes shape.)
 
 ## Repo endpoint success bodies
 
@@ -1452,7 +1826,7 @@ Choose a supported mode rather than retrying the same request.
 `entry_type`, `title`, `snippet` and the score key the mode produced: `rank`
 (keyword), `similarity` (semantic), `rank`, `rrf_score` and `similarity`
 (hybrid; a row only one leg returned has only that leg's) and, in hybrid, the
-per-result `legs`. The page-level keys below
+per-result `legs`. `distance` is not in the default. The page-level keys below
 (`match`, `match_basis`, `legs_run`, `searched`, `keyword_match`, `warnings`) are in every
 response whatever the rows carry. A key that is not in the row is absent, not
 `null`: reading it is a `KeyError`, never a wrong answer.
@@ -1502,6 +1876,9 @@ as before #54 (`body` still needs `--include-body`), a named list
 lenient as the flag: a name that no returned row carries and no search row is
 known to have (`Title`, a typo) is skipped, and a warning naming it goes to
 stderr. A name a row merely lacks (`status` on an entry with none) is silent, and an empty result page gives no warning.
+The same rule holds on every other CLI command that takes `--fields` (`get`,
+`list-entries`, `recent`, `batch-read`): a name no returned entry carries and no
+known column names is skipped and named on stderr, and nothing is refused.
 `--fields '*'` means every field on every CLI command that takes `--fields`
 (`search`, `get`, `list-entries`, `recent`, `batch-read`); on REST and MCP `*`
 is not special. `search --files` ignores both and says so on stderr.
@@ -1585,9 +1962,12 @@ so they are the same keys, with the same values, in the same words.
 | `match_basis` | top level, always | the reason, in words; for a person or a log, not for parsing |
 | `legs_run` | top level, always | the legs that ran: `["keyword"]`, `["semantic"]`, both, or `[]`. A `hybrid` search with `["keyword"]` here was a keyword search. Not the per-result `legs` |
 | `searched` | top level, always | the entry parts the legs that ran read; a miss on anything not listed is not an absence. `[]` when no leg ran (`legs_run` is `[]`). With a keyword leg (`keyword`, `hybrid`): what the backend's keyword index reads for this query, the whole body included: on SQLite every `entry_fts` column, `["id", "kb_name", "entry_type", "title", "body", "summary", "location"]`, narrowed when the query carries an FTS5 column filter (`title:`, `"title":`, `{a b}:`, `- title:`) that reaches MATCH: a filter binds to the one phrase, group or `NEAR(...)` that follows it, filters nest by intersection, and the list is the union, over every term, of the columns that term is read in (`title: hawk OR falcon` reads `falcon` in every column, so lists all; `title: (hawk OR falcon)` gives `["title"]`; `{title body}: ({body summary}: hawk)` gives `["body"]`). A query whose filter structure is not understood lists `[]`, never more than was read. A bare `title: hawk` is quoted by sanitizing and is no filter; on Postgres `["title", "summary", "body"]`. With only the vector leg (`semantic`): `["title", "summary", "body_prefix"]`, because the vectors are built from a cut-down body and a word past the cut is not searched. Declared field values and tags are in no index, so they are never listed: a keyword search does not find a word that appears only in one yet (#1776) |
-| `body_prefix_chars` | top level, only when `searched` holds `body_prefix` | the character cut applied to each body before it is embedded (500 for the default model). It is a character count: the embedding model's token window can cut sooner (a long title and summary push the body past it), so it is an upper bound on what the vectors saw. A limit of 0 embeds no body: `searched` is then `["title", "summary"]` and this key is absent |
+| `body_prefix_chars` | top level, only when `searched` holds `body_prefix` | the character cut applied to each body before it is embedded (500 for the default model). It is a character count: the embedding model's token window can cut sooner (a long title and summary push the body past it), so it is an upper bound on what the vectors saw. When the window cut a returned entry's body before the cut, `body_truncated_by_model` says so (below); the flag was chosen over reporting the characters the model read because that number differs per entry (title and summary take a different share of the window for each), while the flag is exact as stated. A limit of 0 embeds no body: `searched` is then `["title", "summary"]` and this key is absent |
+| `body_truncated_by_model` | top level, only with `body_prefix_chars`, and only when true | the embedding model's token window cut the body of an entry this response returns before `body_prefix_chars` was reached, so that number is an upper bound on what the vectors saw. Derived at response time from each returned entry as it reads now (a vector can be older than its row), so it is true only of the entries returned, never of another KB's. Absent when no returned entry was cut: that claims nothing either way, never that the window cannot cut |
 | `keyword_match` | top level, when a keyword leg ran (`keyword` and `hybrid` modes) | `all_terms`, `some_terms` or `none` |
 | `warnings` | top level, only when there are any | a leg that was skipped or dropped. Now in the CLI's JSON too; it was on stderr only |
+| `tag_matches` | top level, only on a keyword miss whose whole query is a tag (#2055) | `[{"tag": "zebrafish", "kb": "notes", "count": 1}]`, one per KB searched that has the tag. Present only when the keyword leg alone ran (`legs_run` is `["keyword"]`), it returned nothing, no tag filter was given, and the query, trimmed and compared case-insensitively, equals a tag in the KBs searched: the `kb` given, else the KBs the caller may read, so a tag in an unreadable KB is never named. `tag` is the tag as stored. Counts come from the index's tag table |
+| `hint` | top level, with `tag_matches` | the same in words, naming the listing that finds those entries on this surface, which search does not read: the CLI `"zebrafish" is a tag in notes (1 entry). Try: pyrite list-entries -k notes --tag zebrafish`; MCP `kb_list_entries with kb_name="notes" and tag="zebrafish"`; REST `GET /api/entries?kb=notes&tag=zebrafish`. Several KBs are joined with `and in`, their listings with `or`. The CLI's rich output prints it under `No results found.` |
 | `similarity` | each result the vector leg returned | cosine similarity to the query, 3 decimal places, the same number on SQLite and Postgres |
 | `legs` | each result, `hybrid` mode | the legs that returned that result: `keyword`, `semantic` or both |
 
@@ -1663,8 +2043,9 @@ full or found nothing strong, not that the KB lacks an answer: read
 
 Ordering fields are not scores. `rank` is a raw BM25 value and `rrf_score` is
 rank arithmetic (a few fixed values, whatever the query); neither compares
-across queries. The backend-specific `distance` field was removed in 0.27 (#1901); read `similarity`
-instead. On SQLite, candidates are the
+across queries. `distance` is **backend-specific**: sqlite-vec's L2 distance on
+SQLite, pgvector's cosine distance on Postgres. It is removed in 0.28; read `similarity`
+instead (see [Deprecated, still accepted](#deprecated-still-accepted)). On SQLite, candidates are the
 L2-nearest vectors, then ordered by cosine: with a model that does not
 normalise its output, a long vector with a high cosine can be missed (the
 default model normalises). REST results carry
@@ -1696,6 +2077,14 @@ Don't assume either key exists; check for it.
 The result array's key also differs by transport for the same logical
 call: CLI `backlinks` → `entries`, MCP `kb_backlinks` → `backlinks`; CLI
 `tags` → `count` + `tags`, MCP `kb_tags` → `tag_count` + `tags`.
+
+Both `pyrite tags` and `pyrite-read tags` apply `--prefix` before `--limit`.
+If there are no matching tags, JSON and YAML return an empty `tags` list
+and a `count` of 0. CSV returns an empty stream.
+
+`GET /api/tags` applies `prefix` before `limit` and matches the prefix
+literally, with case sensitivity. Its `count` is the number of tags
+returned.
 
 Source of truth: `pyrite/server/mcp_server.py` (`_kb_search`,
 `_kb_list_entries`, `_kb_recent`, `_kb_backlinks`, `_kb_tags`);
@@ -1914,7 +2303,8 @@ budget and are bounded as in [Body truncation](#body-truncation). A lost start
 is a lost claim's dict unchanged: `{"claimed": false, "error": "...",
 "current_status": "in_progress"}`, CLI outcome `nothing` and exit 1, MCP and
 REST a result (not an error); an id the index does not hold is answered the
-same way (`claimed: false`, `error`, no `current_status`), as claim answers it.
+same way (`claimed: false`, `error`, `error_code: "ENTRY_NOT_FOUND"`, no
+`current_status`), as claim answers it.
 A retry of a task the caller holds as `claimed` moves it on only while the
 caller still holds it: a claim someone else took meanwhile is a lost start
 whose `error` names the current holder, and nothing is written.
@@ -1963,6 +2353,58 @@ A refusal writes nothing and is (CLI exit 1):
 The holder rule guards `task finish` on the CLI, MCP and REST
 (`POST /api/tasks/{id}/finish`); the generic `PATCH /api/entries/{id}` is
 unchanged and is not `task finish`.
+
+## Server paths: what a network caller is told
+
+Only the local process sees a server filesystem path (ADR-0052 decision
+5). Every answer **or refusal** to a network caller (REST, MCP over HTTP),
+at every tier and role, an operator key and an admin user included, names a
+file by its **KB-relative** path, never an absolute path or the KB root. One
+constructor decides it (`pyrite/utils/kb_files.py`, `location_for_caller`).
+
+**Who is the local process.** A call that has bound
+`services.acting.local_process(True)`: the roots of `pyrite`, `pyrite-admin`
+and `pyrite-read` bind it for every command, and stdio MCP binds it for the
+local principal. A REST request and an MCP call over HTTP unbind it.
+**Python code that embeds Pyrite and binds nothing is treated as a network
+caller** -- it gets KB-relative paths and no KB `path` -- because that is
+the safe default when nobody said who is asking. Such code binds
+`local_process(True)` for the operator's own view:
+
+```python
+from pyrite.services.acting import local_process
+
+with local_process(True):
+    entry = svc.get_entry("one", kb_name="notes")  # file_path is absolute
+```
+
+| Field | Local process (CLI, stdio MCP) | Network caller (REST, MCP over HTTP) |
+|---|---|---|
+| an entry's `file_path` (`get`, list, search, recent, batch read, export, collection query-preview, MCP resources and prompts, `kb_create`/`kb_update`) | absolute, as before | the KB-relative POSIX path (`notes/one.md`); **absent** when the file resolves outside its KB root |
+| a KB's `path` (`GET /api/kbs`, `GET /api/kbs/{name}`, `GET /api/kbs/{name}/health`, `/api/stats` and `kb_stats`, `kb_list`, `kb_registry_health`, `pyrite://kbs`, ephemeral KB create and list) | absolute, as before | **absent** |
+| index `skipped[].path` and `malformed[].path` (sync, reindex) | as before | KB-relative; absent for a file in no KB root (a link out) |
+| QA rows' `path` (`frontmatter_unmodellable`, `field_spelled_twice` and the other per-file rules) | as before | KB-relative |
+| `kb_manage` `discover` rows | `{name, path}` | `{name}` only |
+| the refusal for registering a KB outside `settings.kb_roots` (`KB_PATH_NOT_ALLOWED`: `POST /api/kbs`, `kb_registry_add`) | not raised: the local process registers any path | fixed text naming no root; the operator tells an admin where KBs may go |
+
+**Absent, not null.** `KBInfo.path`, `KBHealthResponse.path` and
+`EntryResponse.file_path` are optional and left out of the JSON when there
+is nothing the caller may be told; a client treats a missing key as "not
+given". `KBHealthResponse.path_exists` stays: it says whether the root the
+operator configured exists, and names no path. A REST create still answers
+`file_path: ""`.
+
+**Stated limits.** A signed-in user's read through their own worktree
+overlay (a change-set KB) reads the worktree's file, which is outside the
+configured KB root: for a network caller its `file_path` is absent, not
+KB-relative to the worktree. A commit's file list (`$.files[]` of the commit
+answers) and its `skipped[].path` are KB-relative (see [KB commit
+answer](#kb-commit-answer)).
+
+**Not changed by this:** an entry's own fields (a software-kb component's
+declared `path:` is entry data and comes back as written); text inside entry
+bodies; repository `local_path`/`path` (relative to the workspace root, #195);
+`PyriteConfig.to_dict` (the operator's file).
 
 ## Entry row shape
 
@@ -2034,10 +2476,16 @@ writes anything.
   (and `false` reads 0), and writing that back stores the number
   (`priority: 1`; earlier releases stored the quoted text `"1"`).
 
-`kb_timeline` returns `date` and `location` as stored text: its rows carry
-no `entry_type`, so no declaration applies. The type-specific tools
-(`task_*`, `sw_*` and the other plugin tools) return their own dicts, not
-index rows. (#1503)
+The `events` list from `pyrite timeline --format json`, `pyrite-read timeline
+--format json`, `kb_timeline`, and `GET /api/timeline` contains dated entries
+of every type. A row has a non-empty `date`, its `entry_type`, and its
+effective `status` (`null` for an index row with no status). For example, a
+task whose children are all resolved can appear as `done` while its file
+still says `open`. Date and location in the timeline projection use stored
+text. Rich CLI tables also show type and status. (#1505)
+
+The type-specific tools (`task_*`, `sw_*` and the other plugin tools) return
+their own dicts, not index rows. (#1503)
 
 ## Body truncation
 
@@ -2201,11 +2649,17 @@ migrates; until then `kb validate` drift exits `2` and `ids missing` `3`.
     are kept, and the output names the `pyrite link <id> <target> -r <relation>`
     that finishes each failed one (always `3`: the entry was written);
   - `pyrite link --bidi` whose forward link was written and whose inverse failed;
+  - `pyrite kb commit` that made a commit and left a change out (`skipped`
+    non-empty; see the outcome table in "KB commit answer"). Changes left out
+    with nothing committed is `1` (`nothing`);
   - the batch commands, by the rule above (done = items written, embedded or
     already fine; `export collection` counts exported entries, `search --files`
     counts files scanned, `repo sync` repos synced): `index embed` and
     `pyrite-admin index embed` (`Errors: N`; the entries stay owed and a rerun
-    retries them, so offline with nothing embedded is `1`), `schema migrate`,
+    retries them, so offline with nothing embedded is `1`), `schema migrate`
+    (a file whose migrated result its type's loader would refuse is one of
+    the errors, named by its KB-relative path, and keeps its bytes; the
+    other files still migrate, and `--dry-run` reports it too),
     `index reconcile`, `import`, `links bulk-create`, `export collection`,
     `export site` (done = entries exported, a row that could not be loaded is
     named and counted as left out), `search --files`, `repo sync`, `batch-read`
@@ -2228,7 +2682,9 @@ migrates; until then `kb validate` drift exits `2` and `ids missing` `3`.
     output says which and why). See `docs/pinning-entry-ids.md`.
 
   Single-effect commands that fail answer `1`: `kb commit` when the commit was
-  rejected (a hook, a staging error; "No changes to commit" is `0`), `task claim`
+  rejected (a hook, a staging error, a refused path with its own code such as
+  `OUTSIDE_KB_ROOT`) and when changes were left out with nothing committed
+  ("No changes to commit" is `0` only when nothing was left out), `task claim`
   and `task start` when the claim is lost (in `--format json` too), `social reputation` when it
   cannot compute the reputation, `investigation network` and `evidence-chain`
   when the answer is an error.
@@ -2278,7 +2734,9 @@ overrides it, and an unknown format is a usage error (`2`, a `USAGE_ERROR` docum
 they exist for the shapes the REST API serves (entries, search results) and
 print a Python `repr` for anything else. A refusal is printed in the format
 asked for, YAML included. `-f` no longer
-means `--format` on the shared option (removed in 0.27; #1901). Each module takes the
+means `--format`: where it did it remains accepted until 0.28
+and prints a deprecation line on stderr (see
+[Deprecated, still accepted](#deprecated-still-accepted)). Each module takes the
 shared option when it moves to the outcome contract; the commands not named in
 `tests/legacy_commands/` have it. Until then most *read* commands default to `--format json`, `config`
 to a rich terminal view, and the write commands are not uniform. The table is
@@ -2294,14 +2752,16 @@ checked against each command's Typer signature by
 | `update` | yes (shared) | `json` |
 | `rename` | yes (shared) | `json` |
 | `import` | input file format, not output | Rich text, always |
-| `task create` | yes (shared) | `json` |
-| `task get` | yes (shared) | `json` |
+| `task create` | yes (shared; `-f` deprecated) | `json` |
+| `task get` | yes (shared; `-f` deprecated) | `json` |
+| `kb commit` | yes (shared) | `json` |
 
 `index sync` takes the shared option with no default (#1691): asked for
 nothing (no `--format`, no `PYRITE_FORMAT`), it answers as it did before it
 joined the contract: its result as text, a refusal as one `ERROR [CODE]` line,
 and a storage fault (`STORAGE_ERROR`) as the JSON error shape. An asked-for
-format applies to the whole answer.
+format applies to the whole answer. For `kb commit`, the default is JSON;
+`--format text` is an alias for `--format rich` on that command.
 
 A command with no `--format` prints its refusals as Rich text too, so branch
 on the exit code, not on JSON, until its module takes the shared option.
@@ -2354,10 +2814,13 @@ line `# Search: q (0 results)`; under a projection it is an empty string. Withou
 `--fields`, each format keeps its existing rendering.
 
 Rich renders field names and values literally, without interpreting markup. It
-is for people: its width is the console's. Rich takes it from the terminal even
-when stdout is piped (stdin or stderr being a terminal is enough), uses 80 when no
-standard stream is a terminal, and lets `COLUMNS` override both. Scripts should
-use `json`, `yaml` or `csv`. At that width
+is for people: its width is the console's, sized from the terminal when stdout
+is a terminal and overridden by an explicit `COLUMNS`. When stdout is not a
+terminal (piped or redirected) and `COLUMNS` is unset, Pyrite widens the
+console to a finite width (`10,000` columns, well past ordinary tables) so
+tables do not squeeze columns blank or fall back to the narrow stacked layout
+simply because stdout is not a terminal (#1866).
+Scripts should use `json`, `yaml` or `csv`. At the console's width
 it prints a table when the `id` column at its widest id, every header, and the
 widest character of each column fit whole (measured in terminal cells, so a
 wide character counts 2); long values fold onto further lines. When they do not
@@ -2369,6 +2832,11 @@ since a wide character needs 2 cells. A projection never changes the
 underlying records. What a command returns when no projection is requested is
 that command's default: the whole record everywhere except `search`, whose
 default row is the lean one above (#54).
+
+Every format a person reads (rich, markdown, plain text, warning and error
+lines) shows a control character from KB content as a visible escape such as
+`\x1b` and Rich markup in it as written. `json`, `yaml` and `csv` are for
+programs and stay byte for byte: `csv` carries content as it is, by design.
 
 Empty projected CSV responses retain their column header and contain no data
 records. Rich retains each command's existing no-results message. JSON and
@@ -2595,19 +3063,26 @@ read is not named:
 - **`confirmed`**: `status` is `indexed` and, for a NAMED entry, no finding
   has severity `error`. With no names the findings are reported only.
 
-**Exit and outcome.** `done`, exit `0`, when every row is confirmed (and the
-sync itself was whole); `partial`, exit `3`, when any row is not. The block's
-own `outcome`, for an MCP or REST caller, covers the rows only: a folder or
-file the sync could not reach, and that no name pointed at, makes the CLI
-exit `3` without changing the block's `outcome` (follow-up #1747). A sync that did not run
+**Exit and outcome.** `done`, exit `0`, when every row is confirmed and the
+sync reached every folder and file of the KB; `partial`, exit `3`, when any
+row is not confirmed, or when a folder or file the sync could not reach, and
+that no name pointed at, kept part of the KB unexamined (#1747). The block's
+`outcome` is that one value, computed once in
+`pyrite/services/index_confirm.py` from the rows and the sync's unreadable
+folders and files for the KB: the CLI exit code and the MCP/REST `outcome`
+come from it alike. A sync that did not run
 (a KB whose files cannot be read, `KB_UNREADABLE`; a `kb.yaml` that does not
 load, `KB_CONFIG_INVALID`) is a refusal, exit `1`, with no `confirm` block.
 
-**Refused before anything runs.** `--confirm` with `--background` and
-`--confirm` without `-k` are usage errors (exit `2`); names without
-`--confirm` too. MCP refuses `confirm` with `background: true` or without
-`kb_name`, REST `confirm` without `wait=true` or `kb`, as `VALIDATION_FAILED`
-(REST 422).
+**Refused before anything runs.** On the CLI, `--confirm` with
+`--background`, with no `-k` or with an empty `-k ""` is a usage error
+(`USAGE_ERROR`, exit `2`); names without `--confirm` are also a usage error.
+A whitespace-only value such as `-k " "` instead gives `VALIDATION_FAILED`
+(exit `1`). MCP refuses `confirm` with `background: true` or an omitted,
+empty or whitespace-only `kb_name`; REST refuses `confirm` without
+`wait=true` or with an omitted, empty or whitespace-only `kb`. These
+network refusals are `VALIDATION_FAILED` (REST 422). None starts a sync
+(#1747); an unknown KB name is still `KB_NOT_FOUND`.
 
 **Plain `index sync`** is on the outcome contract too (maintainer, 2026-11-17):
 its `--format` is the shared option with no default, so with no format asked
@@ -2868,3 +3343,38 @@ To bound common-word expansion, tokens occurring in more than
 coverage is incomplete. Identical nonempty id or title token sets are still
 paired, even in large clusters. Producing all pairs in a large identical cluster
 necessarily takes time proportional to that output.
+
+## `init` result
+
+`pyrite init` creates a KB from a template and prints a JSON document by default
+(`--format json`, `yaml`, or `rich`; `markdown` and `csv` are still accepted by
+the legacy `--format` validator and print a Python `repr` rather than a stable
+contract shape). When the target directory
+already holds `kb.yaml`, it returns `status: "exists"` with `name`, `path`, and
+`message`. When it creates a KB, it returns:
+
+```json
+{
+  "status": "created",
+  "name": "my-project",
+  "path": "/abs/path/to/kb",
+  "template": "software",
+  "types": ["adr", "backlog_item", "component", "..."],
+  "entries_indexed": 0,
+  "agent_instructions": {
+    "docs_path": "docs/agent-instructions.md",
+    "docs_url": "https://github.com/pyrite-wiki/pyrite/blob/dev/docs/agent-instructions.md",
+    "block": "## Project memory (Pyrite)\n..."
+  }
+}
+```
+
+- `indexing_error` — present only when initial indexing failed (exit `3`,
+  `PARTIAL_EXIT`).
+- `agent_instructions` — present only when `template` is `"software"` without
+  `--schema-file` and `status` is `"created"` (#1867). `block` carries the
+  canonical `AGENTS.md` project-memory block rendered with this KB's `name` and
+  directory path; `docs_path` and `docs_url` link `docs/agent-instructions.md`.
+  With `--format rich`, the same block and guide link are printed verbatim after
+  the creation summary. `init` never creates or modifies `AGENTS.md` or any file
+  outside the KB path. Other templates omit `agent_instructions`.

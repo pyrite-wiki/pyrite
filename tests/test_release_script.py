@@ -148,9 +148,10 @@ def no_network(monkeypatch):
         if "merge-base" in joined:
             return ""  # origin/main is an ancestor
         if "check-runs" in joined:
-            # `gate` green, `e2e` red: the release must proceed anyway.
+            # `gate` and `smoke` green, `e2e` red: the release must proceed anyway.
             return check_runs(
                 {"name": "gate", "status": "completed", "conclusion": "success"},
+                {"name": "smoke", "status": "completed", "conclusion": "success"},
                 {"name": "e2e", "status": "completed", "conclusion": "failure"},
             )
         if "gh pr list" in joined:
@@ -343,16 +344,16 @@ class TestReadmeInstallTag:
         assert not (repo / "extensions").exists()
         release.check_readme_install_tag(repo, "0.24.2")
 
-    def test_stale_tutorial_install_tag_raises(self, repo):
+    @pytest.mark.parametrize("page", ["agentic-development.md", "a-wiki-in-20-minutes.md"])
+    def test_stale_tutorial_install_tag_raises(self, repo, page):
         (repo / "docs" / "tutorials").mkdir(parents=True)
-        (repo / "docs" / "tutorials" / "agentic-development.md").write_text(
+        (repo / "docs" / "tutorials" / page).write_text(
             "git+https://github.com/pyrite-wiki/pyrite@v0.20.0\n"
         )
         with pytest.raises(release.ReleaseError) as excinfo:
             release.check_readme_install_tag(repo, "0.24.2")
         assert all(
-            part in str(excinfo.value)
-            for part in ("docs/tutorials/agentic-development.md", "0.20.0", "0.24.2")
+            part in str(excinfo.value) for part in (f"docs/tutorials/{page}", "0.20.0", "0.24.2")
         )
 
 
@@ -852,15 +853,25 @@ class TestCiDecision:
         lone_leg = [_run("completed", "success", "gate (docs)")]
         assert release.ci_decision(lone_leg) == release.CI_MISSING
 
-    def test_the_default_required_check_is_gate(self):
-        assert release.DEFAULT_REQUIRED_CHECKS == ("gate",)
+    def test_a_release_requires_gate_and_smoke_by_default(self):
+        assert release.DEFAULT_REQUIRED_CHECKS == ("gate", "smoke")
 
     def test_require_check_is_configurable_on_the_command_line(self):
         args = release.parse_args(["0.24.2", "--require-check", "gate", "--require-check", "kb"])
         assert args.require_check == ["gate", "kb"]
 
-    def test_require_check_defaults_to_gate(self):
-        assert release.parse_args(["0.24.2"]).require_check == ["gate"]
+    def test_require_check_defaults_to_gate_and_smoke(self):
+        assert release.parse_args(["0.24.2"]).require_check == ["gate", "smoke"]
+
+    @pytest.mark.control(reason="explicit-wins held before; the new default must not break it")
+    def test_an_explicit_require_check_replaces_the_default(self):
+        args = release.parse_args(["0.24.2", "--require-check", "gate"])
+        assert args.require_check == ["gate"]
+
+    def test_the_help_text_names_both_default_checks(self, capsys):
+        with pytest.raises(SystemExit):
+            release.parse_args(["--help"])
+        assert "Default: gate, smoke." in " ".join(capsys.readouterr().out.split())
 
     def test_a_rerun_to_green_is_the_verdict(self):
         """A `gate` rerun is a second check run with the SAME name. Reading
@@ -1771,7 +1782,8 @@ class TestWaitCiDefault:
             release,
             "_check_output",
             lambda cmd, **kw: check_runs(
-                {"name": "gate", "status": "in_progress", "conclusion": None}
+                {"name": "gate", "status": "in_progress", "conclusion": None},
+                {"name": "smoke", "status": "completed", "conclusion": "success"},
             ),
         )
         ctx = release.Context(
@@ -1788,6 +1800,92 @@ class TestWaitCiDefault:
         assert slept, "it never waited at all"
         assert all(s <= 30 for s in slept), slept
         assert sum(slept) <= 10.001, slept
+
+
+def _in_workflow_run(suite: int, name: str, conclusion: str | None, status="completed"):
+    return {
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "check_suite": {"id": suite},
+    }
+
+
+# What a commit that went through the merge queue carries: the queue's workflow
+# run (its `smoke` is skipped by the job's `if`) and the push to `dev`'s.
+_QUEUE = (
+    _in_workflow_run(1, "gate", "success"),
+    _in_workflow_run(1, "smoke", "skipped"),
+)
+_PUSH_GATE = _in_workflow_run(2, "gate", "success")
+
+
+class TestSmokeHoldsTheRelease:
+    """`smoke` runs only after the merge to `dev`, so nothing before the tag
+    had to see it green: 0.26.2 was tagged from a commit it failed on (#1454).
+    """
+
+    def _step_ci(self, monkeypatch, *runs, required=None):
+        monkeypatch.setattr(release, "_check_output", lambda cmd, **kw: check_runs(*runs))
+        args = release.parse_args(["0.24.2", *(required or [])])
+        ctx = release.Context(
+            repo=REPO,
+            version="0.24.2",
+            runner=release.Runner(execute=False),
+            wait_ci_minutes=0,
+            required_checks=tuple(args.require_check),
+            sha=FAKE_SHA,
+            slug="markramm/pyrite",
+        )
+        release.step_ci(ctx)
+
+    @pytest.mark.parametrize(
+        ("smoke", "refusal"),
+        [
+            pytest.param(
+                ("completed", "success"),
+                None,
+                marks=pytest.mark.control(reason="a green release passed before and still must"),
+            ),
+            (("completed", "failure"), r"not green(.|\n)*smoke=failure"),
+            (("completed", "skipped"), r"no run of smoke\b(.|\n)*Push the commit to dev"),
+            (None, r"no run of smoke\b(.|\n)*Push the commit to dev"),
+            (("in_progress", None), r"still running(.|\n)*smoke=in_progress"),
+        ],
+        ids=["success", "failure", "skipped", "missing", "pending"],
+    )
+    @pytest.mark.parametrize("queued", [False, True], ids=["direct-push", "merge-queue"])
+    def test_the_release_sha_needs_a_green_smoke(self, monkeypatch, queued, smoke, refusal):
+        runs = [*(_QUEUE if queued else ()), _PUSH_GATE]
+        if smoke is not None:
+            status, conclusion = smoke
+            runs.append(_in_workflow_run(2, "smoke", conclusion, status=status))
+        if refusal is None:
+            self._step_ci(monkeypatch, *runs)
+            return
+        with pytest.raises(release.ReleaseError, match=refusal):
+            self._step_ci(monkeypatch, *runs)
+
+    def test_smoke_named_on_the_command_line_is_judged_the_same_way(self, monkeypatch):
+        runs = (*_QUEUE, _PUSH_GATE, _in_workflow_run(2, "smoke", "success"))
+        required = ["--require-check", "gate", "--require-check", "smoke"]
+        self._step_ci(monkeypatch, *runs, required=required)
+
+    @pytest.mark.control(reason="explicit-wins held before; the new default must not break it")
+    def test_an_explicit_gate_alone_does_not_wait_on_smoke(self, monkeypatch):
+        runs = (_PUSH_GATE, _in_workflow_run(2, "smoke", "failure"))
+        self._step_ci(monkeypatch, *runs, required=["--require-check", "gate"])
+
+    @pytest.mark.control(reason="gate's rule held before; the smoke exception must not widen to it")
+    def test_a_skipped_gate_is_still_red_beside_a_green_one(self, monkeypatch):
+        """Only `smoke`'s skips mean "did not run"; `gate`'s rule is unchanged."""
+        runs = (
+            _in_workflow_run(1, "gate", "skipped"),
+            _PUSH_GATE,
+            _in_workflow_run(2, "smoke", "success"),
+        )
+        with pytest.raises(release.ReleaseError, match="gate=skipped"):
+            self._step_ci(monkeypatch, *runs)
 
 
 class TestInstallCheckMatchesTheTutorial:
@@ -1818,7 +1916,7 @@ class TestInstallCheckMatchesTheTutorial:
             for c in installs
         ), installs
 
-    def test_the_execute_path_runs_all_three_tutorials(self, monkeypatch):
+    def test_the_execute_path_runs_every_tutorial(self, monkeypatch):
         cmds = []
 
         def fake(cmd, cwd=None, env=None):
@@ -1846,6 +1944,7 @@ class TestInstallCheckMatchesTheTutorial:
                 str(REPO / "scripts" / "run_tutorial.sh"),
                 "docs/tutorials/agentic-development.md",
             ],
+            [str(REPO / "scripts" / "run_tutorial.sh"), "docs/tutorials/a-wiki-in-20-minutes.md"],
         ]
 
 

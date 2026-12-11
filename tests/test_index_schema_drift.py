@@ -737,6 +737,12 @@ def test_a_migration_that_fails_is_a_refusal_not_a_raw_migration_error(tmp_path)
     assert "do not rebuild" in suggestion, suggestion
     assert "move the index file aside" not in suggestion.lower(), suggestion
 
+    with contextlib.closing(sqlite3.connect(db_path)) as reopened:
+        columns = [row[1] for row in reopened.execute("PRAGMA table_info(starred_entry)")]
+        assert columns == ["id", "entry_id", "kb_name", "created_at"]
+        assert reopened.execute("PRAGMA table_info(starred_entry_v24)").fetchall() == []
+        assert reopened.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 23
+
 
 @pytest.mark.cli
 def test_a_failing_migration_reaches_the_cli_structured(make_home):
@@ -1432,6 +1438,12 @@ NOT_THE_CLASSIFIERS_JOB = {
     "pyrite.services.kb_service:_load_link_source:HardLinked": (
         "a hard-linked entry file is a filesystem fault (ADR-0042 A2) reported by "
         "_storage_error, not a database fault"
+    ),
+    "pyrite.services.kb_service:KBService.delete_entry:LockTimeout": (
+        "the entry files' removal lock (utils.file_lock): StorageBusyError, retryable"
+    ),
+    "pyrite.services.kb_service:KBService.delete_entry:OSError": (
+        "the markdown files' removal (the lock directory, the disk)"
     ),
     "pyrite.services.kb_service:KBService.rename_entry:LockTimeout": (
         "the entry file's rename lock (utils.file_lock): StorageBusyError, retryable"

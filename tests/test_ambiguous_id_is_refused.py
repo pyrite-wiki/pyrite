@@ -553,6 +553,7 @@ def test_rest_get_without_kb_refuses_an_ambiguous_id(world):
 CLI_CASES = {
     "pyrite get": ["get", DUPLICATE, "--format", "json"],
     "pyrite task get": ["task", "get", DUP_TASK, "--format", "json"],
+    "pyrite task status": ["task", "status", DUP_TASK, "--format", "json"],
     "pyrite-read get": ["get", DUPLICATE, "--format", "json"],
 }
 CLI_BLANK_KB_CASES = {
@@ -796,7 +797,10 @@ EXTENSION_CLI_CASES = {
     "pyrite wiki quality": _ExtCase(
         "article",
         {"quality": "start", "review_status": "draft"},
-        lambda i: ["wiki", "quality", i],
+        # The set path: it resolves the KB the way the read path does, then writes
+        # the one field (#2322).
+        lambda i: ["wiki", "quality", i, "C"],
+        writes="file",
     ),
     "pyrite social vote": _ExtCase(
         "writeup",
@@ -1050,8 +1054,10 @@ def test_extension_command_refuses_an_id_in_two_kbs(ext_world, name):
 
 #: Shapes a command already answered before #911, so its case is a control:
 #: the three sw writers read every KB's index rows (no KB filter) and found a
-#: lone id anywhere; `wiki quality` looped config.yaml (registry KBs missed);
-#: the read commands refused an absent id (as a miss in KB '').
+#: lone id anywhere; the read commands refused an absent id (as a miss in KB
+#: ''). `wiki quality` is no control: its set path (the case above) wrote
+#: nothing and answered success for any id (#2322), so only its read path (the
+#: two tests after `test_extension_command_refuses_an_id_in_two_kbs`) held.
 _HELD_BEFORE_911 = {
     ("pyrite sw claim", "one"),
     ("pyrite sw claim", "registry"),
@@ -1059,13 +1065,40 @@ _HELD_BEFORE_911 = {
     ("pyrite sw submit", "registry"),
     ("pyrite sw transition", "one"),
     ("pyrite sw transition", "registry"),
-    ("pyrite wiki quality", "one"),
     *(
         (name, "none")
         for name in EXTENSION_CLI_CASES
-        if name not in ("pyrite social vote", "pyrite wiki review", "pyrite sw prioritize")
+        if name
+        not in (
+            "pyrite social vote",
+            "pyrite wiki quality",
+            "pyrite wiki review",
+            "pyrite sw prioritize",
+        )
     ),
 }
+
+
+def _wiki_quality_read(ext_world, entry_id):
+    """`wiki quality <id>` with no level: the read path of the same command."""
+    from pyrite.cli import app
+
+    return CliRunner().invoke(app, ["wiki", "quality", entry_id])
+
+
+@pytest.mark.control(reason="the read path of `wiki quality` already refused this; it was untested")
+def test_wiki_quality_read_refuses_an_id_in_two_kbs(ext_world):
+    result = _wiki_quality_read(ext_world, _ext_ids("pyrite wiki quality")["two"])
+    assert result.exit_code == 1, result.output
+    assert "AMBIGUOUS" in result.output, result.output
+    assert EXT_A in result.output and EXT_B in result.output, result.output
+
+
+@pytest.mark.control(reason="the read path of `wiki quality` already refused this; it was untested")
+def test_wiki_quality_read_refuses_an_absent_id(ext_world):
+    result = _wiki_quality_read(ext_world, _ext_ids("pyrite wiki quality")["none"])
+    assert result.exit_code == 1, result.output
+    assert "not found" in result.output.lower(), result.output
 
 
 def _ext_params(regimes):
@@ -1211,3 +1244,14 @@ def test_prioritize_refuses_items_in_two_kbs_without_k(ext_world):
     assert result.exit_code == 1, result.output
     assert "AMBIGUOUS" in result.output and EXT_B in result.output and EXT_REG in result.output
     assert _ext_snapshot(ext_world, name) == before
+
+
+@pytest.mark.parametrize("tool", ["kb_get", "kb_read_body"])
+def test_mcp_kb_name_description_says_an_ambiguous_id_is_refused(tool):
+    """#941 row 10: the `kb_name` an agent reads must not promise a search of
+    every KB when the tool refuses an id two readable KBs hold (#528)."""
+    from pyrite.server.tool_schemas import READ_TOOLS
+
+    text = READ_TOOLS[tool]["inputSchema"]["properties"]["kb_name"]["description"]
+    assert "searches all KBs" not in text
+    assert "AMBIGUOUS" in text and "candidate_kbs" in text

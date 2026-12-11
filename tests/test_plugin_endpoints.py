@@ -1,74 +1,35 @@
 """Tests for plugin API and import/export endpoints."""
 
 import json
-import tempfile
-from pathlib import Path
 
 import pytest
 
-fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-from fastapi.testclient import TestClient
-
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.models import EventEntry
-from pyrite.server.api import create_app
-from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def test_env():
+def test_env(make_client):
     """Create test environment with a KB and sample data."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
-
-        kb_path = tmpdir / "test-kb"
-        kb_path.mkdir()
-
-        kb_config = KBConfig(
-            name="test-kb",
-            path=kb_path,
-            kb_type=KBType.GENERIC,
-        )
-
-        config = PyriteConfig(
-            knowledge_bases=[kb_config],
-            settings=Settings(index_path=db_path),
-        )
-
-        # Create a sample entry
-        repo = KBRepository(kb_config)
-        event = EventEntry.create(
-            date="2025-01-10",
-            title="Test Event",
-            body="Body for test event.",
-            importance=5,
-        )
-        event.tags = ["test"]
-        repo.save(event)
-
-        db = PyriteDB(db_path)
-        index_mgr = IndexManager(db, config)
-        index_mgr.index_all()
-
-        from pyrite.server.api import get_config, get_db, get_index_mgr
-
-        app = create_app(config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-        app.dependency_overrides[get_index_mgr] = lambda: index_mgr
-        client = TestClient(app)
-
-        yield {
-            "client": client,
-            "config": config,
-            "db": db,
-            "kb_config": kb_config,
-        }
-
-        db.close()
+    client, config, db = make_client(kb_name="test-kb")
+    kb_config = config.get_kb("test-kb")
+    repo = KBRepository(kb_config)
+    event = EventEntry.create(
+        date="2025-01-10",
+        title="Test Event",
+        body="Body for test event.",
+        importance=5,
+    )
+    event.tags = ["test"]
+    repo.save(event)
+    IndexManager(db, config).index_all()
+    return {
+        "client": client,
+        "config": config,
+        "db": db,
+        "kb_config": kb_config,
+    }
 
 
 class TestPluginEndpoints:
@@ -83,6 +44,86 @@ class TestPluginEndpoints:
     def test_get_plugin_not_found(self, test_env):
         resp = test_env["client"].get("/api/plugins/nonexistent")
         assert resp.status_code == 404
+
+
+class _MixedTierPlugin:
+    """One read, one write and one admin tool, registered cumulatively."""
+
+    name = "mixed_tiers"
+
+    _TOOLS = (
+        ("mixed_read", "read"),
+        ("mixed_write", "write"),
+        ("mixed_admin", "admin"),
+    )
+
+    def get_mcp_tools(self, tier: str) -> dict:
+        order = ("read", "write", "admin")
+        return {
+            name: {"description": f"{name} tool", "handler": lambda **kw: {}}
+            for name, lowest in self._TOOLS
+            if order.index(lowest) <= order.index(tier)
+        }
+
+
+class _SharedNamePlugin:
+    """Offers `mixed_read`, a name `_MixedTierPlugin` registers first."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def get_mcp_tools(self, tier: str) -> dict:
+        return {
+            "mixed_read": {"description": f"{self.name} copy", "handler": lambda **kw: {}},
+            "late_only": {"description": "only here", "handler": lambda **kw: {}},
+        }
+
+
+class TestPluginToolTiers:
+    """Tool counts and tier labels come from the registry, once per tool (#2147)."""
+
+    @pytest.fixture
+    def mixed_registry(self, monkeypatch):
+        import pyrite.plugins as plugins_pkg
+        from pyrite.plugins.registry import PluginRegistry
+
+        registry = PluginRegistry()
+        # Don't also load the installed entry-point plugins; this test is about these.
+        registry._discovered = True
+        registry.register(_MixedTierPlugin())
+        monkeypatch.setattr(plugins_pkg, "get_registry", lambda: registry)
+        return registry
+
+    def test_list_plugins_names_each_tool_once(self, test_env, mixed_registry):
+        resp = test_env["client"].get("/api/plugins")
+        assert resp.status_code == 200
+        plugin = next(p for p in resp.json()["plugins"] if p["name"] == "mixed_tiers")
+        assert sorted(plugin["tools"]) == ["mixed_admin", "mixed_read", "mixed_write"]
+
+    def test_plugin_detail_labels_lowest_tier(self, test_env, mixed_registry):
+        resp = test_env["client"].get("/api/plugins/mixed_tiers")
+        assert resp.status_code == 200
+        tools = resp.json()["tools"]
+        assert {n: t["tier"] for n, t in tools.items()} == {
+            "mixed_read": "read",
+            "mixed_write": "write",
+            "mixed_admin": "admin",
+        }
+        tiers = [t["tier"] for t in tools.values()]
+        assert [tiers.count(t) for t in ("read", "write", "admin")] == [1, 1, 1]
+
+    def test_a_refused_duplicate_tool_is_not_attributed_to_the_later_plugin(
+        self, test_env, mixed_registry
+    ):
+        mixed_registry.register(_SharedNamePlugin("late_plugin"))
+        client = test_env["client"]
+        listed = {p["name"]: p["tools"] for p in client.get("/api/plugins").json()["plugins"]}
+        assert sorted(listed["mixed_tiers"]) == ["mixed_admin", "mixed_read", "mixed_write"]
+        assert listed["late_plugin"] == ["late_only"]
+        detail = client.get("/api/plugins/late_plugin").json()["tools"]
+        assert detail == {"late_only": {"tier": "read", "description": "only here"}}
+        first = client.get("/api/plugins/mixed_tiers").json()["tools"]
+        assert first["mixed_read"] == {"tier": "read", "description": "mixed_read tool"}
 
 
 class TestImportExportEndpoints:

@@ -103,23 +103,23 @@ def cli_error(
 
 def _print_error_line(payload: dict[str, Any]) -> None:
     """The rich form of the error shape, on stdout."""
-    from rich.text import Text
-
-    from pyrite.cli.output import cli_console
+    from pyrite.cli.output import cli_console, markup_line
 
     console = cli_console()
-    # The styled labels are ours and stay markup; the message and the
-    # suggestion are data -- an extra like `pyrite[semantic]`, a JSON
+    # The styled labels are ours and stay markup; the code, the message and
+    # the suggestion are data -- an extra like `pyrite[semantic]`, a JSON
     # example, an entry id -- and Rich would parse their brackets as style
     # tags. `pip install pyrite[semantic]` rendered as `pip install
     # pyrite`, a command that does not fix the error it is offered for.
-    # Wrapping them in `Text` is what keeps them literal -- passing them as
-    # a separate argument is NOT enough, Rich parses each string argument.
+    # Each fills a hole of the line (literal: markup as written, every
+    # control character shown as an escape, none dropped).
     console.print(
-        f"[red]ERROR[/red] [[yellow]{payload['error_code']}[/yellow]]:", Text(payload["error"])
+        markup_line(
+            "[red]ERROR[/red] \\[[yellow]{}[/yellow]]: {}", payload["error_code"], payload["error"]
+        )
     )
     if payload.get("suggestion"):
-        console.print("    [dim]hint:[/dim]", Text(payload["suggestion"]))
+        console.print(markup_line("    [dim]hint:[/dim] {}", payload["suggestion"]))
 
 
 def cli_error_from(
@@ -143,8 +143,9 @@ def cli_error_from(
 
     The message shown is ``exc.public_message`` when the class sets one
     (safe by construction; see ``pyrite.exceptions``), else ``str(exc)``.
-    The CLI emits ``exc.error_code`` directly without any transitional code
-    field.
+    The CLI has no ``legacy_error_code`` concept -- that is MCP-only, for one
+    release, per the maintainer's decision (2026-09-25); a CLI caller was
+    never promised the old MCP spelling.
 
     ``error_code`` replaces the class's code for one documented CLI spelling
     (``NOT_FOUND``; see ``_CLI_CODE_OVERRIDES``), and ``extra`` adds keys as
@@ -221,29 +222,30 @@ def _default_format() -> str:
 
 
 def _format_in(argv: Sequence[str], ctx: Any = None) -> str:
-    """The format a usage error is printed in: the ``--format`` (or a legacy
-    command's ``-f``) the caller typed, if it is a format the root prints (the
+    """The format a usage error is printed in: the ``--format`` (or the
+    deprecated ``-f``) the caller typed, if it is a format the root prints (the
     parse that failed may be what never got to read it), else the default.
-    ``pyrite export`` is skipped: there ``--format``/``-f`` (removed in 0.27)
-    meant ``--target``, so an old script still gets a JSON usage error. Where
-    the format cannot be read from the arguments, the document is in
-    ``PYRITE_FORMAT``, else JSON."""
+    ``pyrite export`` is skipped: there ``--format`` and ``-f`` mean
+    ``--target``. Where the format cannot be read from the arguments, the
+    document is in ``PYRITE_FORMAT``, else JSON."""
     from ..cli.output import SHARED_FORMATS
 
     short_is_format = ctx is None
     if ctx is not None:
-        from ..cli.output import requested_format
+        from ..cli.output import _record_short_format, requested_format
 
         if value := requested_format(ctx):
             if isinstance(value, str) and value in SHARED_FORMATS:
                 return value
         for parameter in ctx.command.params:
             options = (*getattr(parameter, "opts", ()), *getattr(parameter, "secondary_opts", ()))
+            callback = getattr(parameter, "callback", None)
+            original = getattr(callback, "__wrapped__", callback)
             if "--format" in options:
                 value = ctx.params.get(parameter.name)
                 if isinstance(value, str) and value in SHARED_FORMATS:
                     return value
-            if "-f" in options and "--format" in options:
+            if "-f" in options and ("--format" in options or original is _record_short_format):
                 short_is_format = True
     if next((w for w in argv if not w.startswith("-")), None) == "export":
         return _default_format()
@@ -386,7 +388,9 @@ def _click_exception() -> type[Exception]:
 def _tell_a_person(error: Any) -> None:
     """The one plain line on stderr."""
     try:
-        sys.stderr.write(f"Error: {error.format_message()}\n")
+        from .terminal_text import inert
+
+        sys.stderr.write(f"Error: {inert(error.format_message())}\n")
         sys.stderr.flush()
     except (OSError, ValueError):  # no stderr to tell a person on
         pass

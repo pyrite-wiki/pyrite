@@ -18,7 +18,7 @@ from .field_schema import (
     _validate_field_value,
 )
 from .provenance import get_all_relationship_types
-from .reserved import RESERVED_FIELD_NAMES
+from .reserved import RESERVED_FIELD_NAMES, reserved_field_error_message
 from .validators import validate_date
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,45 @@ def _core_field_type(spelled: str) -> str:
     return "text"
 
 
+def _agent_fields(
+    schema: "KBSchema",
+    entry_type: str,
+    core_fields: dict[str, Any] | None = None,
+    *,
+    plugin_fields: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The fields ``to_agent_schema`` publishes for ``entry_type`` (#232).
+
+    Explicitly declared types publish the canonical ``KBSchema.type_fields``
+    merge (core < plugin ``get_field_schemas()`` < kb.yaml) as
+    ``FieldSchema.to_dict()``. An undeclared (fallback) core type, passed with
+    its ``core_fields``, is published unchanged: its ``CORE_TYPES`` spellings,
+    with no plugin fields mixed in (the #232 shapes table).
+    """
+    if core_fields is not None and entry_type not in getattr(schema, "types", {}):
+        return dict(core_fields)
+    if plugin_fields is None:
+        plugin_fields = _plugin_field_schemas()
+    merged = schema.type_fields(entry_type, _plugin_fields=plugin_fields)
+    return {name: fs.to_dict() for name, fs in merged.items()}
+
+
+def _plugin_field_schemas() -> dict[str, dict[str, Any]]:
+    """Every plugin's ``get_field_schemas()``, or ``{}`` when the registry fails.
+
+    The same guard ``KBSchema.type_fields`` puts around its own registry call:
+    a failing registry leaves ``kb.yaml``'s fields, and the schema block still
+    answers (#232).
+    """
+    try:
+        from ..plugins import get_registry
+
+        return get_registry().get_all_field_schemas() or {}
+    except Exception:
+        logger.warning("Failed to load plugin field schemas", exc_info=True)
+        return {}
+
+
 @dataclass
 class KBSchema:
     """Schema for a knowledge base, loaded from kb.yaml."""
@@ -55,6 +94,7 @@ class KBSchema:
     goals: dict[str, Any] | str = field(default_factory=dict)
     evaluation_rubric: list[str | dict[str, Any]] = field(default_factory=list)
     rubric_action: str = "fail"
+    ignored_declarations: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_yaml(cls, path: Path) -> "KBSchema":
@@ -72,26 +112,37 @@ class KBSchema:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "KBSchema":
-        """Create from dictionary."""
         types = {}
+        ignored_declarations: list[dict[str, Any]] = []
         for type_name, type_data in (data.get("types") or {}).items():
             if isinstance(type_data, dict):
                 # Parse rich field definitions if present
                 fields = {}
-                for field_name, field_data in (type_data.get("fields") or {}).items():
-                    if isinstance(field_data, dict):
-                        fields[field_name] = FieldSchema.from_dict(field_name, field_data)
+                raw_fields = type_data.get("fields") or {}
+                if isinstance(raw_fields, dict):
+                    for field_name, field_data in raw_fields.items():
+                        if isinstance(field_data, dict):
+                            fields[field_name] = FieldSchema.from_dict(field_name, field_data)
 
-                # Strip fields that collide with reserved names
-                collisions = set(fields.keys()) & RESERVED_FIELD_NAMES
-                if collisions:
-                    logger.warning(
-                        "Type '%s': field names %s collide with reserved names and will be ignored",
-                        type_name,
-                        collisions,
-                    )
-                    for col_name in collisions:
-                        del fields[col_name]
+                    # Strip fields that collide with reserved names and record them
+                    collisions = set(raw_fields.keys()) & RESERVED_FIELD_NAMES
+                    if collisions:
+                        logger.warning(
+                            "Type '%s': field names %s collide with reserved names and will be ignored",
+                            type_name,
+                            collisions,
+                        )
+                        for col_name in sorted(collisions):
+                            ignored_declarations.append(
+                                {
+                                    "type": type_name,
+                                    "field": col_name,
+                                    "reason": reserved_field_error_message(type_name, col_name),
+                                    "reserved": sorted(RESERVED_FIELD_NAMES),
+                                }
+                            )
+                            if col_name in fields:
+                                del fields[col_name]
 
                 endpoints = {}
                 for role, ep_data in (type_data.get("endpoints") or {}).items():
@@ -142,6 +193,7 @@ class KBSchema:
             goals=data.get("goals", {}),
             evaluation_rubric=data.get("evaluation_rubric", []),
             rubric_action=rubric_action,
+            ignored_declarations=ignored_declarations,
         )
 
     def get_type_schema(self, entry_type: str) -> TypeSchema | None:
@@ -157,7 +209,12 @@ class KBSchema:
             )
         return None
 
-    def type_fields(self, entry_type: str) -> dict[str, FieldSchema]:
+    def type_fields(
+        self,
+        entry_type: str,
+        *,
+        _plugin_fields: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, FieldSchema]:
         """The fields a type's schema declares, ``{name: FieldSchema}``, merged
         core < plugin < kb.yaml (#86, #232).
 
@@ -186,13 +243,19 @@ class KBSchema:
             name: FieldSchema(name=name, field_type=_core_field_type(spelled))
             for name, spelled in core.items()
         }
-        try:
-            from ..plugins import get_registry
+        if _plugin_fields is None:
+            try:
+                from ..plugins import get_registry
 
-            plugin_fields = get_registry().get_all_field_schemas().get(entry_type, {})
-        except Exception:
-            logger.warning("Failed to load plugin field schemas for %s", entry_type, exc_info=True)
-            plugin_fields = {}
+                plugin_fields = get_registry().get_all_field_schemas().get(entry_type, {})
+            except Exception:
+                logger.warning(
+                    "Failed to load plugin field schemas for %s", entry_type, exc_info=True
+                )
+                plugin_fields = {}
+        else:
+            raw_fields = _plugin_fields.get(entry_type, {})
+            plugin_fields = raw_fields if isinstance(raw_fields, dict) else {}
         for name, data in plugin_fields.items():
             if isinstance(data, dict):
                 fields[name] = FieldSchema.from_dict(name, data)
@@ -340,6 +403,7 @@ class KBSchema:
         """
         types_dict = {}
         declared = self.declared_types()
+        all_plugin_fields = _plugin_field_schemas()
 
         # Include core types -- all of them when the KB declares no
         # vocabulary, otherwise only the ones it names.
@@ -348,7 +412,9 @@ class KBSchema:
                 continue
             type_info: dict[str, Any] = {
                 "description": core_def["description"],
-                "fields": core_def["fields"],
+                "fields": _agent_fields(
+                    self, type_name, core_def["fields"], plugin_fields=all_plugin_fields
+                ),
             }
             # Apply KB customizations
             if type_name in self.types:
@@ -393,6 +459,13 @@ class KBSchema:
                     type_dict["goals"] = metadata["goals"]
                 if metadata.get("evaluation_rubric"):
                     type_dict["evaluation_rubric"] = metadata["evaluation_rubric"]
+                # The #86 merge, not kb.yaml's `fields` alone (#232). An empty
+                # merge omits `fields` (prose with no declared field).
+                merged_fields = _agent_fields(self, type_name, plugin_fields=all_plugin_fields)
+                if merged_fields:
+                    type_dict["fields"] = merged_fields
+                else:
+                    type_dict.pop("fields", None)
                 types_dict[type_name] = type_dict
 
         from .type_mapping import resolve_type_mappings

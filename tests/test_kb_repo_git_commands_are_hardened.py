@@ -322,8 +322,14 @@ def _aliases(tree: ast.Module) -> tuple[dict[str, str], dict[str, tuple[str, str
 
 
 def _start_kind(call: ast.Call, modules, names) -> str | None:
-    """'exec' (argv), 'shell' (a command string), 'os' (exec/spawn) or None."""
+    """'exec' (argv), 'shell' (a command string), 'os' (exec/spawn) or None.
+    `run_git` (git_service's one git start, ADR-0052 N3) is an argv start: its
+    caller's ``env=`` is the environment git runs with."""
     func = call.func
+    if (isinstance(func, ast.Name) and func.id == "run_git") or (
+        isinstance(func, ast.Attribute) and func.attr == "run_git"
+    ):
+        return "exec"
     if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
         module, attr = modules.get(func.value.id), func.attr
     elif isinstance(func, ast.Name) and func.id in names:
@@ -428,6 +434,15 @@ def _judge(source: str, filename: str, relpath: str | None = None) -> list[tuple
             found.append((call.lineno, f"a {kind} start that may run git takes no constructor env"))
             continue
         env = next((k.value for k in call.keywords if k.arg == "env"), None)
+        if (
+            filename == "git_service.py"
+            and func == "run_git"
+            and isinstance(env, ast.Name)
+            and env.id == "env"
+        ):
+            # The one forwarder: `run_git`'s own start passes on the env its
+            # caller gave, and every `run_git(...)` call is judged above.
+            continue
         why = _env_violation(env, filename)
         if why:
             label = "" if program == "git" else " (a program the scan cannot read)"
@@ -465,7 +480,7 @@ def test_the_search_finds_the_known_git_call_sites():
     assert "pyrite/services/git_service.py" in files
     assert "pyrite/storage/document_manager.py" in files
     assert "pyrite/cli/schema_commands.py" in files
-    assert "pyrite/utils/git_hardening.py" in files  # the account read, via `_run`
+    assert "pyrite/utils/git_hardening.py" in files  # the account read, `_account_values`
 
 
 def test_every_git_subprocess_takes_the_hardened_environment():
@@ -499,6 +514,9 @@ _PLANTED = {
     "a bare run": "_run = subprocess.run\n_run(['git', 'x'], env=dict(os.environ))",
     "two plans": "subprocess.run(['git', 'x'], env=_network_git_env(plan, other))",
     "a plan built inline": "subprocess.run(['git', 'x'], env=_network_git_env(_NetworkPlan({}, (), 'x')))",
+    "run_git with os.environ": "run_git(['git', 'x'], env=os.environ)",
+    "run_git with a name": "def f(env):\n    return run_git(['git', 'x'], env=env)",
+    "run_git with no env": "GitService.run_git(['git', 'x'])",
 }
 
 
