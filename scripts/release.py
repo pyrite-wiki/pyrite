@@ -175,6 +175,17 @@ TUTORIAL_AGENTIC_DEV = "docs/tutorials/agentic-development.md"
 TUTORIAL_WIKI_20_MIN = "docs/tutorials/a-wiki-in-20-minutes.md"
 TUTORIAL_PAGES = (TUTORIAL_20_MIN, TUTORIAL_AGENTIC_DEV, TUTORIAL_WIKI_20_MIN)
 
+# Paths whose modification makes a dated flagship hallway check stale (#1669).
+FLAGSHIP_HALLWAY_WATCH_PATHS = (
+    TUTORIAL_WIKI_20_MIN,
+    ".claude/skills/kb-research-worker",
+    ".claude/skills/kb-research-conductor",
+)
+FLAGSHIP_HALLWAY_RECORD_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-hallway-flagship-tutorial.*\.md$")
+FLAGSHIP_HALLWAY_PROCEDURE = (
+    "CONTRIBUTING.md#hallway-check-of-the-flagship-tutorial-before-each-release"
+)
+
 CI_PASSED = verified_commit.PASSED
 CI_FAILED = verified_commit.FAILED
 CI_PENDING = verified_commit.PENDING
@@ -1183,6 +1194,81 @@ class Step:
     is_check: bool = True
 
 
+def check_flagship_hallway_record(repo: Path) -> tuple[bool, str]:
+    """Compare the latest dated flagship hallway record against the last git
+    commit touching the flagship tutorial or its research skills (#1669).
+
+    Returns `(is_current, reminder_message)`. Never raises: this check is a
+    pre-release reminder, not a gate.
+    """
+    feedback_dir = repo / "feedback"
+    dated: list[tuple[date, Path]] = []
+    if feedback_dir.is_dir():
+        for entry in feedback_dir.iterdir():
+            if not entry.is_file():
+                continue
+            match = FLAGSHIP_HALLWAY_RECORD_RE.match(entry.name)
+            if not match:
+                continue
+            try:
+                dated.append((date.fromisoformat(match.group(1)), entry))
+            except ValueError:
+                continue
+
+    if not dated:
+        return (
+            False,
+            "flagship hallway check: no dated record found under feedback/ "
+            f"(see {FLAGSHIP_HALLWAY_PROCEDURE})",
+        )
+
+    record_date, record_path = max(dated, key=lambda item: (item[0], item[1].name))
+    try:
+        raw = _check_output(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "log",
+                "-1",
+                "--format=%cs",
+                "--",
+                *FLAGSHIP_HALLWAY_WATCH_PATHS,
+            ]
+        ).strip()
+    except ReleaseError:
+        raw = ""
+
+    if not raw:
+        return (
+            True,
+            f"flagship hallway check: recorded ({record_path.name}, "
+            f"{record_date.isoformat()}; no git history for tutorial/skills)",
+        )
+
+    try:
+        latest_change = date.fromisoformat(raw.splitlines()[0].strip())
+    except ValueError:
+        return (
+            True,
+            f"flagship hallway check: recorded ({record_path.name}, {record_date.isoformat()})",
+        )
+
+    if record_date >= latest_change:
+        return (
+            True,
+            f"flagship hallway check: current ({record_path.name}, "
+            f"{record_date.isoformat()} >= latest tutorial/skill change "
+            f"{latest_change.isoformat()})",
+        )
+    return (
+        False,
+        f"flagship hallway check: STALE ({record_path.name} is "
+        f"{record_date.isoformat()}, older than tutorial/skill change "
+        f"{latest_change.isoformat()}; see {FLAGSHIP_HALLWAY_PROCEDURE})",
+    )
+
+
 def step_preconditions(ctx: Context) -> None:
     ctx.runner.note(f"this checkout: {ctx.repo} (the checks below describe it, and this machine)")
     # Not a git checkout at all: nothing below can be asked, in either mode.
@@ -1215,6 +1301,11 @@ def step_preconditions(ctx: Context) -> None:
         ctx.runner.note(
             "uv.lock matches pyproject.toml (uv lock --check; none kept = nothing to check)"
         )
+
+    # Non-gating reminder (#1669): print whether the latest flagship tutorial
+    # hallway record is current relative to the page and research skills.
+    _hallway_current, hallway_note = check_flagship_hallway_record(ctx.repo)
+    ctx.runner.note(hallway_note)
 
     # Asked unconditionally, as before: the notes are read out of the CHANGELOG
     # section, and `_print_notes` stays silent when there is no section to read,

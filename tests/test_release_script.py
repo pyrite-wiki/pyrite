@@ -2363,3 +2363,67 @@ class TestDryRunPrintsTheAssembledSection:
         dry_run()
         out = capsys.readouterr().out
         assert "release notes" in out
+
+
+class TestFlagshipHallwayRecord:
+    """#1669: `scripts/release.py --dry-run` prints a non-gating reminder
+    comparing the latest flagship hallway record date against the last change
+    to `docs/tutorials/a-wiki-in-20-minutes.md` and the research skills."""
+
+    def _run_with_log_date(self, dry_run, monkeypatch, capsys, log_date: str):
+        orig = release._check_output
+
+        def fake(cmd, **kw):
+            if cmd and cmd[0] == "git" and "--format=%cs" in cmd:
+                return f"{log_date}\n"
+            return orig(cmd, **kw)
+
+        monkeypatch.setattr(release, "_check_output", fake)
+        code, _runner, _calls = dry_run()
+        return code, capsys.readouterr().out
+
+    def test_current_record_reports_current(self, dry_run, monkeypatch, capsys):
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "TEMPLATE-hallway-flagship-tutorial.md").write_text("# template\n")
+        (fb / "2026-12-11-hallway-flagship-tutorial-027.md").write_text("# record\n")
+
+        code, out = self._run_with_log_date(dry_run, monkeypatch, capsys, "2026-12-10")
+        assert code == 0
+        assert "flagship hallway check: current" in out.lower(), out
+        assert "2026-12-11-hallway-flagship-tutorial-027.md" in out
+
+    def test_stale_record_reports_stale_with_both_dates_without_failing(
+        self, dry_run, monkeypatch, capsys
+    ):
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "2026-12-01-hallway-flagship-tutorial-026.md").write_text("# older\n")
+        (fb / "2026-12-05-hallway-flagship-tutorial-027.md").write_text("# latest\n")
+
+        code, out = self._run_with_log_date(dry_run, monkeypatch, capsys, "2026-12-11")
+        assert code == 0, "hallway staleness is a reminder, not a gate"
+        assert "flagship hallway check: stale" in out.lower(), out
+        assert "2026-12-05" in out
+        assert "2026-12-11" in out
+
+    def test_template_alone_counts_as_no_dated_record(self, dry_run, monkeypatch, capsys):
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "TEMPLATE-hallway-flagship-tutorial.md").write_text("# template\n")
+
+        code, out = self._run_with_log_date(dry_run, monkeypatch, capsys, "2026-12-11")
+        assert code == 0, "missing hallway record is a reminder, not a gate"
+        assert "flagship hallway check: no dated record" in out.lower(), out
+
+    def test_repo_carries_template_procedure_and_cited_timings(self):
+        template = REPO / "feedback" / "TEMPLATE-hallway-flagship-tutorial.md"
+        assert template.is_file(), "missing feedback/TEMPLATE-hallway-flagship-tutorial.md"
+        contrib = (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        assert "Hallway check of the flagship tutorial before each release" in contrib
+        tutorial = (REPO / "docs" / "tutorials" / "a-wiki-in-20-minutes.md").read_text(
+            encoding="utf-8"
+        )
+        assert "How long it takes" in tutorial
+        assert "2026-12-11-hallway-flagship-tutorial-027.md" in tutorial
+        assert "hallway-check-of-the-flagship-tutorial-before-each-release" in tutorial
