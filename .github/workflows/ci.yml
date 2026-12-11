@@ -92,6 +92,14 @@ jobs:
       # changed a test file but no tooling path, empty (run them) on the merge
       # queue, the push to dev, main and workflow_dispatch.
       deselect: ${{ steps.select.outputs.deselect || '' }}
+      # The -m clause `test`, `pins` and `collect` append for the wide tier
+      # (#2114): `wide and not pins and not wide_selected` on a pull request
+      # when infra is unchanged, empty (run all wide tests) on infra PRs,
+      # merge_group, push, workflow_dispatch, or if listing PR files fails.
+      wide_deselect: ${{ steps.select_wide.outputs.wide_deselect || '' }}
+      # Comma-separated wide test files touched directly or importing a touched
+      # test helper on this PR (#2114); passed via PYRITE_WIDE_INCLUDE.
+      wide_include: ${{ steps.select_wide.outputs.wide_include || '' }}
     steps:
       # A Dependabot bump is tested where it merges: this repository. A copy
       # of the repository (a mirror, a private working copy) inherits
@@ -211,11 +219,12 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/*.sh'
               - 'scripts/*.py'
-              # The experimental and pins mappings and the root conftest that
-              # applies them decide which tests the gate runs (#657, #2113).
+              # The experimental, pins, and wide mappings and the root conftest
+              # that applies them decide which tests the gate runs (#657, #2113, #2114).
               - 'conftest.py'
               - 'tests/experimental_surface.py'
               - 'tests/pins_surface.py'
+              - 'tests/wide_surface.py'
             # #2066: the paths the process-tooling tests read, and those tests
             # themselves. tests/test_tooling_surface.py pins this list to
             # tests/tooling_surface.py.
@@ -229,6 +238,7 @@ jobs:
               - 'tests/experimental_surface.py'
               - 'tests/pins_surface.py'
               - 'tests/tooling_surface.py'
+              - 'tests/wide_surface.py'
               - 'tests/experimental_known_failures.txt'
               - 'tests/*_baseline.txt'
               - '.mypy-baseline.json'
@@ -305,6 +315,33 @@ jobs:
           fi
           echo "deselect=$deselect" >> "$GITHUB_OUTPUT"
           echo "process-tooling tests deselected: '${deselect:-none}'"
+
+      # Which wide surface-walk tests the gating run drops (#2114). Only a
+      # pull_request with infra != true ever drops wide tests; merge_group,
+      # push, workflow_dispatch, and infra PRs run everything. Any wide file
+      # touched directly or importing a touched test helper is passed in
+      # wide_include (PYRITE_WIDE_INCLUDE) so pytest keeps it. If reading the
+      # PR file list fails, fail closed (deselect nothing).
+      - id: select_wide
+        env:
+          EVENT: ${{ github.event_name }}
+          INFRA: ${{ steps.all.outputs.infra || steps.filter.outputs.infra }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          wide_deselect=""
+          wide_include=""
+          if [ "$EVENT" = pull_request ] && [ "$INFRA" != true ]; then
+            if files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename'); then
+              wide_include=$(printf '%s\n' "$files" | python3 tests/wide_surface.py --changed-files)
+              wide_deselect="wide and not pins and not wide_selected"
+            else
+              echo "::warning::Could not list PR files for wide-tier selection; failing closed (running all wide tests)."
+            fi
+          fi
+          echo "wide_deselect=$wide_deselect" >> "$GITHUB_OUTPUT"
+          echo "wide_include=$wide_include" >> "$GITHUB_OUTPUT"
+          echo "wide tests deselected: '${wide_deselect:-none}' (re-included: '${wide_include:-none}')"
 
   # uv.lock pins every version CI and contributor installs use
   # (#1357). This fails when pyproject.toml's ranges no longer agree with it;
@@ -477,12 +514,16 @@ jobs:
           COVER: ${{ github.event_name == 'pull_request' && matrix.python-version == '3.12' }}
           COVERAGE_CORE: sysmon
           DESELECT: ${{ needs.changes.outputs.deselect }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          PYRITE_WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
           HF_HUB_OFFLINE: "1"
         run: |
-          # Pins layer (#2113) + process-tooling deselection (#2066):
-          # exact complement of `test` (`not pins`), so together they partition `collect`.
+          # Pins layer (#2113) + process-tooling (#2066) and wide (#2114)
+          # deselection: exact complement of `test` (`not pins`), so together
+          # they partition `collect`.
           marks="not slow and not e2e and not experimental and pins"
           if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
+          if [ -n "$WIDE_DESELECT" ]; then marks="$marks and not ($WIDE_DESELECT)"; fi
           cov=()
           if [ "$COVER" = true ]; then
             cov=(--cov=pyrite --cov-report=xml:coverage-pins.xml --cov-fail-under=0)
@@ -682,11 +723,14 @@ jobs:
           COVER: ${{ github.event_name == 'pull_request' && matrix.python-version == '3.12' }}
           COVERAGE_CORE: sysmon
           DESELECT: ${{ needs.changes.outputs.deselect }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          PYRITE_WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
         run: |
-          # Pins (#2113) run in the dedicated `pins` job; process-tooling tests
-          # (#2066) are deselected per `changes.outputs.deselect`.
+          # Pins (#2113) run in the dedicated `pins` job; process-tooling (#2066)
+          # and wide (#2114) tests are deselected per `changes` outputs.
           marks="not slow and not e2e and not experimental and not pins"
           if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
+          if [ -n "$WIDE_DESELECT" ]; then marks="$marks and not ($WIDE_DESELECT)"; fi
           cov=()
           if [ "$COVER" = true ]; then
             cov=(--cov=pyrite --cov-report=xml:coverage-${{ matrix.shard }}.xml --cov-fail-under=0)
@@ -856,9 +900,12 @@ jobs:
         # The same -m expression as the shards, no split.
         env:
           DESELECT: ${{ needs.changes.outputs.deselect }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          PYRITE_WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
         run: |
           marks="not slow and not e2e and not experimental"
           if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
+          if [ -n "$WIDE_DESELECT" ]; then marks="$marks and not ($WIDE_DESELECT)"; fi
           pytest --collect-only -qq -m "$marks" \
             -p no:cacheprovider | tee collect.txt | tail -3
           python scripts/check_shard_union.py count collect.txt > collected-${{ matrix.python-version }}.txt
@@ -920,6 +967,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
         run: |
           base_args=()
           read -r base_run base_sha < <(python scripts/check_shard_union.py base-run --repo "$GH_REPO" --merge-base "HEAD^1" || true) || true
@@ -929,7 +978,11 @@ jobs:
               base_args=(--base base-reports --base-label "dev CI run ${base_run} (${base_sha})")
             fi
           fi
-          python scripts/check_shard_union.py cost reports "${base_args[@]}" >> "$GITHUB_STEP_SUMMARY" || true
+          wide_args=()
+          if [ -n "${WIDE_DESELECT:-}" ]; then
+            wide_args=(--exclude-wide --wide-include "${WIDE_INCLUDE:-}")
+          fi
+          python scripts/check_shard_union.py cost reports "${base_args[@]}" "${wide_args[@]}" >> "$GITHUB_STEP_SUMMARY" || true
       - name: Merge the durations
         if: ${{ !cancelled() }}
         run: python scripts/merge_test_durations.py --old .test_durations.gz --out test_durations.gz reports/junit-test-*/.test_durations || true

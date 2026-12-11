@@ -22,13 +22,14 @@ DIR holds the downloaded artifacts: `junit-test-<py>-<k>*/junit-test-<py>-<k>.xm
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 JUNIT = re.compile(r"junit-test-(?P<py>[\d.]+)-(?P<shard>\d+)\.xml$")
@@ -178,6 +179,24 @@ def _pick_interpreter(shards: dict[str, dict[int, list]], preferred: str | None)
     return sorted(shards)[0]
 
 
+def _load_wide_excluded_files(wide_include: str = "") -> frozenset[str]:
+    """Return untouched wide files from tests/wide_surface.py (excluding wide_include)."""
+    surface_path = Path(__file__).resolve().parent.parent / "tests" / "wide_surface.py"
+    if not surface_path.is_file():
+        return frozenset()
+    spec = importlib.util.spec_from_file_location("_pyrite_wide_surface", surface_path)
+    if spec is None or spec.loader is None:
+        return frozenset()
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    included = mod.wide_selected_files(wide_include)
+    return frozenset(mod.WIDE_TESTS_SET - included)
+
+
+def _matches_any_module(classname: str, modules: tuple[str, ...]) -> bool:
+    return any(classname == m or classname.startswith(m + ".") for m in modules)
+
+
 def cost(
     head_shards: dict[str, dict[int, list]],
     base_shards: dict[str, dict[int, list]] | None = None,
@@ -187,13 +206,16 @@ def cost(
     python: str = "3.12",
     base_label: str | None = None,
     threshold: int = LARGE_FUNCTION_THRESHOLD,
+    exclude_base_files: Iterable[str] = (),
 ) -> str:
     """Markdown summary of test ids and seconds a PR adds relative to a base junit set."""
     head_py = _pick_interpreter(head_shards, python)
     if head_py is None:
         return "### PR test cost\n\nNo shard junit reports found for this run.\n"
 
-    head_cases = _flatten(head_shards[head_py], (head_pins or {}).get(head_py))
+    head_pin_list = (head_pins or {}).get(head_py)
+    head_pin_keys = {(c, n) for c, n, _ in (head_pin_list or ())}
+    head_cases = _flatten(head_shards[head_py], head_pin_list)
     head_total_ids = len(head_cases)
     head_total_sec = sum(head_cases.values())
 
@@ -206,7 +228,31 @@ def cost(
             "showing PR totals only.\n"
         )
 
-    base_cases = _flatten(base_shards[base_py], (base_pins or {}).get(base_py))
+    exclude_mods = tuple(
+        sorted(
+            {
+                p.strip().replace("\\", "/").removesuffix(".py").replace("/", ".")
+                for p in exclude_base_files
+                if p and p.strip()
+            }
+        )
+    )
+    excluded_wide_ids = 0
+    excluded_wide_sec = 0.0
+    if exclude_mods:
+        filtered_base_shards: dict[int, list] = {}
+        for shard_num, cases in base_shards[base_py].items():
+            kept = []
+            for c, n, sec in cases:
+                if _matches_any_module(c, exclude_mods) and (c, n) not in head_pin_keys:
+                    excluded_wide_ids += 1
+                    excluded_wide_sec += sec
+                else:
+                    kept.append((c, n, sec))
+            filtered_base_shards[shard_num] = kept
+        base_cases = _flatten(filtered_base_shards, (base_pins or {}).get(base_py))
+    else:
+        base_cases = _flatten(base_shards[base_py], (base_pins or {}).get(base_py))
     base_total_sec = sum(base_cases.values())
 
     added_keys = set(head_cases) - set(base_cases)
@@ -257,6 +303,11 @@ def cost(
         f"- **Test seconds:** +{added_sec:.1f}s from added ids, net {net_sec:+.1f}s "
         f"(total: {head_total_sec:.1f}s vs base {base_total_sec:.1f}s)",
     ]
+    if excluded_wide_ids:
+        lines.append(
+            f"- **Wide tier excluded from base:** {excluded_wide_ids} untouched wide test id(s) "
+            f"({excluded_wide_sec:.1f}s) skipped on this PR; they gate in the merge queue."
+        )
     if large_grown:
         lines.extend(
             [
@@ -369,6 +420,8 @@ def main(argv: list[str]) -> int:
     cost_p.add_argument("--base", type=Path, default=None)
     cost_p.add_argument("--python", default="3.12")
     cost_p.add_argument("--base-label", default=None)
+    cost_p.add_argument("--exclude-wide", action="store_true")
+    cost_p.add_argument("--wide-include", default="")
     base_p = sub.add_parser("base-run")
     base_p.add_argument("--repo", required=True)
     base_p.add_argument("--merge-base", required=True)
@@ -391,6 +444,7 @@ def main(argv: list[str]) -> int:
     if args.cmd == "cost":
         base_shards = load(args.base)[0] if args.base and args.base.exists() else None
         base_pins = load_pins(args.base) if args.base and args.base.exists() else None
+        exclude_wide = _load_wide_excluded_files(args.wide_include) if args.exclude_wide else ()
         print(
             cost(
                 shards,
@@ -399,6 +453,7 @@ def main(argv: list[str]) -> int:
                 base_pins=base_pins,
                 python=args.python,
                 base_label=args.base_label,
+                exclude_base_files=exclude_wide,
             )
         )
         return 0

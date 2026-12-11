@@ -322,11 +322,12 @@ def scratch_project(tmp_path):
     shutil.copy(
         REPO / "tests" / "experimental_surface.py", tmp_path / "tests" / "experimental_surface.py"
     )
-    # The root conftest also applies the `tooling` (#2066) and `pins` (#2113) markers.
+    # The root conftest also applies the `tooling` (#2066), `pins` (#2113), and `wide` (#2114) markers.
     shutil.copy(REPO / "tests" / "tooling_surface.py", tmp_path / "tests" / "tooling_surface.py")
     shutil.copy(REPO / "tests" / "pins_surface.py", tmp_path / "tests" / "pins_surface.py")
+    shutil.copy(REPO / "tests" / "wide_surface.py", tmp_path / "tests" / "wide_surface.py")
     (tmp_path / "pytest.ini").write_text(
-        "[pytest]\nmarkers =\n    experimental: x\n    tooling: x\n    pins: x\n    core: x\n    slow: x\n    e2e: x\n"
+        "[pytest]\nmarkers =\n    experimental: x\n    tooling: x\n    pins: x\n    wide: x\n    wide_selected: x\n    core: x\n    slow: x\n    e2e: x\n"
     )
     (tmp_path / "tests" / "test_ok.py").write_text("def test_ok():\n    pass\n")
     return tmp_path

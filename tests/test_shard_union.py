@@ -351,3 +351,47 @@ class TestPinsUnion:
         out = capsys.readouterr().out
         assert "+1 added, -0 removed" in out
         assert "total: 4" in out
+
+    def test_cost_exclude_wide_omits_untouched_wide_from_base_and_keeps_included_and_pins(
+        self, tmp_path, capsys
+    ):
+        # Base dev run has: ordinary test A, untouched wide test, edited wide test,
+        # and a mixed wide file's behavioral walk (in shards) + static pin (in pins).
+        untouched_wide = ("tests.test_cli_outcome", "test_walk", 50.0)
+        edited_wide = ("tests.test_mcp_setup_reads_back", "test_setup", 20.0)
+        edited_wide_new = ("tests.test_mcp_setup_reads_back", "test_setup_new", 5.0)
+        mixed_walk = ("tests.test_network_calls_borrow_nothing", "test_walk_channel", 30.0)
+        mixed_pin = ("tests.test_network_calls_borrow_nothing", "test_known_leaks_is_empty", 1.0)
+
+        base_dir = self._tree_with_pins(
+            tmp_path / "base",
+            {1: [A, untouched_wide, edited_wide, mixed_walk]},
+            [mixed_pin],
+            None,
+        )
+        # Non-infra PR that edited test_mcp_setup_reads_back.py (adding 1 test):
+        # untouched_wide and mixed_walk skipped; mixed_pin still ran in pins.
+        head_dir = self._tree_with_pins(
+            tmp_path / "head",
+            {1: [A, edited_wide, edited_wide_new]},
+            [mixed_pin],
+            None,
+        )
+        rc = union.main(
+            [
+                "check_shard_union.py",
+                "cost",
+                str(head_dir),
+                "--base",
+                str(base_dir),
+                "--exclude-wide",
+                "--wide-include",
+                "tests/test_mcp_setup_reads_back.py",
+            ]
+        )
+        assert rc == 0
+        out = capsys.readouterr().out
+        # Only the 1 real added test in the edited wide file; 0 false removals.
+        assert "+1 added, -0 removed" in out
+        assert "Wide tier excluded from base:" in out
+        assert "2 untouched wide test id(s) (80.0s)" in out
