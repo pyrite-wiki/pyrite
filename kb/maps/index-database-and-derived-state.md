@@ -45,6 +45,11 @@ Answers "what can I delete and rebuild?", "where does this row come from?",
    registry of state tables says which they are. **accepted, not built**
    [[adr-0029]] section 4; **decided** ADR-0039 decision 7 and S1 (a generated
    docs list of what a rebuild loses).
+   *Proposed amendment (2026-12-11, #2362):* software-kb review verdicts
+   leave this list. They move into the reviewed item's frontmatter (a
+   `reviews` list written with the status change) and are rebuilt by index
+   sync; existing review rows are exported on an explicit command and read as
+   a fallback until 0.29. See [[adr-0029]], "Amendment (proposed, 2026-12-11)".
 8. One reconcile serves `index_kb`, `sync_kb` and `sync_incremental`; staleness
    is mtime or size, with a hash on rebuild and in `index health`; duplicate ids
    are reported and the lexicographically first path wins. **built**
