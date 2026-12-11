@@ -1729,6 +1729,7 @@ class KBService:
                 f"owns must be a frozenset of field names, got {type(owns).__name__}"
             )
         ensure_not_truncated(spec)
+        _refuse_blank_field_names(spec)
         # MARKER_KEYS are ADR-0034 read transport, never entry content: an
         # allowed `body_truncated: false` must not be persisted as frontmatter.
         # A None value means "not given", so the model's default applies.
@@ -5989,6 +5990,17 @@ class _ClaimCheck:
 _ITEM_LISTS = frozenset({"links", "sources"})
 
 
+def _refuse_blank_field_names(fields: dict[str, Any]) -> None:
+    """Top-level keys and keys in the metadata envelope name entry fields."""
+    for mapping in (fields, fields.get("metadata")):
+        if isinstance(mapping, dict) and any(
+            isinstance(key, str) and not key.strip() for key in mapping
+        ):
+            raise ValidationError(
+                "A field name must contain at least one non-whitespace character."
+            )
+
+
 def _request_operations(updates: dict[str, Any]) -> list[Any]:
     """The request's fields as operations, paths as sent: ``body`` a
     ``ReplaceBody``, ``metadata: {k: v}`` one ``Set(("metadata", k))`` per
@@ -6001,6 +6013,7 @@ def _request_operations(updates: dict[str, Any]) -> list[Any]:
     # a literal key the refusal never saw (#1001 review).
     from ..schema.field_aliases import path_segments
 
+    _refuse_blank_field_names(updates)
     ops: list[Any] = []
     try:
         for key, value in updates.items():
@@ -6105,12 +6118,12 @@ def _item_operations(
             )
         if any(not isinstance(k, str) for k in value):
             raise ValidationError(f"`{name}` field names must be strings.")
-        if any(not k for k in value):
+        if any(not k.strip() for k in value):
             raise ValidationError(f"`{name}` has an empty field name.")
         return value
 
     if unset is not None and (
-        not isinstance(unset, list) or any(not isinstance(k, str) or not k for k in unset)
+        not isinstance(unset, list) or any(not isinstance(k, str) or not k.strip() for k in unset)
     ):
         raise ValidationError(
             f'`unset` must be a list of field names, e.g. ["tags"], got {unset!r}.'

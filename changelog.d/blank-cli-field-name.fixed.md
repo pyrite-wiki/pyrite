@@ -1,0 +1,1 @@
+- Entry creation and updates reject empty or whitespace-only field names with `VALIDATION_FAILED` before writing the Markdown file (#2380).
