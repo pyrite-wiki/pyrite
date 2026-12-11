@@ -41,6 +41,7 @@ from types import MappingProxyType
 from typing import Any
 
 __all__ = [
+    "QA_SEVERITY",
     "ROW_COUNT_MAX",
     "SEARCH_LIMIT",
     "SURFACES",
@@ -269,3 +270,9 @@ EXPORT_BUNDLE = Arg("export bundle strategy", choices=("auto", "none", "by-type"
 #: ``--sources`` of a collection export: CLI ``pyrite export collection``. The words
 #: are the values of ``SourceMode`` (``pyrite.renderers.notebooklm``).
 EXPORT_SOURCES = Arg("export source mode", choices=("public", "full", "redact"))
+
+#: ``severity`` of QA validation, the least severe issue that counts: CLI
+#: ``pyrite qa validate --severity`` and ``pyrite ci --severity``, MCP
+#: ``kb_qa_validate``. Matched as written: ``ERROR`` is refused, not folded to
+#: ``error`` (#2301).
+QA_SEVERITY = Arg("QA severity", choices=("error", "warning", "info"))

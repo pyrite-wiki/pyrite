@@ -6,7 +6,7 @@ import logging
 import typer
 from rich.table import Table
 
-from pyrite.cli.output import cli_console
+from pyrite.cli.output import cli_console, literal, markup_line
 
 logger = logging.getLogger(__name__)
 console = cli_console()
@@ -37,7 +37,7 @@ def protocol_list():
         version = str(getattr(cls, "PROTOCOL_VERSION", 0))
         fields = ", ".join(f.name for f in dataclasses.fields(cls))
         source = "core" if name in PROTOCOL_REGISTRY else "plugin"
-        table.add_row(name, version, fields, source)
+        table.add_row(literal(name), literal(version), literal(fields), literal(source))
 
     console.print(table)
 
@@ -79,7 +79,7 @@ def protocol_check(
         metadata = resolve_type_metadata(type_name)
         protocols = metadata.get("protocols", [])
         if not protocols:
-            console.print(f"[dim]Type '{type_name}' declares no protocols.[/dim]")
+            console.print(markup_line("[dim]Type '{}' declares no protocols.[/dim]", type_name))
             raise typer.Exit(0)
         checks.append((type_name, cls, protocols, None))
     else:
@@ -114,14 +114,27 @@ def protocol_check(
         for r in results:
             if r.satisfied:
                 total_pass += 1
-                console.print(f"  [green]✓[/green] {tn} satisfies '{r.protocol_name}' ({r.method})")
+                console.print(
+                    markup_line(
+                        "  [green]✓[/green] {} satisfies '{}' ({})", tn, r.protocol_name, r.method
+                    )
+                )
             else:
                 total_fail += 1
                 console.print(
-                    f"  [red]✗[/red] {tn} does NOT satisfy '{r.protocol_name}': {r.message}"
+                    markup_line(
+                        "  [red]✗[/red] {} does NOT satisfy '{}': {}",
+                        tn,
+                        r.protocol_name,
+                        r.message,
+                    )
                 )
 
-    console.print(f"\n{total_pass + total_fail} checks: {total_pass} passed, {total_fail} failed")
+    console.print(
+        markup_line(
+            "\n{} checks: {} passed, {} failed", total_pass + total_fail, total_pass, total_fail
+        )
+    )
 
     if total_fail > 0:
         raise typer.Exit(1)

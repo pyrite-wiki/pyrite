@@ -51,14 +51,21 @@ def _note(id_: str | None, title: str, body: str = "body") -> str:
 
 
 class Env:
-    def __init__(self, tmp_path: Path):
-        self.root = tmp_path / KB
-        self.root.mkdir(parents=True)
-        self.config = PyriteConfig(
-            knowledge_bases=[KBConfig(name=KB, path=self.root, kb_type="generic")],
-            settings=Settings(index_path=tmp_path / "index.db", auto_embed=False),
-        )
-        self.db = PyriteDB(tmp_path / "index.db")
+    def __init__(self, target):
+        if isinstance(target, Path):
+            self.world = None
+            self.root = target / KB
+            self.root.mkdir(parents=True)
+            self.config = PyriteConfig(
+                knowledge_bases=[KBConfig(name=KB, path=self.root, kb_type="generic")],
+                settings=Settings(index_path=target / "index.db", auto_embed=False),
+            )
+            self.db = PyriteDB(target / "index.db")
+        else:
+            self.world = target
+            self.config = target.config
+            self.db = target.db
+            self.root = self.config.get_kb(KB).path
         self.im = IndexManager(self.db, self.config)
         self.kb_config = self.config.get_kb(KB)
 
@@ -87,10 +94,12 @@ class Env:
 
 
 @pytest.fixture
-def env(tmp_path):
-    e = Env(tmp_path)
-    yield e
-    e.db.close()
+def env(cli_world, tmp_path):
+    world = cli_world(
+        kbs=[KBConfig(name=KB, path=tmp_path / KB, kb_type="generic")],
+        settings={"auto_embed": False},
+    )
+    return Env(world)
 
 
 def _sha(p: Path) -> str:
@@ -520,21 +529,11 @@ def test_health_stale_uses_the_reconcile_rule(env):
     assert env.im.check_health(kb_name=KB)["stale_entries"] == []
 
 
-runner = CliRunner()
-
-
-def _cli(config, *args):
-    from pyrite.cli import app
-
-    with patch("pyrite.cli.context.load_config", return_value=config):
-        return runner.invoke(app, list(args))
-
-
 def test_cli_index_sync_prints_duplicates(env):
     env.write("notes/a.md", _note("a", "A"))
     env.write("b.md", _note("a", "A copy"))
     env.db.close()
-    result = _cli(env.config, "index", "sync", "-k", KB, "--no-embed")
+    result = env.world.cli("index", "sync", "-k", KB, "--no-embed")
     assert result.exit_code == 0, result.output
     assert "Duplicate ids: 1" in result.output
     assert "a: b.md (indexed), notes/a.md" in result.output
@@ -545,7 +544,7 @@ def test_cli_index_sync_reports_non_regular_entries(env):
     path.mkdir()
     env.db.close()
 
-    result = _cli(env.config, "index", "sync", "-k", KB, "--no-embed")
+    result = env.world.cli("index", "sync", "-k", KB, "--no-embed")
 
     assert result.exit_code == 0, result.output
     assert "Non-regular: 1 file(s) skipped" in result.output
@@ -560,7 +559,7 @@ def test_cli_index_health_is_unhealthy_with_a_duplicate(env):
     env.write("b.md", _note("a", "A copy"))
     env.im.sync_incremental(KB)
     env.db.close()
-    result = _cli(env.config, "index", "health", "-k", KB, "--format", "json")
+    result = env.world.cli("index", "health", "-k", KB, "--format", "json")
     assert result.exit_code == 1, result.output
     data = json.loads(result.output)
     assert data["status"] == "unhealthy"
@@ -709,7 +708,7 @@ def test_cli_index_health_rich_names_both_paths_and_the_winner(env):
     env.write("b.md", _note("a", "A copy"))
     env.im.sync_incremental(KB)
     env.db.close()
-    result = _cli(env.config, "index", "health", "-k", KB, "--format", "rich")
+    result = env.world.cli("index", "health", "-k", KB, "--format", "rich")
     assert result.exit_code == 1, result.output
     assert "k/a: b.md (indexed), notes/a.md" in result.output
 

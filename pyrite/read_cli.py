@@ -15,9 +15,11 @@ from .cli.context import ROW_COUNT_MAX, open_index_db, require_kb
 from .cli.output import (
     _iso_date,
     cli_console,
+    literal,
+    markup_line,
     path_line,
     print_rich_entry_warnings,
-    timeline_table,
+    print_timeline,
     validate_output_format,
 )
 from .cli.output import (
@@ -82,11 +84,9 @@ def _emit_error(
             payload["suggestion"] = suggestion
         typer.echo(json.dumps(payload))
     else:
-        from rich.text import Text
-
-        err_console.print("[red]Error:[/red]", Text(message))
+        err_console.print("[red]Error:[/red]", literal(message))
         if suggestion:
-            err_console.print("    [dim]hint:[/dim]", Text(suggestion))
+            err_console.print("    [dim]hint:[/dim]", literal(suggestion))
 
 
 def _get_svc(*kbs: object, output_format: str = "rich"):
@@ -112,6 +112,13 @@ def _get_svc(*kbs: object, output_format: str = "rich"):
 def _format_output(data: dict, fmt: str, **kwargs) -> str | None:
     """Format data using the format registry. Returns None for default (rich) output."""
     return _shared_format_output(data, fmt, **kwargs)
+
+
+def _emit(text: str, fmt: str, *, nl: bool = True) -> None:
+    """Print a formatted result through the CLI's one way out (``emit``)."""
+    from .cli.output import emit
+
+    emit(text, fmt, nl=nl)
 
 
 # =============================================================================
@@ -143,30 +150,12 @@ def get_entry(
 
         formatted = _format_output(result, output_format, single_entry=True)
         if formatted is not None:
-            typer.echo(formatted, nl=not formatted.endswith("\n"))
+            _emit(formatted, output_format, nl=not formatted.endswith("\n"))
             return
 
-        console.print(f"\n[bold cyan]{result.get('title', '')}[/bold cyan]")
-        console.print(
-            f"[dim]KB: {result.get('kb_name', '')} | Type: {result.get('entry_type', '')} | ID: {result.get('id', '')}[/dim]\n"
-        )
+        from .cli.output import print_entry
 
-        summary = result.get("summary")
-        if summary:
-            console.print(f"[italic]{summary}[/italic]\n")
-
-        body = result.get("body", "")
-        if body:
-            console.print(body)
-
-        sources = result.get("sources", [])
-        if sources:
-            console.print(f"\n[bold]Sources ({len(sources)}):[/bold]")
-            for src in sources:
-                if isinstance(src, dict):
-                    console.print(f"  • {src.get('title', '')}: {src.get('url', '')}")
-                else:
-                    console.print(f"  • {src.title}: {src.url}")
+        print_entry(console, result)
 
         print_rich_entry_warnings(console, result)
     except (PyriteError, ValueError) as e:
@@ -207,7 +196,7 @@ def list_kbs(
 
         formatted = _format_output({"kbs": kbs, "total": len(kbs)}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            _emit(formatted, output_format)
             return
 
         table = Table(title="Knowledge Bases")
@@ -218,7 +207,10 @@ def list_kbs(
 
         for kb in kbs:
             table.add_row(
-                kb["name"], kb.get("type", ""), str(kb.get("entries", 0)), kb.get("path", "")
+                literal(kb["name"]),
+                literal(kb.get("type", "")),
+                literal(str(kb.get("entries", 0))),
+                literal(kb.get("path", "")),
             )
 
         console.print(table)
@@ -274,10 +266,10 @@ def timeline(
 
         formatted = _format_output({"count": len(results), "events": results}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            _emit(formatted, output_format)
             return
 
-        console.print(timeline_table(results))
+        print_timeline(console, results)
     except (PyriteError, ValueError) as e:
         _emit_error(str(e), output_format)
         raise typer.Exit(1) from None
@@ -311,7 +303,7 @@ def tags_cmd(
 
         formatted = _format_output({"tags": tag_list, "count": len(tag_list)}, output_format)
         if formatted is not None:
-            typer.echo(formatted, nl=bool(formatted))
+            _emit(formatted, output_format, nl=bool(formatted))
             return
 
         if not tag_list:
@@ -324,7 +316,7 @@ def tags_cmd(
         table.add_column("Count", justify="right")
 
         for tag in tag_list:
-            table.add_row(tag.get("name", ""), str(tag.get("count", 0)))
+            table.add_row(literal(tag.get("name", "")), literal(str(tag.get("count", 0))))
 
         console.print(table)
     except (PyriteError, ValueError) as e:
@@ -364,14 +356,14 @@ def backlinks_cmd(
         links = graph_svc.get_backlinks(entry_id, kb_name, readable_kbs=UNSCOPED)
 
         if not links and output_format == "rich":
-            console.print(f"[yellow]No backlinks found for '{entry_id}'.[/yellow]")
+            console.print(markup_line("[yellow]No backlinks found for '{}'.[/yellow]", entry_id))
             return
 
         formatted = _format_output(
             {"entry_id": entry_id, "entries": links, "total": len(links)}, output_format
         )
         if formatted is not None:
-            typer.echo(formatted)
+            _emit(formatted, output_format)
             return
 
         from .cli.output import backlinks_table
@@ -394,13 +386,15 @@ def show_config():
     """Show current configuration (read-only)."""
     config_file = current_config_file()
     console.print(path_line("[bold]Config file:[/bold] ", config_file))
-    console.print(f"[bold]Exists:[/bold] {config_file.exists()}")
+    console.print(markup_line("[bold]Exists:[/bold] {}", config_file.exists()))
 
     if config_file.exists():
         config = load_config()
-        console.print(f"\n[bold]Knowledge Bases:[/bold] {len(config.knowledge_bases)}")
-        console.print(f"[bold]Subscriptions:[/bold] {len(config.subscriptions)}")
-        console.print(f"[bold]AI Provider:[/bold] {config.settings.ai_provider}")
+        console.print(
+            markup_line("\n[bold]Knowledge Bases:[/bold] {}", len(config.knowledge_bases))
+        )
+        console.print(markup_line("[bold]Subscriptions:[/bold] {}", len(config.subscriptions)))
+        console.print(markup_line("[bold]AI Provider:[/bold] {}", config.settings.ai_provider))
 
 
 def main():

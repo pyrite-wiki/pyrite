@@ -1,43 +1,39 @@
 #!/usr/bin/env python3
-"""Select the tests a branch can affect: the core set plus every test that
-imports, directly or transitively, a module the branch changed (#356).
+"""Select the local tests for a branch: by default the bounded set (core,
+pins, and changed test files; #2112), or the full import-affected set with
+``--affected`` (#356).
 
 Local runs are a fast feedback loop, not the gate. CI on the pull request
 runs the full suite and the full matrix runs on `dev` after the merge, so a
-local miss costs one red PR run -- which is why this selector is static and
-lean rather than coverage-based. What it must not do is quietly skip a test
-that imports what changed, and it falls back to a reduced set (collection, core, selection) when the
-branch touches something every test depends on.
+local miss costs one red PR run.
 
 Selection
   core       tests marked ``@pytest.mark.core`` -- a small smoke set over
              storage, the KB service, auth/read scoping, the REST app
              factory, MCP dispatch and the CLI entry point (pinned, file by
              file, in tests/test_test_affected.py). Always runs.
-  guard      tests marked ``@pytest.mark.guard``: they scan the test sources,
-             so they run whenever a changed path is in a test root (a
-             deleted test file and extensions/*/tests count), and never
-             otherwise. Mark the scanning functions, not the module.
-  affected   test files that import a changed module, directly or through
-             any chain of imports; built with ``ast`` over pyrite/,
-             extensions/*/src/, scripts/ and the test trees, so no database
-             and no imports are executed. Counted as imports: ``import`` and
-             ``from`` statements anywhere in a file (function-level too),
-             and dotted string literals naming a module -- ``mock.patch``
-             targets and ``importlib.import_module`` arguments. A test that
-             uses a non-autouse conftest fixture inherits what that fixture
-             (and the fixtures and helpers it calls) imports. Changed test
-             files are always selected. A changed non-Python file selects
-             the modules and tests that name it (its basename, else its
-             directory's name).
+  pins       structural pin tests (#2112/#2113): reads ``tests/pins_surface.py``
+             when present, or until #2113 lands falls back to every
+             ``@pytest.mark.guard`` test plus the ``.py`` test files in
+             ``scripts/check_ratchets_only_shrink.py::REGISTRY``. Always runs.
+  changed    changed existing test files on the branch (plus direct importers
+             of a changed test helper below ``--helper-threshold``).
+  tooling    a change to ``.github/workflows/`` or ``.pre-commit-config.yaml``
+             selects the process-tooling tests (``tests/tooling_surface.py``
+             plus tests that name the changed file), not the full suite.
+  --affected opt-in import-affected selection: every test file that imports a
+             changed module, directly or through any chain of imports; built
+             with ``ast`` over pyrite/, extensions/*/src/, scripts/ and the
+             test trees, so no database and no imports are executed. Default
+             bounded runs count how many import-affected tests were left out
+             and print one ``left to CI:`` line.
   reduced set (#2166) when the branch touches conftest.py, a pyproject.toml,
-             pytest.ini / setup.cfg / tox.ini, .pre-commit-config.yaml,
-             .github/workflows/, anything under a tests' fixtures/
-             directory, or a test helper module imported by at least
+             pytest.ini / setup.cfg / tox.ini, anything under a tests'
+             fixtures/ directory, or a test helper module imported by at least
              ``--helper-threshold`` test files. The local check never runs
              the full suite for these: it collects every test module
              (``pytest --collect-only -q``, which proves each conftest.py and
-             test file still imports), runs the core set and the selection,
+             test file still imports), runs the core set, pins and selection,
              and prints one line saying the rest is left to CI.
              ``--full`` / PYRITE_PUSH_FULL=1 still run everything.
 
@@ -61,8 +57,10 @@ only its own importers.
 
 Usage
   scripts/test-affected --list                 selected paths / node ids
+  scripts/test-affected --list --affected      full import-affected selection
   scripts/test-affected --explain              why each one was selected
-  scripts/test-affected --run [-n N]           run them (default -n 4)
+  scripts/test-affected --run [-n N]           run bounded set (default -n 2)
+  scripts/test-affected --run --affected       run import-affected set instead
   scripts/test-affected --run --full           run the full suite instead
                                                (or PYRITE_PUSH_FULL=1|true|yes)
   scripts/test-affected --run -- --lf          re-run only the last run's failures
@@ -173,6 +171,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import fnmatch
 import importlib.util
 import json
 import os
@@ -194,12 +193,12 @@ import heavy_lock  # noqa: E402
 import verified_commit  # noqa: E402
 
 DEFAULT_BASE = "origin/dev"
-DEFAULT_WORKERS = 4
+DEFAULT_WORKERS = 2
 DEFAULT_HELPER_THRESHOLD = 20
 
 _FULL_SUITE_NAMES = {"conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
-_FULL_SUITE_PATHS = {".pre-commit-config.yaml"}
-_FULL_SUITE_PREFIXES = (".github/workflows/",)
+_TOOLING_CONFIG_PATHS = {".pre-commit-config.yaml"}
+_TOOLING_CONFIG_PREFIXES = (".github/workflows/",)
 # Content trees: a change here is matched by basename only, never by its
 # directory's name ("backlog", "docs" are words half the suite uses).
 _CONTENT_TOPS = {"kb", "docs", "web", ".claude"}
@@ -682,25 +681,170 @@ class Selection:
     files: dict[str, str]  # test path -> why
     core: list[str]
     full: str | None = None  # the reason the full suite runs, if it does (--full only)
-    # #2166: a change every test depends on (conftest, pyproject, hook/CI
-    # config, fixtures, a widely imported helper) no longer means the full
-    # suite locally: collection of every module, the core set and the
-    # selection run, and the rest is left to CI.
+    # #2166: a change every test depends on (conftest, pyproject, fixtures, a
+    # widely imported helper) no longer means the full suite locally:
+    # collection of every module, the core set, pins and selection run, and
+    # the rest is left to CI.
     reduced: str | None = None
     # Guards scan test sources, so they run when a test path changed (#1075).
     guards: list[str] = field(default_factory=list)
     guard_why: str = ""  # the changed test path that selected them
+    # #2112: structural pins (tests/pins_surface.py when present, else
+    # @pytest.mark.guard tests + ratchet REGISTRY test files) always run.
+    pins: list[str] = field(default_factory=list)
+    # Import-affected test files omitted by the bounded default (#2112).
+    left_to_ci_files: list[str] = field(default_factory=list)
+    left_to_ci_tests: int = 0
+
+
+def _is_tooling_config(rel: str) -> bool:
+    return rel in _TOOLING_CONFIG_PATHS or rel.startswith(_TOOLING_CONFIG_PREFIXES)
 
 
 def _full_suite_reason(graph: Graph, rel: str) -> str | None:
     name = rel.rpartition("/")[2]
     if name in _FULL_SUITE_NAMES:
         return f"{rel} ({name} configures every test)"
-    if rel in _FULL_SUITE_PATHS or rel.startswith(_FULL_SUITE_PREFIXES):
-        return f"{rel} (hook or CI configuration)"
     if graph.in_test_root(rel) and "fixtures" in Path(rel).parts:
         return f"{rel} (shared test fixture data)"
     return None
+
+
+def _read_literal_assignment(path: Path, name: str) -> object | None:
+    """Read a module-level literal assignment via ast without importing."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return None
+    for node in tree.body:
+        target = None
+        value = None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            value = node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            target = node.target
+            value = node.value
+        if isinstance(target, ast.Name) and target.id == name and value is not None:
+            try:
+                return ast.literal_eval(value)
+            except (ValueError, TypeError):
+                return None
+    return None
+
+
+def _expand_pin_pattern(root: Path, graph: Graph, entry: str, matcher=None) -> list[str]:
+    """Expand one `tests/pins_surface.py` test pattern to pytest-runnable items."""
+    file_part, sep, node_part = entry.partition("::")
+    if "*" in file_part:
+        return sorted(
+            f.path for f in graph.files.values() if f.is_test and fnmatch.fnmatch(f.path, file_part)
+        )
+    target = root / file_part
+    if not target.exists():
+        return []
+    if not sep:
+        return [file_part]
+    if "*" not in node_part:
+        return [entry]
+    # Pytest CLI does not accept wildcards inside a node-id selector; expand
+    # against the file's AST test ids so parametrized functions (`test_foo*`)
+    # become their real function node id (`path::test_foo`). If nothing matches,
+    # return nothing rather than passing a fabricated node id; the map's own
+    # test (`tests/test_pins_surface.py`) fails on stale patterns.
+    return [
+        nid
+        for nid in _test_ids(target, file_part)
+        if (matcher(nid, entry) if matcher is not None else fnmatch.fnmatch(nid, entry))
+    ]
+
+
+def _load_pins_surface_patterns(pins_map: Path):
+    """Load `(patterns, matches_fn)` from `tests/pins_surface.py` if it exports `all_test_patterns`."""
+    try:
+        spec = importlib.util.spec_from_file_location("_pins_surface", pins_map)
+        if spec is None or spec.loader is None:
+            return None
+        module = importlib.util.module_from_spec(spec)
+        # Registered first: its dataclasses look their module up by name.
+        sys.modules["_pins_surface"] = module
+        spec.loader.exec_module(module)
+        all_patterns = getattr(module, "all_test_patterns", None)
+        if callable(all_patterns):
+            return list(all_patterns()), getattr(module, "matches", None)
+    except Exception as exc:  # noqa: BLE001 - warn and fall back cleanly
+        print(
+            f"test-affected: warning: failed to load {pins_map.name} ({exc}); "
+            "falling back to guards + ratchet REGISTRY",
+            file=sys.stderr,
+        )
+        return None
+    return None
+
+
+def _pins_items(root: Path, graph: Graph) -> list[str]:
+    """The pins layer (#2112/#2113): reads tests/pins_surface.py when present,
+    or falls back to @pytest.mark.guard tests + ratchet REGISTRY test files."""
+    items: list[str] = []
+    pins_map = root / "tests" / "pins_surface.py"
+    if pins_map.exists():
+        loaded = _load_pins_surface_patterns(pins_map)
+        if loaded is not None:
+            patterns, matcher = loaded
+            for entry in patterns:
+                if isinstance(entry, str):
+                    items.extend(_expand_pin_pattern(root, graph, entry, matcher))
+            if items:
+                return list(dict.fromkeys([*graph.guards, *items]))
+        for attr in ("PINS_TESTS", "PROTECTED_TESTS"):
+            raw = _read_literal_assignment(pins_map, attr)
+            if isinstance(raw, (list, tuple, set, frozenset)):
+                for entry in raw:
+                    if isinstance(entry, str):
+                        items.extend(_expand_pin_pattern(root, graph, entry))
+                if items:
+                    return list(dict.fromkeys([*graph.guards, *items]))
+
+    items.extend(graph.guards)
+    ratchet_script = root / "scripts" / "check_ratchets_only_shrink.py"
+    if ratchet_script.exists():
+        registry = _read_literal_assignment(ratchet_script, "REGISTRY")
+        if isinstance(registry, (list, tuple)):
+            for entry in registry:
+                if (
+                    isinstance(entry, (list, tuple))
+                    and entry
+                    and isinstance(entry[0], str)
+                    and entry[0].endswith(".py")
+                    and (root / entry[0]).exists()
+                ):
+                    items.append(entry[0])
+    return list(dict.fromkeys(items))
+
+
+def _tooling_test_files(root: Path, graph: Graph) -> list[str]:
+    """Process-tooling test files from tests/tooling_surface.py (#2066, #2112)."""
+    surface = root / "tests" / "tooling_surface.py"
+    patterns = _read_literal_assignment(surface, "TOOLING_TESTS") if surface.exists() else None
+    if not isinstance(patterns, (list, tuple, set, frozenset)):
+        reason = (
+            "missing tests/tooling_surface.py"
+            if not surface.exists()
+            else "TOOLING_TESTS is not a literal sequence in tests/tooling_surface.py"
+        )
+        print(
+            f"test-affected: warning: {reason}; workflow/hook edit falls back to "
+            "core + pins + referencing tests",
+            file=sys.stderr,
+        )
+        return []
+    matched: set[str] = set()
+    for f in graph.files.values():
+        if not f.is_test:
+            continue
+        if any(isinstance(pat, str) and fnmatch.fnmatch(f.path, pat) for pat in patterns):
+            matched.add(f.path)
+    return sorted(matched)
 
 
 def _referencing_files(graph: Graph, rel: str) -> tuple[list[str], str]:
@@ -741,10 +885,12 @@ def select(
     changed: list[str],
     helper_threshold: int = DEFAULT_HELPER_THRESHOLD,
     graph: Graph | None = None,
+    *,
+    affected: bool = False,
 ) -> Selection:
     root = Path(root).resolve()
     graph = graph or Graph(root)
-    selection = Selection(files={}, core=list(graph.core))
+    selection = Selection(files={}, core=list(graph.core), pins=_pins_items(root, graph))
 
     for rel in changed:
         reason = _full_suite_reason(graph, rel)
@@ -757,6 +903,9 @@ def select(
         selection.guards = list(graph.guards)
         selection.guard_why = trigger
 
+    # Compute the full import-affected set so `--affected` can run it and the
+    # bounded default can count exactly how many affected tests it left to CI.
+    affected_files: dict[str, str] = {}
     # reached[name] = (the name it was reached from, or None for a seed; seed label)
     reached: dict[str, tuple[str | None, str]] = {}
     queue: deque[str] = deque()
@@ -782,14 +931,20 @@ def select(
         # Core tests reach extensions through entry points, not imports.
         for f in graph.files.values():
             if f.is_test and (_LOADS_PLUGINS.search(f.text) or f.loads_plugins):
-                selection.files.setdefault(f.path, f"loads plugins ({plugin_change})")
+                affected_files.setdefault(f.path, f"loads plugins ({plugin_change})")
             elif graph.in_test_root(f.path) and not f.is_test and _LOADS_PLUGINS.search(f.text):
                 for test_path in _tests_reaching(graph, f.names):
-                    selection.files.setdefault(test_path, f"loads plugins ({plugin_change})")
+                    affected_files.setdefault(test_path, f"loads plugins ({plugin_change})")
+    tooling_refs: dict[str, str] = {}
+    tooling_triggers = [r for r in changed if _is_tooling_config(r)]
+    if tooling_triggers:
+        why = f"tooling ({tooling_triggers[0]})"
+        for tf in _tooling_test_files(root, graph):
+            tooling_refs.setdefault(tf, why)
     for rel in changed:
         f = graph.files.get(rel)
         if f is not None and f.is_test:
-            selection.files[rel] = "changed test file"
+            affected_files[rel] = "changed test file"
         names = graph.module_names_for(rel)
         if names:
             for name in names:
@@ -803,7 +958,9 @@ def select(
             for hit in hits:
                 hf = graph.files[hit]
                 if hf.is_test:
-                    selection.files.setdefault(hit, f"names {needle!r} ({rel})")
+                    affected_files.setdefault(hit, f"names {needle!r} ({rel})")
+                    if _is_tooling_config(rel):
+                        tooling_refs.setdefault(hit, f"tooling: names {needle!r} ({rel})")
                 for name in hf.names:
                     seed(name, f"names {needle!r} ({rel})")
 
@@ -821,14 +978,15 @@ def select(
         name = queue.popleft()
         for importer, how in importers_of(name):
             f = graph.files[importer]
-            if f.is_test and importer not in selection.files:
+            if f.is_test and importer not in affected_files:
                 via = f"{how}: " if how else "imports "
-                selection.files[importer] = via + chain(name)
+                affected_files[importer] = via + chain(name)
             for own in f.names:
                 if own not in reached:
                     reached[own] = (name, reached[name][1])
                     queue.append(own)
 
+    small_helpers: list[str] = []
     for rel in helpers:
         users = _tests_reaching(graph, graph.module_names_for(rel))
         if len(users) >= helper_threshold:
@@ -836,7 +994,38 @@ def select(
                 f"{rel} (test helper imported by {len(users)} test files, "
                 f"threshold {helper_threshold})"
             )
+        else:
+            small_helpers.append(rel)
 
+    if affected:
+        selection.files = dict(affected_files)
+        for path, why in tooling_refs.items():
+            selection.files.setdefault(path, why)
+        return selection
+
+    # Default bounded mode (#2112): core + pins + changed test files +
+    # tooling tests (for workflow/hook edits) + direct importers of a small
+    # changed test helper. Everything else in affected_files is left to CI.
+    for rel in changed:
+        f = graph.files.get(rel)
+        if f is not None and f.is_test:
+            selection.files[rel] = "changed test file"
+    for path, why in tooling_refs.items():
+        selection.files.setdefault(path, why)
+    for rel in small_helpers:
+        for name in graph.module_names_for(rel):
+            for importer, _ in graph.importers.get(name, []):
+                if graph.files[importer].is_test:
+                    selection.files.setdefault(
+                        importer, f"direct importer of changed test helper ({rel})"
+                    )
+
+    whole_covered = set(selection.files) | {
+        item for item in (*selection.core, *selection.pins, *selection.guards) if "::" not in item
+    }
+    left_files = sorted(path for path in affected_files if path not in whole_covered)
+    selection.left_to_ci_files = left_files
+    selection.left_to_ci_tests = sum(len(_test_ids(root / p, p)) for p in left_files)
     return selection
 
 
@@ -867,11 +1056,12 @@ def pytest_args(selection: Selection, workers: int | str = DEFAULT_WORKERS) -> l
     args = ["-n", str(workers)]
     if selection.full is not None:
         return [*args, "tests/", "extensions/"]
-    files = sorted(selection.files)
-    extra = [
-        c for c in [*selection.core, *selection.guards] if c.split("::")[0] not in selection.files
+    all_extra = [*selection.core, *selection.pins, *selection.guards]
+    whole_files = set(selection.files) | {item for item in all_extra if "::" not in item}
+    node_ids = [
+        item for item in all_extra if "::" in item and item.split("::")[0] not in whole_files
     ]
-    return [*args, *files, *dict.fromkeys(extra)]
+    return [*args, *sorted(whole_files), *dict.fromkeys(node_ids)]
 
 
 def _test_ids(path: Path, rel: str) -> list[str]:
@@ -1053,6 +1243,8 @@ def covers(stamped: str | list[str], needed: str | list[str]) -> bool:
     if stamped == "full":
         return True
     if needed == "full":
+        return False
+    if not needed:
         return False
     have = set(stamped)
     return all(item in have or item.split("::")[0] in have for item in needed)
@@ -1244,6 +1436,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default=DEFAULT_BASE)
     parser.add_argument("--committed", action="store_true")
     parser.add_argument("--files", nargs="*", help="changed paths (skip git)")
+    parser.add_argument(
+        "--affected",
+        action="store_true",
+        help="select every import-affected test file instead of the bounded default (core + pins + changed tests)",
+    )
     parser.add_argument("--full", action="store_true", help="select the full suite")
     parser.add_argument(
         "--experimental",
@@ -1294,23 +1491,35 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        selection = select(root, changed, opts.helper_threshold)
+        selection = select(root, changed, opts.helper_threshold, affected=opts.affected)
 
     if opts.explain:
         if selection.full is not None:
             print(f"full suite: {selection.full}")
             return 0
         if selection.reduced is not None:
-            print(f"reduced set (collection, core, selection): {selection.reduced}")
+            print(f"reduced set (collection, core, pins, selection): {selection.reduced}")
         print(f"core ({len(selection.core)}):")
         for node in selection.core:
+            print(f"  {node}")
+        print(f"pins ({len(selection.pins)}):")
+        for node in selection.pins:
             print(f"  {node}")
         print(f"guard ({len(selection.guards)}):")
         for node in selection.guards:
             print(f"  {node}  <- guard (a test path changed: {selection.guard_why})")
-        print(f"affected ({len(selection.files)}):")
+        heading = "affected" if opts.affected else "selected"
+        print(f"{heading} ({len(selection.files)}):")
         for path, why in sorted(selection.files.items()):
             print(f"  {path}  <- {why}")
+        if selection.left_to_ci_files:
+            print(
+                f"left to CI: {selection.left_to_ci_tests:,} affected "
+                f"test{'s' * (selection.left_to_ci_tests != 1)} in "
+                f"{len(selection.left_to_ci_files)} "
+                f"file{'s' * (len(selection.left_to_ci_files) != 1)} "
+                "(run them with --affected)"
+            )
         return 0
 
     args = pytest_args(selection, opts.workers)
@@ -1320,15 +1529,26 @@ def main(argv: list[str] | None = None) -> int:
         with_experimental = opts.experimental or _truthy("PYRITE_PUSH_EXPERIMENTAL")
         scope = [] if with_experimental else ["-m", CORE_ONLY]
         cmd = [python, "-m", "pytest", *args, *scope, "-q", "--tb=short", *extra]
+        file_label = "affected test files" if opts.affected else "selected test files"
         label = (
             selection.full
             and f"full suite: {selection.full}"
             or (
-                f"{len(selection.files)} affected test files + {len(selection.core)} core"
+                f"{len(selection.files)} {file_label} + {len(selection.core)} core"
+                + (f" + {len(selection.pins)} pins" if selection.pins else "")
                 + (f" + {len(selection.guards)} guard" if selection.guards else "")
             )
         )
         print(f"test-affected: {label}", file=sys.stderr)
+        if selection.left_to_ci_files and selection.full is None:
+            print(
+                f"test-affected: left to CI: {selection.left_to_ci_tests:,} affected "
+                f"test{'s' * (selection.left_to_ci_tests != 1)} in "
+                f"{len(selection.left_to_ci_files)} "
+                f"file{'s' * (len(selection.left_to_ci_files) != 1)} "
+                "(run them with --affected)",
+                file=sys.stderr,
+            )
         collect_all = (
             [python, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
             + ["tests/", "extensions/", *scope]
@@ -1338,7 +1558,7 @@ def main(argv: list[str] | None = None) -> int:
         if selection.reduced is not None:
             print(
                 f"test-affected: {selection.reduced}: ran collection of every test module, "
-                "the core set and the selected tests; the rest of the suite is left to CI "
+                "the core set, pins and the selected tests; the rest of the suite is left to CI "
                 "(the gate). Everything locally: --full or PYRITE_PUSH_FULL=1.",
                 file=sys.stderr,
             )
@@ -1418,7 +1638,7 @@ def main(argv: list[str] | None = None) -> int:
         code = heavy_lock.run(cmd, f"scripts/test-affected --run ({label})", cwd=root)
         if code == 0 and not own_venv:
             print("test-affected: passed; not stamped (no .venv in this worktree)", file=sys.stderr)
-        if code == 0 and stamps is not None and version is not None:
+        if code == 0 and stamps is not None and version is not None and needed:
             # pytest ran on the working tree, so that is what is stamped --
             # and only when it was exactly HEAD's tree from start to finish
             # and the whole selection ran.

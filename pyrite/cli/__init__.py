@@ -17,9 +17,9 @@ import sys
 from pathlib import Path
 
 import typer
-from rich.markup import escape
 from rich.table import Table
 
+from ..arguments import QA_SEVERITY
 from ..config import (
     Repository,
     auto_discover_kbs,
@@ -34,6 +34,7 @@ from ..exceptions import (
 )
 from ..logging import configure_entry_point_logging
 from ..utils.errors import PyriteCLIGroup, cli_error, exit_unless_whole
+from .arguments import typer_bounds
 from .browse_commands import register_browse_commands
 from .collection_commands import collections_app
 from .context import cli_context, get_config_and_db, open_index_db, require_kb
@@ -47,7 +48,15 @@ from .init_command import init_kb
 from .kb_commands import kb_app
 from .link_commands import links_app
 from .mcp_setup_command import MCP_CHECK_OK, mcp_setup, mcp_tool_counts
-from .output import cli_console, output_format_choice, path_line, validate_output_format
+from .output import (
+    cli_console,
+    emit,
+    literal,
+    markup_line,
+    output_format_choice,
+    path_line,
+    validate_output_format,
+)
 from .protocol_commands import protocol_app
 from .qa_commands import qa_app
 from .repo_commands import repo_collab_app
@@ -282,7 +291,11 @@ def ci_command(
         help="Output format: text or json",
     ),
     severity: str = typer.Option(
-        "warning", "--severity", help="Minimum severity to fail on: error or warning"
+        "warning",
+        "--severity",
+        **typer_bounds(QA_SEVERITY),
+        help="Minimum severity to fail on: error or warning; info fails as warning does "
+        "and also lists info issues",
     ),
     tier: int = typer.Option(
         1,
@@ -353,9 +366,9 @@ def ci_command(
         else:
             result = qa.validate_all(readable_kbs=UNSCOPED, tier=tier)
 
-        # Aggregate results
+        # Aggregate results; the parser let through only a QA_SEVERITY value (#2301).
         severity_order = {"error": 0, "warning": 1, "info": 2}
-        fail_threshold = severity_order.get(severity, 1)
+        fail_threshold = severity_order[severity]
 
         kb_summaries = []
         total_entries = 0
@@ -442,7 +455,7 @@ def ci_command(
                 f"{total_entries} entries validated"
             )
             for s in kb_summaries:
-                typer.echo(
+                emit(
                     f"  {s['kb_name']}: {s['entries']} entries, "
                     f"{s['errors']} errors, {s['warnings']} warnings"
                 )
@@ -452,7 +465,7 @@ def ci_command(
                     if severity_order.get(sev, 2) <= fail_threshold:
                         entry_id = issue.get("entry_id", "")
                         message = issue.get("message", "")
-                        typer.echo(f"    {sev.upper()}: {entry_id} — {message}")
+                        emit(f"    {sev.upper()}: {entry_id} — {message}")
 
             # Result line
             if has_failure:
@@ -495,7 +508,7 @@ def list_kbs(
 
         formatted = _format_output({"kbs": kbs, "total": len(kbs)}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
         table = Table(title="Knowledge Bases")
@@ -506,7 +519,10 @@ def list_kbs(
 
         for kb in kbs:
             table.add_row(
-                kb["name"], kb.get("type", ""), str(kb.get("entries", 0)), kb.get("path", "")
+                literal(kb["name"]),
+                literal(kb.get("type", "")),
+                literal(str(kb.get("entries", 0))),
+                literal(kb.get("path", "")),
             )
 
         console.print(table)
@@ -522,13 +538,15 @@ def show_config():
     """Show current configuration."""
     config_file = current_config_file()
     console.print(path_line("[bold]Config file:[/bold] ", config_file))
-    console.print(f"[bold]Exists:[/bold] {config_file.exists()}")
+    console.print(markup_line("[bold]Exists:[/bold] {}", config_file.exists()))
 
     if config_file.exists():
         config = load_config()
-        console.print(f"\n[bold]Knowledge Bases:[/bold] {len(config.knowledge_bases)}")
-        console.print(f"[bold]Subscriptions:[/bold] {len(config.subscriptions)}")
-        console.print(f"[bold]AI Provider:[/bold] {config.settings.ai_provider}")
+        console.print(
+            markup_line("\n[bold]Knowledge Bases:[/bold] {}", len(config.knowledge_bases))
+        )
+        console.print(markup_line("[bold]Subscriptions:[/bold] {}", len(config.subscriptions)))
+        console.print(markup_line("[bold]AI Provider:[/bold] {}", config.settings.ai_provider))
 
 
 # =============================================================================
@@ -563,11 +581,11 @@ def serve(
 
     config = load_config()
     if warning := open_registration_warning(config):
-        console.print(f"[yellow]Warning:[/yellow] {warning}")
+        console.print(markup_line("[yellow]Warning:[/yellow] {}", warning))
     host = host or config.settings.host or "127.0.0.1"
     port = port or config.settings.port or 8088
     if warning := unauthenticated_bind_warning(config, host):
-        console.print(f"[yellow]Warning:[/yellow] {warning}")
+        console.print(markup_line("[yellow]Warning:[/yellow] {}", warning))
 
     web_dir = Path(__file__).parent.parent.parent / "web"
     dist_dir = web_dir / "dist"
@@ -587,12 +605,14 @@ def serve(
         console.print("[green]Frontend built successfully.[/green]")
 
     if dev:
-        console.print(f"[dim]Starting API server at http://{host}:{port} (dev mode)[/dim]")
+        console.print(
+            markup_line("[dim]Starting API server at http://{}:{} (dev mode)[/dim]", host, port)
+        )
         console.print("[dim]Run 'cd web && npm run dev' for the frontend.[/dim]")
     elif dist_dir.is_dir():
-        console.print(f"[dim]Starting Pyrite at http://{host}:{port}[/dim]")
+        console.print(markup_line("[dim]Starting Pyrite at http://{}:{}[/dim]", host, port))
     else:
-        console.print(f"[dim]Starting API server at http://{host}:{port}[/dim]")
+        console.print(markup_line("[dim]Starting API server at http://{}:{}[/dim]", host, port))
         if web_dir.is_dir():
             console.print(
                 "[yellow]No web/dist/ found — run 'pyrite serve --build' or "
@@ -660,10 +680,12 @@ def repo_add(
                 kb.repo = repo_name
                 kb.repo_subpath = str(kb.path.relative_to(path))
                 config.add_kb(kb)
-                console.print(f"  [green]Discovered KB:[/green] {kb.name} ({kb.kb_type})")
+                console.print(
+                    markup_line("  [green]Discovered KB:[/green] {} ({})", kb.name, kb.kb_type)
+                )
 
     save_config(config)
-    console.print(f"[green]Added repository:[/green] {repo_name}")
+    console.print(markup_line("[green]Added repository:[/green] {}", repo_name))
 
 
 @repo_collab_app.command("remove")
@@ -697,9 +719,9 @@ def repo_remove(
     config.remove_repo(name)
     save_config(config, removed=[kb.name for kb in kbs])
 
-    console.print(f"[green]Removed:[/green] {name}")
+    console.print(markup_line("[green]Removed:[/green] {}", name))
     if kbs:
-        console.print(f"[dim]Also removed {len(kbs)} KB(s)[/dim]")
+        console.print(markup_line("[dim]Also removed {} KB(s)[/dim]", len(kbs)))
 
 
 # =============================================================================
@@ -723,13 +745,13 @@ def auth_status(
 
     formatted = _format_output({"authenticated": valid, "message": message}, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
         return
 
     if valid:
-        console.print(f"[green]{message}")
+        console.print(markup_line("[green]{}", message))
     else:
-        console.print(f"[yellow]![/yellow] {message}")
+        console.print(markup_line("[yellow]![/yellow] {}", message))
 
 
 @auth_app.command("whoami")
@@ -750,7 +772,7 @@ def auth_whoami(
 
         formatted = _format_output(user, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
         if user.get("github_id", 0) == 0:
@@ -758,12 +780,12 @@ def auth_whoami(
             console.print("Identity: [bold]local[/bold] (no GitHub auth)")
             console.print("\nRun 'pyrite auth github-login' to authenticate.")
         else:
-            console.print(f"[bold cyan]{user['github_login']}[/bold cyan]")
+            console.print(markup_line("[bold cyan]{}[/bold cyan]", user["github_login"]))
             if user.get("display_name"):
-                console.print(f"  Name: {user['display_name']}")
+                console.print(markup_line("  Name: {}", user["display_name"]))
             if user.get("email"):
-                console.print(f"  Email: {user['email']}")
-            console.print(f"  GitHub ID: {user['github_id']}")
+                console.print(markup_line("  Email: {}", user["email"]))
+            console.print(markup_line("  GitHub ID: {}", user["github_id"]))
 
 
 @auth_app.command("github-login")
@@ -778,9 +800,9 @@ def auth_github_login(
 
     success, message = start_oauth_flow(client_id, client_secret)
     if success:
-        console.print(f"[green]{message}")
+        console.print(markup_line("[green]{}", message))
     else:
-        console.print(f"[red]{message}")
+        console.print(markup_line("[red]{}", message))
         raise typer.Exit(1)
 
 
@@ -880,7 +902,9 @@ def mcp_server(
         return
 
     # stderr, not stdout -- stdout carries the MCP protocol stream itself.
-    cli_console(stderr=True).print(f"[dim]Starting MCP server ({tier} tier) on stdio...[/dim]")
+    cli_console(stderr=True).print(
+        markup_line("[dim]Starting MCP server ({} tier) on stdio...[/dim]", tier)
+    )
     server = PyriteMCPServer(tier=tier)
     try:
         server.run_stdio()
@@ -983,10 +1007,13 @@ def import_entries(
     def _refusal_line(label: str, record: dict, r: dict) -> Text:
         # Text, not markup: the code's brackets and the message are data.
         title = record.get("title", "?") if isinstance(record, dict) else "?"
-        line = Text(f"  {label} ")
-        line.append(f"[{r.get('error_code', 'ERROR')}]", style="red")
-        line.append(f": {title}: {r.get('error', 'unknown error')}")
-        return line
+        return markup_line(
+            "  {} [red]\\[{}][/red]: {}: {}",
+            label,
+            r.get("error_code", "ERROR"),
+            title,
+            r.get("error", "unknown error"),
+        )
 
     with cli_context(kbs=(kb_name,), output_format=fmt) as (config, db, svc):
         try:
@@ -1001,11 +1028,11 @@ def import_entries(
             _cli_err(e)
 
         if dry_run:
-            console.print(f"[bold]Dry run:[/bold] {len(parsed)} entries parsed")
+            console.print(markup_line("[bold]Dry run:[/bold] {} entries parsed", len(parsed)))
             for i, (record, r) in enumerate(zip(parsed, results, strict=True)):
                 title = record.get("title", "Untitled")
                 etype = record.get("entry_type", "note")
-                console.print(f"  {i + 1}. [{etype}] {title}", markup=False)
+                console.print(markup_line("  {}. \\[{}] {}", i + 1, etype, title))
                 if not r.get("valid"):
                     console.print(_refusal_line("Would refuse", record, r))
             console.print("\n[dim]No entries were created (--dry-run).[/dim]")
@@ -1019,22 +1046,24 @@ def import_entries(
         for record, r in zip(parsed, results, strict=True):
             if r.get("created"):
                 created += 1
-                console.print(f"  [green]Created:[/green] {r['entry_id']}")
+                console.print(markup_line("  [green]Created:[/green] {}", r["entry_id"]))
                 # The record's schema warnings (e.g. an off-list value in a KB
                 # with `validation.enforce_enums: false`, #555).
                 for warning in r.get("warnings", []):
                     console.print(
-                        "    [yellow]Warning:[/yellow]", _json.dumps(warning, default=str)
+                        markup_line(
+                            "    [yellow]Warning:[/yellow] {}", _json.dumps(warning, default=str)
+                        )
                     )
                 if r.get("ignored"):
-                    console.print("    [yellow]Ignored:[/yellow]", escape(", ".join(r["ignored"])))
+                    console.print("    [yellow]Ignored:[/yellow]", literal(", ".join(r["ignored"])))
             else:
                 failed += 1
                 console.print(_refusal_line("Failed", record, r))
 
-        console.print(f"\n[bold]Imported {created} entries[/bold]", end="")
+        console.print(markup_line("\n[bold]Imported {} entries[/bold]", created), end="")
         if failed:
-            console.print(f" [red]({failed} failed)[/red]")
+            console.print(markup_line(" [red]({} failed)[/red]", failed))
         else:
             console.print()
 
@@ -1089,7 +1118,7 @@ def generate_readme_cmd(
             output.write_text(readme, encoding="utf-8")
             console.print(path_line("[green]Written:[/green] ", output))
         else:
-            typer.echo(readme)
+            emit(readme)
 
 
 #: Commands that are long-running servers keep INFO, which is the operator's

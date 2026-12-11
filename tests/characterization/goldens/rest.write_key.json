@@ -7763,21 +7763,24 @@
   "POST /api/tasks/{task_id}/claim | write_key | no-default-role-kb": {
     "body": {
       "claimed": false,
-      "error": "Entry 'does-not-exist-task' not found in KB 'no-default-role-kb'"
+      "error": "Entry 'does-not-exist-task' not found in KB 'no-default-role-kb'",
+      "error_code": "ENTRY_NOT_FOUND"
     },
     "status": 200
   },
   "POST /api/tasks/{task_id}/claim | write_key | private-kb": {
     "body": {
       "claimed": false,
-      "error": "Entry 'does-not-exist-task' not found in KB 'private-kb'"
+      "error": "Entry 'does-not-exist-task' not found in KB 'private-kb'",
+      "error_code": "ENTRY_NOT_FOUND"
     },
     "status": 200
   },
   "POST /api/tasks/{task_id}/claim | write_key | readable-kb": {
     "body": {
       "claimed": false,
-      "error": "Entry 'does-not-exist-task' not found in KB 'readable-kb'"
+      "error": "Entry 'does-not-exist-task' not found in KB 'readable-kb'",
+      "error_code": "ENTRY_NOT_FOUND"
     },
     "status": 200
   },
@@ -7838,21 +7841,24 @@
   "POST /api/tasks/{task_id}/start | write_key | no-default-role-kb": {
     "body": {
       "claimed": false,
-      "error": "Entry 'does-not-exist-task' not found in KB 'no-default-role-kb'"
+      "error": "Entry 'does-not-exist-task' not found in KB 'no-default-role-kb'",
+      "error_code": "ENTRY_NOT_FOUND"
     },
     "status": 200
   },
   "POST /api/tasks/{task_id}/start | write_key | private-kb": {
     "body": {
       "claimed": false,
-      "error": "Entry 'does-not-exist-task' not found in KB 'private-kb'"
+      "error": "Entry 'does-not-exist-task' not found in KB 'private-kb'",
+      "error_code": "ENTRY_NOT_FOUND"
     },
     "status": 200
   },
   "POST /api/tasks/{task_id}/start | write_key | readable-kb": {
     "body": {
       "claimed": false,
-      "error": "Entry 'does-not-exist-task' not found in KB 'readable-kb'"
+      "error": "Entry 'does-not-exist-task' not found in KB 'readable-kb'",
+      "error_code": "ENTRY_NOT_FOUND"
     },
     "status": 200
   },

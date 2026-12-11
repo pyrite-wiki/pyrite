@@ -12,6 +12,8 @@ By the end, a fresh agent session with no chat history answers **"why is this mo
 - Any terminal coding agent (Claude Code is the tested example; the prompts and CLI commands work with any agent that can run shell commands).
 - Your own code repository, or the small BSD-3 Python library [`pallets/itsdangerous`](https://github.com/pallets/itsdangerous) pinned at tag `2.2.0` to follow along verbatim (and which CI runs on `dev`).
 
+**How long it takes.** Measured on macOS with a fresh Python 3.13 virtual environment on `v0.27.0` (recorded 2026-12-11 in `feedback/2026-12-11-hallway-agentic-development-027.md`): about 10.5 minutes end to end excluding reading and diff review — about 1.5 minutes for the shell steps (58 s for the two `pip install` steps, 22 s for the repository and skill clones, and ~12 s for Pyrite CLI commands) and about 9 minutes across the three fresh coding-agent sessions (Act 2 bootstrap ~4.5 min, Act 3 dev session ~2.5 min, Act 4 review ~2 min). Exact per-step timings and token counts are in the dated feedback record.
+
 See the [software-kb extension guide](../../extensions/software-kb/README.md) for the complete entry-type reference, link vocabulary, and backlog state machine.
 
 ---
@@ -23,8 +25,8 @@ See the [software-kb extension guide](../../extensions/software-kb/README.md) fo
 Install Pyrite and the `pyrite-software-kb` extension directly from the release tag (no clone of Pyrite required):
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"
 ```
 
 ### 2. Enter your repository (or clone the pinned example)

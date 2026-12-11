@@ -1,1 +1,0 @@
-`--tags` on `pyrite create`, `pyrite update` and `pyrite task create` no longer writes an empty-string tag for an empty item: a doubled comma, a trailing comma, a blank item or an empty value is dropped instead (#2183).

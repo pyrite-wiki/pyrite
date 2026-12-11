@@ -1,1 +1,0 @@
-Serialize `EmbeddingWorker` raw SQLite queries and per-row commits through `ConnectionMixin._raw_cursor()` under `_raw_lock`, preventing concurrent `enqueue()` / `get_status()` / `process_batch()` calls from colliding on the shared connection (#2144).

@@ -281,3 +281,117 @@ class TestCostWorkflowWiring:
         assert step is not None, "shard-report has no `check_shard_union.py cost` step"
         assert step.get("continue-on-error") is True
         assert "pull_request" in str(step.get("if", ""))
+
+
+class TestPinsUnion:
+    """#2113: `pins` + 3 `test` shards partition the unsplit collection exactly."""
+
+    def _tree_with_pins(
+        self,
+        tmp_path: Path,
+        shards: dict[int, list],
+        pins: list | None,
+        collected: int | None,
+        py: str = "3.12",
+    ) -> Path:
+        _tree(tmp_path, shards, collected, py=py)
+        if pins is not None:
+            _junit(tmp_path / f"junit-pins-{py}" / f"junit-pins-{py}.xml", pins)
+        return tmp_path
+
+    def test_clean_partition_of_pins_and_shards_passes(self, tmp_path, capsys):
+        tree = self._tree_with_pins(tmp_path, {1: [A], 2: [B], 3: [C]}, [D], 4)
+        rc = union.main(
+            ["check_shard_union.py", "check", str(tree), "--shards", "3", "--with-pins"]
+        )
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "1 pins + 3 shards" in out
+
+    def test_duplicate_between_pins_and_shard_fails(self, tmp_path, capsys):
+        tree = self._tree_with_pins(tmp_path, {1: [A, B], 2: [C], 3: [D]}, [B], 5)
+        rc = union.main(
+            ["check_shard_union.py", "check", str(tree), "--shards", "3", "--with-pins"]
+        )
+        out = capsys.readouterr().out
+        assert rc == 1
+        assert "ran in shard 1 and pins" in out
+
+    def test_missing_pins_junit_fails_when_with_pins_is_required(self, tmp_path, capsys):
+        tree = self._tree_with_pins(tmp_path, {1: [A], 2: [B], 3: [C]}, None, 3)
+        rc = union.main(
+            ["check_shard_union.py", "check", str(tree), "--shards", "3", "--with-pins"]
+        )
+        out = capsys.readouterr().out
+        assert rc == 1
+        assert "no pins junit" in out
+
+    def test_dropped_test_across_pins_and_shards_fails(self, tmp_path, capsys):
+        tree = self._tree_with_pins(tmp_path, {1: [A], 2: [B], 3: []}, [C], 4)
+        rc = union.main(
+            ["check_shard_union.py", "check", str(tree), "--shards", "3", "--with-pins"]
+        )
+        out = capsys.readouterr().out
+        assert rc == 1
+        assert "shards + pins ran 3 tests" in out
+
+    def test_balance_includes_pins_row_without_distorting_shard_spread(self, tmp_path, capsys):
+        tree = self._tree_with_pins(tmp_path, {1: [A], 2: [B], 3: [C]}, [("t", "p", 50.0)], None)
+        rc = union.main(["check_shard_union.py", "balance", str(tree)])
+        report = capsys.readouterr().out
+        assert rc == 0
+        assert "| pins | 1 | 50 |" in report
+        assert "stale" not in report
+
+    def test_cost_includes_pins_testcases_for_head_and_base(self, tmp_path, capsys):
+        base_dir = self._tree_with_pins(tmp_path / "base", {1: [A, B]}, [C], None)
+        head_dir = self._tree_with_pins(tmp_path / "head", {1: [A, B]}, [C, D], None)
+        rc = union.main(["check_shard_union.py", "cost", str(head_dir), "--base", str(base_dir)])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "+1 added, -0 removed" in out
+        assert "total: 4" in out
+
+    def test_cost_exclude_wide_omits_untouched_wide_from_base_and_keeps_included_and_pins(
+        self, tmp_path, capsys
+    ):
+        # Base dev run has: ordinary test A, untouched wide test, edited wide test,
+        # and a mixed wide file's behavioral walk (in shards) + static pin (in pins).
+        untouched_wide = ("tests.test_cli_outcome", "test_walk", 50.0)
+        edited_wide = ("tests.test_mcp_setup_reads_back", "test_setup", 20.0)
+        edited_wide_new = ("tests.test_mcp_setup_reads_back", "test_setup_new", 5.0)
+        mixed_walk = ("tests.test_network_calls_borrow_nothing", "test_walk_channel", 30.0)
+        mixed_pin = ("tests.test_network_calls_borrow_nothing", "test_known_leaks_is_empty", 1.0)
+
+        base_dir = self._tree_with_pins(
+            tmp_path / "base",
+            {1: [A, untouched_wide, edited_wide, mixed_walk]},
+            [mixed_pin],
+            None,
+        )
+        # Non-infra PR that edited test_mcp_setup_reads_back.py (adding 1 test):
+        # untouched_wide and mixed_walk skipped; mixed_pin still ran in pins.
+        head_dir = self._tree_with_pins(
+            tmp_path / "head",
+            {1: [A, edited_wide, edited_wide_new]},
+            [mixed_pin],
+            None,
+        )
+        rc = union.main(
+            [
+                "check_shard_union.py",
+                "cost",
+                str(head_dir),
+                "--base",
+                str(base_dir),
+                "--exclude-wide",
+                "--wide-include",
+                "tests/test_mcp_setup_reads_back.py",
+            ]
+        )
+        assert rc == 0
+        out = capsys.readouterr().out
+        # Only the 1 real added test in the edited wide file; 0 false removals.
+        assert "+1 added, -0 removed" in out
+        assert "Wide tier excluded from base:" in out
+        assert "2 untouched wide test id(s) (80.0s)" in out

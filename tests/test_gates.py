@@ -4,31 +4,27 @@ import json
 
 import pytest
 
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.plugins.registry import get_registry
 from pyrite.services.kb_service import KBService
-from pyrite.storage.database import PyriteDB
 from pyrite.services.access_policy import UNSCOPED
 
 
 @pytest.fixture
-def gate_setup(tmp_path, monkeypatch):
+def gate_setup(cli_world, tmp_path):
     """Set up a software KB with gate config for testing."""
     kb_dir = tmp_path / "sw-kb"
     kb_dir.mkdir()
 
-    db_path = tmp_path / "index.db"
     kb_config = KBConfig(
         name="test-sw",
         path=kb_dir,
         kb_type="software",
         description="Test software KB",
     )
-    config = PyriteConfig(
-        knowledge_bases=[kb_config],
-        settings=Settings(index_path=db_path),
-    )
-    db = PyriteDB(db_path)
+    world = cli_world(kbs=[kb_config])
+    config = world.config
+    db = world.db
     svc = KBService(config, db)
 
     from pyrite.plugins.context import PluginContext
@@ -41,17 +37,13 @@ def gate_setup(tmp_path, monkeypatch):
     registry = get_registry()
     registry.register(plugin)
 
-    # Monkeypatch load_config so plugin internals find our test KB
-    monkeypatch.setattr("pyrite.config.load_config", lambda: config)
-
-    yield {
+    return {
         "config": config,
         "db": db,
         "svc": svc,
         "plugin": plugin,
         "kb_dir": kb_dir,
     }
-    db.close()
 
 
 def _insert_entry(db, entry_id, kb_name, entry_type, title, status="", metadata=None, kb_dir=None):

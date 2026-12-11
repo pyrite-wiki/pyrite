@@ -128,8 +128,14 @@ def test_the_tool_table_declares_26_booleans(declared):
 
 
 def test_the_dispatcher_calls_the_one_normaliser():
-    source = textwrap.dedent(
+    # The dispatcher's checks run past the rate-limit seam, in
+    # `_dispatch_tool_admitted`, which only `_dispatch_tool_checked` calls.
+    checked = textwrap.dedent(
         inspect.getsource(mcp_server_module.PyriteMCPServer._dispatch_tool_checked)
+    )
+    assert "self._dispatch_tool_admitted(" in checked
+    source = textwrap.dedent(
+        inspect.getsource(mcp_server_module.PyriteMCPServer._dispatch_tool_admitted)
     )
     tree = ast.parse(source)
     calls = {

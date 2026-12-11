@@ -287,7 +287,7 @@ class TestFixCommitCheckRunsInCI:
     def _step(self, ci: dict) -> dict:
         steps = [
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if "check_fix_commit_has_tests.py" in str(s.get("run", ""))
         ]
         assert len(steps) == 1, "expected exactly one step running the fix-commit check"
@@ -305,7 +305,7 @@ class TestFixCommitCheckRunsInCI:
         # A shallow checkout can't walk base.sha..head across the PR's commits.
         checkout = [
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if s.get("uses", "").startswith("actions/checkout")
         ][0]
         assert checkout.get("with", {}).get("fetch-depth") == 0, checkout
@@ -350,7 +350,7 @@ class TestParallelSuite:
     def test_pre_push_workers_are_capped_and_overridable(self, precommit):
         (hook,) = [h for h in _hooks(precommit) if _runs_tests(h)]
         assert "-n auto" not in hook["entry"], "uncapped workers per push (#356)"
-        assert "${PYRITE_PUSH_WORKERS:-4}" in hook["entry"], hook["entry"]
+        assert "${PYRITE_PUSH_WORKERS:-2}" in hook["entry"], hook["entry"]
 
     @pytest.mark.parametrize(
         ("value", "full"),
@@ -461,16 +461,108 @@ class TestParallelSuite:
         assert ".venv/bin/python" in entry
         assert "exit 1" in entry, "the hook must refuse rather than continue when .venv is missing"
 
+    #: Steps that run serially on purpose (#2331), by job and step name: a
+    #: heavy test that lost xdist workers in the pool runs here in a process of
+    #: its own. Named exactly, so a new serial step is a decision, not a drift.
+    SERIAL_BY_DESIGN = {
+        ("real-kb-walk", "Walk the full real kb/"),
+        ("postgres", "Run the heavy similarity cases without xdist"),
+    }
+
     def test_ci_runs_the_suite_in_parallel(self, ci):
-        runs = [
-            str(step.get("run", ""))
-            for job in ci["jobs"].values()
+        steps = [
+            (name, str(step.get("name", "")), str(step.get("run", "")))
+            for name, job in ci["jobs"].items()
             for step in job["steps"]
             if "pytest" in str(step.get("run", ""))
             and "--collect-only" not in str(step.get("run", ""))
         ]
+        runs = [r for name, step, r in steps if (name, step) not in self.SERIAL_BY_DESIGN]
         assert runs, "no pytest step in CI"
         assert all("-n auto" in r for r in runs), runs
+        serial = {(name, step) for name, step, _r in steps} & self.SERIAL_BY_DESIGN
+        assert serial == self.SERIAL_BY_DESIGN, (
+            f"a serial-by-design step is gone or renamed: {self.SERIAL_BY_DESIGN - serial}"
+        )
+        # A second step under an exempt name would be exempt too (review of #2348).
+        for job_name in {job for job, _step in self.SERIAL_BY_DESIGN}:
+            names = [str(s["name"]) for s in ci["jobs"][job_name]["steps"] if s.get("name")]
+            assert len(names) == len(set(names)), f"{job_name} repeats a step name: {names}"
+
+    #: The cases the `postgres` job runs outside xdist (#2331), written once in
+    #: the workflow-level env so the deselect and the select cannot drift.
+    HEAVY_SIMILARITY = "TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones"
+    WALK_NODE = "tests/test_roundtrip_identity.py::TestRealKBRoundTrip"
+
+    @staticmethod
+    def _selection(run: str) -> dict:
+        """What a one-line `pytest ...` command selects: its positional paths
+        and its -k / -m / -n values. Options that only report (-W, -o,
+        --junitxml, --durations, --disable-warnings) are skipped."""
+        import shlex
+
+        tokens = shlex.split(run)
+        assert tokens[0] == "pytest", run
+        takes_value = {"-W", "-o", "-k", "-m", "-n", "--numprocesses"}
+        out: dict = {"paths": [], "-k": None, "-m": None, "-n": None}
+        i = 1
+        while i < len(tokens):
+            tok = tokens[i]
+            if tok in takes_value:
+                value = tokens[i + 1]
+                key = "-n" if tok == "--numprocesses" else tok
+                if key in out:
+                    out[key] = value
+                i += 2
+                continue
+            if not tok.startswith("-"):
+                out["paths"].append(tok)
+            i += 1
+        return out
+
+    def _step_run(self, ci, job: str, name: str) -> str:
+        (step,) = [s for s in ci["jobs"][job]["steps"] if s.get("name") == name]
+        assert "HEAVY_SIMILARITY" not in step.get("env", {}), (
+            "HEAVY_SIMILARITY is defined once, in the workflow env"
+        )
+        return " ".join(str(step["run"]).split())
+
+    def test_each_serial_step_runs_exactly_its_selection(self, ci):
+        """Review of #2348 (option A, maintainer 2026-12-10): the exemption
+        above names the steps; this pins what they run, so an exempt step
+        cannot grow into running more of the suite without xdist."""
+        walk = self._selection(self._step_run(ci, "real-kb-walk", "Walk the full real kb/"))
+        assert walk == {"paths": [self.WALK_NODE], "-k": None, "-m": None, "-n": None}, walk
+
+        heavy = self._selection(
+            self._step_run(ci, "postgres", "Run the heavy similarity cases without xdist")
+        )
+        assert heavy == {
+            "paths": ["tests/backends/"],
+            "-k": "$HEAVY_SIMILARITY",
+            "-m": None,
+            "-n": None,
+        }, heavy
+
+    def test_the_heavy_similarity_cases_are_one_value_deselected_from_xdist(self, ci):
+        """#2331: the parallel `postgres` step deselects exactly what the serial
+        step selects, over the same path, and `experimental` deselects it too;
+        all of them read the one workflow-level value."""
+        assert ci.get("env", {}).get("HEAVY_SIMILARITY") == self.HEAVY_SIMILARITY
+        parallel = self._selection(
+            self._step_run(ci, "postgres", "Run the backend tests against Postgres")
+        )
+        assert parallel == {
+            "paths": ["tests/backends/"],
+            "-k": "not ($HEAVY_SIMILARITY)",
+            "-m": None,
+            "-n": "auto",
+        }, parallel
+        experimental = self._step_run(ci, "experimental", "Run the experimental tests")
+        assert '-k "not ($HEAVY_SIMILARITY)"' in experimental, experimental
+        for job_name, job in ci["jobs"].items():
+            for step in job["steps"]:
+                assert "HEAVY_SIMILARITY" not in step.get("env", {}), (job_name, step.get("name"))
 
 
 class TestCIInstall:
@@ -788,14 +880,31 @@ class TestEveryTestIsBounded:
         )
     )
     def test_full_real_kb_walk_runs_in_merge_queue_and_dev_push(self, ci):
-        """#2251: the `test` job sets PYRITE_FULL_REAL_KB_WALK for the merge
-        queue and for pushes to dev/main -- the runs that gate a release --
-        and for no other event, so a PR run walks the sample."""
-        env = ci["jobs"]["test"].get("env", {})
-        value = str(env.get("PYRITE_FULL_REAL_KB_WALK", ""))
+        """#2251: the full walk runs for the merge queue and for pushes to
+        dev/main -- the runs that gate a release -- and never for a pull
+        request, which walks the sample.
+
+        #2331 moved it out of the sharded `test` job: there the full walk lost
+        xdist workers (runs 48105915441, 48118959663). It now lives in the
+        `real-kb-walk` job, which sets the variable, runs the class without
+        `-n`, and is one of `gate`'s needs so the queue still checks it. The
+        `test` job no longer sets the variable on any event."""
+        assert "PYRITE_FULL_REAL_KB_WALK" not in ci["jobs"]["test"].get("env", {}), (
+            "#2331: the sharded test job must walk only the sample"
+        )
+        job = ci["jobs"]["real-kb-walk"]
+        value = str(job.get("env", {}).get("PYRITE_FULL_REAL_KB_WALK", ""))
         assert "merge_group" in value, value
         assert "push" in value, value
         assert "pull_request" not in value, value
+        cond = str(job.get("if", ""))
+        assert "merge_group" in cond and "push" in cond, cond
+        assert "pull_request" not in cond, cond
+        runs = [str(s.get("run", "")) for s in job["steps"] if "pytest" in str(s.get("run", ""))]
+        assert len(runs) == 1, runs
+        assert "tests/test_roundtrip_identity.py::TestRealKBRoundTrip" in runs[0], runs
+        assert not re.search(r"(^|\s)(-n|--numprocesses)(\s|=|$)", runs[0]), runs
+        assert "real-kb-walk" in ci["jobs"]["gate"]["needs"]
 
 
 class TestChangeClassifier:
@@ -2079,17 +2188,20 @@ class TestExperimentalLayer:
     the job summary only.
     """
 
-    # #2066: the -m is built in a `marks` variable so the `changes` job's
-    # `select` step can append the process-tooling deselection to a PR run.
-    NOT_EXPERIMENTAL = 'marks="not slow and not e2e and not experimental"'
+    # #2066/#2113: the -m is built in a `marks` variable so `pins` and `test`
+    # partition the non-experimental selection and `changes.select` appends
+    # the process-tooling deselection on a PR run.
+    NOT_EXPERIMENTAL_TEST = 'marks="not slow and not e2e and not experimental and not pins"'
+    NOT_EXPERIMENTAL_PINS = 'marks="not slow and not e2e and not experimental and pins"'
 
     def _runs(self, job: dict) -> str:
         return "\n".join(str(s.get("run", "")) for s in job["steps"])
 
     def test_the_gating_job_deselects_experimental_tests(self, ci):
-        runs = self._runs(ci["jobs"]["test"])
-        assert self.NOT_EXPERIMENTAL in runs
-        assert '-m "$marks"' in runs
+        test_runs = self._runs(ci["jobs"]["test"])
+        pins_runs = self._runs(ci["jobs"]["pins"])
+        assert self.NOT_EXPERIMENTAL_TEST in test_runs and '-m "$marks"' in test_runs
+        assert self.NOT_EXPERIMENTAL_PINS in pins_runs and '-m "$marks"' in pins_runs
 
     @pytest.mark.control(reason="a still-true guard: #657 must not change it")
     def test_the_gating_matrix_is_unchanged(self, ci):
@@ -2218,7 +2330,7 @@ class TestAVerifiedCommitIsNotTestedAgain:
         (hook,) = [h for h in _hooks(precommit) if _runs_tests(h)]
         entry = " ".join(hook["entry"].split())
         assert entry.endswith(
-            'exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-4}"\''
+            'exec "$PY" scripts/test-affected --run -n "${PYRITE_PUSH_WORKERS:-2}"\''
         )
         for word in ("gh ", "verified", "gate", "SKIP", "curl"):
             assert word not in entry, f"{word!r} in the hook entry"
@@ -2410,14 +2522,18 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
         # `shard-report` (tests Q2) is the shards' union proof; the shard legs are
         # `test (<py>, <k>)` and are aggregated by `gate`, never required by name.
         # `verify-red` (#1074) is advisory: never in `gate`'s needs.
+        # `real-kb-walk` (#2331) is the full real-kb walk the shards used to
+        # run in the merge queue; `gate` needs it so the queue still checks it.
         assert ci["jobs"]["gate"]["needs"] == [
             "changes",
             "kb",
             "lock",
             "lint",
+            "pins",
             "test",
             "shard-report",
             "frontend",
+            "real-kb-walk",
         ]
         assert "name" not in ci["jobs"]["test"], "`test (<python>)` is the matrix leg's name"
         assert "name" not in ci["jobs"]["gate"], "`gate` is looked up by exact name"
@@ -2512,23 +2628,34 @@ class TestTheTestJobIsShardedAndProvesItRanEverything:
         assert len(ran) == 10 and len(set(ran)) == 10
 
     def test_the_lint_and_pr_hygiene_steps_run_once_per_interpreter(self, ci):
+        # #2113: circular-import and KB-validation steps moved from shard 1 of
+        # `test` to the unsharded `pins` job (once per interpreter).
+        assert "shard" not in ci["jobs"]["pins"]["strategy"]["matrix"]
+        pins_names = [str(s.get("name", "")) for s in ci["jobs"]["pins"]["steps"]]
+        assert "Check for circular imports" in pins_names
+        assert "Validate KB entries" in pins_names
         for step in ci["jobs"]["test"]["steps"]:
             name = str(step.get("name", ""))
-            if name.startswith(("Lint with ruff", "Check for circular", "Validate KB")):
-                assert "matrix.shard == 1" in str(step["if"]), name
+            assert not name.startswith(("Lint with ruff", "Check for circular", "Validate KB")), (
+                name
+            )
 
     def test_shard_report_is_part_of_the_gate_and_runs_after_the_shards(self, ci):
         job = ci["jobs"]["shard-report"]
-        assert {"test", "collect"} <= set(job["needs"])
+        assert {"pins", "test", "collect"} <= set(job["needs"])
         assert "shard-report" in ci["jobs"]["gate"]["needs"]
         # The proof cannot be switched off or narrowed by a later edit:
         step = next(
             s for s in job["steps"] if "check_shard_union.py check" in str(s.get("run", ""))
         )
         assert "--shards 3" in step["run"]
+        assert "--with-pins" in step["run"]
         assert "|| true" not in step["run"], "a swallowed exit status is no proof"
         assert "continue-on-error" not in step and "continue-on-error" not in job
-        assert str(step["if"]).strip() == "${{ needs.test.result == 'success' }}"
+        assert (
+            str(step["if"]).strip()
+            == "${{ needs.test.result == 'success' && needs.pins.result == 'success' }}"
+        )
         assert str(job["if"]).strip() == "${{ !cancelled() && needs.test.result != 'skipped' }}"
 
     def test_the_collection_count_uses_the_shards_selection(self, ci):

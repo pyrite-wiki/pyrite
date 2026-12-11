@@ -14,11 +14,15 @@ on a tree without the change these tests fail on the missing `match`.
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 import pytest
 
-pytest.importorskip("sentence_transformers")
+# find_spec, not importorskip: importing sentence-transformers imports torch
+# in every xdist worker at collection (#2106). The model loads in the fixture.
+if importlib.util.find_spec("sentence_transformers") is None:
+    pytest.skip("sentence-transformers is not installed", allow_module_level=True)
 
 from pyrite.config import KBConfig, PyriteConfig, Settings  # noqa: E402
 from pyrite.server.mcp_server import PyriteMCPServer  # noqa: E402

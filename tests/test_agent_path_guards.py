@@ -34,6 +34,7 @@ OWNED_PATHS = [
     "scripts/known-cloud-failures.json",
     "conftest.py",
     "tests/conftest.py",
+    "tests/pins_surface.py",
     "extensions/software-kb/tests/conftest.py",
     ".pre-commit-config.yaml",
     ".vscode/tasks.json",

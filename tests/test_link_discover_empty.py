@@ -56,93 +56,97 @@ class _StubModel:
 
 
 @pytest.fixture
-def env(monkeypatch):
+def env(monkeypatch, tmp_path):
     import pyrite.services.embedding_service as es
+    from tests._world import build_world
 
     monkeypatch.setattr(es, "is_available", lambda: True)
     monkeypatch.setattr(es, "_load_model", lambda name: _StubModel())
     monkeypatch.setattr(es, "_MODEL_CACHE", {})
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        kbs = []
-        for name in ("kb-a", "kb-b", "kb-c"):
-            (tmp / name).mkdir()
-            kbs.append(KBConfig(name=name, path=tmp / name, kb_type=KBType.GENERIC))
-        config = PyriteConfig(knowledge_bases=kbs, settings=Settings(index_path=tmp / "index.db"))
-        db = PyriteDB(tmp / "index.db")
-        if not db.vec_available:
-            db.close()
-            pytest.skip("sqlite-vec not available")
-        svc = KBService(config, db)
+    kbs = []
+    for name in ("kb-a", "kb-b", "kb-c"):
+        (tmp_path / name).mkdir()
+        kbs.append(KBConfig(name=name, path=tmp_path / name, kb_type=KBType.GENERIC))
+    world = build_world(tmp_path, kbs=kbs)
+    config, db = world.config, world.db
+    if not db.vec_available:
+        world.close()
+        pytest.skip("sqlite-vec not available")
+    svc = KBService(config, db)
 
-        # Sources. The second has no body and no summary: it still gets
-        # suggestions (the exclusion is of candidates, never of the source).
+    # Sources. The second has no body and no summary: it still gets
+    # suggestions (the exclusion is of candidates, never of the source).
+    svc.create_entry(
+        "kb-a",
+        "palantir-source",
+        "Palantir contract analysis",
+        "note",
+        body="An analysis of the Palantir contract and its terms.",
+        tags=["palantir"],
+    )
+    svc.create_entry(
+        "kb-a", "empty-source", "Palantir contract analysis", "note", tags=["palantir"]
+    )
+
+    # kb-b: three title-only stubs that outrank three notes with bodies
+    # (short documents win on BM25), and one blank-body entry.
+    for i, title in enumerate(
+        ["Palantir contract", "Palantir contract analysis", "Contract Palantir"], 1
+    ):
+        svc.create_entry("kb-b", f"stub-{i}", title, "note")
+    for i in (1, 2, 3):
         svc.create_entry(
-            "kb-a",
-            "palantir-source",
-            "Palantir contract analysis",
+            "kb-b",
+            f"note-{i}",
+            f"Reading notes {i}",
             "note",
-            body="An analysis of the Palantir contract and its terms.",
-            tags=["palantir"],
+            body=(
+                "Notes on the Palantir contract: the contract covers analysis of "
+                "data held by agencies, with renewal terms and audit clauses. " * 3
+            ),
         )
-        svc.create_entry(
-            "kb-a", "empty-source", "Palantir contract analysis", "note", tags=["palantir"]
-        )
+    # Whitespace only, written to the index as is (a file edit by hand).
+    db.upsert_entry(
+        {
+            "id": "blank-body",
+            "kb_name": "kb-b",
+            "entry_type": "note",
+            "title": "Palantir contract analysis",
+            "body": " \n\t  \n",
+            "summary": "  ",
+            "tags": ["palantir"],
+            "sources": [],
+            "links": [],
+        }
+    )
 
-        # kb-b: three title-only stubs that outrank three notes with bodies
-        # (short documents win on BM25), and one blank-body entry.
-        for i, title in enumerate(
-            ["Palantir contract", "Palantir contract analysis", "Contract Palantir"], 1
-        ):
-            svc.create_entry("kb-b", f"stub-{i}", title, "note")
-        for i in (1, 2, 3):
-            svc.create_entry(
-                "kb-b",
-                f"note-{i}",
-                f"Reading notes {i}",
-                "note",
-                body=(
-                    "Notes on the Palantir contract: the contract covers analysis of "
-                    "data held by agencies, with renewal terms and audit clauses. " * 3
-                ),
-            )
-        # Whitespace only, written to the index as is (a file edit by hand).
-        db.upsert_entry(
-            {
-                "id": "blank-body",
-                "kb_name": "kb-b",
-                "entry_type": "note",
-                "title": "Palantir contract analysis",
-                "body": " \n\t  \n",
-                "summary": "  ",
-                "tags": ["palantir"],
-                "sources": [],
-                "links": [],
-            }
-        )
+    # kb-c: a summary and no body (kept), and a stub (left out).
+    svc.create_entry(
+        "kb-c",
+        "summary-only",
+        "Palantir contract",
+        "note",
+        summary="What the Palantir contract covers",
+    )
+    svc.create_entry("kb-c", "stub-c", "Palantir contract analysis", "note")
 
-        # kb-c: a summary and no body (kept), and a stub (left out).
-        svc.create_entry(
-            "kb-c",
-            "summary-only",
-            "Palantir contract",
-            "note",
-            summary="What the Palantir contract covers",
-        )
-        svc.create_entry("kb-c", "stub-c", "Palantir contract analysis", "note")
+    from pyrite.services.embedding_service import EmbeddingService
 
-        from pyrite.services.embedding_service import EmbeddingService
+    embedder = EmbeddingService(db)
+    for kb in ("kb-a", "kb-b", "kb-c"):
+        for row in db.list_entries(kb_name=kb, limit=100):
+            db.backend.upsert_embedding(row["id"], kb, embedder.embed_text(row["title"]))
 
-        embedder = EmbeddingService(db)
-        for kb in ("kb-a", "kb-b", "kb-c"):
-            for row in db.list_entries(kb_name=kb, limit=100):
-                db.backend.upsert_embedding(row["id"], kb, embedder.embed_text(row["title"]))
-
-        # The CLI opens its own db from the config; hand it this one.
-        monkeypatch.setattr("pyrite.cli.link_commands.get_config_and_db", lambda: (config, db))
-        db.close = lambda: None
-        yield {"config": config, "db": db}
+    # The CLI opens its own db from the config; hand it this one.
+    monkeypatch.setattr("pyrite.cli.link_commands.get_config_and_db", lambda: (config, db))
+    real_close = db.close
+    db.close = lambda: None
+    try:
+        yield {"config": config, "db": db, "client": world.client}
+    finally:
+        db.close = real_close
+        world.close()
 
 
 def _ids(rows, key="id"):
@@ -320,14 +324,7 @@ class TestMCP:
 class TestREST:
     @pytest.fixture
     def client(self, env):
-        from starlette.testclient import TestClient
-
-        from pyrite.server.api import create_app, get_config, get_db
-
-        api = create_app(env["config"])
-        api.dependency_overrides[get_config] = lambda: env["config"]
-        api.dependency_overrides[get_db] = lambda: env["db"]
-        return TestClient(api)
+        return env["client"]
 
     def test_discover_neighbors(self, client):
         params = {
@@ -419,14 +416,7 @@ class TestBlankKbNeighbours:
 
     @pytest.mark.parametrize("blank", ["", "   "])
     def test_rest(self, env, blank):
-        from starlette.testclient import TestClient
-
-        from pyrite.server.api import create_app, get_config, get_db
-
-        api = create_app(env["config"])
-        api.dependency_overrides[get_config] = lambda: env["config"]
-        api.dependency_overrides[get_db] = lambda: env["db"]
-        r = TestClient(api).get(
+        r = env["client"].get(
             "/api/links/discover-neighbors",
             params={"entry_id": self.SOURCE, "kb": blank, "mode": "keyword"},
         )
