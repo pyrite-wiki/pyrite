@@ -8,11 +8,14 @@ For write operations: pyrite
 For read-only operations: pyrite-read
 """
 
+import secrets
 from pathlib import Path
 
 import typer
+from rich.console import Console
 
-from pyrite.cli.output import cli_console, markup_line, path_line
+from pyrite.cli.outcome import Outcome
+from pyrite.cli.output import OUTPUT_FORMAT, cli_console, literal, markup_line, path_line
 
 from .cli.context import require_kb
 from .config import (
@@ -58,6 +61,7 @@ repo_app = typer.Typer(help="Repository collaboration")
 auth_app = typer.Typer(help="Authentication (GitHub OAuth)")
 config_app = typer.Typer(help="Configuration management")
 user_app = typer.Typer(help="Web users (auth-enabled servers)")
+api_key_app = typer.Typer(help="API keys for this server's config")
 
 app.add_typer(kb_app, name="kb")
 app.add_typer(index_app, name="index")
@@ -65,6 +69,7 @@ app.add_typer(repo_app, name="repo")
 app.add_typer(auth_app, name="auth")
 app.add_typer(config_app, name="config")
 app.add_typer(user_app, name="user")
+app.add_typer(api_key_app, name="api-key")
 
 
 # =============================================================================
@@ -752,6 +757,57 @@ def user_create(
             console.print(f"[red]Error:[/red] {e}")
             raise typer.Exit(1) from None
     console.print(f"[green]Created user[/green] {user['username']} (role: {user['role']})")
+
+# =============================================================================
+# API keys
+# =============================================================================
+
+
+def _role_choice(value: str) -> str:
+    """Refuse a role outside the ladder as a usage error (exit 2)."""
+    from .services.access_policy import ROLES
+
+    if value not in ROLES:
+        raise typer.BadParameter(f"{value!r} is not one of {', '.join(ROLES)}")
+    return value
+
+
+@api_key_app.command("create")
+def api_key_create(
+    role: str = typer.Option(
+        "read",
+        "--role",
+        "-r",
+        callback=_role_choice,
+        help="Role granted to the key: read, write or admin",
+    ),
+    label: str = typer.Option("", "--label", help="Label stored beside the key"),
+    output_format: str = OUTPUT_FORMAT,
+):
+    """Generate an API key and print the `api_keys:` entry for it.
+
+    The key is printed once and not stored; only its SHA-256 digest goes into
+    the config. Paste the printed entry under `settings.api_keys`:
+
+        pyrite-admin api-key create --role admin --label "Deploy"
+    """
+    from .services.access_policy import hash_api_key
+
+    key = secrets.token_urlsafe(32)
+    key_hash = hash_api_key(key)
+
+    def show(console: Console, data: dict) -> None:
+        console.print(literal("API key (shown once, it will not be shown again):"))
+        console.print(literal(data["key"]))
+        console.print(literal("Paste this under `api_keys:` in config.yaml:"))
+        console.print(literal(f"- key_hash: {data['key_hash']}"))
+        console.print(literal(f"  role: {data['role']}"))
+        console.print(literal(f"  label: {data['label']}"))
+
+    return Outcome.done(
+        {"key": key, "key_hash": key_hash, "role": role, "label": label},
+        rich=show,
+    )
 
 
 def main():
