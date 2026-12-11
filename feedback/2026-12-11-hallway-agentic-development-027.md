@@ -13,7 +13,7 @@
 | **Act 1.1** `pip install` (`pyrite[server,cli]` + `pyrite-software-kb` @ `v0.27.0`) | 58 s (42 s + 16 s) | — | Installed cleanly into fresh Python 3.13.18 venv; `pyrite --version` printed `0.27.0`. |
 | **Act 1.2** `git clone --branch 2.2.0 --depth 1 pallets/itsdangerous` | 7 s | — | Cloned at tag `2.2.0` (`096c8d4`, detached HEAD, 1 commit). Printed `warning: refs/tags/2.2.0 ... is not a commit!`. |
 | **Act 1.3** `pyrite init -t software -p ./kb --name itsdangerous` | ~1 s | — | Created `kb/kb.yaml` and printed `agent_instructions.block`; `git status` showed only `?? kb/kb.yaml`. |
-| **Act 1.4** `pyrite orient -k itsdangerous --detail brief` | ~1 s | — | **Contradicted page JSON** (`"kb": "itsdangerous"` string + 14,302-byte schema/software output; `"name": "itsdangerous"`, `"entry_types"`, and `"outcome": "done"` absent — see Release blockers & #2365). |
+| **Act 1.4** `pyrite orient -k itsdangerous --detail brief` | ~1 s | — | **Contradicted page JSON** (`"kb": "itsdangerous"` string + 14,302-byte schema/software output; `"name": "itsdangerous"`, `"entry_types"`, and `"outcome": "done"` absent — see Page contradictions found on the release & #2365). |
 | **Act 1.5** Clone skills into `.claude/skills/` + write `AGENTS.md` | 15 s | — | Full unshallow `git clone` of Pyrite (30,614 objects, 25.62 MiB) into `/tmp/pyrite-src`; copied 3 skills and wrote `AGENTS.md` from `init`'s `agent_instructions.block` (#2365). |
 | **Act 2.1** Bootstrap agent session (fresh session, `gemini-4-neon-high`, 27 turns / 43 tool calls) | 4 m 37 s (277 s) | 127,467 / 1,720,530 / 22,786 (**150,253** non-cached; 1,870,783 total) | Created `signer-core`, `timed-serialization`, `adr-0001`, `adr-0002`, `fallback-signer-verification`, `url-safe-compression-threshold`. Detours: `README.rst` missing (`README.md` used), shallow clone had 1 commit, initial `qa validate` flagged all 6 entries for missing tags (agent ran 6 `pyrite update --tags` calls), leaving 2 `has no outgoing links` warnings on ADRs (#2363, #2365). |
 | **Act 2.2** `git status`, `pyrite search "TimestampSigner"`, `pyrite backlinks adr-0001` | 1 s | — | `git status --short -uall kb/` showed all 7 files. `search` ranked `adr-0001` #1 (count 3: `adr-0001`, `timed-serialization`, `url-safe-compression-threshold`). `backlinks adr-0001` returned both `timed-serialization` (`implemented_by`) and `url-safe-compression-threshold` (`tracked_by`). |
@@ -47,7 +47,7 @@ Target from #1868: **8 aha moments visible by the end of Act 3.**
 | 6 | 3 | `sw context-for-item` hands agent ADRs and components in one call | **Partial** | Returned `adr-0002` (200-char preview), but `components: []` because Act 2 omitted the item->component link (#2365, #1863). |
 | 7 | 3 | `sw claim` twice refuses the second claim | **Yes** | Exit 1 with exact error while `in_progress`. (Caveat: `sw claim` while in `review` overwrites `assignee`, #2364.) |
 | 8 | 3 | `sw log` writes decisions/rejected/open questions; `sw submit` moves to review | **Yes** | Created `work_log` file linked via `session_for` and moved item to `review`. (`qa validate` warns it has no tags, #2363.) |
-| 9 | 4 | Second agent reviews; review is in the KB and in `git diff` | **Partial (blocker)** | Reviewer approved and set `status: done`, but the review record is SQLite-only and lost on clone (#2362). |
+| 9 | 4 | Second agent reviews; review is in the KB and in `git diff` | **Partial (contradiction)** | Reviewer approved and set `status: done`, but the review record is SQLite-only and lost on clone (#2362). |
 | 10 | 5 | Teammate clone `kb discover --add` gives the same answers | **Yes (files)** | Kept `type: software`, indexed 7 entries, search matched; SQLite-only review missing (#2362). |
 | 11 | 5 | `mcp-setup --project` writes `.mcp.json` | **Partial** | `--project` wrote `.mcp.json`; bare `pyrite mcp-setup` exited 1 without Claude installed (#2365). |
 | 12 | 5 | Second `task` tracker beside software KB | **Yes** | `init -t task`, `task create`, and `task list` worked in <1 s. |
@@ -56,7 +56,9 @@ Target from #1868: **8 aha moments visible by the end of Act 3.**
 
 ---
 
-## Release blockers (outputs contradicting the page)
+## Page contradictions found on the release
+
+`v0.27.0` is already tagged; these three steps produced outputs that contradicted the page and are tracked for 0.27.1:
 
 1. **Act 1 Step 4 (`pyrite orient -k itsdangerous --detail brief`, lines 89–106) — #2365.**
    - The page shows `{"kb": {"name": "itsdangerous", "type": "software", "entry_count": 0}, "entry_types": {...}, "outcome": "done"}` and `<!-- runner: expect-text "name": "itsdangerous" -->`.
@@ -75,21 +77,21 @@ Target from #1868: **8 aha moments visible by the end of Act 3.**
 - **Expected:** Compact brief JSON matching lines 92–106 of the tutorial.
 - **Got:** 14,302 bytes (17,439 bytes after seeding) with `"kb": "itsdangerous"`, full `schema`, `operational_contracts`, and `software` blocks; truncated in agent tool output.
 - **Would have helped:** Update the page's JSON block and `expect-text` directive; tighten `--detail brief` schema output.
-- **Severity:** lost time (release blocker for tutorial accuracy). **Tracked:** #2365, #1865.
+- **Severity:** lost time (page contradiction). **Tracked:** #2365, #1865.
 
 **Friction 2 — `sw review` does not persist review records into `kb/` files.**
 - **Command:** `pyrite sw review fallback-signer-verification -k itsdangerous --outcome approved --reviewer agent:reviewer-1 --feedback "..."` followed by teammate clone + `pyrite kb discover --add`.
 - **Expected:** Review verdict and feedback stored in `kb/` and visible after cloning.
 - **Got:** Only `status: done` was written to Markdown; `reviews` became `[]` in the teammate clone.
 - **Would have helped:** Write reviews into `kb/` (frontmatter or review entry file) and index them on `discover`/`sync`.
-- **Severity:** lost time (release blocker for #1868 Payoff 9). **Tracked:** #2362.
+- **Severity:** lost time (page contradiction for #1868 Payoff 9). **Tracked:** #2362.
 
 **Friction 3 — Act 2 prompt omits backlog-item -> component link; Act 3 & `session-start` tell readers to use `backlinks <component>` to find ADRs.**
 - **Command:** `pyrite sw pull-next`, `pyrite sw context-for-item fallback-signer-verification`, `pyrite backlinks signer-core`.
 - **Expected:** `component_count: 1`, `signer-core` in `context-for-item`, ADRs/item in `backlinks signer-core`.
 - **Got:** `component_count: 0`, `components: []`, `backlinks signer-core` returned `total: 0` (ADRs were in `outlinks` of `pyrite get signer-core`).
 - **Would have helped:** Instruct linking backlog items to affected components in Act 2, update Act 3 & `session-start/SKILL.md` to inspect `outlinks` on `pyrite get <component>`, and add 2-hop component/ADR traversal in `context-for-item`.
-- **Severity:** slowed (release blocker for tutorial accuracy). **Tracked:** #2365, #1863 (comment).
+- **Severity:** slowed (page contradiction). **Tracked:** #2365, #1863 (comment).
 
 **Friction 4 — `sw log` vs `qa validate` self-contradiction, missing `--tags` in bootstrap skill, and ADRs flagged for no outgoing links.**
 - **Command:** `pyrite sw log ...` then `pyrite qa validate itsdangerous`.
