@@ -4880,6 +4880,7 @@
   "GET /api/search | global_user | no-default-role-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"
@@ -4920,6 +4921,7 @@
   "GET /api/search | global_user | readable-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"

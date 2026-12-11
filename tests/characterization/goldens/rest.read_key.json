@@ -6365,6 +6365,7 @@
   "GET /api/search | read_key | no-default-role-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"
@@ -6393,6 +6394,7 @@
   "GET /api/search | read_key | private-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"
@@ -6421,6 +6423,7 @@
   "GET /api/search | read_key | readable-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"

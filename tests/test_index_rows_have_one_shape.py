@@ -594,6 +594,7 @@ BACKEND_NOT_ROWS = {
     "upsert_entry": "write",
     "delete_entry": "write",
     "count_entries": "a count",
+    "get_tags_for_entries": "tag names by entry key, no entry rows (#1986)",
     "get_distinct_types": "type names",
     "get_entries_for_indexing": "the indexer's id/path/hash projection, no metadata",
     "upsert_embedding": "write",

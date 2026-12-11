@@ -692,7 +692,7 @@ class TestMcpContract:
 # 6. The shape of a search response (#668)
 # ---------------------------------------------------------------------------
 
-_ENVELOPE = {"query", "count", "results"}
+_ENVELOPE = {"query", "count", "results", "has_more"}
 _VERDICT = {"match", "match_basis", "legs_run", "searched"}
 
 
@@ -723,7 +723,7 @@ class TestResponseShape:
         rest = rest_api_env["client"].get("/api/search", params={"q": "immigration"}).json()
         assert set(rest) == expected
         mcp = mcp_server._dispatch_tool("kb_search", {"query": "immigration", "mode": "keyword"})
-        assert set(mcp) == expected | {"has_more"}
+        assert set(mcp) == expected
 
     @pytest.mark.cli
     def test_a_semantic_search_with_nothing_embedded(self, rest_api_env, mcp_server):
@@ -740,7 +740,7 @@ class TestResponseShape:
             ),
         }
         for surface, payload in payloads.items():
-            assert set(payload) - {"has_more"} == expected, surface
+            assert set(payload) == expected, surface
             # Not `none`: nothing was searched, and `legs` says so as a fact.
             assert payload["match"] == "weak" and payload["results"] == [], surface
             assert payload["legs_run"] == [], surface
@@ -763,6 +763,7 @@ class TestResponseShape:
         )
         assert set(response) == {
             "results",
+            "has_more",
             "match",
             "match_basis",
             "legs_run",
@@ -827,7 +828,7 @@ class TestResponseShape:
 _OLD_ROW_KEYS = {
     "id", "kb_name", "entry_type", "title", "summary", "file_path", "date",
     "importance", "status", "location", "lifecycle", "metadata", "created_at",
-    "updated_at", "indexed_at", "created_by", "modified_by", "snippet", "rank",
+    "updated_at", "indexed_at", "created_by", "modified_by", "snippet", "rank", "tags",
 }  # fmt: skip
 _LEAN_KEYWORD = {"id", "kb_name", "entry_type", "title", "snippet", "rank"}
 _VERDICT_KEYS = {"query", "count", "match", "match_basis", "legs_run", "searched", "keyword_match"}

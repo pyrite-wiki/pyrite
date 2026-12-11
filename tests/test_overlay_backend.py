@@ -1030,3 +1030,62 @@ class TestOverlaySemanticTombstones:
             assert [r["id"] for r in rows] == ["k"]
         finally:
             diff_db.close()
+
+
+class TestOverlayTags:
+    """`get_tags_for_entries` follows the rule `get_entries` does (#1986): the
+    diff's entry wins, tags included; any other key reads main; a tombstoned
+    main entry has none."""
+
+    @pytest.fixture
+    def dbs(self, tmp_path):
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        _insert_entry(main_db, "both", "test", "Main", tags=["from-main"])
+        _insert_entry(main_db, "stripped", "test", "Main", tags=["from-main"])
+        _insert_entry(main_db, "main-only", "test", "Main", tags=["m1", "m2"])
+        _insert_entry(main_db, "gone", "test", "Gone", tags=["from-main"])
+        _insert_entry(diff_db, "both", "test", "Diff", tags=["from-diff"])
+        _insert_entry(diff_db, "stripped", "test", "Diff", tags=[])
+        _insert_entry(diff_db, "diff-only", "test", "Diff", tags=["d1"])
+        overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+        yield main_db, diff_db, overlay
+        main_db.close()
+        diff_db.close()
+
+    def test_diff_tags_win_main_fills_the_rest(self, dbs):
+        _main, _diff, overlay = dbs
+        keys = [
+            ("both", "test"),
+            ("main-only", "test"),
+            ("diff-only", "test"),
+            ("ghost", "test"),
+        ]
+        tags = overlay.get_tags_for_entries(keys)
+        assert set(tags) == set(keys)
+        assert tags[("both", "test")] == ["from-diff"]
+        assert sorted(tags[("main-only", "test")]) == ["m1", "m2"]
+        assert tags[("diff-only", "test")] == ["d1"]
+        assert tags[("ghost", "test")] == []
+
+    def test_an_entry_whose_tags_were_all_removed_in_the_diff_has_none(self, dbs):
+        _main, _diff, overlay = dbs
+        assert overlay.get_tags_for_entries([("stripped", "test")]) == {("stripped", "test"): []}
+        # The same rule `get_entries` follows: the diff's row is the entry.
+        row = overlay.get_entries([("stripped", "test")])[0]
+        assert row["title"] == "Diff"
+
+    def test_a_tombstoned_main_entry_has_no_tags(self, dbs):
+        _main, _diff, overlay = dbs
+        overlay.delete_entry("gone", "test")
+        assert overlay.get_entries([("gone", "test")]) == []
+        assert overlay.get_tags_for_entries([("gone", "test")]) == {("gone", "test"): []}
+
+    def test_a_reupserted_entry_is_not_tombstoned(self, dbs):
+        _main, diff, overlay = dbs
+        overlay.delete_entry("gone", "test")
+        _insert_entry(diff, "gone", "test", "Back", tags=["back"])
+        assert overlay.get_tags_for_entries([("gone", "test")]) == {("gone", "test"): ["back"]}
+
+    def test_no_keys(self, dbs):
+        assert dbs[2].get_tags_for_entries([]) == {}

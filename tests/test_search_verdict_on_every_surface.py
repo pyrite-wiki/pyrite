@@ -247,7 +247,7 @@ class TestOneVerdictOnEverySurface:
             assert payload["match"] == "strong" and payload["keyword_match"] == "all_terms"
             assert "warnings" not in payload, surface
         assert list(payloads["cli"])[:3] == ["query", "count", "results"]
-        assert "has_more" in payloads["mcp"] and "has_more" not in payloads["cli"]
+        assert all("has_more" in payload for payload in payloads.values())
 
 
 class TestEverySearchSaysWhatItSearched:

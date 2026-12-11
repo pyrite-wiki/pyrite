@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from ...arguments import SEARCH_LIMIT
+from ...arguments import SEARCH_LIMIT, SEARCH_OFFSET
 from ...exceptions import ValidationError, public_text
 from ...services.access_policy import KB, Action, ReadScope
 from ...services.kb_service import KBService
@@ -41,6 +41,15 @@ def search(
     date_from: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     date_to: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     limit: int = Query(20, **query_bounds(SEARCH_LIMIT)),
+    offset: int = Query(
+        0,
+        **query_bounds(SEARCH_OFFSET),
+        description=(
+            "Rows to skip; same meaning as MCP kb_search's offset. The response's "
+            "has_more says whether the page was full; it is always false with group_by_kb, "
+            "which cannot be paged."
+        ),
+    ),
     mode: str = Query("keyword", description="Search mode: keyword, semantic, hybrid"),
     expand: bool = Query(False, description="Use AI query expansion for additional search terms"),
     include_body: bool = Query(
@@ -85,6 +94,14 @@ def search(
             },
         )
 
+    if group_by_kb and offset:
+        # Grouping interleaves each KB's best rows, so there is no row N to
+        # start at: refuse the pair rather than answer page 1 (#1986).
+        _, content = error_response(
+            ValidationError("offset cannot be combined with group_by_kb; drop one of them")
+        )
+        return JSONResponse(status_code=400, content=content)
+
     tag_list = tags.split(",") if tags else None
     # Anything the search could not do as asked (today: a filter a backend's
     # vector leg cannot honour). Omitted from the response when empty -- see the
@@ -112,6 +129,7 @@ def search(
             date_from=date_from,
             date_to=date_to,
             limit=fetch_limit,
+            offset=offset,
             mode=mode,
             expand=expand,
             warnings=warnings,
@@ -147,7 +165,12 @@ def search(
                         exhausted.append(k)
                 for k in exhausted:
                     del remaining[k]
-            results = grouped[:limit]
+            shown = grouped[:limit]
+            # A grouped answer has no next page: `offset` is refused with it, so a
+            # true `has_more` would promise a page the caller cannot ask for.
+            # Rows grouping left out are not a page; drop `group_by_kb` to page.
+            response["has_more"] = False
+            results = shown
             # The flag was derived from every fetched row; grouping just
             # dropped some of them, so narrow it to the rows kept.
             search_svc.narrow_body_truncated_to(response, results)
