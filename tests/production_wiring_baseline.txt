@@ -38,7 +38,6 @@ get_db 1 tests/test_one_name_per_field.py
 get_db 1 tests/test_orient_is_true_as_the_first_call.py
 get_db 1 tests/test_performance.py
 get_db 1 tests/test_private_kb_read_scoping.py
-get_db 1 tests/test_qa_api.py
 get_db 1 tests/test_read_shaping_parity.py
 get_db 4 tests/test_reader_reads_where_the_writer_writes.py
 get_db 1 tests/test_repo_kb_authorization.py
