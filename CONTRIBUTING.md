@@ -1029,3 +1029,35 @@ Review and include the resulting `.mypy-baseline.json` in the release PR.
 A crash or any per-file rise refuses the update: fix those errors instead of
 using `--allow-increase`. Normal PR/push runs still compare with their actual
 base commit, so refreshing this fallback never hides a regression in a PR.
+
+### Hallway check of the flagship tutorial before each release
+
+`scripts/release.py` runs the deterministic blocks of
+`docs/tutorials/a-wiki-in-20-minutes.md`, but cannot exercise the agent prompts.
+Run the manual hallway check:
+
+- **When:** before each minor release, and on weekly patch trains (such as
+  `0.27.1`, `0.27.2`) whenever `docs/tutorials/a-wiki-in-20-minutes.md` or the
+  research skills under `.claude/skills/kb-research-worker/` and
+  `.claude/skills/kb-research-conductor/` changed since the last record.
+- **Starting state:** a fresh working folder (`wiki-tutorial/`), a fresh Python
+  3.11+ virtual environment installed with the page's own `pip install` line,
+  and an isolated `HOME` (plus `PYRITE_CONFIG_DIR` and `PYRITE_DATA_DIR`),
+  following the page literally from top to bottom.
+- **Agent prompts:** name the coding agent and model used, and paste the page's
+  own `text` prompt blocks in order without hand-tuning them.
+- **Record:** copy `feedback/TEMPLATE-hallway-flagship-tutorial.md` to
+  `feedback/YYYY-MM-DD-hallway-flagship-tutorial-<version>.md`, fill in wall
+  time, attention time, matched/differed, agent tokens/cost, permission prompts,
+  entries written, bounded-loop stats, a redacted transcript summary, and
+  one-line candidate issues for each friction. Commit the record in its own
+  commit (per `feedback/README.md`).
+- **Update the page:** update the **How long it takes** paragraph on
+  `docs/tutorials/a-wiki-in-20-minutes.md` with the measured wall times and cite
+  the new record by date (keep the tutorial page agent-neutral; leave model and
+  token details in the `feedback/` record).
+
+`scripts/release.py --dry-run` checks whether the latest commit touching the
+page or research skills is an ancestor of (or the same commit as) the latest
+dated `feedback/YYYY-MM-DD-hallway-flagship-tutorial*.md` record, and prints a
+reminder (never a gate) when the record is missing, unknown, or stale.
