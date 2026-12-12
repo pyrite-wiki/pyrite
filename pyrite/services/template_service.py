@@ -77,7 +77,7 @@ class TemplateService:
         if isinstance(split, Frontmatter):
             try:
                 frontmatter = safe_load_bounded(split.text) or {}
-            except yaml.YAMLError as e:
+            except (yaml.YAMLError, ValueError, RecursionError) as e:
                 raise FrontmatterError(
                     f"Template {path.name}: invalid YAML frontmatter: {outside_text(e)}"
                 ) from e
