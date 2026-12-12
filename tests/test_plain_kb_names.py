@@ -222,6 +222,54 @@ def test_cli_init_refuses_a_non_plain_name(world):
     assert _config(world).get_kb("a/b") is None
 
 
+def test_cli_init_rerun_on_an_existing_non_plain_named_kb_reports_exists(tmp_path):
+    """A KB hand-written as `My Notes` keeps answering `exists` (#2287).
+
+    The name check runs after the `kb.yaml` early return, so re-running init
+    on an existing KB never turns a working KB into `INVALID_KB_NAME`.
+    """
+    kb_path = tmp_path / "My Notes"
+    world = build_world(
+        tmp_path / "world",
+        kbs=[KBConfig(name="My Notes", path=kb_path, kb_type="generic")],
+        rest=False,
+    )
+    try:
+        (kb_path / "kb.yaml").write_text("name: My Notes\nkb_type: generic\n", encoding="utf-8")
+        result = world.cli("init", "--path", str(kb_path), "--template", "empty")
+    finally:
+        world.close()
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["status"] == "exists"
+    assert payload["name"] == "My Notes"
+    assert "INVALID_KB_NAME" not in result.output
+
+
+def test_cli_init_non_plain_name_with_json_format_refuses_as_json(world):
+    """`--format json` must format the refusal, not fall back to rich."""
+    target = world.root / "json-target"
+
+    result = world.cli(
+        "init",
+        "--path",
+        str(target),
+        "--template",
+        "empty",
+        "--name",
+        "a/b",
+        "--format",
+        "json",
+    )
+
+    assert result.exit_code != 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["error_code"] == "INVALID_KB_NAME"
+    assert PLAIN_KB_NAME_RULE in payload["error"]
+    assert not target.exists()
+
+
 def _discoverable(root):
     """A repository holding one plain KB and one named `My Notes`."""
     good = root / "good"
