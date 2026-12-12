@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/svelte';
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn(), afterNavigate: vi.fn() }));
 // jsdom has no Web Animations API; transition timing is outside this regression.
 vi.mock('svelte/transition', () => ({ fade: () => ({ duration: 0 }) }));
 vi.mock('$app/state', async () => {

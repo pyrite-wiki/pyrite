@@ -5,6 +5,7 @@ vi.mock('$lib/api/client', async (importOriginal) => ({
 	api: {
 		listEntries: vi.fn(),
 		getEntry: vi.fn(),
+		getEntryHash: vi.fn(),
 		updateEntry: vi.fn()
 	}
 }));
@@ -43,7 +44,7 @@ const sampleEntry = {
 };
 
 beforeEach(() => {
-	vi.clearAllMocks();
+	vi.resetAllMocks();
 	entryStore.entries = [];
 	entryStore.current = null;
 	entryStore.total = 0;
@@ -56,6 +57,8 @@ beforeEach(() => {
 	entryStore.ambiguousKbs = null;
 	entryStore.recent = [];
 	entryStore.dirty = false;
+	entryStore.draft = undefined;
+	entryStore.changedElsewhere = false;
 });
 
 describe('EntryStore', () => {
@@ -244,7 +247,140 @@ describe('EntryStore', () => {
 		});
 	});
 
+	describe('onRemoteUpdate', () => {
+		const event = { entry_id: sampleEntry.id, kb_name: sampleEntry.kb_name };
+
+		it.each([
+			['clean', event, false, 'reloaded'],
+			['dirty', event, true, 'conflict'],
+			['another entry', { ...event, entry_id: 'other' }, true, 'ignored'],
+			['another KB', { ...event, kb_name: 'other' }, false, 'ignored']
+		] as const)('%s', async (_, update, dirty, expected) => {
+			entryStore.current = { ...sampleEntry, content_hash: 'base' };
+			if (dirty) entryStore.markDirty('draft');
+			const original = entryStore.current;
+			mockGetEntry.mockResolvedValueOnce({ ...sampleEntry, body: 'remote' });
+			vi.mocked(api.getEntryHash).mockResolvedValueOnce('new');
+
+			expect(await entryStore.onRemoteUpdate(update)).toBe(expected);
+			expect(mockGetEntry).toHaveBeenCalledTimes(expected === 'reloaded' ? 1 : 0);
+			expect(api.getEntryHash).toHaveBeenCalledTimes(expected === 'conflict' ? 1 : 0);
+			if (expected === 'reloaded') expect(entryStore.current?.body).toBe('remote');
+			else expect(entryStore.current).toBe(original);
+			expect(entryStore.dirty).toBe(dirty);
+			expect(entryStore.changedElsewhere).toBe(expected === 'conflict');
+		});
+
+		it('leaves the next draft alone when our own save notification arrives late', async () => {
+			entryStore.current = { ...sampleEntry, content_hash: 'saved' };
+			entryStore.markDirty('next draft');
+			vi.mocked(api.getEntryHash).mockResolvedValueOnce('saved');
+			expect(await entryStore.onRemoteUpdate(event)).toBe('ignored');
+			expect(entryStore.changedElsewhere).toBe(false);
+			expect(entryStore.draft).toBe('next draft');
+			expect(mockGetEntry).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			['remote', 'conflict'],
+			['saved', 'ignored']
+		])('keeps edits made during a clean reload of the %s version', async (hash, expected) => {
+			entryStore.current = { ...sampleEntry, content_hash: 'saved' };
+			const read = deferred<Awaited<ReturnType<typeof api.getEntry>>>();
+			mockGetEntry.mockReturnValueOnce(read.promise);
+			const refresh = entryStore.onRemoteUpdate(event);
+			entryStore.markDirty('draft');
+			read.resolve({ ...sampleEntry, content_hash: hash });
+			expect(await refresh).toBe(expected);
+			expect(entryStore.current?.body).toBe(sampleEntry.body);
+			expect(entryStore.draft).toBe('draft');
+			expect(entryStore.changedElsewhere).toBe(expected === 'conflict');
+		});
+
+		it('ignores a version check that finishes after leaving the entry', async () => {
+			entryStore.current = sampleEntry;
+			entryStore.markDirty('draft');
+			vi.mocked(api.getEntryHash).mockResolvedValueOnce('new');
+			const check = entryStore.onRemoteUpdate(event);
+			entryStore.leaveEntry();
+			expect(await check).toBe('ignored');
+			expect(mockGetEntry).not.toHaveBeenCalled();
+			expect(entryStore.dirty).toBe(false);
+		});
+	});
+
 	describe('save', () => {
+		it('sends the loaded hash and preserves a stale draft on CONFLICT', async () => {
+			entryStore.current = { ...sampleEntry, content_hash: 'base' };
+			const original = entryStore.current;
+			entryStore.markDirty('draft');
+			const conflict = new ApiError(409, 'stale', 'CONFLICT');
+			mockUpdateEntry.mockRejectedValueOnce(conflict);
+			await expect(entryStore.save(sampleEntry.id, sampleEntry.kb_name, { body: 'draft' }))
+				.rejects.toBe(conflict);
+			expect(mockUpdateEntry).toHaveBeenCalledWith(sampleEntry.id, {
+				kb: sampleEntry.kb_name, body: 'draft', content_hash: 'base'
+			});
+			expect(entryStore.current).toBe(original);
+			expect(entryStore.dirty).toBe(true);
+			expect(entryStore.changedElsewhere).toBe(true);
+			expect(mockGetEntry).not.toHaveBeenCalled();
+		});
+
+		it.each(['second', sampleEntry.body])('protects a change to %s during save', async (next) => {
+			entryStore.current = { ...sampleEntry, content_hash: null };
+			entryStore.markDirty('first');
+			mockUpdateEntry.mockResolvedValueOnce({ updated: true, id: sampleEntry.id });
+			mockGetEntry.mockResolvedValueOnce({ ...sampleEntry, body: 'first', content_hash: 'saved' });
+			const save = entryStore.save(sampleEntry.id, sampleEntry.kb_name, { body: 'first' });
+			entryStore.markDirty(next);
+			await save;
+			expect(mockUpdateEntry.mock.calls[0][1]).not.toHaveProperty('content_hash');
+			expect(entryStore.current?.content_hash).toBe('saved');
+			expect(entryStore.draft).toBe(next);
+			expect(entryStore.dirty).toBe(true);
+		});
+
+		it('does not adopt an unseen body as the base for a draft after saving tags', async () => {
+			entryStore.current = { ...sampleEntry, content_hash: 'base' };
+			entryStore.markDirty('draft');
+			mockUpdateEntry.mockResolvedValueOnce({ updated: true, id: sampleEntry.id });
+			mockGetEntry.mockResolvedValueOnce({ ...sampleEntry, body: 'remote', content_hash: 'new' });
+			await entryStore.save(sampleEntry.id, sampleEntry.kb_name, { tags: ['new'] });
+			expect(entryStore.current?.content_hash).toBe('base');
+			expect(entryStore.changedElsewhere).toBe(true);
+			expect(entryStore.draft).toBe('draft');
+		});
+
+		it('keeps the saved hash when the reader trims a trailing newline', async () => {
+			entryStore.current = { ...sampleEntry, content_hash: 'base' };
+			entryStore.markDirty('first\n');
+			mockUpdateEntry.mockResolvedValue({ updated: true, id: sampleEntry.id });
+			mockGetEntry.mockResolvedValueOnce({ ...sampleEntry, body: 'first', content_hash: 'saved' });
+			const saving = entryStore.save(sampleEntry.id, sampleEntry.kb_name, { body: 'first\n' });
+			entryStore.markDirty('next');
+			await saving;
+			expect(entryStore.changedElsewhere).toBe(false);
+			expect(entryStore.draft).toBe('next');
+			mockGetEntry.mockResolvedValueOnce({ ...sampleEntry, body: 'next' });
+			await entryStore.save(sampleEntry.id, sampleEntry.kb_name, { body: 'next' });
+			expect(mockUpdateEntry.mock.lastCall?.[1].content_hash).toBe('saved');
+		});
+
+		it('reconciles an update arriving during the post-save read', async () => {
+			entryStore.current = sampleEntry;
+			entryStore.markDirty('first');
+			mockUpdateEntry.mockResolvedValueOnce({ updated: true, id: sampleEntry.id });
+			mockGetEntry.mockImplementationOnce(async () => {
+				await entryStore.onRemoteUpdate({ entry_id: sampleEntry.id, kb_name: sampleEntry.kb_name });
+				return { ...sampleEntry, body: 'first', content_hash: 'saved' };
+			});
+			mockGetEntry.mockResolvedValueOnce({ ...sampleEntry, body: 'remote', content_hash: 'new' });
+			await entryStore.save(sampleEntry.id, sampleEntry.kb_name, { body: 'first' });
+			expect(entryStore.current?.body).toBe('remote');
+			expect(entryStore.dirty).toBe(false);
+		});
+
 		it('calls updateEntry and reloads', async () => {
 			mockUpdateEntry.mockResolvedValueOnce({ updated: true, id: 'test-entry' });
 			mockGetEntry.mockResolvedValueOnce(sampleEntry);
