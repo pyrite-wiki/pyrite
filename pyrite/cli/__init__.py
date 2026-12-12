@@ -678,15 +678,30 @@ def repo_add(
     config.add_repo(repo)
 
     if discover and path.exists():
+        from ..exceptions import InvalidKBNameError
+        from ..services.kb_names import refuse_non_plain_kb_name
+
         discovered = auto_discover_kbs([path])
+        refused: list[tuple[str, str]] = []
         for kb in discovered:
-            if not config.get_kb(kb.name):
-                kb.repo = repo_name
-                kb.repo_subpath = str(kb.path.relative_to(path))
-                config.add_kb(kb)
-                console.print(
-                    markup_line("  [green]Discovered KB:[/green] {} ({})", kb.name, kb.kb_type)
-                )
+            if config.get_kb(kb.name):
+                continue
+            try:
+                refuse_non_plain_kb_name(kb.name)
+            except InvalidKBNameError as exc:
+                # A discovered kb.yaml can name a KB the rest of Pyrite
+                # refuses; the repository is still added, and the run carries
+                # on with the KBs it can register.
+                refused.append((kb.name, str(exc)))
+                continue
+            kb.repo = repo_name
+            kb.repo_subpath = str(kb.path.relative_to(path))
+            config.add_kb(kb)
+            console.print(
+                markup_line("  [green]Discovered KB:[/green] {} ({})", kb.name, kb.kb_type)
+            )
+        for kb_name, reason in refused:
+            emit(f"KB '{kb_name}' was not registered: {reason}", err=True)
 
     save_config(config)
     console.print(markup_line("[green]Added repository:[/green] {}", repo_name))
