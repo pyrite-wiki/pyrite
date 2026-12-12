@@ -17,9 +17,12 @@ class EntryStore {
 	/** KBs holding the requested id when the API refused it as AMBIGUOUS (#910). */
 	ambiguousKbs = $state<string[] | null>(null);
 	dirty = $state(false);
+	draft = $state<string>();
+	changedElsewhere = $state(false);
 	/** Recently opened entries, keyed on (kb, id): two KBs' twins stay two rows (#912). */
 	recent = $state<{ id: string; kb: string; title: string }[]>([]);
 	private loadRequestId = 0;
+	private updatedDuringSave = false;
 
 	get recentIds(): string[] {
 		return this.recent.map((r) => r.id);
@@ -71,14 +74,13 @@ class EntryStore {
 
 	async loadEntry(id: string, kb?: string) {
 		const requestId = ++this.loadRequestId;
+		this.discardDraft();
 		this.loading = true;
-		this.error = null;
 		this.ambiguousKbs = null;
 		try {
 			const entry = await api.getEntry(id, { kb, with_links: true });
 			if (requestId !== this.loadRequestId) return; // a newer load owns the page
 			this.current = entry;
-			this.dirty = false;
 			this.addRecent(id);
 		} catch (e) {
 			if (requestId !== this.loadRequestId) return;
@@ -92,24 +94,108 @@ class EntryStore {
 		}
 	}
 
+	leaveEntry() {
+		++this.loadRequestId;
+		this.current = null;
+		this.discardDraft();
+	}
+
+	async onRemoteUpdate({ entry_id, kb_name }: { entry_id: string; kb_name: string }) {
+		const entry = this.current;
+		if (!entry || this.loading) return 'ignored';
+		if (entry.id !== entry_id || (kb_name && entry.kb_name !== kb_name)) return 'ignored';
+		if (this.saving) {
+			this.updatedDuringSave = true;
+			return 'ignored';
+		}
+
+		// The socket also echoes our own saves. Check only the version while editing.
+		if (this.dirty) {
+			const requestId = ++this.loadRequestId;
+			const hash = await api.getEntryHash(entry.id, entry.kb_name).catch(() => null);
+			if (requestId !== this.loadRequestId || (hash && hash === entry.content_hash)) return 'ignored';
+			if (this.dirty) {
+				this.changedElsewhere = true;
+				return 'conflict';
+			}
+		}
+		return this.refresh();
+	}
+
+	async refresh() {
+		const entry = this.current;
+		if (!entry) return 'ignored';
+		const requestId = ++this.loadRequestId;
+		const draft = this.draft;
+		const latest = await api.getEntry(entry.id, { kb: entry.kb_name, with_links: true });
+		if (requestId !== this.loadRequestId) return 'ignored';
+		// Even an explicit discard only covers the edits present at the click.
+		if (this.dirty && this.draft !== draft) {
+			if (latest.content_hash && latest.content_hash === entry.content_hash) return 'ignored';
+			this.changedElsewhere = true;
+			return 'conflict';
+		}
+		this.current = latest;
+		this.discardDraft();
+		return 'reloaded';
+	}
+
 	async save(id: string, kb: string, updates: { title?: string; body?: string; tags?: string[] }) {
+		if (this.saving) return;
+		const requestId = ++this.loadRequestId;
+		const entry = this.current;
+		const hash = entry?.content_hash;
 		this.saving = true;
 		this.error = null;
 		try {
-			await api.updateEntry(id, { kb, ...updates });
-			this.dirty = false;
-			// Reload to get server-side updates
-			await this.loadEntry(id, kb);
+			await api.updateEntry(id, { kb, ...updates, ...(hash && { content_hash: hash }) });
+			if (requestId !== this.loadRequestId) return;
+			// PUT returns no hash. The read covers notifications up to its start,
+			// but a later one can mean another tab has already changed that version.
+			let latest: EntryResponse;
+			do {
+				this.updatedDuringSave = false;
+				latest = await api.getEntry(id, { kb, with_links: true });
+				if (requestId !== this.loadRequestId) return;
+			} while (this.updatedDuringSave);
+			// A tag save or typing during PUT can leave a newer local draft.
+			const keepDraft = this.draft !== undefined && this.draft !== updates.body;
+			// The frontmatter reader trims the body's surrounding whitespace.
+			const submitted = updates.body ?? entry?.body;
+			if (keepDraft && latest.body !== submitted && latest.body !== submitted?.trim()) {
+				this.changedElsewhere = true;
+				return;
+			}
+			this.current = latest;
+			if (keepDraft && this.draft !== latest.body) {
+				this.dirty = true;
+			} else {
+				this.discardDraft();
+			}
+			return true;
 		} catch (e) {
-			this.error = e instanceof Error ? e.message : 'Failed to save';
+			if (requestId !== this.loadRequestId) return;
+			if (e instanceof ApiError && e.code === 'CONFLICT') {
+				this.changedElsewhere = true;
+			} else {
+				this.error = e instanceof Error ? e.message : 'Failed to save';
+			}
 			throw e;
 		} finally {
 			this.saving = false;
 		}
 	}
 
-	markDirty() {
-		this.dirty = true;
+	markDirty(body?: string) {
+		this.draft = body;
+		this.dirty = this.saving || body !== (this.current?.body ?? '');
+	}
+
+	discardDraft() {
+		this.draft = undefined;
+		this.dirty = false;
+		this.changedElsewhere = false;
+		this.error = null;
 	}
 
 	private addRecent(id: string) {

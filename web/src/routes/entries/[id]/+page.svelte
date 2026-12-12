@@ -31,7 +31,8 @@
 	);
 
 	let editing = $state(false);
-	let editorContent = $state('');
+	let reloading = $state(false);
+	const editorContent = $derived(entryStore.draft ?? entryStore.current?.body ?? '');
 	let resolvedIds = $state<Set<string>>(new Set());
 
 	const entryId = $derived(page.params.id as string);
@@ -82,10 +83,9 @@
 		};
 	});
 
-	// Sync editor content and resolve wikilinks when entry loads
+	// Resolve wikilinks when the entry loads
 	$effect(() => {
 		if (entryStore.current) {
-			editorContent = entryStore.current.body ?? '';
 			// Batch-resolve wikilink targets for red link rendering
 			const body = entryStore.current.body ?? '';
 			const links = parseWikilinks(body);
@@ -174,26 +174,37 @@
 	});
 
 	function toggleEdit() {
-		editing = !editing;
-		if (editing && entryStore.current) {
-			editorContent = entryStore.current.body ?? '';
+		if (editing && entryStore.dirty) {
+			if (!confirm('Discard unsaved edits and return to the saved version?')) return;
+			entryStore.discardDraft();
 		}
+		editing = !editing;
 	}
 
 	function onEditorChange(content: string) {
-		editorContent = content;
-		entryStore.markDirty();
+		entryStore.markDirty(content);
 	}
 
 	async function save() {
-		if (!entryStore.current) return;
+		if (!entryStore.current || entryStore.saving) return;
 		try {
-			await entryStore.save(entryStore.current.id, entryStore.current.kb_name, {
+			const saved = await entryStore.save(entryStore.current.id, entryStore.current.kb_name, {
 				body: editorContent
 			});
-			uiStore.toast('Saved', 'success');
+			if (saved) uiStore.toast('Saved', 'success');
 		} catch {
-			uiStore.toast('Failed to save', 'error');
+			if (entryStore.error) uiStore.toast('Failed to save', 'error');
+		}
+	}
+
+	async function reload() {
+		reloading = true;
+		try {
+			await entryStore.refresh();
+		} catch {
+			uiStore.toast('Failed to reload entry', 'error');
+		} finally {
+			reloading = false;
 		}
 	}
 
@@ -204,7 +215,7 @@
 				tags: newTags
 			});
 		} catch {
-			uiStore.toast('Failed to add tag', 'error');
+			if (entryStore.error) uiStore.toast('Failed to add tag', 'error');
 		}
 	}
 
@@ -264,7 +275,7 @@
 		</div>
 	{:else if entryStore.ambiguousKbs}
 		<AmbiguousEntry {entryId} kbs={entryStore.ambiguousKbs} />
-	{:else if entryStore.error}
+	{:else if entryStore.error && !entryStore.current}
 		<div class="flex flex-1 items-center justify-center text-red-500">{entryStore.error}</div>
 	{:else if entryStore.current}
 		<SplitPane open={uiStore.backlinksPanelOpen || uiStore.versionHistoryPanelOpen || uiStore.localGraphPanelOpen}>
@@ -396,6 +407,18 @@
 								</div>
 							{/snippet}
 						</AIPanel>
+
+						{#if entryStore.changedElsewhere}
+							<div role="alert" class="flex flex-wrap items-center gap-3 border-b border-amber-300 bg-amber-50 px-6 py-3 text-sm text-amber-950 dark:bg-amber-950 dark:text-amber-100">
+								<span class="flex-1">This entry changed elsewhere. Reloading will discard your edits.</span>
+								<button class="rounded-md border px-3 py-1" disabled={reloading} onclick={() => entryStore.changedElsewhere = false}>
+									Keep editing
+								</button>
+								<button class="underline" disabled={reloading || entryStore.saving} onclick={reload}>
+									Reload and discard
+								</button>
+							</div>
+						{/if}
 
 						<!-- Editor or rendered view -->
 						<div class="flex min-h-0 flex-1 overflow-hidden">

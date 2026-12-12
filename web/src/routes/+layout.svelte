@@ -16,7 +16,7 @@
 	import { brandStore } from '$lib/stores/brand.svelte';
 	import { useStarred } from '$lib/stores/starred.svelte';
 	import { registerShortcut } from '$lib/utils/keyboard';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
@@ -29,6 +29,29 @@
 	const starredStore = useStarred();
 
 	const AUTH_ROUTES = ['/login', '/register'];
+
+	beforeNavigate(({ from, to, willUnload, cancel }) => {
+		if (willUnload || !entryStore.dirty) return;
+		if (from?.url.pathname === to?.url.pathname &&
+			from?.url.searchParams.get('kb') === to?.url.searchParams.get('kb')) return;
+		if (!confirm('Discard unsaved edits and leave this entry?')) cancel();
+	});
+
+	afterNavigate(({ from, to }) => {
+		if (from?.route.id === '/entries/[id]' && to?.route.id !== from.route.id) {
+			entryStore.leaveEntry();
+		}
+	});
+
+	$effect(() => {
+		if (!entryStore.dirty) return;
+		function warn(event: BeforeUnloadEvent) {
+			event.preventDefault();
+			event.returnValue = true;
+		}
+		window.addEventListener('beforeunload', warn);
+		return () => window.removeEventListener('beforeunload', warn);
+	});
 
 	onMount(() => {
 		// Load branding early — non-blocking; display-only fallback is fine.
@@ -47,19 +70,19 @@
 		// WebSocket for multi-tab awareness. Opened (and reopened) by the
 		// $effect below, which follows the signed-in user.
 		const unregisterWS = wsClient.onEvent((event) => {
-			if (event.type === 'entry_updated' || event.type === 'entry_deleted') {
-				// If viewing the changed entry, auto-reload
+			if (event.type === 'entry_updated') {
+				entryStore.onRemoteUpdate(event).then((result) => {
+					if (result === 'reloaded') {
+						uiStore.toast(`"${event.entry_id}" was updated in another tab`, 'info');
+					}
+				}).catch(() => uiStore.toast('Failed to refresh entry', 'error'));
+			} else if (event.type === 'entry_deleted') {
 				if (
 					entryStore.current &&
 					entryStore.current.id === event.entry_id &&
 					(!event.kb_name || entryStore.current.kb_name === event.kb_name)
 				) {
-					if (event.type === 'entry_updated') {
-						entryStore.loadEntry(event.entry_id, event.kb_name);
-						uiStore.toast(`"${event.entry_id}" was updated in another tab`, 'info');
-					} else {
-						uiStore.toast(`"${event.entry_id}" was deleted in another tab`, 'info');
-					}
+					uiStore.toast(`"${event.entry_id}" was deleted in another tab`, 'info');
 				}
 			} else if (event.type === 'entry_created') {
 				uiStore.toast(`New entry created: ${event.entry_id}`, 'info');
