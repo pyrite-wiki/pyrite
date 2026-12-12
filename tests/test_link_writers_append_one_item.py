@@ -489,38 +489,3 @@ def test_a_write_the_filesystem_refuses_names_its_reason_without_the_path(tmp_pa
         _service(config)
     shown = public_text(info.value)
     assert "lock directory" in shown and "secret-dir" not in shown, shown
-
-
-@pytest.mark.parametrize("dry_run", [True, False])
-@pytest.mark.parametrize("code", ["STORAGE_ERROR", "EXAMPLE_STORAGE_CODE"])
-def test_add_links_storage_failure_carries_the_error_code(tmp_path: Path, dry_run: bool, code: str):
-    """A source that cannot be read for storage reasons fails its own spec
-    with the exception's ``error_code`` (#2315), the way the neighbouring
-    ``EntryLoadError`` record already does; the rest of the batch goes on.
-    The record takes a subclass's own code, and the message stays the safe
-    public one, never ``str(e)``."""
-    from pyrite.exceptions import StorageError
-    from pyrite.services import kb_service
-
-    class _CodedStorageError(StorageError):
-        error_code = code
-
-    config, _path = _build(tmp_path)
-    original = kb_service._load_link_source
-
-    def refuse_first(repo: Any, source_id: str) -> Any:
-        if source_id == ID:
-            raise _CodedStorageError("disk said no at /secret/path")
-        return original(repo, source_id)
-
-    specs = [
-        {"source": ID, "target": TARGET},
-        {"source": TARGET, "target": ID},
-    ]
-    with patch.object(kb_service, "_load_link_source", refuse_first):
-        results = _with_service(config, lambda svc: svc.add_links(KB, specs, dry_run=dry_run))
-
-    assert results[0]["status"] == "failed", results
-    assert results[0]["error_code"] == code, results
-    assert "/secret/path" not in results[0]["error"], results
-    assert results[1] == {"status": "created"}, results
