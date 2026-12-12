@@ -7,7 +7,7 @@ import pytest
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
 from pyrite.exceptions import KBNotFoundError
-from pyrite.services.template_service import TemplateService
+from pyrite.services.template_service import FrontmatterError, TemplateService
 
 
 @pytest.fixture
@@ -219,3 +219,7 @@ class TestRenderTemplate:
         assert "Meeting Note" in names
         assert "bad-date" not in names
         assert "deep" not in names
+        with pytest.raises(FrontmatterError):
+            svc.get_template("test-kb", "bad-date")
+        with pytest.raises(FrontmatterError):
+            svc.get_template("test-kb", "deep")

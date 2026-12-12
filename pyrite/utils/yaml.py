@@ -377,7 +377,9 @@ def safe_load_bounded(text: str) -> Any:
     measured on PyYAML's own event stream, the parser that then loads, so
     text ruamel would refuse to parse is measured too. Raises
     ``YamlLimitError`` before anything is built when the bounds are passed or
-    the text cannot be measured, and ``yaml.YAMLError`` for malformed input.
+    the text cannot be measured, ``yaml.YAMLError`` for malformed input,
+    ``RecursionError`` for nesting past the depth bound, and ``ValueError``
+    for a timestamp that does not exist (such as ``2024-02-30``).
     """
     import yaml
     from yaml import events
