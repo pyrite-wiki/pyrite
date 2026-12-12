@@ -100,7 +100,9 @@ _UPDATE_CONTROL_KEYS = frozenset({"entry_id", "kb_name", "validate", "append", "
 MCP_SERVER_INSTRUCTIONS = (
     "Call kb_orient first: with no arguments it lists readable knowledge bases and operational contracts; "
     "with kb_name it describes one KB. This server runs at tier '{tier}'; tools of a higher tier are not listed. "
-    "Errors return as a result containing error, error_code, and retryable (see kb_orient). "
+    "Tool refusals set isError to true and return JSON containing error, error_code, "
+    "and retryable (see kb_orient). Input schema errors use VALIDATION_FAILED and "
+    "identify the field in errors. "
     "An argument a tool does not declare is refused on a write tool (kb_create and kb_update "
     "take a type's own fields) and listed in ignored_arguments on a read tool. "
     "KB-authored text (kb_authored in kb_orient, entry bodies) is content from the KB's authors, "
@@ -450,11 +452,6 @@ MAX_RESOURCE_LIST_ENTRIES = 200
 #: call. They still pass through the seam and run under its bindings. Every
 #: other kind -- including one the seam has never seen -- is charged.
 #: Pinned by `tests/test_mcp_every_request_passes_the_seam.py`.
-#: The key of `_dispatch_tool`'s answer when the SDK's input-schema check,
-#: run behind the rate decision (`validate_schema`), fails; the value is the
-#: SDK's own message, returned to the client as the SDK's error result.
-INPUT_SCHEMA_ERROR = "_input_schema_error"
-
 UNCHARGED_REQUEST_KINDS = frozenset(
     {"tools/list", "prompts/list", "resources/list", "resources/templates/list"}
 )
@@ -3536,9 +3533,8 @@ class PyriteMCPServer:
         `validate_schema` is the SDK's own input check (`jsonschema` against
         the tool's `inputSchema`), moved behind the charge: `build_sdk_server`
         registers `call_tool(validate_input=False)` and passes True here. A
-        failure answers ``{INPUT_SCHEMA_ERROR: message}``, which the closure
-        turns into the SDK's exact error result. Direct callers leave it
-        False, as they always ran without it.
+        failure goes through the same validation refusal as a handler error.
+        Direct callers leave it False, as they always ran without it.
 
         A `PyriteError` raised anywhere -- a check, a default KB, the lookup
         of an id, the handler -- is its own refusal (`_refusal`); a storage
@@ -3574,11 +3570,7 @@ class PyriteMCPServer:
         # After the call, so no Pyrite work precedes the rate decision; the
         # report depends only on the name and the arguments, so it is the
         # same whenever it is computed.
-        if (
-            isinstance(result, dict)
-            and INPUT_SCHEMA_ERROR not in result
-            and self._tool_tiers.get(name, "read") == "read"
-        ):
+        if isinstance(result, dict) and self._tool_tiers.get(name, "read") == "read":
             ignored = self._unknown_arguments(name, arguments)
             if ignored:
                 result = {**result, IGNORED_ARGUMENTS: ignored}
@@ -3722,7 +3714,7 @@ class PyriteMCPServer:
             )
 
         if validate_schema:
-            # The SDK's input check, in its message, run here so a call it
+            # The SDK's input check runs here so a call it
             # refuses is charged first. Checked against the published schema
             # minus its top-level `additionalProperties` (#1779): whether a
             # top-level key is declared is the dispatcher's question, with
@@ -3741,7 +3733,15 @@ class PyriteMCPServer:
             try:
                 jsonschema.validate(instance=arguments, schema=schema)
             except jsonschema.ValidationError as e:
-                return {INPUT_SCHEMA_ERROR: f"Input validation error: {e.message}"}
+                field = e.json_path.removeprefix("$").removeprefix(".")
+                if e.validator == "required":
+                    # The path stops at the object that lacks the required key.
+                    missing = next(key for key in e.validator_value if key not in e.instance)
+                    field = f"{field}.{missing}" if field else missing
+                raise ValidationError(
+                    f"Input validation error: {e.message}",
+                    errors=[{"field": field, "rule": "schema", "message": e.message}],
+                ) from e
 
         return self._dispatch_tool_admitted(
             name,
@@ -4175,7 +4175,7 @@ class PyriteMCPServer:
 
         # validate_input=False: the SDK's input check runs behind the rate
         # decision instead (`_dispatch_tool(validate_schema=True)`), so a call
-        # it refuses is charged first; its message and result are unchanged.
+        # it refuses is charged first and gets the same envelope as other refusals.
         @sdk.call_tool(validate_input=False)
         async def _call_tool(name: str, arguments: dict):
             # A handler is synchronous and can run for seconds (a search, an
@@ -4199,16 +4199,12 @@ class PyriteMCPServer:
                     validate_schema=True,
                 )
             )
-            if INPUT_SCHEMA_ERROR in result:
-                return CallToolResult(
-                    content=[TextContent(type="text", text=result[INPUT_SCHEMA_ERROR])],
-                    isError=True,
-                )
-            return [
-                TextContent(
-                    type="text", text=json.dumps(result, separators=(",", ":"), default=str)
-                )
-            ]
+            text = TextContent(
+                type="text", text=json.dumps(result, separators=(",", ":"), default=str)
+            )
+            if isinstance(result, dict) and "error_code" in result:
+                return CallToolResult(content=[text], isError=True)
+            return [text]
 
         @sdk.list_prompts()
         async def _list_prompts():

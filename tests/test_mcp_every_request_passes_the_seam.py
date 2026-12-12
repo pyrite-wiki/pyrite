@@ -522,6 +522,7 @@ class TestTheChargeComesFirst:
         sdk = env.build_sdk_server(client_id="t", client_kind="user")
         answer = asyncio.run(_answer(sdk, _call(*REFUSED_CALLS[case])))
         assert _rate_limited(answer), (case, answer)
+        assert answer.root.isError is True
 
     def test_an_undeclared_argument_to_a_write_tool_is_charged_first(self, env):
         writer = PyriteMCPServer(config=env.config, tier="write")
@@ -552,13 +553,15 @@ class TestTheChargeComesFirst:
         assert answer.error.data["error_code"] == "OPERATION_FAILED"
         assert answer.error.data["error"] == "Unknown prompt: not_a_prompt"
 
-    def test_the_input_schema_refusal_is_the_sdks_own_within_the_limit(self, env):
-        """Moved behind the charge, unchanged: the SDK's text, as an error result."""
+    def test_the_input_schema_refusal_names_the_field_within_the_limit(self, env):
         sdk = env.build_sdk_server(client_id="t", client_kind="user")
         answer = asyncio.run(_answer(sdk, _call("kb_get", {"entry_id": 5})))
         result = answer.root
         assert result.isError is True
-        assert result.content[0].text.startswith("Input validation error: 5 is not of type")
+        body = json.loads(result.content[0].text)
+        assert body["error_code"] == "VALIDATION_FAILED"
+        assert body["error"].startswith("Input validation error: 5 is not of type")
+        assert body["errors"][0]["field"] == "entry_id"
 
     def test_a_valid_call_within_the_limit_is_served(self, env):
         sdk = env.build_sdk_server(client_id="t", client_kind="user")

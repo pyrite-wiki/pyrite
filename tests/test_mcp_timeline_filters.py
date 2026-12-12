@@ -251,14 +251,16 @@ def _sdk_call(server, arguments, *, readable_kbs=None):
     return asyncio.run(sdk.request_handlers[CallToolRequest](request)).root
 
 
-@pytest.mark.control(
-    reason="control: the SDK already validates the published array-of-strings schema"
-)
 @pytest.mark.parametrize("exclude", ["unprocessed", [7]])
 def test_sdk_refuses_exclude_status_outside_the_published_shape(server, exclude):
     result = _sdk_call(server, {"exclude_status": exclude})
     assert result.isError
-    assert "Input validation error" in result.content[0].text
+    body = json.loads(result.content[0].text)
+    assert body["error_code"] == "VALIDATION_FAILED"
+    assert body["errors"][0]["field"] == (
+        "exclude_status" if isinstance(exclude, str) else "exclude_status[0]"
+    )
+    assert "Input validation error" in body["error"]
 
 
 @pytest.mark.control(

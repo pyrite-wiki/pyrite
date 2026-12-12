@@ -1,0 +1,1 @@
+- MCP clients that branch on `isError` now see tool refusals with an `error_code` as errors. Input schema failures return `VALIDATION_FAILED` with the offending field in `errors` (#1508).
