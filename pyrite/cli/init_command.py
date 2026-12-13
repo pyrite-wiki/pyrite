@@ -788,11 +788,12 @@ def init_kb(
     # Index the KB
     entries_indexed = 0
     index_error: str | None = None
+    index_report: dict[str, Any] = {}
     db = None
     try:
         config = load_config()  # reload to get the newly added KB
         db = open_index_db(config)
-        entries_indexed = KBService(config, db).index_kb(kb_name)
+        entries_indexed = KBService(config, db).index_kb(kb_name, report=index_report)
     except Exception as exc:
         logger.warning("Initial indexing failed for %s", kb_name, exc_info=True)
         index_error = str(exc) or type(exc).__name__
@@ -809,6 +810,7 @@ def init_kb(
         "template": template,
         "types": type_names,
         "entries_indexed": entries_indexed,
+        "unreadable_folders": index_report.get("unreadable_folders", []),
     }
     if index_error:
         result["indexing_error"] = index_error
@@ -838,6 +840,10 @@ def init_kb(
         if type_names:
             console.print(markup_line("  Types: {}", ", ".join(type_names)))
         console.print(markup_line("  Entries indexed: {}", entries_indexed))
+        if index_report.get("unreadable_folders"):
+            from .index_commands import _print_unreadable_folders
+
+            _print_unreadable_folders(index_report, indent="  ", out=console)
         if agent_instructions is not None:
             typer.echo("")
             typer.echo("Add this block to your repository's AGENTS.md (or CLAUDE.md / GEMINI.md):")
@@ -860,4 +866,8 @@ def init_kb(
             f"Run `pyrite index sync -k {kb_name}` to index it.",
             err=True,
         )
+        raise typer.Exit(PARTIAL_EXIT)
+    if index_report.get("unreadable_folders"):
+        from ..utils.errors import PARTIAL_EXIT
+
         raise typer.Exit(PARTIAL_EXIT)

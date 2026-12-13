@@ -1,0 +1,1 @@
+Fixed `schema migrate`, `reconcile-subdirs`, and `rename` silently skipping folders the process could not list, and exposed `unreadable_folders` on `pyrite init`, `pyrite-admin index`, post-rename index sync, and `repo_service` `subscribe` / `sync`. Each writer now reports unreadable folders, exits non-zero on partial runs, and leaves `_templates` and hidden folders unreported.

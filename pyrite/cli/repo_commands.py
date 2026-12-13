@@ -73,6 +73,12 @@ def repo_subscribe(
             for kb in result["kbs"]:
                 console.print(markup_line("    - {}", kb))
             console.print(markup_line("  Entries indexed: {}", result["entries_indexed"]))
+            if result.get("unreadable_folders"):
+                from ..utils.errors import exit_unless_whole
+                from .index_commands import _print_unreadable_folders
+
+                _print_unreadable_folders(result, indent="  ", out=console)
+                exit_unless_whole(len(result["unreadable_folders"]), result["entries_indexed"])
         else:
             refuse_registration(result, "SUBSCRIBE_FAILED")
     finally:
@@ -119,18 +125,24 @@ def repo_sync(
             )
 
         repos = result.get("repos", {})
+        unreadable_count = 0
         for repo_name, info in repos.items():
             if info["success"]:
                 console.print(markup_line("[green]{}:[/green] {}", repo_name, info["message"]))
                 if info.get("changes", 0) > 0:
                     console.print(markup_line("  Changed files: {}", info["changes"]))
                     console.print(markup_line("  Re-indexed: {}", info.get("reindexed", 0)))
+                if info.get("unreadable_folders"):
+                    from .index_commands import _print_unreadable_folders
+
+                    _print_unreadable_folders(info, indent="  ", out=console)
+                    unreadable_count += len(info["unreadable_folders"])
             else:
                 console.print(markup_line("[red]{}:[/red] {}", repo_name, info["error"]))
         from ..utils.errors import exit_unless_whole
 
         failed = sum(1 for info in repos.values() if not info["success"])
-        exit_unless_whole(failed, len(repos) - failed)
+        exit_unless_whole(failed + unreadable_count, len(repos) - failed)
     finally:
         db.close()
 

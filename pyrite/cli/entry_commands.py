@@ -1035,6 +1035,7 @@ def register_entry_commands(app: typer.Typer) -> None:
 
         skipped = result.get("files_skipped") or []
         partial = result.get("files_partial") or []
+        unreadable = result.get("unreadable_folders") or []
 
         def rich(console: Console, result: dict) -> None:
             verb = "Would rename" if dry_run else "Renamed"
@@ -1065,11 +1066,15 @@ def register_entry_commands(app: typer.Typer) -> None:
                             item["reason"],
                         )
                     )
+            if unreadable:
+                from .index_commands import _print_unreadable_folders
+
+                _print_unreadable_folders(result, indent="  ", out=console)
             if dry_run:
                 console.print(markup_line("  File: {}", result["file_path"]))
                 console.print("[yellow]Dry run — no files modified.[/yellow]")
 
-        if skipped or partial:
+        if skipped or partial or unreadable:
             return Outcome.partial(result, rich=rich)
         return Outcome.done(result, rich=rich)
 
