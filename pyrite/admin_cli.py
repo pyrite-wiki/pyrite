@@ -9,11 +9,11 @@ For read-only operations: pyrite-read
 """
 
 import secrets
-from enum import StrEnum
 from pathlib import Path
 
 import typer
 from rich.console import Console
+from typer.core import TyperCommand
 
 from pyrite.cli.outcome import Outcome
 from pyrite.cli.output import OUTPUT_FORMAT, cli_console, literal, markup_line, path_line
@@ -766,9 +766,26 @@ def user_create(
 # =============================================================================
 
 
-#: The roles `api-key create --role` accepts. An enum, so click refuses any
-#: other value while parsing (exit 2) without a parameter callback.
-ApiKeyRole = StrEnum("ApiKeyRole", {role: role for role in ROLES})
+class _ApiKeyCreateCommand(TyperCommand):
+    """`api-key create`, refusing a role outside the ladder while click parses.
+
+    The refusal is a usage error (``USAGE_ERROR``, exit 2) before a key is
+    generated. It is checked here, not in a parameter callback (which runs
+    unwatched by the Outcome root) or a ``parser=`` (a type the numeric-range
+    guard cannot classify), so `--role` stays a plain text option, as on
+    `user create`.
+    """
+
+    def parse_args(self, ctx, args):
+        rest = super().parse_args(ctx, args)
+        role = ctx.params.get("role")
+        if role not in ROLES:
+            raise typer.BadParameter(
+                f"{role!r} is not one of {', '.join(ROLES)}",
+                ctx=ctx,
+                param_hint="'--role' / '-r'",
+            )
+        return rest
 
 
 def _api_key_entry_yaml(data: dict) -> str:
@@ -783,12 +800,13 @@ def _api_key_entry_yaml(data: dict) -> str:
     return yaml.safe_dump([entry], sort_keys=False, allow_unicode=True)
 
 
-@api_key_app.command("create")
+@api_key_app.command("create", cls=_ApiKeyCreateCommand)
 def api_key_create(
-    role: ApiKeyRole = typer.Option(
-        ApiKeyRole.read,
+    role: str = typer.Option(
+        "read",
         "--role",
         "-r",
+        metavar="[" + "|".join(ROLES) + "]",
         help="Role granted to the key: read, write or admin",
     ),
     label: str = typer.Option("", "--label", help="Label stored beside the key"),
@@ -815,7 +833,7 @@ def api_key_create(
         console.print(literal(_api_key_entry_yaml(data)), end="")
 
     return Outcome.done(
-        {"key": key, "key_hash": key_hash, "role": role.value, "label": label},
+        {"key": key, "key_hash": key_hash, "role": role, "label": label},
         rich=show,
     )
 
