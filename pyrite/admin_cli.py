@@ -12,9 +12,10 @@ import secrets
 from pathlib import Path
 
 import typer
+from rich.console import Console
+
 from pyrite.cli.outcome import Outcome
 from pyrite.cli.output import OUTPUT_FORMAT, cli_console, literal, markup_line, path_line
-from rich.console import Console
 
 from .cli.context import require_kb
 from .config import (
@@ -772,6 +773,18 @@ def _role_choice(value: str) -> str:
     return value
 
 
+def _api_key_entry_yaml(data: dict) -> str:
+    """The `api_keys:` list item for a key, dumped as YAML.
+
+    Dumped rather than formatted so a label holding `#`, `:` or quotes
+    reads back as the same string instead of a comment or a mapping.
+    """
+    import yaml
+
+    entry = {"key_hash": data["key_hash"], "role": data["role"], "label": data["label"]}
+    return yaml.safe_dump([entry], sort_keys=False, allow_unicode=True)
+
+
 @api_key_app.command("create")
 def api_key_create(
     role: str = typer.Option(
@@ -787,7 +800,9 @@ def api_key_create(
     """Generate an API key and print the `api_keys:` entry for it.
 
     The key is printed once and not stored; only its SHA-256 digest goes into
-    the config. Paste the printed entry under `settings.api_keys`:
+    the config. Paste the printed entry under `settings.api_keys`. The JSON
+    output (`--format json`) carries the plaintext key too, so treat it as a
+    secret:
 
         pyrite-admin api-key create --role admin --label "Deploy"
     """
@@ -800,9 +815,7 @@ def api_key_create(
         console.print(literal("API key (shown once, it will not be shown again):"))
         console.print(literal(data["key"]))
         console.print(literal("Paste this under `api_keys:` in config.yaml:"))
-        console.print(literal(f"- key_hash: {data['key_hash']}"))
-        console.print(literal(f"  role: {data['role']}"))
-        console.print(literal(f"  label: {data['label']}"))
+        console.print(literal(_api_key_entry_yaml(data)), end="")
 
     return Outcome.done(
         {"key": key, "key_hash": key_hash, "role": role, "label": label},
