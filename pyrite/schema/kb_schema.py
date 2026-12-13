@@ -4,7 +4,7 @@ import collections.abc
 import datetime
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +58,9 @@ def _agent_fields(
     if plugin_fields is None:
         plugin_fields = _plugin_field_schemas()
     merged = schema.type_fields(entry_type, _plugin_fields=plugin_fields)
-    return {name: fs.to_dict() for name, fs in merged.items()}
+    # Required fields first, retaining declaration order within each group.
+    ordered = sorted(merged.items(), key=lambda item: not item[1].required)
+    return {name: fs.to_dict() for name, fs in ordered}
 
 
 def _plugin_field_schemas() -> dict[str, dict[str, Any]]:
@@ -223,7 +225,8 @@ class KBSchema:
         ``get_field_schemas()``, then this KB's
         ``fields``, each layer replacing a name the one below declared. A name
         kb.yaml lists in ``optional`` or ``required`` without a definition adds
-        a text field, unless a lower layer already typed it. A reserved name
+        a text field, unless a lower layer already typed it. A required name
+        keeps that type and is required in the merged schema. A reserved name
         (a base Entry field: ``title``, ``tags``, ``metadata``...) is left out
         of every layer, as ``from_dict`` leaves it out of ``fields``: it is not
         a field a type declares. A type's managed fields are not removed here;
@@ -265,6 +268,10 @@ class KBSchema:
             for name in [*kb_type.optional, *kb_type.required]:
                 if isinstance(name, str):
                     fields.setdefault(name, FieldSchema(name=name))
+            for name in kb_type.required:
+                if isinstance(name, str):
+                    # Keep the declaration as written for kb schema show.
+                    fields[name] = replace(fields[name], required=True)
         return {name: f for name, f in fields.items() if name not in RESERVED_FIELD_NAMES}
 
     def declared_types(self) -> list[str]:
@@ -421,8 +428,6 @@ class KBSchema:
                 declared_type = self.types[type_name]
                 if declared_type.required != ["title"]:
                     type_info["required"] = declared_type.required
-                if declared_type.optional:
-                    type_info["optional"] = declared_type.optional
 
             # Include resolved type metadata
             metadata = resolve_type_metadata(type_name, self)
@@ -467,6 +472,17 @@ class KBSchema:
                 else:
                     type_dict.pop("fields", None)
                 types_dict[type_name] = type_dict
+
+        # A preset can omit fields supplied by core or a plugin (#1962).
+        for name in self.types:
+            info = types_dict[name]
+            optional = [
+                key for key, spec in info.get("fields", {}).items() if not spec.get("required")
+            ]
+            if optional:
+                info["optional"] = optional
+            else:
+                info.pop("optional", None)
 
         from .type_mapping import resolve_type_mappings
 
@@ -526,6 +542,29 @@ class KBSchema:
         entry_sv = (context or {}).get("_schema_version", 0)
 
         type_schema = self.get_type_schema(entry_type)
+        merged = self.type_fields(entry_type)
+        # Explicit required names include reserved fields such as title, which
+        # are outside the merge. They apply at every schema version.
+        listed = type_schema.required if type_schema else []
+        required = dict.fromkeys(listed)
+        required.update(dict.fromkeys(name for name, spec in merged.items() if spec.required))
+        for name in required:
+            if fields.get(name):
+                continue
+            finding: dict[str, Any] = {
+                "field": name,
+                "rule": "required",
+                "expected": "non-empty value",
+                "got": fields.get(name),
+            }
+            since = None if name in listed else merged[name].since_version
+            if since is not None and 0 < entry_sv < since:
+                finding["severity"] = "warning"
+                finding["note"] = f"Required since version {since}, entry is version {entry_sv}"
+                warnings.append(finding)
+            else:
+                errors.append(finding)
+
         if not type_schema:
             # Unknown type is OK if validation isn't enforced
             if self.validation.get("enforce", False):
@@ -542,49 +581,11 @@ class KBSchema:
                 )
             # Don't return early -- still run plugin validators below
         else:
-            # Check required fields (from required list)
-            for req_field in type_schema.required:
-                if req_field not in fields or not fields[req_field]:
-                    errors.append(
-                        {
-                            "field": req_field,
-                            "rule": "required",
-                            "expected": "non-empty value",
-                            "got": fields.get(req_field),
-                        }
-                    )
-
             # Validate typed fields from FieldSchema definitions
             enforce = self.validation.get("enforce", False)
             for field_name, field_schema in type_schema.fields.items():
-                # Check required fields from field schema
-                if field_schema.required and (field_name not in fields or not fields[field_name]):
-                    if (
-                        field_schema.since_version is not None
-                        and entry_sv > 0
-                        and entry_sv < field_schema.since_version
-                    ):
-                        warnings.append(
-                            {
-                                "field": field_name,
-                                "rule": "required",
-                                "severity": "warning",
-                                "expected": "non-empty value",
-                                "got": fields.get(field_name),
-                                "note": f"Required since version {field_schema.since_version}, entry is version {entry_sv}",
-                            }
-                        )
-                        continue
-                    errors.append(
-                        {
-                            "field": field_name,
-                            "rule": "required",
-                            "expected": "non-empty value",
-                            "got": fields.get(field_name),
-                        }
-                    )
+                if field_name in required and not fields.get(field_name):
                     continue
-
                 # Skip validation if field not present (optional). An empty
                 # value (None, "", []) is no value, as the enum check reads it
                 # (`is_empty`): a create writes a declared field it was not
@@ -628,7 +629,7 @@ class KBSchema:
         # plugin-declared numbers and selects stay unchecked, as before.
         seen = set(type_schema.fields) if type_schema else set()
         list_enforce = self.validation.get("enforce", False)
-        for field_name, declared in self.type_fields(entry_type).items():
+        for field_name, declared in merged.items():
             if field_name in seen or declared.field_type not in LIST_FIELD_TYPES:
                 continue
             if field_name not in fields or is_empty(fields[field_name]):
