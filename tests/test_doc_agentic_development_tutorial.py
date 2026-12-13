@@ -13,6 +13,7 @@ from tests.test_doc_kb_lifecycle_skill import (
 REPO = Path(__file__).resolve().parents[1]
 TUTORIAL = REPO / "docs" / "tutorials" / "agentic-development.md"
 SKILLS_DIR = REPO / "extensions" / "software-kb" / "skills"
+FIXTURE_KB = REPO / "tests" / "fixtures" / "tutorials" / "agentic-development" / "kb"
 
 
 def test_every_pyrite_command_on_agentic_development_tutorial_parses():
@@ -26,6 +27,39 @@ def test_every_pyrite_command_on_agentic_development_tutorial_parses():
             errors.append(f"{example}: {exc.format_message()}")
     assert count >= 25, f"Expected at least 25 pyrite commands on the page, found {count}"
     assert not errors, "\n".join(errors)
+
+
+def _fixture_link_relations() -> set[str]:
+    """Every `relation:` value under a `links:` row in the tutorial's fixture KB."""
+    relations: set[str] = set()
+    for path in FIXTURE_KB.rglob("*.md"):
+        relations.update(
+            re.findall(r"^\s+relation:\s*(\S+)\s*$", path.read_text(encoding="utf-8"), re.M)
+        )
+    return relations
+
+
+def test_act_2_prompt_and_bootstrap_skill_request_every_fixture_relation():
+    """#2369: the seed fixture is what following Act 2's prompt produces.
+
+    Every link the fixture carries must be one the prompt asks for, or a reader
+    who follows the prompt word for word gets a KB the later acts do not show.
+    """
+    tutorial_text = TUTORIAL.read_text(encoding="utf-8")
+    act_2 = tutorial_text.split("## Act 2:", 1)[1].split("## Act 3:", 1)[0]
+    prompt_match = re.search(r"```text\n(.*?)```", act_2, re.S)
+    assert prompt_match, "the Act 2 prompt block is missing"
+    prompt = prompt_match.group(1)
+    bootstrap = (SKILLS_DIR / "project-memory-bootstrap" / "SKILL.md").read_text(encoding="utf-8")
+    relations = _fixture_link_relations()
+    assert "related_to" in relations, "the fixture no longer exercises the item-to-component link"
+    missing = sorted(
+        relation for relation in relations if relation not in prompt and relation not in bootstrap
+    )
+    assert not missing, (
+        "fixture relations neither the Act 2 prompt nor the bootstrap skill asks for: "
+        + ", ".join(missing)
+    )
 
 
 def _sw_session_verbs(markdown_text: str) -> list[str]:

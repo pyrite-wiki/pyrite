@@ -138,7 +138,7 @@ Use the project-memory-bootstrap skill to seed the `itsdangerous` software KB in
 2. Create component entries (`pyrite create -k itsdangerous -t component --title "<title>" -f kind=module -f path=<path> --body-file <file>`) for the core signing modules (`signer-core` for `src/itsdangerous/signer.py`, `timed-serialization` for `src/itsdangerous/timed.py`).
 3. Create accepted ADRs (`pyrite sw new-adr "<title>" -k itsdangerous --status accepted`, then `pyrite update <adr-id> -k itsdangerous --body-file <file>`) for full Unix timestamps rather than the 2011 epoch offset in `TimestampSigner` (`adr-0001`) and secret key rotation via ordered `secret_keys` and `fallback_signers` (`adr-0002`). Cite the exact file or `CHANGES.rst` version for every claim, include `## Alternatives rejected`, and mark any unrecorded rationale as an open question.
 4. Link components to the ADRs they implement (`pyrite link <component> <adr-id> -r implements -k itsdangerous`).
-5. Create two `proposed` backlog items (`fallback-signer-verification` and `url-safe-compression-threshold`) linked to their ADRs with `-r tracks`, then run `pyrite qa validate itsdangerous`.
+5. Create two `proposed` backlog items (`fallback-signer-verification` and `url-safe-compression-threshold`). Link each to its ADR with `-r tracks` and to the component it changes with `-r related_to`, then run `pyrite qa validate itsdangerous`.
 ```
 
 In CI, the tutorial runner seeds the entries that prompt produces:
@@ -337,16 +337,16 @@ Assemble the item's linked ADRs, components, dependencies, and prior reviews in 
 pyrite sw context-for-item fallback-signer-verification -k itsdangerous
 ```
 
-<!-- runner: expect-text adr-0002 -->
 <!-- runner: expect-text signer-core -->
 
-Also inspect the affected component and its backlinks to see every ADR linked directly to the component:
+Inspect the affected component. Its `outlinks` holds the ADRs it implements; `backlinks` shows the backlog items that touch it:
 
 ```bash
 pyrite get signer-core -k itsdangerous
 pyrite backlinks signer-core -k itsdangerous
 ```
 
+<!-- runner: expect-text adr-0002 -->
 <!-- runner: expect-text fallback-signer-verification -->
 
 **Why this works ([`kb/design.md`](../../kb/design.md), Principle 4 — *Derive; do not write*):** The agent receives the governing ADR (`adr-0002`) from the link graph instead of guessing how `secret_keys` and `fallback_signers` interact.
