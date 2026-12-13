@@ -1852,7 +1852,12 @@ class KBService:
         return entry, warnings
 
     def _with_declared_fields(
-        self, entry_type: str, kb_config: KBConfig, fields: dict[str, Any]
+        self,
+        entry_type: str,
+        kb_config: KBConfig,
+        fields: dict[str, Any],
+        *,
+        fill_unset: bool = False,
     ) -> tuple[dict[str, Any], dict[str, str | None]]:
         """A create's request with every field the type's schema declares
         (#86), and the declared fields the model holds as attributes.
@@ -1908,13 +1913,15 @@ class KBService:
             if attribute is None:
                 attribute = next((a for a, t in aliases.items() if t == field and a in model), None)
             if attribute is not None:
-                attributes[field] = attribute
+                if sent or fill_unset or schema.default is not None:
+                    attributes[field] = attribute
                 if not sent and schema.default is not None:
                     added[field] = schema.empty_value()
-            elif not sent:
-                added[field] = schema.empty_value()
-            if attribute is None:
-                attributes[field] = None
+            else:
+                if sent or fill_unset or schema.default is not None:
+                    attributes[field] = None
+                if not sent and (fill_unset or schema.default is not None):
+                    added[field] = schema.empty_value()
         if envelope:
             fields["metadata"] = envelope
         return {**fields, **added}, attributes
@@ -1959,7 +1966,7 @@ class KBService:
                 self._refuse_undeclared_mapping_target(named, entry_type, kb_config.name, kb_config)
             else:
                 self._refuse_undeclared_type(named, kb_config.name, kb_config)
-        fields, attributes = self._with_declared_fields(entry_type, kb_config, {})
+        fields, attributes = self._with_declared_fields(entry_type, kb_config, {}, fill_unset=True)
         build_kwargs = dict(fields)
         if importance is not None:
             build_kwargs["importance"] = importance
