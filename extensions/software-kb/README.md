@@ -339,6 +339,7 @@ change the KB.
 | `check-ready <item>` | Check Definition of Ready without claiming | `sw_check_ready` |
 | `refine` | Scan the backlog for Definition of Ready gaps | `sw_refine` |
 | `context-for-item <item>` | ADRs, components, validations, conventions, reviews, work logs and dependencies for an item | `sw_context_for_item` |
+| `relations` | List software relations, their inverses and intended entry types (`--format rich` for a table) | none |
 
 There is no `sw` command to create a backlog item: use `pyrite create -t
 backlog_item`, or MCP `sw_create_backlog_item`.
