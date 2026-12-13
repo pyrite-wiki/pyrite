@@ -114,6 +114,13 @@ file's own keys and nothing else, and an update never adds a key the file
 lacks. A `note` declares no fields of its own, so the file below has none
 (#86).
 
+On a single-entry read (`kb_get`, `pyrite get`, `pyrite-read get`, REST
+`GET /api/entries/{id}`), keys the file does not carry (including type defaults
+and absent `created_at`/`updated_at` timestamps) are omitted from the top-level
+fields; Pyrite's reading of defaults and normalized values (such as a scalar
+normalized to a list) is returned under `derived` (#2379). Echoing a read back
+to `kb_update` ignores `derived` and leaves the file unchanged.
+
 `create` defaults to JSON like every write command (see the
 [`--format` table](json-contracts.md#--format-defaults); `--format rich` prints
 `Created: <id>`). Read the id from `entry_id`. To change it, use `update`:

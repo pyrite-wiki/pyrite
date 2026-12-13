@@ -832,23 +832,15 @@ def apply_refused_columns(result: dict) -> set[str]:
     refused = {
         p["field"] for p in result.get("load_problems") or () if p["field"] in _DEFAULTED_COLUMNS
     }
-    for key in ("sources", "tags"):
-        if key not in refused:
-            result.setdefault(key, [])
     return refused
 
 
-def entry_response(result: dict, refused: set[str]) -> SingleEntryResponse | JSONResponse:
-    """Render a single-entry read, leaving refused columns out.
-
-    The dumped ``SingleEntryResponse`` fills every defaulted column, so a refused
-    one is dropped from the dumped body: ``[]`` or ``{}`` would read as the
-    file's value.
-    """
+def entry_response(result: dict, refused: set[str]) -> JSONResponse:
+    """Render a single-entry read, leaving absent and refused columns out."""
+    body = SingleEntryResponse(**result).model_dump(mode="json", exclude_unset=True)
     if refused:
-        body = SingleEntryResponse(**result).model_dump(mode="json")
-        return JSONResponse(content={k: v for k, v in body.items() if k not in refused})
-    return SingleEntryResponse(**result)
+        body = {k: v for k, v in body.items() if k not in refused}
+    return JSONResponse(content=body)
 
 
 @router.post(

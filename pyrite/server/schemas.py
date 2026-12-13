@@ -271,9 +271,9 @@ class EntryResponse(BaseModel):
     status: ColumnValue = None
     # A list is a list: a column a file's type refused is left out of the reply
     # (ADR-0042 8a, ``get_entry``), never sent as null.
-    tags: list[str] = []
-    participants: list[str] = []
-    sources: list[dict] = []
+    tags: Any = []
+    participants: Any = []
+    sources: Any = []
     outlinks: list[dict] = []
     backlinks: list[dict] = []
     #: The entry's location: its KB-relative path for a network caller (the

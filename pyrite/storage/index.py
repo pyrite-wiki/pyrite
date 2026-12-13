@@ -1156,6 +1156,64 @@ class IndexManager:
         result["sources"] = _read_sources(data["sources"], entry.id, kb_name, row)
         result["links"] = row.get("links", [])
         result["content_hash"] = content_hash
+
+        # #2379 (ADR-0042 decision 9): a key the file does not carry is not
+        # among the read's fields; Pyrite's reading (defaults, normalized
+        # scalars) goes under `derived`. Absent timestamps are omitted.
+        _structural = {
+            "id",
+            "kb_name",
+            "entry_type",
+            "title",
+            "body",
+            "summary",
+            "file_path",
+            "metadata",
+            "links",
+            "content_hash",
+            "indexed_at",
+            "created_by",
+            "modified_by",
+            "entry_warnings",
+            "load_problems",
+        }
+        derived: dict[str, Any] = {}
+        absent_defaults = set(entry._absent_default_keys)
+        for key in list(result):
+            if key in _structural:
+                continue
+            if key in ("created_at", "updated_at"):
+                if key not in view or key in entry._unparsed_timestamp_keys:
+                    result.pop(key, None)
+                continue
+            if key not in view:
+                val = result.pop(key)
+                if (
+                    key in absent_defaults
+                    or key == "lifecycle"
+                    or (val is not None and val != [] and val != "")
+                ):
+                    derived[key] = val
+            else:
+                file_val = json.loads(json.dumps(view[key], cls=SafeEncoder))
+                if not isinstance(file_val, list) and isinstance(result[key], list):
+                    derived[key] = result[key]
+                    result[key] = file_val
+
+        # Also check kb.yaml / plugin list fields passed as scalars in the file.
+        kb_config = self.config.get_kb(kb_name)
+        if kb_config and kb_config.kb_schema:
+            for key, schema in kb_config.kb_schema.type_fields(entry.entry_type).items():
+                if key in view and schema.field_type in ("list", "multi-select", "tags"):
+                    file_val = json.loads(json.dumps(view[key], cls=SafeEncoder))
+                    if not isinstance(file_val, list):
+                        coerced = schema.coerce(file_val)
+                        if coerced != file_val:
+                            derived.setdefault(key, coerced)
+
+        if derived:
+            result["derived"] = derived
+
         for key in refused:
             _leave_out(result, type(entry), entry.entry_type, key)
         return result

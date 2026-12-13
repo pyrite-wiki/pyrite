@@ -249,7 +249,10 @@ def test_a_rest_read_omits_a_refused_column_and_never_nulls_a_list(make_world):
 
     assert "metadata" not in data
     assert [p["field"] for p in data["load_problems"]] == ["metadata"]
-    for key in ("tags", "participants", "sources", "outlinks", "backlinks"):
+    for key in ("tags", "participants", "sources"):
+        if key in data:
+            assert isinstance(data[key], list), (key, data[key])
+    for key in ("outlinks", "backlinks"):
         assert isinstance(data[key], list), (key, data[key])
 
 
@@ -277,7 +280,8 @@ def test_a_rest_read_omits_a_refused_list_column_rather_than_nulling_it(make_wor
     assert column not in data, data
     assert [p["field"] for p in data["load_problems"]] == [column]
     for other in {"tags", "participants", "sources", "outlinks", "backlinks"} - {column}:
-        assert isinstance(data[other], list), (other, data[other])
+        if other in ("outlinks", "backlinks") or other in data:
+            assert isinstance(data[other], list), (other, data[other])
 
 
 def test_openapi_documents_partial_entry_reads(make_world):
@@ -355,7 +359,8 @@ def test_a_daily_read_omits_a_refused_column(make_world, column):
     assert column not in data, data
     assert [p["field"] for p in data["load_problems"]] == [column]
     for other in {"tags", "participants", "sources", "outlinks", "backlinks"} - {column}:
-        assert isinstance(data[other], list), (other, data[other])
+        if other in ("outlinks", "backlinks") or other in data:
+            assert isinstance(data[other], list), (other, data[other])
 
 
 def test_a_daily_post_on_an_existing_note_omits_a_refused_column(make_world):
