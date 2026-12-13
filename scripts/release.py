@@ -175,6 +175,17 @@ TUTORIAL_AGENTIC_DEV = "docs/tutorials/agentic-development.md"
 TUTORIAL_WIKI_20_MIN = "docs/tutorials/a-wiki-in-20-minutes.md"
 TUTORIAL_PAGES = (TUTORIAL_20_MIN, TUTORIAL_AGENTIC_DEV, TUTORIAL_WIKI_20_MIN)
 
+# Paths whose modification makes a dated flagship hallway check stale (#1669).
+FLAGSHIP_HALLWAY_WATCH_PATHS = (
+    TUTORIAL_WIKI_20_MIN,
+    ".claude/skills/kb-research-worker",
+    ".claude/skills/kb-research-conductor",
+)
+FLAGSHIP_HALLWAY_RECORD_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-hallway-flagship-tutorial.*\.md$")
+FLAGSHIP_HALLWAY_PROCEDURE = (
+    "CONTRIBUTING.md#hallway-check-of-the-flagship-tutorial-before-each-release"
+)
+
 CI_PASSED = verified_commit.PASSED
 CI_FAILED = verified_commit.FAILED
 CI_PENDING = verified_commit.PENDING
@@ -1183,6 +1194,98 @@ class Step:
     is_check: bool = True
 
 
+def check_flagship_hallway_record(repo: Path) -> tuple[bool, str]:
+    """Compare the latest commit touching the flagship tutorial or its research
+    skills against the latest commit touching a dated flagship hallway record
+    (#1669).
+
+    The record is current when the watched paths' latest commit is the same as,
+    or an ancestor of, the latest dated record's commit — so updating the
+    tutorial's timing paragraph in the same commit as the record (or squash-
+    merging the PR on a later day) stays current, while any edit to the page or
+    skills after the record marks it stale even on the same day.
+
+    Returns `(is_current, reminder_message)`. Never raises: this check is a
+    pre-release reminder, not a gate.
+    """
+    feedback_dir = repo / "feedback"
+    dated: list[tuple[date, Path]] = []
+    if feedback_dir.is_dir():
+        for entry in feedback_dir.iterdir():
+            if not entry.is_file():
+                continue
+            match = FLAGSHIP_HALLWAY_RECORD_RE.match(entry.name)
+            if not match:
+                continue
+            try:
+                dated.append((date.fromisoformat(match.group(1)), entry))
+            except ValueError:
+                continue
+
+    if not dated:
+        return (
+            False,
+            "flagship hallway check: no dated record found under feedback/ "
+            f"(see {FLAGSHIP_HALLWAY_PROCEDURE})",
+        )
+
+    _record_date, record_path = max(dated, key=lambda item: (item[0], item[1].name))
+    record_rel = f"feedback/{record_path.name}"
+    try:
+        record_sha = _check_output(
+            ["git", "-C", str(repo), "log", "-1", "--format=%H", "--", record_rel]
+        ).strip()
+        watched_sha = _check_output(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "log",
+                "-1",
+                "--format=%H",
+                "--",
+                *FLAGSHIP_HALLWAY_WATCH_PATHS,
+            ]
+        ).strip()
+    except ReleaseError:
+        record_sha = ""
+        watched_sha = ""
+
+    record_sha = record_sha.splitlines()[0].strip() if record_sha else ""
+    watched_sha = watched_sha.splitlines()[0].strip() if watched_sha else ""
+    if not record_sha or not watched_sha:
+        return (
+            False,
+            f"flagship hallway check: unknown ({record_path.name}; "
+            "git history unavailable for record or watched paths)",
+        )
+
+    if watched_sha == record_sha:
+        return (
+            True,
+            f"flagship hallway check: current ({record_path.name} at "
+            f"{record_sha[:12]}, same commit as latest tutorial/skill change)",
+        )
+
+    try:
+        _check_output(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor", watched_sha, record_sha]
+        )
+    except ReleaseError:
+        return (
+            False,
+            f"flagship hallway check: STALE ({record_path.name} at "
+            f"{record_sha[:12]}, watched tutorial/skill paths moved to "
+            f"{watched_sha[:12]}; see {FLAGSHIP_HALLWAY_PROCEDURE})",
+        )
+
+    return (
+        True,
+        f"flagship hallway check: current ({record_path.name} at "
+        f"{record_sha[:12]} covers tutorial/skill commit {watched_sha[:12]})",
+    )
+
+
 def step_preconditions(ctx: Context) -> None:
     ctx.runner.note(f"this checkout: {ctx.repo} (the checks below describe it, and this machine)")
     # Not a git checkout at all: nothing below can be asked, in either mode.
@@ -1215,6 +1318,11 @@ def step_preconditions(ctx: Context) -> None:
         ctx.runner.note(
             "uv.lock matches pyproject.toml (uv lock --check; none kept = nothing to check)"
         )
+
+    # Non-gating reminder (#1669): print whether the latest flagship tutorial
+    # hallway record is current relative to the page and research skills.
+    _hallway_current, hallway_note = check_flagship_hallway_record(ctx.repo)
+    ctx.runner.note(hallway_note)
 
     # Asked unconditionally, as before: the notes are read out of the CHANGELOG
     # section, and `_print_notes` stays silent when there is no section to read,
