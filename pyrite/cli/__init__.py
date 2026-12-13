@@ -30,10 +30,7 @@ from ..config import (
     unauthenticated_bind_warning,
 )
 from ..exceptions import (
-    EntryNotFoundError,
-    KBNotFoundError,
     PyriteError,
-    ValidationError,
 )
 from ..logging import configure_entry_point_logging
 from ..utils.errors import PyriteCLIGroup, cli_error, exit_unless_whole
@@ -213,18 +210,17 @@ def _get_svc():
 
 
 def _cli_err(exc: Exception, fmt: str = "rich") -> None:
-    """Map a caught PyriteError to the right machine code and emit via cli_error.
+    """Emit a caught exception's own code, in the CLI's spelling, and exit.
 
-    Always raises typer.Exit(1).
+    Always raises typer.Exit(1). The lookup is `cli_error_code`, the one
+    table the CLI's refusal helpers read; the `isinstance` chain that used to
+    live here answered a generic `ERROR` for every class it did not name, so
+    `import` into a read-only KB answered `ERROR` instead of `KB_READ_ONLY`
+    (#2239).
     """
-    code = "ERROR"
-    if isinstance(exc, EntryNotFoundError):
-        code = "NOT_FOUND"
-    elif isinstance(exc, KBNotFoundError):
-        code = "KB_NOT_FOUND"
-    elif isinstance(exc, ValidationError):
-        code = "VALIDATION_FAILED"
-    cli_error(str(exc), fmt, error_code=code)
+    from ..utils.errors import cli_error_code
+
+    cli_error(str(exc), fmt, error_code=cli_error_code(exc))
 
 
 # Register sub-apps

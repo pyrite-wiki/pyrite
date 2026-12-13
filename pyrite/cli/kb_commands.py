@@ -50,47 +50,33 @@ def _format_output(data: dict, fmt: str) -> str | None:
 def _kb_error(exc: Exception, fmt: str = "rich", *, suggestion: str | None = None) -> None:
     """Emit a structured error for a caught KB-command exception and exit.
 
-    Maps the exception type to a machine code so scripts/agents get a stable
-    error_code, and routes through the shared cli_error so JSON callers get the
-    canonical shape (cli-error-shape-consistency)."""
-    from ..exceptions import (
-        ConflictError,
-        EntryNotFoundError,
-        KBNotFoundError,
-        KBPresetPathTakenError,
-        KBProtectedError,
-        ValidationError,
-        public_text,
-    )
-    from ..utils.errors import cli_error
-
-    code = "ERROR"
-    message = str(exc)
+    The code is the exception's own, in the CLI's spelling (``cli_error_code``:
+    a duplicate `kb add` is ``CONFLICT``, a bare ``ValueError`` stays
+    ``ERROR``), with one call-site spelling of its own: a config KB `kb remove`
+    refuses is ``PERMISSION_DENIED``, the answer that command has shipped, not
+    the class's ``KB_PROTECTED``. Routes through the shared cli_error so JSON
+    callers get the canonical shape (cli-error-shape-consistency)."""
+    from ..exceptions import KBProtectedError, public_text
+    from ..utils.errors import cli_error, cli_error_code
     from ..utils.kb_files import KB_YAML_REFUSALS
 
+    message = str(exc)
     if isinstance(exc, KB_YAML_REFUSALS):
-        code = exc.error_code  # KB_UNREADABLE, as on every surface (#1542)
         # KB_CONFIG_INVALID's text names the file and the parser's words; it
         # shows its fixed public message, as on every surface (#1547).
         message = public_text(exc)
-    elif isinstance(exc, EntryNotFoundError):
-        code = "NOT_FOUND"
-    elif isinstance(exc, KBNotFoundError):
-        code = "KB_NOT_FOUND"
-    elif isinstance(exc, KBProtectedError):
-        code = "PERMISSION_DENIED"
-    elif isinstance(exc, (KBPresetPathTakenError, ConflictError)):
-        # PATH_EXISTS, and CONFLICT for a write that met a change (retryable),
-        # as on REST and MCP.
-        cli_error(
-            message,
-            fmt,
-            error_code=exc.error_code,
-            retryable=bool(getattr(exc, "retryable", False)),
-        )
-    elif isinstance(exc, ValidationError):
-        code = "VALIDATION_FAILED"
-    cli_error(message, fmt, error_code=code, suggestion=suggestion)
+    # `kb remove` has answered PERMISSION_DENIED since it shipped; #2239 gives
+    # every other refusal the class's own code and leaves this surface alone.
+    code = "PERMISSION_DENIED" if isinstance(exc, KBProtectedError) else cli_error_code(exc)
+    # A write that met a change (CONFLICT) stays retryable, as on REST and MCP;
+    # PATH_EXISTS and the rest carry retryable=False.
+    cli_error(
+        message,
+        fmt,
+        error_code=code,
+        suggestion=suggestion,
+        retryable=bool(getattr(exc, "retryable", False)),
+    )
 
 
 @kb_app.command("list")
