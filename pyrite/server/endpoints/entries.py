@@ -995,8 +995,8 @@ def update_entry(
         # `STORAGE_ERROR` 500 with the class's public text, not a 400 that
         # would show the path.
         raise
-    except AccessDenied:
-        raise  # the central handler's 403 FORBIDDEN
+    except (AccessDenied, KBUnreadableError):
+        raise  # FORBIDDEN 403 / KB_UNREADABLE 500 via central handler
     except KBReadOnlyError:
         raise
     except (PyriteError, ValueError) as e:
@@ -1068,8 +1068,8 @@ def patch_entry_field(
         raise HTTPException(status_code=409, detail={"code": "CONFLICT", "message": str(e)})
     except StorageError:
         raise  # the central handler's STORAGE_ERROR 500, as on PUT
-    except AccessDenied:
-        raise  # the central handler's 403 FORBIDDEN
+    except (AccessDenied, KBUnreadableError):
+        raise  # FORBIDDEN 403 / KB_UNREADABLE 500 via central handler
     except KBReadOnlyError:
         raise
     except (PyriteError, ValueError) as e:

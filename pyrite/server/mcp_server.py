@@ -2026,7 +2026,7 @@ class PyriteMCPServer:
             refusal = _refusal(e)
             refusal["legacy_error_code"] = "UPDATE_FAILED"
             return refusal
-        except AccessDenied as e:
+        except (AccessDenied, KBUnreadableError) as e:
             return _refusal(e)
         except PyriteError as e:
             return _error("UPDATE_FAILED", _safe_message(e), retryable=True)
@@ -2126,8 +2126,8 @@ class PyriteMCPServer:
                 note=note,
                 allow_dangling=allow_dangling,
             )
-        except EntryLoadError as e:
-            return _refusal(e)  # ENTRY_UNREADABLE: the source is not written (ADR-0042 8a)
+        except (EntryLoadError, KBUnreadableError) as e:
+            return _refusal(e)  # ENTRY_UNREADABLE / KB_UNREADABLE: the source is not written
         except (EntryNotFoundError, KBNotFoundError) as e:
             # Both are deterministic: a missing entry or an unregistered KB does
             # not appear on retry. _DOMAIN_ERROR_CODES maps both to NOT_FOUND
@@ -2464,6 +2464,8 @@ class PyriteMCPServer:
                 "children": results,
                 "parent_derived": self.task_svc.derived_for(args["kb_name"], args["parent_id"]),
             }
+        except KBUnreadableError as e:
+            return _refusal(e)
         except (PyriteError, ValueError) as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
@@ -2477,8 +2479,8 @@ class PyriteMCPServer:
                 confidence=args.get("confidence"),
                 partial_evidence=args.get("partial_evidence"),
             )
-        except EntryLoadError as e:
-            return _refusal(e)  # ENTRY_UNREADABLE (ADR-0042 8a)
+        except (EntryLoadError, KBUnreadableError) as e:
+            return _refusal(e)  # ENTRY_UNREADABLE / KB_UNREADABLE (ADR-0042 8a)
         except (PyriteError, ValueError) as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 

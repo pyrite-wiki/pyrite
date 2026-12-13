@@ -81,7 +81,7 @@ from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Literal
 
-from ..exceptions import KBUnreadableError, ValidationError
+from ..exceptions import KBUnreadableError, PyriteError, ValidationError
 from .atomic_write import ABSENT, FileChanged, HardLinked
 from .containment import inside_or_warn
 from .file_lock import LOCK_TIMEOUT, NotInGitRepository, check_timeout, file_lock
@@ -94,6 +94,7 @@ __all__ = [
     "KBFiles",
     "KBFilesUnreadableError",
     "KBFolderChanged",
+    "KBFoldersUnreadableError",
     "KBPresenceUnknownError",
     "KB_YAML_REFUSALS",
     "OwnerNotKeptError",
@@ -226,6 +227,26 @@ class KBPresenceUnknownError(KBFilesUnreadableError):
     the process cannot search, an I/O error, a stale mount), so neither
     "there" nor "absent" would be true. The same code and message as every
     ``KBFilesUnreadableError``."""
+
+
+class KBFoldersUnreadableError(KBFilesUnreadableError):
+    """One or more folders in a KB could not be listed during id resolution
+    (#1546, #2374).
+
+    Local process (CLI, stdio MCP): names the unlistable folder(s) by
+    KB-relative path. Network caller (REST, HTTP MCP): Pyrite's fixed
+    ``KBFilesUnreadableError.MESSAGE`` with no path (ADR-0052 N3).
+    """
+
+    def __init__(self, folders: Sequence[str]) -> None:
+        from ..services.acting import is_local_process
+
+        self.folders = tuple(folders)
+        if is_local_process() and self.folders:
+            joined = ", ".join(self.folders)
+            PyriteError.__init__(self, f"{self.MESSAGE} Unreadable folder(s): {joined}")
+        else:
+            super().__init__()
 
 
 class KBFileIsLinkError(ValidationError):
