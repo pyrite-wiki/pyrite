@@ -73,6 +73,12 @@ class SearchBackend(Protocol):
         """Batch-get multiple entries by (entry_id, kb_name) pairs."""
         ...
 
+    def get_tags_for_entries(
+        self, entry_ids: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], list[str]]:
+        """Tags of each ``(entry_id, kb_name)`` in one query; ``[]`` for none (#1986)."""
+        ...
+
     def list_entries(
         self,
         kb_name: str | None = None,

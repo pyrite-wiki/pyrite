@@ -1811,6 +1811,7 @@ Choose a supported mode rather than retrying the same request.
 {
   "query": "the search string",
   "count": 3,
+  "has_more": false,
   "results": [ { "id": "e1", "kb_name": "notes", "entry_type": "note", "title": "...", "snippet": "...", "similarity": 0.412 } ],
   "match": "weak",
   "match_basis": "keyword: nothing matched; semantic: best similarity 0.41, below 0.50 but 0.19 above the next 9 results",
@@ -1986,6 +1987,7 @@ pyrite search "zzznosuchterm" -k notes --mode keyword
   "match": "none",
   "match_basis": "keyword: nothing matched",
   "legs_run": ["keyword"],
+  "has_more": false,
   "searched": ["id", "kb_name", "entry_type", "title", "body", "summary", "location"],
   "keyword_match": "none"
 }
@@ -2059,20 +2061,36 @@ REST `GET`):
 
 | surface | CLI | MCP | REST |
 |---|---|---|---|
-| `search` | neither | `has_more` (no `total`) | neither |
+| `search` | `has_more` (no `total`) | `has_more` (no `total`) | `has_more` (no `total`) |
 | `list_entries` | `has_more` + `total` | `has_more` + `total` | `total`, no `has_more` |
 | `recent` | `has_more` + `total` | `has_more` + `total` | no REST route |
 | `tags` | neither | `has_more` (no `total`) | neither |
 | `backlinks` | `total`, no `has_more` | `has_more` (no `total`) | no REST route |
 
 Where present, `has_more` means the page was full (`len(page) == limit`
-for CLI/MCP `tags`, or `offset + limit < total` where a total is
+for `search` on every surface and for CLI/MCP `tags`, or `offset + limit < total` where a total is
 computed) — a signal to fetch the next page, not an exact remaining
-count. For `recent` (CLI and MCP) the `total` is counted over the entries
+count. REST `search` with `group_by_kb=true` is the exception: `offset` is refused
+with grouping, so it always reports `has_more: false` (drop `group_by_kb` to page). For `recent` (CLI and MCP) the `total` is counted over the entries
 the filters admit — `since` included — before `limit` applies, so with
 `since` every entry updated at or after it is reachable by `offset`
 paging and `has_more` is true exactly when more of them exist (#1859).
 Don't assume either key exists; check for it.
+
+**Paging a search (#1986).** `pyrite search --offset N`, `GET /api/search?offset=N`
+and `kb_search`'s `offset` mean the same on all three: skip `N` rows of the
+ranked answer, `N >= 0`; a negative offset is refused in the surface's own
+refusal shape (CLI exit 2, REST 4xx, MCP schema). `has_more` comes from the one
+assembler: true when the page was full, so the last page of an exact multiple
+of `limit` reads true and the next page is empty. REST refuses `offset` with
+`group_by_kb=true` (400 `VALIDATION_FAILED`): grouping interleaves each KB's
+best rows, so there is no row to start at. With `group_by_kb`, `has_more` is
+true when the fetch was full or the grouping left out a row it had fetched.
+
+**A search row's `tags`** (#1986) are the entry's tags from the index, `[]` for
+none, on every surface and in every mode. The CLI's lean default row does not
+include them; `--fields tags` (or `--fields '*'`) does. A tag filter without a
+query is not a search: use `pyrite list-entries --tag <tag>`.
 
 The result array's key also differs by transport for the same logical
 call: CLI `backlinks` → `entries`, MCP `kb_backlinks` → `backlinks`; CLI

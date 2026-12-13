@@ -3415,6 +3415,7 @@
   "GET /api/search | local_user | readable-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"

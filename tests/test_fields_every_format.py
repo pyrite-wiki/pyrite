@@ -211,16 +211,11 @@ def test_real_index_projection_reaches_all_cli_encoders(
     if fmt == "csv":
         rows = list(csv.DictReader(io.StringIO(result.stdout)))
         assert list(rows[0]) == ["id", "kb_name", "tags", "entry_type"]
-        if command == "search":
-            # Search records do not carry tags today; projection must still
-            # retain the requested column without inventing a value.
-            assert rows[0]["tags"] == ""
-        else:
-            assert json.loads(rows[0]["tags"]) == ["needle", "second"]
+        # Search rows carry the entry's tags, like every other read (#1986).
+        assert json.loads(rows[0]["tags"]) == ["needle", "second"]
     else:
         assert result.stdout.index("tags") < result.stdout.index("entry_type")
-        if command != "search":
-            assert "needle" in result.stdout and "second" in result.stdout
+        assert "needle" in result.stdout and "second" in result.stdout
     assert "Projection needle" not in result.stdout
 
 
@@ -234,7 +229,7 @@ def test_real_rest_search_projection(indexed_projection):
     assert response.status_code == 200, response.text
     rows = list(csv.DictReader(io.StringIO(response.text)))
     assert list(rows[0]) == ["id", "kb_name", "tags", "entry_type"]
-    assert rows[0]["tags"] == ""
+    assert json.loads(rows[0]["tags"]) == ["needle", "second"]  # the entry's tags (#1986)
 
 
 @pytest.mark.parametrize("command", ["search", "recent", "list-entries"])

@@ -1165,9 +1165,8 @@ class PyriteMCPServer:
         payload: dict[str, Any] = {
             "query": query,
             "count": len(results),
-            "has_more": len(results) == limit,
             "results": results,
-            **response,
+            **response,  # `has_more` among them: decided once, in the assembler (#1986)
         }
         return payload
 

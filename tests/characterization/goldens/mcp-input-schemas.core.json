@@ -1316,7 +1316,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {
@@ -2918,7 +2919,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {
@@ -4186,7 +4188,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {
