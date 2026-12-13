@@ -1158,6 +1158,7 @@ READ_ONLY = [
     "pyrite zettel inbox",
     "pyrite zettel maturity",
     "pyrite zettel orphans",
+    "pyrite-admin api-key create",
     "pyrite-admin auth whoami",
     "pyrite-admin config show",
     "pyrite-admin index stats",

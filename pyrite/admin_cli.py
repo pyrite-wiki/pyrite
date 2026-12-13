@@ -9,6 +9,7 @@ For read-only operations: pyrite-read
 """
 
 import secrets
+from enum import StrEnum
 from pathlib import Path
 
 import typer
@@ -27,6 +28,7 @@ from .config import (
     save_config,
 )
 from .logging import configure_entry_point_logging, logging_epilog
+from .services.access_policy import ROLES
 from .utils.errors import PyriteCLIGroup, cli_error, exit_unless_whole
 
 app = typer.Typer(
@@ -764,13 +766,9 @@ def user_create(
 # =============================================================================
 
 
-def _role_choice(value: str) -> str:
-    """Refuse a role outside the ladder as a usage error (exit 2)."""
-    from .services.access_policy import ROLES
-
-    if value not in ROLES:
-        raise typer.BadParameter(f"{value!r} is not one of {', '.join(ROLES)}")
-    return value
+#: The roles `api-key create --role` accepts. An enum, so click refuses any
+#: other value while parsing (exit 2) without a parameter callback.
+ApiKeyRole = StrEnum("ApiKeyRole", {role: role for role in ROLES})
 
 
 def _api_key_entry_yaml(data: dict) -> str:
@@ -787,16 +785,15 @@ def _api_key_entry_yaml(data: dict) -> str:
 
 @api_key_app.command("create")
 def api_key_create(
-    role: str = typer.Option(
-        "read",
+    role: ApiKeyRole = typer.Option(
+        ApiKeyRole.read,
         "--role",
         "-r",
-        callback=_role_choice,
         help="Role granted to the key: read, write or admin",
     ),
     label: str = typer.Option("", "--label", help="Label stored beside the key"),
     output_format: str = OUTPUT_FORMAT,
-):
+) -> Outcome:
     """Generate an API key and print the `api_keys:` entry for it.
 
     The key is printed once and not stored; only its SHA-256 digest goes into
@@ -818,7 +815,7 @@ def api_key_create(
         console.print(literal(_api_key_entry_yaml(data)), end="")
 
     return Outcome.done(
-        {"key": key, "key_hash": key_hash, "role": role, "label": label},
+        {"key": key, "key_hash": key_hash, "role": role.value, "label": label},
         rich=show,
     )
 
