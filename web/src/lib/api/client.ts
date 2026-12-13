@@ -352,6 +352,14 @@ class ApiClient {
 		return this.request(`/api/entries/${encodeURIComponent(id)}${qs ? `?${qs}` : ''}`);
 	}
 
+	async getEntryHash(id: string, kb: string) {
+		const params = new URLSearchParams({ kb, fields: 'content_hash' });
+		const entry = await this.request<Pick<EntryResponse, 'content_hash'>>(
+			`/api/entries/${encodeURIComponent(id)}?${params}`
+		);
+		return entry.content_hash;
+	}
+
 	// REST refuses a type the KB's kb.yaml does not declare unless the caller
 	// sends allow_undeclared (#378). The form offers only declared types and
 	// sets the flag itself only through its explicit override control (#392),
