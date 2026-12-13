@@ -997,7 +997,9 @@ class InvalidKBNameError(ConfigError):
 
     ``KBRegistryService.add_kb`` refuses a name ``is_plain_kb_name`` rejects
     with ``kb_names.refuse_non_plain_kb_name``, before the registry lookup
-    and before anything touches the disk. Only new registrations are checked:
+    and before anything touches the disk. The paths that write ``config.yaml``
+    directly (``pyrite init``, ``repo add --discover`` and ``pyrite-admin``)
+    call the same helper at their own site. Only new registrations are checked:
     KBs already written by hand in ``config.yaml`` keep their names.
 
     The message names only the caller's own KB name and the plain-name rule,

@@ -108,6 +108,15 @@ def kb_add(
     path = path.expanduser().resolve()
     kb_name = name or path.name
 
+    from .exceptions import InvalidKBNameError
+    from .services.kb_names import refuse_non_plain_kb_name
+
+    try:
+        refuse_non_plain_kb_name(kb_name)
+    except InvalidKBNameError as exc:
+        console.print(markup_line("[red]Error:[/red] {}", exc))
+        raise typer.Exit(1) from None
+
     if config.get_kb(kb_name):
         console.print(f"[red]Error:[/red] KB '{kb_name}' already exists")
         raise typer.Exit(1)
@@ -146,17 +155,24 @@ def kb_discover(path: Path = typer.Argument(".", help="Path to search")):
 
     discovered = auto_discover_kbs([path])
 
+    from .exceptions import InvalidKBNameError
+    from .services.kb_names import refuse_non_plain_kb_name
+
     if not discovered:
         console.print("[yellow]No KBs found.[/yellow]")
         return
 
     for kb in discovered:
-        if not config.get_kb(kb.name):
-            config.add_kb(kb)
-            console.print(f"  [green]Discovered:[/green] {kb.name} ({kb.kb_type})")
-        else:
+        if config.get_kb(kb.name):
             console.print(f"  [dim]Already registered:[/dim] {kb.name}")
-
+            continue
+        try:
+            refuse_non_plain_kb_name(kb.name)
+        except InvalidKBNameError as exc:
+            console.print(markup_line("  [yellow]Not registered:[/yellow] {}", exc))
+            continue
+        config.add_kb(kb)
+        console.print(f"  [green]Discovered:[/green] {kb.name} ({kb.kb_type})")
     save_config(config)
 
 
@@ -500,13 +516,22 @@ def repo_add(
     config.add_repo(repo)
 
     if discover and path.exists():
+        from .exceptions import InvalidKBNameError
+        from .services.kb_names import refuse_non_plain_kb_name
+
         discovered = auto_discover_kbs([path])
         for kb in discovered:
-            if not config.get_kb(kb.name):
-                kb.repo = repo_name
-                kb.repo_subpath = str(kb.path.relative_to(path))
-                config.add_kb(kb)
-                console.print(f"  [green]Discovered KB:[/green] {kb.name} ({kb.kb_type})")
+            if config.get_kb(kb.name):
+                continue
+            try:
+                refuse_non_plain_kb_name(kb.name)
+            except InvalidKBNameError as exc:
+                console.print(markup_line("  [yellow]Not registered:[/yellow] {}", exc))
+                continue
+            kb.repo = repo_name
+            kb.repo_subpath = str(kb.path.relative_to(path))
+            config.add_kb(kb)
+            console.print(f"  [green]Discovered KB:[/green] {kb.name} ({kb.kb_type})")
 
     save_config(config)
     console.print(f"[green]Added repository:[/green] {repo_name}")

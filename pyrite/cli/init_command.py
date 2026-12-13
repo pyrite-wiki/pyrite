@@ -673,17 +673,8 @@ def init_kb(
 
     path = path.expanduser().resolve()
     kb_name = name or path.name
-    from ..exceptions import ConfigError
-    from ..services.kb_names import refuse_reserved_kb_name
-
-    try:
-        refuse_reserved_kb_name(kb_name)
-    except ConfigError as exc:
-        from ..utils.errors import cli_error
-
-        cli_error(str(exc), error_code="INVALID_KB_NAME")
-
-    from ..exceptions import KBNotFoundError
+    from ..exceptions import ConfigError, KBNotFoundError
+    from ..services.kb_names import refuse_non_plain_kb_name, refuse_reserved_kb_name
 
     config = load_config()
     try:
@@ -726,6 +717,18 @@ def init_kb(
                 path_line("[yellow]Warning:[/yellow] ", path, "/kb.yaml already exists. Skipping.")
             )
         return
+
+    # An existing KB returns above before its name is judged: a KB written by
+    # hand in config.yaml as `My Notes` must keep answering `exists`, as it did
+    # before this check existed (#2287). Only a name that would be written now
+    # is refused.
+    try:
+        refuse_reserved_kb_name(kb_name)
+        refuse_non_plain_kb_name(kb_name)
+    except ConfigError as exc:
+        from ..utils.errors import cli_error
+
+        cli_error(str(exc), output_format, error_code="INVALID_KB_NAME")
 
     # Resolve preset: try plugin presets first, fall back to built-in.
     # A preset supplied by a plugin registers with that plugin's KB type
