@@ -55,7 +55,7 @@ error_dict | 1 | pyrite/server/endpoints/worktree.py
 error_dict | 1 | pyrite/server/mcp_server.py
 error_dict | 2 | pyrite/services/export_service.py
 error_dict | 6 | pyrite/services/git_service.py
-error_dict | 8 | pyrite/services/kb_service.py
+error_dict | 7 | pyrite/services/kb_service.py
 error_dict | 1 | pyrite/services/qa_analytics_service.py
 error_dict | 16 | pyrite/services/repo_service.py
 error_dict | 3 | pyrite/services/schema_service.py

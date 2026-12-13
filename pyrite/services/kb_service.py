@@ -3855,7 +3855,11 @@ class KBService:
                     }
                     continue
                 except StorageError as e:
-                    results[i] = {"status": "failed", "error": _safe_message(e)}
+                    results[i] = {
+                        "status": "failed",
+                        "error": _safe_message(e),
+                        "error_code": e.error_code,
+                    }
                     continue
             entry = loaded[source_id]
             if entry is None:
