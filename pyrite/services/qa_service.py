@@ -2534,11 +2534,11 @@ class QAService:
                 by_checker: dict[str, str] = {}
                 try:
                     rubric = self._get_rubric_items(entry_type, kb_name)
-                except Exception:
-                    # A kb.yaml that cannot be read is reported by validate_kb;
-                    # the index-only checks fall back to the system rubric.
-                    logger.debug("Rubric for %s not resolved", entry_type, exc_info=True)
-                    rubric = list(SYSTEM_INTENT.get("evaluation_rubric", []))
+                except KB_YAML_REFUSALS:
+                    # kb.yaml is refused (unreadable, invalid, outside the
+                    # root), which validate_kb reports as kb_unreadable; there
+                    # is no rubric to check against, and none is guessed.
+                    rubric = []
                 for item in rubric:
                     if (
                         isinstance(item, dict)
