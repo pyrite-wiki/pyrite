@@ -89,7 +89,7 @@ Fetch the item's context bundle:
 pyrite sw context-for-item <id> -k <kb>
 ```
 
-Then, for each component the item affects, read the component and its backlinks so you catch ADRs linked to the component (`context-for-item` only walks one hop today; tracked in issue `#1863`):
+Then, for each component the item affects, read the component with `pyrite get`; its `outlinks` holds the ADRs it implements (`context-for-item` only walks one hop today; tracked in issue `#1863`). `pyrite backlinks` shows the backlog items that touch it:
 
 ```bash
 pyrite get <component> -k <kb>
@@ -99,7 +99,7 @@ pyrite get <component> -k <kb>
 pyrite backlinks <component> -k <kb>
 ```
 
-Read every ADR surfaced by `context-for-item` or `backlinks`:
+Read every ADR surfaced by `context-for-item` or the component's `outlinks`:
 
 ```bash
 pyrite get <adr-id> -k <kb>

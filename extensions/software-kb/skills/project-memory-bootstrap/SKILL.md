@@ -111,10 +111,14 @@ Create 3 to 5 `backlog_item` entries from open TODOs, known gaps, or the changel
 pyrite create -k <kb> -t backlog_item --title "<title>" -f kind=improvement -f priority=medium -f effort=S --body-file <file>
 ```
 
-Link each backlog item to the ADR it tracks:
+Link each backlog item to the ADR it tracks and to the component it changes:
 
 ```bash
 pyrite link <id> <adr-id> -r tracks -k <kb>
+```
+
+```bash
+pyrite link <id> <component> -r related_to -k <kb>
 ```
 
 ### 7. Verify and report
