@@ -1126,6 +1126,31 @@ class IndexManager:
         # A declared field the row keeps in its bag is read at its own name
         # (#1025): the one rule the backend's row shaping applies too.
         lift_declared_fields(result, metadata, type(entry), entry.entry_type)
+        # For every key the file carries, a single read returns the file's
+        # parsed YAML value (JSON-safe), never a column/model cast (#2376).
+        # `tags` and `sources` keep their existing normalization until #2379.
+        _keep_projected = {
+            "id",
+            "kb_name",
+            "entry_type",
+            "body",
+            "summary",
+            "file_path",
+            "metadata",
+            "tags",
+            "sources",
+            "links",
+            "content_hash",
+            "indexed_at",
+            "created_by",
+            "modified_by",
+        }
+        for key, val in view.items():
+            if key in _keep_projected or key not in result:
+                continue
+            if key in ("created_at", "updated_at") and key in entry._unparsed_timestamp_keys:
+                continue
+            result[key] = json.loads(json.dumps(val, cls=SafeEncoder))
         # The single-entry read spells a declared field once, at its own name
         # (just lifted), and its `metadata` holds only keys the type does not
         # declare (#1025, option B of the maintainer's decision of 2026-10-20).
@@ -1138,17 +1163,6 @@ class IndexManager:
             entry.entry_type,
             file_values=source,
             agrees=_read_value_is_the_bags,
-        )
-        # A column field read by its declared type, as every reader of index
-        # rows reads it (`shape_entry_row`, #1503): the single read and the
-        # rows agree, and `priority: 7` declared a number reads 7, so a value
-        # read and written back leaves the file as it is. After
-        # `read_metadata`, which compares the read's values as the TEXT
-        # column holds them.
-        from .backends.base_backend import DeclaredFieldTypes, cast_declared_columns
-
-        cast_declared_columns(
-            result, DeclaredFieldTypes(self.db.session)(kb_name, entry.entry_type)
         )
         # As _sync_tags stores them: falsy skipped, duplicates (by ==, so
         # ``1`` and ``true`` are one) dropped first-wins, names as TEXT.
