@@ -17,6 +17,9 @@ from typing import Any, Protocol, runtime_checkable
 #: Postgres the same 1.3 was read as a cosine distance and cut nothing (#668).
 DEFAULT_MIN_SIMILARITY = 0.155
 
+# SQLite uses native rowids. Postgres uses the entry's (kb_name, id) key.
+EmbeddedRowIds = set[int] | set[tuple[str, str]]
+
 
 def similarity_from(cosine_distance: float | None) -> float | None:
     """A row's ``similarity``: cosine similarity, 3 places, from cosine distance.
@@ -180,6 +183,11 @@ class SearchBackend(Protocol):
 
     # ── semantic search (embeddings) ─────────────────────────────────
 
+    @property
+    def vec_available(self) -> bool:
+        """Whether vector storage is available on this backend."""
+        ...
+
     def upsert_embedding(self, entry_id: str, kb_name: str, embedding: list[float]) -> bool:
         """Store/update a vector embedding for an entry. Returns True on success."""
         ...
@@ -247,12 +255,12 @@ class SearchBackend(Protocol):
         """Get embedding coverage statistics."""
         ...
 
-    def get_embedded_rowids(self) -> set[int]:
-        """Get set of rowids that already have embeddings."""
+    def get_embedded_rowids(self) -> EmbeddedRowIds:
+        """Keys of embedded entries, matching the rowid in get_entries_for_embedding."""
         ...
 
     def get_entries_for_embedding(self, kb_name: str | None = None) -> list[dict[str, Any]]:
-        """Get entries with rowid for batch embedding."""
+        """Get entries with a stable, cross-KB unique rowid for batch embedding."""
         ...
 
     def delete_embedding(self, entry_id: str, kb_name: str) -> None:

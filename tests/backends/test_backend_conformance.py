@@ -6,11 +6,15 @@ Every test here runs against every registered backend via the parametrized
 """
 
 import math
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from pyrite.services.access_policy import UNSCOPED
+from pyrite.services.embedding_service import EmbeddingService
 from pyrite.storage.backends import sqlite_backend
+
+from tests.search_verdict_seed import QUERY_VECTOR, install_fake_model
 
 
 # ---------------------------------------------------------------------------
@@ -1075,6 +1079,39 @@ class TestEmbeddingInterface:
         assert len(result) >= 1
         assert "id" in result[0]
         assert "title" in result[0]
+
+    def test_embedding_keys_match_across_kb_filters(self, backend_with_db):
+        backend, db = backend_with_db
+        if db is not None and not db.vec_available:
+            pytest.skip("sqlite-vec unavailable")
+        for kb in ("test", "other"):
+            backend.upsert_entry(_make_entry("shared", kb_name=kb))
+        assert backend.upsert_embedding("shared", "other", QUERY_VECTOR)
+
+        embedded = backend.get_embedded_rowids()
+        for kb in ("test", "other"):
+            (row,) = backend.get_entries_for_embedding(kb)
+            assert (row["rowid"] in embedded) == (kb == "other")
+
+    def test_embed_all_skips_existing_vectors_unless_forced(self, backend_with_db, monkeypatch):
+        backend, db = backend_with_db
+        if db is None:
+            # Postgres has no PyriteDB facade. Delegate the same reads as PyriteDB.
+            db = SimpleNamespace(backend=backend, get_entry=backend.get_entry)
+        elif not db.vec_available:
+            pytest.skip("sqlite-vec unavailable")
+        install_fake_model(monkeypatch)
+        service = EmbeddingService(db)
+        for kb in ("test", "other"):
+            backend.upsert_entry(_make_entry("shared", kb_name=kb))
+
+        assert service.embed_entry("shared", "test")
+        assert backend.has_embeddings("test")
+        assert not backend.has_embeddings("other")
+        assert service.embed_all() == {"embedded": 1, "skipped": 1, "errors": 0, "truncated": 0}
+        assert backend.has_embeddings("other")
+        assert service.embed_all() == {"embedded": 0, "skipped": 2, "errors": 0, "truncated": 0}
+        assert service.embed_all(kb_name="other", force=True)["embedded"] == 1
 
     def test_search_semantic_empty(self, backend):
         # With no embeddings, should return empty list
