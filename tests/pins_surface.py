@@ -106,6 +106,7 @@ RATCHET_TABLES = PinKind(
         "tests/test_index_rows_have_one_shape.py::test_every_storage_reader_of_entry_rows_returns_through_the_shaper",
         "tests/test_index_rows_have_one_shape.py::test_the_shaper_guard_fails_a_reader_that_returns_something_else",
         "tests/test_index_rows_have_one_shape.py::test_every_services_reader_of_entry_rows_is_listed_with_a_reason",
+        "tests/test_kb_folder_is_asked_once.py",
         "tests/test_kb_names_resolve_once.py",
         "tests/test_layer_boundaries.py",
         # Mixed file (KNOWN_LEAKS / KNOWN_LIMITS ratchets + 80 full REST/MCP
@@ -115,6 +116,7 @@ RATCHET_TABLES = PinKind(
         "tests/test_network_calls_borrow_nothing.py::test_every_channel_is_floored_or_unreached",
         "tests/test_network_calls_borrow_nothing.py::test_known_leaks_is_empty",
         "tests/test_network_calls_borrow_nothing.py::test_known_limits_each_name_their_adr",
+        "tests/test_no_surface_reads_none_for_an_entry.py",
         "tests/test_production_wiring_guard.py",
         "tests/test_program_output_is_logged_not_returned.py",
         "tests/test_read_scoping_is_structural.py",
