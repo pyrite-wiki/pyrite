@@ -555,7 +555,6 @@ READABLE_KBS_KWARG = "readable_kbs"
 # inventory with a reason apiece.
 NON_KB_CONTENT_TOOLS = frozenset(
     {
-        "kb_index_job_status",  # background job state, keyed by job id
         "kb_registry_remove",  # admin: registration, not content
         # Admin tier only, unscoped callers only. These two read the KB they
         # name (reindex its files, health parses every one) through `name`,
@@ -2544,17 +2543,22 @@ class PyriteMCPServer:
             answer["confirm"] = shaped["confirm"]
         return answer
 
-    def _kb_index_job_status(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Check status of a background index job."""
+    def _kb_index_job_status(
+        self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
+    ) -> dict[str, Any]:
+        """Check status of a background index job, scoped to readable KBs."""
         job_id = args.get("job_id")
-        if not job_id:
-            # List active jobs
-            worker = self._get_index_worker()
-            return {"jobs": worker.get_active_jobs()}
-
         worker = self._get_index_worker()
+        if not job_id:
+            # List active jobs visible to this caller; whole-index jobs
+            # (kb_name is None) and unreadable KBs are withheld from scoped callers.
+            jobs = worker.get_active_jobs()
+            if readable_kbs is not None:
+                jobs = [j for j in jobs if j.get("kb_name") in readable_kbs]
+            return {"jobs": jobs}
+
         job = worker.get_job(job_id)
-        if not job:
+        if not job or (readable_kbs is not None and job.get("kb_name") not in readable_kbs):
             return _error("NOT_FOUND", f"Job '{job_id}' not found")
         return job
 

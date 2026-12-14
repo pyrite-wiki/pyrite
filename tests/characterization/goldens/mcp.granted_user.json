@@ -1083,6 +1083,18 @@
       "updated_at": "<TIMESTAMP>"
     }
   },
+  "kb_index_job_status | granted_user | missing-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | granted_user | no-default-role-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | granted_user | private-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | granted_user | readable-kb": {
+    "jobs": []
+  },
   "kb_index_sync | granted_user | missing-kb": {
     "did_you_mean": [],
     "error": "KB 'missing-kb' not found",

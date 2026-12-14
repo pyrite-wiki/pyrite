@@ -2501,6 +2501,42 @@
     },
     "status": 200
   },
+  "GET /api/index/embed-status | anonymous | missing-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 2,
+      "processing": 0,
+      "total": 2
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | anonymous | no-default-role-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 2,
+      "processing": 0,
+      "total": 2
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | anonymous | private-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 2,
+      "processing": 0,
+      "total": 2
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | anonymous | readable-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 2,
+      "processing": 0,
+      "total": 2
+    },
+    "status": 200
+  },
   "GET /api/kbs | anonymous | missing-kb": {
     "body": {
       "kbs": [
