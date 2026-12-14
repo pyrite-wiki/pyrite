@@ -20,7 +20,7 @@ The rules come from [CONTRIBUTING.md](CONTRIBUTING.md) and [kb/design.md](kb/des
 6. **Tests the PR didn't come to change are kept.** Rewriting or deleting one is acceptable only when the issue asks for the behaviour it pins to change, and the PR body says so for each.
 7. **Every place an interface is described is updated:** docs, `docs/json-contracts.md`, help text, goldens (CONTRIBUTING, "Regenerating goldens").
 8. **There is a `changelog.d/` fragment** for any user-visible change.
-9. **It was claimed.** CONTRIBUTING asks for a claim comment on the issue before an hour of work, and a search for open PRs on it. If two PRs fix one issue, the review says which lands and what to credit from the other.
+9. **It was claimed**, and the author is within the open-PR limit (CONTRIBUTING: at most three open PRs until a first merge; a fourth gets a pointer to that rule, not a review). CONTRIBUTING asks for a claim comment on the issue before an hour of work, and a search for open PRs on it. If two PRs fix one issue, the review says which lands and what to credit from the other.
 
 ## Whose merge it is
 
