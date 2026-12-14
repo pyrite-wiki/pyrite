@@ -788,6 +788,8 @@ real failure your change caused, even in a test you did not touch. A failure in
 a test your change touches is a real failure: fix it. File an issue for a flaky
 test only if it fails that way again.
 
+**Before you open a PR**, check it against [REVIEW.md](REVIEW.md): the rules every review applies. `/code-review` in Claude Code reads it, so you can run the same review on your branch first.
+
 **Claiming an issue:** before you spend more than an hour on an issue, say so
 on the issue: two or three lines on how you'll fix it and what test proves
 it. A draft PR with that in the body is even better — we'll steer you there

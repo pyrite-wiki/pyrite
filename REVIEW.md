@@ -1,0 +1,46 @@
+# Reviewing a Pyrite pull request
+
+This file holds the rules every review of a Pyrite pull request applies: the maintainer's, an automated reviewer's, and your own before you push. `/code-review` in Claude Code reads it, so you can run the same check on your branch before opening a PR.
+
+The rules come from [CONTRIBUTING.md](CONTRIBUTING.md) and [kb/design.md](kb/design.md). Where this file is shorter, CONTRIBUTING governs.
+
+## What a reviewer never does
+
+- **Run the PR's code or tests locally.** The PR's CI is the evidence. A reviewer reads the diff, the issue and the CI results.
+- **Set a guard-override variable** (such as `PYRITE_SKIP_CHECKOUT_IMPORTS`) to get past a check. If a guard blocks the review, say so on the PR.
+- **Approve or merge.** Reviews are COMMENT reviews that end in a recommendation; who merges is set below.
+
+## What every PR is checked for
+
+1. **It does what its issue asks, and only that.** Read the issue and its latest groom (`## Groom` comment) first; the acceptance there is the bar. Work beyond it belongs in another PR.
+2. **The design holds.** A KB is files any tool can use, and Pyrite adds to hand maintenance; it doesn't take it over. A read shows what the file says. State lives in the files, and the index can be rebuilt from them. A write never adds values the caller didn't send. See `kb/design.md` and the ADRs in `kb/adrs/`.
+3. **A test proves the change**, written to fail before the fix and pass after. A `fix:` commit touches `tests/`. Prefer tests that drive real wiring (a real KB, the CLI or MCP) over mocks.
+4. **No public option is removed or renamed in one step.** A CLI flag, MCP argument, REST field, error code, JSON key or file format first gets a release that warns: the old form still works, prints a warning naming the replacement and the release that removes it, and has a row in `docs/json-contracts.md` ("Deprecated, still accepted"). CONTRIBUTING, "Removing or renaming a public option".
+5. **Protected tests are not weakened.** `tests/pins_surface.py` lists the guards, ratchets, goldens and contract tests, and the one edit each kind allows. A shrink-only ratchet only shrinks. A new broad `except` is narrowed to what the code means rather than added to a baseline. If a protected test blocks the change, the PR says so and asks; it doesn't edit the test to pass.
+6. **Tests the PR didn't come to change are kept.** Rewriting or deleting one is acceptable only when the issue asks for the behaviour it pins to change, and the PR body says so for each.
+7. **Every place an interface is described is updated:** docs, `docs/json-contracts.md`, help text, goldens (CONTRIBUTING, "Regenerating goldens").
+8. **There is a `changelog.d/` fragment** for any user-visible change.
+9. **It was claimed.** CONTRIBUTING asks for a claim comment on the issue before an hour of work, and a search for open PRs on it. If two PRs fix one issue, the review says which lands and what to credit from the other.
+
+## Whose merge it is
+
+The maintainer merges any PR that touches:
+- `pyrite/storage/`, `pyrite/server/`, `pyrite/schema/` or authentication and access control;
+- a public interface (item 4 above);
+- more than 10 files.
+
+Anything else may be merged once a review on the current head recommends it and CI is green on current `dev`. Say which case applies in the recommendation line.
+
+## How a review is written
+
+- Open by thanking the author; welcome a first-time contributor.
+- **Verify before posting.** Each blocking finding is checked against the code at the PR's head and against CI. Don't post a finding you haven't confirmed; mark anything unconfirmed as a question.
+- Blocking findings come first. Each names the file, the function and the change wanted, with the error or the CI line quoted.
+- Then what holds, against the issue's acceptance.
+- Then notes that don't block.
+- End with exactly one line: `Recommendation: merge`, `Recommendation: merge once <x>`, or `Recommendation: changes`, followed by `(maintainer's merge)` when the section above applies.
+- Review the current head. When the author pushes again, review the delta, and say which earlier findings it answers.
+
+## Security
+
+Never describe an exploit, an attack path or what an old behaviour allowed in a public review. If a PR looks like it fixes or opens a security problem, say only that it needs the maintainer's attention, and tell the maintainer privately.
