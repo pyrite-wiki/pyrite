@@ -18,7 +18,17 @@ def test_cli_create_refuses_a_blank_field_before_writing(cli_world, name):
 
 @pytest.mark.parametrize(
     ("flag", "argument"),
-    [("-f", " =v"), ("--append", " =v"), ("--remove", " =v"), ("--unset", " ")],
+    [
+        ("-f", " =v"),
+        ("-f", "metadata. =v"),
+        ("-f", " .nested=v"),
+        ("--append", " =v"),
+        ("--append", "metadata. =v"),
+        ("--remove", " =v"),
+        ("--remove", "metadata. =v"),
+        ("--unset", " "),
+        ("--unset", "metadata. "),
+    ],
 )
 def test_cli_update_refuses_a_blank_field_before_writing(cli_world, flag, argument):
     world = cli_world()
@@ -48,7 +58,19 @@ def test_a_field_with_an_inner_space_round_trips(cli_world):
     fields, _ = load_frontmatter(path.read_text())
     assert fields["metadata"]["my key"] == "v"
 
-    updated = world.cli("update", "a", "-k", "test-kb", "-f", "my key=z")
+    updated = world.cli("update", "a", "-k", "test-kb", "-f", "metadata.my key=z")
     assert updated.exit_code == 0, updated.output
     fields, _ = load_frontmatter(path.read_text())
     assert fields["metadata"]["my key"] == "z"
+
+
+def test_add_refuses_a_blank_field_in_source_file(cli_world, tmp_path):
+    world = cli_world()
+    source = tmp_path / "source.md"
+    original = b'---\nid: a\ntitle: A\ntype: note\nmetadata:\n  " ": v\n---\n\nBody.\n'
+    source.write_bytes(original)
+    result = world.cli("add", str(source), "-k", "test-kb", "--format", "json")
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["error_code"] == "VALIDATION_FAILED"
+    assert source.read_bytes() == original
+    assert not list(world.kb_path("test-kb").rglob("*.md"))

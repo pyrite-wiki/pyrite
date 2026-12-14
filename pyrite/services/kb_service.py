@@ -3259,6 +3259,7 @@ class KBService:
             raise ValidationError(
                 message, errors=[{"field": field, "rule": "managed", "message": message}]
             )
+        _require_nonblank_field_name(field)
         if field == "body":
             # The request named `body` where only a frontmatter key can land
             # (under `metadata`): the body is the entry's text, never a key.
@@ -5994,15 +5995,20 @@ class _ClaimCheck:
 _ITEM_LISTS = frozenset({"links", "sources"})
 
 
+def _require_nonblank_field_name(name: str) -> None:
+    if not name.strip():
+        raise ValidationError(
+            f"A field name must contain a non-whitespace character (got {name!r})."
+        )
+
+
 def _refuse_blank_field_names(fields: dict[str, Any]) -> None:
     """Top-level keys and keys in the metadata envelope name entry fields."""
     for mapping in (fields, fields.get("metadata")):
-        if isinstance(mapping, dict) and any(
-            isinstance(key, str) and not key.strip() for key in mapping
-        ):
-            raise ValidationError(
-                "A field name must contain at least one non-whitespace character."
-            )
+        if isinstance(mapping, dict):
+            for name in mapping:
+                if isinstance(name, str):
+                    _require_nonblank_field_name(name)
 
 
 def _request_operations(updates: dict[str, Any]) -> list[Any]:
