@@ -641,6 +641,8 @@ def _print_rubric_line(text: str, kind: str, item: str | dict) -> None:
     checker_info = ""
     if isinstance(item, dict) and item.get("checker"):
         checker_info = f" → {item['checker']}"
+    elif isinstance(item, dict) and item.get("covered_by"):
+        checker_info = f" (covered by: {item['covered_by']})"
     console.print(markup_line('  {}  "{}"{}', tag, text, checker_info))
 
 

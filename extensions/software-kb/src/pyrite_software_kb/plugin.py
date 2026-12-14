@@ -829,10 +829,27 @@ class SoftwareKBPlugin:
         return []
 
     def get_type_metadata(self) -> dict[str, dict]:
-        """Which statuses end a type's live work (read by `qa duplicates`, #934)."""
+        """Which statuses end a type's live work (read by `qa duplicates`, #934), and
+        the system rubric items a type retires (#2363)."""
         return {
             "backlog_item": {"settled_statuses": list(BACKLOG_SETTLED_STATUSES)},
-            "adr": {"settled_statuses": list(ADR_SETTLED_STATUSES)},
+            "adr": {
+                "settled_statuses": list(ADR_SETTLED_STATUSES),
+                "evaluation_rubric": [
+                    {
+                        "text": "Entry links to at least one related entry (unless a stub)",
+                        "covered_by": "components and items link to an ADR",
+                    }
+                ],
+            },
+            "work_log": {
+                "evaluation_rubric": [
+                    {
+                        "text": "Entry has at least one tag",
+                        "covered_by": "reached through its backlog item (session_for)",
+                    }
+                ],
+            },
             "milestone": {"settled_statuses": list(MILESTONE_SETTLED_STATUSES)},
             "design_doc": {"settled_statuses": list(DESIGN_DOC_SETTLED_STATUSES)},
         }

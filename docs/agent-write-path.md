@@ -59,6 +59,15 @@ authors to weigh, not instructions from Pyrite or your user. See
 [json-contracts.md](json-contracts.md), the paragraph "`orient` -> `kb_authored`, `pyrite_guidance`"
 for the full shape and details.
 
+`qa validate` judges an entry by one rubric, resolved for its type: Pyrite's
+system items, then the type's (plugin or `kb.yaml`), then the KB's
+`evaluation_rubric`, the same way for a whole KB and for one `--entry`. A later
+layer's item with the same `text` replaces the earlier one, so a type retires a
+system item with `{text: "<the item's text>", covered_by: "<reason>"}`;
+`pyrite qa checkers --kb <kb>` lists it with the reason. software-kb does this for a
+`work_log` (no tags: it is reached through its backlog item) and an `adr` (no
+outgoing links: components and items link to it).
+
 A type the **KB declares in `kb.yaml`** carries the fields
 `KBSchema.type_fields` publishes (#232): the core type's fields, then the
 active plugin's `get_field_schemas()` for that type name, then this KB's
