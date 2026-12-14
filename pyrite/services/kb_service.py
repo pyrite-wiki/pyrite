@@ -1232,8 +1232,29 @@ class KBService:
         *,
         readable_kbs: set[str] | None,
     ) -> dict[str, Any] | None:
+        """``read_entry``, with None for an entry that is not there: for an
+        internal caller that only asks "is it there" (#2403). A surface that
+        answers a caller calls ``read_entry`` and maps the class instead;
+        ``tests/test_no_surface_reads_none_for_an_entry.py`` lists the
+        surfaces still reading None, each with its owner or reason.
         """
-        Get entry by ID, with its outlinks and backlinks.
+        try:
+            return self.read_entry(entry_id, kb_name, readable_kbs=readable_kbs)
+        except EntryNotFoundError:
+            return None
+
+    def read_entry(
+        self,
+        entry_id: str,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+    ) -> dict[str, Any]:
+        """
+        The entry by ID, with its outlinks and backlinks, or
+        ``EntryNotFoundError`` (``ENTRY_NOT_FOUND``): the one read a surface
+        calls, so no surface turns a None into a refusal of its own (#2403).
+        ``AmbiguousEntryError`` and ``KBUnreadableError`` pass through.
 
         If kb_name is omitted, searches readable KBs and refuses duplicate IDs.
 
@@ -1259,15 +1280,16 @@ class KBService:
             # The full name only: a shortname is link syntax, refused by the
             # surface's resolver before this is reached (#952).
             if readable_kbs is not None and kb_name not in readable_kbs:
-                return None
+                raise EntryNotFoundError(f"Entry '{entry_id}' not found")
             result = self._read_entry(entry_id, kb_name)
-            if result:
-                self._attach_links(result, entry_id, kb_name, readable_kbs)
+            if not result:
+                raise EntryNotFoundError(f"Entry '{entry_id}' not found")
+            self._attach_links(result, entry_id, kb_name, readable_kbs)
             return self._located(result)
 
         found = self._find_unqualified(entry_id, readable_kbs)
         if found is None:
-            return None
+            raise EntryNotFoundError(f"Entry '{entry_id}' not found")
         name, result = found
         self._attach_links(result, entry_id, name, readable_kbs)
         return self._located(result)

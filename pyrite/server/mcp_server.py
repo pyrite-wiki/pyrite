@@ -745,6 +745,15 @@ def _only_readable(rows: list[dict], readable_kbs: set[str] | None) -> list[dict
     return [r for r in rows if r.get("kb_name") in readable_kbs]
 
 
+def _entry_not_found(exc: EntryNotFoundError) -> dict:
+    """`kb_get`'s and `kb_read_body`'s refusal for an id that is not there:
+    the class's envelope (`ENTRY_NOT_FOUND`, legacy `NOT_FOUND`) with the way
+    forward. From `KBService.read_entry`'s raise (#2403)."""
+    refusal = _refusal(exc)
+    refusal["suggestion"] = "Use kb_list_entries or kb_search to find entries"
+    return refusal
+
+
 def _kb_refusal(svc: KBService, kb_name: object, readable_kbs: set[str] | None) -> dict | None:
     """The refusal for a KB name the resolver refuses, or None when it is a
     KB the caller may read (or names no KB).
@@ -1198,12 +1207,10 @@ class PyriteMCPServer:
         # Scoped lookup: without `kb_name` it walks only readable KBs, so a
         # private entry neither answers nor shadows a readable twin (P-R5),
         # and the entry's links cover readable KBs only (P-R4).
-        result = self.svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=readable_kbs)
-
-        if not result:
-            refusal = _refusal(EntryNotFoundError(f"Entry '{entry_id}' not found"))
-            refusal["suggestion"] = "Use kb_list_entries or kb_search to find entries"
-            return refusal
+        try:
+            result = self.svc.read_entry(entry_id, kb_name=kb_name, readable_kbs=readable_kbs)
+        except EntryNotFoundError as e:
+            return _entry_not_found(e)
 
         # Chunk first, project second (ADR-0034 rules 1 and 3): `fields` is a
         # token-reduction parameter and must never raise the body bound. #58
@@ -1230,14 +1237,13 @@ class PyriteMCPServer:
         offset = max(0, int(args.get("body_offset", 0)))
         limit = self.body_bounds.effective_limit(args.get("body_limit"))
 
-        result = self.svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=readable_kbs)
-        if not result:
+        try:
+            result = self.svc.read_entry(entry_id, kb_name=kb_name, readable_kbs=readable_kbs)
+        except EntryNotFoundError as e:
             # An entry that is not there is `ENTRY_NOT_FOUND`, the same answer
             # kb_get gives and the same shape (#981, #984): the KB itself was
             # resolved by the dispatcher before this ran.
-            refusal = _refusal(EntryNotFoundError(f"Entry '{entry_id}' not found"))
-            refusal["suggestion"] = "Use kb_list_entries or kb_search to find entries"
-            return refusal
+            return _entry_not_found(e)
 
         body = result.get("body") or ""
         body_len = len(body)
