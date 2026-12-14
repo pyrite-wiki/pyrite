@@ -498,3 +498,43 @@ def test_a_refusal_keeps_the_rows_and_they_answer_again(cli_world):
     again = _run("pyrite", ["get", "hello", "-k", FULL, "--format", "json"])
     assert again.exit_code == 0, again.output
     assert json.loads(again.output)["id"] == "hello"
+
+
+def _own_config(cli_files, tmp_path, monkeypatch):
+    """A copy of the walk's config for a test that rewrites it or puts a
+    folder back, so the shared world stays as the walk needs it."""
+    import shutil
+
+    import pyrite.config as config_module
+
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    text = cli_files["config_file"].read_text().replace(str(cli_files["tmp"]), str(tmp_path))
+    (config_dir / "config.yaml").write_text(text)
+    for name in (FULL, "other"):
+        shutil.copytree(cli_files["tmp"] / name, tmp_path / name)
+    shutil.copy(cli_files["tmp"] / "index.db", tmp_path / "index.db")
+    monkeypatch.setenv("PYRITE_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("PYRITE_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config_module, "CONFIG_DIR", config_dir)
+    monkeypatch.setattr(config_module, "CONFIG_FILE", config_dir / "config.yaml")
+    return config_module
+
+
+def test_init_at_a_gone_kbs_own_path_gives_it_its_folder_back(cli_files, tmp_path, monkeypatch):
+    """An opt-out (#2403): `pyrite init` asks whether the name is taken, not
+    whether the KB can be read, so a KB whose folder is gone gets one back at
+    its own path; the KB then answers again."""
+    _own_config(cli_files, tmp_path, monkeypatch)
+    gone = tmp_path / GONE["missing"]
+    assert not gone.exists()
+    refused = _run("pyrite", ["tags", "-k", GONE["missing"], "--format", "json"])
+    assert refused.exit_code == 1 and "KB_UNREADABLE" in refused.output, refused.output
+    made = _run(
+        "pyrite",
+        ["init", "-t", "empty", "--path", str(gone), "--name", GONE["missing"], "--format", "json"],
+    )
+    assert made.exit_code == 0, made.output
+    assert gone.is_dir()
+    again = _run("pyrite", ["tags", "-k", GONE["missing"], "--format", "json"])
+    assert again.exit_code == 0, again.output

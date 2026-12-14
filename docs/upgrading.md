@@ -10,6 +10,22 @@ to tell you are done. The reasons and the full detail are in the
 [JSON contracts](json-contracts.md), which this page links and does not
 repeat.
 
+## Upgrading from 0.27.0 to 0.27.1
+
+- **A KB whose folder is gone is refused (#2403, #2123).** When a registered
+  KB's folder is missing, is a file, or is a symbolic link to nothing, every
+  command, MCP tool and REST route that names it answers `KB_UNREADABLE`
+  (CLI exit 1, REST 500), where many answered an empty result with exit 0
+  (`pyrite tags -k <kb>`, `pyrite index sync -k <kb>`, `pyrite search`). A
+  caller who may not read the KB still gets `KB_NOT_FOUND`. Nothing is
+  deleted: restore the folder and the KB answers again, or remove it with
+  `pyrite kb remove` (or its entry in config.yaml). See
+  [`KB_UNREADABLE`](json-contracts.md).
+- **`pyrite kb health` exits 1 for a KB whose folder is gone.** Its JSON is
+  unchanged (`healthy: false`, `path_exists: false`); a script that read the
+  report and expected exit 0 should check the exit code. See
+  [Check commands](json-contracts.md).
+
 ## Upgrading from 0.26.x to 0.27
 
 - **Pyrite reads no `.env` file.** Operator settings (`PYRITE_*` variables)
