@@ -891,6 +891,11 @@ class KBFiles:
         other names may be outside the KB, and nothing on the inode says
         where, so it cannot be proven to be the KB's.
 
+        Confine a read by comparing resolved paths (``_rel_resolved``), never
+        literal folder names: a hand-maintained KB may make a folder such as
+        ``_templates`` a link to another folder inside the KB, and that layout
+        is supported (design principle 2).
+
         For every reader whose bytes may reach someone else: export, and the
         indexer and repository loads that the index-backed exports and reads
         serve from. What a link points at outside the KB is not the KB's to
