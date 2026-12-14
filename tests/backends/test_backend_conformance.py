@@ -6,13 +6,17 @@ Every test here runs against every registered backend via the parametrized
 """
 
 import math
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pyrite.config import KBConfig, PyriteConfig
 from pyrite.services.access_policy import UNSCOPED
 from pyrite.services.embedding_service import EmbeddingService
+from pyrite.services.embedding_worker import EmbeddingWorker
+from pyrite.services.index_confirm import confirm_entries
 from pyrite.storage.backends import sqlite_backend
+from pyrite.storage.database import PyriteDB
+from pyrite.storage.index import IndexManager
 
 from tests.search_verdict_seed import QUERY_VECTOR, install_fake_model
 
@@ -1056,6 +1060,24 @@ class TestMarkdownLinkRows:
 # =========================================================================
 
 
+@pytest.fixture
+def embedding_db(backend_with_db, tmp_path, monkeypatch):
+    """Run the services with a real index backend and a real embedding queue."""
+    backend, db = backend_with_db
+    install_fake_model(monkeypatch)
+    if db is not None:
+        if not db.vec_available:
+            pytest.skip("sqlite-vec unavailable")
+        yield db
+    else:
+        # PyriteDB owns the SQLite app state (including the queue) even when
+        # the index reads and writes go to Postgres.
+        with PyriteDB(tmp_path / "app.db") as db:
+            db._backend = backend
+            db.vec_available = backend.vec_available
+            yield db
+
+
 class TestEmbeddingInterface:
     """Tests the embedding API surface. Actual vector search requires sqlite-vec."""
 
@@ -1093,15 +1115,9 @@ class TestEmbeddingInterface:
             (row,) = backend.get_entries_for_embedding(kb)
             assert (row["rowid"] in embedded) == (kb == "other")
 
-    def test_embed_all_skips_existing_vectors_unless_forced(self, backend_with_db, monkeypatch):
-        backend, db = backend_with_db
-        if db is None:
-            # Postgres has no PyriteDB facade. Delegate the same reads as PyriteDB.
-            db = SimpleNamespace(backend=backend, get_entry=backend.get_entry)
-        elif not db.vec_available:
-            pytest.skip("sqlite-vec unavailable")
-        install_fake_model(monkeypatch)
-        service = EmbeddingService(db)
+    def test_embed_all_skips_existing_vectors_unless_forced(self, embedding_db):
+        backend = embedding_db.backend
+        service = EmbeddingService(embedding_db)
         for kb in ("test", "other"):
             backend.upsert_entry(_make_entry("shared", kb_name=kb))
 
@@ -1112,6 +1128,35 @@ class TestEmbeddingInterface:
         assert backend.has_embeddings("other")
         assert service.embed_all() == {"embedded": 0, "skipped": 2, "errors": 0, "truncated": 0}
         assert service.embed_all(kb_name="other", force=True)["embedded"] == 1
+
+    def test_index_confirmation_tracks_embeddings_per_kb(self, embedding_db, tmp_path):
+        kbs = [KBConfig(name=name, path=tmp_path / name) for name in ("test", "other")]
+        for kb in kbs:
+            kb.path.mkdir()
+            (kb.path / "shared.md").write_text(
+                "---\nid: shared\ntitle: Shared\ntype: note\n---\nBody\n"
+            )
+        manager = IndexManager(embedding_db, PyriteConfig(knowledge_bases=kbs))
+        sync = manager.sync_incremental()
+        service = EmbeddingService(embedding_db)
+
+        def confirmed_state(kb):
+            result = confirm_entries(manager, kb, ["shared"], sync)
+            assert result["outcome"] == "done", result
+            (row,) = result["entries"]
+            return row["embedding"]
+
+        first, other = kbs
+        assert service.embed_entry("shared", first.name)
+        assert confirmed_state(first) == "embedded"
+        assert confirmed_state(other) == "queued"
+        assert service.embed_all()["embedded"] == 1
+        assert confirmed_state(other) == "embedded"
+
+        # A queued edit takes precedence over the old vector in that KB only.
+        EmbeddingWorker(embedding_db).enqueue("shared", first.name)
+        assert confirmed_state(first) == "queued"
+        assert confirmed_state(other) == "embedded"
 
     def test_search_semantic_empty(self, backend):
         # With no embeddings, should return empty list

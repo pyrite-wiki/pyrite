@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds, SemanticRows
+from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds, SearchBackend, SemanticRows
 
 #: Rows requested per call when the merge pages through a half's results.
 #: The merge needs every row of both halves before it can order and slice, so
@@ -38,7 +38,7 @@ class OverlaySearchBackend:
     Write operations: only hit the diff backend.
     """
 
-    def __init__(self, main: Any, diff: Any):
+    def __init__(self, main: SearchBackend, diff: Any):
         self._main = main
         self._diff = diff
 
@@ -627,7 +627,7 @@ class OverlaySearchBackend:
 
     @property
     def vec_available(self) -> bool:
-        return bool(self._main.vec_available)
+        return self._main.vec_available
 
     def upsert_embedding(self, entry_id: str, kb_name: str, embedding: list[float]) -> bool:
         return self._diff.upsert_embedding(entry_id, kb_name, embedding)
@@ -687,8 +687,7 @@ class OverlaySearchBackend:
         return self._main.embedding_stats()
 
     def get_embedded_rowids(self) -> EmbeddedRowIds:
-        rowids: EmbeddedRowIds = self._main.get_embedded_rowids()
-        return rowids
+        return self._main.get_embedded_rowids()
 
     def get_entries_for_embedding(self, kb_name: str | None = None) -> list[dict[str, Any]]:
         return self._main.get_entries_for_embedding(kb_name)
