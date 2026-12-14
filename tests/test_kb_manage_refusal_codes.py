@@ -90,12 +90,16 @@ def test_a_schema_refusal_carries_its_code(server_factory, args, code, legacy):
     assert (kb / "kb.yaml").read_bytes() == before
 
 
-def test_a_registered_kb_whose_folder_is_gone_answers_kb_not_found(server_factory):
+def test_a_registered_kb_whose_folder_is_gone_answers_kb_unreadable(server_factory):
+    """#2403/#2123: the resolver refuses a KB whose folder is gone with
+    KB_UNREADABLE at the dispatcher, before kb_manage's own check (which
+    answered KB_NOT_FOUND, legacy OPERATION_FAILED). A refusal no MCP
+    surface gave before carries no legacy code."""
     server, kb = server_factory(folder_gone=True)
     result = _call(server, {"action": "add_type", "type_name": "extra", "type_def": {}})
-    assert result["error_code"] == "KB_NOT_FOUND", result
+    assert result["error_code"] == "KB_UNREADABLE", result
     assert result["retryable"] is False, result
-    assert result["legacy_error_code"] == "OPERATION_FAILED", result
+    assert "legacy_error_code" not in result, result
     assert not kb.exists()
 
 

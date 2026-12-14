@@ -357,6 +357,10 @@ FOLDER_NOT_REQUIRED: dict[tuple[str, str, str], str] = {
         "removes the config entry, the way out of a gone folder"
     ),
     ("pyrite", "kb validate", "name"): "reports 'KB path does not exist', exit 1",
+    ("pyrite", "qa validate", "kb_name"): (
+        "a check: reports the gone folder as a kb_unreadable issue, as before "
+        "(tests/test_qa_records_only_what_ran.py)"
+    ),
     ("pyrite-admin", "kb validate", "name"): "reports 'KB path does not exist', exit 1",
 }
 

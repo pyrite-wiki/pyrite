@@ -173,7 +173,10 @@ def _require_kbs(
 
 @contextmanager
 def cli_context(
-    *, kbs: tuple[object, ...] = (), output_format: str | None = None
+    *,
+    kbs: tuple[object, ...] = (),
+    output_format: str | None = None,
+    require_folder: bool = True,
 ) -> Generator[tuple[PyriteConfig, PyriteDB, KBService], None, None]:
     """Provide config, db, and service for CLI commands.
 
@@ -182,8 +185,10 @@ def cli_context(
     registry is open, so a name that is not a KB is refused before the body
     runs. None and blank names name no KB and pass. ``output_format`` is
     what a legacy command renders in (see :func:`require_kb`).
+    ``require_folder=False`` for a command that reports on a KB whose folder
+    may be gone (#2403).
     """
-    config, db, svc = _init_base(kbs, output_format)
+    config, db, svc = _init_base(kbs, output_format, require_folder)
     try:
         yield config, db, svc
     finally:

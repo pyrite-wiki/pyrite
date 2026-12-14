@@ -116,9 +116,10 @@ def resolve_kb(
     `KBConfig.require_folder`. Asked after the scope check, so a caller who
     may not read the KB still gets `KB_NOT_FOUND` first (ADR-0037 §4). The
     callers that report on, remove or only name a KB pass
-    ``require_folder=False``: `kb health`, `kb validate`, `kb remove`, the
-    registry routes, `AccessPolicy.kb_exists`, `pyrite init`, and the task
-    walks that resolve an index row's or a link prefix's KB.
+    ``require_folder=False``: `kb health`, `kb validate`, `qa validate`,
+    `kb remove`, the registry routes, `AccessPolicy.kb_exists`, `pyrite
+    init`, and the task walks that resolve an index row's or a link
+    prefix's KB.
     """
     name = named_kb(name)
     if name is None:

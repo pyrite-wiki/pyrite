@@ -49,7 +49,8 @@ def test_single_entry_without_fields_keeps_its_rendering():
 @pytest.mark.parametrize("fmt", ["csv", "markdown", "rich"])
 def test_get_projects_in_every_format(fmt, console_width):
     svc = MagicMock()
-    svc.get_entry.return_value = deepcopy(ENTRY)
+    # `get` reads through KBService.read_entry, the one raising read (#2403).
+    svc.read_entry.return_value = deepcopy(ENTRY)
 
     @contextmanager
     def context(*args, **kwargs):  # cli_context(kbs=..., output_format=...)
