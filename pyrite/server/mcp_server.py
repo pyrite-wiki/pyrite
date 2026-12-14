@@ -2155,6 +2155,10 @@ class PyriteMCPServer:
             "relation": result["relation"],
             "resolved": result["resolved"],
             "created": result["created"],
+            # A relation nobody declared is reported, not refused: the write
+            # landed and the warning rides along (#1274). Omitted when the
+            # relation is declared, as `kb_create` omits empty `warnings`.
+            **({"warnings": result["warnings"]} if "warnings" in result else {}),
         }
 
     # =========================================================================
