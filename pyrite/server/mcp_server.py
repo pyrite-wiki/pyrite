@@ -764,7 +764,9 @@ def _kb_refusal(svc: KBService, kb_name: object, readable_kbs: set[str] | None) 
     """
     try:
         svc.resolve_kb(kb_name, readable_kbs=readable_kbs)
-    except KBNotFoundError as e:
+    except (KBNotFoundError, KBUnreadableError) as e:
+        # KB_UNREADABLE for a KB the caller may read whose folder is gone
+        # (#2403); the scope is asked first, so never for one it may not.
         return _refusal(e)
     return None
 

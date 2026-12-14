@@ -638,3 +638,142 @@ class TestRestBlankPathSegment:
             if (answer[0], _rest_code(answer)) != (404, "KB_NOT_FOUND"):
                 wrong.append((method, path, answer))
         assert not wrong, wrong
+
+
+# ---------------------------------------------------------------------------
+# A KB whose folder is gone (#2403 core slice; #2123 acceptance 1)
+# ---------------------------------------------------------------------------
+
+#: REST routes that report on a KB whose folder is gone instead of refusing
+#: it, with the reason (`authz.FOLDER_NOT_REQUIRED_ROUTES`).
+REST_FOLDER_NOT_REQUIRED: dict[tuple[str, str], str] = {
+    ("GET", "/api/kbs/{kb_name}/health"): "the report a gone folder is for: path_exists false",
+    ("GET", "/api/kbs/{name}/permissions"): "grants are registration, not a file",
+    ("POST", "/api/kbs/{name}/permissions"): "grants are registration, not a file",
+}
+#: Admin routes that change only the KB's registration (no file is read):
+#: metadata, grants, default role, removal.
+ADMIN_FOLDER_NOT_REQUIRED = {
+    ("PUT", "/api/kbs/{name}"),
+    ("DELETE", "/api/kbs/{name}"),
+    ("PUT", "/api/kbs/{name}/default-role"),
+}
+
+
+@pytest.fixture(scope="module")
+def gone_world(tmp_path_factory):
+    """The walk's world with READABLE's and PRIVATE's folders moved away
+    after indexing: their rows are kept, their folders are gone."""
+    w = build_world(tmp_path_factory, label="kb-walk-gone", shortnames=SHORT)
+    try:
+        for kb in (READABLE, PRIVATE):
+            path = w.config.get_kb(kb).path
+            path.rename(path.with_name(path.name + "-away"))
+        yield w
+    finally:
+        w.close()
+
+
+def _is_unreadable_rest(answer) -> bool:
+    return (answer[0], _rest_code(answer)) == (500, "KB_UNREADABLE")
+
+
+class TestAGoneFolder:
+    """Every route and tool that names a KB whose folder is gone answers
+    `KB_UNREADABLE`, for the unscoped operator and for a caller scoped to
+    it; a caller who may not read it still gets `KB_NOT_FOUND`, byte for byte
+    as an unknown name (ADR-0037 §4: the presence check runs after scope)."""
+
+    @pytest.mark.parametrize("principal_name", PRINCIPALS)
+    def test_every_rest_route_answers_kb_unreadable(self, gone_world, principal_name):
+        wrong = []
+        for method, path in _rest_ops(gone_world):
+            answer = _rest(gone_world, principal_name, method, path, READABLE, f"g-{method}{path}")
+            if answer is None or _refused_before_the_kb(*answer, READABLE):
+                continue
+            if (method, path) in REST_FOLDER_NOT_REQUIRED:
+                if _rest_code(answer) == "KB_UNREADABLE":
+                    wrong.append((method, path, "opted out, yet refused", answer))
+                continue
+            if not _is_unreadable_rest(answer):
+                wrong.append((method, path, answer))
+            elif gone_world.config.get_kb(READABLE).path.exists():
+                wrong.append((method, path, "made the folder", answer))
+        assert not wrong, wrong
+
+    @pytest.mark.control(reason="scope before presence: held before the check, must keep holding")
+    def test_a_gone_private_kb_answers_like_an_unknown_one_over_rest(self, gone_world):
+        diverged = []
+        for method, path in _rest_ops(gone_world):
+            private = _rest(gone_world, "local_user", method, path, PRIVATE, f"gp-{method}{path}")
+            unknown = _rest(gone_world, "local_user", method, path, UNKNOWN, f"gu-{method}{path}")
+            if private is None or unknown is None:
+                continue
+            if private[0] != unknown[0] or _swap(private[1], PRIVATE, UNKNOWN) != _swap(
+                unknown[1], PRIVATE, UNKNOWN
+            ):
+                diverged.append((method, path, private, unknown))
+        assert not diverged, diverged
+
+    @pytest.mark.parametrize("principal_name", PRINCIPALS)
+    def test_every_mcp_tool_answers_kb_unreadable(self, gone_world, principal_name):
+        wrong = []
+        for tool in _tools(gone_world):
+            out = _mcp(gone_world, principal_name, tool, READABLE, "gone")
+            if out is None:
+                continue
+            if not isinstance(out, dict) or out.get("error_code") != "KB_UNREADABLE":
+                wrong.append((tool, out))
+            elif gone_world.config.get_kb(READABLE).path.exists():
+                wrong.append((tool, "made the folder", out))
+        assert not wrong, wrong
+
+    @pytest.mark.control(reason="scope before presence: held before the check, must keep holding")
+    def test_a_gone_private_kb_answers_like_an_unknown_one_over_mcp(self, gone_world):
+        diverged = []
+        for tool in _tools(gone_world):
+            private = _mcp(gone_world, "local_user", tool, PRIVATE, "gpriv")
+            unknown = _mcp(gone_world, "local_user", tool, UNKNOWN, "gunk")
+            if private is None or unknown is None:
+                continue
+            if _swap(private, PRIVATE, UNKNOWN) != _swap(unknown, PRIVATE, UNKNOWN):
+                diverged.append((tool, private, unknown))
+        assert not diverged, diverged
+
+    @pytest.mark.parametrize("principal_name", PRINCIPALS)
+    def test_prompts_and_resources_answer_kb_unreadable(self, gone_world, principal_name):
+        outs = [(n, _prompt(gone_world, principal_name, n, READABLE)) for n in _prompt_args("")]
+        outs += [(u, _resource(gone_world, principal_name, u)) for u in _resource_uris(READABLE)]
+        wrong = [
+            (what, out)
+            for what, out in outs
+            if not isinstance(out, dict) or out.get("error_code") != "KB_UNREADABLE"
+        ]
+        assert not wrong, wrong
+
+    def test_the_admin_kb_routes(self, gone_world):
+        wrong = []
+        for method, path in ADMIN_KB_ROUTES:
+            if (method, path) in DESTRUCTIVE:
+                continue
+            answer = _admin_rest(gone_world, method, path, READABLE)
+            refused = _rest_code(answer) == "KB_UNREADABLE"
+            if refused == ((method, path) in ADMIN_FOLDER_NOT_REQUIRED):
+                wrong.append((method, path, answer))
+        assert not wrong, wrong
+
+    @pytest.mark.control(reason="#1542: rows were kept before the check, and must still be")
+    def test_the_rows_are_kept_and_answer_again(self, gone_world):
+        """#1542: a refusal retires no row; with the folder back, it reads."""
+        from pyrite.services.kb_service import KBService
+
+        rows = KBService(gone_world.config, gone_world.db).list_entries(kb_name=READABLE)
+        assert any(r["id"] == READABLE_ENTRY for r in rows)
+        path = gone_world.config.get_kb(READABLE).path
+        away = path.with_name(path.name + "-away")
+        away.rename(path)
+        try:
+            out = _mcp(gone_world, "admin_key", "kb_get", READABLE, "back")
+            assert out.get("error_code") is None, out
+        finally:
+            path.rename(away)

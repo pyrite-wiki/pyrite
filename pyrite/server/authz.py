@@ -116,7 +116,9 @@ def _blank_path_refusal(name: str) -> KBNotFoundError:
     return KBNotFoundError(f"KB '{name}' not found", suggestion=HOW_TO_LIST_KBS, did_you_mean=[])
 
 
-def resolve_named_kb(request: Request, policy: AccessPolicy, name: object):
+def resolve_named_kb(
+    request: Request, policy: AccessPolicy, name: object, *, require_folder: bool = True
+):
     """The KB a route names, through the one resolver, for a route that
     decides access inline rather than through `authorize` (#952): the
     admin-only KB routes, permissions, worktrees. Resolved for the caller's
@@ -131,11 +133,30 @@ def resolve_named_kb(request: Request, policy: AccessPolicy, name: object):
     blank = blank_path_kb(request)
     if blank is not None:
         raise _blank_path_refusal(blank)
-    return policy.resolve_kb_for(principal, name)
+    return policy.resolve_kb_for(principal, name, require_folder=require_folder)
 
 
 # What this theme decides. Everything else is refused at declaration.
 _DECIDED = {(Action.KB_READ, KB), (Action.KB_READ, AnyKB), (Action.KB_WRITE, KB)}
+
+
+_FOLDER_NOT_REQUIRED = "pyrite_folder_not_required"
+
+
+def folder_not_required(endpoint):
+    """Mark a read route that reports on a KB whose folder may be gone,
+    so ``authorize`` resolves its KB with ``require_folder=False`` (#2403).
+    Every other route that names a KB answers ``KB_UNREADABLE`` for one.
+    Put it directly on the function (under any other decorator): a
+    ``functools.wraps`` wrapper carries the mark out."""
+    setattr(endpoint, _FOLDER_NOT_REQUIRED, True)
+    return endpoint
+
+
+def _folder_required(request: Request) -> bool:
+    """False when the route serving ``request`` is ``folder_not_required``."""
+    endpoint = getattr(request.scope.get("route"), "endpoint", None)
+    return not getattr(endpoint, _FOLDER_NOT_REQUIRED, False)
 
 
 @functools.cache
@@ -202,12 +223,14 @@ def authorize(action: Action, resource: type):
             ) from None
         scope = read_scope(request, policy)
         readable = scope.as_set()
+        require_folder = _folder_required(request)
         for name in names:
             # The one resolver (#952): an unknown name, a KB outside the
             # scope and a shortname are one KBNotFoundError, which the
             # central handler answers as 404 KB_NOT_FOUND with its
-            # suggestion. Every caller, the unscoped one included.
-            svc.resolve_kb(name, readable_kbs=readable)
+            # suggestion. Every caller, the unscoped one included. A KB
+            # whose folder is gone is KB_UNREADABLE (#2403), after scope.
+            svc.resolve_kb(name, readable_kbs=readable, require_folder=require_folder)
         return scope
 
     return authorize_kb_read_named
