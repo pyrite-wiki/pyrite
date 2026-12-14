@@ -111,6 +111,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"os.scandir": 1},
         "the KB's folder listed (operator config); kb.yaml through read_kb_yaml, KBFiles (#1542, #1547)",
     ),
+    ("pyrite/config.py", "KBConfig.require_folder"): (
+        {"os.stat": 1},
+        "the KB's folder itself (operator config), stat only: the one presence check (#2403), nothing read",
+    ),
     ("pyrite/config.py", "KBConfig.kb_yaml_present"): (
         {"KBFiles.present": 1},
         "KBFiles.present for kb.yaml",
