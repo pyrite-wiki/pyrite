@@ -58,10 +58,12 @@ def test_a_field_with_an_inner_space_round_trips(cli_world):
     fields, _ = load_frontmatter(path.read_text())
     assert fields["metadata"]["my key"] == "v"
 
-    updated = world.cli("update", "a", "-k", "test-kb", "-f", "metadata.my key=z")
-    assert updated.exit_code == 0, updated.output
-    fields, _ = load_frontmatter(path.read_text())
-    assert fields["metadata"]["my key"] == "z"
+    for name, value in (("my key", "z"), ("metadata.my key", "next")):
+        updated = world.cli("update", "a", "-k", "test-kb", "-f", f"{name}={value}")
+        assert updated.exit_code == 0, updated.output
+        fields, _ = load_frontmatter(path.read_text())
+        assert fields["metadata"]["my key"] == value
+        assert "my key" not in fields
 
 
 def test_add_refuses_a_blank_field_in_source_file(cli_world, tmp_path):
