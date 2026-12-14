@@ -39,13 +39,18 @@ What does not fit: the managed PR Steward skips forks (most of our contributors)
    - one recommendation line at the end.
 
    Contributors can run `/code-review` locally with the same rules before they push. CONTRIBUTING gets one line pointing at it.
-2. **An event-triggered cloud review.** A cloud scheduled task fires on `pull_request` opened, synchronize and ready_for_review for outside authors. It runs one review per head: read the diff and the issue's groom, apply `REVIEW.md`, verify each blocking finding before posting (re-read the code at the head and check the claim against CI), then post one COMMENT review with one recommendation line. Opus for PRs that touch the maintainer's-merge surfaces, Sonnet otherwise. It runs alongside the current loop; the loop stops reviewing heads the task has already reviewed.
+2. **A cloud review on a schedule, batched, within the trigger limits.** Cloud scheduled tasks have account-wide limits: 100 scheduled runs an hour per account, and for run-now and API fires, 30 an hour per task and 100 an hour per account. Every run also counts against the same subscription usage as Mark's other routines (the capture loops and the twice-daily PR triage). A trigger on every `pull_request` synchronize event would spend a run on each push: contributors often push several commits in a few minutes, and a fix round can bring a dozen. So the task does not fire per push:
+   - **An hourly scheduled run** (24 a day) lists the outside heads that have no review on the current head, skips drafts and heads whose `gate` is still running, and reviews each eligible head once. A head pushed many times is reviewed only at its latest SHA, after CI has spoken.
+   - **Optionally, one GitHub-event trigger on `ready_for_review` and `opened`** (not `synchronize`), so a new PR's first review doesn't wait up to an hour. Use it only if the GitHub-trigger limits are confirmed to fit (they were not read on 2026-12-14; check routines.md, "GitHub triggers", first).
+   - **A daily cap.** At most N reviews a day (start at 30). Over the cap, the run lists the rest for the conductor instead of reviewing them.
+
+   Each review: read the diff and the issue's groom, apply `REVIEW.md`, verify each blocking finding before posting (re-read the code at the head and check the claim against CI), then post one COMMENT review with one recommendation line. Opus for PRs that touch the maintainer's-merge surfaces, Sonnet otherwise. It runs alongside the current loop, which stops reviewing heads the task has already reviewed. The twice-daily triage routine stays as a backstop for the week.
 3. **Measure for one week:**
    - median time from a new head to its first review;
    - heads left without a review for more than 4 hours;
    - blocking findings later withdrawn (a verify-stage miss);
    - fix rounds per outside PR;
-   - cost per review.
+   - cost per review, and runs used against the account limits.
 
    Compare with the week of 2026-12-07.
 
