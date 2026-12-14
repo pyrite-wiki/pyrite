@@ -371,6 +371,9 @@ async def ai_chat(
     svc: KBService = Depends(get_read_kb_service),
     search_svc: SearchService = Depends(get_search_service),
     user_ctx: dict | None = Depends(get_user_llm_context),
+    config: PyriteConfig = Depends(get_config),
+    auth_service: AuthService = Depends(get_auth_service),
+    usage_svc: LLMUsageService = Depends(get_llm_usage_service),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
     """Chat with your knowledge base using RAG. Returns SSE stream.
@@ -383,6 +386,7 @@ async def ai_chat(
     """
     llm = _resolve_llm(llm, user_ctx)
     _require_configured(llm)
+    _enforce_llm_quota(request, config, auth_service, usage_svc, kind="chat")
 
     if not req.messages:
         raise HTTPException(
