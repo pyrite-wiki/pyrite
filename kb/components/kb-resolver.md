@@ -26,6 +26,12 @@ The rule it keeps is [[adr-0049]] (the URL names the KB; scope, an address and a
 
 Existence is one lookup (`_lookup` :77): config.yaml, then the registry cache, then the live `kb` table when a `db` is given, so a KB registered after a server loaded its config is found.
 
+## The folder (#2403)
+
+After the scope check, `resolve_kb` asks `KBConfig.require_folder()` (`pyrite/config.py`), the one presence check for a KB's folder: a folder that is missing, is a file, or is a symbolic link to nothing raises `KBFolderMissingError` (`KB_UNREADABLE`, a `KBUnreadableError`, never retryable, a fixed text naming the KB and never the path). Asked live, so a server whose KB's folder vanishes or comes back answers what is on disk. Because scope comes first, a caller who may not read the KB still gets `KB_NOT_FOUND`; `AccessPolicy.authorize` asks it only once the role says the principal may read the KB, for the same reason.
+
+The callers that report on, remove or only name a KB pass `require_folder=False`: `kb health`, `kb validate`, `kb remove` (both CLIs), REST `GET /api/kbs/{kb_name}/health` (marked `authz.folder_not_required`), the admin routes that change only a KB's registration, `AccessPolicy.kb_exists`, `pyrite init`'s "is the name taken", and the task walks over index rows and link prefixes. `tests/test_kb_folder_is_asked_once.py` lists every other place that still asks whether a KB's folder is there by itself (shrink-only; the child issues #2404-#2407 convert them).
+
 ## Who calls it
 
 - `KBService.resolve_kb` (`pyrite/services/kb_service.py:817`) — the form REST's `authz` and the MCP chokepoints use, through the service's database
