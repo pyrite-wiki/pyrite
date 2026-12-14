@@ -318,9 +318,10 @@ def relation_warning(relation: str) -> dict[str, Any] | None:
     caller can name what is available.
     """
     canonical = RELATIONSHIP_ALIASES.get(relation, relation)
-    if canonical in get_all_relationship_types():
+    vocabulary = get_all_relationship_types()
+    if canonical in vocabulary:
         return None
-    declared = sorted(get_all_relationship_types())
+    declared = sorted(vocabulary)
     return {
         "code": "UNDECLARED_RELATION",
         "relation": relation,

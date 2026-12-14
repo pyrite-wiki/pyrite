@@ -23,7 +23,6 @@ from tests.mcp_seed import populate_events_and_person as _populate_events_and_pe
 
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.models import NoteEntry
-from pyrite.schema.provenance import relation_warning
 from pyrite.services.kb_service import KBService
 from pyrite.services.task_service import TaskService
 from pyrite.storage.database import PyriteDB
@@ -89,6 +88,8 @@ def _warning_for(result):
 
 
 def test_relation_warning_names_the_relation_and_the_declared_vocabulary():
+    from pyrite.schema.provenance import relation_warning
+
     warning = relation_warning("bogus_rel")
     assert warning is not None
     assert warning["code"] == "UNDECLARED_RELATION"
@@ -100,11 +101,15 @@ def test_relation_warning_names_the_relation_and_the_declared_vocabulary():
 
 @pytest.mark.parametrize("relation", ["related_to", "implements", "related"])
 def test_relation_warning_is_none_for_a_declared_relation_or_the_alias(relation):
+    from pyrite.schema.provenance import relation_warning
+
     assert relation_warning(relation) is None
 
 
 def test_relation_warning_is_case_sensitive_so_Implements_warns():
     """Relations are matched exactly: `Implements` is not `implements` (#1274)."""
+    from pyrite.schema.provenance import relation_warning
+
     warning = relation_warning("Implements")
     assert warning is not None
     assert warning["code"] == "UNDECLARED_RELATION"
@@ -367,6 +372,55 @@ def test_cli_bulk_create_json_carries_the_warning_per_item(cli_link_env):
     assert [item["status"] for item in doc["results"]] == ["skipped", "skipped"]
     assert _warning_for(doc["results"][0]) is not None
     assert "warnings" not in doc["results"][1]
+
+
+def test_cli_create_with_link_rich_warns_on_stderr_not_stdout(cli_link_env):
+    result = cli_link_env.cli(
+        "create",
+        "-k",
+        "lk",
+        "-t",
+        "note",
+        "--title",
+        "Linked note rich",
+        "--link",
+        "link-b:bogus_rel",
+        "--format",
+        "rich",
+    )
+    assert result.exit_code == 0, result.output
+    assert "UNDECLARED_RELATION" not in plain(result.stdout)
+    assert "UNDECLARED_RELATION" in plain(result.stderr)
+    assert "bogus_rel" in plain(result.stderr)
+
+
+def test_cli_bulk_create_rich_warns_on_stderr_not_stdout(cli_link_env):
+    specs = [{"source": "link-a", "target": "link-b", "relation": "bogus_rel"}]
+    yaml_file = cli_link_env.root / "links-rich.yaml"
+    yaml_file.write_text(yaml.dump(specs), encoding="utf-8")
+    result = cli_link_env.cli(
+        "links", "bulk-create", str(yaml_file), "--kb", "lk", "--format", "rich"
+    )
+    assert result.exit_code == 0, result.output
+    assert "UNDECLARED_RELATION" not in plain(result.stdout)
+    assert "UNDECLARED_RELATION" in plain(result.stderr)
+
+
+def test_cli_task_create_with_link_rich_warns_on_stderr_not_stdout(cli_link_env):
+    result = cli_link_env.cli(
+        "task",
+        "create",
+        "Do the rich thing",
+        "-k",
+        "lk",
+        "--link",
+        "link-b:bogus_rel",
+        "--format",
+        "rich",
+    )
+    assert result.exit_code == 0, result.output
+    assert "UNDECLARED_RELATION" not in plain(result.stdout)
+    assert "UNDECLARED_RELATION" in plain(result.stderr)
 
 
 def test_task_create_with_link_carries_the_warning(link_env):

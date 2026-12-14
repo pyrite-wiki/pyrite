@@ -663,7 +663,17 @@ def register_entry_commands(app: typer.Typer) -> None:
         def rich(console: Console, data: dict) -> None:
             console.print(markup_line("[green]Created:[/green] {}", data["entry_id"]))
             console.print(markup_line("[dim]Type: {}[/dim]", data["entry_type"]))
-            _print_warnings(console, data.get("warnings", []))
+            # Schema warnings keep their stdout line; a link warning is a
+            # diagnostic about the link write, so it goes to stderr, as
+            # `pyrite link` prints it (#1274).
+            _print_warnings(
+                console,
+                [w for w in data.get("warnings", []) if w.get("code") != "UNDECLARED_RELATION"],
+            )
+            _print_warnings(
+                cli_console(stderr=True),
+                [w for w in data.get("warnings", []) if w.get("code") == "UNDECLARED_RELATION"],
+            )
             for done_link in data.get("linked", []):
                 console.print(
                     markup_line(

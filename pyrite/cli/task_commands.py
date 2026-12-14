@@ -374,7 +374,14 @@ def task_create(
                     highlight=False,
                 )
         for warning in result.get("warnings", []):
-            console.print(
+            # A link warning is a diagnostic about the link write: stderr,
+            # as `pyrite link` prints it. Other warnings keep stdout (#1274).
+            target = (
+                cli_console(stderr=True)
+                if warning.get("code") == "UNDECLARED_RELATION"
+                else console
+            )
+            target.print(
                 markup_line("[yellow]Warning:[/yellow] {}", json.dumps(warning, default=str))
             )
 

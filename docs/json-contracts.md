@@ -658,12 +658,14 @@ declared -- not in the core vocabulary, not in any installed plugin -- still
 succeeds (a file may hold any relation), and its result carries a warning:
 `{"code": "UNDECLARED_RELATION", "relation": "<as written>", "declared":
 [<sorted declared names>], "message": "..."}`. The warning rides every
-link-writing surface: MCP `kb_link` and `task_create` (top-level `warnings`,
+link-creation surface: MCP `kb_link` and `task_create` (top-level `warnings`,
 omitted when empty), `pyrite link` and `pyrite create --link` / `pyrite
 task create --link` (top-level `warnings` in `--format json`; a `Warning:`
 line on stderr in `--format rich`), and `links bulk-create` (one `warnings`
 on each result row whose relation is undeclared, including a `skipped`
-duplicate). Matching is exact and case-sensitive: `Implements` is not
+duplicate). Appending to `links` through MCP `kb_update`, CLI
+`pyrite update --append`, or REST `PATCH /api/entries` with `op: append`
+writes the link without this warning yet. Matching is exact and case-sensitive: `Implements` is not
 `implements`. The `related` alias resolves to `related_to` and draws no
 warning, and neither does a relation left out (the `related_to` default).
 
