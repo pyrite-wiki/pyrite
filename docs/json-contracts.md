@@ -1303,6 +1303,15 @@ when no link is broken, and `1` with `"outcome": "nothing"` when any is, with
 the findings still in the document (`missing_targets`, `total_references`,
 `targets`, each target with its `references`).
 
+### `pyrite-admin api-key create`
+
+| Surface | Call | Success shape |
+|---|---|---|
+| CLI | `pyrite-admin api-key create --role <role> --label <label>` | `{"key": "<key>", "key_hash": "<sha256>", "role": "<role>", "label": "<label>", "outcome": "done"}` with the default `--format json` |
+
+The key is printed once and not stored; only its SHA-256 digest is. An
+unknown `--role` is a usage error (exit 2).
+
 ## Task list: `task list`, `task_list`, `GET /tasks`
 
 The three return one body, built by `TaskService.task_listing`:
