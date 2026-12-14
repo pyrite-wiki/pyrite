@@ -215,7 +215,12 @@ def assert_expect_text(phrase: str, block: str, output: str) -> None:
 
     Word-by-word matching passed a wrong JSON block: `"name": "itsdangerous"`
     held when the two words appeared apart, in different places (#2368).
+
+    Line breaks count as spaces, because a tutorial can quote front matter that
+    `cat` prints over several lines.
     """
+    phrase = " ".join(phrase.split())
+    output = " ".join(output.split())
     if phrase not in output:
         raise TutorialError(
             f"the tutorial says this output contains {phrase!r}:\n"

@@ -48,7 +48,9 @@ class TestExpectText:
     """`expect-text` asserts a phrase, not a bag of words (#2368)."""
 
     def test_a_phrase_that_appears_together_passes(self, runner):
-        runner.assert_expect_text('"name": "itsdangerous"', "block", '{\n  "name": "itsdangerous"\n}')
+        runner.assert_expect_text(
+            '"name": "itsdangerous"', "block", '{\n  "name": "itsdangerous"\n}'
+        )
 
     def test_words_in_other_places_fail(self, runner):
         output = '{"name": "click", "deps": ["itsdangerous"]}'
