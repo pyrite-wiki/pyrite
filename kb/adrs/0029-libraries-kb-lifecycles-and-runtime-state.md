@@ -24,9 +24,9 @@ links:
 > 2 to 4's libraries, leases and state tables are still unimplemented (0.26 by
 > their own phasing). Evidence: `kb/designs/adr-audit-2026-10.md`.
 >
-> **Amendment proposed 2026-12-11 (#2362), not yet accepted:** a review verdict
-> is content, not state. See "Amendment (proposed, 2026-12-11): reviews are in
-> the files" at the end.
+> **Amendment accepted 2026-12-14 (#2362):** a review verdict is content, not
+> state. See "Amendment (accepted 2026-12-14): reviews are in the files" at the
+> end.
 
 ## Context
 
@@ -273,10 +273,10 @@ and their recurrence; leaked test-KB registrations; the mtime
 near-miss documented in investigation-conductor Step 1; the
 2026-07-02/03 audits.
 
-## Amendment (proposed, 2026-12-11): reviews are in the files
+## Amendment (accepted 2026-12-14): reviews are in the files
 
-*Status: proposed. Accepting it is the maintainer's call; the build of #2362
-waits on that.*
+*Status: accepted by the maintainer on 2026-12-14 (proposed 2026-12-11).
+The build of #2362 proceeds from it.*
 
 **Changes section 4.** Section 4's list of runtime state (claim leases, grants,
 quotas, engagement counters) does not name reviews, but the derived-state map
