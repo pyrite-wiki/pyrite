@@ -1182,7 +1182,7 @@ class KBService:
             return self._registry.get_kb_config(name)
         return None
 
-    def require_kb(self, name: str) -> KBConfig:
+    def require_kb(self, name: str, *, require_folder: bool = True) -> KBConfig:
         """The KB ``name`` names, or the one refusal (#952).
 
         ``PyriteConfig.require_kb`` through this service's database: an
@@ -1191,9 +1191,10 @@ class KBService:
         caller named no KB), and a KB registered after the config was
         loaded is found. Every service method that acts on one KB looks it
         up here, so no method answers an empty result for a name that is
-        not a KB.
+        not a KB. A KB whose folder is gone is ``KBFolderMissingError``
+        (#2403) unless ``require_folder=False``.
         """
-        return self.config.require_kb(name, db=self.db)
+        return self.config.require_kb(name, db=self.db, require_folder=require_folder)
 
     def resolve_kb(
         self, name: object, *, readable_kbs: set[str] | None, require_folder: bool = True
@@ -4609,7 +4610,9 @@ class KBService:
         detail = self._orient_detail(detail)
         if isinstance(recent_limit, bool) or not isinstance(recent_limit, int) or recent_limit < 0:
             raise ValidationError("recent_limit must be non-negative")
-        kb_config = self.require_kb(kb_name)
+        # Orient is the first call and answers in a broken environment: a KB
+        # whose folder is gone is still described from its index (#2403).
+        kb_config = self.require_kb(kb_name, require_folder=False)
 
         total = self.count_entries(kb_name=kb_name)
         distinct_types = self.get_distinct_types(kb_name=kb_name)
