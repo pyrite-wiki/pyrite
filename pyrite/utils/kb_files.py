@@ -881,11 +881,21 @@ class KBFiles:
 
     # -- reading ------------------------------------------------------------
 
-    def read_bytes(self, path: str | os.PathLike[str]) -> bytes | None:
+    def read_bytes(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        within: str | None = None,
+    ) -> bytes | None:
         """The bytes of ``path``, read only where it resolves inside the root,
         the way a write is placed: a link inside the KB that points out of
         it is ``KBFileOutsideRootError`` and nothing is read. The file is
         opened beneath the root without following a link. None when absent.
+
+        When ``within`` is given (e.g. ``"_templates"``), the resolved file
+        must also lie inside that subdirectory of the root; a link or parent
+        traversal that resolves elsewhere in the KB raises
+        ``KBFileReadOutsideRootError``.
 
         A file with more than one hard link is refused the same way: its
         other names may be outside the KB, and nothing on the inode says
@@ -898,6 +908,10 @@ class KBFiles:
         """
         try:
             with self.folder(path) as (d, name):
+                if within is not None:
+                    prefix = Path(within).parts
+                    if d.rel[: len(prefix)] != prefix:
+                        raise KBFileReadOutsideRootError()
                 return d.read(name, one_name=True)
         except FileNotFoundError:
             return None

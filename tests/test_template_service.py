@@ -149,6 +149,55 @@ class TestGetTemplate:
         with pytest.raises(KBNotFoundError, match="not found"):
             svc.get_template("no-kb", "meeting-note")
 
+    @pytest.mark.parametrize(
+        "bad_name",
+        [
+            "../README",
+            "../.hidden/secret",
+            "sub/nested",
+            "meeting-note\x00",
+        ],
+    )
+    def test_traversal_or_separator_name_is_refused(self, svc, kb_dir, bad_name):
+        """Template lookup stays inside _templates/: path separators, parent
+        references, and NUL bytes never read files outside _templates/."""
+        (kb_dir / "README.md").write_text("---\ntitle: Root Readme\n---\nSECRET_ROOT\n")
+        hidden = kb_dir / ".hidden"
+        hidden.mkdir(exist_ok=True)
+        (hidden / "secret.md").write_text("---\ntitle: Secret\n---\nSECRET_HIDDEN\n")
+        sub = kb_dir / "_templates" / "sub"
+        sub.mkdir(exist_ok=True)
+        (sub / "nested.md").write_text("---\ntitle: Nested\n---\nNESTED\n")
+
+        with pytest.raises(FileNotFoundError):
+            svc.get_template("test-kb", bad_name)
+
+    @pytest.mark.control(
+        reason="Negative control: empty, dot, and backslash names must also raise FileNotFoundError."
+    )
+    @pytest.mark.parametrize("bad_name", ["", ".", "..", "..\\.hidden\\secret"])
+    def test_invalid_stem_names_raise_not_found(self, svc, bad_name):
+        with pytest.raises(FileNotFoundError):
+            svc.get_template("test-kb", bad_name)
+
+    def test_symlink_from_templates_to_kb_root_file_is_refused(self, svc, kb_dir):
+        """A symlink inside _templates/ pointing to a non-template file inside
+        the same KB is refused rather than served as a template."""
+        from pyrite.utils.kb_files import KBFileOutsideRootError
+
+        hidden = kb_dir / ".hidden"
+        hidden.mkdir(exist_ok=True)
+        secret_file = hidden / "secret.md"
+        secret_file.write_text("---\ntitle: Secret\n---\nSECRET_HIDDEN\n")
+        link = kb_dir / "_templates" / "escape.md"
+        link.symlink_to(secret_file)
+
+        with pytest.raises(KBFileOutsideRootError):
+            svc.get_template("test-kb", "escape")
+        # list_templates also skips intra-KB symlinks escaping _templates/
+        names = [t["name"] for t in svc.list_templates("test-kb")]
+        assert "Secret" not in names and "escape" not in names
+
 
 # ---- Render tests ----
 

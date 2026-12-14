@@ -1,0 +1,1 @@
+- **Template path confinement**: Confine `TemplateService.get_template` and `_parse_template_file` strictly to each KB's `_templates/` directory, rejecting path separators, NUL bytes, and intra-KB symlinks escaping `_templates/`.
