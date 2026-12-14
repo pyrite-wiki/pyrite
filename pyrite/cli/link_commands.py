@@ -248,7 +248,7 @@ def links_bulk_create(
         for item in data["results"]:
             for warning in item.get("warnings", []):
                 cli_console(stderr=True).print(
-                    "[yellow]Warning:[/yellow]", json.dumps(warning, default=str)
+                    markup_line("[yellow]Warning:[/yellow] {}", json.dumps(warning, default=str))
                 )
 
     # The batch rule: none failed is done, some of each partial, none done nothing.
