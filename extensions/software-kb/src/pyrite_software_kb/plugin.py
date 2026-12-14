@@ -2838,7 +2838,7 @@ class SoftwareKBPlugin:
         assignee, a person argument the dispatcher has set from the session."""
         import json
 
-        from .workflows import BACKLOG_WORKFLOW, can_transition, get_allowed_transitions
+        from .workflows import BACKLOG_WORKFLOW, claim_refusal, get_allowed_transitions
 
         assignee = args["assignee"]
         db, should_close = self._get_db()
@@ -2882,14 +2882,17 @@ class SoftwareKBPlugin:
                     ],
                 }
 
-            # Validate transition
-            if not can_transition(BACKLOG_WORKFLOW, current_status, "in_progress", "write"):
-                allowed = get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
+            # Only the Ready lane is claimed; rework is a named transition (#2364)
+            refusal = claim_refusal(current_status)
+            if refusal:
                 return {
                     "claimed": False,
-                    "error": f"Cannot transition from '{current_status}' to 'in_progress'",
+                    "error": refusal,
                     "current_status": current_status,
-                    "allowed_transitions": [t["to"] for t in allowed],
+                    "allowed_transitions": [
+                        t["to"]
+                        for t in get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
+                    ],
                 }
 
             # Evaluate DoR gate
