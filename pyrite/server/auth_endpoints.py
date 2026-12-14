@@ -373,6 +373,7 @@ def get_current_user(
 
 
 @auth_router.get("/github")
+@limiter.limit("20/minute")  # writes an oauth_state row
 def github_oauth_start(
     request: Request,
     config: PyriteConfig = Depends(get_config),
@@ -518,6 +519,7 @@ CONNECT_SCOPES = "read:user read:org public_repo"
 
 
 @auth_router.get("/github/connect")
+@limiter.limit("20/minute")  # writes an oauth_state row
 def github_connect_start(
     request: Request,
     config: PyriteConfig = Depends(get_config),
