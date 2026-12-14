@@ -28,6 +28,7 @@ from .api import (
     get_access_policy,
     get_auth_service,
     get_config,
+    limiter,
     requires_tier,
     verify_api_key,
 )
@@ -397,6 +398,7 @@ def github_oauth_start(
 
 
 @auth_router.get("/github/callback")
+@limiter.limit("10/minute")  # reaches the GitHub API
 async def github_oauth_callback(
     request: Request,
     code: str = "",
@@ -551,6 +553,7 @@ def github_connect_start(
 
 
 @auth_router.get("/github/status")
+@limiter.limit("30/minute")  # reaches the GitHub API
 def github_connection_status(
     request: Request,
     config: PyriteConfig = Depends(get_config),

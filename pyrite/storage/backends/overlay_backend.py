@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .protocol import DEFAULT_MIN_SIMILARITY, SemanticRows
+from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds, SearchBackend, SemanticRows
 
 #: Rows requested per call when the merge pages through a half's results.
 #: The merge needs every row of both halves before it can order and slice, so
@@ -38,7 +38,7 @@ class OverlaySearchBackend:
     Write operations: only hit the diff backend.
     """
 
-    def __init__(self, main: Any, diff: Any):
+    def __init__(self, main: SearchBackend, diff: Any):
         self._main = main
         self._diff = diff
 
@@ -199,6 +199,32 @@ class OverlaySearchBackend:
         for e in diff_entries:
             merged[(e["id"], e["kb_name"])] = e
         return list(merged.values())
+
+    def get_tags_for_entries(
+        self, entry_ids: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], list[str]]:
+        """Tags by the rule ``get_entries`` follows: the diff's entry wins, its
+        tags with it, even when it has none; any other key reads main (#1986)."""
+        from sqlalchemy import tuple_
+
+        from ..models import Entry
+
+        if not entry_ids:
+            return {}
+        in_diff = {
+            (row[0], row[1])
+            for row in self._diff._session.query(Entry.id, Entry.kb_name)
+            .filter(tuple_(Entry.id, Entry.kb_name).in_(entry_ids))
+            .all()
+        }
+        # A tombstone hides a main entry, so its key has no tags, as `get_entries`
+        # has no row for it; a diff entry that came back (re-upsert) is not tombstoned.
+        dead = self._tombstones() - in_diff
+        tags = self._main.get_tags_for_entries(
+            [k for k in entry_ids if k not in in_diff and k not in dead]
+        )
+        tags.update(self._diff.get_tags_for_entries(sorted(in_diff)))
+        return {key: tags.get(key, []) for key in entry_ids}
 
     def list_entries(
         self,
@@ -599,6 +625,10 @@ class OverlaySearchBackend:
 
     # ── embeddings → delegate to main ───────────────────────────────
 
+    @property
+    def vec_available(self) -> bool:
+        return self._main.vec_available
+
     def upsert_embedding(self, entry_id: str, kb_name: str, embedding: list[float]) -> bool:
         return self._diff.upsert_embedding(entry_id, kb_name, embedding)
 
@@ -656,7 +686,7 @@ class OverlaySearchBackend:
     def embedding_stats(self) -> dict[str, Any]:
         return self._main.embedding_stats()
 
-    def get_embedded_rowids(self) -> set[int]:
+    def get_embedded_rowids(self) -> EmbeddedRowIds:
         return self._main.get_embedded_rowids()
 
     def get_entries_for_embedding(self, kb_name: str | None = None) -> list[dict[str, Any]]:
@@ -1096,7 +1126,7 @@ _RECORDS_REFUSED = {
 _WRITES_REFUSED = frozenset(
     {"set_setting", "delete_setting", "upsert_user", "get_local_user", "insert_new_kb",
      "unregister_kb", "update_kb_default_role", "merge_registered_kbs", "register_repo",
-     "add_workspace_repo", "delete_repo", "remove_workspace_repo", "link_kb_to_repo",
+     "insert_new_repo", "add_workspace_repo", "delete_repo", "delete_repo_by_id", "remove_workspace_repo", "link_kb_to_repo",
      "set_repo_upstream", "update_repo_synced", "update_workspace_role", "transaction",
      "_init_connection", "_run_migrations", "_create_plugin_tables",
      "_create_table_from_def", "_record_private_policy", "_prepare_schema",

@@ -8,8 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from pyrite.config import KBConfig
+from pyrite.config import KBConfig, Settings
+from pyrite.server.mcp_rate_limiter import MCPRateLimiter
 from tests._world import build_world
+
+_MANY = "100000/minute"
 
 
 @pytest.fixture
@@ -30,6 +33,11 @@ def test_every_higher_tier_tool_explains_its_required_tier(world, tier, kind):
         for name in server.tools:
             required.setdefault(name, t)
     server = servers[tier]
+    # A refused call is charged too: one call per higher-tier tool from
+    # a non-local client must fit the limit, so the sweep gets a large one.
+    server.rate_limiter = MCPRateLimiter(
+        Settings(rate_limit_read=_MANY, rate_limit_write=_MANY, rate_limit_admin=_MANY)
+    )
     higher = set(servers["admin"].tools) - set(server.tools)
     assert {"kb_registry_reindex", "sw_log"} & higher
     for name in higher:

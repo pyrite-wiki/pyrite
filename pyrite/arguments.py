@@ -41,8 +41,10 @@ from types import MappingProxyType
 from typing import Any
 
 __all__ = [
+    "QA_SEVERITY",
     "ROW_COUNT_MAX",
     "SEARCH_LIMIT",
+    "SEARCH_OFFSET",
     "SURFACES",
     "EXPORT_BUNDLE",
     "EXPORT_SOURCES",
@@ -248,6 +250,21 @@ SEARCH_LIMIT = Arg(
     ),
 )
 
+#: ``offset`` of a search: CLI ``pyrite search --offset``, REST ``GET /search``,
+#: MCP ``kb_search``. One range on every surface: a page cannot start before the
+#: first row. The CLI stops at the index's integer maximum, as ``SEARCH_LIMIT`` does.
+SEARCH_OFFSET = Arg(
+    "search offset",
+    min=0,
+    per_surface={"cli": {"max": ROW_COUNT_MAX}},
+    why=(
+        "A search page starts at a row, and the first row is 0, so no surface "
+        "takes a negative offset (#1986). REST and MCP declare no upper bound, "
+        "as nothing past the last row is an error: that page is empty. The CLI "
+        "stops at the index's integer maximum, as the CLI's limit does."
+    ),
+)
+
 #: ``sort`` of the software backlog: CLI ``pyrite sw backlog --sort``, MCP
 #: ``sw_backlog``.
 SW_BACKLOG_SORT = Arg("software backlog sort order", choices=("priority", "rank", "created"))
@@ -269,3 +286,9 @@ EXPORT_BUNDLE = Arg("export bundle strategy", choices=("auto", "none", "by-type"
 #: ``--sources`` of a collection export: CLI ``pyrite export collection``. The words
 #: are the values of ``SourceMode`` (``pyrite.renderers.notebooklm``).
 EXPORT_SOURCES = Arg("export source mode", choices=("public", "full", "redact"))
+
+#: ``severity`` of QA validation, the least severe issue that counts: CLI
+#: ``pyrite qa validate --severity`` and ``pyrite ci --severity``, MCP
+#: ``kb_qa_validate``. Matched as written: ``ERROR`` is refused, not folded to
+#: ``error`` (#2301).
+QA_SEVERITY = Arg("QA severity", choices=("error", "warning", "info"))

@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 from rich.table import Table
+from rich.text import Text
 from typer.core import TyperCommand
 
 from ..exceptions import EntryNotFoundError, ValidationError
 from ..services.access_policy import UNSCOPED
 from .outcome import Outcome
-from .output import LEGACY_FORMAT_SHORT, OUTPUT_FORMAT, cli_console
+from .output import LEGACY_FORMAT_SHORT, OUTPUT_FORMAT, cli_console, literal, markup_line
 
 if TYPE_CHECKING:
     from ..services.task_service import TaskService
@@ -337,33 +338,45 @@ def task_create(
             )
 
     def rich(console, result):
-        console.print(f"[green]Task created:[/green] {result['title']}")
-        console.print(f"  ID: [cyan]{result['entry_id']}[/cyan]")
-        console.print(f"  Status: open, Priority: {priority}")
+        console.print(markup_line("[green]Task created:[/green] {}", result["title"]))
+        console.print(markup_line("  ID: [cyan]{}[/cyan]", result["entry_id"]))
+        console.print(markup_line("  Status: open, Priority: {}", priority))
         if parent:
-            console.print(f"  Parent: {parent}")
+            console.print(markup_line("  Parent: {}", parent))
         if assignee:
-            console.print(f"  Assignee: {assignee}")
+            console.print(markup_line("  Assignee: {}", assignee))
         if result.get("due_date"):
-            console.print(f"  Due: {result['due_date']}")
+            console.print(markup_line("  Due: {}", result["due_date"]))
         for done_link in result.get("linked", []):
-            console.print(f"  [dim]Linked to {done_link['target']} ({done_link['relation']})[/dim]")
+            console.print(
+                markup_line(
+                    "  [dim]Linked to {} ({})[/dim]", done_link["target"], done_link["relation"]
+                )
+            )
         for failed in result.get("failed_links", []):
-            console.print(f"  [yellow]Link failed:[/yellow] {failed['error']}")
+            console.print(markup_line("  [yellow]Link failed:[/yellow] {}", failed["error"]))
         if result.get("failed_links"):
             total_links = len(link or [])
             console.print(
-                f"[yellow]Task '{result['entry_id']}' was created; "
-                f"{len(result['failed_links'])} of {total_links} link(s) failed.[/yellow]"
+                markup_line(
+                    "[yellow]Task '{}' was created; {} of {} link(s) failed.[/yellow]",
+                    result["entry_id"],
+                    len(result["failed_links"]),
+                    total_links,
+                )
             )
             for failed in result["failed_links"]:
                 console.print(
-                    f"  add it once '{failed['target']}' exists: {failed['finish_up']}",
+                    markup_line(
+                        "  add it once '{}' exists: {}", failed["target"], failed["finish_up"]
+                    ),
                     markup=False,
                     highlight=False,
                 )
         for warning in result.get("warnings", []):
-            console.print("[yellow]Warning:[/yellow]", json.dumps(warning, default=str))
+            console.print(
+                markup_line("[yellow]Warning:[/yellow] {}", json.dumps(warning, default=str))
+            )
 
     outcome_fn = Outcome.partial if result.get("failed_links") else Outcome.done
     return outcome_fn(result, rich=rich)
@@ -397,12 +410,12 @@ def _render_list(console, data: dict) -> None:
 
     for item in data["tasks"]:
         table.add_row(
-            item["id"],
-            item["title"],
-            _status_cell(item),
-            str(item["priority"]),
-            item["assignee"],
-            item["parent"] or "",
+            literal(item["id"]),
+            literal(item["title"]),
+            literal(_status_cell(item)),
+            literal(str(item["priority"])),
+            literal(item["assignee"]),
+            literal(item["parent"] or ""),
         )
     console.print(table)
 
@@ -535,27 +548,31 @@ def task_status(
 
 
 def _render_task(console, result: dict) -> None:
-    console.print(f"\n[bold]{result['title']}[/bold]")
-    console.print(f"  ID: [cyan]{result['id']}[/cyan]")
-    console.print(f"  Status: [green]{result['status']}[/green]")
-    console.print(f"  Completion (derived): {_completion_text(result['derived'])}")
-    console.print(f"  Priority: {result['priority']}")
+    console.print(markup_line("\n[bold]{}[/bold]", result["title"]))
+    console.print(markup_line("  ID: [cyan]{}[/cyan]", result["id"]))
+    console.print(markup_line("  Status: [green]{}[/green]", result["status"]))
+    console.print(markup_line("  Completion (derived): {}", _completion_text(result["derived"])))
+    console.print(markup_line("  Priority: {}", result["priority"]))
     if result["assignee"]:
-        console.print(f"  Assignee: [yellow]{result['assignee']}[/yellow]")
+        console.print(markup_line("  Assignee: [yellow]{}[/yellow]", result["assignee"]))
     if result["parent"]:
-        missing = " [red](no such entry)[/red]" if result["derived"]["parent_missing"] else ""
-        console.print(f"  Parent: {result['parent']}{missing}")
+        missing = Text.from_markup(
+            " [red](no such entry)[/red]" if result["derived"]["parent_missing"] else ""
+        )
+        console.print(markup_line("  Parent: {}{}", result["parent"], missing))
     if result["due_date"]:
-        console.print(f"  Due: {result['due_date']}")
+        console.print(markup_line("  Due: {}", result["due_date"]))
     if result["dependencies"]:
-        console.print(f"  Dependencies: {', '.join(result['dependencies'])}")
+        console.print(markup_line("  Dependencies: {}", ", ".join(result["dependencies"])))
     if result["evidence"]:
-        console.print(f"  Evidence: {', '.join(result['evidence'])}")
+        console.print(markup_line("  Evidence: {}", ", ".join(result["evidence"])))
     children = result["children"]
     if children:
-        console.print(f"\n  [bold]Children ({len(children)}):[/bold]")
+        console.print(markup_line("\n  [bold]Children ({}):[/bold]", len(children)))
         for c in children:
-            console.print(f"    {c['id']}  {c['status']:12}  {c['title']}")
+            console.print(
+                markup_line("    {}  {}  {}", c["id"], format(c["status"], "12"), c["title"])
+            )
     body = result.get("body", "")
     if body:
         console.print()
@@ -650,9 +667,9 @@ def task_update(
         db.close()
 
     def rich(console, _result):
-        console.print(f"[green]Updated task:[/green] {task_id}")
+        console.print(markup_line("[green]Updated task:[/green] {}", task_id))
         for k, v in updates.items():
-            console.print(f"  {k}: {v}")
+            console.print(markup_line("  {}: {}", k, v))
 
     return Outcome.done(result, rich=rich)
 
@@ -676,10 +693,12 @@ def task_claim(
 
     def rich(console, result):
         if result.get("claimed"):
-            console.print(f"[green]Claimed:[/green] {task_id}")
-            console.print(f"  Assignee: {assignee}")
+            console.print(markup_line("[green]Claimed:[/green] {}", task_id))
+            console.print(markup_line("  Assignee: {}", assignee))
         else:
-            console.print(f"[red]Failed:[/red] {result.get('error', 'Unknown error')}")
+            console.print(
+                markup_line("[red]Failed:[/red] {}", result.get("error", "Unknown error"))
+            )
 
     # Agents coordinate on this exit: a lost claim is not a success, in any
     # format (#526). ADR-0046 keeps it `nothing` with the service's payload.
@@ -713,16 +732,18 @@ def task_start(
 
     def rich(console, result):
         if result.get("claimed"):
-            console.print(f"[green]Started:[/green] {task_id}")
-            console.print(f"  Assignee: {assignee}")
+            console.print(markup_line("[green]Started:[/green] {}", task_id))
+            console.print(markup_line("  Assignee: {}", assignee))
             parent = result.get("parent")
             if parent:
-                console.print(f"  Parent: {parent['id']}  {parent['title']}")
+                console.print(markup_line("  Parent: {}  {}", parent["id"], parent["title"]))
             body = (result.get("task") or {}).get("body") or ""
             if body:
-                console.print(f"\n{body}")
+                console.print(markup_line("\n{}", body))
         else:
-            console.print(f"[red]Failed:[/red] {result.get('error', 'Unknown error')}")
+            console.print(
+                markup_line("[red]Failed:[/red] {}", result.get("error", "Unknown error"))
+            )
 
     # A lost start is a lost claim (#526, ADR-0046): `nothing`, exit 1.
     if result.get("claimed"):
@@ -781,7 +802,9 @@ def task_finish(
         db.close()
 
     def rich(console, result):
-        console.print(f"[green]Finished:[/green] {task_id} ({' → '.join(result['path'])})")
+        console.print(
+            markup_line("[green]Finished:[/green] {} ({})", task_id, " → ".join(result["path"]))
+        )
 
     return Outcome.done(result, rich=rich)
 
@@ -811,8 +834,10 @@ def task_reset(
         db.close()
 
     def rich(console, result):
-        console.print(f"[green]Reset:[/green] {task_id} ({result['prior_status']} → open)")
-        console.print(f"  Reason: {result['reason']}")
+        console.print(
+            markup_line("[green]Reset:[/green] {} ({} → open)", task_id, result["prior_status"])
+        )
+        console.print(markup_line("  Reason: {}", result["reason"]))
 
     return Outcome.done(result, rich=rich)
 
@@ -869,12 +894,12 @@ def task_park(
         db.close()
 
     def rich(console, result):
-        console.print(f"[green]Parked:[/green] {task_id} ({result['park_state']})")
-        console.print(f"  Awaiting: {result['parked_awaiting']}", markup=False)
+        console.print(markup_line("[green]Parked:[/green] {} ({})", task_id, result["park_state"]))
+        console.print(markup_line("  Awaiting: {}", result["parked_awaiting"]), markup=False)
         if result["park_kind"]:
-            console.print(f"  Kind: {result['park_kind']}")
+            console.print(markup_line("  Kind: {}", result["park_kind"]))
         if result["retest_after"]:
-            console.print(f"  Retest after: {result['retest_after']}")
+            console.print(markup_line("  Retest after: {}", result["retest_after"]))
 
     return Outcome.done(result, rich=rich)
 
@@ -911,21 +936,25 @@ def task_unpark(
     def rich(console, result):
         if result["removed"]:
             console.print(
-                f"[green]Unparked:[/green] {task_id} (removed {', '.join(result['removed'])})"
+                markup_line(
+                    "[green]Unparked:[/green] {} (removed {})",
+                    task_id,
+                    ", ".join(result["removed"]),
+                )
             )
         else:
-            console.print(f"{task_id} was not parked; nothing changed.")
+            console.print(markup_line("{} was not parked; nothing changed.", task_id))
 
     return Outcome.done(result, rich=rich)
 
 
 def _render_decompose(console, output: dict) -> None:
-    console.print(f"[green]Decomposed:[/green] {output['parent_id']}")
+    console.print(markup_line("[green]Decomposed:[/green] {}", output["parent_id"]))
     for r in output["children"]:
         if r.get("created"):
-            console.print(f"  [green]+[/green] {r['entry_id']}")
+            console.print(markup_line("  [green]+[/green] {}", r["entry_id"]))
         else:
-            console.print(f"  [red]x[/red] {r.get('error', 'Unknown error')}")
+            console.print(markup_line("  [red]x[/red] {}", r.get("error", "Unknown error")))
 
 
 @task_app.command("decompose")
@@ -977,10 +1006,10 @@ def task_migrate_relaxed_mode(
 
     def rich(console, result):
         verb = "Would migrate" if dry_run else "Migrated"
-        console.print(f"[green]{verb}[/green] in '{kb_name}':")
-        console.print(f"  Scanned: {result['scanned']}")
-        console.print(f"  Migrated: {result['migrated']}")
-        console.print(f"  Skipped: {result['skipped']}")
+        console.print(markup_line("[green]{}[/green] in '{}':", verb, kb_name))
+        console.print(markup_line("  Scanned: {}", result["scanned"]))
+        console.print(markup_line("  Migrated: {}", result["migrated"]))
+        console.print(markup_line("  Skipped: {}", result["skipped"]))
         if dry_run:
             console.print("[yellow]Dry run — no files modified.[/yellow]")
 
@@ -1015,9 +1044,9 @@ def task_checkpoint(
         db.close()
 
     def rich(console, _result):
-        console.print(f"[green]Checkpoint logged:[/green] {task_id}")
-        console.print(f"  {message}")
+        console.print(markup_line("[green]Checkpoint logged:[/green] {}", task_id))
+        console.print(markup_line("  {}", message))
         if confidence is not None:
-            console.print(f"  Confidence: {int(confidence * 100)}%")
+            console.print(markup_line("  Confidence: {}%", int(confidence * 100)))
 
     return Outcome.done(result, rich=rich)

@@ -1,1 +1,0 @@
-- Run the real URL check in the `qa check-urls` tests of `tests/test_qa_commands_run.py` and `tests/test_json_stdout.py`, patching only the HTTP request (#1999).

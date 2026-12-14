@@ -88,8 +88,9 @@ REAL_KB_SAMPLE_STRIDE = 8
 def _full_real_kb_walk() -> bool:
     """True only where the full walk gates a release (merge queue, dev push).
 
-    CI sets PYRITE_FULL_REAL_KB_WALK for those events (see ci.yml, `test`
-    job env); everywhere else -- local runs, PR runs -- the walk samples.
+    CI sets PYRITE_FULL_REAL_KB_WALK for those events in the `real-kb-walk`
+    job, which runs without xdist (#2331); everywhere else -- the sharded
+    `test` job, local runs, PR runs -- the walk samples.
     """
     return os.environ.get("PYRITE_FULL_REAL_KB_WALK", "").lower() in ("1", "true", "yes")
 

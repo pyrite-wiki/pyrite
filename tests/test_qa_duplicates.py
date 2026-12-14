@@ -477,3 +477,52 @@ def test_service_refuses_a_threshold_that_is_not_a_number(dup_setup, value):
 
     with pytest.raises(ValidationError):
         dup_setup["qa"].find_duplicates("task", readable_kbs=UNSCOPED, threshold=value)
+
+
+# -- #1572: a status is compared minus the spaces round it, and --help says the range ------------
+
+
+def _padded_pair(world, status: str) -> None:
+    folder = world.kb_path("test-kb")
+    for entry_id in ("beta-task", "beta-task-2"):
+        (folder / f"{entry_id}.md").write_text(
+            f'---\nid: {entry_id}\ntype: task\ntitle: Beta task fix\nstatus: "{status}"\n---\nBody.\n',
+            encoding="utf-8",
+        )
+    world.index()
+
+
+def _cli_count(world, *args: str) -> int:
+    result = world.cli("qa", "duplicates", "-t", "task", *args, "--format", "json")
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)["count"]
+
+
+@pytest.mark.parametrize("status", [" done ", "done ", " done"])
+def test_a_status_padded_with_spaces_is_settled_and_matches_the_status_filter(cli_world, status):
+    world = cli_world()
+    _padded_pair(world, status)
+
+    assert _cli_count(world) == 0, "a padded `done` is settled work, not a live duplicate"
+    assert _cli_count(world, "--status", "done") == 1
+
+
+def test_a_status_keeps_its_inner_spacing(cli_world):
+    world = cli_world()
+    _padded_pair(world, " in progress ")
+
+    assert _cli_count(world, "--status", "in progress") == 1
+    assert _cli_count(world, "--status", "inprogress") == 0
+
+
+def test_the_threshold_help_names_a_number_from_zero_to_one(cli_world):
+    world = cli_world()
+
+    result = world.cli("qa", "duplicates", "--help")
+
+    assert result.exit_code == 0, result.output
+    text = " ".join(result.stdout.split())
+    assert "_unit_interval" not in text
+    assert "<float>" not in text
+    assert "--threshold SCORE" in text
+    assert "a number from 0 to 1" in text

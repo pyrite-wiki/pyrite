@@ -1,1 +1,0 @@
-- Web: `ApiClient` requests that pass their own headers now still send `Content-Type: application/json`; the caller's headers were replacing the merged set (#2151).

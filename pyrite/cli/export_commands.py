@@ -7,11 +7,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import typer
-from rich.markup import escape
 
 from pyrite.arguments import EXPORT_BUNDLE, EXPORT_SOURCES
 from pyrite.cli.arguments import typer_bounds
-from pyrite.cli.output import cli_console, path_line
+from pyrite.cli.output import cli_console, markup_line, path_line
 
 from ..cli.context import cli_context
 from ..exceptions import EntryLoadError, UnsafeDestinationError
@@ -154,7 +153,7 @@ def export_collection(
             if kb:
                 query.kb_name = kb
             results, total = evaluate_query(query, db, readable_kbs=UNSCOPED)
-            console.print(f"Query matched {total} entries")
+            console.print(markup_line("Query matched {} entries", total))
 
             # Load full Entry objects from disk
             for result in results:
@@ -168,16 +167,16 @@ def export_collection(
             try:
                 collection = svc.load_entry_from_disk(collection_id, kb or "")
             except EntryLoadError as e:
-                console.print(f"[red]{escape(str(e))}[/red]")
+                console.print(markup_line("[red]{}[/red]", str(e)))
                 raise typer.Exit(1) from None
             if not collection:
-                console.print(f"[red]Collection not found: {collection_id}[/red]")
+                console.print(markup_line("[red]Collection not found: {}[/red]", collection_id))
                 raise typer.Exit(1)
 
             from ..models.collection import CollectionEntry
 
             if not isinstance(collection, CollectionEntry):
-                console.print(f"[red]Entry {collection_id} is not a collection[/red]")
+                console.print(markup_line("[red]Entry {} is not a collection[/red]", collection_id))
                 raise typer.Exit(1)
 
             if collection.source_type == "query" and collection.query:
@@ -256,9 +255,11 @@ def export_collection(
             )
 
         console.print(
-            f"[green]Exported {_count(result['entries_exported'], 'entry', 'entries')}[/green]"
+            markup_line(
+                "[green]Exported {}[/green]", _count(result["entries_exported"], "entry", "entries")
+            )
         )
-        console.print(f"  Files created: {result['files_created']}")
+        console.print(markup_line("  Files created: {}", result["files_created"]))
         console.print(path_line("  Manifest: ", output / "_manifest.md"))
         console.print(path_line("  Output: ", output))
         exit_unless_whole(len(unreadable), result["entries_exported"])
@@ -316,7 +317,7 @@ def export_site(
     with cli_context(kbs=(kb,), output_format="rich") as (config, db, svc):
         kb_config = config.get_kb(kb)
         if not kb_config:
-            console.print(f"[red]KB not found: {kb}[/red]")
+            console.print(markup_line("[red]KB not found: {}[/red]", kb))
             raise typer.Exit(1)
 
         # Scaffold project if --init
@@ -372,11 +373,13 @@ def export_site(
             )
 
         console.print(
-            f"[green]Exported {_count(result['entries_exported'], 'entry', 'entries')}[/green]"
+            markup_line(
+                "[green]Exported {}[/green]", _count(result["entries_exported"], "entry", "entries")
+            )
         )
         if result["skipped"]:
-            console.print(f"  Skipped: {result['skipped']} (filtered)")
-        console.print(f"  Files created: {result['files_created']}")
+            console.print(markup_line("  Skipped: {} (filtered)", result["skipped"]))
+        console.print(markup_line("  Files created: {}", result["files_created"]))
         console.print(path_line("  Output: ", content_dir))
 
         if init:
@@ -435,11 +438,13 @@ def _report_left_out(left_out: list[tuple[str, str]]) -> None:
     if not left_out:
         return
     console.print(
-        f"[yellow]{_count(len(left_out), 'entry', 'entries')} left out, "
-        f"could not be loaded:[/yellow]"
+        markup_line(
+            "[yellow]{} left out, could not be loaded:[/yellow]",
+            _count(len(left_out), "entry", "entries"),
+        )
     )
     for name, reason in left_out:
-        console.print(f"  {escape(name)}: {escape(reason)}")
+        console.print(markup_line("  {}: {}", name, reason))
 
 
 def _entry_from_file(path, root):

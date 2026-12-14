@@ -1,1 +1,0 @@
-- `kb push` on a KB outside a git repository answers `NOT_A_GIT_REPO` with a `suggestion` naming `git init` and the KB on the CLI, REST and MCP (the CLI also names the path; REST and MCP never do), the same refusal `kb commit` gives, instead of `ERROR`, `PUSH_FAILED` and `OPERATION_FAILED`. MCP keeps `legacy_error_code` `OPERATION_FAILED` until 0.28. (#2098)

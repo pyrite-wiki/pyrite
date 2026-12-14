@@ -1,0 +1,1 @@
+- `pyrite-admin api-key create [--role read|write|admin] [--label TEXT]` generates an API key, prints it once, and prints the `api_keys:` entry (its SHA-256 digest, role and label) to paste into `config.yaml` (#1443).

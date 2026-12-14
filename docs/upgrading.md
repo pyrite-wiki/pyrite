@@ -12,6 +12,21 @@ repeat.
 
 ## Upgrading from 0.26.x to 0.27
 
+- **Pyrite reads no `.env` file.** Operator settings (`PYRITE_*` variables)
+  come only from the operator's environment, the trusted config directory or
+  explicit flags. If you kept `PYRITE_*` or AI provider variables in a `.env`,
+  export them from whatever starts Pyrite instead: a shell profile, systemd
+  `EnvironmentFile=`, or Compose `env_file:`. See
+  [Configuration](configuration.md).
+- **More requests are rate limited.** MCP `prompts/get` and `resources/read`
+  are charged to the client's limit, as tool calls are, and the `/api/repos`
+  and GitHub auth routes have per-principal limits. A client may see
+  `RATE_LIMITED` (MCP) or 429 with `Retry-After` (REST): wait and retry.
+- **`repo subscribe` and `repo fork` refusals carry their own code.**
+  `pyrite repo subscribe|fork` and `pyrite-admin repo subscribe|fork` answer
+  with the same code as REST (`REPO_NAME_CONFLICT`, `CLONE_FAILED`,
+  `REGISTRATION_INCOMPLETE` and the rest); `SUBSCRIBE_FAILED` and
+  `FORK_FAILED` remain only where no specific code applies.
 - **`pyrite kb commit` defaults to JSON (#1983).** Scripts that parse the
   former human-readable output should pass `--format text` (or `--format rich`).
   The JSON answer and exit codes are documented under

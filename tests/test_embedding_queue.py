@@ -338,19 +338,9 @@ class TestKBServiceQueueIntegration:
 class TestEmbedStatusEndpoint:
     """Test GET /api/index/embed-status."""
 
-    def test_embed_status_returns_queue_info(self, tmp_db):
+    def test_embed_status_returns_queue_info(self, make_client):
         """Endpoint should return queue depth and processing info."""
-        fastapi = pytest.importorskip("fastapi")
-        from fastapi.testclient import TestClient
-
-        from pyrite.server.api import create_app, get_config, get_db
-
-        db, config, _ = tmp_db
-        app = create_app(config=config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-
-        client = TestClient(app)
+        client, _, _ = make_client()
         resp = client.get("/api/index/embed-status")
         assert resp.status_code == 200
         data = resp.json()

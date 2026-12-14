@@ -1807,7 +1807,19 @@ class TestContextForItem:
             try:
                 plugin = _make_plugin_with_db(db)
                 result = plugin._mcp_context_for_item({"item_id": "nonexistent", "kb_name": "test"})
-                assert "error" in result
+                assert result["error"] == "Entry 'nonexistent' not found in KB 'test'"
+                assert result["error_code"] == "ENTRY_NOT_FOUND"
+            finally:
+                db.close()
+
+    def test_check_ready_not_found(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = _make_test_db(tmpdir)
+            try:
+                plugin = _make_plugin_with_db(db)
+                result = plugin._mcp_check_ready({"item_id": "nonexistent", "kb_name": "test"})
+                assert result["error"] == "Backlog item 'nonexistent' not found in KB 'test'"
+                assert result["error_code"] == "ENTRY_NOT_FOUND"
             finally:
                 db.close()
 
@@ -4324,6 +4336,49 @@ class TestContextForItemCLI:
             finally:
                 db.close()
 
+    @pytest.mark.cli
+    @pytest.mark.parametrize("fmt", ["json", "rich"])
+    def test_damaged_index_renders_cli_error_without_traceback(self, tmp_path, fmt):
+        """Damaged review table prints CLI error and exits non-zero without traceback (#2313)."""
+        from click import unstyle
+
+        from pyrite.config import KBConfig
+        from pyrite.exceptions import INTERNAL_PUBLIC_MESSAGE
+        from tests._world import build_world
+
+        world = build_world(
+            tmp_path,
+            kbs=[KBConfig(name="s", path=tmp_path / "s", kb_type="software")],
+            rest=False,
+        )
+        try:
+            world.add_entry(
+                "s",
+                "---\nid: item-one\ntype: backlog_item\ntitle: Item one\n"
+                "kind: bug\npriority: low\neffort: S\n---\n\nx\n",
+            )
+            world._own_db._raw_conn.execute("DROP TABLE review")
+            world._own_db._raw_conn.execute("CREATE VIEW review AS SELECT 1 AS x")
+            world._own_db._raw_conn.commit()
+
+            result = world.cli("sw", "context-for-item", "item-one", "-k", "s", "--format", fmt)
+
+            output = unstyle(result.output)
+            assert result.exit_code == 1, output
+            assert "Traceback" not in output
+            assert "no such column" not in output
+            if fmt == "json":
+                document = json.loads(
+                    next(line for line in output.splitlines() if line.startswith("{"))
+                )
+                assert document["error_code"] == "INTERNAL"
+                assert document["error"] == INTERNAL_PUBLIC_MESSAGE
+                assert document["retryable"] is True
+            else:
+                assert f"ERROR [INTERNAL]: {INTERNAL_PUBLIC_MESSAGE}" in output
+        finally:
+            world.close()
+
 
 # =========================================================================
 # TestBacklogItemRank
@@ -4656,7 +4711,30 @@ class TestEpicsMcpTool:
             try:
                 plugin = _make_plugin_with_db(db)
                 result = plugin._mcp_epic_detail({"epic_id": "nope", "kb_name": "test"})
-                assert "error" in result
+                assert result["error"] == "Epic 'nope' not found in KB 'test'"
+                assert result["error_code"] == "ENTRY_NOT_FOUND"
+            finally:
+                db.close()
+
+    def test_epic_detail_not_an_epic(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db = _make_test_db(
+                tmpdir,
+                entries=[
+                    {
+                        "id": "feat-1",
+                        "title": "A feature",
+                        "entry_type": "backlog_item",
+                        "status": "proposed",
+                        "meta": {"kind": "feature", "status": "proposed"},
+                    },
+                ],
+            )
+            try:
+                plugin = _make_plugin_with_db(db)
+                result = plugin._mcp_epic_detail({"epic_id": "feat-1", "kb_name": "test"})
+                assert result["error"] == "Item 'feat-1' is not an epic (kind: feature)"
+                assert result["error_code"] == "VALIDATION_FAILED"
             finally:
                 db.close()
 

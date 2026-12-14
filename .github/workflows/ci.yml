@@ -21,6 +21,16 @@ on:
 permissions:
   contents: read
 
+# The heavy similarity cases (#2331): each writes 4,100+ embedded rows, and
+# the Postgres one lost an xdist worker on dev (run 48356531165). Defined once
+# here; the `postgres` job deselects it from its -n auto step and runs it in a
+# serial step, and the `experimental` job deselects it (the `postgres` job's
+# serial step is where its Postgres half runs). The gating `test` shards keep
+# the sqlite half: see the comment on the `postgres` job's steps.
+# tests/test_dev_process_config.py pins every step that reads it.
+env:
+  HEAVY_SIMILARITY: TestSemanticKnnBudget or test_a_readable_set_reaches_rows_beyond_4096_nearer_unreadable_ones
+
 # On a pull-request branch a newer push makes the older run's answer
 # irrelevant. CI is the gate (the full suite no longer runs at commit time --
 # see .pre-commit-config.yaml), so it has to answer quickly rather than queue
@@ -82,6 +92,14 @@ jobs:
       # changed a test file but no tooling path, empty (run them) on the merge
       # queue, the push to dev, main and workflow_dispatch.
       deselect: ${{ steps.select.outputs.deselect || '' }}
+      # The -m clause `test`, `pins` and `collect` append for the wide tier
+      # (#2114): `wide and not pins and not wide_selected` on a pull request
+      # when infra is unchanged, empty (run all wide tests) on infra PRs,
+      # merge_group, push, workflow_dispatch, or if listing PR files fails.
+      wide_deselect: ${{ steps.select_wide.outputs.wide_deselect || '' }}
+      # Comma-separated wide test files touched directly or importing a touched
+      # test helper on this PR (#2114); passed via PYRITE_WIDE_INCLUDE.
+      wide_include: ${{ steps.select_wide.outputs.wide_include || '' }}
     steps:
       # A Dependabot bump is tested where it merges: this repository. A copy
       # of the repository (a mirror, a private working copy) inherits
@@ -201,10 +219,12 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'scripts/*.sh'
               - 'scripts/*.py'
-              # The experimental mapping and the root conftest that applies
-              # it decide which tests the gate runs (#657).
+              # The experimental, pins, and wide mappings and the root conftest
+              # that applies them decide which tests the gate runs (#657, #2113, #2114).
               - 'conftest.py'
               - 'tests/experimental_surface.py'
+              - 'tests/pins_surface.py'
+              - 'tests/wide_surface.py'
             # #2066: the paths the process-tooling tests read, and those tests
             # themselves. tests/test_tooling_surface.py pins this list to
             # tests/tooling_surface.py.
@@ -216,7 +236,9 @@ jobs:
               - 'tests/conftest.py'
               - 'tests/**/conftest.py'
               - 'tests/experimental_surface.py'
+              - 'tests/pins_surface.py'
               - 'tests/tooling_surface.py'
+              - 'tests/wide_surface.py'
               - 'tests/experimental_known_failures.txt'
               - 'tests/*_baseline.txt'
               - '.mypy-baseline.json'
@@ -294,6 +316,33 @@ jobs:
           echo "deselect=$deselect" >> "$GITHUB_OUTPUT"
           echo "process-tooling tests deselected: '${deselect:-none}'"
 
+      # Which wide surface-walk tests the gating run drops (#2114). Only a
+      # pull_request with infra != true ever drops wide tests; merge_group,
+      # push, workflow_dispatch, and infra PRs run everything. Any wide file
+      # touched directly or importing a touched test helper is passed in
+      # wide_include (PYRITE_WIDE_INCLUDE) so pytest keeps it. If reading the
+      # PR file list fails, fail closed (deselect nothing).
+      - id: select_wide
+        env:
+          EVENT: ${{ github.event_name }}
+          INFRA: ${{ steps.all.outputs.infra || steps.filter.outputs.infra }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          wide_deselect=""
+          wide_include=""
+          if [ "$EVENT" = pull_request ] && [ "$INFRA" != true ]; then
+            if files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename'); then
+              wide_include=$(printf '%s\n' "$files" | python3 tests/wide_surface.py --changed-files)
+              wide_deselect="wide and not pins and not wide_selected"
+            else
+              echo "::warning::Could not list PR files for wide-tier selection; failing closed (running all wide tests)."
+            fi
+          fi
+          echo "wide_deselect=$wide_deselect" >> "$GITHUB_OUTPUT"
+          echo "wide_include=$wide_include" >> "$GITHUB_OUTPUT"
+          echo "wide tests deselected: '${wide_deselect:-none}' (re-included: '${wide_include:-none}')"
+
   # uv.lock pins every version CI and contributor installs use
   # (#1357). This fails when pyproject.toml's ranges no longer agree with it;
   # the fix is `scripts/lock-deps.sh`. Seconds, so it always runs. It does not
@@ -303,7 +352,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: scripts/lock-deps.sh --check
 
   # Lint in its own job (#2071). It used to be a step of shard 1, after the full
@@ -322,7 +371,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -349,7 +398,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -363,6 +412,154 @@ jobs:
       - name: Validate KB entries
         run: pyrite schema validate kb/
 
+  # ===========================================================================
+  # pins: fast structural and contract layer (#2113). Runs the `@pytest.mark.pins`
+  # tests (guards, ratchet tables, goldens/schema snapshots, source-reading
+  # contracts from tests/pins_surface.py) plus the PR-hygiene & import-cycle
+  # checks in one fast unsharded job per interpreter, answering in a few minutes
+  # while the 3-shard `test` matrix runs `not pins`. `shard-report` proves the
+  # union of `pins` and the 3 `test` shards matches `collect` with no duplicates.
+  # ===========================================================================
+  pins:
+    needs: [changes, lint]
+    if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ${{ fromJSON((github.event_name == 'pull_request' && needs.changes.outputs.infra != 'true') && '["3.12"]' || github.event_name == 'merge_group' && '["3.13"]' || needs.changes.outputs.queue_passed == 'true' && '["3.11", "3.12"]' || '["3.11", "3.12", "3.13"]') }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # fetch-depth: 0 -- the PR-hygiene checks below walk HEAD^1..HEAD
+          # over the PR's own commit range; a shallow checkout lacks HEAD^1.
+          fetch-depth: 0
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            extensions/*/pyproject.toml
+            uv.lock
+
+      - name: Install dependencies
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all,postgres]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then
+              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
+            fi
+          done
+
+      # Import-cycle, KB and PR-hygiene checks run once per interpreter here
+      # (moved from shard 1 of `test`, #2113): outside contributors' PRs never
+      # run local hooks, and hooks can be skipped with --no-verify. CI can't.
+      - name: Check for circular imports
+        run: python scripts/check_import_cycles.py
+
+      - name: Validate KB entries
+        run: pyrite schema validate kb/
+
+      # Same reasoning as the two checks above: check_fix_commit_has_tests.py
+      # only ran as a local commit-msg hook, so outside contributors' PRs
+      # (which never run local hooks) could land a `fix:` commit with zero
+      # test lines -- all three outside PRs so far did exactly that. `push`
+      # events have no PR to diff against, so this only runs on pull_request;
+      # fetch-depth: 0 above makes the range walkable. HEAD is the PR's merge
+      # commit, HEAD^1 the base tip now: base.sha (the tip when the PR last
+      # synced) would put every PR merged since into this range (#1074).
+      # CI judges the PR as a whole: a `fix:` passes if any commit in the range
+      # touches a test path, and the reason is that the merge queue squashes
+      # each pull request into a single commit on dev.
+      - name: "Check fix: commits have tests (pull_request only)"
+        if: github.event_name == 'pull_request'
+        run: >-
+          python scripts/check_fix_commit_has_tests.py --range
+          HEAD^1 HEAD
+
+      # A ratchet list (scripts/check_ratchets_only_shrink.py REGISTRY) may only
+      # shrink: a row added in the PR's range fails unless a commit carries a
+      # `Ratchet-raise: <list> <reason>` trailer (#1608). Same range as above.
+      - name: "Check ratchet lists only shrink (pull_request only)"
+        if: github.event_name == 'pull_request'
+        run: >-
+          python scripts/check_ratchets_only_shrink.py --range
+          HEAD^1 HEAD
+
+      # Advisory, never blocking (#278). Prints a warning annotation when a PR
+      # touches pyrite/ or extensions/ and records no fragment. `Changelog: none`
+      # in the PR body opts out.
+      - name: Warn if no changelog fragment (pull_request only, advisory)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          printf '%s' "$PR_BODY" > /tmp/pr-body.txt
+          python scripts/check_changelog_fragment.py \
+            --base "HEAD^1" \
+            --head "${{ github.sha }}" \
+            --body-file /tmp/pr-body.txt
+
+      - name: Run pins tests
+        env:
+          COVER: ${{ github.event_name == 'pull_request' && matrix.python-version == '3.12' }}
+          COVERAGE_CORE: sysmon
+          DESELECT: ${{ needs.changes.outputs.deselect }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          PYRITE_WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
+          HF_HUB_OFFLINE: "1"
+        run: |
+          # Pins layer (#2113) + process-tooling (#2066) and wide (#2114)
+          # deselection: exact complement of `test` (`not pins`), so together
+          # they partition `collect`.
+          marks="not slow and not e2e and not experimental and pins"
+          if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
+          if [ -n "$WIDE_DESELECT" ]; then marks="$marks and not ($WIDE_DESELECT)"; fi
+          cov=()
+          if [ "$COVER" = true ]; then
+            cov=(--cov=pyrite --cov-report=xml:coverage-pins.xml --cov-fail-under=0)
+            for d in extensions/*/src/*/; do cov+=("--cov=$d"); done
+          fi
+          pytest -n auto -m "$marks" \
+            -W "error::DeprecationWarning:pyrite" \
+            -W "error::DeprecationWarning:tests" \
+            --disable-warnings \
+            --durations=25 --durations-min=1.0 \
+            -o junit_family=xunit1 --junitxml=junit-pins-${{ matrix.python-version }}.xml \
+            ${cov[@]+"${cov[@]}"}
+
+      - name: Slowest tests
+        if: ${{ !cancelled() }}
+        run: python scripts/junit_slowest.py "junit-pins-${{ matrix.python-version }}.xml" "pins (${{ matrix.python-version }})" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Keep the junit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-pins-${{ matrix.python-version }}
+          path: junit-pins-${{ matrix.python-version }}.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Keep pins coverage for diff coverage
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.python-version == '3.12' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-pins
+          path: coverage-pins.xml
+          if-no-files-found: ignore
+          retention-days: 1
+
   test:
     needs: [changes, lint]
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
@@ -372,9 +569,11 @@ jobs:
       # `embeddings` marker, which lifts this; anything else fails fast in
       # conftest.py instead of holding the runner on a hub download.
       HF_HUB_OFFLINE: "1"
-      # #2251: the real-kb round-trip walk runs its full corpus only where it
-      # gates a release (merge queue, dev push); PR runs walk a fixed sample.
-      PYRITE_FULL_REAL_KB_WALK: ${{ github.event_name == 'merge_group' || github.event_name == 'push' }}
+      # No PYRITE_FULL_REAL_KB_WALK here (#2331): on every event the shards
+      # walk the fixed sample of the real kb/ (#2251, ~7 s), which keeps the
+      # sample path and the TestRealKBRoundTrip assertions in the gating run
+      # on pull requests too. The full corpus walks in `real-kb-walk`, a job
+      # of its own without xdist, so it can never crash a shard's worker.
     # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
     # bounds each test; this bounds the job.
     timeout-minutes: 45
@@ -464,7 +663,7 @@ jobs:
         # pip took 80-130 s per job to resolve and build seven editable
         # installs even with a warm wheel cache; uv does it in seconds, and it
         # is the install path the README documents (`uv tool install`).
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -495,65 +694,7 @@ jobs:
             fi
           done
 
-      # Import-cycle, KB and PR-hygiene checks run once per interpreter, on
-      # shard 1: they are not part of the split. Lint is the `lint` job.
-      # The local commit hooks, re-run here: outside contributors' PRs never
-      # run local hooks, and hooks can be skipped with --no-verify. CI can't.
-      - name: Check for circular imports
-        if: matrix.shard == 1
-        run: python scripts/check_import_cycles.py
-
-      - name: Validate KB entries
-        if: matrix.shard == 1
-        run: pyrite schema validate kb/
-
-      # Same reasoning as the two checks above: check_fix_commit_has_tests.py
-      # only ran as a local commit-msg hook, so outside contributors' PRs
-      # (which never run local hooks) could land a `fix:` commit with zero
-      # test lines -- all three outside PRs so far did exactly that. `push`
-      # events have no PR to diff against, so this only runs on pull_request;
-      # fetch-depth: 0 above makes the range walkable. HEAD is the PR's merge
-      # commit, HEAD^1 the base tip now: base.sha (the tip when the PR last
-      # synced) would put every PR merged since into this range (#1074).
-      # CI judges the PR as a whole: a `fix:` passes if any commit in the range
-      # touches a test path, and the reason is that the merge queue squashes
-      # each pull request into a single commit on dev.
-      - name: "Check fix: commits have tests (pull_request only)"
-        if: github.event_name == 'pull_request' && matrix.shard == 1
-        run: >-
-          python scripts/check_fix_commit_has_tests.py --range
-          HEAD^1 HEAD
-
-      # A ratchet list (scripts/check_ratchets_only_shrink.py REGISTRY) may only
-      # shrink: a row added in the PR's range fails unless a commit carries a
-      # `Ratchet-raise: <list> <reason>` trailer (#1608). Same range as above.
-      - name: "Check ratchet lists only shrink (pull_request only)"
-        if: github.event_name == 'pull_request' && matrix.shard == 1
-        run: >-
-          python scripts/check_ratchets_only_shrink.py --range
-          HEAD^1 HEAD
-
-      # Advisory, never blocking (#278). #173 merged with its entry appended to
-      # CHANGELOG.md under the already-released 0.24.3 heading, so the
-      # [Unreleased] invariant test had nothing to catch and the fix was absent
-      # from the assembled release notes. This prints a warning annotation when
-      # a PR touches pyrite/ or extensions/ and records no fragment.
-      #
-      # It warns rather than fails on purpose: whether a change is
-      # user-visible is the author's judgement, and a blocking check that
-      # newcomers hit on their first PR is the friction #276 set out to remove
-      # (maintainer, 2026-09-22). `Changelog: none` in the PR body opts out.
-      - name: Warn if no changelog fragment (pull_request only, advisory)
-        if: github.event_name == 'pull_request' && matrix.shard == 1
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          printf '%s' "$PR_BODY" > /tmp/pr-body.txt
-          python scripts/check_changelog_fragment.py \
-            --base "HEAD^1" \
-            --head "${{ github.sha }}" \
-            --body-file /tmp/pr-body.txt
-
+      # Import-cycle, KB, and PR-hygiene checks run in the `pins` job (#2113).
       - name: Run tests
         # A bare `-W error::DeprecationWarning` promotes THIRD-PARTY
         # deprecations to hard errors, so any upstream release can turn CI
@@ -582,10 +723,14 @@ jobs:
           COVER: ${{ github.event_name == 'pull_request' && matrix.python-version == '3.12' }}
           COVERAGE_CORE: sysmon
           DESELECT: ${{ needs.changes.outputs.deselect }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          PYRITE_WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
         run: |
-          # Process-tooling tests (#2066): see the `changes` job's `select` step.
-          marks="not slow and not e2e and not experimental"
+          # Pins (#2113) run in the dedicated `pins` job; process-tooling (#2066)
+          # and wide (#2114) tests are deselected per `changes` outputs.
+          marks="not slow and not e2e and not experimental and not pins"
           if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
+          if [ -n "$WIDE_DESELECT" ]; then marks="$marks and not ($WIDE_DESELECT)"; fi
           cov=()
           if [ "$COVER" = true ]; then
             cov=(--cov=pyrite --cov-report=xml:coverage-${{ matrix.shard }}.xml --cov-fail-under=0)
@@ -639,6 +784,86 @@ jobs:
           retention-days: 1
 
   # ===========================================================================
+  # real-kb-walk (#2331): the full real-kb round-trip walk, on its own runner,
+  # without xdist. Inside the sharded `test` matrix the full walk (~1010
+  # files, setup charged to whichever worker requests the module fixture
+  # first) lost a worker twice on 2026-12-08 (runs 48105915441, 48118959663,
+  # `node down: Not properly terminated`), and one lost worker reddens the
+  # whole shard. Here a slow or heavy walk can fail only this job, and only on
+  # what the corpus contains.
+  #
+  # Where it gates a release: the merge queue and the push to dev/main, never
+  # a pull request (PR shards walk the #2251 sample). workflow_dispatch, the
+  # workflow's "run everything" event, runs it too. A dev push the queue
+  # already proved on this SHA skips it, as `test` narrows there, and so does
+  # a push that touches neither the code nor kb/ (main always runs). `gate`
+  # needs it, so a queued group whose full walk fails does not merge.
+  # ===========================================================================
+  real-kb-walk:
+    needs: changes
+    if: >-
+      (github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.kb == 'true' || github.ref == 'refs/heads/main')
+      && needs.changes.outputs.queue_passed != 'true'
+    runs-on: ubuntu-latest
+    # The tests carry a 300 s budget each (#2236); this bounds the job.
+    timeout-minutes: 20
+    env:
+      HF_HUB_OFFLINE: "1"
+      # Never true on pull_request: the job does not run there, and the
+      # expression says so a second time (tests/test_dev_process_config.py).
+      PYRITE_FULL_REAL_KB_WALK: ${{ github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            extensions/*/pyproject.toml
+            uv.lock
+
+      # Same install as `test`: the walk validates kb/ as the software KB it
+      # is, through the software-kb extension's plugin types.
+      - name: Install dependencies
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all,postgres]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then
+              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
+            fi
+          done
+
+      # No -n: one process, the module fixture walks the corpus once.
+      - name: Walk the full real kb/
+        run: >-
+          pytest tests/test_roundtrip_identity.py::TestRealKBRoundTrip
+          -W "error::DeprecationWarning:pyrite"
+          -W "error::DeprecationWarning:tests"
+          --disable-warnings
+          --durations=10 --durations-min=1.0
+          -o junit_family=xunit1 --junitxml=junit-real-kb-walk.xml
+
+      # A timing record like every gating pytest run (tests Q2).
+      - name: Slowest tests
+        if: ${{ !cancelled() }}
+        run: python scripts/junit_slowest.py junit-real-kb-walk.xml "real-kb-walk" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Keep the junit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-real-kb-walk
+          path: junit-real-kb-walk.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # ===========================================================================
   # collect: how many tests the selection holds, unsplit, per interpreter. Runs
   # beside the shards (off the critical path); `shard-report` compares it with
   # what the shards ran.
@@ -656,7 +881,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -675,9 +900,12 @@ jobs:
         # The same -m expression as the shards, no split.
         env:
           DESELECT: ${{ needs.changes.outputs.deselect }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          PYRITE_WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
         run: |
           marks="not slow and not e2e and not experimental"
           if [ -n "$DESELECT" ]; then marks="$marks and not ($DESELECT)"; fi
+          if [ -n "$WIDE_DESELECT" ]; then marks="$marks and not ($WIDE_DESELECT)"; fi
           pytest --collect-only -qq -m "$marks" \
             -p no:cacheprovider | tee collect.txt | tail -3
           python scripts/check_shard_union.py count collect.txt > collected-${{ matrix.python-version }}.txt
@@ -700,7 +928,7 @@ jobs:
   # before the merge base (advisory, to the step summary; #2117).
   # ===========================================================================
   shard-report:
-    needs: [changes, test, collect]
+    needs: [changes, pins, test, collect]
     if: ${{ !cancelled() && needs.test.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -721,29 +949,40 @@ jobs:
           path: reports
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: junit-pins-*
+          path: reports
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           pattern: collected-*
           path: reports
-      - name: Every test ran in exactly one shard
-        if: ${{ needs.test.result == 'success' }}
-        run: python scripts/check_shard_union.py check reports --shards 3 >> "$GITHUB_STEP_SUMMARY"
+      - name: Every test ran in exactly one shard or pins
+        if: ${{ needs.test.result == 'success' && needs.pins.result == 'success' }}
+        run: python scripts/check_shard_union.py check reports --shards 3 --with-pins >> "$GITHUB_STEP_SUMMARY"
       - name: Shard balance
         if: ${{ !cancelled() }}
         run: python scripts/check_shard_union.py balance reports >> "$GITHUB_STEP_SUMMARY" || true
       - name: PR test cost vs dev base (advisory)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' && needs.pins.result == 'success' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          WIDE_DESELECT: ${{ needs.changes.outputs.wide_deselect }}
+          WIDE_INCLUDE: ${{ needs.changes.outputs.wide_include }}
         run: |
           base_args=()
           read -r base_run base_sha < <(python scripts/check_shard_union.py base-run --repo "$GH_REPO" --merge-base "HEAD^1" || true) || true
           if [ -n "${base_run:-}" ]; then
             if gh run download "$base_run" --pattern 'junit-test-*' --dir base-reports 2>/dev/null; then
+              gh run download "$base_run" --pattern 'junit-pins-*' --dir base-reports 2>/dev/null || true
               base_args=(--base base-reports --base-label "dev CI run ${base_run} (${base_sha})")
             fi
           fi
-          python scripts/check_shard_union.py cost reports "${base_args[@]}" >> "$GITHUB_STEP_SUMMARY" || true
+          wide_args=()
+          if [ -n "${WIDE_DESELECT:-}" ]; then
+            wide_args=(--exclude-wide --wide-include "${WIDE_INCLUDE:-}")
+          fi
+          python scripts/check_shard_union.py cost reports "${base_args[@]}" "${wide_args[@]}" >> "$GITHUB_STEP_SUMMARY" || true
       - name: Merge the durations
         if: ${{ !cancelled() }}
         run: python scripts/merge_test_durations.py --old .test_durations.gz --out test_durations.gz reports/junit-test-*/.test_durations || true
@@ -813,7 +1052,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -878,7 +1117,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -915,7 +1154,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: "npm"
@@ -973,7 +1212,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -981,7 +1220,7 @@ jobs:
             uv.lock
 
       - name: Set up Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: "npm"
@@ -1056,7 +1295,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -1146,7 +1385,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -1211,7 +1450,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install Hugo
         env:
@@ -1280,7 +1519,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -1377,7 +1616,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -1409,6 +1648,7 @@ jobs:
         run: |
           set +e
           pytest -n auto -m "experimental and not slow and not e2e" \
+            -k "not ($HEAVY_SIMILARITY)" \
             --continue-on-collection-errors \
             -o junit_family=xunit1 --junitxml=experimental.xml
           echo "exit=$?" >> "$GITHUB_OUTPUT"
@@ -1529,7 +1769,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: |
@@ -1572,11 +1812,36 @@ jobs:
       # once the extension exists (previous step).
       # HF_HUB_OFFLINE as in the `experimental` job: no test here needs a
       # model download to prove the backend.
+      #
+      # Except the heavy similarity cases (#2331): each writes 4,100+
+      # embedded rows (20-35 s apiece), and one of them lost an xdist worker
+      # on dev at f37c6210 (run 48356531165, "worker gw3 crashed", passed on
+      # re-run). They are deselected here by HEAVY_SIMILARITY (workflow env)
+      # and run in the next step, in this job, without -n: a heavy case can
+      # then fail only on what it asserts, never by taking a worker down with
+      # it. Same treatment as `real-kb-walk`, but a step rather than a job:
+      # this job already runs both halves of tests/backends/ and holds no
+      # shards. The `experimental` job deselects the Postgres half too.
+      #
+      # The gating `test` shards keep the sqlite half under xdist, on purpose.
+      # The crash was the Postgres case; the sqlite cases are short (16 cases,
+      # 77 s serially) and no heavier in memory than a light test (peak RSS
+      # 139 MB against 131 MB for one light conformance test, measured
+      # 2026-12-10; the Postgres half peaks at 143 MB over 190 s). Moving them
+      # out would leave them only here, outside `gate`. If one ever loses a
+      # worker, deselect HEAVY_SIMILARITY in `test` and `collect` too.
       - name: Run the backend tests against Postgres
         env:
           PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
           HF_HUB_OFFLINE: "1"
-        run: pytest tests/backends/ -n auto
+        run: pytest tests/backends/ -n auto -k "not ($HEAVY_SIMILARITY)"
+
+      - name: Run the heavy similarity cases without xdist
+        if: ${{ !cancelled() }}
+        env:
+          PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
+          HF_HUB_OFFLINE: "1"
+        run: pytest tests/backends/ -k "$HEAVY_SIMILARITY"
 
   # ===========================================================================
   # The one required check. A skipped matrix job reports as `test`, not
@@ -1587,7 +1852,7 @@ jobs:
   # is what the classifier means by it.
   # ===========================================================================
   gate:
-    needs: [changes, kb, lock, lint, test, shard-report, frontend]
+    needs: [changes, kb, lock, lint, pins, test, shard-report, frontend, real-kb-walk]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

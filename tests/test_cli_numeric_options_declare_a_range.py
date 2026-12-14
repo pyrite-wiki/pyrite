@@ -325,9 +325,10 @@ UNBOUNDED: dict[tuple[str, str], str] = {}
 
 #: (command path, parameter name) -> why the checker cannot classify the type (a
 #: ``parser=`` option) and why that is safe. Rows: `qa duplicates --threshold`, and
-#: `create`/`update --field`, `update --append`/`--remove`, `task list --status` and
-#: `sw backlog --sort`/`--group-by`, `wiki review <action>`, `social vote <direction>` and
-#: `export collection --bundle`/`--sources`, which are text, never a number.
+#: `create`/`update --field`, `update --append`/`--remove`, `task list --status`,
+#: `sw backlog --sort`/`--group-by`, `wiki review <action>`, `social vote <direction>`,
+#: `export collection --bundle`/`--sources` and `qa validate`/`ci --severity`, which
+#: are text, never a number.
 _FIELD_TEXT = (
     "a key=value text option, never a number; its ``parser=`` function returns the "
     "text unchanged and refuses `tags=...` at parse time (usage error, exit 2, #1502)"
@@ -336,6 +337,11 @@ _ITEM_TEXT = (
     "a key=value text option, never a number; its ``parser=`` function returns the "
     "text unchanged and refuses a comma in `tags=...` at parse time (usage error, "
     "exit 2, #1502)"
+)
+_SEVERITY_TEXT = (
+    "a QA severity, text, never a number; its ``parser=`` function, from "
+    "``typer_bounds(QA_SEVERITY)``, returns error, warning or info unchanged and "
+    "refuses any other at parse time (usage error, exit 2, #2301)"
 )
 UNCLASSIFIED: dict[tuple[str, str], str] = {
     ("pyrite qa duplicates", "threshold"): (
@@ -382,6 +388,8 @@ UNCLASSIFIED: dict[tuple[str, str], str] = {
         "EXPORT_SOURCES) returns a declared choice unchanged and refuses any other at "
         "parse time (usage error, exit 2, #2321)"
     ),
+    ("pyrite qa validate", "severity"): _SEVERITY_TEXT,
+    ("pyrite ci", "severity"): _SEVERITY_TEXT,
 }
 
 #: #1541: unbounded on ``dev`` today, grouped by the module that declares them.

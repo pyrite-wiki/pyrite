@@ -243,7 +243,7 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "behind TestClient: embedding_worker.EmbeddingWorker._get_embedding_svc",
     ),
     "tests/test_untrusted_local_config.py": (
-        3,
+        1,
         "behind CliRunner, TestClient: embedding_service.EmbeddingService.__init__",
     ),
     "tests/test_websocket_credential_lifetime.py": (

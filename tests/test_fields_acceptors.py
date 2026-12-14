@@ -550,3 +550,63 @@ def test_get_tasks_projects_and_answers_json(task_rest_client, accept):
     )
     assert response.status_code == 200, response.text
     assert [list(t) for t in response.json()["tasks"]] == [["id", "kb_name", "status"]]
+
+
+#: The four commands #2221 taught to warn about an unknown `--fields` name.
+#: `search` has its own `asked` guard (and a default field list), so it is not
+#: in this list; its rule is pinned by `tests/test_search_contract.py`.
+WARNED_CLI_ACCEPTORS = ("recent", "list-entries", "batch-read", "get")
+
+
+@pytest.mark.control(
+    reason="the '*' guard is already on dev; this pins it and fails when the guard is removed"
+)
+@pytest.mark.parametrize("command", WARNED_CLI_ACCEPTORS)
+@pytest.mark.parametrize("fields", ["*", "*,title", ""])
+def test_cli_acceptor_is_silent_without_a_projection(command, fields, cli_config):
+    """`*` and an empty value mean every field, so no name can be missing (#2262).
+
+    The guard for `*` is `parse_cli_fields`: `*` anywhere in the list is "no
+    projection" (`None`). Without it `--fields '*'` became a projection of the
+    literal name `*`, which no row carries, so every caller who asked for every
+    field was warned about the one value that asks for everything.
+
+    The `""` cell is a regression pin for a different guard: `parse_fields_param`
+    already returns `None` for an empty value, before `parse_cli_fields` checks
+    for `*`.
+    """
+    args = [*CLI_ACCEPTORS[command], "--fields", fields, "--format", "json"]
+    with cli_world(cli_config):
+        result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.exception or result.output
+    assert "warning" not in result.stderr.lower()
+    data = json.loads(result.stdout)
+    record = data.get("results", data.get("entries", [data]))[0]
+    # The whole record, not the identity pair: `*` is not a projection.
+    assert {"entry_type", "indexed_at", "metadata"} <= set(record), sorted(record)
+
+
+@pytest.mark.control(
+    reason="the empty-page guards are already on dev; this pins them and fails when a guard is removed"
+)
+@pytest.mark.parametrize("command", ["recent", "list-entries", "batch-read"])
+def test_cli_acceptor_is_silent_about_an_unknown_name_with_no_rows(command, tmp_path):
+    """No rows means no name can be missing; warning there is a guess (#2262).
+
+    `list-entries --fields nope` on an empty KB has nothing to check the name
+    against, and neither does a `batch-read` whose entries do not exist. The
+    guard is the `if entries else []` at each call site: without it
+    `unmatched_fields` sees an empty page, `any(...)` is `False`, and every
+    unknown name is reported as missing even though nothing was read.
+
+    `get` is not here: a missing entry exits NOT_FOUND before the projection
+    block, so its empty-page guard cannot be reached by this test.
+    """
+    config = make_cli_world(tmp_path, entries=0)
+    args = [*CLI_ACCEPTORS[command], "--fields", "nope", "--format", "json"]
+    with cli_world(config):
+        result = CliRunner().invoke(app, args)
+    # `batch-read` still exits 1 for a missing entry; the warning is what this
+    # pins, and an empty page must not produce one.
+    assert result.exit_code == (0 if command in {"recent", "list-entries"} else 1)
+    assert "warning" not in result.stderr.lower()

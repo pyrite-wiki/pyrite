@@ -382,6 +382,7 @@ NEVER_EXPERIMENTAL: dict[str, str] = {
     "tests/test_pending_changes.py::test_an_unparseable_record_fails_*": CONTAIN,
     "tests/test_pending_changes.py::test_rest_*": CONTAIN,
     "tests/test_pending_changes.py::test_a_folder_outside_git_has_no_changes": CONTAIN,
+    "tests/test_pending_changes.py::test_publish_outside_git_raises_the_commit_s_refusal": CONTAIN,
     "tests/test_pending_changes.py::test_no_changes_is_never_built_from_an_unread_status": CONTAIN,
     "tests/test_pending_changes.py::test_get_status_counts_a_nested_repository_*": CONTAIN,
     "tests/test_pending_changes.py::test_in_repository_answers_three_ways": CONTAIN,

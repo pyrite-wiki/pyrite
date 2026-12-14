@@ -114,10 +114,13 @@ Code that is right can still break these, so they carry rules of their own:
 - **Update every place the interface is described** in the same PR: the tool
   description and input schema, the other surfaces, `docs/json-contracts.md`,
   the goldens, a changelog fragment (CONTRIBUTING, "Regenerating goldens").
-- **A test you are told not to edit stops you.** Some guard tests are
-  protected because they catch exactly the change you are making. If one
-  blocks you, say so on the PR and ask; never weaken it to pass. The
-  maintainer may let you remove one entry; that is their call, not yours.
+- **A test you are told not to edit stops you.** `tests/pins_surface.py` lists
+  protected tests and baselines by kind (guards, ratchet tables, goldens/schema
+  snapshots, and source-reading contract tests) with the edit each kind allows,
+  and drives `@pytest.mark.pins` and the CI `pins` job; they are protected
+  because they catch exactly the change you are making. If one blocks you, say
+  so on the PR and ask; never weaken it to pass. The maintainer may let you
+  remove one entry; that is their call, not yours.
 
 ## Proposing instead of building
 
@@ -162,25 +165,21 @@ Run the command that proves the claim, read its output, then claim. "Should
 work" is not evidence.
 
 **CI is the verification gate** for the full suite. Locally, run the tests of
-the files you changed; then push to your draft PR and read its CI. Don't hold a push for a
-slow local run of the whole affected set (how the hooks, the heavy-run lock
-and a verified commit work: CONTRIBUTING, [Running the
-tests](../../../CONTRIBUTING.md#running-the-tests)).
-
-**The exception: run the full suite before pushing** a change to a public
-surface, storage or migrations, or anything cross-cutting
-(`PYRITE_PUSH_FULL=1 git push`, which runs it in the pre-push hook, or
-`scripts/test-affected --run --full` on a committed tree, which stamps the
-tree so the push skips; a bare `pytest` run records nothing and the hook
-would test again).
-Tests across the repo pin flags, keys and messages by name, and the affected
-selection does not find them all: a removed flag once failed 25 to 37 tests
-per CI shard in files the change never touched.
+the files you changed and let `scripts/test-affected --run` (and the pre-push
+hook) run the bounded set — core, pins (guards + ratchet tests), and changed
+test files — printing how many import-affected tests are left to CI; then push
+to your draft PR and read its CI. For wide public-surface, storage, or
+cross-cutting changes (where a renamed flag or interface edit can trip tests
+across many files outside the bounded set), run `scripts/test-affected --run`
+plus the pins layer before pushing — the draft PR's CI and the merge queue run
+the full suite (or opt in locally with `--affected` or `--full` /
+`PYRITE_PUSH_FULL=1`; how the hooks, the heavy-run lock and a verified commit
+work: CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tests)).
 
 | Claim | Run | Look for |
 |---|---|---|
 | Backend tests pass (local) | `scripts/test-affected --run` | `N passed, 0 failed` |
-| Backend tests pass (all) | the draft PR's CI: `gh pr checks <n>` (the whole suite locally: `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 4 -q`) | `gate` passes (it waits for every `test (<py>, <shard>)` leg) |
+| Backend tests pass (all) | the draft PR's CI: `gh pr checks <n>` (the whole suite locally: `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 2 -q`) | `gate` passes (it waits for every `test (<py>, <shard>)` leg) |
 | The tests guard the change (every branch that changes code, `feat` included) | `scripts/verify-red.sh`, once, or read the draft PR's `verify-red` job (it runs the same code) | `verify-red: N red · 0 import-only · 0 unexpected pass · 0 n/a`; paste its summary line, from either source, into the report |
 | Each guard is tested | delete that guard alone, run the tests | a test fails, for every guard you added |
 | A new error class, refusal message, result key or error code obeys the contracts (the tests that read the source, which your own tests never run) | the tests named in [gotchas.md](gotchas.md), "A New Error Class or Message: Run the Source-Reading Tests", and the rest its `grep` finds | all pass, before the push; CI is otherwise the first place they fail (#1542) |

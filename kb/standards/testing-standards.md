@@ -27,8 +27,10 @@ every test's rendering. Subprocesses need their own explicit environment.
 See [the colour environment tests](../../tests/test_cli_color_environment.py).
 
 ## Framework and isolation rules
-- The commit hooks run no tests; the pre-push hook runs the core plus the
-  affected tests (`scripts/test-affected --run`); CI is the authority
+- The commit hooks run no tests; the pre-push hook runs the bounded set — core,
+  pins, and changed tests (`scripts/test-affected --run`; `--affected` runs the
+  import-affected set and `PYRITE_PUSH_FULL=1` runs the full suite); CI is the
+  authority
 - The pre-push hook does not run when the pushed tree already passed here
   (a pass stamp) or the pushed tip commit is verified: the required check
   (`gate`) green on that exact SHA on GitHub, by the one definition in

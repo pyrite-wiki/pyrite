@@ -212,6 +212,9 @@ class TestCreateTask:
         assert failed["target"] == "missing-target"
         assert failed["relation"] == "blocks"
         assert "Entry not found" in failed["error"]
+        # A caller reading --format json must be able to tell a missing target
+        # from a refused relation without parsing English (#2286).
+        assert failed["error_code"] == "ENTRY_NOT_FOUND"
         assert "links" not in result
 
         # Task was created and exists
