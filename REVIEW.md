@@ -12,13 +12,13 @@ The rules come from [CONTRIBUTING.md](CONTRIBUTING.md) and [kb/design.md](kb/des
 
 ## What every PR is checked for
 
-1. **It does what its issue asks, and only that.** Read the issue and its latest groom (`## Groom` comment) first; the acceptance there is the bar. Work beyond it belongs in another PR.
+1. **It does what its issue asks, and only that.** Read the issue and its latest groom (`## Groom` comment) first; the acceptance there is the bar. With no issue, the PR body must state the property the change guarantees; that is the bar. Work beyond it belongs in another PR.
 2. **The design holds.** A KB is files any tool can use, and Pyrite adds to hand maintenance; it doesn't take it over. A read shows what the file says. State lives in the files, and the index can be rebuilt from them. A write never adds values the caller didn't send. See `kb/design.md` and the ADRs in `kb/adrs/`.
-3. **A test proves the change**, written to fail before the fix and pass after. A `fix:` commit touches `tests/`. Prefer tests that drive real wiring (a real KB, the CLI or MCP) over mocks.
+3. **A test proves the change**, written to fail before the fix and pass after. A `fix:` commit touches `tests/`. Prefer tests that drive real wiring (a real KB, the CLI or MCP) over mocks. A change that tightens validation says what happens to data already stored and to the oldest dependency version `pyproject.toml` allows. A lookup keyed by a fixed set of values has a test that its keys match the list they come from.
 4. **No public option is removed or renamed in one step.** A CLI flag, MCP argument, REST field, error code, JSON key or file format first gets a release that warns: the old form still works, prints a warning naming the replacement and the release that removes it, and has a row in `docs/json-contracts.md` ("Deprecated, still accepted"). CONTRIBUTING, "Removing or renaming a public option".
 5. **Protected tests are not weakened.** `tests/pins_surface.py` lists the guards, ratchets, goldens and contract tests, and the one edit each kind allows. A shrink-only ratchet only shrinks. A new broad `except` is narrowed to what the code means rather than added to a baseline. If a protected test blocks the change, the PR says so and asks; it doesn't edit the test to pass.
 6. **Tests the PR didn't come to change are kept.** Rewriting or deleting one is acceptable only when the issue asks for the behaviour it pins to change, and the PR body says so for each.
-7. **Every place an interface is described is updated:** docs, `docs/json-contracts.md`, help text, goldens (CONTRIBUTING, "Regenerating goldens").
+7. **Every place an interface is described is updated:** docs, `docs/json-contracts.md`, help text, goldens (CONTRIBUTING, "Regenerating goldens"). A new or changed rate limit is listed in `docs/configuration.md`.
 8. **There is a `changelog.d/` fragment** for any user-visible change.
 9. **It was claimed**, and the author is within the open-PR limit (CONTRIBUTING: at most three open PRs until a first merge; a fourth gets a pointer to that rule, not a review). CONTRIBUTING asks for a claim comment on the issue before an hour of work, and a search for open PRs on it. If two PRs fix one issue, the review says which lands and what to credit from the other.
 
