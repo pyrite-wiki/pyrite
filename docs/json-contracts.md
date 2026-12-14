@@ -653,6 +653,22 @@ triggers a new finding is still refused; create is always strict. **Limit:**
 a plugin validator finding with no `field` cannot be matched to a request
 key, so it still refuses an unrelated update.
 
+**`UNDECLARED_RELATION` (#1274).** A link written with a relation no one
+declared -- not in the core vocabulary, not in any installed plugin -- still
+succeeds (a file may hold any relation), and its result carries a warning:
+`{"code": "UNDECLARED_RELATION", "relation": "<as written>", "declared":
+[<sorted declared names>], "message": "..."}`. The warning rides every
+link-creation surface: MCP `kb_link` and `task_create` (top-level `warnings`,
+omitted when empty), `pyrite link` and `pyrite create --link` / `pyrite
+task create --link` (top-level `warnings` in `--format json`; a `Warning:`
+line on stderr in `--format rich`), and `links bulk-create` (one `warnings`
+on each result row whose relation is undeclared, including a `skipped`
+duplicate). Appending to `links` through MCP `kb_update`, CLI
+`pyrite update --append`, or REST `PATCH /api/entries` with `op: append`
+writes the link without this warning yet. Matching is exact and case-sensitive: `Implements` is not
+`implements`. The `related` alias resolves to `related_to` and draws no
+warning, and neither does a relation left out (the `related_to` default).
+
 **`index health` → `off_list_values`.** One row per off-list value of a
 declared enum: `{kb, id, type, field, value, allowed, origin, severity}`.
 `origin` is `field` or `rule` (kb.yaml) or `plugin` (a plugin validator's
@@ -1281,7 +1297,9 @@ document carries `"linked"` and `"failed_links"` (each failed link carries
 `target`, `relation`, `error`, an `error_code` — the failing exception's code,
 `VALIDATION_FAILED` for a refused input — and its `finish_up` command); a link
 that did not resolve makes the outcome `partial`
-and the exit `3`, while the created task itself is kept. MCP `task_create`
+and the exit `3`, while the created task itself is kept. A link whose relation
+is undeclared adds a `warnings` entry with code `UNDECLARED_RELATION` (see
+"Warnings" above). MCP `task_create`
 accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`);
 its `failed_links` records carry the same keys except `finish_up`, which the
 CLI adds.
@@ -1296,7 +1314,10 @@ with `"outcome": "partial"` and exit `3`); under
 `Already linked: ...` when that `(target, kb, relation)` already exists
 (`"created": false`). When the target does not exist yet (`"resolved": false`),
 the line ends with `— unresolved: the target does not exist yet`.
-Another relation between the same two entries is a new link.
+Another relation between the same two entries is a new link. A link whose
+relation is undeclared carries a `warnings` entry with code
+`UNDECLARED_RELATION` in the JSON document (see "Warnings" above), and a
+`Warning:` line on stderr under `--format rich`; the write still succeeds.
 
 `pyrite links check` is a check (ADR-0046): it exits `0` with `"outcome": "done"`
 when no link is broken, and `1` with `"outcome": "nothing"` when any is, with

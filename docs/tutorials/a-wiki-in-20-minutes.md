@@ -767,7 +767,7 @@ The checkpoint is the human note and the evidence; `finish` moves the ticket to 
 
 ```bash
 printf '%s\n' "Find a source for when Extreme Programming first wrote the phrase down as a practice." > scratch/follow-up.md
-pyrite task create "When XP adopted the simplest thing" -k cunningham-queue --link simplest-thing-that-could-possibly-work:follows --field target_kb=cunningham --priority 4 --body-file scratch/follow-up.md
+pyrite task create "When XP adopted the simplest thing" -k cunningham-queue --link simplest-thing-that-could-possibly-work:references --field target_kb=cunningham --priority 4 --body-file scratch/follow-up.md
 ```
 
 <!-- runner: expect-text "entry_id": "when-xp-adopted-the-simplest-thing" -->

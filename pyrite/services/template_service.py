@@ -52,7 +52,9 @@ class TemplateService:
         return self._kb_path(kb_name) / "_templates"
 
     @staticmethod
-    def _parse_template_file(path: Path, root: Path) -> dict[str, Any]:
+    def _parse_template_file(
+        path: Path, root: Path, *, within: str | None = None
+    ) -> dict[str, Any]:
         """Parse a template markdown file into its components.
 
         Returns a dict with keys:
@@ -63,9 +65,10 @@ class TemplateService:
         hard link, raises ``KBFileReadOutsideRootError`` (``OUTSIDE_KB_ROOT``)
         and nothing is read, so neither a template route nor a note built
         from it (the daily note) holds bytes from outside. ``FileNotFoundError``
-        when it is gone.
+        when it is gone. When ``within`` is given (e.g. ``"_templates"``),
+        the resolved file must also stay inside that subdirectory of ``root``.
         """
-        raw = KBFiles(root).read_bytes(path)
+        raw = KBFiles(root).read_bytes(path, within=within)
         if raw is None:
             raise FileNotFoundError(path.name)
         text = raw.decode("utf-8")
@@ -115,7 +118,7 @@ class TemplateService:
         templates: list[dict[str, Any]] = []
         for path in sorted(tpl_dir.glob("*.md")):
             try:
-                parsed = self._parse_template_file(path, root)
+                parsed = self._parse_template_file(path, root, within="_templates")
             except (
                 FrontmatterError,
                 yaml.YAMLError,
@@ -145,12 +148,24 @@ class TemplateService:
         Raises ``FileNotFoundError`` if the template does not exist.
         """
         root = self._kb_path(kb_name)
+        # Path confinement is enforced by KBFiles.read_bytes(..., within="_templates");
+        # rejecting blank, dot, separator, and NUL stems here turns invalid names into
+        # a clean FileNotFoundError (404 TEMPLATE_NOT_FOUND) before touching the OS.
+        if (
+            not template_name
+            or not template_name.strip()
+            or template_name in (".", "..")
+            or "/" in template_name
+            or "\\" in template_name
+            or "\x00" in template_name
+        ):
+            raise FileNotFoundError(f"Template '{template_name}' not found in KB '{kb_name}'")
         path = root / "_templates" / f"{template_name}.md"
         # The KB's own probe (a link out is there, and refused by the read,
         # whatever it points at), then a read through KBFiles.
         if not KBFiles(root).present(path):
             raise FileNotFoundError(f"Template '{template_name}' not found in KB '{kb_name}'")
-        return self._parse_template_file(path, root)
+        return self._parse_template_file(path, root, within="_templates")
 
     def render_template(
         self,

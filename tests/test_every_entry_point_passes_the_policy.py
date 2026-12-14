@@ -127,7 +127,6 @@ REST_NOT_YET_MIGRATED: dict[str, str] = {
         "3c: instance collection-type descriptors, the router floor only"
     ),
     "GET /api/github/repos": "3c: Action.SELF, the caller's own GitHub account",
-    "GET /api/index/embed-status": "3c: instance embedding queue, the router floor only",
     "GET /api/index/jobs": "3c: requires_tier('admin'), instance administration",
     "GET /api/index/jobs/{job_id}": "3c: requires_tier('admin'), instance administration",
     "POST /api/index/sync": "3c: requires_tier('admin'), instance administration",
@@ -177,7 +176,7 @@ REST_NOT_YET_MIGRATED: dict[str, str] = {
 }
 # 67 -> 68, maintainer 2026-11-18 (#1685, PR #1708): POST /api/tasks/{task_id}/start,
 # guarded as /claim; it migrates with claim (ADR-0037 §5, recorded changes).
-REST_NOT_YET_MIGRATED_SIZE = 68  # lower it with every entry removed; never raise it
+REST_NOT_YET_MIGRATED_SIZE = 67  # lower it with every entry removed; never raise it
 
 #: Non-GET operations that pass the policy only with a *read* declaration while
 #: their write or admin tier is still decided by `requires_tier`, the repos

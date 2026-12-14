@@ -1199,6 +1199,18 @@
       "updated_at": "<TIMESTAMP>"
     }
   },
+  "kb_index_job_status | read_key | missing-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | read_key | no-default-role-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | read_key | private-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | read_key | readable-kb": {
+    "jobs": []
+  },
   "kb_index_sync | read_key | missing-kb": {
     "did_you_mean": [],
     "error": "KB 'missing-kb' not found",
