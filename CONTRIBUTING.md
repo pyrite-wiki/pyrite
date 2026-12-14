@@ -801,6 +801,8 @@ test per command").
 An issue assigned to a maintainer is not open for contributors; pick one
 labelled `help wanted` or `good first issue`.
 
+**Three open PRs until your first merge.** Until you have a merged PR here, please keep at most three pull requests open at a time. Get one through review first, then open more; each review teaches you what the next one needs. A fourth gets a pointer back here instead of a review until one of the others lands or closes.
+
 A claim with no PR after 5 days lapses. Two people on one issue is fine — the
 first PR that meets the acceptance criteria merges, and we credit the other
 in the changelog entry for the change.
