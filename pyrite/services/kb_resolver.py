@@ -103,18 +103,30 @@ def resolve_kb(
     *,
     readable_kbs: set[str] | None,
     db: PyriteDB | None = None,
+    require_folder: bool = True,
 ) -> ResolvedKB | None:
     """The KB `name` means for a caller who may read `readable_kbs`.
 
     None when `name` names no KB (blank). The KB when `name` is its full name
     and the caller may read it. Otherwise `KBNotFoundError`, as the module
     docstring says.
+
+    Then the folder (#2403): a KB whose folder is missing, is a file or is a
+    link to nothing is `KBFolderMissingError` (`KB_UNREADABLE`), through
+    `KBConfig.require_folder`. Asked after the scope check, so a caller who
+    may not read the KB still gets `KB_NOT_FOUND` first (ADR-0037 §4). The
+    callers that report on, remove or only name a KB pass
+    ``require_folder=False``: `kb health`, `kb validate`, `kb remove`, the
+    registry routes, `AccessPolicy.kb_exists`, `pyrite init`, and the task
+    walks that resolve an index row's or a link prefix's KB.
     """
     name = named_kb(name)
     if name is None:
         return None
     kb = _lookup(config, name, db)
     if kb is not None and (readable_kbs is None or kb.name in readable_kbs):
+        if require_folder:
+            kb.require_folder()
         return kb
     raise _not_a_kb(config, name, readable_kbs)
 

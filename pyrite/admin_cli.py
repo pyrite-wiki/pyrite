@@ -144,7 +144,8 @@ def kb_add(
 def kb_remove(name: str = typer.Argument(..., help="KB name")):
     """Remove a KB from the registry."""
     config = load_config()
-    require_kb(config, name, output_format="rich")
+    # A KB whose folder is gone is removed too: that is the way out (#2403).
+    require_kb(config, name, output_format="rich", require_folder=False)
     if not config.get_kb(name):
         console.print(f"[red]Error:[/red] KB '{name}' not found")
         raise typer.Exit(1)
@@ -187,7 +188,8 @@ def kb_discover(path: Path = typer.Argument(".", help="Path to search")):
 def kb_validate(name: str = typer.Argument(..., help="KB name")):
     """Validate a KB configuration."""
     config = load_config()
-    require_kb(config, name, output_format="rich")
+    # The report says a gone folder is gone (KBConfig.validate), exit 1 (#2403).
+    require_kb(config, name, output_format="rich", require_folder=False)
     kb = config.get_kb(name)
 
     if not kb:

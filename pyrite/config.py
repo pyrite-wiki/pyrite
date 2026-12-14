@@ -266,12 +266,44 @@ class KBConfig:
         pyrite_dir.mkdir(exist_ok=True)
         return pyrite_dir / "index.db"
 
+    def require_folder(self) -> None:
+        """The one presence check for this KB's folder (#2403): return when
+        the path is a folder, else raise ``KBFolderMissingError``
+        (``KB_UNREADABLE``) when it is missing, is a file, or is a symbolic
+        link to nothing, and ``KBFilesUnreadableError`` (``KB_UNREADABLE``
+        too) when the OS will not say (a parent Pyrite may not search).
+
+        Asked live, never cached: a long-running server whose KB's folder
+        vanishes, or comes back, answers what is on disk now. Only the
+        folder itself: a folder it may not list passes here and is refused by
+        ``check_readable``; a folder with no kb.yaml is not gone.
+
+        ``kb_resolver.resolve_kb`` asks it after the scope check; the commands
+        that report on or remove a KB opt out there (``require_folder=False``).
+        ``tests/test_kb_folder_is_asked_once.py`` lists every other place
+        that asks whether a KB's folder is there.
+        """
+        import os
+        import stat
+
+        from .exceptions import KBFolderMissingError
+        from .utils.kb_files import KBFilesUnreadableError
+
+        try:
+            mode = os.stat(self.path).st_mode  # follows a link: a dangling one is missing
+        except (FileNotFoundError, NotADirectoryError):
+            raise KBFolderMissingError(self.name) from None
+        except OSError as e:
+            raise KBFilesUnreadableError() from e
+        if not stat.S_ISDIR(mode):
+            raise KBFolderMissingError(self.name)
+
     def check_readable(self) -> None:
         """Raise ``KBFilesUnreadableError`` (``KB_UNREADABLE``) when this KB's
         files cannot be read: its folder cannot be listed, whether it has a
         kb.yaml cannot be told, or its kb.yaml is there and cannot be read.
-        A missing folder (or a path that is not one) is not this answer; its
-        callers already handle that. A kb.yaml that leads outside the KB (a
+        A missing folder (or a path that is not one) is not this answer:
+        ``require_folder`` is (#2403). A kb.yaml that leads outside the KB (a
         link out, a second hard link) raises ``KBFileReadOutsideRootError``
         (``OUTSIDE_KB_ROOT``), as ``kb_schema`` does: the reconcile would
         otherwise read every file against a schema it cannot have and
@@ -1258,7 +1290,7 @@ class PyriteConfig:
             return kb
         return self._db_kb_cache.get(name)
 
-    def require_kb(self, name: str, *, db: Any = None) -> KBConfig:
+    def require_kb(self, name: str, *, db: Any = None, require_folder: bool = True) -> KBConfig:
         """The KB a request names, or ``KBNotFoundError`` (``KB_NOT_FOUND``).
 
         For a service read that would otherwise answer an empty result for a
@@ -1270,10 +1302,12 @@ class PyriteConfig:
         found. A blank name names no KB (never "unknown", #846/#528); a
         service that calls this acts on one KB, so a blank is refused as
         ``ValidationError`` (``VALIDATION_FAILED``): the caller named none.
+        A KB whose folder is gone is ``KB_UNREADABLE`` unless
+        ``require_folder=False`` (``resolve_kb``, #2403).
         """
         from .services.kb_resolver import resolve_kb
 
-        kb = resolve_kb(self, name, readable_kbs=None, db=db)
+        kb = resolve_kb(self, name, readable_kbs=None, db=db, require_folder=require_folder)
         if kb is None:
             raise ValidationError("A knowledge base must be named")
         return kb

@@ -678,7 +678,9 @@ def init_kb(
 
     config = load_config()
     try:
-        existing = config.require_kb(kb_name)
+        # Whether the name is taken, not a read: `pyrite init` at a KB's own
+        # path is how a KB whose folder is gone gets one back (#2403).
+        existing = config.require_kb(kb_name, require_folder=False)
     except KBNotFoundError:
         existing = None
     if existing is not None and Path(existing.path).resolve() != path:

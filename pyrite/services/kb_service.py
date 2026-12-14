@@ -1195,15 +1195,24 @@ class KBService:
         """
         return self.config.require_kb(name, db=self.db)
 
-    def resolve_kb(self, name: object, *, readable_kbs: set[str] | None) -> KBConfig | None:
+    def resolve_kb(
+        self, name: object, *, readable_kbs: set[str] | None, require_folder: bool = True
+    ) -> KBConfig | None:
         """The one resolver (``kb_resolver.resolve_kb``) through this service's
         database, for a surface with a scope: REST's ``authz`` and the MCP
         chokepoints ask here, so no surface holds a storage handle for it
         (``tests/test_layer_boundaries.py``). None when ``name`` names no KB.
+        ``require_folder`` as the resolver's (#2403).
         """
         from .kb_resolver import resolve_kb
 
-        return resolve_kb(self.config, name, readable_kbs=readable_kbs, db=self.db)
+        return resolve_kb(
+            self.config,
+            name,
+            readable_kbs=readable_kbs,
+            db=self.db,
+            require_folder=require_folder,
+        )
 
     def get_kb_stats(self, name: str) -> dict[str, Any] | None:
         """Get stats for a specific KB; its root is the local process's to see."""

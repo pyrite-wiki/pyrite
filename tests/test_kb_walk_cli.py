@@ -39,6 +39,8 @@ from tests.outcome_walk import leaves, param_choices, param_kind, root_app
 ROOTS = ("pyrite", "pyrite-read", "pyrite-admin")
 KB_PARAMS = {"kb", "kb_name", "source_kb", "target_kb", "center_kb", "kb_a", "kb_b"}
 FULL, SHORT, UNKNOWN = "demo", "dm", "no-such-kb"
+#: A registered, indexed KB per form of "not a folder" (#2403, #2123).
+GONE = {"missing": "gone", "file": "gone-file", "dangling-link": "gone-link"}
 EXTENSION_GROUPS = {"zettel", "sw", "investigation", "wiki", "social"}
 
 #: KB parameters that name a KB without looking one up, with the reason.
@@ -78,7 +80,7 @@ def cli_files(tmp_path_factory):
 
     tmp = tmp_path_factory.mktemp("kb-walk-cli")
     kbs = []
-    for name, short in ((FULL, SHORT), ("other", None)):
+    for name, short in ((FULL, SHORT), ("other", None), *((g, None) for g in GONE.values())):
         path = tmp / name
         path.mkdir()
         kbs.append(KBConfig(name=name, path=path, kb_type="generic", shortname=short))
@@ -90,6 +92,10 @@ def cli_files(tmp_path_factory):
     for kb in kbs:
         IndexManager(db, config).sync_kb(kb)
     db.close()
+    # Indexed, then the folder goes: each KB in GONE is one form of "not a
+    # folder" (#2403), with its index rows kept.
+    for shape, name in GONE.items():
+        _make_gone(tmp / name, shape)
     config_dir = tmp / "config"
     config_dir.mkdir()
     config_file = config_dir / "config.yaml"
@@ -317,3 +323,178 @@ def test_batch_read_resolves_the_kb_in_each_spec(cli_world, spec, exit_code, exp
     assert expect in result.output, result.output
     if exit_code == 1:
         assert "KB_NOT_FOUND" in result.output
+
+
+# ---------------------------------------------------------------------------
+# A KB whose folder is gone (#2403 core slice; #2123 acceptance 1)
+# ---------------------------------------------------------------------------
+
+
+def _make_gone(path, shape: str) -> None:
+    """Make ``path`` one form of "not a folder": missing, a file, or a
+    symbolic link to nothing."""
+    import shutil
+
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+    if shape == "file":
+        path.write_text("not a folder\n")
+    elif shape == "dangling-link":
+        path.symlink_to(path.parent / "nowhere-at-all")
+
+
+#: The commands that report on or remove a KB, which answer for a KB whose
+#: folder is gone instead of refusing it (``require_folder=False``), with
+#: the reason. Every other KB-taking command answers ``KB_UNREADABLE``.
+FOLDER_NOT_REQUIRED: dict[tuple[str, str, str], str] = {
+    ("pyrite", "kb health", "kb_name"): (
+        "the report a gone folder is for: healthy false, path_exists false, exit 1"
+    ),
+    ("pyrite", "kb remove", "name"): "removes the registration, the way out of a gone folder",
+    ("pyrite-admin", "kb remove", "name"): (
+        "removes the config entry, the way out of a gone folder"
+    ),
+    ("pyrite", "kb validate", "name"): "reports 'KB path does not exist', exit 1",
+    ("pyrite-admin", "kb validate", "name"): "reports 'KB path does not exist', exit 1",
+}
+
+
+#: Cases that answered KB_UNREADABLE for a gone folder before #2403, by a
+#: check of their own: they hold before and after.
+ALREADY_REFUSED: dict[tuple[str, str, str], str] = {
+    ("pyrite", "qa assess", "kb_name"): "QA refused a missing folder itself (#950)",
+}
+
+
+def _gone_cases():
+    return [
+        pytest.param(c, marks=pytest.mark.control(reason=ALREADY_REFUSED[c]))
+        if c in ALREADY_REFUSED
+        else c
+        for c in _cases()
+        if c not in FOLDER_NOT_REQUIRED
+    ]
+
+
+@pytest.mark.control(reason="a pin on the opt-out table: every row is a walked case")
+def test_every_opt_out_is_a_walked_case():
+    assert set(FOLDER_NOT_REQUIRED) <= set(_cases())
+
+
+@pytest.mark.parametrize("shape", list(GONE))
+@pytest.mark.parametrize("case", _gone_cases(), ids=_case_id)
+def test_a_kb_whose_folder_is_gone_is_unreadable(cli_world, case, shape):
+    """Every command that takes a KB answers a KB whose folder is gone with
+    ``KB_UNREADABLE``, exit 1, and puts nothing where the folder was (a
+    create does not make the folder, #2123). Fails before #2403: `tags -k
+    gone` exits 0 with no tags."""
+    root, command, param = case
+    path = cli_world["tmp"] / GONE[shape]
+    try:
+        result = _run(root, _argv(root, command, param, GONE[shape], cli_world))
+        assert result.exit_code == 1, (result.exit_code, result.output)
+        assert "KB_UNREADABLE" in result.output, result.output
+        assert "Traceback" not in result.output
+        assert str(cli_world["tmp"]) not in result.output, result.output
+        assert not path.is_dir(), "the command put a folder where the KB's was"
+    finally:
+        _make_gone(path, shape)
+
+
+@pytest.mark.control(reason="an opt-out: its report held before the check, and must keep holding")
+@pytest.mark.parametrize("root", ["pyrite", "pyrite-admin"])
+def test_kb_validate_reports_a_gone_folder(cli_world, root):
+    """An opt-out: the check answers its own report, exit 1."""
+    result = _run(root, ["kb", "validate", GONE["missing"]])
+    assert result.exit_code == 1, (result.exit_code, result.output)
+    assert "KB_UNREADABLE" not in result.output, result.output
+
+
+@pytest.mark.parametrize("shape", list(GONE))
+def test_kb_health_exits_1_for_a_gone_folder(cli_world, shape):
+    """#2123, the maintainer's decision of 2026-12-14: `kb health` reports a
+    gone folder (JSON unchanged) and exits 1."""
+    import json
+
+    result = _run("pyrite", ["kb", "health", "-k", GONE[shape], "--format", "json"])
+    assert result.exit_code == 1, (result.exit_code, result.output)
+    body = json.loads(result.output)
+    assert body["healthy"] is False, body
+    # The report is unchanged: `path_exists` is "the path exists", so a file
+    # where the folder was says true; the exit code says the folder is gone.
+    assert body["path_exists"] is (shape == "file"), body
+
+
+@pytest.mark.control(reason="a present, healthy KB exits 0 before and after")
+def test_kb_health_exits_0_for_a_healthy_kb(cli_world):
+    import json
+
+    result = _run("pyrite", ["kb", "health", "-k", FULL, "--format", "json"])
+    assert result.exit_code == 0, (result.exit_code, result.output)
+    assert json.loads(result.output)["healthy"] is True
+
+
+@pytest.mark.control(reason="an opt-out: removal worked before the check, and must keep working")
+def test_kb_remove_removes_a_registry_kb_whose_folder_is_gone(cli_world):
+    """An opt-out: removing the registration is the way out."""
+    db = PyriteDB(cli_world["tmp"] / "index.db")
+    try:
+        db.register_kb(
+            name="added-gone",
+            kb_type="generic",
+            path=str(cli_world["tmp"] / "added-gone"),
+            source="user",
+        )
+    finally:
+        db.close()
+    result = _run("pyrite", ["kb", "remove", "added-gone", "--force"])
+    assert result.exit_code == 0, (result.exit_code, result.output)
+    db = PyriteDB(cli_world["tmp"] / "index.db")
+    try:
+        assert db.get_kb_stats("added-gone") is None
+    finally:
+        db.close()
+
+
+@pytest.mark.control(reason="an opt-out: removal worked before the check, and must keep working")
+def test_pyrite_admin_kb_remove_removes_a_config_kb_whose_folder_is_gone(
+    cli_files, tmp_path, monkeypatch
+):
+    """An opt-out, on its own copy of the config (it rewrites config.yaml)."""
+    import shutil
+
+    import pyrite.config as config_module
+
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    shutil.copy(cli_files["config_file"], config_dir / "config.yaml")
+    monkeypatch.setenv("PYRITE_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("PYRITE_DATA_DIR", str(cli_files["tmp"]))
+    monkeypatch.setattr(config_module, "CONFIG_DIR", config_dir)
+    monkeypatch.setattr(config_module, "CONFIG_FILE", config_dir / "config.yaml")
+    result = _run("pyrite-admin", ["kb", "remove", GONE["missing"]])
+    assert result.exit_code == 0, (result.exit_code, result.output)
+    assert config_module.load_config().get_kb(GONE["missing"]) is None
+
+
+def test_a_refusal_keeps_the_rows_and_they_answer_again(cli_world):
+    """#1542: refusing a command retires no row; the folder back, the entry
+    reads again."""
+    import json
+
+    path = cli_world["tmp"] / FULL
+    away = cli_world["tmp"] / f"{FULL}-away"
+    path.rename(away)
+    try:
+        refused = _run("pyrite", ["get", "hello", "-k", FULL, "--format", "json"])
+        assert refused.exit_code == 1, refused.output
+        assert json.loads(refused.output)["error_code"] == "KB_UNREADABLE", refused.output
+        synced = _run("pyrite", ["index", "sync", "-k", FULL, "--format", "json"])
+        assert synced.exit_code == 1, synced.output
+    finally:
+        away.rename(path)
+    again = _run("pyrite", ["get", "hello", "-k", FULL, "--format", "json"])
+    assert again.exit_code == 0, again.output
+    assert json.loads(again.output)["id"] == "hello"
