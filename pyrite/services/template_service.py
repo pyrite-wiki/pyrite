@@ -148,6 +148,9 @@ class TemplateService:
         Raises ``FileNotFoundError`` if the template does not exist.
         """
         root = self._kb_path(kb_name)
+        # Path confinement is enforced by KBFiles.read_bytes(..., within="_templates");
+        # rejecting blank, dot, separator, and NUL stems here turns invalid names into
+        # a clean FileNotFoundError (404 TEMPLATE_NOT_FOUND) before touching the OS.
         if (
             not template_name
             or not template_name.strip()
@@ -157,10 +160,7 @@ class TemplateService:
             or "\x00" in template_name
         ):
             raise FileNotFoundError(f"Template '{template_name}' not found in KB '{kb_name}'")
-        tpl_dir = root / "_templates"
-        path = tpl_dir / f"{template_name}.md"
-        if path.parent != tpl_dir:
-            raise FileNotFoundError(f"Template '{template_name}' not found in KB '{kb_name}'")
+        path = root / "_templates" / f"{template_name}.md"
         # The KB's own probe (a link out is there, and refused by the read,
         # whatever it points at), then a read through KBFiles.
         if not KBFiles(root).present(path):

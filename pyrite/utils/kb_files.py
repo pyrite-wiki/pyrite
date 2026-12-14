@@ -909,8 +909,8 @@ class KBFiles:
         try:
             with self.folder(path) as (d, name):
                 if within is not None:
-                    prefix = Path(within).parts
-                    if d.rel[: len(prefix)] != prefix:
+                    prefix = self._rel_resolved(self.root / within)
+                    if not prefix or d.rel[: len(prefix)] != prefix:
                         raise KBFileReadOutsideRootError()
                 return d.read(name, one_name=True)
         except FileNotFoundError:

@@ -198,6 +198,59 @@ class TestGetTemplate:
         names = [t["name"] for t in svc.list_templates("test-kb")]
         assert "Secret" not in names and "escape" not in names
 
+    def test_templates_dir_symlink_inside_kb_still_works_and_confines_escapes(self, tmp_path):
+        """A hand-maintained KB whose `_templates` symlinks to another directory
+        inside the same KB (e.g. `shared/templates/`) continues to list and serve
+        templates there, while symlinks escaping that target folder are refused."""
+        from pyrite.utils.kb_files import KBFileOutsideRootError
+
+        kb = tmp_path / "linked-kb"
+        shared = kb / "shared" / "templates"
+        shared.mkdir(parents=True)
+        (shared / "standup.md").write_text(
+            "---\ntemplate_name: Standup\nentry_type: note\n---\nDaily standup\n"
+        )
+        hidden = kb / ".hidden"
+        hidden.mkdir()
+        secret = hidden / "secret.md"
+        secret.write_text("---\ntitle: Secret\n---\nSECRET\n")
+        (shared / "escape.md").symlink_to(secret)
+        (kb / "_templates").symlink_to(shared)
+
+        cfg = PyriteConfig(
+            knowledge_bases=[KBConfig(name="linked-kb", path=kb, kb_type="generic")],
+            settings=Settings(),
+        )
+        linked_svc = TemplateService(cfg)
+
+        listed = linked_svc.list_templates("linked-kb")
+        assert [t["name"] for t in listed] == ["Standup"]
+        tpl = linked_svc.get_template("linked-kb", "standup")
+        assert tpl["body"] == "Daily standup\n"
+
+        with pytest.raises(KBFileOutsideRootError):
+            linked_svc.get_template("linked-kb", "escape")
+
+    def test_templates_dir_symlink_to_kb_root_is_refused(self, tmp_path):
+        """A `_templates` symlink pointing to the KB root itself must not expose
+        top-level files (such as README.md) as templates."""
+        from pyrite.utils.kb_files import KBFileOutsideRootError
+
+        kb = tmp_path / "rootlink-kb"
+        kb.mkdir()
+        (kb / "README.md").write_text("---\ntitle: Root Readme\n---\nTOP_SECRET\n")
+        (kb / "_templates").symlink_to(kb)
+
+        cfg = PyriteConfig(
+            knowledge_bases=[KBConfig(name="rootlink-kb", path=kb, kb_type="generic")],
+            settings=Settings(),
+        )
+        rootlink_svc = TemplateService(cfg)
+
+        assert rootlink_svc.list_templates("rootlink-kb") == []
+        with pytest.raises(KBFileOutsideRootError):
+            rootlink_svc.get_template("rootlink-kb", "README")
+
 
 # ---- Render tests ----
 
