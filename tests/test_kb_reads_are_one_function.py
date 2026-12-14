@@ -111,10 +111,6 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"os.scandir": 1},
         "the KB's folder listed (operator config); kb.yaml through read_kb_yaml, KBFiles (#1542, #1547)",
     ),
-    ("pyrite/config.py", "KBConfig.require_folder"): (
-        {"os.stat": 1},
-        "the KB's folder itself (operator config), stat only: the one presence check (#2403), nothing read",
-    ),
     ("pyrite/config.py", "KBConfig.kb_yaml_present"): (
         {"KBFiles.present": 1},
         "KBFiles.present for kb.yaml",
@@ -476,6 +472,10 @@ NOT_A_KB_FILE: dict[Site, Entry] = {
         {"path.mkdir": 1},
         "legacy: its only caller, get_db_path, has no caller",
     ),
+    ("pyrite/config.py", "KBConfig.require_folder"): (
+        {"os.stat": 1},
+        "the KB's folder itself, stat only: the one presence check (#2403), not a file in it",
+    ),
     ("pyrite/config.py", "KBConfig.validate"): (
         {"path.exists": 1, "path.is_dir": 1},
         "the KB's folder itself: the operator's registry entry, not a file in it",
@@ -782,7 +782,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 SIZES = {
     "DECIDED_INSIDE": 64,
     "SAME_ANSWER": 22,
-    "NOT_A_KB_FILE": 70,
+    "NOT_A_KB_FILE": 71,
     "LOCAL_ONLY": 7,
 }
 
