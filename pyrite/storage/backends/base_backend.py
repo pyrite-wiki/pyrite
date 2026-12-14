@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
-from .protocol import DEFAULT_MIN_SIMILARITY
+from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds
 
 
 def kb_names_clause(
@@ -1140,7 +1140,7 @@ class BaseBackend(ABC):
     def embedding_stats(self) -> dict[str, Any]: ...
 
     @abstractmethod
-    def get_embedded_rowids(self) -> set[int]: ...
+    def get_embedded_rowids(self) -> EmbeddedRowIds: ...
 
     @abstractmethod
     def get_entries_for_embedding(self, kb_name: str | None = None) -> list[dict[str, Any]]: ...

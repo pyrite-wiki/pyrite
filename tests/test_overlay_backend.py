@@ -607,6 +607,7 @@ class TestWorktreeDB:
         try:
             wt_db = WorktreeDB(main_db, diff_db)
             assert wt_db.vec_available == main_db.vec_available
+            assert wt_db.backend.vec_available == main_db.backend.vec_available
         finally:
             main_db.close()
             diff_db.close()
