@@ -421,7 +421,9 @@ class QAService:
 
         entries: list[dict[str, Any]] = []
         for row in rows:
-            status = (row["status"] or "").lower()
+            # The file's spelling minus the spaces round it, as the settled set and
+            # `--status` are compared (#1572): `status: " done "` is `done`.
+            status = (row["status"] or "").strip().lower()
             lifecycle = (row["lifecycle"] or "active").lower()
             if row["kb_name"] in unreadable_kbs:
                 continue
@@ -2292,21 +2294,28 @@ class QAService:
             if not options:
                 continue
             known = {o.strip().lower() for o in options}
-            for status in declared:
-                if status.strip().lower() not in known:
-                    issues.append(
-                        {
-                            "entry_id": "",
-                            "kb_name": kb_name,
-                            "rule": "config_error",
-                            "severity": "warning",
-                            "field": path,
-                            "message": (
-                                f"kb.yaml {path} names {status!r}, which is not in the type's "
-                                f"status options ({', '.join(options)})"
-                            ),
-                        }
-                    )
+            unknown = [status for status in declared if status.strip().lower() not in known]
+            if not unknown:
+                continue
+            # One warning for the path, not one per name: a list of thousands of
+            # unknown names is one finding (#1572). The first ten are named.
+            shown = ", ".join(repr(status) for status in unknown[:10])
+            if len(unknown) > 10:
+                shown += f" ... and {len(unknown) - 10} more"
+            issues.append(
+                {
+                    "entry_id": "",
+                    "kb_name": kb_name,
+                    "rule": "config_error",
+                    "severity": "warning",
+                    "field": path,
+                    "message": (
+                        f"kb.yaml {path} names {shown}, which "
+                        f"{'is' if len(unknown) == 1 else 'are'} not in the type's "
+                        f"status options ({', '.join(options)})"
+                    ),
+                }
+            )
 
     def _get_rubric_action(self, kb_name: str, item: dict[str, Any] | None = None) -> str:
         """Only a named item action overrides the KB's rubric_action (#1166)."""

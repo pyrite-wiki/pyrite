@@ -178,7 +178,8 @@ def qa_duplicates(
         0.62,
         "--threshold",
         parser=_unit_interval,
-        help="Minimum score; a pair at or above it is a candidate",
+        metavar="SCORE",
+        help="Minimum score, a number from 0 to 1; a pair at or above it is a candidate",
     ),
     strip_prefix: list[str] | None = typer.Option(
         None,
