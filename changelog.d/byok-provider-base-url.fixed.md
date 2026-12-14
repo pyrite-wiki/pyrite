@@ -1,0 +1,1 @@
+- **`LLMService.with_user_key` provider isolation**: Clear the operator's configured `ai_api_base` when a user supplies a BYOK key for a different provider (applying Gemini's default endpoint when switching to `gemini`).

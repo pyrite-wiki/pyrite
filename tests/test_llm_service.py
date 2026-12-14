@@ -536,6 +536,76 @@ class TestLLMServiceUsageTracking:
         assert byok_svc._usage_service is usage_service
         assert byok_svc._user_id == 42
 
+    def test_with_user_key_clears_operator_base_url_when_provider_changes(self, monkeypatch):
+        """Switching provider via BYOK must not inherit the operator's ai_api_base
+        (from Settings or OPENAI_API_BASE) into a different provider."""
+        from pyrite.services.llm_service import LLMService
+
+        monkeypatch.setenv("OPENAI_API_BASE", "https://env-proxy.example.test/v1")
+        gemini_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        svc = LLMService(
+            Settings(
+                ai_provider="gemini",
+                ai_api_key="op-gem-key",
+                ai_model="gemini-2.0-flash",
+                ai_api_base=gemini_base,
+            )
+        )
+
+        anth = svc.with_user_key(api_key="sk-user-anth", provider="anthropic")
+        assert anth._settings.ai_provider == "anthropic"
+        assert anth._settings.ai_api_base == ""
+        assert anth._resolve_base_url() is None
+
+        oai = svc.with_user_key(api_key="sk-user-oai", provider="openai")
+        assert oai._settings.ai_provider == "openai"
+        assert oai._settings.ai_api_base == ""
+        assert oai._resolve_base_url() is None
+
+    def test_with_user_key_uses_gemini_default_when_switching_from_custom_base(self):
+        """Switching from an operator custom proxy to BYOK gemini must use
+        Gemini's default endpoint rather than the operator's base URL."""
+        from pyrite.services.llm_service import LLMService
+
+        svc = LLMService(
+            Settings(
+                ai_provider="openai",
+                ai_api_key="op-key",
+                ai_model="gpt-4o",
+                ai_api_base="https://proxy.example.test/v1",
+            )
+        )
+
+        gem = svc.with_user_key(api_key="sk-user-gem", provider="gemini")
+        assert gem._settings.ai_provider == "gemini"
+        assert gem._settings.ai_api_base == (
+            "https://generativelanguage.googleapis.com/v1beta/openai/"
+        )
+
+    @pytest.mark.control(
+        reason="Negative control: same-provider BYOK must still preserve operator ai_api_base."
+    )
+    def test_with_user_key_preserves_base_url_when_provider_unchanged(self):
+        """Keeping the same provider (explicitly or via provider=None) keeps
+        the operator's ai_api_base."""
+        from pyrite.services.llm_service import LLMService
+
+        custom_base = "https://proxy.example.test/v1"
+        svc = LLMService(
+            Settings(
+                ai_provider="openai",
+                ai_api_key="op-key",
+                ai_model="gpt-4o",
+                ai_api_base=custom_base,
+            )
+        )
+
+        same_none = svc.with_user_key(api_key="sk-user-oai")
+        assert same_none._settings.ai_api_base == custom_base
+
+        same_explicit = svc.with_user_key(api_key="sk-user-oai", provider="openai")
+        assert same_explicit._settings.ai_api_base == custom_base
+
 
 class TestLLMServiceOpenAIMocked:
     """Test OpenAI provider with mocked SDK."""

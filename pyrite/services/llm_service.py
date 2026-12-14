@@ -120,12 +120,21 @@ class LLMService:
         (and optionally provider/model) substituted in, so the original service
         remains unmodified.
         """
+        target_provider = provider or self._settings.ai_provider
+        same_provider = (
+            provider is None or provider.lower() == (self._settings.ai_provider or "").lower()
+        )
         settings = Settings(
-            ai_provider=provider or self._settings.ai_provider,
+            ai_provider=target_provider,
             ai_api_key=api_key,
             ai_model=model or self._settings.ai_model,
-            ai_api_base=self._settings.ai_api_base,
+            ai_api_base=self._settings.ai_api_base if same_provider else "",
         )
+        if not same_provider:
+            # Settings.__post_init__ falls back to os.environ["OPENAI_API_BASE"]
+            # when ai_api_base is empty; clear it so a cross-provider BYOK key
+            # never routes through the operator's base URL.
+            settings.ai_api_base = ""
         # Apply default base URL for Gemini when switching provider
         if settings.ai_provider == "gemini" and not settings.ai_api_base:
             settings.ai_api_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
