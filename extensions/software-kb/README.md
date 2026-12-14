@@ -189,6 +189,10 @@ Error: Cannot transition from 'proposed' to 'ready'. Allowed: planned, accepted,
 blocks. `superseded` is a valid `status` value that no move leads to; set it with
 `pyrite update`.
 
+A claim starts only from `accepted`. `sw claim` and `sw_claim` refuse an item in
+any other status and leave it unchanged; to send work in review back, use
+`sw review -o changes_requested` or `sw transition <item> in_progress -r "<reason>"`.
+
 The CLI and the MCP tools name the same moves, but only MCP `sw_claim` checks
 blockers (and the board's Definition of Ready gate); see below.
 

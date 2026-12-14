@@ -1407,7 +1407,7 @@ def sw_claim(
     from pyrite.services.kb_service import KBService
     from pyrite.storage.database import PyriteDB
 
-    from .workflows import BACKLOG_WORKFLOW, can_transition, get_allowed_transitions
+    from .workflows import claim_refusal
 
     config = load_config()
 
@@ -1426,16 +1426,9 @@ def sw_claim(
         current_status = row.get("status") or row["_meta"].get("status", "proposed")
         item_kb = row.get("kb_name", kb_name or "")
 
-        if not can_transition(BACKLOG_WORKFLOW, current_status, "in_progress", "write"):
-            allowed = get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
-            targets = [t["to"] for t in allowed]
-            console.print(
-                markup_line(
-                    "[red]Error:[/red] Cannot transition from '{}' to 'in_progress'. Allowed: {}",
-                    current_status,
-                    ", ".join(targets) or "none",
-                )
-            )
+        refusal = claim_refusal(current_status)
+        if refusal:
+            console.print(markup_line("[red]Error:[/red] {}", refusal))
             raise typer.Exit(1)
 
         svc = KBService(config, db)
