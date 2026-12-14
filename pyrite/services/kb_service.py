@@ -1285,14 +1285,20 @@ class KBService:
             if not result:
                 raise EntryNotFoundError(f"Entry '{entry_id}' not found")
             self._attach_links(result, entry_id, kb_name, readable_kbs)
-            return self._located(result)
+            return self._located_entry(result)
 
         found = self._find_unqualified(entry_id, readable_kbs)
         if found is None:
             raise EntryNotFoundError(f"Entry '{entry_id}' not found")
         name, result = found
         self._attach_links(result, entry_id, name, readable_kbs)
-        return self._located(result)
+        return self._located_entry(result)
+
+    def _located_entry(self, row: dict[str, Any]) -> dict[str, Any]:
+        """``_located`` for a row that is there: never None."""
+        located = self._located(row)
+        assert located is not None  # _located maps only None to None
+        return located
 
     def _located(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
         """A read's entry row as the caller may see it: its ``file_path`` made
