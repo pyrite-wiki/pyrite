@@ -104,8 +104,12 @@ CROSS_KB_TOOLS: dict[str, str] = {
         "are derived data from it; narrowed with kb_scope_clause, and log "
         "rows with no KB count only for an unscoped caller."
     ),
+    "kb_index_job_status": (
+        "filters. Spans every KB: active index job listings and single-job "
+        "lookups filter to the caller's readable KBs (whole-index jobs with "
+        "kb_name=None and private KB jobs are withheld from scoped callers)."
+    ),
     # -- serves no KB content ----------------------------------------------
-    "kb_index_job_status": "serves no KB content: background index job state, keyed by job id.",
     "kb_registry_add": "serves no KB content: admin-tier KB registration.",
     "kb_registry_remove": "serves no KB content: admin-tier KB registration.",
     # These two read the KB they name (`name`): reindex rebuilds its index from
