@@ -132,3 +132,12 @@ def test_review_changes_requested_still_sends_the_item_back_to_its_author(world)
     assert "status: in_progress" in text
     assert "assignee: agent:dev-1" in text
     assert "agent:dev-2" not in text
+
+
+def test_a_refusal_does_not_list_in_progress_among_the_allowed_moves(world):
+    _seed(world, "review", assignee="agent:dev-1")
+
+    refused = _handler_claim(world)
+
+    assert refused["allowed_transitions"] == ["done"]
+    assert "in_progress" not in refused["allowed_transitions"]

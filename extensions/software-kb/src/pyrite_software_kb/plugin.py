@@ -2889,9 +2889,11 @@ class SoftwareKBPlugin:
                     "claimed": False,
                     "error": refusal,
                     "current_status": current_status,
+                    # `in_progress` is a move, not a claim: the message names it
                     "allowed_transitions": [
                         t["to"]
                         for t in get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
+                        if t["to"] != "in_progress"
                     ],
                 }
 
