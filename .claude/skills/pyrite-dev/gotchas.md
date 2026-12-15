@@ -19,7 +19,7 @@ class MyPlugin:
         return {"after_save": [self._after_save]}
 
     def _after_save(self, entry, context):
-        self._ctx.db.execute_sql("UPDATE ...")  # Works
+        self._ctx.db.execute_write_sql("UPDATE ...")  # Works (commits DML)
 ```
 
 **Gotcha:** Hooks defined as standalone functions (not methods) still don't have DB access. Always use instance methods that can reach the plugin's stored context.
@@ -255,12 +255,12 @@ The `build_entry()` factory in `factory.py` introspects the resolved entry class
 # This will NOT see uncommitted ORM writes:
 db._raw_conn.execute("SELECT * FROM entry WHERE id = ?", (entry_id,))
 
-# This WILL see ORM writes (goes through session):
-db.execute_sql("SELECT * FROM entry WHERE id = ?", (entry_id,))
+# This WILL see ORM writes (goes through session; uses SQLAlchemy named :param dict):
+db.execute_sql("SELECT * FROM entry WHERE id = :id", {"id": entry_id})
 ```
 
 **Rules:**
-- Use `db.execute_sql()` for reads that need to see ORM writes
+- Use `db.execute_sql(sql, {"param": value})` for reads that need to see ORM writes, and `db.execute_write_sql(sql, {"param": value})` for committed writes
 - `db.conn` property returns `_raw_conn` — treat it as deprecated
 - In tests, if you must use `_raw_conn`, ensure prior ORM operations are committed first
 
