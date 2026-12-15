@@ -579,15 +579,25 @@ class TestCIInstall:
         assert any("setup-uv" in str(s.get("uses", "")) for s in job["steps"])
 
 
-def _linux_jobs_installing_all() -> list[str]:
-    """Every Linux job in ci.yml whose install pulls `.[all...]` (and so torch)."""
+def _linux_jobs_installing_all(*, cached: bool = False) -> list[str]:
+    """Every Linux job in ci.yml whose install pulls `.[all...]` (and so torch).
+
+    `cached=True` keeps those that also restore a uv cache through setup-uv.
+    """
     ci = yaml.safe_load((REPO / ".github" / "workflows" / "ci.yml").read_text())
     found = []
     for name, job in ci["jobs"].items():
-        runs = "\n".join(str(s.get("run", "")) for s in job.get("steps", []))
-        if re.search(r'uv pip install[^\n]*-e "?\.\[all', runs) and "ubuntu" in str(
-            job.get("runs-on", "")
-        ):
+        steps = job.get("steps", [])
+        runs = "\n".join(str(s.get("run", "")) for s in steps)
+        if not re.search(r'uv pip install[^\n]*-e "?\.\[all', runs):
+            continue
+        if "ubuntu" not in str(job.get("runs-on", "")):
+            continue
+        uses_cache = any(
+            "setup-uv" in str(s.get("uses", "")) and s.get("with", {}).get("enable-cache")
+            for s in steps
+        )
+        if uses_cache or not cached:
             found.append(name)
     return found
 
@@ -604,28 +614,34 @@ class TestCIInstallsCpuOnlyTorch:
     """
 
     JOBS = _linux_jobs_installing_all()
+    CACHED_JOBS = _linux_jobs_installing_all(cached=True)
 
+    @pytest.mark.control(reason="guards the parametrisation below against matching nothing")
     def test_the_list_is_not_vacuous(self):
         # Counted by hand from ci.yml (2026-12-15): 10 --system jobs, e2e's
         # .venv and hugo-oracle's "$constraints". macos is not Linux.
         assert {"pins", "test", "collect", "verify-red", "e2e", "hugo-oracle"} <= set(self.JOBS)
         assert len(self.JOBS) >= 12, self.JOBS
         assert "macos" not in self.JOBS
+        # hugo-oracle installs without a uv cache, so it has no key to change.
+        assert set(self.CACHED_JOBS) == set(self.JOBS) - {"hugo-oracle"}, self.CACHED_JOBS
 
     @pytest.mark.parametrize("job_name", JOBS)
     def test_the_job_installs_cpu_torch(self, ci, job_name):
         assert ci["jobs"][job_name].get("env", {}).get("UV_TORCH_BACKEND") == "cpu", job_name
 
-    @pytest.mark.parametrize("job_name", JOBS)
+    @pytest.mark.parametrize("job_name", CACHED_JOBS)
     def test_its_uv_cache_is_not_the_cuda_one(self, ci, job_name):
         cached = [
             s
             for s in ci["jobs"][job_name]["steps"]
             if "setup-uv" in str(s.get("uses", "")) and s.get("with", {}).get("enable-cache")
         ]
+        assert cached, job_name
         for step in cached:
             assert "cpu-torch" in str(step["with"].get("cache-suffix", "")), (job_name, step)
 
+    @pytest.mark.control(reason="decision 3: pyproject.toml must stay as it was")
     def test_contributors_installs_are_unchanged(self):
         # Decision 3: no [tool.uv.sources] / extra index in pyproject.toml.
         assert "download.pytorch.org" not in (REPO / "pyproject.toml").read_text()
