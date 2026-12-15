@@ -342,7 +342,7 @@ change the KB.
 | `log <item> -s <summary>` | Log a work session (`--decisions`, `--rejected`, `--open-questions`) | `sw_log` |
 | `check-ready <item>` | Check Definition of Ready without claiming | `sw_check_ready` |
 | `refine` | Scan the backlog for Definition of Ready gaps | `sw_refine` |
-| `context-for-item <item>` | ADRs, components, validations, conventions, reviews, work logs and dependencies for an item | `sw_context_for_item` |
+| `context-for-item <item>` | Direct and component-linked ADRs (`via: <component>`), components, validations, conventions, reviews, structured work logs (`date`, `decisions`, `rejected`, `open_questions`), and dependencies; shortened previews include `body_truncated` and `body_length` | `sw_context_for_item` |
 | `relations` | List software relations, their inverses and intended entry types (`--format rich` for a table) | none |
 
 There is no `sw` command to create a backlog item: use `pyrite create -t
