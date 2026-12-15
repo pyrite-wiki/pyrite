@@ -424,6 +424,9 @@ jobs:
     needs: [changes, lint]
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -446,6 +449,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -565,6 +569,8 @@ jobs:
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
       # #2065: a test that loads the embedding model says so with the
       # `embeddings` marker, which lifts this; anything else fails fast in
       # conftest.py instead of holding the runner on a hub download.
@@ -666,6 +672,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -809,6 +816,8 @@ jobs:
     # The tests carry a 300 s budget each (#2236); this bounds the job.
     timeout-minutes: 20
     env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
       HF_HUB_OFFLINE: "1"
       # Never true on pull_request: the job does not run there, and the
       # expression says so a second time (tests/test_dev_process_config.py).
@@ -823,6 +832,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -872,6 +882,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 15
     strategy:
       matrix:
@@ -884,6 +897,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1041,6 +1055,9 @@ jobs:
     needs: changes
     if: (needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main') && needs.changes.outputs.queue_passed != 'true'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 15
     continue-on-error: true
     steps:
@@ -1055,6 +1072,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1109,6 +1127,9 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
     # bounds each test; this bounds the job.
     timeout-minutes: 40
@@ -1120,6 +1141,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1186,6 +1208,9 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 20
     # TEMPORARILY NON-BLOCKING (2026-09-16). The suite is non-deterministic:
     # it fails a different set of specs on every run, same code, same machine
@@ -1215,6 +1240,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             uv.lock
@@ -1287,6 +1313,9 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'pull_request' && needs.changes.outputs.smoke == 'true')
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1298,6 +1327,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1444,6 +1474,9 @@ jobs:
   hugo-oracle:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1504,6 +1537,9 @@ jobs:
     needs: [changes, test, shard-report]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     # Three subprocesses: a collect-only run of the base's test files (capped at
     # 60 s), then two pytest runs of at most --timeout each, plus setup.
     timeout-minutes: 22
@@ -1522,6 +1558,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1586,6 +1623,9 @@ jobs:
       || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
       || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 30
     # Reading the open experimental-broken issues tells a failure already
     # filed on dev (not news) from a new one; writing them is the next job's.
@@ -1619,6 +1659,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1745,6 +1786,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 20
     # Same image as the `test` and `experimental` jobs: pgvector/pgvector
     # ships the server with the pgvector extension pre-installed, which
@@ -1772,6 +1816,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
