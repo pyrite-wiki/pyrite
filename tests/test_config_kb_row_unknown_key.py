@@ -97,7 +97,13 @@ class TestTheTwoUntrustedReasonsAreSaidApart:
         assert "not a key a repo-local config may set" not in caplog.text
 
 
+@pytest.mark.control(reason="`kb_type` was read before this change too")
 def test_a_kb_type_row_loads_its_type_and_warns_about_nothing(tmp_path, monkeypatch, caplog):
+    """A row spelling `kb_type` correctly is untouched: it keeps its type and
+    the new warning does not fire on a key the row really has.
+
+    Passes without the fix as well -- the noise this would add is the risk.
+    """
     data = {
         "knowledge_bases": [
             {"name": "cascade-timeline", "path": str(tmp_path / "notes"), "kb_type": "events"}
