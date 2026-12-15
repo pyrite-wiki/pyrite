@@ -25,12 +25,16 @@ KB_YAML = "name: w\ntypes:\n  memo:\n    description: A memo\n"
 def server_factory(tmp_path: Path):
     servers: list[PyriteMCPServer] = []
 
-    def make(*, read_only: bool = False, folder_gone: bool = False):
+    def make(*, read_only: bool = False, folder_gone: bool = False, shape: str = "missing"):
         kb = tmp_path / KB
         kb.mkdir()
         (kb / "kb.yaml").write_text(KB_YAML)
         if folder_gone:
             shutil.rmtree(kb)
+            if shape == "file":
+                kb.write_text("not a folder\n")
+            elif shape == "dangling-link":
+                kb.symlink_to(tmp_path / "nowhere-at-all")
         config = PyriteConfig(
             knowledge_bases=[KBConfig(name=KB, path=kb, kb_type="generic", read_only=read_only)],
             settings=Settings(index_path=tmp_path / "index.db"),
@@ -90,17 +94,52 @@ def test_a_schema_refusal_carries_its_code(server_factory, args, code, legacy):
     assert (kb / "kb.yaml").read_bytes() == before
 
 
-def test_a_registered_kb_whose_folder_is_gone_answers_kb_unreadable(server_factory):
+GONE_SHAPES = ("missing", "file", "dangling-link")
+
+
+@pytest.mark.parametrize("shape", GONE_SHAPES)
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param({"action": "add_type", "type_name": "extra", "type_def": {}}, id="add_type"),
+        pytest.param({"action": "remove_type", "type_name": "memo"}, id="remove_type"),
+        pytest.param({"action": "set_schema", "schema": {"types": {}}}, id="set_schema"),
+    ],
+)
+def test_a_registered_kb_whose_folder_is_gone_answers_kb_unreadable(server_factory, args, shape):
     """#2403/#2123: the resolver refuses a KB whose folder is gone with
-    KB_UNREADABLE at the dispatcher, before kb_manage's own check (which
-    answered KB_NOT_FOUND, legacy OPERATION_FAILED). A refusal no MCP
-    surface gave before carries no legacy code."""
-    server, kb = server_factory(folder_gone=True)
-    result = _call(server, {"action": "add_type", "type_name": "extra", "type_def": {}})
+    KB_UNREADABLE at the dispatcher, before kb_manage's own check. 0.27.0
+    answered these schema writes KB_NOT_FOUND and promised (#2227) that a
+    caller who used to see OPERATION_FAILED keeps it in legacy_error_code
+    until 0.28; the code changes again here, the promise stands."""
+    server, kb = server_factory(folder_gone=True, shape=shape)
+    result = _call(server, args)
     assert result["error_code"] == "KB_UNREADABLE", result
     assert result["retryable"] is False, result
+    assert result["legacy_error_code"] == "OPERATION_FAILED", result
+    assert str(kb) not in str(result)
+    assert not kb.is_dir()
+
+
+@pytest.mark.control(reason="show_schema and validate never answered OPERATION_FAILED for it")
+@pytest.mark.parametrize("action", ["show_schema", "validate"])
+def test_a_gone_folder_read_carries_no_legacy_code(server_factory, action):
+    server, _kb = server_factory(folder_gone=True)
+    result = _call(server, {"action": action})
+    assert result["error_code"] == "KB_UNREADABLE", result
     assert "legacy_error_code" not in result, result
-    assert not kb.exists()
+
+
+@pytest.mark.control(reason="a KB that is not there keeps the resolver's legacy NOT_FOUND")
+def test_an_unknown_kb_keeps_its_own_legacy_code(server_factory):
+    server, _kb = server_factory()
+    result = server._dispatch_tool(
+        "kb_manage",
+        {"kb_name": "nope", "action": "add_type", "type_name": "x", "type_def": {}},
+        client_kind="local",
+    )
+    assert result["error_code"] == "KB_NOT_FOUND", result
+    assert result["legacy_error_code"] == "NOT_FOUND", result
 
 
 def test_a_read_only_kb_keeps_its_own_code(server_factory):
