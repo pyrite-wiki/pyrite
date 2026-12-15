@@ -3449,8 +3449,8 @@ already holds `kb.yaml`, it returns `status: "exists"` with `name`, `path`, and
   `VALIDATION_FAILED`, #1903). Object with `status` (`"created"`, `"appended"`,
   `"already_present"`, or `"error"`), `path` (absolute path to `./AGENTS.md`),
   and `message` (on non-error). Includes `written_to` when `./AGENTS.md` is a
-  symlink followed to its target, and `error_code` (`UNSAFE_DESTINATION`,
-  `STORAGE_ERROR`, or `CONFLICT`) plus `error` when `status` is `"error"`
+  symlink followed to its target, and `error_code` (`UNSAFE_DESTINATION` or
+  `CONFLICT`) plus `error` when `status` is `"error"`
   (exit `3`, `PARTIAL_EXIT`; the KB itself is still created/registered). Also
   populated when re-running `init -t software --agents-md` against an existing
   `kb.yaml` (`status: "exists"`).

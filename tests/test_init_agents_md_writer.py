@@ -276,7 +276,7 @@ def test_init_agents_md_refuses_non_utf8_file_untouched(cli_world, tmp_path, mon
     assert res.exit_code == 3, res.output
     payload = json.loads(res.stdout)
     assert payload["agents_md"]["status"] == "error"
-    assert payload["agents_md"]["error_code"] == "STORAGE_ERROR"
+    assert payload["agents_md"]["error_code"] == "UNSAFE_DESTINATION"
     assert agents.read_bytes() == bad_bytes
 
 

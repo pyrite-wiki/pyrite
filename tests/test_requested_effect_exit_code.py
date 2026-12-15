@@ -1737,6 +1737,15 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "embedding is owed, not failed (ADR-0035)",
     ),
+    ("pyrite/cli/agent_instructions.py", "_check_agents_md_replaceable"): (
+        "safe",
+        "absent file: nothing to replace",
+    ),
+    ("pyrite/cli/init_command.py", "_apply_agents_md"): (
+        "safe",
+        "converts PyriteError into agents_md status=error; init_kb prints to stderr and "
+        "exits PARTIAL_EXIT (#1903)",
+    ),
     ("pyrite/cli/init_command.py", "available_templates"): (
         "safe",
         "optional plugin preset discovery: built-in templates still resolve if plugin loading fails",

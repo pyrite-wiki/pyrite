@@ -13,7 +13,7 @@ import stat
 from pathlib import Path
 from typing import Any
 
-from ..exceptions import ConflictError, StorageError, UnsafeDestinationError, os_reason
+from ..exceptions import ConflictError, UnsafeDestinationError, os_reason
 from ..utils.atomic_write import atomic_write_text
 
 AGENT_INSTRUCTIONS_DOCS_PATH = "docs/agent-instructions.md"
@@ -88,9 +88,9 @@ def write_agents_md_block(target: Path, block: str) -> dict[str, Any]:
     UTF-8 BOM), treats either a delimited block or a hand-pasted
     ``## Project memory (Pyrite)`` section as an idempotent no-op, follows
     valid symlinks without replacing the link itself, and raises a
-    ``PyriteError`` (``UnsafeDestinationError``, ``StorageError``, or
-    ``ConflictError``) untouched on read-only, dangling-symlink, hard-linked,
-    concurrently modified, or non-UTF-8 files.
+    ``PyriteError`` (``UnsafeDestinationError`` or ``ConflictError``)
+    untouched on read-only, dangling-symlink, hard-linked, concurrently
+    modified, or non-UTF-8 files.
     """
     is_link = target.is_symlink()
     if is_link and not target.exists():
@@ -105,13 +105,15 @@ def write_agents_md_block(target: Path, block: str) -> dict[str, Any]:
         try:
             raw = real.read_bytes()
         except OSError as exc:
-            raise StorageError(
+            raise UnsafeDestinationError(
                 f"Cannot read {real}: {os_reason(exc)}; nothing was written."
             ) from exc
         try:
             decoded = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
-            raise StorageError(f"{real} is not valid UTF-8; nothing was written.") from exc
+            raise UnsafeDestinationError(
+                f"{real} is not valid UTF-8; nothing was written."
+            ) from exc
         if _has_project_memory_block(decoded):
             return {
                 "status": "already_present",
@@ -141,7 +143,7 @@ def write_agents_md_block(target: Path, block: str) -> dict[str, Any]:
         try:
             current_raw = real.read_bytes()
         except OSError as exc:
-            raise StorageError(
+            raise UnsafeDestinationError(
                 f"Cannot re-read {real}: {os_reason(exc)}; nothing was written."
             ) from exc
         if current_raw != raw:
@@ -149,7 +151,7 @@ def write_agents_md_block(target: Path, block: str) -> dict[str, Any]:
         try:
             atomic_write_text(real, new_text)
         except OSError as exc:
-            raise StorageError(
+            raise UnsafeDestinationError(
                 f"Could not write {real}: {os_reason(exc)}; file left unchanged."
             ) from exc
         out: dict[str, Any] = {
@@ -168,7 +170,7 @@ def write_agents_md_block(target: Path, block: str) -> dict[str, Any]:
     try:
         atomic_write_text(real, marked + "\n")
     except OSError as exc:
-        raise StorageError(f"Could not create {real}: {os_reason(exc)}.") from exc
+        raise UnsafeDestinationError(f"Could not create {real}: {os_reason(exc)}.") from exc
     return {
         "status": "created",
         "path": str(target),
