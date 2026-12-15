@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import difflib
 import json
 import logging
 import re
@@ -688,6 +689,29 @@ def _load_link_source(repo: KBRepository, entry_id: str) -> Entry | None:
     except Exception as e:  # noqa: BLE001 - unloadable, as `KBRepository.load` reads it
         logger.warning("Could not load %s: %s", found[0], e)
         return None
+
+
+#: Mapping-valued wrapper keys callers commonly mistake for CLI `-f` or
+#: plugin `fields` dicts on MCP `kb_create`/`kb_update`/`kb_bulk_create` (#1522).
+_MAPPING_FIELD_WRAPPERS: frozenset[str] = frozenset({"fields", "properties", "frontmatter"})
+
+#: Top-level create-spec keys handled by `_prepare` before type field lookup.
+_CREATE_SPEC_BASE_KEYS: frozenset[str] = frozenset(
+    {"entry_type", "type", "title", "id", "body", "metadata"}
+)
+
+
+def _near_field_misses(key: str, accepted: list[str]) -> list[str]:
+    """Accepted field names ``key`` is probably a slip for: prefix match either
+    way or close spelling (matching MCP dispatcher's ``_near_misses``, #1758)."""
+    lowered = key.lower()
+    prefix = [
+        a
+        for a in accepted
+        if len(lowered) >= 2 and (a.startswith(lowered) or lowered.startswith(a))
+    ]
+    close = difflib.get_close_matches(lowered, accepted, n=3, cutoff=0.75)
+    return list(dict.fromkeys(prefix + close))
 
 
 def _refusal_result(exc: Exception) -> dict[str, Any]:
@@ -1699,6 +1723,8 @@ class KBService:
         pending_keys: AbstractSet[tuple[str, ...]] | None = None,
         owns: frozenset[str] = frozenset(),
         ingest: bool = False,
+        must_be_declared: AbstractSet[str] = frozenset(),
+        tool_label: str = "kb_create",
     ) -> tuple[Entry, list[dict[str, Any]]]:
         """Decide whether ``spec`` is a valid new entry; build it if so.
 
@@ -1780,6 +1806,15 @@ class KBService:
         body = fields.pop("body", "")
         if builder is None:
             self._refuse_managed_on_create(entry_type, kb_config, fields, owns)
+            if must_be_declared:
+                self._refuse_undeclared_top_level(
+                    entry_type,
+                    kb_config,
+                    spec,
+                    must_be_declared,
+                    tool_label=tool_label,
+                    extra_allowed=_CREATE_SPEC_BASE_KEYS | frozenset(MARKER_KEYS),
+                )
             if not ingest:
                 self._refuse_non_initial_status_on_create(entry_type, kb_config, fields)
             fields, attributes = self._with_declared_fields(entry_type, kb_config, fields)
@@ -2019,6 +2054,8 @@ class KBService:
         pending_paths: AbstractSet[Path] | None = None,
         pending_keys: AbstractSet[tuple[str, ...]] | None = None,
         ingest: bool = False,
+        must_be_declared: AbstractSet[str] = frozenset(),
+        tool_label: str = "kb_create",
     ) -> WriteResult:
         """The one create pipeline: :meth:`_prepare`, then hooks, save, index, embed."""
         entry, warnings = self._prepare(
@@ -2031,6 +2068,8 @@ class KBService:
             pending_paths=pending_paths,
             pending_keys=pending_keys,
             ingest=ingest,
+            must_be_declared=must_be_declared,
+            tool_label=tool_label,
         )
         ctx = hook_ctx or self._hook_ctx(kb_name, kb_config, "create")
         prepared_id = entry.id
@@ -2082,6 +2121,7 @@ class KBService:
         *,
         allow_undeclared: bool = True,
         owns: frozenset[str] = frozenset(),
+        must_be_declared: AbstractSet[str] = frozenset(),
     ) -> WriteResult:
         """Create one entry from a spec, returning the entry and its warnings.
 
@@ -2097,7 +2137,12 @@ class KBService:
         """
         kb_config = self._writable_kb(kb_name)
         return self._prepare_and_save(
-            kb_name, kb_config, spec, allow_undeclared=allow_undeclared, owns=owns
+            kb_name,
+            kb_config,
+            spec,
+            allow_undeclared=allow_undeclared,
+            owns=owns,
+            must_be_declared=must_be_declared,
         )
 
     def create_entry(
@@ -2146,6 +2191,7 @@ class KBService:
         allow_undeclared: bool = True,
         validate_only: bool = False,
         drop_managed: bool = False,
+        strict_top_level: bool = False,
     ) -> list[dict[str, Any]]:
         """
         Create multiple entries in a single batch, through the same pipeline as
@@ -2195,6 +2241,11 @@ class KBService:
             try:
                 if drop_managed:
                     spec, ignored = self._drop_managed_for_import(kb_config, spec)
+                item_must_be_declared = (
+                    frozenset(k for k in spec if k not in MARKER_KEYS)
+                    if strict_top_level and isinstance(spec, Mapping)
+                    else frozenset()
+                )
                 if validate_only:
                     entry, warnings = self._prepare(
                         kb_name,
@@ -2205,6 +2256,8 @@ class KBService:
                         pending_paths=would_create_paths,
                         pending_keys=would_create_keys,
                         ingest=drop_managed,
+                        must_be_declared=item_must_be_declared,
+                        tool_label="kb_bulk_create",
                     )
                     would_create.add(entry.id)
                     repo = KBRepository(kb_config)
@@ -2230,6 +2283,8 @@ class KBService:
                         pending_paths=would_create_paths,
                         pending_keys=would_create_keys,
                         ingest=drop_managed,
+                        must_be_declared=item_must_be_declared,
+                        tool_label="kb_bulk_create",
                     )
                     entry, warnings = written.entry, written.warnings
                     if entry.file_path is not None:
@@ -2396,6 +2451,92 @@ class KBService:
             managed,
         )
 
+    @classmethod
+    def _declared_top_level_fields(
+        cls, entry_type: str, kb_config: KBConfig | None
+    ) -> frozenset[str]:
+        """Every top-level field name declared for ``entry_type`` (#1522):
+        model fields, merged schema fields (core < plugin < kb.yaml), and
+        declared field aliases, minus managed and timestamp fields."""
+        from ..models.core_types import get_entry_class
+        from ..schema.field_aliases import class_field_aliases, field_aliases
+
+        updatable, _schema_only, managed = cls._field_sets(entry_type, kb_config)
+        entry_cls = get_entry_class(entry_type)
+        kb_schema = kb_config.kb_schema if kb_config is not None else None
+        schema_fields = set(kb_schema.type_fields(entry_type)) if kb_schema is not None else set()
+        aliases = set(class_field_aliases(entry_cls, entry_type)) | set(
+            field_aliases(entry_type, kb_schema)
+        )
+        return frozenset((updatable | schema_fields | aliases) - managed - _TIMESTAMP_FIELDS)
+
+    @classmethod
+    def _refuse_undeclared_top_level(
+        cls,
+        entry_type: str,
+        kb_config: KBConfig | None,
+        raw_fields: Mapping[str, Any],
+        check_keys: AbstractSet[str],
+        *,
+        tool_label: str,
+        extra_allowed: AbstractSet[str] = frozenset(),
+    ) -> None:
+        """Refuse any top-level MCP key in ``check_keys`` that ``entry_type``
+        does not declare (maintainer decision on #1522, Option A)."""
+        declared = cls._declared_top_level_fields(entry_type, kb_config)
+        allowed = declared | extra_allowed | {"metadata"}
+        unknown = sorted(k for k in check_keys if k not in allowed)
+        if not unknown:
+            return
+
+        candidates = sorted(declared - {"metadata"})
+        rows: list[dict[str, Any]] = []
+        hints: list[str] = []
+        wrapper_keys: list[str] = []
+        for key in unknown:
+            near = _near_field_misses(key, candidates)
+            dym = near if near else ["metadata"]
+            is_wrapper = key in _MAPPING_FIELD_WRAPPERS and isinstance(raw_fields.get(key), Mapping)
+            row_msg = (
+                f"'{key}' is not a declared field for entry type '{entry_type}'; "
+                "send declared fields as top-level arguments and custom fields under 'metadata'"
+                if is_wrapper
+                else f"'{key}' is not a declared field for entry type '{entry_type}'"
+            )
+            rows.append(
+                {
+                    "field": key,
+                    "rule": "unknown_field",
+                    "message": row_msg,
+                    "did_you_mean": dym,
+                }
+            )
+            if is_wrapper:
+                wrapper_keys.append(key)
+            if near:
+                hints.append(f"{' or '.join(near)} for {key}")
+
+        parts: list[str] = []
+        if wrapper_keys:
+            quoted = ", ".join(f"'{k}'" for k in wrapper_keys)
+            parts.append(
+                f"Send declared fields as top-level arguments (not nested under {quoted}), "
+                "and put custom fields under 'metadata'."
+            )
+        if hints:
+            parts.append(f"Did you mean {'; '.join(hints)}?")
+        if not wrapper_keys:
+            parts.append("Put custom fields under 'metadata'.")
+        parts.append(
+            f"Declared fields for '{entry_type}': {', '.join(candidates) or '(base fields only)'}."
+        )
+        raise ValidationError(
+            f"Unknown argument(s) for {tool_label} (entry type '{entry_type}'): "
+            f"{', '.join(unknown)}. Nothing was written.",
+            errors=rows,
+            suggestion=" ".join(parts),
+        )
+
     def updatable_fields(self, entry_id: str, kb_name: str) -> frozenset[str]:
         """The fields a caller's field update may set on this entry.
 
@@ -2420,7 +2561,12 @@ class KBService:
         return self._field_sets(entry_type, kb_config)[0]
 
     def split_echoed_update(
-        self, entry_id: str, kb_name: str, fields: dict[str, Any]
+        self,
+        entry_id: str,
+        kb_name: str,
+        fields: dict[str, Any],
+        *,
+        reject_undeclared: bool = False,
     ) -> tuple[dict[str, Any], list[str], list[str]]:
         """``(updates, ignored, unchanged)`` for a caller that may send a read result back.
 
@@ -2471,16 +2617,20 @@ class KBService:
         # spelling (#753).
         row = self._read_entry(entry_id, kb_name)
         entry_type = row.get("entry_type") if row else None
-        managed = (
-            self._field_sets(entry_type, self.config.get_kb(kb_name))[2]
-            if entry_type
-            else _MANAGED_FIELDS
-        )
+        kb_config = self.config.get_kb(kb_name)
+        managed = self._field_sets(entry_type, kb_config)[2] if entry_type else _MANAGED_FIELDS
         not_written = managed | _TIMESTAMP_FIELDS | _INDEX_ONLY_KEYS
-        reading = row if row and not _READ_RESULT_MARKERS.isdisjoint(fields) else {}
+        is_echo = not _READ_RESULT_MARKERS.isdisjoint(fields)
+        reading = row if row and is_echo else {}
+        declared = (
+            self._declared_top_level_fields(entry_type, kb_config)
+            if reject_undeclared and row is not None and entry_type
+            else None
+        )
         updates: dict[str, Any] = {}
         ignored: list[str] = []
         unchanged: list[str] = []
+        undeclared: list[str] = []
         for key, value in fields.items():
             if key == "content_hash":
                 # #1900: `content_hash` is a read-only index digest. ADR-0042 decision 11
@@ -2489,7 +2639,7 @@ class KBService:
                 # guards field-level updates (a proposed ADR-0042 amendment, 2026-11-26).
                 # It is refused as a frontmatter key and stripped before frontmatter is
                 # written.
-                if value is None and not _READ_RESULT_MARKERS.isdisjoint(fields):
+                if value is None and is_echo:
                     ignored.append(key)
                 else:
                     updates[key] = "" if value is None else value
@@ -2501,8 +2651,14 @@ class KBService:
                 # fix round 1): `true` is not an echo of a reading of 1, so
                 # it is judged.
                 unchanged.append(key)
+            elif declared is not None and key != "metadata" and key not in declared:
+                undeclared.append(key)
             else:
                 updates[key] = value
+        if undeclared and entry_type:
+            self._refuse_undeclared_top_level(
+                entry_type, kb_config, fields, set(undeclared), tool_label="kb_update"
+            )
         return updates, sorted(ignored), sorted(unchanged)
 
     def update(

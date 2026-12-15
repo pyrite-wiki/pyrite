@@ -817,7 +817,7 @@ READ_TOOLS = {
 
 WRITE_TOOLS = {
     "kb_create": {
-        "description": "Create a new entry in a knowledge base. Validates against kb.yaml schema and returns warnings for unknown vocabulary values. Use kb_schema first to discover valid types and fields. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
+        "description": "Create a new entry in a knowledge base. Send declared fields for the entry type at the top level and custom fields under `metadata`; undeclared top-level arguments are refused with VALIDATION_FAILED. Validates against kb.yaml schema and returns warnings for unknown vocabulary values. Use kb_schema first to discover valid types and fields. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -926,7 +926,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_update": {
-        "description": "Update an existing entry. Only provided fields are updated; a field the entry type does not declare is stored as a custom field, as the CLI and REST do. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
+        "description": "Update an existing entry. Send declared fields for the entry type at the top level and custom fields under `metadata` (ADR-0051 writes them at top level in the file); undeclared top-level arguments are refused with VALIDATION_FAILED. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
             "properties": {

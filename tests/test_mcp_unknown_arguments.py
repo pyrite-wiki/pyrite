@@ -250,12 +250,20 @@ def test_known_keys_only_carry_no_report(server):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.control(reason="free-form behaviour that must survive the check")
-def test_kb_update_still_stores_an_undeclared_top_level_key(server):
+def test_kb_update_refuses_undeclared_top_level_key_and_stores_under_metadata(server):
+    """#1522 (Option A): undeclared top-level keys are refused; custom fields go under metadata."""
     made = _call(server, "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Free 1758"})
     assert made.get("created") is True, made
-    upd = _call(
+    refused = _call(
         server, "kb_update", {"kb_name": KB, "entry_id": made["entry_id"], "shoe_size": "42"}
+    )
+    _assert_refused_naming(refused, "shoe_size")
+    assert refused["errors"][0]["did_you_mean"] == ["metadata"], refused
+
+    upd = _call(
+        server,
+        "kb_update",
+        {"kb_name": KB, "entry_id": made["entry_id"], "metadata": {"shoe_size": "42"}},
     )
     assert "error" not in upd, upd
     got = _call(server, "kb_get", {"kb_name": KB, "entry_id": made["entry_id"]})
@@ -298,16 +306,22 @@ def test_an_unknown_key_is_pointed_at_the_tools_one_free_form_map(server):
 
 @pytest.mark.control(reason="documented kb_create behaviour that must survive the check")
 def test_kb_create_takes_a_types_own_field_at_the_top_level(server):
-    """kb_create is free-form at the top level: a type's own field is an
-    argument (`metadata.k` is only a second spelling of `k`, #994 decision A)."""
+    """kb_create accepts a type's own declared fields at the top level (`metadata.k`
+    is for custom fields or a second spelling of declared field `k`, #994 decision A, #1522)."""
     made = _call(
         server,
         "kb_create",
-        {"kb_name": KB, "entry_type": "note", "title": "Top 1758", "shoe_size": "41"},
+        {
+            "kb_name": KB,
+            "entry_type": "event",
+            "title": "Top 1758",
+            "date": "2026-12-01",
+            "location": "Hall A",
+        },
     )
     assert made.get("created") is True, made
     got = _call(server, "kb_get", {"kb_name": KB, "entry_id": made["entry_id"]})
-    assert got["entry"]["metadata"]["shoe_size"] == "41", got
+    assert got["entry"]["location"] == "Hall A", got
 
 
 @pytest.mark.control(reason="no guess was ever made; must stay so with two maps")

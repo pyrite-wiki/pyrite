@@ -1,0 +1,449 @@
+"""MCP kb_create, kb_update and kb_bulk_create refuse undeclared top-level arguments (#1522).
+
+Maintainer decision (2026-11-22), Option A: on MCP write calls whose top-level
+namespace shares tool arguments and entry fields (`kb_create`, `kb_update`,
+`kb_bulk_create` items), any top-level key that is neither a tool control key
+nor a field declared by the resolved entry type (core, plugin, or `kb.yaml`,
+at any declared alias) is refused with `VALIDATION_FAILED`, `#1758`-shaped
+`errors` rows (`rule: "unknown_field"`, `did_you_mean` pointing at the nearest
+declared field or `metadata`), and a suggestion naming top-level keys when a
+caller sends mapping-valued `fields`/`properties`/`frontmatter`. Nothing is
+written. Custom fields belong under `metadata`.
+
+Controls: CLI `-f stray=x`, REST `metadata: {stray: x}`, declared fields at top
+level, declared aliases (`event` `participants` -> `actors`), `metadata`-wrapped
+custom keys, and `kb_get` echo round-trips are unchanged.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from pyrite.config import KBConfig
+from tests._world import build_world
+
+KB = "plain"
+SW_KB = "sw"
+CUSTOM_KB = "custom"
+INV_KB = "inv"
+
+
+def _snapshot(root: Path) -> dict[str, bytes]:
+    return {
+        str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*.md")) if p.is_file()
+    }
+
+
+def _make_world(tmp_path: Path, *, rest: bool = False):
+    root = tmp_path / "home"
+    kbs_root = tmp_path / "kbs"
+    plain_dir = kbs_root / KB
+    sw_dir = kbs_root / SW_KB
+    custom_dir = kbs_root / CUSTOM_KB
+    inv_dir = kbs_root / INV_KB
+    for d in (plain_dir, sw_dir, custom_dir, inv_dir):
+        d.mkdir(parents=True)
+
+    # Custom KB declaring a custom type with a kb.yaml field (`prep_time`) and alias.
+    (custom_dir / "kb.yaml").write_text(
+        "name: custom\n"
+        "types:\n"
+        "  recipe:\n"
+        "    subdirectory: recipes\n"
+        "    fields:\n"
+        "      prep_time:\n"
+        "        type: integer\n"
+        "    field_aliases:\n"
+        "      cook_minutes: prep_time\n"
+        "  note:\n"
+        "    subdirectory: notes\n",
+        encoding="utf-8",
+    )
+    # Journalism-investigation KB: `event` maps to `investigation_event`.
+    (inv_dir / "kb.yaml").write_text(
+        "name: inv\n"
+        "types:\n"
+        "  investigation_event:\n"
+        "    subdirectory: events\n"
+        "    fields:\n"
+        "      verification_status:\n"
+        "        type: string\n",
+        encoding="utf-8",
+    )
+
+    kbs = [
+        KBConfig(name=KB, path=plain_dir, kb_type="generic"),
+        KBConfig(name=SW_KB, path=sw_dir, kb_type="software"),
+        KBConfig(name=CUSTOM_KB, path=custom_dir, kb_type="generic"),
+        KBConfig(name=INV_KB, path=inv_dir, kb_type="journalism-investigation"),
+    ]
+    return build_world(root, kbs=kbs, rest=rest)
+
+
+def _assert_unknown_refused(
+    result: dict,
+    key: str,
+    *,
+    expected_dym: list[str] | None = None,
+    expect_top_level_hint: bool = False,
+    bulk_item: bool = False,
+) -> None:
+    assert result.get("error_code") == "VALIDATION_FAILED", result
+    if bulk_item:
+        assert result.get("created") is False, result
+    else:
+        assert result.get("retryable") is False, result
+    assert key in result.get("error", ""), result
+    rows = {r["field"]: r for r in result.get("errors", [])}
+    assert key in rows, result
+    row = rows[key]
+    assert row["rule"] == "unknown_field", row
+    if expected_dym is not None:
+        assert row.get("did_you_mean") == expected_dym, row
+    else:
+        assert row.get("did_you_mean"), row
+    hint_text = row.get("message", "") if bulk_item else result.get("suggestion", "")
+    assert hint_text, result
+    if expect_top_level_hint:
+        assert "top-level" in hint_text.lower() or "top level" in hint_text.lower(), hint_text
+        assert "metadata" in hint_text.lower(), hint_text
+
+
+@pytest.mark.parametrize(
+    ("bad_key", "bad_val", "expect_top_level_hint"),
+    [
+        ("fields", {"importance": 5, "stray": "x"}, True),
+        ("properties", {"stray": "x"}, True),
+        ("frontmatter", {"stray": "x"}, True),
+        ("stray", "x", False),
+        ("favorite_color", "red", False),
+    ],
+)
+def test_kb_create_refuses_undeclared_top_level_keys(
+    tmp_path: Path, bad_key: str, bad_val: object, expect_top_level_hint: bool
+):
+    world = _make_world(tmp_path)
+    try:
+        before = _snapshot(world.kb_path(KB))
+        res = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": KB,
+                "entry_type": "note",
+                "title": f"Probe {bad_key}",
+                bad_key: bad_val,
+            },
+        )
+        _assert_unknown_refused(
+            res,
+            bad_key,
+            expected_dym=["metadata"],
+            expect_top_level_hint=expect_top_level_hint,
+        )
+        assert _snapshot(world.kb_path(KB)) == before
+    finally:
+        world.close()
+
+
+def test_kb_create_event_refuses_fields_map(tmp_path: Path):
+    """The report's event shape: `fields` on an event is refused and writes nothing."""
+    world = _make_world(tmp_path)
+    try:
+        before = _snapshot(world.kb_path(KB))
+        res = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": KB,
+                "entry_type": "event",
+                "title": "Probe event",
+                "date": "2026-11-16",
+                "fields": {"importance": 5, "stray": "x"},
+            },
+        )
+        _assert_unknown_refused(
+            res, "fields", expected_dym=["metadata"], expect_top_level_hint=True
+        )
+        assert _snapshot(world.kb_path(KB)) == before
+    finally:
+        world.close()
+
+
+@pytest.mark.parametrize(
+    ("bad_key", "bad_val", "expect_top_level_hint"),
+    [
+        ("fields", {"a": 1}, True),
+        ("properties", {"a": 1}, True),
+        ("frontmatter", {"a": 1}, True),
+        ("bogus_arg", 1, False),
+    ],
+)
+def test_kb_update_refuses_undeclared_top_level_keys_leaving_file_unchanged(
+    tmp_path: Path, bad_key: str, bad_val: object, expect_top_level_hint: bool
+):
+    world = _make_world(tmp_path)
+    try:
+        created = world.mcp()._dispatch_tool(
+            "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Update Target"}
+        )
+        assert created.get("created") is True, created
+        before = _snapshot(world.kb_path(KB))
+
+        res = world.mcp()._dispatch_tool(
+            "kb_update",
+            {"kb_name": KB, "entry_id": created["entry_id"], bad_key: bad_val},
+        )
+        _assert_unknown_refused(
+            res,
+            bad_key,
+            expected_dym=["metadata"],
+            expect_top_level_hint=expect_top_level_hint,
+        )
+        assert _snapshot(world.kb_path(KB)) == before
+    finally:
+        world.close()
+
+
+def test_kb_bulk_create_refuses_bad_item_and_creates_valid_siblings_in_order(tmp_path: Path):
+    world = _make_world(tmp_path)
+    try:
+        res = world.mcp()._dispatch_tool(
+            "kb_bulk_create",
+            {
+                "kb_name": KB,
+                "entries": [
+                    {"entry_type": "note", "title": "First Valid", "importance": 7},
+                    {
+                        "entry_type": "note",
+                        "title": "Bad Middle",
+                        "fields": {"stray": "x"},
+                    },
+                    {
+                        "entry_type": "note",
+                        "title": "Third Valid",
+                        "metadata": {"stray": "kept"},
+                    },
+                ],
+            },
+        )
+        assert res["total"] == 3, res
+        assert res["created"] == 2, res
+        assert res["failed"] == 1, res
+        r0, r1, r2 = res["results"]
+        assert r0["created"] is True and r0["entry_id"] == "first-valid"
+        assert r1["created"] is False
+        _assert_unknown_refused(
+            r1, "fields", expected_dym=["metadata"], expect_top_level_hint=True, bulk_item=True
+        )
+        assert r2["created"] is True and r2["entry_id"] == "third-valid"
+        assert not (world.kb_path(KB) / "bad-middle.md").exists()
+    finally:
+        world.close()
+
+
+def test_near_miss_points_to_nearest_declared_field_across_all_three_tools(tmp_path: Path):
+    """`stauts` on a software KB `backlog_item` points `did_you_mean` at `status`."""
+    world = _make_world(tmp_path)
+    try:
+        # kb_create near miss
+        c_res = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": SW_KB,
+                "entry_type": "backlog_item",
+                "title": "Near Miss Item",
+                "kind": "bug",
+                "priority": "medium",
+                "stauts": "proposed",
+            },
+        )
+        _assert_unknown_refused(c_res, "stauts", expected_dym=["status"])
+
+        # kb_bulk_create near miss
+        b_res = world.mcp()._dispatch_tool(
+            "kb_bulk_create",
+            {
+                "kb_name": SW_KB,
+                "entries": [
+                    {
+                        "entry_type": "backlog_item",
+                        "title": "Bulk Near Miss",
+                        "kind": "bug",
+                        "priority": "medium",
+                        "stauts": "proposed",
+                    }
+                ],
+            },
+        )
+        assert b_res["failed"] == 1
+        _assert_unknown_refused(
+            b_res["results"][0], "stauts", expected_dym=["status"], bulk_item=True
+        )
+
+        # Create a valid backlog_item, then send `stauts` via kb_update
+        valid = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": SW_KB,
+                "entry_type": "backlog_item",
+                "title": "Valid Item",
+                "kind": "bug",
+                "priority": "medium",
+            },
+        )
+        assert valid.get("created") is True, valid
+        u_res = world.mcp()._dispatch_tool(
+            "kb_update",
+            {
+                "kb_name": SW_KB,
+                "entry_id": valid["entry_id"],
+                "stauts": "in_progress",
+            },
+        )
+        _assert_unknown_refused(u_res, "stauts", expected_dym=["status"])
+    finally:
+        world.close()
+
+
+def test_declared_fields_aliases_kb_yaml_mappings_metadata_and_managed_fields(tmp_path: Path):
+    """Regimes: declared core/plugin/kb.yaml fields, aliases, type mapping,
+    allow_undeclared, metadata-wrapped custom keys, and managed-field refusal."""
+    world = _make_world(tmp_path)
+    try:
+        # 1. Core alias (`participants` -> `actors` on event) works on create & update.
+        ev = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": KB,
+                "entry_type": "event",
+                "title": "Launch Event",
+                "date": "2026-12-01",
+                "participants": ["Alice"],
+                "metadata": {"custom_tag": "ok"},
+            },
+        )
+        assert ev.get("created") is True, ev
+        ev_upd = world.mcp()._dispatch_tool(
+            "kb_update",
+            {
+                "kb_name": KB,
+                "entry_id": ev["entry_id"],
+                "participants": ["Alice", "Bob"],
+                "metadata": {"custom_tag": "updated"},
+            },
+        )
+        assert ev_upd.get("updated") is True, ev_upd
+        ev_got = world.mcp()._dispatch_tool("kb_get", {"kb_name": KB, "entry_id": ev["entry_id"]})
+        assert ev_got["entry"]["actors"] == ["Alice", "Bob"]
+        assert ev_got["entry"]["metadata"]["custom_tag"] == "updated"
+
+        # 2. kb.yaml declared field and alias (`prep_time` / `cook_minutes` on `recipe`).
+        rec = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": CUSTOM_KB,
+                "entry_type": "recipe",
+                "title": "Soup",
+                "cook_minutes": 15,
+            },
+        )
+        assert rec.get("created") is True, rec
+        rec_upd = world.mcp()._dispatch_tool(
+            "kb_update",
+            {"kb_name": CUSTOM_KB, "entry_id": rec["entry_id"], "prep_time": 20},
+        )
+        assert rec_upd.get("updated") is True, rec_upd
+        rec_bad = world.mcp()._dispatch_tool(
+            "kb_update",
+            {"kb_name": CUSTOM_KB, "entry_id": rec["entry_id"], "undeclared_spice": "salt"},
+        )
+        _assert_unknown_refused(rec_bad, "undeclared_spice", expected_dym=["metadata"])
+
+        # 3. Type mapping (`event` -> `investigation_event` accepts target's fields).
+        mapped = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": INV_KB,
+                "entry_type": "event",
+                "title": "Mapped Event",
+                "date": "2026-12-02",
+                "verification_status": "confirmed",
+            },
+        )
+        assert mapped.get("created") is True, mapped
+
+        # 4. allow_undeclared type: base fields & metadata work, undeclared top-level refused.
+        undecl_bad = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": CUSTOM_KB,
+                "entry_type": "widget",
+                "title": "Widget Bad",
+                "allow_undeclared": True,
+                "cog_count": 4,
+            },
+        )
+        _assert_unknown_refused(undecl_bad, "cog_count", expected_dym=["metadata"])
+
+        undecl_ok = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": CUSTOM_KB,
+                "entry_type": "widget",
+                "title": "Widget Ok",
+                "allow_undeclared": True,
+                "metadata": {"cog_count": 4},
+            },
+        )
+        assert undecl_ok.get("created") is True, undecl_ok
+
+        # 5. Managed field (`status_change_log` on task) keeps its #1010 managed refusal, not unknown_field.
+        managed_res = world.mcp()._dispatch_tool(
+            "kb_create",
+            {
+                "kb_name": KB,
+                "entry_type": "task",
+                "title": "Managed Field Test",
+                "status_change_log": [{"status": "done"}],
+            },
+        )
+        assert managed_res.get("error_code") == "VALIDATION_FAILED", managed_res
+        assert not any(r.get("rule") == "unknown_field" for r in managed_res.get("errors", [])), (
+            managed_res
+        )
+    finally:
+        world.close()
+
+
+@pytest.mark.control(reason="CLI -f and REST metadata custom fields stay unchanged")
+def test_cli_and_rest_custom_fields_unchanged(tmp_path: Path):
+    world = _make_world(tmp_path, rest=True)
+    try:
+        # CLI create -f stray=x
+        cli_res = world.cli(
+            "create", "-k", KB, "-t", "note", "--title", "CLI Custom", "-f", "stray=x"
+        )
+        assert cli_res.exit_code == 0, cli_res.output
+        cli_data = json.loads(cli_res.stdout)
+        cli_id = cli_data.get("id") or cli_data["entry_id"]
+        got_cli = world.mcp()._dispatch_tool("kb_get", {"kb_name": KB, "entry_id": cli_id})
+        assert got_cli["entry"]["metadata"]["stray"] == "x"
+
+        # REST POST with metadata: {stray: x}
+        rest_res = world.client.post(
+            "/api/entries",
+            json={
+                "kb": KB,
+                "entry_type": "note",
+                "title": "REST Custom",
+                "metadata": {"stray": "x"},
+            },
+        )
+        assert rest_res.status_code in (200, 201), rest_res.text
+        rest_id = rest_res.json()["id"]
+        got_rest = world.mcp()._dispatch_tool("kb_get", {"kb_name": KB, "entry_id": rest_id})
+        assert got_rest["entry"]["metadata"]["stray"] == "x"
+    finally:
+        world.close()

@@ -257,12 +257,19 @@ argument.
   `body_limit`/`body_offset` although its schema omits them, so they are
   listed there even though they take effect.
 - **Free-form tool**: a tool whose `inputSchema` sets `additionalProperties`
-  (anything but `false`) takes any top-level key. Today those tools are
-  `kb_create`, where a type's own fields are top-level arguments (`metadata.k`
-  is only a second spelling of `k`, #994 decision A), and `kb_update`, where an
-  undeclared field is stored as a custom field, as on the CLI and REST.
-  Refusing a key the entry *type* does not declare (#1522) belongs to the
-  write pipeline, not to this check.
+  (anything but `false`) lets the write pipeline decide which top-level keys
+  belong to the resolved entry type. Today those tools are `kb_create` and
+  `kb_update` (and each item of `kb_bulk_create`): declared fields for the
+  entry type (core, plugin, `kb.yaml`, and declared aliases) are accepted at
+  the top level, and custom fields go under `metadata` (on `kb_update`,
+  ADR-0051 still writes `metadata.k` as top-level `k` in the file). Any other
+  top-level key is refused in the write pipeline with `VALIDATION_FAILED`
+  (#1522, maintainer decision 2026-11-22), carrying one `errors` row per key
+  (`rule: "unknown_field"`, `did_you_mean` naming the nearest declared field
+  or `metadata`) and writing nothing. Mapping-valued `fields`, `properties`,
+  or `frontmatter` additionally suggest sending declared fields at the top
+  level. Echoed `kb_get` keys (`ignored` / `unchanged`) on `kb_update` remain
+  unaffected.
 
 ```json
 {
