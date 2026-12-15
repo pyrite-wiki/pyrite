@@ -17,7 +17,10 @@ repeat.
   command, MCP tool and REST route that names it answers `KB_UNREADABLE`
   (CLI exit 1, REST 500), where many answered an empty result with exit 0
   (`pyrite tags -k <kb>`, `pyrite index sync -k <kb>`, `pyrite search`). A
-  caller who may not read the KB still gets `KB_NOT_FOUND`. Nothing is
+  caller who may not read the KB still gets `KB_NOT_FOUND`; one who may
+  read it but not write it gets `KB_UNREADABLE` for a write, where it got
+  `FORBIDDEN`. MCP `kb_manage`'s schema writes keep `legacy_error_code:
+  OPERATION_FAILED` on this refusal until 0.28. Nothing is
   deleted: restore the folder and the KB answers again, or remove it with
   `pyrite kb remove` (or its entry in config.yaml). See
   [`KB_UNREADABLE`](json-contracts.md).
