@@ -128,7 +128,7 @@ READ_TOOLS = {
         },
     },
     "kb_get": {
-        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read.",
+        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read. A field the file writes holds the file's own value; `derived` maps each key the file lacks or spells differently to Pyrite's reading of it (a type default, a scalar read as a list, `priority: high` read as 7). The fields still include keys the file lacks (defaults, index times) until 0.27.2, which removes them: read those from `derived`. `kb_update` ignores `derived`.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -143,7 +143,7 @@ READ_TOOLS = {
                 "fields": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+                    "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
                 },
                 "body_offset": {
                     "type": "integer",
@@ -926,7 +926,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_update": {
-        "description": "Update an existing entry. Only provided fields are updated; a field the entry type does not declare is stored as a custom field, as the CLI and REST do. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
+        "description": "Update an existing entry. Only provided fields are updated; a field the entry type does not declare is stored as a custom field, as the CLI and REST do. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, `derived`, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
             "properties": {

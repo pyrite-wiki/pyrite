@@ -1081,6 +1081,9 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
