@@ -30,6 +30,10 @@ from pyrite.exceptions import OUTSIDE_TEXT_WITHHELD
 from pyrite.utils.errors import PARTIAL_EXIT
 from tests.auth_seed import SESSION_COOKIE, seed_user, sign_in
 from tests.test_loader_failure_keeps_the_type import FILES, UNLOADABLE
+from tests.test_unmodellable_frontmatter_grid import (
+    ID as UNMODELLABLE_ID,
+    SHAPES as UNMODELLABLE_SHAPES,
+)
 
 UNLOADABLE_SHAPES: dict[str, tuple[str, str]] = {
     **{name: (FILES[name][0], FILES[name][1]) for name in UNLOADABLE},
@@ -244,3 +248,36 @@ def test_cli_batch_read_rich_prints_unreadable_note_and_exits_partial(make_world
     assert "Unreadable" in result.output
     assert f"sw:{bad_id}" in result.output
     assert "Not found" not in result.output
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("shape", ["duplicate-key", "non-mapping-root"])
+def test_batch_read_lists_unmodellable_file_under_unreadable_without_failing_batch(
+    make_world, shape, surface
+):
+    """A #760 unmodellable file (`VALIDATION_FAILED` on `get`) never fails the whole
+    batch: good entries still come back and the bad file is reported under `unreadable`
+    with `code: 'VALIDATION_FAILED'` and its reason."""
+    bad_text, _line, reason_words = UNMODELLABLE_SHAPES[shape]
+    world = make_world(
+        {"sw": {"items/good.md": GOOD_TEXT, f"items/{UNMODELLABLE_ID}.md": bad_text}}
+    )
+
+    data, exit_code = SURFACES[surface](
+        world, [("good", "sw"), (UNMODELLABLE_ID, "sw"), ("missing", "sw")]
+    )
+
+    assert [e["id"] for e in data["entries"]] == ["good"]
+    assert data["found"] == 1
+    assert data["not_found"] == [{"entry_id": "missing", "kb_name": "sw"}]
+
+    assert "unreadable" in data, data
+    assert len(data["unreadable"]) == 1, data["unreadable"]
+    item = data["unreadable"][0]
+    assert item["entry_id"] == UNMODELLABLE_ID
+    assert item["kb_name"] == "sw"
+    assert item["code"] == "VALIDATION_FAILED"
+    assert reason_words in item["message"].lower()
+    assert str(world.kb_path("sw")) not in item["message"]
+    if surface == "cli":
+        assert exit_code == PARTIAL_EXIT

@@ -2210,8 +2210,9 @@ decision 8a). Pyrite reads such a file partially and writes it not at all.
   requires) answers `ENTRY_UNREADABLE`, never "not found".
 - **Batch reads** (REST `POST /api/entries/batch`, MCP `kb_batch_read`, and CLI
   `pyrite batch-read`) report any requested ID whose file exists on disk but
-  does not load as its declared type under `unreadable` instead of `not_found`,
-  as `{"entry_id", "kb_name", "code": "ENTRY_UNREADABLE", "message"}` (#1854).
+  does not load as its declared type (`ENTRY_UNREADABLE`) or whose frontmatter
+  cannot be modelled (`VALIDATION_FAILED`) under `unreadable` instead of
+  `not_found`, as `{"entry_id", "kb_name", "code", "message"}` (#1854).
   The `unreadable` key is present only when non-empty; a truly absent ID and an
   ID in a KB the caller may not read both stay in `not_found`. CLI `batch-read`
   counts unreadable IDs as failed (exit 3 on partial, exit 1 when none loaded).
