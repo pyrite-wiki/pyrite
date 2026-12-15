@@ -2643,6 +2643,10 @@ class KBService:
                     ignored.append(key)
                 else:
                     updates[key] = "" if value is None else value
+            elif key in MARKER_KEYS:
+                # ADR-0034 truncation markers (`body_truncated`, etc.) are
+                # handled and stripped by `update` (and refused if truncating).
+                updates[key] = value
             elif key in not_written or (value is None and key not in updatable):
                 ignored.append(key)
             elif key in reading and values_equal(reading[key], value):
@@ -2650,6 +2654,16 @@ class KBService:
                 # 3's `values_equal` (#1704; the echo rule began with #1588
                 # fix round 1): `true` is not an echo of a reading of 1, so
                 # it is judged.
+                unchanged.append(key)
+            elif (
+                is_echo
+                and isinstance(reading.get("metadata"), Mapping)
+                and key in reading["metadata"]
+                and values_equal(reading["metadata"][key], value)
+            ):
+                # A whole-document echo carrying an unchanged custom frontmatter
+                # key (e.g. ADR-0042's stale-replace example) is no change; a
+                # changed or new undeclared key is still refused below (#1522).
                 unchanged.append(key)
             elif declared is not None and key != "metadata" and key not in declared:
                 undeclared.append(key)
