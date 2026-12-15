@@ -767,7 +767,7 @@ def kb_health(
         formatted = _format_output(result, output_format)
         if formatted is not None:
             emit(formatted, output_format)
-            _exit_if_folder_gone(registry, kb_name, result)
+            _exit_if_folder_gone(registry, kb_name)
             return
 
         status = Text.from_markup(
@@ -809,24 +809,24 @@ def kb_health(
                     noun,
                 )
             )
-        _exit_if_folder_gone(registry, kb_name, result)
+        _exit_if_folder_gone(registry, kb_name)
 
 
-def _exit_if_folder_gone(registry, kb_name: str, result: dict) -> None:
+def _exit_if_folder_gone(registry, kb_name: str) -> None:
     """`kb health` exits 1 for a KB whose folder is gone, after its report
     (#2123; the maintainer's decision of 2026-12-14): the check failed, and
     a script must be able to tell (docs/json-contracts.md, "Check
-    commands"). The report itself is unchanged. "Gone" is the one presence
-    check's (``KBConfig.require_folder``): missing, a file, or a link to
-    nothing; ``path_exists`` says only the first and the last."""
+    commands"). The report itself is unchanged. "Gone" is decided once, by
+    the one presence check (``KBConfig.require_folder``): missing, a file, or
+    a link to nothing. The report's ``path_exists`` is not asked: it says
+    only the first and the last."""
     from ..exceptions import KBUnreadableError
 
-    if not result["path_exists"]:
-        raise typer.Exit(1)
     kb = registry.get_kb_config(kb_name)
+    if kb is None:
+        return
     try:
-        if kb is not None:
-            kb.require_folder()
+        kb.require_folder()
     except KBUnreadableError:
         raise typer.Exit(1) from None
 

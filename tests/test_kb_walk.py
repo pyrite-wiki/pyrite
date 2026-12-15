@@ -645,7 +645,7 @@ class TestRestBlankPathSegment:
 # ---------------------------------------------------------------------------
 
 #: REST routes that report on a KB whose folder is gone instead of refusing
-#: it, with the reason (`authz.FOLDER_NOT_REQUIRED_ROUTES`).
+#: it, with the reason (each marked `@authz.folder_not_required`).
 REST_FOLDER_NOT_REQUIRED: dict[tuple[str, str], str] = {
     ("GET", "/api/kbs/{kb_name}/health"): "the report a gone folder is for: path_exists false",
     ("GET", "/api/kbs/{name}/permissions"): "grants are registration, not a file",

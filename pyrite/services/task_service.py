@@ -944,8 +944,9 @@ class TaskService:
 
         try:
             # A walk over index rows, not a caller's request: a KB whose
-            # folder is gone keeps its rows in the listing (#2403 leaves the
-            # walks to #2123's follow-ups).
+            # folder is gone keeps its rows in the listing. Reads with no -k
+            # across every KB are outside #2403's core slice (its groom, "Out
+            # of scope"), which closes #2123.
             return resolve_kb(self.config, kb_name, readable_kbs=None, require_folder=False)
         except KBNotFoundError:
             return None
