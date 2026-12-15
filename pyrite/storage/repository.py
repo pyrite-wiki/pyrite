@@ -52,7 +52,13 @@ from ..utils.frontmatter import (
     describe,
     split_frontmatter,
 )
-from ..utils.kb_files import KBFileReadOutsideRootError, KBFiles, KBPresenceUnknownError
+from ..utils.kb_files import (
+    KBFileReadOutsideRootError,
+    KBFiles,
+    KBPresenceUnknownError,
+    location_for_caller,
+    placed,
+)
 from ..utils.yaml import load_yaml, yaml_error_position
 from . import entry_paths
 from .entry_writer import (
@@ -1098,7 +1104,7 @@ class KBRepository:
                 and not isinstance(e, (FileNotFoundError, IsADirectoryError, NotADirectoryError))
             ):
                 _capture.append(os_reason(e))
-            logger.debug("Skipping unreadable file during id lookup: %s (%s)", file_path, e)
+            logger.warning("Skipping unreadable file during id lookup: %s (%s)", file_path, e)
             # One line, KB-relative: a ruamel message spans lines and may name
             # an absolute path, and this text is shown to the user.
             why = (outside_text(e, already_logged=True).splitlines() or [""])[0].replace(
@@ -1137,11 +1143,15 @@ class KBRepository:
             if not allow_filename:
                 return None
             why_os = os_why if os_why is not None else os_reason(os_err)
-            cand: dict[str, object] = {
-                "path": rel,
-                "reason": "unreadable_files",
-                "matched_by": "filename",
-            }
+            cand: dict[str, object] = placed(
+                {
+                    "path": None,
+                    "reason": "unreadable_files",
+                    "matched_by": "filename",
+                },
+                "path",
+                location_for_caller(self.path, rel),
+            )
             return cand, f"{rel} ({why_os})"
 
         if raw is None:
@@ -1157,11 +1167,15 @@ class KBRepository:
             matched_by = _match_unreadable_id(raw_ids, entry_id, allow_filename=allow_filename)
             if matched_by is None:
                 return None
-            cand = {
-                "path": rel,
-                "reason": "malformed_frontmatter",
-                "matched_by": matched_by,
-            }
+            cand = placed(
+                {
+                    "path": None,
+                    "reason": "malformed_frontmatter",
+                    "matched_by": matched_by,
+                },
+                "path",
+                location_for_caller(self.path, rel),
+            )
             return cand, f"{rel}: invalid UTF-8 bytes ({outside_text(exc)})"
 
         if is_collection:
@@ -1173,21 +1187,29 @@ class KBRepository:
                 load_yaml(text)
             except FrontmatterError as exc:
                 pos = yaml_error_position(text)
-                cand = {
-                    "path": rel,
-                    "reason": "malformed_frontmatter",
-                    "matched_by": matched_by,
-                }
+                cand = placed(
+                    {
+                        "path": None,
+                        "reason": "malformed_frontmatter",
+                        "matched_by": matched_by,
+                    },
+                    "path",
+                    location_for_caller(self.path, rel),
+                )
                 if pos is not None:
                     cand["line"], cand["column"] = pos
                     return cand, f"{rel} (line {pos[0]}, column {pos[1]}): {exc}"
                 return cand, f"{rel}: {exc}"
             except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
-                cand = {
-                    "path": rel,
-                    "reason": "malformed_frontmatter",
-                    "matched_by": matched_by,
-                }
+                cand = placed(
+                    {
+                        "path": None,
+                        "reason": "malformed_frontmatter",
+                        "matched_by": matched_by,
+                    },
+                    "path",
+                    location_for_caller(self.path, rel),
+                )
                 return cand, f"{rel}: {outside_text(exc)}"
             return None
 
@@ -1201,11 +1223,15 @@ class KBRepository:
             return None
 
         if not isinstance(split, Frontmatter):
-            cand = {
-                "path": rel,
-                "reason": "malformed_frontmatter",
-                "matched_by": matched_by,
-            }
+            cand = placed(
+                {
+                    "path": None,
+                    "reason": "malformed_frontmatter",
+                    "matched_by": matched_by,
+                },
+                "path",
+                location_for_caller(self.path, rel),
+            )
             if isinstance(split, Malformed):
                 cand["line"] = split.line
             return cand, f"{rel}: {describe(split)}"
@@ -1214,33 +1240,45 @@ class KBRepository:
         if unmod is not None and _is_duplicate_or_non_mapping(unmod[0]):
             reason_text, line = unmod
             clean = reason_for_read(reason_text)
-            cand = {
-                "path": rel,
-                "reason": "unmodellable_frontmatter",
-                "matched_by": matched_by,
-                "line": line,
-            }
+            cand = placed(
+                {
+                    "path": None,
+                    "reason": "unmodellable_frontmatter",
+                    "matched_by": matched_by,
+                    "line": line,
+                },
+                "path",
+                location_for_caller(self.path, rel),
+            )
             return cand, f"{rel}: {clean} (line {line})"
 
         try:
             load_yaml(split.text)
         except FrontmatterError as exc:
             pos = yaml_error_position(split.text)
-            cand = {
-                "path": rel,
-                "reason": "malformed_frontmatter",
-                "matched_by": matched_by,
-            }
+            cand = placed(
+                {
+                    "path": None,
+                    "reason": "malformed_frontmatter",
+                    "matched_by": matched_by,
+                },
+                "path",
+                location_for_caller(self.path, rel),
+            )
             if pos is not None:
                 cand["line"], cand["column"] = pos
                 return cand, f"{rel} (line {pos[0]}, column {pos[1]}): {exc}"
             return cand, f"{rel}: {exc}"
         except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
-            cand = {
-                "path": rel,
-                "reason": "malformed_frontmatter",
-                "matched_by": matched_by,
-            }
+            cand = placed(
+                {
+                    "path": None,
+                    "reason": "malformed_frontmatter",
+                    "matched_by": matched_by,
+                },
+                "path",
+                location_for_caller(self.path, rel),
+            )
             return cand, f"{rel}: {outside_text(exc)}"
 
         return None
