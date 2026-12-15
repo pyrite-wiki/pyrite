@@ -7,12 +7,22 @@ Single source of truth shared by ``pyrite init -t software`` and
 
 from __future__ import annotations
 
+import os
+import re
+import stat
 from pathlib import Path
+from typing import Any
+
+from ..exceptions import ConflictError, StorageError, UnsafeDestinationError, os_reason
+from ..utils.atomic_write import atomic_write_text
 
 AGENT_INSTRUCTIONS_DOCS_PATH = "docs/agent-instructions.md"
 AGENT_INSTRUCTIONS_DOCS_URL = (
     "https://github.com/pyrite-wiki/pyrite/blob/dev/docs/agent-instructions.md"
 )
+AGENT_INSTRUCTIONS_BEGIN = "<!-- pyrite:project-memory:begin -->"
+AGENT_INSTRUCTIONS_END = "<!-- pyrite:project-memory:end -->"
+_HEADING_RE = re.compile(r"^## Project memory \(Pyrite\)\s*$", re.MULTILINE)
 
 SOFTWARE_AGENT_INSTRUCTIONS_TEMPLATE = """\
 ## Project memory (Pyrite)
@@ -42,3 +52,125 @@ def render_software_agent_instructions(
     else:
         kb_dir = str(resolved)
     return SOFTWARE_AGENT_INSTRUCTIONS_TEMPLATE.replace("<kb>", kb_name).replace("<kb-dir>", kb_dir)
+
+
+def _has_project_memory_block(text: str) -> bool:
+    """True if ``text`` already has a Pyrite project-memory block, whether
+    delimited by Pyrite's markers or pasted by hand from the docs."""
+    normalized = text.replace("\r\n", "\n")
+    return AGENT_INSTRUCTIONS_BEGIN in normalized or _HEADING_RE.search(normalized) is not None
+
+
+def _check_agents_md_replaceable(real: Path) -> str | None:
+    """Return a refusal reason if ``real`` cannot be safely atomically replaced,
+    following ``kb/standards/pyrite-is-a-guest-in-state-it-does-not-own.md``."""
+    try:
+        st = os.stat(real)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return "is not a regular file"
+    if not stat.S_IMODE(st.st_mode) & 0o222 or not os.access(real, os.W_OK):
+        return "is read-only"
+    if st.st_nlink > 1:
+        return f"has {st.st_nlink} hard links and cannot be replaced atomically under every name"
+    if hasattr(os, "geteuid") and os.geteuid() not in (0, st.st_uid):
+        return "belongs to another user and cannot be replaced atomically"
+    if not os.access(real.parent, os.W_OK | os.X_OK):
+        return "is in a directory this user cannot write"
+    return None
+
+
+def write_agents_md_block(target: Path, block: str) -> dict[str, Any]:
+    """Append the delimited project-memory block to ``target`` (guest-safe, #1903).
+
+    Preserves every existing byte verbatim (including CRLF line endings and
+    UTF-8 BOM), treats either a delimited block or a hand-pasted
+    ``## Project memory (Pyrite)`` section as an idempotent no-op, follows
+    valid symlinks without replacing the link itself, and raises a
+    ``PyriteError`` (``UnsafeDestinationError``, ``StorageError``, or
+    ``ConflictError``) untouched on read-only, dangling-symlink, hard-linked,
+    concurrently modified, or non-UTF-8 files.
+    """
+    is_link = target.is_symlink()
+    if is_link and not target.exists():
+        raise UnsafeDestinationError(f"{target} is a dangling symbolic link; nothing was written.")
+
+    real = target.resolve() if is_link else target
+    marked = f"{AGENT_INSTRUCTIONS_BEGIN}\n{block}\n{AGENT_INSTRUCTIONS_END}"
+
+    if real.exists():
+        if not real.is_file():
+            raise UnsafeDestinationError(f"{real} is not a regular file; nothing was written.")
+        try:
+            raw = real.read_bytes()
+        except OSError as exc:
+            raise StorageError(
+                f"Cannot read {real}: {os_reason(exc)}; nothing was written."
+            ) from exc
+        try:
+            decoded = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise StorageError(f"{real} is not valid UTF-8; nothing was written.") from exc
+        if _has_project_memory_block(decoded):
+            return {
+                "status": "already_present",
+                "path": str(target),
+                "message": (
+                    f"{target.name} already contains a Pyrite project-memory block; left unchanged."
+                ),
+            }
+        why = _check_agents_md_replaceable(real)
+        if why is not None:
+            raise UnsafeDestinationError(f"{real} {why}; nothing was written.")
+
+        nl = "\r\n" if b"\r\n" in raw else "\n"
+        nl_bytes = nl.encode("ascii")
+        if raw == b"":
+            sep = ""
+        elif raw.endswith(nl_bytes + nl_bytes):
+            sep = ""
+        elif raw.endswith(nl_bytes) or raw.endswith(b"\n"):
+            sep = nl
+        else:
+            sep = nl + nl
+        body = marked.replace("\n", nl)
+        new_text = decoded + sep + body + nl
+
+        # Re-read immediately before publish so a concurrent edit is not overwritten.
+        try:
+            current_raw = real.read_bytes()
+        except OSError as exc:
+            raise StorageError(
+                f"Cannot re-read {real}: {os_reason(exc)}; nothing was written."
+            ) from exc
+        if current_raw != raw:
+            raise ConflictError(f"{real} changed while init was running; nothing was written.")
+        try:
+            atomic_write_text(real, new_text)
+        except OSError as exc:
+            raise StorageError(
+                f"Could not write {real}: {os_reason(exc)}; file left unchanged."
+            ) from exc
+        out: dict[str, Any] = {
+            "status": "appended",
+            "path": str(target),
+            "message": f"Appended Pyrite project-memory block to {target.name}.",
+        }
+        if is_link:
+            out["written_to"] = str(real)
+        return out
+
+    if not real.parent.exists() or not os.access(real.parent, os.W_OK | os.X_OK):
+        raise UnsafeDestinationError(
+            f"Directory {real.parent} is not writable; nothing was written."
+        )
+    try:
+        atomic_write_text(real, marked + "\n")
+    except OSError as exc:
+        raise StorageError(f"Could not create {real}: {os_reason(exc)}.") from exc
+    return {
+        "status": "created",
+        "path": str(target),
+        "message": f"Created {target.name} with Pyrite project-memory block.",
+    }
