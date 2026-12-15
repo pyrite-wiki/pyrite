@@ -124,6 +124,7 @@ def test_sw_review_approved_writes_frontmatter_and_survives_fresh_clone(
             )
             assert out.get("reviewed") is True, out
             assert out.get("new_status") == "done"
+            assert "review_id" in out and out["review_id"] is None, out
 
         item_file = world.kb_path("proj") / "backlog" / "fallback-signer.md"
         fm = _parse_frontmatter(item_file)
@@ -478,6 +479,68 @@ def test_reviews_export_exits_nonzero_on_read_only_kb(tmp_path: Path):
         assert data["failed_items"] == 1
         assert data["exported_items"] == 0
         assert data["failed"][0]["error_code"] == "KB_READ_ONLY"
+    finally:
+        world.close()
+
+
+def test_mixed_legacy_index_and_file_reviews_merge_without_duplicates_and_export_cleanly(
+    tmp_path: Path,
+):
+    """An item with a pre-upgrade index review and a new file-backed review sees
+    both in `context-for-item` and `rework_count`, and stays duplicate-free after export."""
+    world = _make_software_world(tmp_path)
+    try:
+        world.db.create_review(
+            entry_id="fallback-signer",
+            kb_name="proj",
+            content_hash="",
+            reviewer="agent:legacy-1",
+            reviewer_type="agent",
+            result="changes_requested",
+            details="Legacy pre-upgrade round 1",
+        )
+        # Post-upgrade review writes to frontmatter and returns item to in_progress.
+        r2 = world.mcp()._dispatch_tool(
+            "sw_review",
+            {
+                "item_id": "fallback-signer",
+                "kb_name": "proj",
+                "outcome": "changes_requested",
+                "feedback": "Post-upgrade round 2",
+                "reviewer": "agent:reviewer-2",
+            },
+        )
+        assert r2.get("reviewed") is True, r2
+        assert "review_id" in r2 and r2["review_id"] is None, r2
+        world.mcp()._dispatch_tool("sw_submit", {"item_id": "fallback-signer", "kb_name": "proj"})
+
+        # Before export: both reviews visible; legacy row tagged source="index".
+        ctx = world.mcp()._dispatch_tool(
+            "sw_context_for_item", {"item_id": "fallback-signer", "kb_name": "proj"}
+        )
+        assert len(ctx["reviews"]) == 2, ctx["reviews"]
+        assert ctx["reviews"][0]["source"] == "index"
+        assert ctx["reviews"][0]["feedback"] == "Legacy pre-upgrade round 1"
+        assert "source" not in ctx["reviews"][1]
+        assert ctx["reviews"][1]["feedback"] == "Post-upgrade round 2"
+
+        queue = world.mcp()._dispatch_tool("sw_review_queue", {"kb_name": "proj"})
+        assert queue["items"][0]["rework_count"] == 2
+
+        # After export: only the missing legacy row is appended; zero duplicates.
+        exp = world.cli("sw", "reviews", "export", "-k", "proj", "--format", "json")
+        assert exp.exit_code == 0, exp.output
+        exp_data = json.loads(exp.stdout)
+        assert exp_data["exported_items"] == 1
+        assert exp_data["exported_reviews"] == 1
+
+        ctx_after = world.mcp()._dispatch_tool(
+            "sw_context_for_item", {"item_id": "fallback-signer", "kb_name": "proj"}
+        )
+        assert len(ctx_after["reviews"]) == 2
+        assert all(r.get("source") != "index" for r in ctx_after["reviews"])
+        queue_after = world.mcp()._dispatch_tool("sw_review_queue", {"kb_name": "proj"})
+        assert queue_after["items"][0]["rework_count"] == 2
     finally:
         world.close()
 

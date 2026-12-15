@@ -106,38 +106,42 @@ def _item_reviews(
     """Return review history for a backlog item (#2362, ADR-0029 amendment).
 
     File-backed frontmatter `reviews` (indexed into `entry.metadata`) are the
-    primary source of truth. When an item has no file-backed reviews yet, fall
-    back to legacy rows in the SQLite `review` table (labelled `source: "index"`)
-    until 0.29. A failed DB read propagates so a damaged index never masquerades
-    as empty history (#2293).
+    primary source of truth. Any legacy rows in the SQLite `review` table whose
+    dedup key is not yet in the file are merged in (labelled `source: "index"`)
+    until 0.29 so items with mixed pre- and post-upgrade history keep their
+    full trail and `rework_count` until `pyrite sw reviews export` runs. A
+    failed DB read propagates so a damaged index never masquerades as empty
+    history (#2293).
     """
     raw_file_reviews = meta.get("reviews")
-    if isinstance(raw_file_reviews, list):
-        file_items = [r for r in raw_file_reviews if isinstance(r, dict)]
-        if file_items:
-            return [_review_record_from_file(r) for r in file_items]
+    file_items: list[dict[str, Any]] = (
+        [_review_record_from_file(r) for r in raw_file_reviews if isinstance(r, dict)]
+        if isinstance(raw_file_reviews, list)
+        else []
+    )
+    file_keys = {_review_dedup_key(r) for r in file_items}
 
     legacy_rows = db.get_reviews(item_id, kb_name)
-    out: list[dict[str, Any]] = []
+    legacy_items: list[dict[str, Any]] = []
     # `get_reviews` returns newest first; present chronological order to match file append order.
     for r in reversed(legacy_rows):
         date_val = _normalize_review_date(r.get("created_at"))
         outcome = str(r.get("result") or "")
         details = r.get("details")
         feedback = "" if details is None else str(details)
-        out.append(
-            {
-                "date": date_val,
-                "reviewer": str(r.get("reviewer") or ""),
-                "outcome": outcome,
-                "feedback": feedback,
-                "result": outcome,
-                "details": details,
-                "created_at": date_val,
-                "source": "index",
-            }
-        )
-    return out
+        rec = {
+            "date": date_val,
+            "reviewer": str(r.get("reviewer") or ""),
+            "outcome": outcome,
+            "feedback": feedback,
+            "result": outcome,
+            "details": details,
+            "created_at": date_val,
+            "source": "index",
+        }
+        if _review_dedup_key(rec) not in file_keys:
+            legacy_items.append(rec)
+    return legacy_items + file_items
 
 
 # Default page size for list-shaped sw_* surfaces (#233). These commands are
@@ -3388,6 +3392,9 @@ class SoftwareKBPlugin:
                 "outcome": outcome,
                 "new_status": target,
                 "review": review_item,
+                # Deprecated: verdicts live in frontmatter so no DB row id exists.
+                # Kept as null until 0.29 (docs/json-contracts.md).
+                "review_id": None,
             }
             if gate_result:
                 result["gate"] = gate_result
