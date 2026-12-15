@@ -151,6 +151,7 @@ GOLDENS = PinKind(
     ),
     paths=(
         "tests/characterization/test_access_deciding_routes.py",
+        "tests/characterization/test_cli_matrix.py",
         "tests/characterization/test_error_bodies.py",
         "tests/characterization/test_global_access.py",
         "tests/characterization/test_mcp_matrix.py",

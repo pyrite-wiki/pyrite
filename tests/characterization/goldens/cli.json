@@ -539,7 +539,7 @@
         ]
       },
       {
-        "kind": "text",
+        "kind": "parse",
         "name": "severity",
         "opts": [
           "--severity"
@@ -1209,14 +1209,14 @@
         ]
       },
       {
-        "kind": "text",
+        "kind": "parse",
         "name": "bundle",
         "opts": [
           "--bundle"
         ]
       },
       {
-        "kind": "text",
+        "kind": "parse",
         "name": "sources",
         "opts": [
           "--sources"
@@ -7608,7 +7608,7 @@
         ]
       },
       {
-        "kind": "text",
+        "kind": "parse",
         "name": "severity",
         "opts": [
           "--severity",
@@ -8798,6 +8798,15 @@
         ]
       },
       {
+        "kind": "integer",
+        "max": 9223372036854775807,
+        "min": 0,
+        "name": "offset",
+        "opts": [
+          "--offset"
+        ]
+      },
+      {
         "kind": "text",
         "name": "mode",
         "opts": [
@@ -9218,7 +9227,7 @@
       },
       {
         "argument": true,
-        "kind": "text",
+        "kind": "parse",
         "name": "direction"
       },
       {
@@ -9414,14 +9423,14 @@
         ]
       },
       {
-        "kind": "text",
+        "kind": "parse",
         "name": "sort",
         "opts": [
           "--sort"
         ]
       },
       {
-        "kind": "text",
+        "kind": "parse",
         "name": "group_by",
         "opts": [
           "--group-by",
@@ -10669,6 +10678,65 @@
       }
     ],
     "shared_format": false,
+    "short_format": false,
+    "unknown_option": {
+      "no_rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      },
+      "rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      }
+    }
+  },
+  "pyrite sw relations": {
+    "params": [
+      {
+        "kind": "text",
+        "name": "output_format",
+        "opts": [
+          "--format"
+        ]
+      }
+    ],
+    "shared_format": true,
     "short_format": false,
     "unknown_option": {
       "no_rich": {
@@ -13120,7 +13188,7 @@
       },
       {
         "argument": true,
-        "kind": "text",
+        "kind": "parse",
         "name": "action",
         "required": true
       },
@@ -13541,6 +13609,80 @@
       }
     ],
     "shared_format": false,
+    "short_format": false,
+    "unknown_option": {
+      "no_rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      },
+      "rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      }
+    }
+  },
+  "pyrite-admin api-key create": {
+    "params": [
+      {
+        "kind": "text",
+        "name": "role",
+        "opts": [
+          "--role",
+          "-r"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "label",
+        "opts": [
+          "--label"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "output_format",
+        "opts": [
+          "--format"
+        ]
+      }
+    ],
+    "shared_format": true,
     "short_format": false,
     "unknown_option": {
       "no_rich": {
@@ -15536,6 +15678,15 @@
         "opts": [
           "--limit",
           "-n"
+        ]
+      },
+      {
+        "kind": "integer",
+        "max": 9223372036854775807,
+        "min": 0,
+        "name": "offset",
+        "opts": [
+          "--offset"
         ]
       },
       {
