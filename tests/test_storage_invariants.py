@@ -444,7 +444,9 @@ class StorageMachine(RuleBasedStateMachine):
         def run():
             if via == "cli":
                 result = self.world.cli("index", "build", "-k", KB, "--no-embed")
-                assert result.exception is None, f"I11: pyrite index build raised {result.exception!r}"
+                assert result.exception is None, (
+                    f"I11: pyrite index build raised {result.exception!r}"
+                )
             else:
                 self.idx.index_kb(KB)
 

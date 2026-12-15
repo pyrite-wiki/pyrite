@@ -153,9 +153,14 @@ class TaskClaimMachine(RuleBasedStateMachine):
             # lost claim is a refusal with no error_code on the CLI, so a
             # missing code alone is not the sign.
             malformed = e.code == "USAGE_ERROR" or (
-                e.via == "rest" and isinstance(e.payload, dict) and isinstance(e.payload.get("detail"), list)
+                e.via == "rest"
+                and isinstance(e.payload, dict)
+                and isinstance(e.payload.get("detail"), list)
             )
-            assert not malformed, f"{via} answered a malformed call, not a refusal: {e.payload}"
+            if malformed:
+                raise AssertionError(
+                    f"{via} answered a malformed call, not a refusal: {e.payload}"
+                ) from e
             return False, e.payload
         except PyriteError as e:  # the service's typed refusal
             return False, {"error": str(e)}
