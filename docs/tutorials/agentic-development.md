@@ -88,24 +88,24 @@ Run `pyrite orient` to see the entry types, recent changes, and operational cont
 pyrite orient -k itsdangerous --detail brief
 ```
 
-<!-- runner: expect-text "name": "itsdangerous" -->
+<!-- runner: expect-text "kb": "itsdangerous" -->
+<!-- runner: expect-text "kb_type": "software" -->
 <!-- runner: expect-text "backlog_item" -->
 
 ```json
 {
-  "kb": {
-    "name": "itsdangerous",
-    "type": "software",
-    "entry_count": 0
-  },
-  "entry_types": {
-    "adr": {"count": 0},
-    "backlog_item": {"count": 0},
-    "component": {"count": 0}
-  },
-  "outcome": "done"
+  "kb": "itsdangerous",
+  "kb_type": "software",
+  "total_entries": 0,
+  "schema": { ... },
+  "operational_contracts": { ... },
+  "software": { ... },
+  "detail": "brief",
+  ...
 }
 ```
+
+The full answer is about 15 KB and returns the merged type schemas (`adr`, `backlog_item`, `component`, and the rest of the software types), the operational contracts (indexing, error shape, search quoting, task claims), and the `software` board summary.
 
 **Why this works ([`kb/design.md`](../../kb/design.md), Principle 6 — *Types give structure; protocols give behaviour*):** The schema and operational rules live in the KB itself, so every new agent session reads them in one call instead of learning from trial and error.
 
