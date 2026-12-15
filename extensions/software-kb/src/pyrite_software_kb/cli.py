@@ -2011,17 +2011,40 @@ def sw_context_for_item(
         if items:
             console.print(markup_line("\n[bold]{}:[/bold]", label))
             for entry in items:
-                relation = f" ({entry['relation']})" if entry.get("relation") else ""
+                meta_parts = []
+                if entry.get("relation"):
+                    meta_parts.append(str(entry["relation"]))
+                if entry.get("via"):
+                    meta_parts.append(f"via: {entry['via']}")
+                suffix = f" ({', '.join(meta_parts)})" if meta_parts else ""
                 console.print(
                     markup_line(
                         "  [cyan]{}[/cyan] {}{}",
                         entry.get("id", ""),
                         entry.get("title", ""),
-                        relation,
+                        suffix,
                     )
                 )
+                if key == "work_logs":
+                    for wl_key, wl_label in (
+                        ("date", "Date"),
+                        ("decisions", "Decisions"),
+                        ("rejected", "Rejected"),
+                        ("open_questions", "Open questions"),
+                    ):
+                        if entry.get(wl_key):
+                            console.print(markup_line("    {}: {}", wl_label, str(entry[wl_key])))
                 if entry.get("body_preview"):
-                    console.print(markup_line("    [dim]{}[/dim]", entry["body_preview"]))
+                    if entry.get("body_truncated"):
+                        console.print(
+                            markup_line(
+                                "    [dim]{}... ({} chars)[/dim]",
+                                entry["body_preview"],
+                                entry.get("body_length", len(entry["body_preview"])),
+                            )
+                        )
+                    else:
+                        console.print(markup_line("    [dim]{}[/dim]", entry["body_preview"]))
 
     # Reviews
     reviews = result.get("reviews", [])
