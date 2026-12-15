@@ -4028,12 +4028,12 @@ class KBService:
             return None
         problems = found["load_problems"]
         entry_type = found.get("entry_type") or "note"
-        kb_config = self.get_kb(kb_name)
+        root = config_roots(self.config)(kb_name)
         rel = ""
         file_path = found.get("file_path")
-        if file_path and kb_config is not None:
+        if file_path and root is not None:
             try:
-                rel = Path(file_path).relative_to(kb_config.path).as_posix()
+                rel = Path(file_path).relative_to(root).as_posix()
             except ValueError:
                 rel = ""
         details = "; ".join(p["message"] for p in problems if p.get("message"))
