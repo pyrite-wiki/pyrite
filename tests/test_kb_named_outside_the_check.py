@@ -152,3 +152,41 @@ def test_the_opt_outs_answer_for_a_gone_folder(world, shape):
     # A KB from the config file is the operator's, so removal is refused as
     # PROTECTED: a refusal about the registration, never about the folder.
     assert removed.get("error_code") in (None, "PROTECTED"), removed
+
+
+# ---------------------------------------------------------------------------
+# REST: POST /api/entries/batch names its KBs in entries[].kb_name, below the
+# top level where `_resolve_kb_names` looks (it reads path, query and
+# top-level body keys only), so the read guard never resolved them.
+# ---------------------------------------------------------------------------
+
+
+def _batch(config, kb_name: str):
+    pytest.importorskip("fastapi")
+    from starlette.testclient import TestClient
+
+    from pyrite.server.api import create_app
+
+    with TestClient(create_app(config=config)) as client:
+        return client.post(
+            "/api/entries/batch", json={"entries": [{"entry_id": ENTRY, "kb_name": kb_name}]}
+        )
+
+
+@pytest.mark.parametrize("shape", GONE_SHAPES)
+def test_rest_entries_batch_answers_kb_unreadable(world, shape):
+    _server, config, folder = world
+    _make_gone(folder, shape)
+    response = _batch(config, KB)
+    assert response.status_code == 500, response.text
+    assert "KB_UNREADABLE" in response.text, response.text
+    assert str(folder) not in response.text
+    assert _rows(config) == [ENTRY]
+
+
+@pytest.mark.control(reason="an unknown KB in a REST batch was a plain miss before, and still is")
+def test_rest_entries_batch_keeps_an_unknown_kb_a_plain_miss(world):
+    _server, config, _folder = world
+    response = _batch(config, "nope")
+    assert response.status_code == 200, response.text
+    assert response.json()["not_found"] == [{"entry_id": ENTRY, "kb_name": "nope"}]

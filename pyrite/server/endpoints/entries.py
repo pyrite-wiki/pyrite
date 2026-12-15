@@ -14,6 +14,7 @@ from ...exceptions import (
     ConflictError,
     EntryLoadError,
     EntryNotFoundError,
+    KBNotFoundError,
     KBReadOnlyError,
     KBUnreadableError,
     PyriteError,
@@ -426,6 +427,16 @@ def batch_read_entries(
     if not scope.unscoped:
         # Items in KBs the caller may not read are reported as not found.
         ids = [(eid, kb) for eid, kb in ids if scope.permits(kb)]
+    # The pairs' KBs are nested in the body, where the read guard does not look
+    # (`_resolve_kb_names` reads top-level keys), so each KB the caller may
+    # read goes through the one resolver here: a KB whose folder is gone is
+    # KB_UNREADABLE (#2403), as MCP kb_batch_read answers. One that is not
+    # there stays a plain miss in not_found, as before.
+    for kb in dict.fromkeys(kb for _eid, kb in ids):
+        try:
+            svc.resolve_kb(kb, readable_kbs=scope.as_set())
+        except KBNotFoundError:
+            continue
     results = svc.get_entries(ids, include_warnings=True)
 
     # `[]` is no projection. A non-empty list that cleans to nothing (`[""]`,
