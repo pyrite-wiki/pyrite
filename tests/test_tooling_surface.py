@@ -144,10 +144,15 @@ def test_merge_group_never_reaches_the_filter():
 
 def test_test_and_collect_use_the_same_selection():
     jobs = _workflow()["jobs"]
-    for job, step_name in (("test", "Run tests"), ("collect", "Count the selection")):
+    expected_marks = {
+        ("collect", "Count the selection"): 'marks="not slow and not e2e and not experimental"',
+        ("pins", "Run pins tests"): 'marks="not slow and not e2e and not experimental and pins"',
+        ("test", "Run tests"): 'marks="not slow and not e2e and not experimental and not pins"',
+    }
+    for (job, step_name), marks_line in expected_marks.items():
         (step,) = [s for s in jobs[job]["steps"] if s.get("name") == step_name]
         assert step["env"]["DESELECT"] == "${{ needs.changes.outputs.deselect }}"
-        assert 'marks="not slow and not e2e and not experimental"' in step["run"]
+        assert marks_line in step["run"]
         assert 'marks="$marks and not ($DESELECT)"' in step["run"]
         assert '-m "$marks"' in step["run"]
 

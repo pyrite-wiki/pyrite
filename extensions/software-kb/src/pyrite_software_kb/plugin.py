@@ -5,6 +5,7 @@ from collections.abc import Callable
 from datetime import UTC
 from typing import Any, ClassVar
 
+from pyrite.arguments import SW_BACKLOG_GROUP_BY, SW_BACKLOG_SORT
 from pyrite.exceptions import PyriteError, SchemaViolationError, public_text, refusal_fields
 from pyrite.plugins.capabilities import Capability
 from pyrite.plugins.identity import CALLER, PERSON_ARGUMENTS
@@ -393,12 +394,12 @@ class SoftwareKBPlugin:
                         },
                         "sort": {
                             "type": "string",
-                            "enum": ["priority", "rank", "created"],
+                            **SW_BACKLOG_SORT.json_schema("mcp"),
                             "description": "Sort order (default: priority)",
                         },
                         "group_by": {
                             "type": "string",
-                            "enum": ["epic"],
+                            **SW_BACKLOG_GROUP_BY.json_schema("mcp"),
                             "description": "Group results by epic",
                         },
                         "limit": {
@@ -702,75 +703,123 @@ class SoftwareKBPlugin:
 
     def get_relationship_types(self) -> dict[str, dict]:
         return {
+            "affects": {
+                "source_types": ["backlog_item"],
+                "target_types": ["component"],
+                "inverse": "affected_by",
+                "description": "Backlog item affects a component",
+            },
+            "affected_by": {
+                "source_types": ["component"],
+                "target_types": ["backlog_item"],
+                "inverse": "affects",
+                "description": "Component affected by a backlog item",
+            },
             "implements": {
+                "source_types": ["component"],
+                "target_types": ["adr", "design_doc"],
                 "inverse": "implemented_by",
-                "description": "Design doc implemented by a component",
+                "description": "Component implements an ADR or design doc",
             },
             "implemented_by": {
+                "source_types": ["adr", "design_doc"],
+                "target_types": ["component"],
                 "inverse": "implements",
-                "description": "Component implements a design doc",
+                "description": "ADR or design doc implemented by a component",
             },
             "amends": {
+                "source_types": ["adr"],
+                "target_types": ["adr"],
                 "inverse": "amended_by",
                 "description": "A later ADR amends an earlier one",
             },
             "amended_by": {
+                "source_types": ["adr"],
+                "target_types": ["adr"],
                 "inverse": "amends",
                 "description": "An ADR is amended by a later one",
             },
             "supersedes": {
+                "source_types": ["adr"],
+                "target_types": ["adr"],
                 "inverse": "superseded_by",
                 "description": "New ADR supersedes an old one",
             },
             "superseded_by": {
+                "source_types": ["adr"],
+                "target_types": ["adr"],
                 "inverse": "supersedes",
                 "description": "Old ADR superseded by a new one",
             },
             "documents": {
+                "source_types": ["runbook"],
+                "target_types": ["component"],
                 "inverse": "documented_by",
                 "description": "Runbook documents a component",
             },
             "documented_by": {
+                "source_types": ["component"],
+                "target_types": ["runbook"],
                 "inverse": "documents",
                 "description": "Component documented by a runbook",
             },
             "depends_on": {
+                "source_types": ["component"],
+                "target_types": ["component"],
                 "inverse": "depended_on_by",
                 "description": "Component depends on another component",
             },
             "depended_on_by": {
+                "source_types": ["component"],
+                "target_types": ["component"],
                 "inverse": "depends_on",
                 "description": "Component depended on by another",
             },
             "tracks": {
+                "source_types": ["backlog_item"],
+                "target_types": ["adr", "design_doc"],
                 "inverse": "tracked_by",
                 "description": "Backlog item tracks an ADR or design doc",
             },
             "tracked_by": {
+                "source_types": ["adr", "design_doc"],
+                "target_types": ["backlog_item"],
                 "inverse": "tracks",
                 "description": "ADR/design doc tracked by a backlog item",
             },
             "blocks": {
+                "source_types": ["backlog_item"],
+                "target_types": ["backlog_item"],
                 "inverse": "blocked_by",
                 "description": "Backlog item must complete before another can start",
             },
             "blocked_by": {
+                "source_types": ["backlog_item"],
+                "target_types": ["backlog_item"],
                 "inverse": "blocks",
                 "description": "Backlog item cannot start until blocker completes",
             },
             "session_for": {
+                "source_types": ["work_log"],
+                "target_types": ["backlog_item"],
                 "inverse": "has_session",
                 "description": "Work log records a session for a backlog item",
             },
             "has_session": {
+                "source_types": ["backlog_item"],
+                "target_types": ["work_log"],
                 "inverse": "session_for",
                 "description": "Backlog item has a work session log",
             },
             "has_subtask": {
+                "source_types": ["backlog_item"],
+                "target_types": ["backlog_item"],
                 "inverse": "subtask_of",
                 "description": "Epic or large item decomposed into subtasks",
             },
             "subtask_of": {
+                "source_types": ["backlog_item"],
+                "target_types": ["backlog_item"],
                 "inverse": "has_subtask",
                 "description": "Subtask belonging to a parent epic or large item",
             },
@@ -780,10 +829,27 @@ class SoftwareKBPlugin:
         return []
 
     def get_type_metadata(self) -> dict[str, dict]:
-        """Which statuses end a type's live work (read by `qa duplicates`, #934)."""
+        """Which statuses end a type's live work (read by `qa duplicates`, #934), and
+        the system rubric items a type retires (#2363)."""
         return {
             "backlog_item": {"settled_statuses": list(BACKLOG_SETTLED_STATUSES)},
-            "adr": {"settled_statuses": list(ADR_SETTLED_STATUSES)},
+            "adr": {
+                "settled_statuses": list(ADR_SETTLED_STATUSES),
+                "evaluation_rubric": [
+                    {
+                        "text": "Entry links to at least one related entry (unless a stub)",
+                        "covered_by": "components and items link to an ADR",
+                    }
+                ],
+            },
+            "work_log": {
+                "evaluation_rubric": [
+                    {
+                        "text": "Entry has at least one tag",
+                        "covered_by": "reached through its backlog item (session_for)",
+                    }
+                ],
+            },
             "milestone": {"settled_statuses": list(MILESTONE_SETTLED_STATUSES)},
             "design_doc": {"settled_statuses": list(DESIGN_DOC_SETTLED_STATUSES)},
         }
@@ -1357,7 +1423,10 @@ class SoftwareKBPlugin:
             )
             row = db._raw_conn.execute(query, (epic_id, kb_name)).fetchone()
             if not row:
-                return {"error": f"Epic '{epic_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Epic '{epic_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if row["metadata"]:
@@ -1367,7 +1436,10 @@ class SoftwareKBPlugin:
                     pass
 
             if meta.get("kind") != "epic":
-                return {"error": f"Item '{epic_id}' is not an epic (kind: {meta.get('kind', '')})"}
+                return {
+                    "error": f"Item '{epic_id}' is not an epic (kind: {meta.get('kind', '')})",
+                    "error_code": "VALIDATION_FAILED",
+                }
 
             progress = self._get_epic_progress(db, epic_id, kb_name, readable_kbs=readable_kbs)
 
@@ -1958,15 +2030,11 @@ class SoftwareKBPlugin:
                 if status != "review":
                     continue
 
-                # Count prior changes_requested reviews for rework count
-                rework_count = 0
-                try:
-                    prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
-                    rework_count = sum(
-                        1 for r in prior_reviews if r["result"] == "changes_requested"
-                    )
-                except Exception:
-                    pass
+                # Count prior changes_requested reviews for rework count.
+                # A failed review read raises: a damaged index must not
+                # answer as if the item had no rework (#2293).
+                prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
+                rework_count = sum(1 for r in prior_reviews if r["result"] == "changes_requested")
 
                 items.append(
                     {
@@ -2358,7 +2426,10 @@ class SoftwareKBPlugin:
             )
             row = db._raw_conn.execute(query, (item_id, kb_name)).fetchone()
             if not row:
-                return {"error": f"Backlog item '{item_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Backlog item '{item_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if row["metadata"]:
@@ -2548,7 +2619,10 @@ class SoftwareKBPlugin:
             # Get the item itself
             entry = db.get_entry(item_id, kb_name)
             if not entry:
-                return {"error": f"Entry '{item_id}' not found in KB '{kb_name}'"}
+                return {
+                    "error": f"Entry '{item_id}' not found in KB '{kb_name}'",
+                    "error_code": "ENTRY_NOT_FOUND",
+                }
 
             meta = {}
             if entry.get("metadata"):
@@ -2583,21 +2657,19 @@ class SoftwareKBPlugin:
                 "is_blocked": dep_status["is_blocked"],
             }
 
-            # Surface review history
-            reviews = []
-            try:
-                review_records = db.get_reviews(item_id, kb_name)
-                reviews = [
-                    {
-                        "reviewer": r["reviewer"],
-                        "result": r["result"],
-                        "details": r.get("details"),
-                        "created_at": r.get("created_at", ""),
-                    }
-                    for r in review_records
-                ]
-            except Exception:
-                pass
+            # Surface review history. A failed review read raises: a
+            # damaged index must not answer as if the item had no reviews
+            # (#2293).
+            review_records = db.get_reviews(item_id, kb_name)
+            reviews = [
+                {
+                    "reviewer": r["reviewer"],
+                    "result": r["result"],
+                    "details": r.get("details"),
+                    "created_at": r.get("created_at", ""),
+                }
+                for r in review_records
+            ]
 
             return {"item": item_info, "dependencies": dependencies, "reviews": reviews, **buckets}
         finally:
@@ -2766,7 +2838,7 @@ class SoftwareKBPlugin:
         assignee, a person argument the dispatcher has set from the session."""
         import json
 
-        from .workflows import BACKLOG_WORKFLOW, can_transition, get_allowed_transitions
+        from .workflows import BACKLOG_WORKFLOW, claim_refusal, get_allowed_transitions
 
         assignee = args["assignee"]
         db, should_close = self._get_db()
@@ -2810,14 +2882,19 @@ class SoftwareKBPlugin:
                     ],
                 }
 
-            # Validate transition
-            if not can_transition(BACKLOG_WORKFLOW, current_status, "in_progress", "write"):
-                allowed = get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
+            # Only the Ready lane is claimed; rework is a named transition (#2364)
+            refusal = claim_refusal(current_status)
+            if refusal:
                 return {
                     "claimed": False,
-                    "error": f"Cannot transition from '{current_status}' to 'in_progress'",
+                    "error": refusal,
                     "current_status": current_status,
-                    "allowed_transitions": [t["to"] for t in allowed],
+                    # `in_progress` is a move, not a claim: the message names it
+                    "allowed_transitions": [
+                        t["to"]
+                        for t in get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
+                        if t["to"] != "in_progress"
+                    ],
                 }
 
             # Evaluate DoR gate

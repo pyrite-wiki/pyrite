@@ -12,6 +12,8 @@ By the end, a fresh agent session with no chat history answers **"why is this mo
 - Any terminal coding agent (Claude Code is the tested example; the prompts and CLI commands work with any agent that can run shell commands).
 - Your own code repository, or the small BSD-3 Python library [`pallets/itsdangerous`](https://github.com/pallets/itsdangerous) pinned at tag `2.2.0` to follow along verbatim (and which CI runs on `dev`).
 
+**How long it takes.** Measured on macOS with a fresh Python 3.13 virtual environment on `v0.27.0` (recorded 2026-12-11 in `feedback/2026-12-11-hallway-agentic-development-027.md`): about 10.5 minutes end to end excluding reading and diff review — about 1.5 minutes for the shell steps (58 s for the two `pip install` steps, 22 s for the repository and skill clones, and ~12 s for Pyrite CLI commands) and about 9 minutes across the three fresh coding-agent sessions (Act 2 bootstrap ~4.5 min, Act 3 dev session ~2.5 min, Act 4 review ~2 min). Exact per-step timings and token counts are in the dated feedback record.
+
 See the [software-kb extension guide](../../extensions/software-kb/README.md) for the complete entry-type reference, link vocabulary, and backlog state machine.
 
 ---
@@ -23,8 +25,8 @@ See the [software-kb extension guide](../../extensions/software-kb/README.md) fo
 Install Pyrite and the `pyrite-software-kb` extension directly from the release tag (no clone of Pyrite required):
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"
 ```
 
 ### 2. Enter your repository (or clone the pinned example)
@@ -67,7 +69,12 @@ pyrite init -t software -p ./kb --name itsdangerous
     "milestone",
     "task"
   ],
-  "entries_indexed": 0
+  "entries_indexed": 0,
+  "agent_instructions": {
+    "docs_path": "docs/agent-instructions.md",
+    "docs_url": "https://github.com/pyrite-wiki/pyrite/blob/dev/docs/agent-instructions.md",
+    "block": "## Project memory (Pyrite)\n\n- The KB `itsdangerous` lives in `kb`. ..."
+  }
 }
 ```
 
@@ -131,7 +138,7 @@ Use the project-memory-bootstrap skill to seed the `itsdangerous` software KB in
 2. Create component entries (`pyrite create -k itsdangerous -t component --title "<title>" -f kind=module -f path=<path> --body-file <file>`) for the core signing modules (`signer-core` for `src/itsdangerous/signer.py`, `timed-serialization` for `src/itsdangerous/timed.py`).
 3. Create accepted ADRs (`pyrite sw new-adr "<title>" -k itsdangerous --status accepted`, then `pyrite update <adr-id> -k itsdangerous --body-file <file>`) for full Unix timestamps rather than the 2011 epoch offset in `TimestampSigner` (`adr-0001`) and secret key rotation via ordered `secret_keys` and `fallback_signers` (`adr-0002`). Cite the exact file or `CHANGES.rst` version for every claim, include `## Alternatives rejected`, and mark any unrecorded rationale as an open question.
 4. Link components to the ADRs they implement (`pyrite link <component> <adr-id> -r implements -k itsdangerous`).
-5. Create two `proposed` backlog items (`fallback-signer-verification` and `url-safe-compression-threshold`) linked to their ADRs with `-r tracks`, then run `pyrite qa validate itsdangerous`.
+5. Create two `proposed` backlog items (`fallback-signer-verification` and `url-safe-compression-threshold`). Link each to its ADR with `-r tracks` and to the component it changes with `-r related_to`, then run `pyrite qa validate itsdangerous`.
 ```
 
 In CI, the tutorial runner seeds the entries that prompt produces:
@@ -330,16 +337,16 @@ Assemble the item's linked ADRs, components, dependencies, and prior reviews in 
 pyrite sw context-for-item fallback-signer-verification -k itsdangerous
 ```
 
-<!-- runner: expect-text adr-0002 -->
 <!-- runner: expect-text signer-core -->
 
-Also inspect the affected component and its backlinks to see every ADR linked directly to the component:
+Inspect the affected component. Its `outlinks` holds the ADRs it implements; `backlinks` shows the backlog items that touch it:
 
 ```bash
 pyrite get signer-core -k itsdangerous
 pyrite backlinks signer-core -k itsdangerous
 ```
 
+<!-- runner: expect-text adr-0002 -->
 <!-- runner: expect-text fallback-signer-verification -->
 
 **Why this works ([`kb/design.md`](../../kb/design.md), Principle 4 — *Derive; do not write*):** The agent receives the governing ADR (`adr-0002`) from the link graph instead of guessing how `secret_keys` and `fallback_signers` interact.

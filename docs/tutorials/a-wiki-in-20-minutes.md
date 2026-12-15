@@ -14,6 +14,8 @@ In twenty minutes you install Pyrite, clone a collection of 26 knowledge bases a
 
 **Licence.** The demo collection is CC BY-SA 4.0 ([`pyrite-wiki/pyrite-kb-demo`](https://github.com/pyrite-wiki/pyrite-kb-demo)). Quote sources sparingly.
 
+**How long it takes.** Measured on macOS in a fresh Python 3.13 virtual environment on `v0.27.0` (recorded 2026-12-11 in `feedback/2026-12-11-hallway-flagship-tutorial-027.md`): about 2 minutes of shell steps (26 s install, ~53 s for cloning and indexing the 26-KB demo collection, ~28 s for Pyrite CLI and git commands) and about 21 minutes across the three fresh coding-agent sessions (Act 2.2 schema rewrite ~2 min, Act 2.5 first-pass population of 15 sourced entries ~13.5 min, Act 5.1 one worker tick ~6 min; roughly 8 minutes of human attention while the agent works). Exact per-step timings and token counts live in the dated feedback record.
+
 Each step is one command block or one prompt, then what you should see, then what to do if you see something else. Each "Why" line names the principle in [`kb/design.md`](../../kb/design.md), Pyrite's design on one page, that makes the step work.
 
 ---
@@ -23,12 +25,12 @@ Each step is one command block or one prompt, then what you should see, then wha
 ### 1. Install Pyrite
 
 ```bash
-pip install "pyrite[cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
+pip install "pyrite[cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"
 pyrite --version
 ```
 
 ```text
-0.26.5
+0.27.0
 ```
 
 If `pip` refuses to install into your system Python, make a virtual environment first (`python3 -m venv .venv`, then `source .venv/bin/activate`) and run the block again.
@@ -765,7 +767,7 @@ The checkpoint is the human note and the evidence; `finish` moves the ticket to 
 
 ```bash
 printf '%s\n' "Find a source for when Extreme Programming first wrote the phrase down as a practice." > scratch/follow-up.md
-pyrite task create "When XP adopted the simplest thing" -k cunningham-queue --link simplest-thing-that-could-possibly-work:follows --field target_kb=cunningham --priority 4 --body-file scratch/follow-up.md
+pyrite task create "When XP adopted the simplest thing" -k cunningham-queue --link simplest-thing-that-could-possibly-work:references --field target_kb=cunningham --priority 4 --body-file scratch/follow-up.md
 ```
 
 <!-- runner: expect-text "entry_id": "when-xp-adopted-the-simplest-thing" -->
@@ -962,3 +964,4 @@ Author: ...
 - **[`kb-lifecycle`](../../.claude/skills/kb-lifecycle/SKILL.md):** building out a knowledge base like `cunningham`, with sources first.
 - **[Tasks](../tasks.md) and [Links](../links.md):** task states, claims, parking and the queue order; cross-KB links and backlinks.
 - **[Pyrite's design, on one page](../../kb/design.md):** the principles this page names.
+- **[Pre-release hallway check procedure](../../CONTRIBUTING.md#hallway-check-of-the-flagship-tutorial-before-each-release):** how to re-run and record this page with a real agent before each minor release (`feedback/TEMPLATE-hallway-flagship-tutorial.md`).

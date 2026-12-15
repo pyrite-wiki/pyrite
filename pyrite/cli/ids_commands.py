@@ -31,7 +31,7 @@ import typer
 from ..exceptions import KBReadOnlyError, PyriteError, ValidationError
 from ..utils.errors import cli_error, cli_error_from
 from .context import cli_context
-from .output import output_format_choice
+from .output import emit, output_format_choice
 
 if TYPE_CHECKING:
     from ..services.id_pin_service import IdScan
@@ -72,10 +72,10 @@ def _scan(kb_config, kb_name: str, output_format: str) -> IdScan:
 
 def _print_collisions(collisions: list[dict]) -> None:
     for group in collisions:
-        typer.echo(f"  collision: {len(group['claimants'])} files hold id '{group['id']}'")
+        emit(f"  collision: {len(group['claimants'])} files hold id '{group['id']}'")
         for c in group["claimants"]:
             how = "its id: line" if c["explicit"] else "derived, no id: line"
-            typer.echo(f"      {c['path']}  ({how})")
+            emit(f"      {c['path']}  ({how})")
 
 
 @ids_app.command("missing")
@@ -99,17 +99,17 @@ def ids_missing(
         typer.echo(json.dumps(found.to_dict(), indent=2))
     else:
         if not found.missing and not found.skipped:
-            typer.echo(f"Every file in '{kb_name}' has an id.")
+            emit(f"Every file in '{kb_name}' has an id.")
         if found.missing:
-            typer.echo(f"{len(found.missing)} file(s) in '{kb_name}' have no id: line:")
+            emit(f"{len(found.missing)} file(s) in '{kb_name}' have no id: line:")
             for row in found.missing:
                 note = "  (empty id: line)" if row["status"] == "empty_id" else ""
-                typer.echo(f"  {row['path']}  ->  {row['id']}{note}")
+                emit(f"  {row['path']}  ->  {row['id']}{note}")
         _print_collisions(found.collisions)
         for row in found.skipped:
-            typer.echo(f"  skipped {row['path']}: {row['reason']}")
+            emit(f"  skipped {row['path']}: {row['reason']}")
         if found.missing:
-            typer.echo(f"Next: pyrite ids pin -k {kb_name} --dry-run")
+            emit(f"Next: pyrite ids pin -k {kb_name} --dry-run")
     if found.outside_contract:
         raise typer.Exit(OUTSIDE_CONTRACT)
 
@@ -178,22 +178,22 @@ def ids_pin(
     else:
         verb = "would pin" if dry_run else "pinned"
         head = "Plan (dry run, nothing written)" if dry_run else "Pinned"
-        typer.echo(f"{head} for '{kb_name}': {len(result['pinned'])} file(s)")
+        emit(f"{head} for '{kb_name}': {len(result['pinned'])} file(s)")
         for item in result["pinned"]:
             was = f"  (renamed; was {item['renamed_from']})" if "renamed_from" in item else ""
-            typer.echo(f"  {verb} {item['path']}  ->  id: {item['id']}{was}")
+            emit(f"  {verb} {item['path']}  ->  id: {item['id']}{was}")
         for group in result["refused"]:
             if "claimants" in group:
-                typer.echo(
+                emit(
                     f"  refused: {len(group['claimants'])} files hold id '{group['id']}'; "
                     f"nothing written for them. Keep one, --rename the others: "
                     + ", ".join(group["unrenamed"])
                 )
             else:
-                typer.echo(f"  refused {group['path']}: {group['reason']}")
+                emit(f"  refused {group['path']}: {group['reason']}")
         for row in result["skipped"]:
-            typer.echo(f"  skipped {row['path']}: {row['reason']}")
+            emit(f"  skipped {row['path']}: {row['reason']}")
         if result["synced"]:
-            typer.echo("Index synced.")
+            emit("Index synced.")
     if result["refused"] or result["skipped"]:
         raise typer.Exit(OUTSIDE_CONTRACT)

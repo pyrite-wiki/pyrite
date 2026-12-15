@@ -65,6 +65,17 @@ class LLMService:
     # Providers that use the OpenAI SDK under the hood
     _OPENAI_COMPAT_PROVIDERS = ("openai", "gemini", "openrouter", "ollama", "local")
 
+    # Official default base URLs passed explicitly on cross-provider BYOK switches
+    # so SDK environment fallbacks (ANTHROPIC_BASE_URL, OPENAI_BASE_URL) cannot
+    # redirect a user's key to the operator's endpoint.
+    _PROVIDER_DEFAULT_BASE_URLS: dict[str, str] = {
+        "anthropic": "https://api.anthropic.com",
+        "openai": "https://api.openai.com/v1",
+        "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "openrouter": "https://openrouter.ai/api/v1",
+        "ollama": "http://localhost:11434/v1",
+    }
+
     def __init__(
         self,
         settings: Settings,
@@ -120,15 +131,24 @@ class LLMService:
         (and optionally provider/model) substituted in, so the original service
         remains unmodified.
         """
+        target_provider = (provider or self._settings.ai_provider).lower()
+        same_provider = (
+            provider is None or target_provider == (self._settings.ai_provider or "").lower()
+        )
         settings = Settings(
-            ai_provider=provider or self._settings.ai_provider,
+            ai_provider=target_provider,
             ai_api_key=api_key,
             ai_model=model or self._settings.ai_model,
-            ai_api_base=self._settings.ai_api_base,
+            ai_api_base=self._settings.ai_api_base if same_provider else "",
         )
-        # Apply default base URL for Gemini when switching provider
-        if settings.ai_provider == "gemini" and not settings.ai_api_base:
-            settings.ai_api_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        if not same_provider:
+            # Set the target provider's official default base URL explicitly so
+            # neither Settings.__post_init__ (OPENAI_API_BASE) nor provider SDK
+            # env fallbacks (ANTHROPIC_BASE_URL / OPENAI_BASE_URL) route a
+            # cross-provider BYOK key through the operator's base URL.
+            settings.ai_api_base = self._PROVIDER_DEFAULT_BASE_URLS.get(target_provider, "")
+        elif settings.ai_provider == "gemini" and not settings.ai_api_base:
+            settings.ai_api_base = self._PROVIDER_DEFAULT_BASE_URLS["gemini"]
         return LLMService(settings, usage_service=self._usage_service, user_id=self._user_id)
 
     async def complete(

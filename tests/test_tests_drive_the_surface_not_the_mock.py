@@ -183,7 +183,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         6,
         "behind CliRunner: search_service.SearchService.search, storage.database.PyriteDB.close ...",
     ),
-    "tests/test_cli_outcome_write_path.py": (2, "behind CliRunner: kb_service.KBService.add_link"),
     "tests/test_default_output_is_the_result.py": (
         13,
         "behind CliRunner, PyriteMCPServer, TestClient, _dispatch_tool: embedding_service.EmbeddingService._get_model, embedding_service.EmbeddingService.embed_all ...",
@@ -244,7 +243,7 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "behind TestClient: embedding_worker.EmbeddingWorker._get_embedding_svc",
     ),
     "tests/test_untrusted_local_config.py": (
-        3,
+        1,
         "behind CliRunner, TestClient: embedding_service.EmbeddingService.__init__",
     ),
     "tests/test_websocket_credential_lifetime.py": (

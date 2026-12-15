@@ -60,7 +60,7 @@ def publish_changes(
     resolve_named_kb(request, policy, kb_name)  # the one resolver first (#952)
     try:
         return svc.publish_changes(kb_name, summary=summary)
-    except KBReadOnlyError:
+    except (KBReadOnlyError, NotAGitRepoError):
         raise
     except KBNotFoundError:
         raise HTTPException(

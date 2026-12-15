@@ -1,1 +1,0 @@
-- A corrupt index now answers `STORAGE_ERROR` with the `pyrite index build` advice from code that reads it through the raw SQLite connection: the software-kb, social and encyclopedia commands and tools, `pyrite worktree`, the index worker and user lookups. They used to fail with a bare database error and no advice. Locks and query errors keep their current behaviour (#1222).

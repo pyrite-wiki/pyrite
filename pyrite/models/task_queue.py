@@ -49,10 +49,12 @@ from .task import TASK_RESOLVED_STATUSES
 #:   ``person``; a ``due`` task is listed, marked as a recheck.
 #: - ``blocked``: a dependency is unresolved, or names no task this listing
 #:   can read.
-#: - ``unreadable``: everything else says dispatchable, but the claim's loader
-#:   (``KBRepository.load``) does not load the file: its YAML broke after it
-#:   was indexed, or its type refuses it. Checked last, because it is the one
-#:   reason that reads a file, so only the rows that would be listed are read.
+#: - ``unreadable``: everything else says dispatchable, but the claim cannot be
+#:   promised: the claim's loader (``KBRepository.load``) does not load the
+#:   file (its YAML broke after it was indexed, or its type refuses it), or the
+#:   OS will not say whether the file is there at all (a folder it cannot
+#:   search, #1741). Checked last, because the loader is the one check that
+#:   reads a file, so only the rows that would be listed are read.
 DISPATCH_REASONS: tuple[str, ...] = (
     "not_open",
     "empty_status",
@@ -242,7 +244,9 @@ def classify_task(
     ``retest_after`` (read by :func:`parked_state` at ``today``),
     ``index_status`` (the index's
     own status column, which the claim compares), ``dependencies``,
-    ``file_present`` and ``file_loads`` (both default true). ``derived`` maps each listed KB, and
+    ``file_present`` and ``file_loads`` (both default true), and
+    ``presence_unknown`` (default false: the OS would not say whether the file
+    is there, so the task is ``unreadable``). ``derived`` maps each listed KB, and
     each ``kb:`` prefix naming a KB the caller may read, to its
     :func:`~pyrite.models.task_completion.derive_completion` result, which
     is how dependencies are resolved.
@@ -265,7 +269,7 @@ def classify_task(
         _dependency_resolved(d, kb, derived) for d in dependency_ids(row.get("dependencies"))
     ):
         return "blocked"
-    if not row.get("file_loads", True):
+    if row.get("presence_unknown") or not row.get("file_loads", True):
         return "unreadable"
     return None
 

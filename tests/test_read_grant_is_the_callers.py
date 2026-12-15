@@ -389,8 +389,10 @@ GRANT_BINDINGS: dict[tuple[str, str], tuple[int, str]] = {
         "test_rest_binds_only_the_kbs_the_signed_in_caller_reads",
     ),
     # The caller's readable set, and None for an anonymous principal (D4).
-    ("pyrite/server/mcp_server.py", "PyriteMCPServer._dispatch_tool_checked"): (
-        2,
+    # The MCP dispatch seam, for every request kind: tools here;
+    # prompts and resources in tests/test_mcp_every_request_passes_the_seam.py.
+    ("pyrite/server/mcp_server.py", "PyriteMCPServer._acting_bindings"): (
+        1,
         "test_mcp_binds_only_the_kbs_the_caller_reads_for_every_tool",
     ),
     ("pyrite/server/api.py", "NobodyActingMiddleware.__call__"): (
