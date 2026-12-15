@@ -7,8 +7,8 @@ Covers:
 (b) Direct ADR links keep no `"via"` key and are not duplicated when also reached
     through a component.
 (c) Exactly one hop: an ADR linked only to a component's dependency is absent.
-(d) Readable-set enforcement: a component (or ADR) in an unreadable KB contributes
-    nothing.
+(d) Readable-set enforcement for second-hop component ADRs is covered in
+    `test_sw_readable_set.py` (gating `NEVER_EXPERIMENTAL` security suite).
 (e) `sw pull-next` `context_preview.adr_count` matches `len(context["adrs"])`.
 (f) Work logs return structured `decisions`, `rejected`, `open_questions`, and
     `date` fields whole on both CLI and MCP.
@@ -193,7 +193,7 @@ def test_second_hop_stops_at_one_component_hop(tmp_path, surface):
                 "adr-0002",
                 "Two-hop ADR",
                 "adr",
-                "Should not leak across two component hops.",
+                "Should not be included across two component hops.",
                 status="accepted",
             )
             svc.add_link("fix-signer-rotation", "proj", "signer", "affects")
@@ -204,91 +204,6 @@ def test_second_hop_stops_at_one_component_hop(tmp_path, surface):
             bundle = _call_context(world, "fix-signer-rotation", "proj", surface)
             assert [a["id"] for a in bundle["adrs"]] == ["adr-0001"]
             assert bundle["adrs"][0]["via"] == "signer"
-    finally:
-        world.close()
-
-
-def test_unreadable_component_or_adr_kb_contributes_nothing(tmp_path):
-    """#1863 (d): a component or ADR in an unreadable KB contributes nothing to
-    context-for-item or pull-next."""
-    world = _make_software_world(
-        tmp_path,
-        [
-            KBConfig(name="public", path=tmp_path / "pub", kb_type="software"),
-            KBConfig(name="secret", path=tmp_path / "sec", kb_type="software"),
-        ],
-    )
-    try:
-        with world.pointed():
-            svc = KBService(world.config, world.db)
-            svc.create_entry(
-                "public",
-                "public-item",
-                "Public item",
-                "backlog_item",
-                "Item in public KB.",
-                kind="improvement",
-                status="accepted",
-                priority="high",
-                effort="S",
-            )
-            svc.create_entry(
-                "public",
-                "public-comp",
-                "Public component",
-                "component",
-                "Public component.",
-                kind="module",
-                path="src/pub.py",
-            )
-            svc.create_entry(
-                "secret",
-                "secret-comp",
-                "Secret component",
-                "component",
-                "Secret component.",
-                kind="module",
-                path="src/secret.py",
-            )
-            svc.create_entry(
-                "public",
-                "adr-0001",
-                "Public ADR linked from secret component",
-                "adr",
-                "Only reached through secret-comp.",
-                status="accepted",
-            )
-            svc.create_entry(
-                "secret",
-                "adr-0002",
-                "Secret ADR linked from public component",
-                "adr",
-                "Lives in unreadable secret KB.",
-                status="accepted",
-            )
-            svc.create_entry(
-                "public",
-                "adr-visible",
-                "Public ADR linked from public component",
-                "adr",
-                "Reached through readable public-comp.",
-                status="accepted",
-            )
-            # Item links to secret-comp (which implements public adr-0001)
-            svc.add_link("public-item", "public", "secret-comp", "affects", target_kb="secret")
-            svc.add_link("secret-comp", "secret", "adr-0001", "implements", target_kb="public")
-            # Item links to public-comp (which implements secret adr-0002 AND public adr-visible)
-            svc.add_link("public-item", "public", "public-comp", "affects")
-            svc.add_link("public-comp", "public", "adr-0002", "implements", target_kb="secret")
-            svc.add_link("public-comp", "public", "adr-visible", "implements")
-
-            bundle = _call_context(world, "public-item", "public", "mcp", readable_kbs={"public"})
-            assert [c["id"] for c in bundle["components"]] == ["public-comp"]
-            assert [a["id"] for a in bundle["adrs"]] == ["adr-visible"]
-            assert bundle["adrs"][0]["via"] == "public-comp"
-
-            pulled = _call_pull_next(world, "public", "mcp", readable_kbs={"public"})
-            assert pulled["context_preview"]["adr_count"] == 1
     finally:
         world.close()
 
