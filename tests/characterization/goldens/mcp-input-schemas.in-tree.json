@@ -1518,7 +1518,7 @@
         "additionalProperties": false,
         "properties": {
           "job_id": {
-            "description": "Job ID to check (optional - lists active jobs if not provided)",
+            "description": "Job ID to check (optional; omit to list active jobs. Scoped callers see only jobs for KBs they can read; whole-index and unreadable-KB jobs are withheld and return NOT_FOUND).",
             "type": "string"
           }
         },
@@ -5259,7 +5259,7 @@
         "additionalProperties": false,
         "properties": {
           "job_id": {
-            "description": "Job ID to check (optional - lists active jobs if not provided)",
+            "description": "Job ID to check (optional; omit to list active jobs. Scoped callers see only jobs for KBs they can read; whole-index and unreadable-KB jobs are withheld and return NOT_FOUND).",
             "type": "string"
           }
         },
@@ -7905,7 +7905,7 @@
         "additionalProperties": false,
         "properties": {
           "job_id": {
-            "description": "Job ID to check (optional - lists active jobs if not provided)",
+            "description": "Job ID to check (optional; omit to list active jobs. Scoped callers see only jobs for KBs they can read; whole-index and unreadable-KB jobs are withheld and return NOT_FOUND).",
             "type": "string"
           }
         },
