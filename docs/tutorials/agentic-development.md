@@ -34,7 +34,7 @@ pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.2
 To follow every output on this page verbatim, clone `pallets/itsdangerous` at release tag `2.2.0`:
 
 ```bash
-git clone --branch 2.2.0 --depth 1 https://github.com/pallets/itsdangerous.git
+git clone --branch 2.2.0 https://github.com/pallets/itsdangerous.git
 cd itsdangerous
 ```
 
@@ -111,14 +111,16 @@ The full answer is about 15 KB and returns the merged type schemas (`adr`, `back
 
 ### 5. Install the developer skills and `AGENTS.md` block
 
-Copy the three single-file developer skills ([`extensions/software-kb/skills/`](../../extensions/software-kb/skills/)) into your repository (clone Pyrite and copy them until the first release tag carrying these skills is published) and add the project-memory block to `AGENTS.md` (see [Add Pyrite to your project's agent instructions](../agent-instructions.md)). The `.claude/skills/` path below is specific to Claude Code; any other coding agent reads the same three `SKILL.md` files from disk:
+Copy the three single-file developer skills ([`extensions/software-kb/skills/`](../../extensions/software-kb/skills/)) from the `v0.27.0` release tag into your repository using a shallow temporary checkout, and add the project-memory block to `AGENTS.md` (see [Add Pyrite to your project's agent instructions](../agent-instructions.md)). The `.claude/skills/` path below is specific to Claude Code; any other coding agent reads the same three `SKILL.md` files from disk:
 
 ```bash
-git clone https://github.com/pyrite-wiki/pyrite.git /tmp/pyrite-src
+PYRITE_TMP="$(mktemp -d)"
+git clone https://github.com/pyrite-wiki/pyrite.git --branch v0.27.0 --depth 1 "$PYRITE_TMP"
 mkdir -p .claude/skills
-cp -r /tmp/pyrite-src/extensions/software-kb/skills/project-memory-bootstrap .claude/skills/
-cp -r /tmp/pyrite-src/extensions/software-kb/skills/session-start .claude/skills/
-cp -r /tmp/pyrite-src/extensions/software-kb/skills/session-wrap .claude/skills/
+cp -r "$PYRITE_TMP"/extensions/software-kb/skills/project-memory-bootstrap .claude/skills/
+cp -r "$PYRITE_TMP"/extensions/software-kb/skills/session-start .claude/skills/
+cp -r "$PYRITE_TMP"/extensions/software-kb/skills/session-wrap .claude/skills/
+rm -rf "$PYRITE_TMP"
 ls .claude/skills
 ```
 
@@ -134,9 +136,9 @@ Give your coding agent one prompt to read the repository's existing docs, change
 
 ```text
 Use the project-memory-bootstrap skill to seed the `itsdangerous` software KB in `./kb` from this repository:
-1. Read `README.rst`, `CHANGES.rst`, `src/itsdangerous/`, and `git log --oneline -n 50`.
-2. Create component entries (`pyrite create -k itsdangerous -t component --title "<title>" -f kind=module -f path=<path> --body-file <file>`) for the core signing modules (`signer-core` for `src/itsdangerous/signer.py`, `timed-serialization` for `src/itsdangerous/timed.py`).
-3. Create accepted ADRs (`pyrite sw new-adr "<title>" -k itsdangerous --status accepted`, then `pyrite update <adr-id> -k itsdangerous --body-file <file>`) for full Unix timestamps rather than the 2011 epoch offset in `TimestampSigner` (`adr-0001`) and secret key rotation via ordered `secret_keys` and `fallback_signers` (`adr-0002`). Cite the exact file or `CHANGES.rst` version for every claim, include `## Alternatives rejected`, and mark any unrecorded rationale as an open question.
+1. Read `README.md`, `CHANGES.rst`, `src/itsdangerous/`, and `git log --oneline -n 50`.
+2. Create component entries (`pyrite create -k itsdangerous -t component --title "<title>" -f kind=module -f path=<path> --tags <tags> --body-file <file>`) for the core signing modules (`signer-core` for `src/itsdangerous/signer.py`, `timed-serialization` for `src/itsdangerous/timed.py`).
+3. Create accepted ADRs (`pyrite sw new-adr "<title>" -k itsdangerous --status accepted --tags <tags> --body-file <file>`) for full Unix timestamps rather than the 2011 epoch offset in `TimestampSigner` (`adr-0001`) and secret key rotation via ordered `secret_keys` and `fallback_signers` (`adr-0002`). Cite the exact file or `CHANGES.rst` version for every claim, include `## Alternatives rejected`, and mark any unrecorded rationale as an open question.
 4. Link components to the ADRs they implement (`pyrite link <component> <adr-id> -r implements -k itsdangerous`).
 5. Create two `proposed` backlog items (`fallback-signer-verification` and `url-safe-compression-threshold`). Link each to its ADR with `-r tracks` and to the component it changes with `-r related_to`, then run `pyrite qa validate itsdangerous`.
 ```
@@ -493,9 +495,10 @@ pyrite search "TimestampSigner" -k itsdangerous --fields id,title
 
 ### 2. Connect an MCP client
 
-If your coding agent uses MCP tools (`kb_orient`, `sw_pull_next`, `sw_context_for_item`, `sw_claim`, `sw_log`, `sw_submit`) in addition to shell commands, return to your original `HOME`, register the MCP server for your user configuration, and write a project-scoped `.mcp.json` file:
+If your coding agent uses MCP tools (`kb_orient`, `sw_pull_next`, `sw_context_for_item`, `sw_claim`, `sw_log`, `sw_submit`) in addition to shell commands, return to your original repository and `HOME`, then configure MCP. `pyrite mcp-setup --project` writes a project-scoped `.mcp.json` file for any MCP client; bare `pyrite mcp-setup` registers Pyrite in your user configuration for Claude Code or Claude Desktop (and exits `1` with `CLIENT_NOT_FOUND` if neither client is installed):
 
 ```bash
+cd ../itsdangerous
 export HOME="${OLD_HOME:-$HOME}"
 export PYRITE_CONFIG_DIR="$HOME/.pyrite"
 export PYRITE_DATA_DIR="$HOME/.pyrite"

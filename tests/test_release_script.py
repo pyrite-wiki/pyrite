@@ -359,6 +359,58 @@ class TestReadmeInstallTag:
             part in str(excinfo.value) for part in (f"docs/tutorials/{page}", "0.20.0", "0.24.2")
         )
 
+    def test_stale_tutorial_clone_branch_tag_raises(self, repo):
+        (repo / "docs" / "tutorials").mkdir(parents=True)
+        (repo / "docs" / "tutorials" / "agentic-development.md").write_text(
+            'pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.24.2"\n'
+            'git clone https://github.com/pyrite-wiki/pyrite.git --branch v0.20.0 --depth 1 "$tmp"\n'
+        )
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_readme_install_tag(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert "docs/tutorials/agentic-development.md" in message
+        assert "v0.20.0" in message and "0.24.2" in message
+
+    @pytest.mark.parametrize(
+        "skill",
+        ["project-memory-bootstrap", "session-start", "session-wrap"],
+    )
+    @pytest.mark.parametrize(
+        "line",
+        [
+            'pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.20.0#subdirectory=extensions/software-kb"\n',
+            "See [JSON contracts](https://github.com/pyrite-wiki/pyrite/blob/v0.20.0/docs/json-contracts.md).\n",
+        ],
+    )
+    def test_stale_developer_skill_tag_raises(self, repo, skill, line):
+        path = repo / "extensions" / "software-kb" / "skills" / skill / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(line)
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_readme_install_tag(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert f"extensions/software-kb/skills/{skill}/SKILL.md" in message
+        assert "v0.20.0" in message and "0.24.2" in message
+
+    def test_developer_skill_tag_check_accepts_current_and_rejects_missing(self, repo):
+        (repo / "docs" / "tutorials").mkdir(parents=True)
+        (repo / "docs" / "tutorials" / "agentic-development.md").write_text(
+            'pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.24.2"\n'
+            'git clone https://github.com/pyrite-wiki/pyrite.git --branch v0.24.2 --depth 1 "$tmp"\n'
+        )
+        for skill in ("project-memory-bootstrap", "session-start", "session-wrap"):
+            path = repo / "extensions" / "software-kb" / "skills" / skill / "SKILL.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                "See [README](https://github.com/pyrite-wiki/pyrite/blob/v0.24.2/README.md).\n"
+            )
+        release.check_readme_install_tag(repo, "0.24.2")
+
+        wrap = repo / "extensions" / "software-kb" / "skills" / "session-wrap" / "SKILL.md"
+        wrap.write_text("No pinned version tag here.\n")
+        with pytest.raises(release.ReleaseError, match="session-wrap/SKILL.md"):
+            release.check_readme_install_tag(repo, "0.24.2")
+
 
 class TestPyriteMcpMatchesRelease:
     """`pyrite-mcp` carries Pyrite's version (#1582): its own version, the tag
