@@ -158,10 +158,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         2,
         "behind CliRunner: storage.repository.KBRepository._get_file_path",
     ),
-    "tests/test_anonymous_and_missing_kb_writes.py": (
-        1,
-        "behind TestClient: clipper.ClipperService.clip_url",
-    ),
     "tests/test_auth_bootstrap.py": (
         3,
         "behind CliRunner, TestClient: auth_service.AuthService._verify_password, auth_service.AuthService.login",
@@ -205,7 +201,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         1,
         "behind TestClient: ephemeral_service.save_config, repo_service.save_config ...",
     ),
-    "tests/test_kb_scoped_writes.py": (1, "behind TestClient: clipper.ClipperService.clip_url"),
     "tests/test_mcp_server.py": (
         1,
         "behind PyriteMCPServer: build_sdk_server",
@@ -246,15 +241,10 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         1,
         "behind CliRunner, TestClient: embedding_service.EmbeddingService.__init__",
     ),
-    "tests/test_websocket_credential_lifetime.py": (
-        1,
-        "behind TestClient: clipper.ClipperService.clip_url",
-    ),
     "tests/test_websocket_kb_policy_lifetime.py": (
         1,
         "behind TestClient: repo_service.save_config",
     ),
-    "tests/test_websocket_scoping.py": (1, "behind TestClient: clipper.ClipperService.clip_url"),
     "tests/test_write_pipeline.py": (
         9,
         "behind CliRunner, PyriteMCPServer, TestClient, _dispatch_tool: clipper.ClipperService.clip_url, kb_service.KBService._prepare_and_save",
