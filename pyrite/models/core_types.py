@@ -550,7 +550,7 @@ def _refused_fields(fm: dict[str, Any], body: str) -> dict[str, str]:
     context, one at a time and in file order. Runs only for a file that
     already failed to load.
     """
-    base = {k: fm[k] for k in ("type", "id", "title") if k in fm}
+    base: dict[str, Any] = {k: fm[k] for k in ("type", "id", "title") if k in fm}
     if _loader_refuses(base) is not None:
         return {}
     refused: dict[str, str] = {}
