@@ -1,8 +1,11 @@
 """Grammar, directive, and skill-sync tests for docs/tutorials/agentic-development.md (#1894, #1895)."""
 
 import json
+import os
 import re
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 from tests.test_doc_kb_lifecycle_skill import (
@@ -181,7 +184,7 @@ def _assert_excerpt_matches(shown: dict, actual: dict, path: str = "") -> None:
             )
 
 
-def test_act_1_orient_excerpt_and_directives_match_real_output(cli_world, tmp_path):
+def test_act_1_orient_excerpt_and_directives_match_real_output(tmp_path):
     """#2367: Act 1 step 4's orient excerpt and expect-text phrases match real orient output."""
     tutorial_text = TUTORIAL.read_text(encoding="utf-8")
     step_4 = tutorial_text.split("### 4. Let the KB explain itself", 1)[1].split("### 5.", 1)[0]
@@ -196,15 +199,40 @@ def test_act_1_orient_excerpt_and_directives_match_real_output(cli_world, tmp_pa
     assert json_match, "Act 1 step 4 has no JSON excerpt block"
     shown = _parse_elided_json_excerpt(json_match.group(1))
 
-    world = cli_world(kbs=[])
+    # Run in a fresh subprocess with a throwaway HOME so plugin state from
+    # earlier in-process tests cannot mask the software-kb orient supplement.
+    home = tmp_path / "home"
+    home.mkdir()
+    pyrite_dir = home / ".pyrite"
+    env = {
+        **os.environ,
+        "HOME": str(home),
+        "PYRITE_CONFIG_DIR": str(pyrite_dir),
+        "PYRITE_DATA_DIR": str(pyrite_dir),
+    }
+    pyrite_bin = str(Path(sys.executable).with_name("pyrite"))
     kb_path = tmp_path / "itsdangerous" / "kb"
-    init_res = world.cli("init", "-t", "software", "-p", str(kb_path), "--name", "itsdangerous")
-    assert init_res.exit_code == 0, init_res.output
+    kb_path.parent.mkdir()
 
-    orient_res = world.cli("orient", "-k", "itsdangerous", "--detail", "brief")
-    assert orient_res.exit_code == 0, orient_res.output
+    init_res = subprocess.run(
+        [pyrite_bin, "init", "-t", "software", "-p", str(kb_path), "--name", "itsdangerous"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert init_res.returncode == 0, init_res.stdout + init_res.stderr
 
-    real_output = orient_res.output
+    orient_res = subprocess.run(
+        [pyrite_bin, "orient", "-k", "itsdangerous", "--detail", "brief"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert orient_res.returncode == 0, orient_res.stdout + orient_res.stderr
+
+    real_output = orient_res.stdout
     real_data = json.loads(real_output)
 
     for phrase in phrases:
