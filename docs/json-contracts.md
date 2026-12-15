@@ -855,7 +855,10 @@ keys (see "Explicit fields and output formats"). `derived` is a reserved field n
 `metadata.derived`. An update never writes a top-level `derived`: MCP
 `kb_update` and REST `PUT` set it aside and list it in `ignored`; REST
 `PATCH` and `pyrite update -f` write nothing for it and answer the warning
-`{"field": "derived", "rule": "derived_ignored", ...}`. A file's own
+`{"field": "derived", "rule": "derived_ignored", ...}`. A path into it
+(`derived.importance`, `derived[0]`) is `derived` too, for a set, append,
+remove or unset on every surface: nothing is written for it and the warning
+`derived_ignored` names it. A file's own
 `derived:` key is written as `metadata.derived` (the maintainer's decision 1
 on #2402).
 

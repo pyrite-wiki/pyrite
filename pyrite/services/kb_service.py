@@ -301,32 +301,57 @@ _DERIVED_IGNORED_WARNING: dict[str, Any] = {
 }
 
 
+def _names_derived(key: Any) -> bool:
+    """Whether an update's key is ``derived`` or a path into it: its first
+    path segment is ``derived`` (``derived``, ``derived.importance``,
+    ``derived[0]``). Read with the one path parser the write uses
+    (``path_segments``), so what is set aside here is exactly what would
+    have been written under a top-level ``derived``. ``derived_from`` and
+    ``metadata.derived`` (the file's own key) are not. A key no parser can
+    read is left for the write to refuse, as any other unreadable path is."""
+    if not isinstance(key, str):
+        return False
+    from ..schema.field_aliases import path_segments
+
+    try:
+        segs = path_segments(key)
+    except ValueError:
+        return False
+    return bool(segs) and segs[0] == DERIVED_KEY
+
+
 def _set_aside_derived(
     updates: dict[str, Any],
     append: dict[str, Any] | None,
     remove: dict[str, Any] | None,
     unset: list[str] | None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, list[str] | None, bool]:
-    """The update's operations without a top-level ``derived``, and whether
-    one was there. One rule for every update surface (MCP ``kb_update``,
-    REST PUT and PATCH, CLI ``update``): ``derived`` is a read's map of
-    Pyrite's reading (#2402), and an update that names it writes nothing for
-    it. ``metadata.derived``, the file's own key, is written as asked."""
-    found = DERIVED_KEY in updates
-    found |= bool(append and DERIVED_KEY in append)
-    found |= bool(remove and DERIVED_KEY in remove)
-    found |= bool(unset and DERIVED_KEY in unset)
+    """The update's operations without ``derived`` or any path into it, and
+    whether one was there. One rule for every update surface (MCP
+    ``kb_update``, REST PUT and PATCH, CLI ``update``) and every operation
+    (set, append, remove, unset): ``derived`` is a read's map of Pyrite's
+    reading (#2402), and an update that names it, or a key below it, writes
+    nothing for it (#2490 cold read: ``derived.importance`` wrote a
+    top-level ``derived:``). ``metadata.derived``, the file's own key, is
+    written as asked."""
+    found = any(_names_derived(k) for k in updates)
+    found |= bool(isinstance(append, dict) and any(_names_derived(k) for k in append))
+    found |= bool(isinstance(remove, dict) and any(_names_derived(k) for k in remove))
+    found |= bool(isinstance(unset, list) and any(_names_derived(k) for k in unset))
     if not found:
         return updates, append, remove, unset, False
 
-    def without(ops: dict[str, Any] | None) -> dict[str, Any] | None:
-        return None if ops is None else {k: v for k, v in ops.items() if k != DERIVED_KEY}
+    def without(ops: Any) -> Any:
+        # A wrong shape is passed on as sent: `_item_operations` refuses it.
+        if not isinstance(ops, dict):
+            return ops
+        return {k: v for k, v in ops.items() if not _names_derived(k)}
 
     return (
-        {k: v for k, v in updates.items() if k != DERIVED_KEY},
+        {k: v for k, v in updates.items() if not _names_derived(k)},
         without(append),
         without(remove),
-        None if unset is None else [k for k in unset if k != DERIVED_KEY],
+        unset if not isinstance(unset, list) else [k for k in unset if not _names_derived(k)],
         True,
     )
 

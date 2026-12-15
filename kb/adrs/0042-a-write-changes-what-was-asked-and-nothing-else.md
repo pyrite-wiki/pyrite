@@ -1377,7 +1377,9 @@ makes one narrow exception to decision 4.
   (`ignored` on MCP `kb_update` and REST `PUT`; the warning
   `derived_ignored` on REST `PATCH` and `pyrite update`). The reason: a
   client that sends a whole read back must write nothing, which a refusal
-  would turn into a failure. `derived` is a reserved field name, so a
+  would turn into a failure. A path whose first segment is `derived`
+  (`derived.importance`) is set aside the same way, for every operation
+  (#2490 round 2). `derived` is a reserved field name, so a
   `kb.yaml` cannot declare it; a file's own `derived:` key is the `metadata`
   bag's, read and written as `metadata.derived`. Every other derived key
   keeps decision 4's refusal.

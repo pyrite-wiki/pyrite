@@ -425,6 +425,122 @@ def test_cli_update_of_derived_writes_nothing_and_says_so(world_of):
     assert [w["rule"] for w in out.get("warnings", [])] == ["derived_ignored"], out
 
 
+# --- A path into `derived` is `derived` too (#2490 cold read, blocking item 1) -
+#
+# `_set_aside_derived` matched the exact key only, so `derived.importance`
+# went on to the write and the file gained a top-level `derived:` block. Each
+# test sends the path beside one intended edit (the title) and compares the
+# file's bytes with the hand-written result of that edit alone.
+
+#: Paths whose first segment is `derived`: a key below it, an index into it.
+DERIVED_PATHS = ("derived.importance", "derived[0]")
+
+
+def _retitled(before: bytes) -> bytes:
+    """The file after the one intended edit, written by hand: `title: X` -> `title: Y`."""
+    assert before.count(b"\ntitle: X\n") == 1
+    return before.replace(b"\ntitle: X\n", b"\ntitle: Y\n")
+
+
+@pytest.mark.parametrize("path_", DERIVED_PATHS)
+def test_cli_update_of_a_path_into_derived_writes_only_the_intended_edit(world_of, path_):
+    """The cold read's probe: `pyrite update x -f derived.importance=5` wrote
+    `derived:\\n  importance: 5` into the file."""
+    world, path = world_of(SHAPES["absent-note"])
+    before = path.read_bytes()
+
+    result = world.cli(
+        "update", "x", "-k", "k", "-f", f"{path_}=5", "-f", "title=Y", "--format", "json"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert path.read_bytes() == _retitled(before), path.read_text()
+    out = json.loads(result.stdout)
+    assert [w["rule"] for w in out.get("warnings", [])] == ["derived_ignored"], out
+
+
+@pytest.mark.parametrize("flag", ["--append", "--remove", "--unset"])
+def test_cli_item_operation_on_a_path_into_derived_writes_only_the_intended_edit(world_of, flag):
+    world, path = world_of(SHAPES["absent-note"])
+    before = path.read_bytes()
+    operand = "derived.topics" if flag == "--unset" else "derived.topics=a"
+
+    result = world.cli("update", "x", "-k", "k", flag, operand, "-f", "title=Y", "--format", "json")
+
+    assert result.exit_code == 0, result.output
+    assert path.read_bytes() == _retitled(before), path.read_text()
+    out = json.loads(result.stdout)
+    assert [w["rule"] for w in out.get("warnings", [])] == ["derived_ignored"], out
+
+
+@pytest.mark.parametrize("path_", DERIVED_PATHS)
+@pytest.mark.parametrize("op", ["set", "append", "remove", "unset"])
+def test_rest_patch_of_a_path_into_derived_writes_nothing_and_says_so(world_of, op, path_):
+    """REST PATCH sends `{field: value}` to the service: `field:
+    "derived.importance"` took the same route as the CLI's `-f`."""
+    world, path = world_of(SHAPES["absent-task"])
+    before = path.read_bytes()
+
+    resp = world.client.patch(
+        "/api/entries/x", json={"kb": "k", "field": path_, "op": op, "value": 5}
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert path.read_bytes() == before, path.read_text()
+    assert resp.json()["changed"] is False
+    assert [w["rule"] for w in resp.json()["warnings"]] == ["derived_ignored"]
+
+
+@pytest.mark.parametrize("path_", DERIVED_PATHS)
+def test_mcp_kb_update_of_a_path_into_derived_writes_only_the_intended_edit(world_of, path_):
+    world, path = world_of(SHAPES["absent-note"])
+    before = path.read_bytes()
+
+    got = world.mcp()._dispatch_tool(
+        "kb_update", {"entry_id": "x", "kb_name": "k", path_: 5, "title": "Y"}
+    )
+
+    assert got.get("updated"), got
+    assert path.read_bytes() == _retitled(before), path.read_text()
+    assert [w["rule"] for w in got.get("warnings", [])] == ["derived_ignored"], got
+
+
+@pytest.mark.parametrize(
+    "ops",
+    [
+        {"append": {"derived.topics": "a"}},
+        {"remove": {"derived.topics": "a"}},
+        {"unset": ["derived.topics"]},
+    ],
+    ids=["append", "remove", "unset"],
+)
+def test_mcp_item_operation_on_a_path_into_derived_writes_only_the_intended_edit(world_of, ops):
+    world, path = world_of(SHAPES["absent-note"])
+    before = path.read_bytes()
+
+    got = world.mcp()._dispatch_tool(
+        "kb_update", {"entry_id": "x", "kb_name": "k", "title": "Y", **ops}
+    )
+
+    assert got.get("updated"), got
+    assert path.read_bytes() == _retitled(before), path.read_text()
+    assert [w["rule"] for w in got.get("warnings", [])] == ["derived_ignored"], got
+
+
+@pytest.mark.control(
+    reason="a key that only starts with the letters `derived` was written before too; "
+    "pinned so the first-segment rule never takes a neighbouring key with it"
+)
+def test_a_key_that_only_begins_with_derived_is_still_written(world_of):
+    world, path = world_of(SHAPES["absent-note"])
+
+    result = world.cli("update", "x", "-k", "k", "-f", "derived_from=y", "--format", "json")
+
+    assert result.exit_code == 0, result.output
+    assert "derived_from: y" in path.read_text()
+    assert "derived_ignored" not in result.stdout
+
+
 @pytest.mark.control(
     reason="`metadata.derived` was written before too; pinned so ignoring a top-level "
     "`derived` never takes the file's own key with it"
