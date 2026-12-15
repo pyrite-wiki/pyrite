@@ -421,7 +421,9 @@ class QAService:
 
         entries: list[dict[str, Any]] = []
         for row in rows:
-            status = (row["status"] or "").lower()
+            # The file's spelling minus the spaces round it, as the settled set and
+            # `--status` are compared (#1572): `status: " done "` is `done`.
+            status = (row["status"] or "").strip().lower()
             lifecycle = (row["lifecycle"] or "active").lower()
             if row["kb_name"] in unreadable_kbs:
                 continue
@@ -2167,7 +2169,9 @@ class QAService:
 
         Items can be plain strings (judgment-only or legacy regex-matched) or
         dicts with {text, checker, params} or {text, covered_by}.
-        Deduplication keys on text content; dict items override string items.
+        Deduplication keys on text content. A later layer's dict replaces the
+        earlier item with the same text, so a type or kb.yaml can retire a
+        system item with ``{text, covered_by: "<reason>"}``.
         """
         items: list[str | dict[str, Any]] = []
         seen: dict[str, int] = {}  # text -> index in items list
@@ -2182,8 +2186,8 @@ class QAService:
             if not key:
                 return
             if key in seen:
-                # Dict items override string items with same text
-                if isinstance(item, dict) and isinstance(items[seen[key]], str):
+                # A later dict replaces the earlier item with the same text
+                if isinstance(item, dict):
                     items[seen[key]] = item
                 return
             seen[key] = len(items)
@@ -2290,21 +2294,28 @@ class QAService:
             if not options:
                 continue
             known = {o.strip().lower() for o in options}
-            for status in declared:
-                if status.strip().lower() not in known:
-                    issues.append(
-                        {
-                            "entry_id": "",
-                            "kb_name": kb_name,
-                            "rule": "config_error",
-                            "severity": "warning",
-                            "field": path,
-                            "message": (
-                                f"kb.yaml {path} names {status!r}, which is not in the type's "
-                                f"status options ({', '.join(options)})"
-                            ),
-                        }
-                    )
+            unknown = [status for status in declared if status.strip().lower() not in known]
+            if not unknown:
+                continue
+            # One warning for the path, not one per name: a list of thousands of
+            # unknown names is one finding (#1572). The first ten are named.
+            shown = ", ".join(repr(status) for status in unknown[:10])
+            if len(unknown) > 10:
+                shown += f" ... and {len(unknown) - 10} more"
+            issues.append(
+                {
+                    "entry_id": "",
+                    "kb_name": kb_name,
+                    "rule": "config_error",
+                    "severity": "warning",
+                    "field": path,
+                    "message": (
+                        f"kb.yaml {path} names {shown}, which "
+                        f"{'is' if len(unknown) == 1 else 'are'} not in the type's "
+                        f"status options ({', '.join(options)})"
+                    ),
+                }
+            )
 
     def _get_rubric_action(self, kb_name: str, item: dict[str, Any] | None = None) -> str:
         """Only a named item action overrides the KB's rubric_action (#1166)."""
@@ -2518,7 +2529,35 @@ class QAService:
                 )
 
     def _check_rubric_all(self, issues: list[dict[str, Any]], kb_name: str) -> None:
-        """Bulk SQL rubric checks across all entries in a KB."""
+        """Bulk SQL rubric checks across all entries in a KB.
+
+        The tag and outlink checks run only for the entry types whose resolved
+        rubric (``_get_rubric_items``) still holds the item, so a type that
+        retires one is not warned about it (#2363).
+        """
+        resolved: dict[str, dict[str, str]] = {}
+
+        def live_item(entry_type: str, checker: str) -> str | None:
+            """Text of the type's live rubric item bound to ``checker``, or None."""
+            if entry_type not in resolved:
+                by_checker: dict[str, str] = {}
+                try:
+                    rubric = self._get_rubric_items(entry_type, kb_name)
+                except KB_YAML_REFUSALS:
+                    # kb.yaml is refused (unreadable, invalid, outside the
+                    # root), which validate_kb reports as kb_unreadable; there
+                    # is no rubric to check against, and none is guessed.
+                    rubric = []
+                for item in rubric:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("checker")
+                        and not item.get("covered_by")
+                    ):
+                        by_checker.setdefault(item["checker"], item.get("text", ""))
+                resolved[entry_type] = by_checker
+            return resolved[entry_type].get(checker)
+
         # 1. Missing tags
         no_tag_rows = self.db.execute_sql(
             "SELECT e.id, e.kb_name, e.entry_type, e.title FROM entry e "
@@ -2527,6 +2566,9 @@ class QAService:
             {"kb_name": kb_name},
         )
         for row in no_tag_rows:
+            text = live_item(row.get("entry_type") or "", "has_tags")
+            if text is None:
+                continue
             issues.append(
                 {
                     "entry_id": row["id"],
@@ -2535,7 +2577,7 @@ class QAService:
                     "severity": "warning",
                     "field": "tags",
                     "message": f"Entry '{row['id']}' has no tags",
-                    "rubric_item": "Entry has at least one tag",
+                    "rubric_item": text,
                 }
             )
 
@@ -2550,7 +2592,8 @@ class QAService:
         )
         for row in no_link_rows:
             body = row.get("body", "") or ""
-            if "stub" not in body.lower():
+            text = live_item(row.get("entry_type") or "", "has_outlinks")
+            if text is not None and "stub" not in body.lower():
                 issues.append(
                     {
                         "entry_id": row["id"],
@@ -2559,7 +2602,7 @@ class QAService:
                         "severity": "warning",
                         "field": "links",
                         "message": f"Entry '{row['id']}' has no outgoing links",
-                        "rubric_item": "Entry links to at least one related entry (unless a stub)",
+                        "rubric_item": text,
                     }
                 )
 

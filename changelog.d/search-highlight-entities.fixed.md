@@ -1,1 +1,0 @@
-- Web: search highlighting no longer matches inside HTML entities, so a query like `amp` no longer corrupts a snippet that contains `&` (#2151).

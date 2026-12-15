@@ -12,7 +12,7 @@ from typing import Any
 import typer
 
 from ..models.task import TASK_KB_PRESET, TASK_STATUSES
-from .output import cli_console, path_line, validate_output_format
+from .output import cli_console, emit, markup_line, path_line, validate_output_format
 
 logger = logging.getLogger(__name__)
 
@@ -673,17 +673,8 @@ def init_kb(
 
     path = path.expanduser().resolve()
     kb_name = name or path.name
-    from ..exceptions import ConfigError
-    from ..services.kb_names import refuse_reserved_kb_name
-
-    try:
-        refuse_reserved_kb_name(kb_name)
-    except ConfigError as exc:
-        from ..utils.errors import cli_error
-
-        cli_error(str(exc), error_code="INVALID_KB_NAME")
-
-    from ..exceptions import KBNotFoundError
+    from ..exceptions import ConfigError, KBNotFoundError
+    from ..services.kb_names import refuse_non_plain_kb_name, refuse_reserved_kb_name
 
     config = load_config()
     try:
@@ -720,12 +711,24 @@ def init_kb(
         }
         formatted = _format_output(result, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
         else:
             console.print(
                 path_line("[yellow]Warning:[/yellow] ", path, "/kb.yaml already exists. Skipping.")
             )
         return
+
+    # An existing KB returns above before its name is judged: a KB written by
+    # hand in config.yaml as `My Notes` must keep answering `exists`, as it did
+    # before this check existed (#2287). Only a name that would be written now
+    # is refused.
+    try:
+        refuse_reserved_kb_name(kb_name)
+        refuse_non_plain_kb_name(kb_name)
+    except ConfigError as exc:
+        from ..utils.errors import cli_error
+
+        cli_error(str(exc), output_format, error_code="INVALID_KB_NAME")
 
     # Resolve preset: try plugin presets first, fall back to built-in.
     # A preset supplied by a plugin registers with that plugin's KB type
@@ -741,7 +744,9 @@ def init_kb(
         if preset is None:
             available = ", ".join(available_templates())
             console.print(
-                f"[red]Error:[/red] Unknown template '{template}'. Available: {available}"
+                markup_line(
+                    "[red]Error:[/red] Unknown template '{}'. Available: {}", template, available
+                )
             )
             raise typer.Exit(1)
 
@@ -825,14 +830,14 @@ def init_kb(
 
     formatted = _format_output(result, output_format)
     if formatted is not None:
-        typer.echo(formatted)
+        emit(formatted, output_format)
     else:
-        console.print(f"[green]Created KB:[/green] {kb_name}")
+        console.print(markup_line("[green]Created KB:[/green] {}", kb_name))
         console.print(path_line("  Path: ", path))
-        console.print(f"  Template: {template}")
+        console.print(markup_line("  Template: {}", template))
         if type_names:
-            console.print(f"  Types: {', '.join(type_names)}")
-        console.print(f"  Entries indexed: {entries_indexed}")
+            console.print(markup_line("  Types: {}", ", ".join(type_names)))
+        console.print(markup_line("  Entries indexed: {}", entries_indexed))
         if agent_instructions is not None:
             typer.echo("")
             typer.echo("Add this block to your repository's AGENTS.md (or CLAUDE.md / GEMINI.md):")
@@ -850,7 +855,7 @@ def init_kb(
         # The KB exists and is registered; the index is what is missing (#526).
         from ..utils.errors import PARTIAL_EXIT
 
-        typer.echo(
+        emit(
             f"KB '{kb_name}' was created, but its initial indexing failed: {index_error}\n"
             f"Run `pyrite index sync -k {kb_name}` to index it.",
             err=True,

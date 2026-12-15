@@ -216,18 +216,15 @@ class TestChangesFailsClosedOnAMergeGroup:
             )
 
     def test_the_pr_only_fix_commit_check_stays_pr_only(self, ci):
-        # It walks github.event.pull_request.base.sha, which does not exist on
-        # a merge group; left ungated it would fail the matrix on every queued
-        # commit. The PR gate already enforced the rule before queueing.
+        # It walks HEAD^1 HEAD, which does not exist on a merge group; left
+        # ungated it would fail on every queued commit. Lives in the unsharded
+        # `pins` job (#2113).
         step = next(
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if "check_fix_commit_has_tests.py" in str(s.get("run", ""))
         )
-        # shard 1 only (tests Q2): the test job is a 3-way shard matrix
-        assert (
-            str(step["if"]).strip() == "github.event_name == 'pull_request' && matrix.shard == 1"
-        ), step["if"]
+        assert str(step["if"]).strip() == "github.event_name == 'pull_request'", step["if"]
 
     def test_outputs_do_not_silently_default_to_false(self, changes_job):
         # `x == 'true'` on an empty string is false -- a skip. The merge_group
@@ -435,7 +432,7 @@ class TestWorkflowStillParses:
 
 class TestPullRequestComparisonBase:
     def test_changelog_check_uses_the_merge_ref_parent(self, ci):
-        steps = ci["jobs"]["test"]["steps"]
+        steps = ci["jobs"]["pins"]["steps"]
         checkout = next(
             step for step in steps if step.get("uses", "").startswith("actions/checkout")
         )

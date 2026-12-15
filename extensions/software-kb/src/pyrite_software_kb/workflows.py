@@ -200,3 +200,26 @@ def requires_reason(workflow: dict, current_state: str, target_state: str) -> bo
         if t["from"] == current_state and t["to"] == target_state:
             return t.get("requires_reason", False)
     return False
+
+
+#: The only status a claim starts from: the Ready lane, the status `pull-next`
+#: offers. Every other move into `in_progress` is a named transition that keeps
+#: the assignee and carries its reason (`sw review -o changes_requested`,
+#: `sw transition <id> in_progress --reason`) (#2364).
+CLAIMABLE_FROM = ("accepted",)
+
+
+def claim_refusal(status: str) -> str | None:
+    """Why an item in ``status`` cannot be claimed, or None when it can."""
+    if status in CLAIMABLE_FROM:
+        return None
+    message = (
+        f"Cannot transition from '{status}' to 'in_progress' by a claim;"
+        f" only {', '.join(CLAIMABLE_FROM)} items can be claimed."
+    )
+    if status == "review":
+        message += (
+            " A reviewer sends it back with `sw review -o changes_requested`,"
+            " or `sw transition <id> in_progress --reason`."
+        )
+    return message

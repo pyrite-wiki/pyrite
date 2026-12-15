@@ -378,12 +378,23 @@ class EmbeddingWorker:
             ).fetchall()
         return {r[0] for r in rows}
 
-    def get_status(self) -> dict:
-        """Get queue status: counts by status."""
+    def get_status(self, *, kb_names: set[str] | frozenset[str] | None = None) -> dict:
+        """Get queue status: counts by status, optionally scoped to ``kb_names``."""
+        if kb_names is not None and not kb_names:
+            return {"pending": 0, "processing": 0, "failed": 0, "total": 0}
         with self.db._raw_cursor() as cur:
-            rows = cur.execute(
-                "SELECT status, COUNT(*) FROM embed_queue GROUP BY status"
-            ).fetchall()
+            if kb_names is None:
+                rows = cur.execute(
+                    "SELECT status, COUNT(*) FROM embed_queue GROUP BY status"
+                ).fetchall()
+            else:
+                ordered = tuple(sorted(kb_names))
+                placeholders = ",".join("?" for _ in ordered)
+                rows = cur.execute(
+                    f"SELECT status, COUNT(*) FROM embed_queue "
+                    f"WHERE kb_name IN ({placeholders}) GROUP BY status",
+                    ordered,
+                ).fetchall()
         counts = {r[0]: r[1] for r in rows}
         return {
             "pending": counts.get("pending", 0),

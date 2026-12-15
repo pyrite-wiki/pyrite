@@ -873,6 +873,9 @@ class SearchService:
         # the value (#56).
         if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
             raise RefusedValueError(f"limit must be a positive integer, got {limit!r}")
+        # The same for a page's start: the first row is 0 (#1986).
+        if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+            raise RefusedValueError(f"offset must be a whole number of 0 or more, got {offset!r}")
 
         # Normalize mode (already validated above, so SearchMode(...) cannot fail)
         if isinstance(mode, str):
@@ -1076,7 +1079,8 @@ class SearchService:
 
         The CLI, MCP ``kb_search`` and REST ``GET /api/search`` build their
         payload from this mapping and add only their envelope (``query``,
-        ``count``, ``has_more``): they shape the rows (projection, body
+        ``count``): ``has_more`` (the page was full) and each row's ``tags`` are
+        decided here, once (#1986). They shape the rows (projection, body
         bounds) and pass every other key through, so a key added here reaches
         all three and none of them can reword the verdict.
         `tests/test_search_verdict_on_every_surface.py` walks them.
@@ -1112,6 +1116,7 @@ class SearchService:
         ]
         # A refused importance keeps its legacy reading in the row; say so (#1761, #1805).
         attach_importance_warnings(self.db, results)
+        self._attach_tags(results)
         response: dict[str, Any] = {
             # Each row's location as the caller may see it: measured
             # against the KB root the index records, as the reading above is.
@@ -1120,6 +1125,9 @@ class SearchService:
             "match_basis": basis,
             # Not `legs`: that is the per-row key (which legs returned the row).
             "legs_run": legs_run,
+            # Whether the page was full: a full page may be followed by
+            # another, a short one is the last. Decided here, once (#1986).
+            "has_more": len(results) == kwargs.get("limit", 50),
         }
         searched, body_chars = self._searched(query, kwargs, legs_run, signal)
         response["searched"] = searched
@@ -1134,6 +1142,20 @@ class SearchService:
         if warnings:
             response["warnings"] = warnings
         return response
+
+    def _attach_tags(self, results: list[dict[str, Any]]) -> None:
+        """Put each row's tags, from the index, on the row: ``[]`` for none (#1986).
+
+        One query for the page. No search leg carries tags, so a row without
+        them read as "this entry has no tags" on REST. The tags come from the
+        same index the rows do, so a row never shows tags it is not allowed.
+        """
+        keys = [(r["id"], r["kb_name"]) for r in results if r.get("id") and r.get("kb_name")]
+        if not keys:
+            return
+        tags = self.db.backend.get_tags_for_entries(keys)
+        for row in results:
+            row["tags"] = tags.get((str(row.get("id")), str(row.get("kb_name"))), [])
 
     def _add_tag_hint(
         self, response: dict[str, Any], query: str, kwargs: dict[str, Any], listing: str

@@ -1,0 +1,1 @@
+- `pyrite links bulk-create` now carries an `error_code` on the failed record for a spec whose source cannot be read for storage reasons (`STORAGE_ERROR`, or the subclass's own code), like every other failed record `add_links` returns. A caller reading `--format json` no longer has to parse the message to tell that failure apart (#2315).

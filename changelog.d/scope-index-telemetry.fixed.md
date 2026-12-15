@@ -1,0 +1,1 @@
+- **Scoped index telemetry**: Scope MCP `kb_index_job_status` and REST `GET /api/index/embed-status` to the caller's readable KBs so private KB job names and embedding queue counts are withheld from scoped callers.

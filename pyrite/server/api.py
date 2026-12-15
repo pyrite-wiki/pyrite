@@ -81,6 +81,18 @@ def _anonymized_key_func(request: Request) -> str:
     return client_key(request)
 
 
+def principal_rate_key(request: Request) -> str:
+    """Rate-limit key per principal: a signed-in user's own budget,
+    whatever address the requests come from; any other caller (an API key,
+    the anonymous visitor, auth off) is keyed by its client network, as
+    ``_anonymized_key_func`` keys it. Read from what ``verify_api_key``
+    recorded, which runs before a route's handler (and its limit check)."""
+    auth_user = getattr(request.state, "auth_user", None)
+    if isinstance(auth_user, dict) and auth_user.get("id") is not None:
+        return f"user:{auth_user['id']}"
+    return _anonymized_key_func(request)
+
+
 # =============================================================================
 # Dependencies (imported by endpoint modules)
 #

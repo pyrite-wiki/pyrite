@@ -28,12 +28,18 @@ import pytest
 
 
 @pytest.fixture
-def wal_teardown_probe():
+def wal_teardown_probe(tmp_path):
     """Assert, after `make_client` has torn down, that no WAL/SHM file survived.
 
     Requested BEFORE `make_client` in the test signature: fixtures finalize in
     reverse order of setup, so this runs after the client fixture's teardown,
     which is the moment the leak is visible.
+
+    It requests `tmp_path` itself so that `tmp_path` (the same instance
+    `make_client` builds in) is set up before it and torn down after it: under
+    `tmp_path_retention_policy = "failed"` (#2106) pytest removes a passing
+    test's directory at `tmp_path` teardown, which would otherwise come before
+    this check and leave nothing to inspect.
     """
     state: dict = {}
     yield state

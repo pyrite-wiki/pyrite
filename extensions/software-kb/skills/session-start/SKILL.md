@@ -28,7 +28,7 @@ pyrite sw --help
 pyrite kb list
 ```
 
-- **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](../../../../README.md#install) (`pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"`) and stop.
+- **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](../../../../README.md#install) (`pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"`) and stop.
 - **If `./kb` is not in `pyrite kb list`:** register and index it (`discover --add` does both; if indexing fails it says so, names `pyrite index sync -k <kb>` and exits 3):
 
 ```bash
@@ -89,7 +89,7 @@ Fetch the item's context bundle:
 pyrite sw context-for-item <id> -k <kb>
 ```
 
-Then, for each component the item affects, read the component and its backlinks so you catch ADRs linked to the component (`context-for-item` only walks one hop today; tracked in issue `#1863`):
+Then, for each component the item affects, read the component with `pyrite get`; its `outlinks` holds the ADRs it implements (`context-for-item` only walks one hop today; tracked in issue `#1863`). `pyrite backlinks` shows the backlog items that touch it:
 
 ```bash
 pyrite get <component> -k <kb>
@@ -99,7 +99,7 @@ pyrite get <component> -k <kb>
 pyrite backlinks <component> -k <kb>
 ```
 
-Read every ADR surfaced by `context-for-item` or `backlinks`:
+Read every ADR surfaced by `context-for-item` or the component's `outlinks`:
 
 ```bash
 pyrite get <adr-id> -k <kb>

@@ -18,6 +18,10 @@ with ``origin/dev`` (committed, staged, unstaged and untracked):
              changed, the schema snapshot test runs (seconds); when the REST/
              MCP surface changed, the characterization suite is slow, so the
              command is printed instead.
+  pins       the `@pytest.mark.pins` layer (`tests/pins_surface.py`, #2113):
+             guards, ratchet tables, goldens, and source-reading structural
+             contracts. Runs on backend/test/tooling branches (`--no-run` prints
+             the command instead); skipped on docs-only branches.
   py311      a narrow static check that the floor, Python 3.11, still holds:
              stdlib keyword arguments added after 3.11 (``shutil.rmtree(
              onexc=)``) and PEP 695 syntax (``type X = ...``, ``def f[T]``,
@@ -59,9 +63,20 @@ MCP_SNAPSHOT_INPUTS = (
 CHARACTERIZATION_INPUT_PREFIXES = ("pyrite/server/", "tests/characterization/")
 MCP_SNAPSHOT_CMD = ".venv/bin/pytest tests/test_mcp_schema_snapshots.py -q"
 MCP_SNAPSHOT_FIX = f"PYRITE_CHARACTERIZATION_REGENERATE=1 {MCP_SNAPSHOT_CMD}"
-CHARACTERIZATION_CMD = ".venv/bin/pytest tests/characterization/ -q -n 4"
+CHARACTERIZATION_CMD = ".venv/bin/pytest tests/characterization/ -q -n 2"
 CHARACTERIZATION_FIX = (
     "PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/characterization/"
+)
+
+# #2113: paths and marker expression for the `pins` layer (single source of
+# truth in tests/pins_surface.py, mirrored by ci.yml's `pins` job).
+PINS_INPUT_PREFIXES = ("pyrite/", "extensions/", "tests/", "scripts/", ".github/workflows/")
+PINS_INPUT_EXACT = frozenset(
+    {"conftest.py", "pyproject.toml", "uv.lock", "kb/kb.yaml", ".pre-commit-config.yaml"}
+)
+PINS_MARKER_EXPR = "not slow and not e2e and not experimental and pins"
+PINS_CMD = (
+    f'scripts/heavy_lock.py -- .venv/bin/pytest -m "{PINS_MARKER_EXPR}" -n 2 -q -p no:cacheprovider'
 )
 
 # (dotted callee suffix, keyword, first Python that accepts it)
@@ -258,6 +273,75 @@ def check_goldens(paths: list[str], run: bool = True) -> list[Result]:
     return out
 
 
+# ----------------------------------------------------------------------------- pins
+
+
+def _needs_pins(paths: list[str]) -> bool:
+    return any(p in PINS_INPUT_EXACT or p.startswith(PINS_INPUT_PREFIXES) for p in paths)
+
+
+def _pins_target_files(cwd: Path) -> list[str]:
+    """Return existing test file paths listed in `tests/pins_surface.py` so local
+    preflight collects only the pinned files instead of all ~22k repo tests."""
+    surface = cwd / "tests" / "pins_surface.py"
+    if not surface.exists():
+        return []
+    try:
+        spec = importlib.util.spec_from_file_location("_preflight_pins_surface", surface)
+        if spec is None or spec.loader is None:
+            return []
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["_preflight_pins_surface"] = mod
+        spec.loader.exec_module(mod)
+        all_patterns = getattr(mod, "all_test_patterns", None)
+        path_part = getattr(mod, "path_part", lambda p: p.split("::", 1)[0])
+        if not callable(all_patterns):
+            return []
+        files = sorted({path_part(p) for p in all_patterns() if (cwd / path_part(p)).exists()})
+        return files
+    except Exception:  # noqa: BLE001 - fall back to default testpaths
+        return []
+
+
+def check_pins(paths: list[str], run: bool = True, cwd: Path | None = None) -> list[Result]:
+    cwd = cwd or ROOT
+    if not _needs_pins(paths):
+        return [Result("pins", "skip", "no backend, test, or tooling path changed")]
+    if not run:
+        return [Result("pins", "todo", "run: " + PINS_CMD)]
+    venv_pytest = cwd / ".venv/bin/pytest"
+    if venv_pytest.exists():
+        pytest_cmd = [str(venv_pytest)]
+    elif (ROOT / ".venv/bin/pytest").exists():
+        pytest_cmd = [str(ROOT / ".venv/bin/pytest")]
+    else:
+        pytest_cmd = [sys.executable, "-m", "pytest"]
+    cmd = [
+        *pytest_cmd,
+        *_pins_target_files(cwd),
+        "-m",
+        PINS_MARKER_EXPR,
+        "-n",
+        "2",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+    ]
+    heavy_lock = cwd / "scripts" / "heavy_lock.py"
+    if heavy_lock.exists():
+        py_bin = (
+            str(cwd / ".venv/bin/python") if (cwd / ".venv/bin/python").exists() else sys.executable
+        )
+        cmd = [py_bin, str(heavy_lock), "--", *cmd]
+    env = {**os.environ, "HF_HUB_OFFLINE": "1"}
+    proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+    if proc.returncode == 0:
+        summary = (proc.stdout.strip().splitlines() or ["passed"])[-1]
+        return [Result("pins", "pass", summary)]
+    tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-15:])
+    return [Result("pins", "fail", tail, PINS_CMD)]
+
+
 # --------------------------------------------------------------------------- py311
 
 
@@ -375,6 +459,7 @@ def run_all(base: str, run_slow: bool = True, body: str = "") -> list[Result]:
     results += check_ruff(files)
     results += check_changelog(paths, body)
     results += check_goldens(paths, run=run_slow)
+    results += check_pins(paths, run=run_slow)
     results += check_py311(files)
     return results
 

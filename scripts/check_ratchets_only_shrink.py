@@ -70,6 +70,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("tests/test_services_use_raw_cursor.py", "BASELINE"),
     ("tests/test_storage_never_imports_services.py", "ALLOWLIST"),
     ("tests/test_tests_drive_the_surface_not_the_mock.py", "ALLOWLIST"),
+    ("tests/test_undo_is_one_rule.py", "NOT_YET"),
     ("tests/failure_shapes_baseline.txt", "failure_shapes_baseline.txt"),
     ("tests/production_wiring_baseline.txt", "production_wiring_baseline.txt"),
 ]

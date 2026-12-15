@@ -21,6 +21,7 @@ from typing import Any
 
 from sqlalchemy import exc as sa_exc
 
+from ..arguments import ROW_COUNT_MAX
 from ..config import KBConfig, PyriteConfig, load_config
 from ..exceptions import (
     EntryValueError,
@@ -1770,6 +1771,19 @@ class IndexManager:
                 raise EntryValueError(
                     f"{key} is a {type(value).__name__}, not a value the index can store"
                 )
+        # ``importance`` is the row's one INTEGER column, and SQLite's INTEGER is 64
+        # bits: a whole number outside it makes the upsert raise ``OverflowError``
+        # after the file is written (#1584). The bound is the one in ``arguments``.
+        importance = bound.get("importance")
+        if (
+            isinstance(importance, int)
+            and not isinstance(importance, bool)
+            and not -ROW_COUNT_MAX - 1 <= importance <= ROW_COUNT_MAX
+        ):
+            raise EntryValueError(
+                f"importance is {importance}, outside the whole numbers the index can store "
+                f"({-ROW_COUNT_MAX - 1} to {ROW_COUNT_MAX})"
+            )
         for tag in bound.get("tags") or []:
             if not isinstance(tag, str | int | float | bool):
                 raise EntryValueError(

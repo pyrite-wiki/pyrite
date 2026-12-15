@@ -36,6 +36,14 @@ def cell_text(value: Any) -> str:
     return str(value)
 
 
+def _shown(value: Any) -> str:
+    """A cell as the terminal shows it, control characters escaped, so the
+    widths decided here are the widths printed."""
+    from ..utils.terminal_text import inert
+
+    return inert(cell_text(value))
+
+
 def projected_markdown(rows: list[dict], fields: list[str]) -> str:
     """A Markdown table representing every requested column."""
     if not rows:
@@ -110,7 +118,7 @@ class ProjectedRich:
         self.title = title
 
     def _cells(self, column: str) -> list[str]:
-        return [cell_text(row.get(column)) for row in self.rows]
+        return [_shown(row.get(column)) for row in self.rows]
 
     def _minimum(self, column: str) -> int:
         """The narrowest this column may be, in terminal cells."""
@@ -156,14 +164,14 @@ class ProjectedRich:
             for column, width in zip(self.columns, self._widths(options.max_width), strict=True):
                 table.add_column(Text(column), width=width, overflow="fold")
             for row in self.rows:
-                table.add_row(*(Text(cell_text(row.get(key))) for key in self.columns))
+                table.add_row(*(Text(_shown(row.get(key))) for key in self.columns))
             yield table
             return
         yield Text(self.title, style="bold")
         for row in self.rows:
             yield Text("")
             for key in self.columns:
-                yield Text(f"{key}: {cell_text(row.get(key))}", overflow="fold")
+                yield Text(f"{key}: {_shown(row.get(key))}", overflow="fold")
 
 
 def projected_rich_table(rows: list[dict], fields: list[str], title: str):

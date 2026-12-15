@@ -1,0 +1,1 @@
+- **The agentic-development tutorial links each backlog item to the component it changes (#2369).** Act 2's prompt and the `project-memory-bootstrap` skill now ask for the `related_to` link, and Act 3 and the `session-start` skill read a component's `outlinks`, not its `backlinks`, for the ADRs it implements.

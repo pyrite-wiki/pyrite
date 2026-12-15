@@ -176,7 +176,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/api/ai/test"): "part 2: admin.py",
     ("GET", "/api/usage/me"): "part 2: admin.py",
     ("GET", "/api/admin/usage"): "part 2: admin.py",
-    ("GET", "/api/index/embed-status"): "part 2: admin.py",
     ("GET", "/api/index/jobs"): "part 2: admin.py",
     ("GET", "/api/index/jobs/{job_id}"): "part 2: admin.py",
     ("POST", "/api/index/sync"): "part 2: admin.py",

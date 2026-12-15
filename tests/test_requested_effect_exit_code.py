@@ -1145,6 +1145,7 @@ READ_ONLY = [
     "pyrite sw epics",
     "pyrite sw log",
     "pyrite sw milestones",
+    "pyrite sw relations",
     "pyrite sw review-queue",
     "pyrite sw standards",
     "pyrite sw validations",
@@ -1158,6 +1159,7 @@ READ_ONLY = [
     "pyrite zettel inbox",
     "pyrite zettel maturity",
     "pyrite zettel orphans",
+    "pyrite-admin api-key create",
     "pyrite-admin auth whoami",
     "pyrite-admin config show",
     "pyrite-admin index stats",
@@ -1621,6 +1623,18 @@ EXIT_CALLS = {
 # PRINTS: a printed failure (red text, "failed", "Error") with no exit after it in its block,
 #         which is how a failure inside a result dict hides from the first scan.
 HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
+    ("pyrite/admin_cli.py", "kb_discover"): (
+        "safe",
+        "a refused name is reported per row and the run registers the rest (#2244)",
+    ),
+    ("pyrite/admin_cli.py", "repo_add"): (
+        "safe",
+        "same as kb_discover: reported per row, the repository still registers (#2244)",
+    ),
+    ("pyrite/cli/__init__.py", "repo_add"): (
+        "safe",
+        "same rule on the main CLI: the refused name is printed and the rest registers (#2244)",
+    ),
     ("extensions/encyclopedia/src/pyrite_encyclopedia/cli.py", "wiki_quality"): (
         "safe",
         "bad metadata reads as empty",
