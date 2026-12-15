@@ -160,6 +160,14 @@ SHAPES: dict[str, Shape] = {
         derived={},
         fields={"importance": 5, "tags": ["a"], "aliases": ["b"]},
     ),
+    # A key the file writes under `metadata:` is written, though the type does
+    # not declare it: the read shows it at the top level, and it is the file's
+    # value, not a reading (so 0.27.2 must not drop it as "lacking").
+    "metadata-bag-key": Shape(
+        _note("importance: 5", "lifecycle: active", "metadata:", "  status: waiting"),
+        derived={},
+        fields={"status": "waiting"},
+    ),
     # 7. A carried key the type reads differently: the field is the file's
     # value (#2376), `derived` holds the reading.
     "task-priority-word": Shape(

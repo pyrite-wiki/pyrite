@@ -624,7 +624,7 @@ def written_fields(
 ) -> dict[str, Any]:
     """``{field: the file's value}`` for every field the file writes, at any
     spelling ``read_view`` accepts: its own name, an alias, or under
-    ``metadata:`` for a declared field. A field spelled twice is read at its
+    ``metadata:`` (declared or not). A field spelled twice is read at its
     own name (decision 3). Keys that are no field (``id``, ``type``,
     ``body``, ``metadata`` itself) are not listed. A key the type does not
     declare is listed under its own name."""
@@ -642,6 +642,15 @@ def written_fields(
         if field in out and key != field:
             continue  # the field's own name wins over an alias
         out[field] = value
+    # A key the type does not declare, written under `metadata:`: `read_view`
+    # leaves it in the bag, but the read shows it at the top level, and the
+    # file wrote it. It is the file's value, not a reading. A top-level
+    # spelling of the same key wins.
+    bag = file_values.get("metadata")
+    if isinstance(bag, Mapping):
+        for key, value in bag.items():
+            if isinstance(key, str) and key not in _NOT_FIELDS and key not in out:
+                out[key] = value
     return out
 
 
