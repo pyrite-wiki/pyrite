@@ -34,7 +34,14 @@ from typing import Any
 
 from .. import config as pyrite_config
 from ..config import KBConfig, PyriteConfig
-from ..exceptions import PyriteError, ValidationError, os_reason, outside_text
+from ..exceptions import (
+    EntryLoadError,
+    FrontmatterError,
+    PyriteError,
+    ValidationError,
+    os_reason,
+    outside_text,
+)
 from ..models.core_types import explicit_entry_id, id_text, read_entry_id
 from ..storage.repository import KBRepository
 from ..utils.atomic_write import FileChanged, HardLinked
@@ -337,6 +344,14 @@ def scan(kb_config: KBConfig) -> IdScan:
             continue
         explicit = id_text(meta.get("id")) is not None
         if not explicit:
+            # ADR-0042 decision 8a: never write into a file whose type cannot
+            # fully load it, even though `read_id` derives its read-side id.
+            try:
+                repo.load_entry_from_bytes(path, raw)
+            except (EntryLoadError, FrontmatterError) as e:
+                result.taken.add(current)
+                result.skipped.append({"path": rel, "reason": outside_text(e)})
+                continue
             status = "empty_id" if "id" in meta else "missing"
             result.missing.append({"path": rel, "id": current, "status": status})
             result.digests[rel] = _digest(raw)

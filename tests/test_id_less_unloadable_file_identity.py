@@ -457,13 +457,41 @@ def test_every_direct_caller_of_read_entry_id_agrees_on_derived_id(make_world, s
     assert _holds_id(text.encode("utf-8"), case.expected_id) is True
     assert entry_id_from_markdown(text) == case.expected_id
 
-    # id_pin_service is safe: scan discovers the derived id and insert_id_line
-    # only appends `id: <derived_id>` without rewriting the refused field.
-    found = id_pin_service.scan(KBConfig(name="sw", path=world.kb_path("sw"), kb_type="software"))
-    assert [(m["path"], m["id"]) for m in found.missing] == [(case.rel, case.expected_id)]
-    pinned = id_pin_service.insert_id_line(text, case.expected_id)
-    assert read_entry_id(pinned) == case.expected_id
-    assert case.extra in pinned
+
+@pytest.mark.control(
+    reason="ADR-0042 decision 8a: ids pin skips id-less unloadable files on dev and after #1857"
+)
+@pytest.mark.parametrize("shape_name", sorted(ISOLATED_SHAPES))
+def test_ids_pin_skips_id_less_unloadable_file_and_leaves_it_unchanged(make_world, shape_name):
+    """ADR-0042 decision 8a: `ids pin` must not write into an id-less file whose
+    type refuses a field, even though `read_entry_id` derives its read-side id."""
+    case = ISOLATED_SHAPES[shape_name]
+    assert case.expected_id is not None
+    world = make_world(case.rel, case.text())
+    root = world.kb_path("sw")
+    original = (root / case.rel).read_bytes()
+    before = _snapshot(root)
+    kb_cfg = KBConfig(name="sw", path=root, kb_type="software")
+
+    found = id_pin_service.scan(kb_cfg)
+    assert found.missing == []
+    assert [row["path"] for row in found.skipped] == [case.rel]
+
+    planned = id_pin_service.plan(found, {})
+    assert planned["pinned"] == []
+    applied = id_pin_service.apply(found, planned)
+    assert applied["pinned"] == []
+    assert [row["path"] for row in applied["skipped"]] == [case.rel]
+    assert (root / case.rel).read_bytes() == original
+    assert _snapshot(root) == before
+
+    cli_result = world.cli("ids", "pin", "-k", "sw", "--format", "json")
+    assert cli_result.exit_code == 3, cli_result.stdout + (getattr(cli_result, "stderr", "") or "")
+    payload = json.loads(cli_result.stdout)
+    assert payload["pinned"] == []
+    assert [row["path"] for row in payload["skipped"]] == [case.rel]
+    assert (root / case.rel).read_bytes() == original
+    assert _snapshot(root) == before
 
 
 @pytest.mark.control(reason="loader rejecting base keys alone derives no id on dev or after fix")

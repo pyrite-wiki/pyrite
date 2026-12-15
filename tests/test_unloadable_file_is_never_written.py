@@ -786,6 +786,11 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "a classified byte writer: its callers (delete, rename) load strictly first; "
         "removes only names that still hold the judged state (unlink_unchanged)",
     ),
+    "pyrite/services/id_pin_service.py::scan": (
+        SAFE,
+        "strict-loads each id-less file before listing it for a pin (ADR-0042 decision 8a); "
+        "a file whose type refuses a field is skipped, never written",
+    ),
     "pyrite/services/id_pin_service.py::_write_pin": (
         SAFE,
         "`pyrite ids pin`: reads the file's bytes and plans an `id:` line on them, not the "

@@ -525,7 +525,7 @@ def _loader_refuses(fm: dict[str, Any], body: str = "") -> str | None:
 
 def _without(fm: dict[str, Any], refused: Mapping[str, str]) -> dict[str, Any]:
     """``fm`` without the refused keys (``rank``, or ``metadata.rank`` inside
-    a ``metadata:`` mapping)."""
+    a ``metadata:`` mapping). Shared with ``KBRepository.load_for_read``."""
     kept = dict(fm)
     nested = dict(kept["metadata"]) if isinstance(kept.get("metadata"), dict) else None
     for key in refused:
@@ -542,6 +542,9 @@ def _without(fm: dict[str, Any], refused: Mapping[str, str]) -> dict[str, Any]:
 def _refused_fields(fm: dict[str, Any], body: str) -> dict[str, str]:
     """``{file key: loader message}`` for each key the declared type's loader
     refuses with the other kept fields present, or ``{}`` for an unisolated error.
+
+    Shared with ``KBRepository.load_for_read`` and ``read_entry_id`` so partial
+    reads and id derivation apply one isolation rule.
 
     A key is a candidate when the loader raises on the base keys (``type``,
     ``id``, ``title``) plus that key alone; a ``metadata:`` mapping is probed
