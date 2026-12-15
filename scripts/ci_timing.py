@@ -18,7 +18,8 @@ through `gh api`, and prints:
   - run created), each as median and p90 (nearest rank), in seconds.
 - `--steps`: each step's duration, median and p90, for the jobs `--job` matches.
 - `--cache-size`: the uv cache a matching job restored, read from the "Cache
-  Size:" line setup-uv writes to its log (one log per run).
+  Size:" line setup-uv writes to its log: per run, legs are read until one
+  restored a cache, and the legs that restored none are counted.
 
 `--class` keeps one run class; `--run ID` (repeatable) reads those runs instead
 of listing. Every `gh` call is bounded by `--timeout`; a failed or hung call
@@ -209,15 +210,22 @@ def report(runs: list[tuple[dict, list[dict]]], args, api: Api) -> list[str]:
             out.append(f"{job} | {step:<40} {len(v):>4} {_fmt(median(v)):>6} {_fmt(p90(v)):>6}")
 
     if args.cache_size:
-        sizes = []
+        # Per run, read matching legs until one restored a cache: legs of one run
+        # share a key, yet one can miss it (seen on #2451); a miss is counted,
+        # not read as "no data".
+        sizes, misses = [], 0
         for _run, jobs in runs:
-            job = next((j for j in jobs if _matches(j, args.job) and j.get("started_at")), None)
-            if job is not None and (size := api.cache_size(job["id"])) is not None:
-                sizes.append(size / 1_048_576)
+            for job in (j for j in jobs if _matches(j, args.job) and j.get("started_at")):
+                size = api.cache_size(job["id"])
+                if size is not None:
+                    sizes.append(size / 1_048_576)
+                    break
+                misses += 1
         out.append("")
         out.append(
             f"uv cache restored: n={len(sizes)} median={_fmt(median(sizes))} MB "
-            f"p90={_fmt(p90(sizes))} MB (jobs matching {args.job!r}; - when none restored one)"
+            f"p90={_fmt(p90(sizes))} MB; {misses} legs restored none "
+            f"(jobs matching {args.job!r})"
         )
     return out
 

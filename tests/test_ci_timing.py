@@ -87,22 +87,23 @@ RUNS = [
 ]
 
 
-def _backend_jobs(gate_end: int, shard_queue: int, setup_uv: int) -> list[dict]:
+def _backend_jobs(run: int, gate_end: int, shard_queue: int, setup_uv: int) -> list[dict]:
+    b = run * 100  # job ids unique across runs, as on GitHub
     jobs = [
-        _job("lint", 0, 3, 13, job_id=10),
+        _job("lint", 0, 3, 13, job_id=b + 10),
         _job(
             "test (3.12, 1)",
             13,
             13 + shard_queue,
             600,
             steps=[("Set up uv", 20, 20 + setup_uv), ("Run tests", 70, 590)],
-            job_id=11,
+            job_id=b + 11,
         ),
-        _job("test (3.12, 2)", 13, 13 + shard_queue, 580, job_id=12),
-        _job("verify-red", 13, 20, 120, job_id=13),
+        _job("test (3.12, 2)", 13, 13 + shard_queue, 580, job_id=b + 12),
+        _job("verify-red", 13, 20, 120, job_id=b + 13),
     ]
     if gate_end is not None:
-        jobs.append(_job("gate", gate_end - 4, gate_end - 3, gate_end, job_id=14))
+        jobs.append(_job("gate", gate_end - 4, gate_end - 3, gate_end, job_id=b + 14))
     return jobs
 
 
@@ -110,9 +111,9 @@ JOBS = {
     # gate ends at 700, 800 and 900 s: median 800, p90 (nearest rank) 900.
     # shard queue waits: 5, 7, 9 (two legs each): median 7, p90 9.
     # "Set up uv" on shard 1: 40, 50, 60 s: median 50.
-    1: _backend_jobs(700, 5, 40),
-    2: _backend_jobs(800, 7, 50),
-    3: _backend_jobs(900, 9, 60),
+    1: _backend_jobs(1, 700, 5, 40),
+    2: _backend_jobs(2, 800, 7, 50),
+    3: _backend_jobs(3, 900, 9, 60),
     # Infra: two interpreters. Its gate (1500 s) must not enter the backend median.
     4: [
         _job("test (3.11, 1)", 13, 20, 1400, job_id=40),
@@ -137,8 +138,9 @@ LOG = (
 class FakeGh:
     """Serves the fixtures as `gh api` would, page by page."""
 
-    def __init__(self, runs=RUNS, jobs=JOBS, per_page_cap=None, fail=None):
+    def __init__(self, runs=RUNS, jobs=JOBS, per_page_cap=None, fail=None, logs=None):
         self.runs, self.jobs, self.cap, self.fail = runs, jobs, per_page_cap, fail
+        self.logs = logs or {}
         self.calls: list[str] = []
 
     def __call__(self, cmd, **kwargs):
@@ -157,7 +159,7 @@ class FakeGh:
         if self.cap:
             per_page = min(per_page, self.cap)
         if "/logs" in path:
-            out = LOG
+            out = self.logs.get(int(path.split("/jobs/")[1].split("/")[0]), LOG)
         elif path.split("?")[0].endswith("/runs"):
             chunk = self.runs[(page - 1) * per_page : page * per_page]
             out = json.dumps({"total_count": len(self.runs), "workflow_runs": chunk})
@@ -275,6 +277,33 @@ class TestTheReport:
         assert "uv cache restored: n=4 median=2781 MB" in out.out, out.out
         # One log per run, from the first matching job, not one per leg.
         assert sum("/logs" in c for c in fake.calls) == 4
+        assert "0 legs restored none" in out.out, out.out
+
+    def test_a_leg_that_missed_the_cache_is_counted_not_measured(self, ct, monkeypatch, capsys):
+        # On #2451 one shard hit the cache and its sibling missed it in the same run;
+        # reading only the first leg reported "no data" for the run.
+        miss = (
+            "Trying to restore cache from GitHub Actions cache with key: k\n"
+            "No GitHub Actions cache found for key: k\n"
+        )
+        fake = FakeGh(logs={111: miss})  # run 1's first test leg missed
+        _, out = _main(
+            ct,
+            monkeypatch,
+            capsys,
+            fake,
+            "--limit",
+            "10",
+            "--class",
+            "backend-3.12",
+            "--cache-size",
+            "--job",
+            "test (3.12, *)",
+        )
+        # Run 1 reads its second leg (job 12) as well; runs 2, 3 and 7 stop at the first.
+        assert "uv cache restored: n=4 median=2781 MB" in out.out, out.out
+        assert "1 legs restored none" in out.out, out.out
+        assert sum("/logs" in c for c in fake.calls) == 5
 
     def test_limit_counts_runs_that_are_not_cancelled(self, ct, monkeypatch, capsys):
         _, out = _main(ct, monkeypatch, capsys, FakeGh(), "--limit", "2")
