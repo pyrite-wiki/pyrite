@@ -85,10 +85,19 @@ pwd                           # your checkout; a worktree under ../pyrite-wt/ if
 6. **Run the tests before you change anything.** If they are already red,
    report that and stop: a red baseline hides whether your change broke
    something.
+7. **When a change tightens validation** (a new limit, a refusal, a stricter
+   parse), check what already exists, not only the locked versions: the
+   dependency floor in `pyproject.toml` (an install may run the oldest version
+   it allows) and data already stored (accounts, files, index rows). Say in the
+   PR what happens to each, or change the floor.
+8. **A lookup keyed by a fixed set of values** (providers, types, statuses)
+   gets a test that its keys match the list they come from, so the two cannot
+   drift apart.
 
 Bugs and user requests live in GitHub Issues, the roadmap (epics, backlog
 items, ADRs) in `kb/`, never both (ADR-0033). A bug you fix here needs no
-issue. A bug you find and do not fix:
+issue, but then the PR body states the property the change guarantees, as its
+acceptance: a reviewer needs a bar to measure against. A bug you find and do not fix:
 `gh issue create --label bug --label <area>`, with placeholders for anything
 private. A security finding goes to the maintainer privately (SECURITY.md), never to a public issue.
 

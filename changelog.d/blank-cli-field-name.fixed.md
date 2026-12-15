@@ -1,0 +1,1 @@
+- Entry creation (including `add` from a file and bulk create) and updates reject empty or whitespace-only field names with `VALIDATION_FAILED` before writing the Markdown file. Updates also check names written as `metadata.field` (#2380).

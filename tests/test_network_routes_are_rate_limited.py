@@ -57,7 +57,6 @@ GIT_ROUTE_CEILING = 10
 _SESSION = "a session or account read/write against the local database, behind its own auth check"
 _ADMIN = "an admin-only user or invite-code operation against the local database"
 _AUTH_LIMITED = "rate limited by auth_rate_limit (per client and per username), not slowapi"
-_REDIRECT = "builds a redirect URL to GitHub; reaches no network itself (start route: #48)"
 _STATIC = "serves a fixed value or a bundled file"
 
 #: Operations outside /api with no slowapi limit, and why. Nothing here may
@@ -71,8 +70,6 @@ UNLIMITED = {
     "POST /auth/login": _AUTH_LIMITED,
     "POST /auth/logout": _SESSION,
     "GET /auth/me": _SESSION,
-    "GET /auth/github": _REDIRECT,
-    "GET /auth/github/connect": _REDIRECT,
     "DELETE /auth/github/connect": _SESSION,
     "GET /auth/api-keys": _SESSION,
     "POST /auth/api-keys": _SESSION,
