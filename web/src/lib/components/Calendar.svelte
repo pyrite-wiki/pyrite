@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { api } from '$lib/api/client';
 	import { kbStore } from '$lib/stores/kbs.svelte';
 
@@ -91,40 +92,45 @@
 
 	let calendarDays = $derived(getCalendarDays());
 
-	async function fetchNoteDates() {
-		const kb = kbStore.activeKB;
-		if (!kb) return;
-		const monthStr = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
+	let fetchSeq = 0;
+
+	async function fetchNoteDates(kb: string | null, year: number, month: number) {
+		const seq = ++fetchSeq;
+		if (!kb) {
+			noteDates = new Set();
+			return;
+		}
+		const monthStr = `${year}-${String(month + 1).padStart(2, '0')}`;
 		try {
 			const res = await api.getDailyDates(kb, monthStr);
+			if (seq !== fetchSeq) return;
 			noteDates = new Set(res.dates);
 		} catch {
+			if (seq !== fetchSeq) return;
 			noteDates = new Set();
 		}
 	}
 
 	// Fetch note dates when month changes or KB changes
 	$effect(() => {
-		// Access reactive deps
-		const _y = viewYear;
-		const _m = viewMonth;
-		const _kb = kbStore.activeKB;
-		fetchNoteDates();
+		fetchNoteDates(kbStore.activeKB, viewYear, viewMonth);
 	});
 
-	// When selectedDate changes, navigate calendar to that month
+	// When selectedDate changes, navigate calendar to that month without
+	// subscribing to viewYear/viewMonth (so manual prev/next navigation sticks).
 	$effect(() => {
-		if (selectedDate) {
-			const parts = selectedDate.split('-');
-			if (parts.length === 3) {
-				const y = parseInt(parts[0], 10);
-				const m = parseInt(parts[1], 10) - 1;
-				if (y !== viewYear || m !== viewMonth) {
-					viewYear = y;
-					viewMonth = m;
-				}
+		if (!selectedDate) return;
+		const parts = selectedDate.split('-');
+		if (parts.length !== 3) return;
+		const y = parseInt(parts[0], 10);
+		const m = parseInt(parts[1], 10) - 1;
+		if (Number.isNaN(y) || Number.isNaN(m)) return;
+		untrack(() => {
+			if (y !== viewYear || m !== viewMonth) {
+				viewYear = y;
+				viewMonth = m;
 			}
-		}
+		});
 	});
 </script>
 
