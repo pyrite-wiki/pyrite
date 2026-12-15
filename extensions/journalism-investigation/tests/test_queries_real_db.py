@@ -167,10 +167,10 @@ def test_sources_uses_obtained_date_fallback_and_never_emits_literal_none(tmp_pa
         svc.create_entry(
             KB,
             "doc-empty-date",
-            "Leaked Memo",
+            "Public Filing",
             "document_source",
             reliability="high",
-            classification="leaked",
+            classification="public",
             obtained_date="2024-03-15",
         )
         # DB row with SQL NULL date and metadata.obtained_date
