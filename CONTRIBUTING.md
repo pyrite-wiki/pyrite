@@ -645,6 +645,9 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
 - Use pytest fixtures for common setup (`tmp_kb`, isolated plugin registry);
   close any `PyriteDB` you open
 - Use `in` not `len` for registry assertions (see [testing standards](kb/standards/testing-standards.md))
+- If you isolate a test (a subprocess, a fresh registry, a reset) to get past state another
+  test leaked, file an issue for the leak and name it in the PR body. The isolation hides the
+  leak from everyone else; the issue is how it gets fixed.
 
 ### Guards
 
@@ -703,6 +706,15 @@ A public-interface change touches more than the code. When you change an MCP arg
 - the same option on the other surfaces (CLI, REST, MCP), or say in the PR why one surface differs;
 - a range, choice set, format, length or item count on the argument: declare it once as an `Arg` in `pyrite/arguments.py` (a per-surface value goes in the same entry, with `why`) and splat its adapter on each surface; `tests/test_argument_bounds_have_one_source.py` refuses a bound written on a surface (see `kb/maps/surfaces-and-output-contracts.md`, "Bounded arguments");
 - `docs/json-contracts.md`, when the change adds an error code or changes a response shape;
+- the prose that describes a REST route, when its status code or who may call it changes:
+  `docs/json-contracts.md` and `docs/web-ui.md`, not only the goldens;
+- the pins of a guard that lists reachable routes: tightening access on a route removes its
+  pin from `OUT_OF_GRANT_REACHED` (`tests/test_no_kb_text_without_a_read_grant.py`) in the
+  same PR. A stale pin there can fail only in the merge queue's interpreter, after PR CI
+  was green;
+- every other place the step is described, including the "MCP equivalent" lines in the
+  skills (`.claude/skills/`, `extensions/*/skills/`): when a CLI step changes shape, its
+  MCP line changes with it;
 - the goldens above, then read `git diff tests/characterization/goldens/`;
 - a `changelog.d/` fragment that names the new option;
 - `docs/configuration.md`, "Fixed bounds on untrusted input", when the change adds a parser or a size bound on untrusted input: add a row there, and say so in the changelog fragment.
@@ -801,15 +813,21 @@ test per command").
 An issue assigned to a maintainer is not open for contributors; pick one
 labelled `help wanted` or `good first issue`.
 
+An issue you file yourself and start coding minutes later has no groom, so
+nobody has written what done means. Before you code, write it in the issue:
+the property the fix guarantees and the test that proves it. That is the bar
+the review measures against.
+
 **Three open PRs until your first merge.** Until you have a merged PR here, please keep at most three pull requests open at a time. Get one through review first, then open more; each review teaches you what the next one needs. A fourth gets a pointer back here instead of a review until one of the others lands or closes.
 
 A claim with no PR after 5 days lapses. Two people on one issue is fine — the
 first PR that meets the acceptance criteria merges, and we credit the other
 in the changelog entry for the change.
 
-Before you start on an issue, search its open pull requests
-(`gh pr list --state open --search "<issue number>"`); if one exists, review
-it, extend it or comment there instead of opening another.
+Before you claim an issue, and again before you open a PR, search its open
+pull requests (`gh pr list --state open --search "<issue number>"`); if one
+exists, review it, extend it or comment there instead of opening another. A
+claim posted after a PR already exists makes a duplicate.
 
 A placeholder commit or file is not a claim, and we don't merge placeholders.
 
@@ -827,11 +845,15 @@ and "it's in a local commit" has cost a round trip more than once.
 3. Push; the pre-push hook runs the bounded set — core, pins, and changed tests (PR CI runs the suite minus untouched wide walks, and the merge queue runs the full suite; `--affected` runs import-affected tests locally)
 4. Open the PR against `dev` and fill in the template (`Fixes #N` for bugs).
    Open it as a **draft** right after your first push so CI starts; mark it
-   ready when you think it is done. From a fork, name the upstream:
+   ready when you think it is done. In the body, name any open PR that edits
+   the same files, so the reviewer can order the two. From a fork, name the upstream:
    `gh pr create --repo pyrite-wiki/pyrite --base dev --draft`. Review and
    merge are the maintainer's; you do not arm auto-merge. See "From a fork"
    below.
-5. Expect a first response **within 72 hours**. If you have heard nothing
+5. A PR open for days falls behind `dev`: merge `dev` into it before you ask
+   for another review. A guard added on `dev` after your base fails only once
+   the two are merged, so a green branch can still go red in the queue.
+6. Expect a first response **within 72 hours**. If you have heard nothing
    after that, comment on the PR — it is a lapse, not a verdict, and saying
    so is doing us a favour.
 
