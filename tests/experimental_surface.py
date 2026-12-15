@@ -404,6 +404,7 @@ NEVER_EXPERIMENTAL: dict[str, str] = {
     # -- output escaping and request forgery --
     "tests/test_clipper.py": ESCAPE,  # SSRF defence for the web clipper
     "tests/test_repo_error_disclosure.py": ESCAPE,  # no git stderr or server paths
+    "tests/test_git_error_disclosure.py": ESCAPE,  # GitService stderr sanitisation & classification
     "tests/test_spa_csp_headers.py": ESCAPE,
     "tests/test_web_clipper.py::*strips_scripts*": ESCAPE,
     # An error body carries the public message, never the raw exception.
