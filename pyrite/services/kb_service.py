@@ -5296,7 +5296,7 @@ class KBService:
         and ``EntryLoadError`` for a file its declared type cannot load."""
         try:
             read = self._claim_file(entry_id, kb_name)
-        except EntryUnreadableError:
+        except EntryLoadError:
             raise
         except (OSError, ValidationError, ValueError):  # FrontmatterError is one
             return None, None

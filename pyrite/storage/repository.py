@@ -1139,10 +1139,15 @@ class KBRepository:
         except ValueError:
             rel = file_path.name
 
-        if os_err is not None or os_why is not None:
+        if os_why is not None:
+            why_os: str | None = os_why
+        elif os_err is not None:
+            why_os = os_reason(os_err)
+        else:
+            why_os = None
+        if why_os is not None:
             if not allow_filename:
                 return None
-            why_os = os_why if os_why is not None else os_reason(os_err)
             cand: dict[str, object] = placed(
                 {
                     "path": None,
@@ -1376,7 +1381,7 @@ class KBRepository:
                     unreadable.append(diag)
 
         for yaml_file in self.list_collection_files():
-            if yaml_file in tried:
+            if yaml_file in tried or yaml_file.parent == self.path:
                 continue
             cap = []
             held, _why = self.read_id(yaml_file, _capture=cap)
