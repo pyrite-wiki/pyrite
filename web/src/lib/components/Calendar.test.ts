@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 
 // Mock API and kbStore before importing Calendar
@@ -16,6 +16,7 @@ import Calendar from './Calendar.svelte';
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	vi.clearAllMocks();
 });
 
@@ -48,58 +49,33 @@ describe('Calendar', () => {
 	});
 
 	it('clicking previous month button navigates back', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 2, 15, 12));
 		// Use empty selectedDate so the $effect does not reset the view month
 		render(Calendar, { props: { selectedDate: '', onselect: vi.fn() } });
-		const currentMonth = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-		expect(screen.getByText(currentMonth)).toBeInTheDocument();
+		expect(screen.getByText('March 2026')).toBeInTheDocument();
 		await fireEvent.click(screen.getByLabelText('Previous month'));
-		const prevDate = new Date();
-		prevDate.setMonth(prevDate.getMonth() - 1);
-		const prevMonth = prevDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 		await waitFor(() => {
-			expect(screen.getByText(prevMonth)).toBeInTheDocument();
+			expect(screen.getByText('February 2026')).toBeInTheDocument();
 		});
 	});
 
 	it('clicking next month button navigates forward', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 2, 15, 12));
 		render(Calendar, { props: { selectedDate: '', onselect: vi.fn() } });
-		const currentMonth = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-		expect(screen.getByText(currentMonth)).toBeInTheDocument();
+		expect(screen.getByText('March 2026')).toBeInTheDocument();
 		await fireEvent.click(screen.getByLabelText('Next month'));
-		const nextDate = new Date();
-		nextDate.setMonth(nextDate.getMonth() + 1);
-		const nextMonth = nextDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 		await waitFor(() => {
-			expect(screen.getByText(nextMonth)).toBeInTheDocument();
+			expect(screen.getByText('April 2026')).toBeInTheDocument();
 		});
 	});
 
 	it('from January clicking prev goes to December of previous year', async () => {
-		render(Calendar, { props: { selectedDate: '2026-01-15', onselect: vi.fn() } });
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 0, 15, 12));
+		render(Calendar, { props: { selectedDate: '', onselect: vi.fn() } });
 		expect(screen.getByText('January 2026')).toBeInTheDocument();
-		// Click prev twice: first click changes viewMonth, $effect resets it;
-		// We need to work around the $effect by checking the button calls onselect instead.
-		// Actually the $effect resets because it reads viewYear/viewMonth.
-		// Workaround: click prev, then immediately click prev again before effect settles.
-		// Better approach: render with empty selectedDate and navigate to January first.
-		cleanup();
-		// Start from current month with empty selectedDate
-		const { container } = render(Calendar, { props: { selectedDate: '', onselect: vi.fn() } });
-		// Navigate to January 2026 by clicking prev/next as needed from current month
-		// For simplicity, just test that the month label changes after clicking prev from current month
-		const now = new Date();
-		// Navigate forward until we reach February 2026 (then prev = January 2026, then prev = December 2025)
-		// This is fragile. Instead, just verify the wrapping logic by navigating from current month.
-		// Navigate backward enough to reach January, then one more for December.
-		const monthsToJan = now.getMonth(); // months from Jan to current (0-indexed)
-		const yearsBack = now.getFullYear() - 2026;
-		const totalBack = monthsToJan + yearsBack * 12;
-		for (let i = 0; i < totalBack; i++) {
-			await fireEvent.click(screen.getByLabelText('Previous month'));
-		}
-		await waitFor(() => {
-			expect(screen.getByText('January 2026')).toBeInTheDocument();
-		});
 		await fireEvent.click(screen.getByLabelText('Previous month'));
 		await waitFor(() => {
 			expect(screen.getByText('December 2025')).toBeInTheDocument();
@@ -107,19 +83,51 @@ describe('Calendar', () => {
 	});
 
 	it('from December clicking next goes to January of next year', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 11, 15, 12));
 		render(Calendar, { props: { selectedDate: '', onselect: vi.fn() } });
-		const now = new Date();
-		// Navigate forward to December 2026
-		const monthsToDec = 11 - now.getMonth() + (2026 - now.getFullYear()) * 12;
-		for (let i = 0; i < monthsToDec; i++) {
-			await fireEvent.click(screen.getByLabelText('Next month'));
-		}
+		expect(screen.getByText('December 2026')).toBeInTheDocument();
+		await fireEvent.click(screen.getByLabelText('Next month'));
+		await waitFor(() => {
+			expect(screen.getByText('January 2027')).toBeInTheDocument();
+		});
+	});
+
+	it('navigates cleanly on 2026-12-31 without month-end rollover', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2026, 11, 31, 12));
+		render(Calendar, { props: { selectedDate: '', onselect: vi.fn() } });
+		expect(screen.getByText('December 2026')).toBeInTheDocument();
+		await fireEvent.click(screen.getByLabelText('Previous month'));
+		await waitFor(() => {
+			expect(screen.getByText('November 2026')).toBeInTheDocument();
+		});
+		await fireEvent.click(screen.getByLabelText('Next month'));
 		await waitFor(() => {
 			expect(screen.getByText('December 2026')).toBeInTheDocument();
 		});
 		await fireEvent.click(screen.getByLabelText('Next month'));
 		await waitFor(() => {
 			expect(screen.getByText('January 2027')).toBeInTheDocument();
+		});
+	});
+
+	it('navigates cleanly on 2027-01-31 without day-of-month rollover into March', async () => {
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(new Date(2027, 0, 31, 12));
+		render(Calendar, { props: { selectedDate: '', onselect: vi.fn() } });
+		expect(screen.getByText('January 2027')).toBeInTheDocument();
+		await fireEvent.click(screen.getByLabelText('Next month'));
+		await waitFor(() => {
+			expect(screen.getByText('February 2027')).toBeInTheDocument();
+		});
+		await fireEvent.click(screen.getByLabelText('Previous month'));
+		await waitFor(() => {
+			expect(screen.getByText('January 2027')).toBeInTheDocument();
+		});
+		await fireEvent.click(screen.getByLabelText('Previous month'));
+		await waitFor(() => {
+			expect(screen.getByText('December 2026')).toBeInTheDocument();
 		});
 	});
 
