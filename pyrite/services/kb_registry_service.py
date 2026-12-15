@@ -209,31 +209,42 @@ class KBRegistryService:
         KBs removed from config.yaml become user-managed without losing data.
         Returns the number of KBs seeded from the current config.
         """
-        from sqlalchemy import update
+        import sqlite3
 
+        from sqlalchemy import update
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from ..storage.errors import storage_error_from
         from ..storage.models import KB
 
-        count = 0
-        for kb in self.config.knowledge_bases:
-            self.db.register_kb(
-                name=kb.name,
-                kb_type=kb.kb_type,
-                path=str(kb.path),
-                description=kb.description,
-                source="config",
-                default_role=self._seeded_default_role(kb),
-            )
-            count += 1
+        try:
+            count = 0
+            for kb in self.config.knowledge_bases:
+                self.db.register_kb(
+                    name=kb.name,
+                    kb_type=kb.kb_type,
+                    path=str(kb.path),
+                    description=kb.description,
+                    source="config",
+                    default_role=self._seeded_default_role(kb),
+                )
+                count += 1
 
-        config_names = [kb.name for kb in self.config.knowledge_bases]
-        self.db.session.execute(
-            update(KB)
-            .where(KB.source == "config", KB.name.not_in(config_names))
-            .values(source="user")
-        )
-        self.db.session.commit()
-        self.db.merge_registered_kbs(self.config)
-        return count
+            config_names = [kb.name for kb in self.config.knowledge_bases]
+            self.db.session.execute(
+                update(KB)
+                .where(KB.source == "config", KB.name.not_in(config_names))
+                .values(source="user")
+            )
+            self.db.session.commit()
+            self.db.merge_registered_kbs(self.config)
+            return count
+        except (sqlite3.Error, SQLAlchemyError) as exc:
+            try:
+                self.db.session.rollback()
+            except (sqlite3.Error, SQLAlchemyError):
+                logger.debug("Session rollback failed after registry seed error", exc_info=True)
+            raise storage_error_from(exc, "Syncing KB registry with index failed") from exc
 
     def _seeded_default_role(self, kb: KBConfig) -> str | None:
         """The ``default_role`` the seed stores for config.yaml KB `kb`: the

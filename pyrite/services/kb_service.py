@@ -5681,7 +5681,14 @@ class KBService:
 
     def index_kb(self, kb_name: str) -> int:
         """Index one KB from its files; returns the entry count (``IndexManager.index_kb``)."""
-        return self._index_mgr.index_kb(kb_name)
+        import sqlite3
+
+        from ..storage.errors import storage_error_from
+
+        try:
+            return self._index_mgr.index_kb(kb_name)
+        except sqlite3.Error as exc:
+            raise storage_error_from(exc, f"Indexing KB '{kb_name}' failed") from exc
 
     def check_index_health(self, kb_name: str | None = None) -> dict[str, Any]:
         """Compare the index with the files (``IndexManager.check_health``)."""
@@ -5694,8 +5701,15 @@ class KBService:
 
         Scoped to ``kb_name``, or to the KBs ``kb_names`` lists, when given.
         """
+        import sqlite3
+
+        from ..storage.errors import storage_error_from
+
         scope = kb_names if kb_names is not None else ([kb_name] if kb_name else None)
-        stale = self._index_mgr.check_staleness(scope)
+        try:
+            stale = self._index_mgr.check_staleness(scope)
+        except sqlite3.Error as exc:
+            raise storage_error_from(exc, "Checking index staleness failed") from exc
         return [s["kb"] for s in stale]
 
     def get_index_stats(self) -> dict[str, Any]:
