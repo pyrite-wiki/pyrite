@@ -21,8 +21,12 @@ through `gh api`, and prints:
   Size:" line setup-uv writes to its log: per run, legs are read until one
   restored a cache, and the legs that restored none are counted.
 
-`--class` keeps one run class; `--run ID` (repeatable) reads those runs instead
-of listing. Every `gh` call is bounded by `--timeout`; a failed or hung call
+`--class` keeps one run class, and is applied before `--limit` (`--limit 30 --class
+backend-3.12` reads 30 backend runs); `--run ID` (repeatable) reads those runs instead
+of listing. Job logs contain terminal escape bytes, which gh 2.103+ refuses to print without
+`--allow-escape-sequences` and older gh has no flag for: the flag is sent only once gh
+has refused, and the escapes are stripped before a log is parsed. Every `gh` call is
+bounded by `--timeout`; a failed or hung call
 exits 2 and names the endpoint (a rate limit says so in gh's own message).
 """
 
@@ -42,6 +46,18 @@ from datetime import datetime
 PER_PAGE = 100
 _LEG = re.compile(r"^(?P<base>.+ \((?P<py>\d+\.\d+)), \d+\)$")
 _CACHE_SIZE = re.compile(r"Cache Size: ~?\d+ MB \((\d+) B\)")
+_ESCAPE_FLAG = "--allow-escape-sequences"
+# CSI (colours, cursor moves), OSC (titles, links; ended by BEL or ST), then any
+# other ESC plus one character.
+_ESCAPES = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_0-9=>]"
+)
+
+
+def strip_escapes(text: str) -> str:
+    """`text` without terminal escape sequences, so a colour code inside a line
+    (setup-uv writes "Cache Size:" amid them) cannot hide it from a regex."""
+    return _ESCAPES.sub("", text)
 
 
 class ApiError(Exception):
@@ -87,13 +103,24 @@ def _seconds(start: str | None, end: str | None) -> float | None:
 class Api:
     def __init__(self, repo: str, timeout: float):
         self.repo, self.timeout = repo, timeout
+        self._escapes_refused = False
 
-    def _gh(self, path: str) -> str:
-        cmd = ["gh", "api", path]
+    def _run(self, path: str, flags: list[str]) -> subprocess.CompletedProcess:
+        cmd = ["gh", "api", *flags, path]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout)
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout)
         except subprocess.TimeoutExpired:
             raise ApiError(f"gh api {path}: timed out after {self.timeout:g} s") from None
+
+    def _gh(self, path: str) -> str:
+        """One `gh api` GET. gh 2.103+ refuses a response with terminal escape bytes
+        (job logs have them) unless `--allow-escape-sequences` is passed; older gh
+        has no such flag and prints them. So the flag is sent only after gh said it
+        refused, and then on every later call."""
+        proc = self._run(path, [_ESCAPE_FLAG] if self._escapes_refused else [])
+        if proc.returncode != 0 and "escape sequences" in proc.stderr and not self._escapes_refused:
+            self._escapes_refused = True
+            proc = self._run(path, [_ESCAPE_FLAG])
         if proc.returncode != 0:
             raise ApiError(f"gh api {path}: {proc.stderr.strip() or f'exit {proc.returncode}'}")
         return proc.stdout
@@ -102,36 +129,37 @@ class Api:
         return json.loads(self._gh(path))
 
     def text(self, path: str) -> str:
-        return self._gh(path)
+        return strip_escapes(self._gh(path))
 
-    def pages(self, path: str, key: str, want=lambda item: True, limit: int | None = None):
+    def iter_pages(self, path: str, key: str):
         """Every item under `key`, page by page, until `total_count` is read.
 
-        A short page is not the end: the server may cap per_page below what was asked.
+        Lazy: a caller that stops early fetches no further page. A short page is
+        not the end: the server may cap per_page below what was asked.
         """
         sep = "&" if "?" in path else "?"
-        kept, seen, page = [], 0, 1
+        seen, page = 0, 1
         while True:
             body = self.get(f"{path}{sep}per_page={PER_PAGE}&page={page}")
             items = body.get(key) or []
             seen += len(items)
-            for item in items:
-                if want(item):
-                    kept.append(item)
-                    if limit is not None and len(kept) >= limit:
-                        return kept
+            yield from items
             if not items or seen >= body.get("total_count", 0):
-                return kept
+                return
             page += 1
 
-    def runs(self, workflow: str, event: str | None, branch: str | None, limit: int) -> list[dict]:
+    def pages(self, path: str, key: str) -> list[dict]:
+        return list(self.iter_pages(path, key))
+
+    def runs(self, workflow: str, event: str | None, branch: str | None):
+        """Completed, non-cancelled runs of `workflow`, newest first (lazy)."""
         query = ["status=completed"]
         if event:
             query.append(f"event={event}")
         if branch:
             query.append(f"branch={branch}")
         path = f"repos/{self.repo}/actions/workflows/{workflow}/runs?{'&'.join(query)}"
-        return self.pages(path, "workflow_runs", want=_counted, limit=limit)
+        return (r for r in self.iter_pages(path, "workflow_runs") if _counted(r))
 
     def run(self, run_id: int) -> dict:
         return self.get(f"repos/{self.repo}/actions/runs/{run_id}")
@@ -255,13 +283,22 @@ def main(argv: list[str] | None = None) -> int:
 
     api = Api(args.repo, args.timeout)
     try:
+        runs = []
         if args.run:
-            listed = [api.run(r) for r in args.run]
+            candidates = (api.run(r) for r in args.run)
         else:
-            listed = api.runs(args.workflow, args.event, args.branch, args.limit)
-        runs = [(r, api.jobs(r["id"])) for r in listed if _counted(r)]
-        if args.cls:
-            runs = [(r, j) for r, j in runs if run_class(j) == args.cls]
+            candidates = api.runs(args.workflow, args.event, args.branch)
+        for r in candidates:
+            if not _counted(r):
+                continue
+            jobs = api.jobs(r["id"])
+            # --class first, then --limit: `--limit 30 --class backend-3.12` is 30
+            # backend runs, however many other runs sit between them.
+            if args.cls and run_class(jobs) != args.cls:
+                continue
+            runs.append((r, jobs))
+            if not args.run and len(runs) >= args.limit:
+                break
         print("\n".join(report(runs, args, api)))
     except ApiError as exc:
         print(f"ci_timing: {exc}", file=sys.stderr)

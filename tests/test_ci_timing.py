@@ -128,26 +128,53 @@ JOBS = {
     7: [_job("test (3.12, 1)", 13, 20, 400, conclusion="failure", job_id=70)],
 }
 
+# A real job log, as setup-uv and pytest write it: ANSI colour codes, even inside
+# the line the script parses ("Cache Size: ..."), and an OSC title sequence.
+ESC = "\x1b"
 LOG = (
-    "2026-12-15T09:28:58.4Z Trying to restore cache from GitHub Actions cache with key: k\n"
-    "2026-12-15T09:29:25.1Z Cache Size: ~2781 MB (2916160790 B)\n"
-    "2026-12-15T09:29:52.1Z Cache restored successfully\n"
+    f"2026-12-15T09:28:58.4Z {ESC}[36;1mTrying to restore cache{ESC}[0m from key: k\n"
+    f"2026-12-15T09:29:25.1Z {ESC}[1mCache Size: {ESC}[32m~2781 MB{ESC}[0m (2916160790 B)\n"
+    f"2026-12-15T09:29:30.0Z {ESC}]0;uv{chr(7)}{ESC}[2K{ESC}[1GCache restored successfully\n"
 )
+ESCAPE_REFUSAL = (
+    "the response contains terminal escape sequences; "
+    "pass --allow-escape-sequences to output it anyway"
+)
+FLAG = "--allow-escape-sequences"
 
 
 class FakeGh:
-    """Serves the fixtures as `gh api` would, page by page."""
+    """Serves the fixtures as `gh api` would, page by page.
 
-    def __init__(self, runs=RUNS, jobs=JOBS, per_page_cap=None, fail=None, logs=None):
+    `version` is which gh the contributor runs:
+    - "new" (gh 2.103+): refuses a response that contains terminal escape bytes
+      (exit 1, empty stdout) unless `--allow-escape-sequences` is passed;
+    - "old": has no such flag (passing it is an unknown-flag error, exit 1) and
+      prints the bytes as they are.
+    Job logs carry escape bytes, as real ones do; JSON bodies escape them.
+    """
+
+    def __init__(
+        self, runs=RUNS, jobs=JOBS, per_page_cap=None, fail=None, logs=None, version="new"
+    ):
         self.runs, self.jobs, self.cap, self.fail = runs, jobs, per_page_cap, fail
         self.logs = logs or {}
+        self.version = version
         self.calls: list[str] = []
+        self.flagged: list[str] = []  # the paths a call passed the flag for
 
     def __call__(self, cmd, **kwargs):
         assert cmd[:2] == ["gh", "api"], cmd
         assert kwargs.get("timeout"), "every gh call must be bounded by a timeout"
-        path = cmd[-1]
+        path, flags = cmd[-1], cmd[2:-1]
+        assert set(flags) <= {FLAG}, f"unexpected gh flags {flags}"
         self.calls.append(path)
+        if FLAG in flags:
+            self.flagged.append(path)
+            if self.version == "old":
+                return subprocess.CompletedProcess(
+                    cmd, 1, stdout="", stderr=f"unknown flag: {FLAG}"
+                )
         if self.fail == "timeout":
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
         if self.fail == "rate":
@@ -171,6 +198,8 @@ class FakeGh:
             jobs = self.jobs[run_id]
             chunk = jobs[(page - 1) * per_page : page * per_page]
             out = json.dumps({"total_count": len(jobs), "jobs": chunk})
+        if self.version == "new" and ESC in out and FLAG not in flags:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=ESCAPE_REFUSAL)
         return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
 
 
@@ -276,7 +305,7 @@ class TestTheReport:
         )
         assert "uv cache restored: n=4 median=2781 MB" in out.out, out.out
         # One log per run, from the first matching job, not one per leg.
-        assert sum("/logs" in c for c in fake.calls) == 4
+        assert len({c for c in fake.calls if "/logs" in c}) == 4  # distinct logs, retry aside
         assert "0 legs restored none" in out.out, out.out
 
     def test_a_leg_that_missed_the_cache_is_counted_not_measured(self, ct, monkeypatch, capsys):
@@ -303,12 +332,95 @@ class TestTheReport:
         # Run 1 reads its second leg (job 12) as well; runs 2, 3 and 7 stop at the first.
         assert "uv cache restored: n=4 median=2781 MB" in out.out, out.out
         assert "1 legs restored none" in out.out, out.out
-        assert sum("/logs" in c for c in fake.calls) == 5
+        assert len({c for c in fake.calls if "/logs" in c}) == 5
+
+    def test_cache_size_survives_escape_bytes_inside_the_line(self, ct, monkeypatch, capsys):
+        # Same size on gh 2.103+ (which refuses the log without the flag) and on a
+        # gh that has no such flag, and the colour codes inside "Cache Size:" do
+        # not hide it from the parser.
+        sizes = {}
+        for version in ("new", "old"):
+            fake = FakeGh(version=version)
+            code, out = _main(
+                ct,
+                monkeypatch,
+                capsys,
+                fake,
+                "--run",
+                "1",
+                "--cache-size",
+                "--job",
+                "test (3.12, *)",
+            )
+            assert code == 0, (version, out.err)
+            sizes[version] = next(ln for ln in out.out.splitlines() if "uv cache" in ln)
+            assert "n=1 median=2781 MB" in sizes[version], (version, out.out)
+        assert sizes["new"] == sizes["old"]
+
+    def test_the_flag_is_sent_only_after_gh_refuses(self, ct, monkeypatch, capsys):
+        # An old gh would fail on the flag, so it must never be sent first.
+        old = FakeGh(version="old")
+        _main(ct, monkeypatch, capsys, old, "--run", "1", "--cache-size", "--job", "test (3.12, *)")
+        assert old.flagged == [], old.flagged
+        new = FakeGh(version="new")
+        _main(ct, monkeypatch, capsys, new, "--run", "1", "--cache-size", "--job", "test (3.12, *)")
+        assert [p for p in new.flagged if "/logs" not in p] == [], "only the log needs the flag"
+        assert any("/logs" in p for p in new.flagged), new.calls
+
+    @pytest.mark.control(reason="a refused log was already exit 2 before the retry existed")
+    def test_a_gh_that_refuses_the_flag_too_is_a_clear_error(self, ct, monkeypatch, capsys):
+        # A gh that refuses escape bytes and also rejects the flag cannot read the log:
+        # exit 2, naming the endpoint, not a traceback.
+        class Stuck(FakeGh):
+            def __call__(self, cmd, **kwargs):
+                if "/logs" in cmd[-1]:
+                    return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=ESCAPE_REFUSAL)
+                return super().__call__(cmd, **kwargs)
+
+        code, out = _main(
+            ct,
+            monkeypatch,
+            capsys,
+            Stuck(),
+            "--run",
+            "1",
+            "--cache-size",
+            "--job",
+            "test (3.12, *)",
+        )
+        assert code == 2 and "/logs" in out.err, out.err
+
+    def test_strip_escapes_removes_csi_osc_and_lone_escapes(self, ct):
+        assert ct.strip_escapes(LOG).count(ESC) == 0
+        assert ct.strip_escapes(f"a{ESC}[31;1mb{ESC}[0mc") == "abc"
+        assert ct.strip_escapes(f"a{ESC}]0;title{chr(7)}b") == "ab"
+        assert ct.strip_escapes(f"a{ESC}]8;;http://x{ESC}\\b") == "ab"
+        assert ct.strip_escapes(f"a{ESC}7b") == "ab"
+        assert ct.strip_escapes("plain\ttext\n") == "plain\ttext\n"
 
     def test_limit_counts_runs_that_are_not_cancelled(self, ct, monkeypatch, capsys):
         _, out = _main(ct, monkeypatch, capsys, FakeGh(), "--limit", "2")
         assert "2 runs" in out.out
         assert "median=750" in out.out  # runs 1 and 2: 700 and 800
+
+    def test_class_is_applied_before_limit(self, ct, monkeypatch, capsys):
+        # Listed newest first: infra, backend, docs, backend, backend. `--limit 2
+        # --class backend-3.12` is the two latest backend runs (ids 1 and 2, gates
+        # 700 and 800 s), not the backend runs among the two latest.
+        runs = [_run(4), _run(1), _run(5), _run(2), _run(3)]
+        code, out = _main(
+            ct,
+            monkeypatch,
+            capsys,
+            FakeGh(runs=runs),
+            "--limit",
+            "2",
+            "--class",
+            "backend-3.12",
+        )
+        assert code == 0, out.err
+        assert "2 runs (0 without a gate job)" in out.out, out.out
+        assert "n=2 median=750 p90=800" in out.out, out.out
 
     def test_run_ids_select_runs_directly(self, ct, monkeypatch, capsys):
         fake = FakeGh()
