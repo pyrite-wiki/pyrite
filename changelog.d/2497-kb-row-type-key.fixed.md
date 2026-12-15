@@ -1,0 +1,1 @@
+A `knowledge_bases` row key Pyrite does not read, such as `type:` written for `kb_type:`, is now named in a warning in every config, trusted or repo-local, with the key it was probably meant to be (#2497). A repo-local config's warnings also say which of the two reasons applies: a key it may not set, or a path outside its tree.
