@@ -63,11 +63,10 @@ from typing import Any, NoReturn
 
 import typer
 from rich.console import Console
-from rich.text import Text
 
 from ..utils.atomic_write import atomic_write_text
 from ..utils.errors import cli_error
-from .output import cli_console, format_output, validate_output_format
+from .output import cli_console, emit, format_output, literal, validate_output_format
 
 SERVER_NAME = "pyrite"
 CLAUDE_CODE = "claude-code"
@@ -1236,7 +1235,7 @@ def _explicit_config_env() -> dict[str, str]:
 def _print_safe_text(out: Console, text: str) -> None:
     # JSON may contain lone surrogates; terminals may not support all Unicode.
     safe = text.encode(out.encoding, errors="backslashreplace").decode(out.encoding)
-    out.print(Text(safe))
+    out.print(literal(safe))
 
 
 def _print_report(out: Console, report: dict) -> None:
@@ -1564,6 +1563,6 @@ def mcp_setup(
     if fmt == "rich":
         _print_report(cli_console(highlight=False), report)
     else:
-        typer.echo(format_output(report, fmt))
+        emit(format_output(report, fmt), fmt)
     if not report["ok"]:
         raise typer.Exit(1)

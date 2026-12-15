@@ -163,9 +163,20 @@ class TestCommitKB:
         kb_cfg.read_only = False
         kb_cfg.path = Path("/fake/kb")
         mock_config.require_kb.return_value = kb_cfg
-        mock_git_svc.is_git_repo.return_value = False
+        mock_git_svc.in_repository.return_value = False
 
         with pytest.raises(PyriteError, match="not in a git repository"):
+            export_svc.commit_kb("test", "msg")
+
+    @patch("pyrite.services.git_service.GitService")
+    def test_raises_when_git_check_is_inconclusive(self, mock_git_svc, export_svc, mock_config):
+        kb_cfg = MagicMock()
+        kb_cfg.read_only = False
+        kb_cfg.path = Path("/fake/kb")
+        mock_config.require_kb.return_value = kb_cfg
+        mock_git_svc.in_repository.return_value = None
+
+        with pytest.raises(PyriteError, match="Could not check"):
             export_svc.commit_kb("test", "msg")
 
 

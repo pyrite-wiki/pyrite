@@ -68,7 +68,7 @@ def test_task_status_alias_warns_on_stderr_but_keeps_stdout_clean(task_cli_env):
     data = json.loads(result.stdout)  # stdout must be pure JSON
     assert data["id"] == task_cli_env["task_id"]
     warning = " ".join(result.stderr.split())
-    assert "`task status` is deprecated and will be removed in 0.27" in warning
+    assert "`task status` is deprecated and will be removed in 0.28" in warning
     assert "use `task get` instead" in warning
 
 

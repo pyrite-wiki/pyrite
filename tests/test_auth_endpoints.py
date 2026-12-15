@@ -126,6 +126,38 @@ class TestRegisterEndpoint:
         )
         assert r.status_code == 400
 
+    @pytest.mark.parametrize("password", ["a" * 73, "é" * 37])
+    def test_register_rejects_password_over_72_utf8_bytes(self, auth_client, password):
+        """Passwords exceeding bcrypt's 72-byte UTF-8 limit get a clear 400
+        refusal instead of an internal bcrypt ValueError."""
+        r = auth_client.post(
+            "/auth/register",
+            json={"username": "longpwuser", "password": password},
+        )
+        assert r.status_code == 400
+        detail = r.json()["detail"]
+        assert "72" in detail
+        assert "Internal error" not in detail
+
+    def test_login_with_password_over_72_bytes_returns_401(self, tmpdir):
+        """Oversized login passwords fail cleanly with RefusedValueError / 401
+        (both existing and unknown usernames) instead of raising bcrypt 5.0's
+        raw ValueError."""
+        from pyrite.exceptions import RefusedValueError
+        from pyrite.services.auth_service import AuthService
+
+        client, config, db = _make_client(tmpdir)
+        svc = AuthService(db, config.settings.auth)
+        for username in ("root", "no-such-user"):
+            with pytest.raises(RefusedValueError, match="Invalid username or password"):
+                svc.login(username, "a" * 73)
+            r = client.post(
+                "/auth/login",
+                json={"username": username, "password": "a" * 73},
+            )
+            assert r.status_code == 401, (username, r.text)
+            assert "Invalid username or password" in r.json()["detail"]
+
     @pytest.mark.control(
         reason="pins behaviour dev already had (only the registration call, "
         "not the auto-login, is inside try/except ValueError); an earlier "
@@ -306,6 +338,44 @@ class TestOAuthEndpoints:
     def test_github_not_configured(self, auth_client):
         r = auth_client.get("/auth/github")
         assert r.status_code == 404
+
+    def test_github_oauth_start_is_rate_limited(self, tmpdir):
+        """GET /auth/github and /auth/github/connect enforce slowapi rate limits
+        so repeated start requests cannot flood the oauth_state table."""
+        from pyrite.server.api import limiter
+
+        providers = {
+            "github": OAuthProviderConfig(
+                client_id="test-client-id",
+                client_secret="test-client-secret",
+            )
+        }
+        client, _config, db = _make_client(tmpdir, providers=providers)
+        limiter.reset()
+        try:
+            for _ in range(20):
+                r = client.get("/auth/github", follow_redirects=False)
+                assert r.status_code == 302
+            before = db.execute_sql("SELECT COUNT(*) AS n FROM oauth_state")[0]["n"]
+            blocked = client.get("/auth/github", follow_redirects=False)
+            assert blocked.status_code == 429
+            after = db.execute_sql("SELECT COUNT(*) AS n FROM oauth_state")[0]["n"]
+            assert after == before
+
+            # Also verify /auth/github/connect enforces its rate limit for a signed-in user.
+            login = client.post("/auth/login", json={"username": "root", "password": "rootpass123"})
+            assert login.status_code == 200
+            limiter.reset()
+            for _ in range(20):
+                r = client.get("/auth/github/connect", follow_redirects=False)
+                assert r.status_code == 302
+            before_connect = db.execute_sql("SELECT COUNT(*) AS n FROM oauth_state")[0]["n"]
+            blocked_connect = client.get("/auth/github/connect", follow_redirects=False)
+            assert blocked_connect.status_code == 429
+            after_connect = db.execute_sql("SELECT COUNT(*) AS n FROM oauth_state")[0]["n"]
+            assert after_connect == before_connect
+        finally:
+            limiter.reset()
 
     def test_callback_invalid_state(self, oauth_client):
         r = oauth_client.get(

@@ -29,7 +29,6 @@ SERVICES = "pyrite.services"
 
 # "pyrite/storage/x.py:LINE" -> the ticket that removes the import. Never grow.
 ALLOWLIST: dict[str, str] = {}
-ALLOWLIST_SIZE = 0
 
 _SELF_TEST = pytest.mark.control(
     reason="tests the rule's own scanner and list bookkeeping, added with it: "
@@ -74,14 +73,12 @@ def test_storage_never_imports_services():
 def test_allowlist_entries_are_live():
     found = set(scan_storage())
     stale = sorted(k for k in ALLOWLIST if k not in found)
-    assert not stale, "delete these entries (and lower ALLOWLIST_SIZE):\n  " + "\n  ".join(stale)
+    assert not stale, "delete these entries:\n  " + "\n  ".join(stale)
 
 
 @_SELF_TEST
 def test_the_allowlist_only_shrinks():
-    assert len(ALLOWLIST) == ALLOWLIST_SIZE
-    assert ALLOWLIST_SIZE <= 0, "ALLOWLIST_SIZE starts at 0 and only goes down"
-    assert all(v.strip() for v in ALLOWLIST.values())
+    assert ALLOWLIST == {}, "the list must stay empty; fix a new import, never list it"
 
 
 @_SELF_TEST

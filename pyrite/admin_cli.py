@@ -8,11 +8,15 @@ For write operations: pyrite
 For read-only operations: pyrite-read
 """
 
+import secrets
 from pathlib import Path
 
 import typer
+from rich.console import Console
+from typer.core import TyperCommand
 
-from pyrite.cli.output import cli_console, path_line
+from pyrite.cli.outcome import Outcome
+from pyrite.cli.output import OUTPUT_FORMAT, cli_console, literal, markup_line, path_line
 
 from .cli.context import require_kb
 from .config import (
@@ -24,6 +28,7 @@ from .config import (
     save_config,
 )
 from .logging import configure_entry_point_logging, logging_epilog
+from .services.access_policy import ROLES
 from .utils.errors import PyriteCLIGroup, cli_error, exit_unless_whole
 
 app = typer.Typer(
@@ -58,6 +63,7 @@ repo_app = typer.Typer(help="Repository collaboration")
 auth_app = typer.Typer(help="Authentication (GitHub OAuth)")
 config_app = typer.Typer(help="Configuration management")
 user_app = typer.Typer(help="Web users (auth-enabled servers)")
+api_key_app = typer.Typer(help="API keys for this server's config")
 
 app.add_typer(kb_app, name="kb")
 app.add_typer(index_app, name="index")
@@ -65,6 +71,7 @@ app.add_typer(repo_app, name="repo")
 app.add_typer(auth_app, name="auth")
 app.add_typer(config_app, name="config")
 app.add_typer(user_app, name="user")
+app.add_typer(api_key_app, name="api-key")
 
 
 # =============================================================================
@@ -108,6 +115,15 @@ def kb_add(
     path = path.expanduser().resolve()
     kb_name = name or path.name
 
+    from .exceptions import InvalidKBNameError
+    from .services.kb_names import refuse_non_plain_kb_name
+
+    try:
+        refuse_non_plain_kb_name(kb_name)
+    except InvalidKBNameError as exc:
+        console.print(markup_line("[red]Error:[/red] {}", exc))
+        raise typer.Exit(1) from None
+
     if config.get_kb(kb_name):
         console.print(f"[red]Error:[/red] KB '{kb_name}' already exists")
         raise typer.Exit(1)
@@ -146,17 +162,24 @@ def kb_discover(path: Path = typer.Argument(".", help="Path to search")):
 
     discovered = auto_discover_kbs([path])
 
+    from .exceptions import InvalidKBNameError
+    from .services.kb_names import refuse_non_plain_kb_name
+
     if not discovered:
         console.print("[yellow]No KBs found.[/yellow]")
         return
 
     for kb in discovered:
-        if not config.get_kb(kb.name):
-            config.add_kb(kb)
-            console.print(f"  [green]Discovered:[/green] {kb.name} ({kb.kb_type})")
-        else:
+        if config.get_kb(kb.name):
             console.print(f"  [dim]Already registered:[/dim] {kb.name}")
-
+            continue
+        try:
+            refuse_non_plain_kb_name(kb.name)
+        except InvalidKBNameError as exc:
+            console.print(markup_line("  [yellow]Not registered:[/yellow] {}", exc))
+            continue
+        config.add_kb(kb)
+        console.print(f"  [green]Discovered:[/green] {kb.name} ({kb.kb_type})")
     save_config(config)
 
 
@@ -383,19 +406,23 @@ def repo_subscribe(
 ):
     """Subscribe to a remote repository."""
     from .cli.context import index_db_context
+    from .cli.repo_commands import refuse_registration
     from .services.repo_service import RepoService
 
     config = load_config()
     with index_db_context(config) as db:
         svc = RepoService(config, db)
         result = svc.subscribe(url, name=name, branch=branch)
-        console.print(f"[green]Subscribed:[/green] {result['name']}")
+    if not result.get("success"):
+        refuse_registration(result, "SUBSCRIBE_FAILED")
+    console.print(markup_line("[green]Subscribed:[/green] {}", result["repo"]))
 
 
 @repo_app.command("fork")
 def repo_fork(url: str = typer.Argument(..., help="GitHub repo URL to fork")):
     """Fork a GitHub repository and clone locally."""
     from .cli.context import index_db_context
+    from .cli.repo_commands import refuse_registration
     from .services.repo_service import RepoService
 
     config = load_config()
@@ -403,8 +430,8 @@ def repo_fork(url: str = typer.Argument(..., help="GitHub repo URL to fork")):
         svc = RepoService(config, db)
         result = svc.fork_and_subscribe(url)
     if not result.get("success"):
-        cli_error(result.get("error", "Fork failed"), error_code="FORK_FAILED")
-    console.print(f"[green]Forked and cloned:[/green] {result['repo']}")
+        refuse_registration(result, "FORK_FAILED")
+    console.print(markup_line("[green]Forked and cloned:[/green] {}", result["repo"]))
 
 
 @repo_app.command("sync")
@@ -496,13 +523,22 @@ def repo_add(
     config.add_repo(repo)
 
     if discover and path.exists():
+        from .exceptions import InvalidKBNameError
+        from .services.kb_names import refuse_non_plain_kb_name
+
         discovered = auto_discover_kbs([path])
         for kb in discovered:
-            if not config.get_kb(kb.name):
-                kb.repo = repo_name
-                kb.repo_subpath = str(kb.path.relative_to(path))
-                config.add_kb(kb)
-                console.print(f"  [green]Discovered KB:[/green] {kb.name} ({kb.kb_type})")
+            if config.get_kb(kb.name):
+                continue
+            try:
+                refuse_non_plain_kb_name(kb.name)
+            except InvalidKBNameError as exc:
+                console.print(markup_line("  [yellow]Not registered:[/yellow] {}", exc))
+                continue
+            kb.repo = repo_name
+            kb.repo_subpath = str(kb.path.relative_to(path))
+            config.add_kb(kb)
+            console.print(f"  [green]Discovered KB:[/green] {kb.name} ({kb.kb_type})")
 
     save_config(config)
     console.print(f"[green]Added repository:[/green] {repo_name}")
@@ -748,6 +784,83 @@ def user_create(
             console.print(f"[red]Error:[/red] {e}")
             raise typer.Exit(1) from None
     console.print(f"[green]Created user[/green] {user['username']} (role: {user['role']})")
+
+
+# =============================================================================
+# API keys
+# =============================================================================
+
+
+class _ApiKeyCreateCommand(TyperCommand):
+    """`api-key create`, refusing a role outside the ladder while click parses.
+
+    The refusal is a usage error (``USAGE_ERROR``, exit 2) before a key is
+    generated. It is checked here, not in a parameter callback (which runs
+    unwatched by the Outcome root) or a ``parser=`` (a type the numeric-range
+    guard cannot classify), so `--role` stays a plain text option, as on
+    `user create`.
+    """
+
+    def parse_args(self, ctx, args):
+        rest = super().parse_args(ctx, args)
+        role = ctx.params.get("role")
+        if role not in ROLES:
+            raise typer.BadParameter(
+                f"{role!r} is not one of {', '.join(ROLES)}",
+                ctx=ctx,
+                param_hint="'--role' / '-r'",
+            )
+        return rest
+
+
+def _api_key_entry_yaml(data: dict) -> str:
+    """The `api_keys:` list item for a key, dumped as YAML.
+
+    Dumped rather than formatted so a label holding `#`, `:` or quotes
+    reads back as the same string instead of a comment or a mapping.
+    """
+    import yaml
+
+    entry = {"key_hash": data["key_hash"], "role": data["role"], "label": data["label"]}
+    return yaml.safe_dump([entry], sort_keys=False, allow_unicode=True)
+
+
+@api_key_app.command("create", cls=_ApiKeyCreateCommand)
+def api_key_create(
+    role: str = typer.Option(
+        "read",
+        "--role",
+        "-r",
+        metavar="[" + "|".join(ROLES) + "]",
+        help="Role granted to the key: read, write or admin",
+    ),
+    label: str = typer.Option("", "--label", help="Label stored beside the key"),
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
+    """Generate an API key and print the `api_keys:` entry for it.
+
+    The key is printed once and not stored; only its SHA-256 digest goes into
+    the config. Paste the printed entry under `settings.api_keys`. The JSON
+    output (`--format json`) carries the plaintext key too, so treat it as a
+    secret:
+
+        pyrite-admin api-key create --role admin --label "Deploy"
+    """
+    from .services.access_policy import hash_api_key
+
+    key = secrets.token_urlsafe(32)
+    key_hash = hash_api_key(key)
+
+    def show(console: Console, data: dict) -> None:
+        console.print(literal("API key (shown once, it will not be shown again):"))
+        console.print(literal(data["key"]))
+        console.print(literal("Paste this under `api_keys:` in config.yaml:"))
+        console.print(literal(_api_key_entry_yaml(data)), end="")
+
+    return Outcome.done(
+        {"key": key, "key_hash": key_hash, "role": role, "label": label},
+        rich=show,
+    )
 
 
 def main():

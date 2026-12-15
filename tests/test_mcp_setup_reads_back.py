@@ -1861,7 +1861,11 @@ def test_real_claude_code_reads_back_the_entry(env, monkeypatch):
     )
     assert "Args: mcp --tier write" in got.stdout, got.stdout + got.stderr
     assert "User config" in got.stdout, got.stdout
-    assert "Connected" in got.stdout, got.stdout
+    # A client that does not trust the work folder (Claude Code in a cloud
+    # container) reads the entry but does not start it, so it reports "Not
+    # checked" instead of "Connected" (#2201). The args and the scope above
+    # are what this test pins; that the command starts is _verify_starts'.
+    assert "Connected" in got.stdout or "Not checked (folder not trusted" in got.stdout, got.stdout
 
     again = setup("--client", "claude-code", "--tier", "read")
 
@@ -3509,7 +3513,7 @@ def _calls_after_the_clients_are_chosen() -> dict[str, str | None]:
                 called.append(node.func.id)
     # The report itself: a raise here is the printing failing, with nothing
     # left to print with. Its inputs are the strings and numbers built above.
-    printing = {"format_output", "cli_console", "_print_report"}
+    printing = {"format_output", "emit", "cli_console", "_print_report"}
     found: dict[str, str | None] = {}
     for name in dict.fromkeys(called):
         if name in printing:

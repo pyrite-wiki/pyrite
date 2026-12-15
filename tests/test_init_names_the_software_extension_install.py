@@ -21,7 +21,6 @@ REPO = Path(__file__).resolve().parent.parent
 def _init(world, tmp_path, template="software"):
     return world.cli(
         "init", "--template", template, "--path", str(tmp_path / "kb-x"), "--name", "kb-x",
-        "--no-examples",
     )  # fmt: skip
 
 

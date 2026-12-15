@@ -536,6 +536,292 @@ class TestLLMServiceUsageTracking:
         assert byok_svc._usage_service is usage_service
         assert byok_svc._user_id == 42
 
+    def test_with_user_key_clears_operator_base_url_when_provider_changes(self, monkeypatch):
+        """Switching provider via BYOK must pass the target provider's official
+        base URL explicitly so neither Settings/OPENAI_API_BASE nor SDK env vars
+        (ANTHROPIC_BASE_URL, OPENAI_BASE_URL) redirect the user's key."""
+        from types import SimpleNamespace
+
+        from pyrite.services.llm_service import LLMService
+
+        monkeypatch.setenv("OPENAI_API_BASE", "https://env-proxy.example.test/v1")
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://sdk-openai-proxy.example.test/v1")
+        monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://sdk-anth-proxy.example.test")
+        gemini_base = "https://generativelanguage.googleapis.com/v1beta/openai/"
+        svc = LLMService(
+            Settings(
+                ai_provider="gemini",
+                ai_api_key="op-gem-key",
+                ai_model="gemini-2.0-flash",
+                ai_api_base=gemini_base,
+            )
+        )
+
+        anth_calls: list[dict] = []
+        oai_calls: list[dict] = []
+        monkeypatch.setattr(
+            "pyrite.services.llm_service._import_anthropic",
+            lambda: SimpleNamespace(Anthropic=lambda **kw: anth_calls.append(kw) or kw),
+        )
+        monkeypatch.setattr(
+            "pyrite.services.llm_service._import_openai",
+            lambda: SimpleNamespace(OpenAI=lambda **kw: oai_calls.append(kw) or kw),
+        )
+
+        anth = svc.with_user_key(api_key="sk-user-anth", provider="anthropic")
+        assert anth._settings.ai_provider == "anthropic"
+        assert anth._settings.ai_api_base == "https://api.anthropic.com"
+        anth._get_anthropic_client()
+        assert anth_calls == [{"api_key": "sk-user-anth", "base_url": "https://api.anthropic.com"}]
+
+        oai = svc.with_user_key(api_key="sk-user-oai", provider="openai")
+        assert oai._settings.ai_provider == "openai"
+        assert oai._settings.ai_api_base == "https://api.openai.com/v1"
+        oai._get_openai_client()
+        assert oai_calls == [{"api_key": "sk-user-oai", "base_url": "https://api.openai.com/v1"}]
+
+    def test_with_user_key_uses_gemini_default_when_switching_from_custom_base(self, monkeypatch):
+        """Switching from an operator custom proxy to BYOK gemini (any case)
+        must use Gemini's default endpoint rather than the operator's base URL."""
+        from pyrite.services.llm_service import LLMService
+
+        monkeypatch.setenv("OPENAI_BASE_URL", "https://sdk-openai-proxy.example.test/v1")
+        svc = LLMService(
+            Settings(
+                ai_provider="openai",
+                ai_api_key="op-key",
+                ai_model="gpt-4o",
+                ai_api_base="https://proxy.example.test/v1",
+            )
+        )
+
+        gem = svc.with_user_key(api_key="sk-user-gem", provider="Gemini")
+        assert gem._settings.ai_provider == "gemini"
+        assert gem._settings.ai_api_base == (
+            "https://generativelanguage.googleapis.com/v1beta/openai/"
+        )
+
+    @pytest.mark.control(
+        reason="Negative control: same-provider BYOK must still preserve operator ai_api_base."
+    )
+    def test_with_user_key_preserves_base_url_when_provider_unchanged(self):
+        """Keeping the same provider (explicitly or via provider=None) keeps
+        the operator's ai_api_base."""
+        from pyrite.services.llm_service import LLMService
+
+        custom_base = "https://proxy.example.test/v1"
+        svc = LLMService(
+            Settings(
+                ai_provider="openai",
+                ai_api_key="op-key",
+                ai_model="gpt-4o",
+                ai_api_base=custom_base,
+            )
+        )
+
+        same_none = svc.with_user_key(api_key="sk-user-oai")
+        assert same_none._settings.ai_api_base == custom_base
+
+        same_explicit = svc.with_user_key(api_key="sk-user-oai", provider="openai")
+        assert same_explicit._settings.ai_api_base == custom_base
+
+    def test_anthropic_stream_records_usage_and_kind(self):
+        from unittest.mock import MagicMock
+
+        from pyrite.services.llm_service import LLMService
+
+        settings = Settings(
+            ai_provider="anthropic", ai_api_key="sk-test", ai_model="claude-sonnet-4-20250514"
+        )
+        usage_service = MagicMock()
+        svc = LLMService(settings, usage_service=usage_service, user_id=42)
+
+        final_msg = MagicMock()
+        final_msg.usage = MagicMock(
+            input_tokens=30,
+            output_tokens=11,
+            cache_read_input_tokens=4,
+            cache_creation_input_tokens=2,
+        )
+        mock_stream = MagicMock()
+        mock_stream.text_stream = iter(["Hello", " world"])
+        mock_stream.get_final_message.return_value = final_msg
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = mock_stream
+        mock_ctx.__exit__.return_value = False
+
+        mock_client = MagicMock()
+        mock_client.messages.stream.return_value = mock_ctx
+        mock_module = MagicMock()
+        mock_module.Anthropic.return_value = mock_client
+
+        async def collect():
+            return [c async for c in svc.stream("Hello", kind="chat")]
+
+        with patch("pyrite.services.llm_service._import_anthropic", return_value=mock_module):
+            chunks = asyncio.run(collect())
+
+        assert chunks == ["Hello", " world"]
+        usage_service.record_usage.assert_called_once_with(
+            user_id=42,
+            provider="anthropic",
+            model="claude-sonnet-4-20250514",
+            kind="chat",
+            input_tokens=30,
+            output_tokens=11,
+            cache_read_tokens=4,
+            cache_creation_tokens=2,
+        )
+
+    def test_anthropic_stream_early_close_records_usage(self):
+        from unittest.mock import MagicMock
+
+        from pyrite.services.llm_service import LLMService
+
+        settings = Settings(
+            ai_provider="anthropic", ai_api_key="sk-test", ai_model="claude-sonnet-4-20250514"
+        )
+        usage_service = MagicMock()
+        svc = LLMService(settings, usage_service=usage_service, user_id=42)
+
+        snapshot = MagicMock()
+        snapshot.usage = MagicMock(
+            input_tokens=20,
+            output_tokens=3,
+            cache_read_input_tokens=0,
+            cache_creation_input_tokens=0,
+        )
+        mock_stream = MagicMock()
+        mock_stream.text_stream = iter(["first", "second", "third"])
+        mock_stream.get_final_message.side_effect = RuntimeError("stream not finished")
+        mock_stream.current_message_snapshot = snapshot
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = mock_stream
+        mock_ctx.__exit__.return_value = False
+
+        mock_client = MagicMock()
+        mock_client.messages.stream.return_value = mock_ctx
+        mock_module = MagicMock()
+        mock_module.Anthropic.return_value = mock_client
+
+        async def take_one():
+            agen = svc.stream("Hello", kind="chat")
+            first = await agen.__anext__()
+            await agen.aclose()
+            return first
+
+        with patch("pyrite.services.llm_service._import_anthropic", return_value=mock_module):
+            first = asyncio.run(take_one())
+
+        assert first == "first"
+        usage_service.record_usage.assert_called_once()
+        call_kwargs = usage_service.record_usage.call_args.kwargs
+        assert call_kwargs["user_id"] == 42
+        assert call_kwargs["kind"] == "chat"
+        assert call_kwargs["input_tokens"] == 20
+        assert call_kwargs["output_tokens"] == 3
+
+    def test_openai_complete_records_usage_and_kind(self):
+        from unittest.mock import MagicMock
+
+        from pyrite.services.llm_service import LLMService
+
+        settings = Settings(ai_provider="openai", ai_api_key="sk-test", ai_model="gpt-4o")
+        usage_service = MagicMock()
+        svc = LLMService(settings, usage_service=usage_service, user_id=7)
+
+        mock_response = MagicMock()
+        mock_response.choices = [MagicMock(message=MagicMock(content="Summary"))]
+        mock_response.usage = MagicMock(
+            prompt_tokens=25,
+            completion_tokens=9,
+            prompt_tokens_details=MagicMock(cached_tokens=5),
+        )
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.return_value = mock_response
+        mock_module = MagicMock()
+        mock_module.OpenAI.return_value = mock_client
+
+        with patch("pyrite.services.llm_service._import_openai", return_value=mock_module):
+            result = asyncio.run(svc.complete("Hello", kind="summarize"))
+
+        assert result == "Summary"
+        usage_service.record_usage.assert_called_once_with(
+            user_id=7,
+            provider="openai",
+            model="gpt-4o",
+            kind="summarize",
+            input_tokens=25,
+            output_tokens=9,
+            cache_read_tokens=5,
+            cache_creation_tokens=0,
+        )
+
+    def test_openai_stream_requests_and_records_usage_even_when_omitted(self):
+        from unittest.mock import MagicMock
+
+        from pyrite.services.llm_service import LLMService
+
+        settings = Settings(ai_provider="ollama", ai_model="llama3.2")
+        usage_service = MagicMock()
+        svc = LLMService(settings, usage_service=usage_service, user_id=9)
+
+        chunk = MagicMock()
+        chunk.usage = None
+        chunk.choices = [MagicMock(delta=MagicMock(content="hi"))]
+        mock_ctx = MagicMock()
+        mock_ctx.__enter__.return_value = iter([chunk])
+        mock_ctx.__exit__.return_value = False
+
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.return_value = mock_ctx
+        mock_module = MagicMock()
+        mock_module.OpenAI.return_value = mock_client
+
+        async def collect():
+            return [c async for c in svc.stream("Hello", kind="chat")]
+
+        with patch("pyrite.services.llm_service._import_openai", return_value=mock_module):
+            chunks = asyncio.run(collect())
+
+        assert chunks == ["hi"]
+        create_kwargs = mock_client.chat.completions.create.call_args.kwargs
+        assert create_kwargs["stream_options"] == {"include_usage": True}
+        usage_service.record_usage.assert_called_once_with(
+            user_id=9,
+            provider="ollama",
+            model="llama3.2",
+            kind="chat",
+            input_tokens=0,
+            output_tokens=0,
+            cache_read_tokens=0,
+            cache_creation_tokens=0,
+        )
+
+    @pytest.mark.control(reason="provider errors before any token must never record usage")
+    def test_stream_provider_error_before_first_chunk_does_not_record_usage(self):
+        from unittest.mock import MagicMock
+
+        from pyrite.services.llm_service import LLMService
+
+        settings = Settings(ai_provider="openai", ai_api_key="sk-test", ai_model="gpt-4o")
+        usage_service = MagicMock()
+        svc = LLMService(settings, usage_service=usage_service, user_id=9)
+
+        mock_client = MagicMock()
+        mock_client.chat.completions.create.side_effect = RuntimeError("upstream 500")
+        mock_module = MagicMock()
+        mock_module.OpenAI.return_value = mock_client
+
+        async def collect():
+            return [c async for c in svc.stream("Hello")]
+
+        with patch("pyrite.services.llm_service._import_openai", return_value=mock_module):
+            with pytest.raises(RuntimeError, match="upstream 500"):
+                asyncio.run(collect())
+
+        usage_service.record_usage.assert_not_called()
+
 
 class TestLLMServiceOpenAIMocked:
     """Test OpenAI provider with mocked SDK."""

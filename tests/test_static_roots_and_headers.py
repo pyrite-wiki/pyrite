@@ -84,22 +84,6 @@ def _app(tmp_path, branding_dir=None, **settings):
     return config, create_app(config=config)
 
 
-def _config(tmp_path, branding_dir=None, **settings):
-    kb = tmp_path / "kb"
-    kb.mkdir(exist_ok=True)
-    return PyriteConfig(
-        knowledge_bases=[KBConfig(name="pub", path=kb, kb_type="generic", default_role="read")],
-        settings=Settings(
-            index_path=tmp_path / "data" / "index.db", branding_dir=branding_dir, **settings
-        ),
-    )
-
-
-def _app(tmp_path, branding_dir=None, **settings):
-    config = _config(tmp_path, branding_dir, **settings)
-    return config, create_app(config=config)
-
-
 @pytest.fixture
 def no_data_dir(monkeypatch):
     monkeypatch.delenv("PYRITE_DATA_DIR", raising=False)
@@ -526,3 +510,93 @@ class TestUncredentialedSocketCap:
         from pyrite.server import websocket as w
 
         assert not w.SocketScope(readable=None).anonymous
+
+
+class TestBrandingServiceCache:
+    """#2131: `get_branding_service` must never return a stale service from
+    an earlier config whose memory address was reused after GC."""
+
+    def test_reused_config_id_does_not_return_previous_branding_service(
+        self, tmp_path, monkeypatch, no_data_dir
+    ):
+        import shutil
+
+        from pyrite.server import branding_endpoints
+
+        dist = tmp_path / "dist"
+        dist.mkdir()
+        (dist / "index.html").write_text(INDEX_HTML)
+        monkeypatch.setenv("PYRITE_STATIC_DIR", str(dist))
+        monkeypatch.setattr(branding_endpoints, "_service_cache", None)
+
+        dir_a = tmp_path / "a" / "branding"
+        dir_a.mkdir(parents=True)
+        (dir_a / "logo.svg").write_text("<svg>brand-A</svg>")
+        config_a = _config(tmp_path / "a", branding_dir=dir_a)
+        svc_a = branding_endpoints.get_branding_service(config_a)
+        shutil.rmtree(dir_a)
+
+        dir_b = tmp_path / "b" / "branding"
+        dir_b.mkdir(parents=True)
+        (dir_b / "logo.svg").write_text("<svg>brand-B</svg>")
+        config_b, app_b = _app(tmp_path / "b", branding_dir=dir_b)
+
+        # Plant the exact state CPython id() reuse produces when config_a is
+        # freed and config_b is allocated at the same address.
+        monkeypatch.setattr(branding_endpoints, "_service_cache", (id(config_b), svc_a))
+
+        r = TestClient(app_b).get("/branding/logo.svg")
+        assert r.status_code == 200, r.text
+        assert r.text == "<svg>brand-B</svg>"
+
+    def test_cache_holds_strong_reference_to_cached_config(
+        self, tmp_path, monkeypatch, no_data_dir
+    ):
+        from pyrite.server import branding_endpoints
+
+        monkeypatch.setattr(branding_endpoints, "_service_cache", None)
+        branding = tmp_path / "branding"
+        branding.mkdir()
+        (branding / "logo.svg").write_text("<svg>live</svg>")
+        config = _config(tmp_path, branding_dir=branding)
+
+        branding_endpoints.get_branding_service(config)
+
+        assert branding_endpoints._service_cache is not None
+        assert branding_endpoints._service_cache[0] is config
+
+    @pytest.mark.control(
+        reason=(
+            "two sequential live configs already had distinct ids on dev; "
+            "pins the end-to-end invariant that sequential apps each serve their own logo"
+        )
+    )
+    def test_two_apps_built_sequentially_serve_their_own_branding_logo(
+        self, tmp_path, monkeypatch, no_data_dir
+    ):
+        from pyrite.server import branding_endpoints
+
+        dist = tmp_path / "dist"
+        dist.mkdir()
+        (dist / "index.html").write_text(INDEX_HTML)
+        monkeypatch.setenv("PYRITE_STATIC_DIR", str(dist))
+        monkeypatch.setattr(branding_endpoints, "_service_cache", None)
+
+        dir_a = tmp_path / "first" / "branding"
+        dir_a.mkdir(parents=True)
+        (dir_a / "logo.svg").write_text("<svg>first</svg>")
+        _, app_a = _app(tmp_path / "first", branding_dir=dir_a)
+
+        dir_b = tmp_path / "second" / "branding"
+        dir_b.mkdir(parents=True)
+        (dir_b / "logo.svg").write_text("<svg>second</svg>")
+        _, app_b = _app(tmp_path / "second", branding_dir=dir_b)
+
+        r_a = TestClient(app_a).get("/branding/logo.svg")
+        assert r_a.status_code == 200 and r_a.text == "<svg>first</svg>"
+
+        r_b = TestClient(app_b).get("/branding/logo.svg")
+        assert r_b.status_code == 200 and r_b.text == "<svg>second</svg>"
+
+        r_a_again = TestClient(app_a).get("/branding/logo.svg")
+        assert r_a_again.status_code == 200 and r_a_again.text == "<svg>first</svg>"

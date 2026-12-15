@@ -13,7 +13,10 @@ A Wikipedia-inspired collaborative knowledge base, built as a Pyrite plugin:
 - **CLI commands:** `pyrite wiki`.
 - **MCP tools:** `wiki_quality_stats`, `wiki_review_queue`, `wiki_stubs`
   (read tier); `wiki_submit_review`, `wiki_assess_quality` (write tier);
-  `wiki_protect` (admin tier) — showing tier-gated tool registration.
+  `wiki_protect` (admin tier) — showing tier-gated tool registration. `wiki_assess_quality` and
+  `wiki_protect` write the `quality` and `protection_level` fields of an
+  existing article through `KBService`. `protection_level` is a recorded
+  field: nothing in Pyrite blocks an edit because of it.
 - **Workflow:** `article_review`, a draft -> under_review -> published
   state machine.
 - **Custom DB tables:** an `encyclopedia_review` table, prefixed per the

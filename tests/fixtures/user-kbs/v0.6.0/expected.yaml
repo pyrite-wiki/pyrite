@@ -1,0 +1,18 @@
+entry_count: 2
+ids:
+  - adr-0001
+  - getting-started
+types:
+  - collection
+  - document
+  - event
+  - note
+  - organization
+  - person
+  - relationship
+  - timeline
+  - topic
+guideline_keys:
+  - completeness
+  - cross_linking
+  - sourcing

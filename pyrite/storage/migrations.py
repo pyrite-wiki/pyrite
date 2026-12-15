@@ -562,6 +562,32 @@ MIGRATIONS: list[Migration] = [
 ]
 
 
+def _split_statements(script: str) -> list[str]:
+    """Split a SQL script into single statements for ``Connection.execute``.
+
+    ``sqlite3.complete_statement`` is tested at each ``;`` (so several statements
+    on one line split) and tracks quotes, comments and trigger bodies, so a ``;``
+    inside any of them does not end a statement. Text with no
+    statement in it (blank, or comments only) is dropped.
+    """
+    statements: list[str] = []
+    start = 0
+    for index, char in enumerate(script):
+        if char == ";" and sqlite3.complete_statement(script[start : index + 1]):
+            statements.append(script[start : index + 1].strip())
+            start = index + 1
+    tail = script[start:].lstrip()
+    remainder = tail
+    while remainder.startswith(("--", "/*")):
+        if remainder == "/*":
+            break  # Let SQLite reject the bare opener as a syntax error.
+        delimiter = "\n" if remainder.startswith("--") else "*/"
+        remainder = remainder[2:].partition(delimiter)[2].lstrip()
+    if remainder:
+        statements.append(tail)
+    return statements
+
+
 class MigrationManager:
     """
     Manages database schema migrations.
@@ -631,16 +657,32 @@ class MigrationManager:
         return applied
 
     def _apply_migration(self, migration: Migration) -> None:
-        """Apply a single migration."""
+        """Apply a single migration, all or nothing.
+
+        The schema changes and the ``schema_version`` row share one explicit
+        transaction (SQLite DDL is transactional). ``executescript`` is not
+        used for ``up``: it commits first and runs each statement in
+        autocommit, so a failure part-way would keep the earlier statements and
+        leave the version unrecorded. Version handlers must not commit.
+        """
         try:
+            # Anything pending belongs to the caller; settle it so the BEGIN
+            # below is the first statement of this migration's transaction.
+            if self.conn.in_transaction:
+                self.conn.commit()
+            # IMMEDIATE takes the write lock now and waits out the busy timeout;
+            # a deferred BEGIN would read first, then fail at once on the
+            # upgrade to a write when another opener committed in between.
+            self.conn.execute("BEGIN IMMEDIATE")
+
             # Version-specific handlers for migrations that can't use plain SQL
             handler = getattr(self, f"_apply_v{migration.version}", None)
             if handler:
                 handler()
 
             # Execute the migration SQL
-            if migration.up.strip():
-                self.conn.executescript(migration.up)
+            for statement in _split_statements(migration.up):
+                self.conn.execute(statement)
 
             # Record the migration
             self.conn.execute(
@@ -675,7 +717,6 @@ class MigrationManager:
                 ON local_user(auth_provider, provider_id)
                 WHERE provider_id IS NOT NULL
         """)
-        self.conn.commit()
 
     def _apply_v8(self) -> None:
         """Conditionally add ephemeral_kb_count column to local_user."""
@@ -684,7 +725,6 @@ class MigrationManager:
             self.conn.execute(
                 "ALTER TABLE local_user ADD COLUMN ephemeral_kb_count INTEGER DEFAULT 0"
             )
-        self.conn.commit()
 
     def _apply_v9(self) -> None:
         """Conditionally add protocol columns to entry (ADR-0017)."""
@@ -710,7 +750,6 @@ class MigrationManager:
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_entry_assignee ON entry(assignee)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_entry_priority ON entry(priority)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_entry_due_date ON entry(due_date)")
-        self.conn.commit()
 
     def _apply_v10(self) -> None:
         """Conditionally add usage_tier column to local_user."""
@@ -722,7 +761,6 @@ class MigrationManager:
         existing = {row[1] for row in self.conn.execute("PRAGMA table_info(local_user)").fetchall()}
         if "usage_tier" not in existing:
             self.conn.execute("ALTER TABLE local_user ADD COLUMN usage_tier TEXT DEFAULT 'default'")
-        self.conn.commit()
 
     def _apply_v11(self) -> None:
         """Conditionally add lifecycle column to entry for archive support."""
@@ -735,7 +773,6 @@ class MigrationManager:
         if "lifecycle" not in existing:
             self.conn.execute("ALTER TABLE entry ADD COLUMN lifecycle TEXT DEFAULT 'active'")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_entry_lifecycle ON entry(lifecycle)")
-        self.conn.commit()
 
     def _apply_v12(self) -> None:
         """Conditionally add source column to kb for DB-first registry."""
@@ -747,7 +784,6 @@ class MigrationManager:
         existing = {row[1] for row in self.conn.execute("PRAGMA table_info(kb)").fetchall()}
         if "source" not in existing:
             self.conn.execute("ALTER TABLE kb ADD COLUMN source TEXT DEFAULT 'user'")
-        self.conn.commit()
 
     def _apply_v14(self) -> None:
         """Conditionally add GitHub token columns to local_user."""
@@ -761,7 +797,6 @@ class MigrationManager:
             self.conn.execute("ALTER TABLE local_user ADD COLUMN github_access_token TEXT")
         if "github_token_scopes" not in existing:
             self.conn.execute("ALTER TABLE local_user ADD COLUMN github_token_scopes TEXT")
-        self.conn.commit()
 
     def _apply_v13(self) -> None:
         """Conditionally add default_role column to kb for per-KB access control."""
@@ -773,7 +808,6 @@ class MigrationManager:
         existing = {row[1] for row in self.conn.execute("PRAGMA table_info(kb)").fetchall()}
         if "default_role" not in existing:
             self.conn.execute("ALTER TABLE kb ADD COLUMN default_role TEXT")
-        self.conn.commit()
 
     def _apply_v20(self) -> None:
         """Conditionally add fips and state columns to entry for geographic filtering."""
@@ -789,7 +823,6 @@ class MigrationManager:
             self.conn.execute("ALTER TABLE entry ADD COLUMN state TEXT")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_entry_fips ON entry(fips)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS idx_entry_state ON entry(state)")
-        self.conn.commit()
 
     def _apply_v26(self) -> None:
         """Conditionally add global_access to local_user; existing users get 1."""
@@ -807,7 +840,6 @@ class MigrationManager:
         # scoping and keeps what its global role gave it. New rows default to
         # 0: an insert that omits the column grants nothing.
         self.conn.execute("UPDATE local_user SET global_access = 1")
-        self.conn.commit()
 
     def _apply_v28(self) -> None:
         """Conditionally add the written ``kb:`` prefix to link rows (#980)."""
@@ -819,7 +851,6 @@ class MigrationManager:
         existing = {row[1] for row in self.conn.execute("PRAGMA table_info(link)").fetchall()}
         if "target_prefix" not in existing:
             self.conn.execute("ALTER TABLE link ADD COLUMN target_prefix TEXT")
-        self.conn.commit()
 
     def _apply_v27(self) -> None:
         """Conditionally add the recorded file stat to entry (one reconcile)."""
@@ -832,7 +863,6 @@ class MigrationManager:
         for column in ("file_mtime_ns", "file_size"):
             if column not in existing:
                 self.conn.execute(f"ALTER TABLE entry ADD COLUMN {column} INTEGER")
-        self.conn.commit()
 
     def _apply_v24(self) -> None:
         """Rebuild starred_entry with a user_id column, unique per (user, entry).
@@ -852,13 +882,12 @@ class MigrationManager:
         }
         if "user_id" in existing:
             return
-        # One transaction: a failure anywhere after DROP TABLE would otherwise
-        # leave the stars in a renamed copy, or a half-built starred_entry_v24
-        # that blocks every later attempt. executescript() commits whatever is
-        # pending before it runs, so the BEGIN below opens a fresh transaction;
-        # on error it is still open, and is rolled back here.
-        script = """
-            BEGIN;
+        # No BEGIN/COMMIT here: _apply_migration holds the one transaction, so a
+        # failure anywhere after DROP TABLE rolls back to the original table
+        # instead of leaving the stars in a renamed copy, or a half-built
+        # starred_entry_v24 that blocks every later attempt.
+        statements = (
+            """
             CREATE TABLE starred_entry_v24 (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL DEFAULT 0,
@@ -867,23 +896,23 @@ class MigrationManager:
                 sort_order INTEGER,
                 created_at VARCHAR NOT NULL,
                 CONSTRAINT uq_starred_entry UNIQUE (user_id, entry_id, kb_name)
-            );
+            )
+            """,
+            """
             INSERT INTO starred_entry_v24 (id, user_id, entry_id, kb_name, sort_order, created_at)
-                SELECT id, 0, entry_id, kb_name, sort_order, created_at FROM starred_entry;
-            DROP TABLE starred_entry;
-            ALTER TABLE starred_entry_v24 RENAME TO starred_entry;
+                SELECT id, 0, entry_id, kb_name, sort_order, created_at FROM starred_entry
+            """,
+            "DROP TABLE starred_entry",
+            "ALTER TABLE starred_entry_v24 RENAME TO starred_entry",
+            """
             CREATE INDEX IF NOT EXISTS idx_starred_entry_user
-                ON starred_entry (user_id, sort_order);
-            CREATE INDEX IF NOT EXISTS idx_starred_entry_kb ON starred_entry (kb_name);
-            CREATE INDEX IF NOT EXISTS idx_starred_entry_sort ON starred_entry (sort_order);
-            COMMIT;
-        """
-        try:
-            self.conn.executescript(script)
-        except Exception:
-            if self.conn.in_transaction:
-                self.conn.execute("ROLLBACK")
-            raise
+                ON starred_entry (user_id, sort_order)
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_starred_entry_kb ON starred_entry (kb_name)",
+            "CREATE INDEX IF NOT EXISTS idx_starred_entry_sort ON starred_entry (sort_order)",
+        )
+        for statement in statements:
+            self.conn.execute(statement)
 
     def _apply_v25(self) -> None:
         """Conditionally add file_path to entry_version (#432), and
@@ -907,7 +936,6 @@ class MigrationManager:
         }
         if "file_path" not in existing:
             self.conn.execute("ALTER TABLE entry_version ADD COLUMN file_path TEXT")
-            self.conn.commit()
             return
 
         kb_exists = self.conn.execute(
@@ -935,7 +963,6 @@ class MigrationManager:
                     "UPDATE entry_version SET file_path = ? WHERE id = ?",
                     (relative, row_id),
                 )
-        self.conn.commit()
 
     def _apply_v21(self) -> None:
         """Conditionally add content_hash column to entry for hash-based staleness."""
@@ -947,7 +974,6 @@ class MigrationManager:
         existing = {row[1] for row in self.conn.execute("PRAGMA table_info(entry)").fetchall()}
         if "content_hash" not in existing:
             self.conn.execute("ALTER TABLE entry ADD COLUMN content_hash TEXT")
-        self.conn.commit()
 
     def _apply_v29(self) -> None:
         """Conditionally add the aliases column to entry (#1001, decision 5)."""
@@ -959,7 +985,6 @@ class MigrationManager:
         existing = {row[1] for row in self.conn.execute("PRAGMA table_info(entry)").fetchall()}
         if "aliases" not in existing:
             self.conn.execute("ALTER TABLE entry ADD COLUMN aliases TEXT")
-        self.conn.commit()
 
     def _apply_v30(self) -> None:
         """Add ``link.target_path`` and mark every entry for one re-read (#1723).
@@ -995,7 +1020,6 @@ class MigrationManager:
             )
             if {"file_mtime_ns", "file_size"} <= columns:
                 self.conn.execute("UPDATE entry SET file_mtime_ns = NULL, file_size = NULL")
-        self.conn.commit()
 
     def rollback(self, target_version: int = 0) -> list[Migration]:
         """
@@ -1021,21 +1045,33 @@ class MigrationManager:
         return rolled_back
 
     def _rollback_migration(self, migration: Migration) -> None:
-        """Rollback a single migration."""
+        """Roll back a single migration and its version record in one transaction."""
         try:
+            # Settle the caller's pending work before taking the write lock.
+            # SQL transaction statements work in all sqlite3 autocommit modes.
+            if self.conn.in_transaction:
+                self.conn.execute("COMMIT")
+            self.conn.execute("BEGIN IMMEDIATE")
+
             # Execute the rollback SQL
             if migration.down.strip() and "Cannot rollback" not in migration.down:
-                self.conn.executescript(migration.down)
+                for statement in _split_statements(migration.down):
+                    self.conn.execute(statement)
 
             # Remove the migration record
             self.conn.execute("DELETE FROM schema_version WHERE version = ?", (migration.version,))
-            self.conn.commit()
+            self.conn.execute("COMMIT")
             logger.info("Rolled back migration v%d: %s", migration.version, migration.description)
         except Exception as e:
-            self.conn.rollback()
+            if self.conn.in_transaction:
+                self.conn.execute("ROLLBACK")
             raise MigrationError(
                 f"Failed to rollback migration v{migration.version}: {outside_text(e)}"
             ) from e
+        finally:
+            # In PEP 249 mode, sqlite3 normally keeps a transaction open.
+            if getattr(self.conn, "autocommit", None) is False and not self.conn.in_transaction:
+                self.conn.execute("BEGIN")
 
     def status(self) -> dict:
         """Get migration status summary."""

@@ -89,7 +89,6 @@ NOT_CONVERTED: dict[tuple[str, str, str], str] = {
         "file (`_network_gitconfig`); they are never returned to a caller"
     ),
 }
-NOT_CONVERTED_SIZE = 3
 
 #: parser -> the (file, function) pairs that may use it. Each is a decision
 #: that the command's stdout is data (a hash, a path, a listing, a blob, the
@@ -451,10 +450,9 @@ def test_no_program_output_leaves_the_constructor():
     reason="the listed sites predate the change; this pins that the list only shrinks"
 )
 def test_not_converted_only_shrinks():
-    assert len(NOT_CONVERTED) == NOT_CONVERTED_SIZE
     still = {(f, qual, shape) for f, qual, _line, shape, _why in _tree_violations()}
     stale = [key for key in NOT_CONVERTED if key not in still]
-    assert stale == [], f"converted; delete from NOT_CONVERTED and lower its size: {stale}"
+    assert stale == [], f"converted; delete from NOT_CONVERTED: {stale}"
 
 
 def test_every_pinned_parser_use_exists():

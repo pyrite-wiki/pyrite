@@ -115,46 +115,30 @@ class TestTagTreeAPI:
     """Test tag tree REST endpoint."""
 
     @pytest.fixture
-    def client(self):
-        fastapi = pytest.importorskip("fastapi")  # noqa: F841
-        from fastapi.testclient import TestClient
+    def client(self, make_client):
+        from pyrite.models.core_types import NoteEntry
+        from pyrite.storage.entry_writer import create_entry_text
+        from pyrite.storage.index import IndexManager
+        from pyrite.storage.repository import new_entry_text
 
-        from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-        from pyrite.server.api import create_app, get_config, get_db
-        from pyrite.storage.database import PyriteDB
+        client, config, db = make_client(kb_name="test-notes")
+        kb_path = config.get_kb("test-notes").path
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmpdir = Path(tmpdir)
-            db_path = tmpdir / "index.db"
-            kb_path = tmpdir / "notes"
-            kb_path.mkdir()
-
-            kb = KBConfig(name="test-notes", path=kb_path, kb_type=KBType.GENERIC)
-            config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=db_path))
-
-            db = PyriteDB(db_path)
-            db.register_kb("test-notes", "generic", str(kb_path), "")
-
-            # Create tagged entries
-            for i, tags in enumerate([["lang/python"], ["lang/rust"], ["tools/cli"]]):
-                db.upsert_entry(
-                    {
-                        "id": f"entry-{i}",
-                        "kb_name": "test-notes",
-                        "entry_type": "note",
-                        "title": f"Entry {i}",
-                        "body": "",
-                        "tags": tags,
-                        "sources": [],
-                        "links": [],
-                    }
-                )
-
-            app = create_app(config)
-            app.dependency_overrides[get_config] = lambda: config
-            app.dependency_overrides[get_db] = lambda: db
-            yield TestClient(app)
-            db.close()
+        # Create tagged entries as real files and index them
+        for i, tags in enumerate([["lang/python"], ["lang/rust"], ["tools/cli"]]):
+            note = NoteEntry(
+                id=f"entry-{i}",
+                title=f"Entry {i}",
+                body="",
+                tags=tags,
+            )
+            create_entry_text(
+                kb_path / f"entry-{i}.md",
+                new_entry_text(note),
+                root=kb_path,
+            )
+        IndexManager(db, config).index_all()
+        return client
 
     def test_get_tag_tree(self, client):
         """GET /tags/tree returns hierarchical tree."""

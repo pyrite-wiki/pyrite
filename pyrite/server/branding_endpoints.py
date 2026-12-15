@@ -30,15 +30,17 @@ BRANDING_ASSET_CSP_EXTRA = "sandbox"
 branding_router = APIRouter(tags=["Branding"])
 
 # Cached per-config service. Rebuilt on config change (detected via identity).
-_service_cache: tuple[int, BrandingService] | None = None
+# Holds a strong reference to the cached config so CPython cannot free it and
+# reuse its id() for a later config pointing at a different branding_dir (#2131).
+_service_cache: tuple[PyriteConfig, BrandingService] | None = None
 
 
 def get_branding_service(
     config: PyriteConfig = Depends(get_config),
 ) -> BrandingService:
     global _service_cache
-    if _service_cache is None or _service_cache[0] != id(config):
-        _service_cache = (id(config), BrandingService(config.settings.branding_dir))
+    if _service_cache is None or _service_cache[0] is not config:
+        _service_cache = (config, BrandingService(config.settings.branding_dir))
     return _service_cache[1]
 
 
