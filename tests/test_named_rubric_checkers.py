@@ -1,9 +1,6 @@
 """Tests for named rubric checkers — explicit binding between rubric items and checkers."""
 
 import json
-import os
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -193,18 +190,10 @@ class TestParameterizedCheckers:
 
 def test_cli_reports_misconfigured_checkers(tmp_path):
     """An unusable kb.yaml item is reported beside normal results, through the real CLI."""
+    from tests._world import build_world
+
     kb = tmp_path / "kb"
     kb.mkdir()
-    config = tmp_path / "config"
-    config.mkdir()
-    (config / "config.yaml").write_text(
-        json.dumps(
-            {
-                "knowledge_bases": [{"name": "test-kb", "path": str(kb), "kb_type": "generic"}],
-                "settings": {"auto_embed": False},
-            }
-        )
-    )
     (kb / "kb.yaml").write_text(
         "name: test-kb\nevaluation_rubric:\n"
         "  - {text: Has a Why section, checker: body_has_section}\n"
@@ -217,23 +206,20 @@ def test_cli_reports_misconfigured_checkers(tmp_path):
         "A stub note.\nSources: field notes\n"
     )
     before = {path.name: path.read_bytes() for path in kb.iterdir()}
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PYRITE_")}
-    env.update(PYRITE_DATA_DIR=str(config), PYRITE_AUTO_EMBED="false")
 
-    def cli(*args):
-        result = subprocess.run(
-            [sys.executable, "-c", "from pyrite.cli import main; main()", *args],
-            cwd=tmp_path,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        return result.stdout
-
-    cli("index", "sync")
-    result = json.loads(cli("qa", "validate", "test-kb", "--entry", "a", "--format", "json"))
+    world = build_world(
+        tmp_path / "world",
+        kbs=[KBConfig(name="test-kb", path=kb, kb_type="generic")],
+        rest=False,
+    )
+    try:
+        sync = world.cli("index", "sync", "--no-embed")
+        assert sync.exit_code == 0, sync.output
+        validate = world.cli("qa", "validate", "test-kb", "--entry", "a", "--format", "json")
+        assert validate.exit_code == 0, validate.output
+        result = json.loads(validate.output[validate.output.index("{") :])
+    finally:
+        world.close()
     failed = [issue for issue in result["issues"] if issue["rule"] == "checker_failed"]
     assert len(failed) == 2, result
     for issue, checker, detail, item in zip(

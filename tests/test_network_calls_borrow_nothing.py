@@ -102,12 +102,13 @@ Commit-type operations run first, each after a fresh change of its own;
 operations that delete run last.
 
 What leaks today is ``KNOWN_LEAKS``, keyed (surface, operation, channel,
-field), with a pinned size. A leak not in it fails (a new route, a new tool, a
-new field, a new channel); a row that no longer leaks fails too, so the
-change that closes it deletes the row and lowers ``KNOWN_LEAKS_SIZE``.
-What differs by decision is ``KNOWN_LIMITS``, keyed the same way and pinned
-the same way, each row's reason naming its ADR-0052 "Limits" item; ``check()``
+field): a leak not in it fails (a new route, a new tool, a new field, a new
+channel), and a row that no longer leaks fails too, so the change that closes
+it deletes the row. What differs by decision is ``KNOWN_LIMITS``, keyed the
+same way, each row's reason naming its ADR-0052 "Limits" item; ``check()``
 subtracts both, and a limit row that stops differing fails like a stale leak.
+Both lists are shrink-only: the range check in
+``scripts/check_ratchets_only_shrink.py`` refuses a new row.
 """
 
 from __future__ import annotations
@@ -532,9 +533,8 @@ def check(found: set[Key], surface: str, channels) -> None:
     assert not new and not stale, (
         "new leaks (fix them, never add a row):\n"
         + "\n".join(f"    {k!r}," for k in new)
-        + "\nrows that no longer leak or differ (delete them and lower KNOWN_LEAKS_SIZE "
-        "or KNOWN_LIMITS_SIZE; a limit that no longer holds leaves ADR-0052 Limits too):\n"
-        + "\n".join(f"    {k!r}," for k in stale)
+        + "\nrows that no longer leak or differ (delete them; a limit that no "
+        "longer holds leaves ADR-0052 Limits too):\n" + "\n".join(f"    {k!r}," for k in stale)
     )
 
 
@@ -1447,13 +1447,10 @@ _N4_HEAD_LIMIT = f"{_LIMIT_D_N4}; the repository's HEAD id is that commit"
 #: the change that closes it; a new leak is fixed, never added here.
 KNOWN_LEAKS: dict[Key, str] = {}
 
-#: Only shrinks: a change that closes a leak deletes its rows and lowers this.
-KNOWN_LEAKS_SIZE = 0
-
 #: (surface, operation, channel, field) -> why it differs, by decision, not by
 #: defect: each is a stated limit in ADR-0052 "Limits". ``check()`` subtracts
 #: these as it does known leaks, and a row that stops differing fails like a
-#: stale leak row.
+#: stale leak row. A new limit is a decision recorded in ADR-0052 first.
 KNOWN_LIMITS: dict[Key, str] = {
     ("mcp", "kb_commit", "n4:outside-object", "$.commit_hash"): _N4_OBJECT_ID,
     ("rest", "POST /api/kbs/walk-kb/commit", "n4:outside-object", "$.commit_hash"): _N4_OBJECT_ID,
@@ -1461,20 +1458,16 @@ KNOWN_LIMITS: dict[Key, str] = {
     ("rest", "GET /api/repos/x", "n4:outside-object", "$.head_commit"): _N4_HEAD_LIMIT,
 }
 
-#: Pinned: a new limit is a decision recorded in ADR-0052 first.
-KNOWN_LIMITS_SIZE = 4
 
-
-def test_known_leaks_size_is_pinned():
-    assert len(KNOWN_LEAKS) == KNOWN_LEAKS_SIZE
+def test_known_leaks_is_empty():
+    assert KNOWN_LEAKS == {}
 
 
 @pytest.mark.control(
-    reason="structural: the limits table is pinned and each row names ADR-0052 Limits; the "
-    "rows themselves are checked by the N4 walk"
+    reason="structural: each limit row names ADR-0052 Limits; the rows themselves are "
+    "checked by the N4 walk"
 )
-def test_known_limits_are_pinned_and_each_names_its_adr():
-    assert len(KNOWN_LIMITS) == KNOWN_LIMITS_SIZE
+def test_known_limits_each_name_their_adr():
     assert not set(KNOWN_LIMITS) & set(KNOWN_LEAKS), "a row is both a leak and a limit"
     for key, reason in KNOWN_LIMITS.items():
         assert "ADR-0052 Limits" in reason, key

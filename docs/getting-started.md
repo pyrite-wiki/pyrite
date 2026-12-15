@@ -7,16 +7,16 @@ Pyrite is a Knowledge-as-Code platform. You keep structured knowledge in markdow
 No PyPI wheel yet — install straight from a release tag, with no clone needed (Python 3.11.5 or newer; the patched `soupsieve` needs it):
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"
 ```
 
 For a code repository (ADRs, components, and a software backlog with `pyrite sw`), install the software extension from the same tag:
 
 ```bash
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"
 ```
 
-(Add `semantic` to the extras — `"pyrite[server,cli,semantic] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"` — if you want local vector embeddings; see [README: Install](../README.md#install) for the full extension list.)
+(Add `semantic` to the extras — `"pyrite[server,cli,semantic] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"` — if you want local vector embeddings; see [README: Install](../README.md#install) for the full extension list.)
 
 To work on Pyrite itself (or build the bundled web UI from source), clone the repository and install in editable mode:
 
@@ -150,6 +150,10 @@ when a commit was made and something was left out
 ([KB commit answer](json-contracts.md#kb-commit-answer)).
 Use `git add` and `git commit` yourself to commit anything else.
 
+`pyrite init` does not run `git init`. If `kb commit` answers `NOT_A_GIT_REPO`,
+the KB directory is not in a git repository: run `git init` in it (on the CLI the error
+names the path), or point the KB at a path inside an existing repository.
+
 ## Share or publish a KB
 
 To hand someone the complete KB, share the directory with its `kb.yaml` and
@@ -162,17 +166,19 @@ git clone ~/my-kb ~/my-kb-clone
 
 ### After cloning a repository that has a `kb/`
 
-The SQLite search index lives outside the repository (`~/.pyrite/index.db`), so a fresh clone has the Markdown files on disk but no local index rows yet. An empty answer (`[]`) from a search or list command before indexing means "not indexed yet", not "nothing there". Because `my-kb` is already registered in this walkthrough's single shell, give the local clone its own name before registering it (on another machine, skip renaming because `my-kb` is not registered there yet):
+The registry and the SQLite search index live outside the repository (`~/.pyrite/`), so a fresh clone has the Markdown files on disk but no local registration or index rows yet. `pyrite kb discover --add` bridges both: it finds `kb.yaml`, registers the KB with the type its `kb_type` names (`generic` when it names none), and indexes its files. Because `my-kb` is already registered in this walkthrough's single shell, give the local clone its own name before registering it (on another machine, skip renaming because `my-kb` is not registered there yet):
 
 ```bash
 cd ~/my-kb-clone
 python3 -c 'from pathlib import Path; p = Path("kb.yaml"); p.write_text(p.read_text().replace("name: my-kb", "name: my-kb-clone", 1))'
 pyrite kb discover --add
+cd ~/my-kb
 ```
 <!-- runner: expect-text "name": "my-kb-clone" -->
 <!-- runner: expect-text "already_registered": false -->
+<!-- runner: expect-text "entries_indexed" -->
 
-`pyrite kb discover --add` finds `kb.yaml` and registers the KB:
+Each KB it added carries `entries_indexed` (in this walkthrough the clone holds the 4 entries created above; counts vary with the KB):
 
 ```json
 {
@@ -181,26 +187,16 @@ pyrite kb discover --add
       "name": "my-kb-clone",
       "type": "generic",
       "path": "/path/to/my-kb-clone",
-      "already_registered": false
+      "already_registered": false,
+      "entries_indexed": 4
     }
   ]
 }
 ```
 
-`pyrite index sync` indexes the files on disk (in this walkthrough the clone holds the 4 entries created above; counts vary with the KB, and an `Embedded: N` line follows when `PYRITE_AUTO_EMBED` is enabled):
+If indexing a KB fails, its row carries `indexing_error`, stderr names `pyrite index sync -k <kb>`, and the exit code is 3; the KB stays registered. Run `pyrite index sync` after that, and after pulling changes others made. Until a KB is indexed, a `pyrite sw` list that finds nothing still prints `[]`, and adds a `Warning: index may be stale` line on stderr naming `pyrite index sync`, as `pyrite search` does.
 
-```bash
-pyrite index sync
-cd ~/my-kb
-```
-<!-- runner: expect-text Sync complete -->
-
-```text
-Sync complete:
-  Added: 4
-  Updated: 0
-  Removed: 0
-```
+A KB made with `pyrite init -t software` before 0.27 has no `kb_type` in its `kb.yaml`, so a clone registers it as `generic`; add `kb_type: software` to the file once and commit it (see [Upgrading](upgrading.md)).
 
 For a KB outside Git, copy the whole folder to a new destination:
 
@@ -267,7 +263,7 @@ pyrite search "early computer science pioneers" -k my-kb --mode semantic
 ```
 <!-- runner: expect-text pyrite index embed -->
 
-With the embeddings built, that finds Ada Lovelace. Until they are, the search prints `warning: semantic leg skipped ... run pyrite index embed` and returns nothing. The tutorial's test run is offline, so it sees that warning, too. Without the `semantic` extra the warning says instead that sentence-transformers is not installed and suggests `pip install pyrite[semantic]`; there is no PyPI wheel yet, so install it the way you installed Pyrite: `pip install -e ".[semantic]"` in a clone, or `pyrite[server,cli,semantic] @ git+...` from a release tag (see the [README](../README.md#install)).
+With the embeddings built, that finds Ada Lovelace. Until they are, the search prints `warning: semantic leg skipped ... run pyrite index embed` and returns nothing. The tutorial's test run is offline, so it sees that warning, too. Without the `semantic` extra the warning says instead that sentence-transformers is not installed and names the install command for your kind of install; there is no PyPI wheel yet, so install it the way you installed Pyrite: `pip install -e ".[semantic]"` in a clone, or `pyrite[server,cli,semantic] @ git+...` from a release tag (see the [README](../README.md#install)).
 
 **Hybrid mode** combines both, and still answers from the keyword leg while the embeddings are missing:
 
@@ -335,13 +331,15 @@ cd ..
 pyrite init --template software --path my-project
 ```
 
-The **software** template adds ADRs, components, backlog items, standards, and runbooks — everything you need to manage a software project's knowledge. Its `pyrite sw` commands (`sw adrs`, `sw backlog`, ...) come from the software-kb extension, which is a separate install. In a clone of the repository: `pip install -e extensions/software-kb`. With no clone (you installed from a release tag): `pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"`. `pyrite init -t software` and an unknown `pyrite sw` both print the line for your version when the extension is missing. Extensions are never installed by a template; the [README](../README.md#install) lists them. The extension's [README](../extensions/software-kb/README.md) covers the backlog lifecycle, blocked items and review; [Agent instructions](agent-instructions.md) gives the `AGENTS.md` block and example skills for coding agents, and [Getting started with Pyrite and agentic development](tutorials/agentic-development.md) walks through a full session in a code repository.
+The **software** template adds ADRs, components, backlog items, standards, and runbooks — everything you need to manage a software project's knowledge. Its `pyrite sw` commands (`sw adrs`, `sw backlog`, ...) come from the software-kb extension, which is a separate install. In a clone of the repository: `pip install -e extensions/software-kb`. With no clone (you installed from a release tag): `pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"`. `pyrite init -t software` prints a copy-pasteable `AGENTS.md` project-memory block and a link to [Agent instructions](agent-instructions.md) (without writing to `AGENTS.md`), and both `pyrite init -t software` and an unknown `pyrite sw` print the extension install line for your version when the extension is missing. Extensions are never installed by a template; the [README](../README.md#install) lists them. The extension's [README](../extensions/software-kb/README.md) covers the backlog lifecycle, blocked items and review; [Agent instructions](agent-instructions.md) gives the `AGENTS.md` block and example skills for coding agents, and [Getting started with Pyrite and agentic development](tutorials/agentic-development.md) walks through a full session in a code repository.
+
+Use `pyrite sw relations` to see the [software relation vocabulary](software-kb-relations.md), including the source and target entry types.
 
 The `zettelkasten` template gives note-maturity types; the extension behind it is an example plugin, showing how a Pyrite plugin adds entry types, CLI commands, MCP tools and a preset, not a supported product.
 
 ## Launch the Web UI
 
-> **Experimental:** `pyrite serve` and the web UI are experimental and outside the supported 0.27 single-operator CLI and MCP surface.
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
 
 Pyrite ships an optional web interface for browsing, editing, and visualizing your knowledge base. It is built from the `web/` directory of your clone, so from the repository root, once:
 
@@ -365,7 +363,8 @@ An install from a release tag has no web UI yet: the built frontend is not packa
 
 - [Coordinate tasks](tasks.md) and [connect entries](links.md).
 
-- [Next: Pyrite in 20 minutes](tutorials/pyrite-in-20-minutes.md) — a hands-on first tutorial
+- [Next: Pyrite in 20 minutes](tutorials/pyrite-in-20-minutes.md) — ask Pyrite about itself from the terminal or with Claude Code
+- [A wiki in 20 minutes, at AI speed](tutorials/a-wiki-in-20-minutes.md) — add a KB to a collection and run its research as tickets
 - [Writing a Plugin](tutorials/plugin-writing.md) — extend Pyrite with custom entry types, MCP tools, and CLI commands
 - [Awesome Plugins](plugins.md) — community extensions
 - [Upgrading](upgrading.md) — what changes between releases and what to run (links [pinning entry ids](pinning-entry-ids.md))

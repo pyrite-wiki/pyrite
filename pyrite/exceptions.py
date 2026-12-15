@@ -11,7 +11,7 @@ sync. Where REST and MCP used to disagree (``NOT_FOUND`` vs
 ``ENTRY_NOT_FOUND``/``KB_NOT_FOUND``, ``READ_ONLY`` vs ``KB_READ_ONLY``,
 ``CONFIG_ERROR`` vs ``CONFIG_CONFLICT``), the maintainer's decision
 (2026-09-25) is that REST's more specific code is the one on the class; MCP
-keeps emitting its old code until 0.27 in a transitional
+keeps emitting its old code until 0.28 in a transitional
 ``legacy_error_code`` field it builds itself (see
 ``server/mcp_server._refusal``), never on the class.
 
@@ -63,6 +63,7 @@ text, on every transport. Only the local operator's own process (the CLI,
 import datetime
 import logging
 import math
+import shlex
 
 logger = logging.getLogger(__name__)
 
@@ -570,6 +571,44 @@ class TruncatedBodyError(ValidationError):
         self.suggestion = suggestion
 
 
+class NotAGitRepoError(ValidationError):
+    """A git operation was asked of a KB whose directory is not in a git
+    repository (#2054). ``pyrite init`` does not run ``git init``, so a new
+    user reaches this on the tutorial's commit step.
+
+    Carries ``error_code`` ``NOT_A_GIT_REPO`` (the code push already documents)
+    and a ``suggestion`` naming ``git init`` and the KB by name, so REST, MCP
+    and the CLI answer the same code and fix. The suggestion carries no path:
+    REST and MCP return it verbatim to a network caller, who is never given a
+    server path. ``local_suggestion`` adds the KB's path for the local CLI,
+    which is not a ``PUBLIC_ATTRIBUTES`` member and so never leaves the
+    process by the network. Never retryable.
+
+    ``path`` is the KB's location as the current caller may be told it
+    (``kb_files.location_for_caller``): the real path for the local process,
+    ``None`` for a network caller, so this class never holds a server path it
+    could leak.
+    """
+
+    error_code = "NOT_A_GIT_REPO"
+    retryable = False
+
+    def __init__(self, kb_name: str, path: object | None):
+        super().__init__(
+            f"KB '{kb_name}' is not in a git repository",
+            suggestion=(
+                f"Ask the operator to run `git init` in the directory of KB '{kb_name}' "
+                "(`pyrite kb list` shows it), or to point the KB at a path inside an "
+                "existing repository."
+            ),
+        )
+        where = f" {shlex.quote(str(path))}" if path else ""
+        self.local_suggestion = (
+            f"Run `git init{where}` to make the KB directory a repository, "
+            "or point the KB at a path inside an existing repository."
+        )
+
+
 class InvalidGitRefError(ValidationError):
     """A caller-supplied git remote, branch or commit id is not acceptable.
 
@@ -591,6 +630,25 @@ class RemoteNotAllowedError(ValidationError):
     """
 
     error_code = "REMOTE_NOT_ALLOWED"
+
+
+class RegistrationIncompleteError(PyriteError):
+    """A subscribe or fork was refused or failed, and undoing what it had
+    created did not finish: ``left_behind`` names what remains by repository,
+    KB and ``owner/repo``, never by a server path. Not retryable: a retry
+    meets the remains (a repository row still claims the name) until they are
+    removed. Carries ``error_code`` ``REGISTRATION_INCOMPLETE``.
+    """
+
+    error_code = "REGISTRATION_INCOMPLETE"
+    retryable = False
+
+    def __init__(self, name: str, left_behind: list[str]):
+        self.left_behind = list(left_behind)
+        super().__init__(
+            f"The registration of '{name}' failed and could not be fully undone; still "
+            f"present: {', '.join(self.left_behind)}. Remove these before trying again"
+        )
 
 
 class UnsafeDestinationError(ValidationError):
@@ -934,6 +992,24 @@ class KBNameReservedError(ConfigError):
     public_message = None
 
 
+class InvalidKBNameError(ConfigError):
+    """A new KB's name is not a plain name (#2244, finding 2).
+
+    ``KBRegistryService.add_kb`` refuses a name ``is_plain_kb_name`` rejects
+    with ``kb_names.refuse_non_plain_kb_name``, before the registry lookup
+    and before anything touches the disk. The paths that write ``config.yaml``
+    directly (``pyrite init``, ``repo add --discover`` and ``pyrite-admin``)
+    call the same helper at their own site. Only new registrations are checked:
+    KBs already written by hand in ``config.yaml`` keep their names.
+
+    The message names only the caller's own KB name and the plain-name rule,
+    so it is shown on every transport, unlike the base ``ConfigError``'s
+    fixed sentence; the code stays the base's, like ``KBNameReservedError``.
+    """
+
+    public_message = None
+
+
 class KBAlreadyExistsError(ConfigError):
     """`KBRegistryService.add_kb` refused: a KB with this name is already
     registered (#506, narrowing #501's fixed `ConfigError.public_message`).
@@ -1008,9 +1084,7 @@ class ConfigFileUnreadableError(ConfigSaveRefusedError):
 
 
 class QuerySyntaxError(PyriteError):
-    """Raised when a search query cannot be parsed by the backend's query
-    engine (e.g. SQLite FTS5's ``no such column: ...`` when a bare
-    special-char token reaches MATCH unquoted).
+    """Raised for a blank search query or one the backend cannot parse.
 
     Deterministic and not retryable — the query needs to change, retrying
     unchanged will fail identically. Carries an ``error_code`` attribute
@@ -1019,6 +1093,13 @@ class QuerySyntaxError(PyriteError):
     """
 
     error_code = "QUERY_SYNTAX"
+    quoting_suggestion = (
+        "quote tokens containing - : . yourself when your query uses AND/OR/NOT or phrase quotes"
+    )
+
+    def __init__(self, message: str, *, suggestion: str | None = None) -> None:
+        super().__init__(message)
+        self.suggestion = suggestion
 
 
 class QueryTooLongError(ValidationError):
@@ -1152,6 +1233,26 @@ class KBPathNotAllowedError(Forbidden):
     """
 
     error_code = "KB_PATH_NOT_ALLOWED"
+
+
+class KBPresetPathTakenError(PyriteError):
+    """Registering a KB with a preset found a name that is not a folder (a
+    file, a link to one or through one, a link loop) where the preset makes a
+    folder (one of its directories, or ``_templates``); nothing was written:
+    no ``kb.yaml``, no folder, no template, no registry row
+    (``KBRegistryService._apply_preset``). The message names the
+    KB-relative path only, never a server path.
+    """
+
+    error_code = "PATH_EXISTS"
+
+    def __init__(self, kb_type: str, rel_path: str) -> None:
+        super().__init__(
+            f"Cannot apply the '{kb_type}' preset: '{rel_path}' in the KB's folder is "
+            "not a folder (a file, or a link that leads to no folder), where the preset "
+            "makes a folder; nothing was written"
+        )
+        self.suggestion = "move, rename or replace that name, then register the KB again"
 
 
 class InvalidQATierError(ValidationError):

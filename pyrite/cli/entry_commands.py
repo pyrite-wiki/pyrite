@@ -26,6 +26,7 @@ from typing import Any
 
 import typer
 from rich.console import Console
+from rich.text import Text
 
 from ..exceptions import (
     AmbiguousEntryError,
@@ -42,7 +43,12 @@ from ..exceptions import (
 )
 from ..schema.field_aliases import METADATA, path_segments
 from ..services.access_policy import UNSCOPED
-from ..services.read_shaping import parse_cli_fields, project_fields
+from ..services.read_shaping import (
+    missing_fields_warning,
+    parse_cli_fields,
+    project_fields,
+    unmatched_fields,
+)
 from ..utils.errors import cli_error, cli_error_from
 from ..utils.frontmatter import (
     Frontmatter,
@@ -54,7 +60,16 @@ from ..utils.frontmatter import (
 )
 from .context import cli_context, read_input_file, require_input_file
 from .outcome import Outcome
-from .output import OUTPUT_FORMAT, cli_console, print_rich_entry_warnings, validate_output_format
+from .output import (
+    OUTPUT_FORMAT,
+    cli_console,
+    emit,
+    literal,
+    markup_line,
+    print_entry,
+    print_rich_entry_warnings,
+    validate_output_format,
+)
 from .task_commands import _BodySourceCommand
 
 logger = logging.getLogger(__name__)
@@ -139,6 +154,18 @@ def _parse_link_option(spec: str) -> tuple[str, str]:
             suggestion=getattr(e, "suggestion", None),
         ) from None
     return target, relation
+
+
+def _parse_tags_option(value: str) -> list[str]:
+    """One ``--tags`` value as a list of tags, with empty items dropped (#2183).
+
+    The value splits on commas and each item is stripped; an item that is
+    empty after stripping is not a tag, so ``"a,,b"`` gives ``["a", "b"]``
+    and ``""`` gives ``[]``. The other comma-split options already drop
+    empty items this way (``extension_commands.py``, ``kb_commands.py``);
+    ``--tags`` was the one that did not, and wrote an empty-string tag.
+    """
+    return [t.strip() for t in value.split(",") if t.strip()]
 
 
 class _EntryBodySourceCommand(_BodySourceCommand):
@@ -364,25 +391,23 @@ def _parse_field_flags(
 
 def _print_warnings(console: Console, warnings: list) -> None:
     for warning in warnings:
-        console.print("[yellow]Warning:[/yellow]", _json.dumps(warning, default=str))
+        console.print(
+            markup_line("[yellow]Warning:[/yellow] {}", _json.dumps(warning, default=str))
+        )
 
 
 def _report_link(console: Console, link: dict) -> None:
-    from rich.markup import escape
-
     # `--[implements]-->` puts the relation in literal brackets, which Rich
-    # reads as a style tag (e.g. `[implements]`) and swallows -- escaping just
-    # the relation is not enough, since the brackets themselves are the markup
-    # delimiters; escape the whole dynamic segment so the relation survives in
-    # the confirmation (#396).
-    verb = "[green]Linked:[/green]" if link["created"] else "[yellow]Already linked:[/yellow]"
-    arrow = escape(
-        f"{link['source']} --[{link['relation']}]--> {link['target']} (in {link['target_kb']})"
+    # would read as a style tag (e.g. `[implements]`) and swallow: the whole
+    # dynamic segment is content, filled into a hole, never markup (#396).
+    verb = Text.from_markup(
+        "[green]Linked:[/green]" if link["created"] else "[yellow]Already linked:[/yellow]"
     )
+    arrow = f"{link['source']} --[{link['relation']}]--> {link['target']} (in {link['target_kb']})"
     suffix = ""
     if link.get("resolved") is False:
         suffix = " — unresolved: the target does not exist yet"
-    console.print(f"{verb} {arrow}{suffix}")
+    console.print(markup_line("{} {}{}", verb, arrow, suffix))
 
 
 def register_entry_commands(app: typer.Typer) -> None:
@@ -418,6 +443,9 @@ def register_entry_commands(app: typer.Typer) -> None:
             # `--fields` keeps the identity pair, like the REST routes and MCP.
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields([result], fields_list) if result else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 result = project_fields(result, fields_list)
 
             formatted = _format_output(result, output_format, fields=fields_list, single_entry=True)
@@ -425,7 +453,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                 # CSV already ends with a line terminator; a second newline from
                 # echo would leave a trailing blank record on stdout, which
                 # streaming CSV parsers read as an empty row (#1234).
-                typer.echo(formatted, nl=not formatted.endswith("\n"))
+                emit(formatted, output_format, nl=not formatted.endswith("\n"))
                 return
 
             if fields_list:
@@ -435,27 +463,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                 print_rich_entry_warnings(console, result)
                 return
 
-            console.print(f"\n[bold cyan]{result.get('title', '')}[/bold cyan]")
-            console.print(
-                f"[dim]KB: {result.get('kb_name', '')} | Type: {result.get('entry_type', '')} | ID: {result.get('id', '')}[/dim]\n"
-            )
-
-            summary = result.get("summary")
-            if summary:
-                console.print(f"[italic]{summary}[/italic]\n")
-
-            body = result.get("body", "")
-            if body:
-                console.print(body)
-
-            sources = result.get("sources", [])
-            if sources:
-                console.print(f"\n[bold]Sources ({len(sources)}):[/bold]")
-                for src in sources:
-                    if isinstance(src, dict):
-                        console.print(f"  • {src.get('title', '')}: {src.get('url', '')}")
-                    else:
-                        console.print(f"  • {src.title}: {src.url}")
+            print_entry(console, result)
 
             print_rich_entry_warnings(console, result)
 
@@ -597,7 +605,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         if status:
             extra["status"] = status
         if tags:
-            extra["tags"] = [t.strip() for t in tags.split(",")]
+            extra["tags"] = _parse_tags_option(tags)
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             kb_config = config.require_kb(kb_name)
@@ -620,9 +628,13 @@ def register_entry_commands(app: typer.Typer) -> None:
             # Add links after creation
             linked: list[dict] = []
             failed_links: list[dict] = []
+            link_warnings: list[dict] = []
             for target, relation in link_specs:
                 try:
-                    svc.add_link(entry.id, kb_name, target, relation)
+                    link_result = svc.add_link(entry.id, kb_name, target, relation)
+                    # A relation nobody declared is reported, not refused
+                    # (#1274): it joins the write's own warnings below.
+                    link_warnings.extend(link_result.get("warnings", []))
                     linked.append({"target": target, "relation": relation})
                 except (PyriteError, ValueError) as e:
                     # The entry is kept (maintainer, 2026-10-02), so a retry of the
@@ -641,31 +653,49 @@ def register_entry_commands(app: typer.Typer) -> None:
             "entry_id": entry.id,
             "entry_type": entry.entry_type,
         }
-        if written.warnings:
-            data["warnings"] = written.warnings
+        if written.warnings or link_warnings:
+            data["warnings"] = list(written.warnings) + link_warnings
         if link:
             data["linked"] = linked
             data["failed_links"] = failed_links
         total_links = len(link or [])
 
         def rich(console: Console, data: dict) -> None:
-            console.print(f"[green]Created:[/green] {data['entry_id']}")
-            console.print(f"[dim]Type: {data['entry_type']}[/dim]")
-            _print_warnings(console, data.get("warnings", []))
+            console.print(markup_line("[green]Created:[/green] {}", data["entry_id"]))
+            console.print(markup_line("[dim]Type: {}[/dim]", data["entry_type"]))
+            # Schema warnings keep their stdout line; a link warning is a
+            # diagnostic about the link write, so it goes to stderr, as
+            # `pyrite link` prints it (#1274).
+            _print_warnings(
+                console,
+                [w for w in data.get("warnings", []) if w.get("code") != "UNDECLARED_RELATION"],
+            )
+            _print_warnings(
+                cli_console(stderr=True),
+                [w for w in data.get("warnings", []) if w.get("code") == "UNDECLARED_RELATION"],
+            )
             for done_link in data.get("linked", []):
                 console.print(
-                    f"  [dim]Linked to {done_link['target']} ({done_link['relation']})[/dim]"
+                    markup_line(
+                        "  [dim]Linked to {} ({})[/dim]", done_link["target"], done_link["relation"]
+                    )
                 )
             for failed in data.get("failed_links", []):
-                console.print(f"  [yellow]Link failed:[/yellow] {failed['error']}")
+                console.print(markup_line("  [yellow]Link failed:[/yellow] {}", failed["error"]))
             if data.get("failed_links"):
                 console.print(
-                    f"[yellow]Entry '{data['entry_id']}' was created; "
-                    f"{len(data['failed_links'])} of {total_links} link(s) failed.[/yellow]"
+                    markup_line(
+                        "[yellow]Entry '{}' was created; {} of {} link(s) failed.[/yellow]",
+                        data["entry_id"],
+                        len(data["failed_links"]),
+                        total_links,
+                    )
                 )
                 for failed in data["failed_links"]:
                     console.print(
-                        f"  add it once '{failed['target']}' exists: {failed['finish_up']}",
+                        markup_line(
+                            "  add it once '{}' exists: {}", failed["target"], failed["finish_up"]
+                        ),
                         markup=False,
                         highlight=False,
                     )
@@ -732,10 +762,10 @@ def register_entry_commands(app: typer.Typer) -> None:
 
         def rich(console: Console, data: dict) -> None:
             for warning in data.get("warnings", []):
-                console.print(f"[yellow]Warning:[/yellow] {warning}")
+                console.print(markup_line("[yellow]Warning:[/yellow] {}", warning))
             label = "Valid" if data.get("valid") else "Added"
-            console.print(f"[green]{label}:[/green] {data['entry_id']}")
-            console.print(f"[dim]Type: {data['entry_type']}[/dim]")
+            console.print(markup_line("[green]{}:[/green] {}", label, data["entry_id"]))
+            console.print(markup_line("[dim]Type: {}[/dim]", data["entry_type"]))
 
         return Outcome.done(data, rich=rich)
 
@@ -820,7 +850,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         if lifecycle is not None:
             updates["lifecycle"] = lifecycle
         if tags is not None:
-            updates["tags"] = [t.strip() for t in tags.split(",")]
+            updates["tags"] = _parse_tags_option(tags)
 
         with cli_context(kbs=(kb_name,)) as (config, db, svc):
             # The read is kept for its refusals (an ambiguous id, an unnamed
@@ -848,7 +878,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                 _parse_field_flags(field or [], kb_config=kb_config, entry_type=entry_type)
             )
 
-            def items(pairs: list[str] | None) -> dict[str, Any]:
+            def items(pairs: list[str] | None, flag: str) -> dict[str, Any]:
                 # Every pair is kept, in the order given: a field named twice
                 # collects its items (a JSON list means each item), as the
                 # service's `{field: [items]}` form does (#1035).
@@ -858,7 +888,7 @@ def register_entry_commands(app: typer.Typer) -> None:
                         message = f"expected key=value, got '{fv}'"
                         raise ValidationError(
                             message,
-                            errors=[{"field": "--field", "rule": "format", "message": message}],
+                            errors=[{"field": flag, "rule": "format", "message": message}],
                         )
                     k, v = fv.split("=", 1)
                     field_type = _field_type_for(kb_config, entry_type, k)
@@ -873,8 +903,8 @@ def register_entry_commands(app: typer.Typer) -> None:
                     entry_id,
                     kb_name,
                     updates,
-                    append=items(append) or None,
-                    remove=items(remove) or None,
+                    append=items(append, "--append") or None,
+                    remove=items(remove, "--remove") or None,
                     unset=list(unset) if unset else None,
                     content_hash=content_hash,
                 )
@@ -899,14 +929,13 @@ def register_entry_commands(app: typer.Typer) -> None:
             data["warnings"] = written.warnings
 
         def rich(console: Console, data: dict) -> None:
-            from rich.markup import escape
 
-            console.print(f"[green]Updated:[/green] {escape(data['entry_id'])}")
+            console.print(markup_line("[green]Updated:[/green] {}", data["entry_id"]))
             if data.get("not_moved"):
                 # The templated move that did not happen, and why (an unpinned
                 # file, a target already taken): said here as in the machine
                 # formats (#990, the cold read of #991).
-                console.print(f"  [yellow]Not moved:[/yellow] {escape(data['not_moved'])}")
+                console.print(markup_line("  [yellow]Not moved:[/yellow] {}", data["not_moved"]))
             _print_warnings(console, data.get("warnings", []))
 
         return Outcome.done(data, rich=rich)
@@ -945,14 +974,16 @@ def register_entry_commands(app: typer.Typer) -> None:
                 payload = {"entry_id": entry_id, **deleted.as_dict()}
                 formatted = _format_output(payload, output_format)
                 if formatted is not None:
-                    typer.echo(formatted)
+                    emit(formatted, output_format)
                     return
-                console.print(f"[green]Deleted:[/green] {entry_id}")
+                console.print(markup_line("[green]Deleted:[/green] {}", entry_id))
                 if deleted.inbound_links:
                     console.print(payload["warnings"][0], markup=False)
                     for link in deleted.inbound_links:
                         console.print(
-                            f"  {link['kb_name']}:{link['id']} ({link['relation']})",
+                            markup_line(
+                                "  {}:{} ({})", link["kb_name"], link["id"], link["relation"]
+                            ),
                             markup=False,
                             highlight=False,
                         )
@@ -975,8 +1006,15 @@ def register_entry_commands(app: typer.Typer) -> None:
                 # code, `retryable` and public text, as on REST and MCP.
                 # Nothing deleted.
                 cli_error_from(e, output_format)
-            except (PyriteError, ValueError) as e:
+            except ValueError as e:
                 cli_error(str(e), output_format, error_code="ERROR")
+            except PyriteError as e:
+                # The class's own code, in the CLI's spelling: a read-only KB
+                # answers KB_READ_ONLY, not the generic ERROR this fallback
+                # used to print (#2239). Nothing deleted.
+                from ..utils.errors import cli_error_code
+
+                cli_error(str(e), output_format, error_code=cli_error_code(e))
 
     @app.command("rename")
     def rename_entry(
@@ -1009,34 +1047,40 @@ def register_entry_commands(app: typer.Typer) -> None:
                 dry_run=dry_run,
             )
 
-        from rich.markup import escape
-
         skipped = result.get("files_skipped") or []
         partial = result.get("files_partial") or []
 
         def rich(console: Console, result: dict) -> None:
             verb = "Would rename" if dry_run else "Renamed"
-            console.print(f"[green]{verb}:[/green] {escape(old_id)} -> {escape(new_id)}")
+            console.print(markup_line("[green]{}:[/green] {} -> {}", verb, old_id, new_id))
             if update_links:
                 console.print(
-                    f"  Wikilink rewrites: "
-                    f"{result['links_rewritten']} link(s) in "
-                    f"{result['files_rewritten']} file(s)"
+                    markup_line(
+                        "  Wikilink rewrites: {} link(s) in {} file(s)",
+                        result["links_rewritten"],
+                        result["files_rewritten"],
+                    )
                 )
                 # A linking file the rename could not patch, or patched only
                 # in its body, is said here with its reason (#978 delta review).
                 for item in partial:
                     console.print(
-                        f"  [yellow]Partly rewritten:[/yellow] {escape(item['path'])}: "
-                        f"{escape(item['reason'])}"
+                        markup_line(
+                            "  [yellow]Partly rewritten:[/yellow] {}: {}",
+                            item["path"],
+                            item["reason"],
+                        )
                     )
                 for item in skipped:
                     console.print(
-                        f"  [yellow]Skipped:[/yellow] {escape(item['path'])}: "
-                        f"{escape(item['reason'])}"
+                        markup_line(
+                            "  [yellow]Skipped:[/yellow] {}: {}",
+                            item["path"],
+                            item["reason"],
+                        )
                     )
             if dry_run:
-                console.print(f"  File: {escape(result['file_path'])}")
+                console.print(markup_line("  File: {}", result["file_path"]))
                 console.print("[yellow]Dry run — no files modified.[/yellow]")
 
         if skipped or partial:
@@ -1065,10 +1109,10 @@ def register_entry_commands(app: typer.Typer) -> None:
         output_format: str = OUTPUT_FORMAT,
     ) -> Outcome:
         """Create a link between two entries."""
-        from rich.markup import escape
 
         links: list[dict] = []
         failed: list[dict] = []
+        warnings: list[dict] = []
 
         with cli_context(
             kbs=(
@@ -1085,6 +1129,9 @@ def register_entry_commands(app: typer.Typer) -> None:
                 note=note,
                 allow_dangling=allow_dangling,
             )
+            # A relation nobody declared is reported, not refused (#1274):
+            # the warning rides the result in JSON and goes to stderr in rich.
+            warnings.extend(result.get("warnings", []))
             tkb = target_kb or kb_name
             # `result["relation"]` is what is actually on disk, not the
             # caller's own `relation` argument -- on a no-op (already
@@ -1116,11 +1163,11 @@ def register_entry_commands(app: typer.Typer) -> None:
                 if known_inverse_relation(relation) is None:
                     # A notice, not the result: stderr, so stdout holds
                     # only the result (#590). The relation is free
-                    # text and may hold brackets; escape as `_report_link` does.
-                    notice = escape(
+                    # text and may hold brackets: it fills a hole, never markup.
+                    notice = (
                         f"No inverse is known for '{relation}'; writing '{inverse}' on {target}."
                     )
-                    cli_console(stderr=True).print(f"[dim]{notice}[/dim]")
+                    cli_console(stderr=True).print(markup_line("[dim]{}[/dim]", notice))
                 try:
                     inv_result = svc.add_link(
                         target, tkb, source, inverse, target_kb=kb_name, note=note
@@ -1148,14 +1195,22 @@ def register_entry_commands(app: typer.Typer) -> None:
                             "resolved": inv_result["resolved"],
                         }
                     )
+                    # The inverse is always declared or `related_to` (#527),
+                    # so this is empty in practice; carried generically.
+                    warnings.extend(inv_result.get("warnings", []))
 
         def rich(console: Console, data: dict) -> None:
+            # A diagnostic, not the result: stderr, so stdout holds only the
+            # result lines, as the --bidi notice does (#590).
+            _print_warnings(cli_console(stderr=True), data.get("warnings", []))
             for link in data["links"]:
                 _report_link(console, link)
             for problem in data.get("failed", []):
-                console.print(escape(problem["error"]), soft_wrap=True, style="red")
+                console.print(literal(problem["error"]), soft_wrap=True, style="red")
 
         data: dict[str, Any] = {"links": links}
+        if warnings:
+            data["warnings"] = warnings
         if failed:
             data["failed"] = failed
         return (Outcome.partial if failed else Outcome.done)(data, rich=rich)

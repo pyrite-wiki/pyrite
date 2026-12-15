@@ -258,9 +258,7 @@ def software_kb(tmp_path: Path, monkeypatch):
         monkeypatch.setenv(var, str(home))
     runner = CliRunner()
     kb_path = tmp_path / "sw"
-    result = runner.invoke(
-        cli_app, ["init", "-t", "software", "-p", str(kb_path), "-n", "sw1", "--no-examples"]
-    )
+    result = runner.invoke(cli_app, ["init", "-t", "software", "-p", str(kb_path), "-n", "sw1"])
     assert result.exit_code == 0, result.output
 
     def cli(*args: str):

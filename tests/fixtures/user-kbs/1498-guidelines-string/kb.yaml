@@ -1,0 +1,19 @@
+name: known-entities
+kb_type: generic
+description: "Canonical entity registry written with a plain-string guidelines field (#1498)"
+guidelines: "Keep records canonical and link primary sources."
+goals: "Provide a reliable entity reference across investigations."
+types:
+  person:
+    description: "Individual tracked in the registry"
+    required:
+      - title
+    optional:
+      - role
+      - affiliations
+  organization:
+    description: "Organization or institution"
+    required:
+      - title
+    optional:
+      - org_type

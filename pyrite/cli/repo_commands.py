@@ -9,7 +9,7 @@ from rich.table import Table
 
 from ..config import load_config
 from ..utils.errors import cli_error
-from .output import cli_console, path_line, validate_output_format
+from .output import cli_console, emit, literal, markup_line, path_line, validate_output_format
 
 repo_collab_app = typer.Typer(help="Repository collaboration commands")
 console = cli_console()
@@ -35,6 +35,25 @@ def _get_db_and_services():
     return config, db, repo_service, user_service
 
 
+def refuse_registration(result: dict, default_code: str) -> None:
+    """Render a refused subscribe or fork and exit: the service's code when
+    it is one REST shows too (`PUBLIC_REPO_ERROR_CODES`, the one set both
+    read), else the command's default, as REST falls back to its own; what
+    an incomplete unwind left is named in the message and, for machine
+    readers, in ``left_behind``. Shared with ``pyrite-admin repo
+    subscribe|fork``."""
+    from ..services.repo_service import PUBLIC_REPO_ERROR_CODES
+
+    code = result.get("error_code")
+    left_behind = result.get("left_behind")
+    cli_error(
+        result.get("error", "Unknown error"),
+        error_code=code if code in PUBLIC_REPO_ERROR_CODES else default_code,
+        retryable=result.get("retryable", True),
+        extra={"left_behind": left_behind} if left_behind is not None else None,
+    )
+
+
 @repo_collab_app.command("subscribe")
 def repo_subscribe(
     url: str = typer.Argument(..., help="GitHub repository URL"),
@@ -44,22 +63,18 @@ def repo_subscribe(
     """Subscribe to a remote repository (shallow clone, read-only)."""
     config, db, repo_service, _ = _get_db_and_services()
     try:
-        console.print(f"[dim]Subscribing to {url}...[/dim]")
+        console.print(markup_line("[dim]Subscribing to {}...[/dim]", url))
         result = repo_service.subscribe(url, name=name, branch=branch)
 
         if result["success"]:
-            console.print(f"[green]Subscribed to {result['repo']}[/green]")
+            console.print(markup_line("[green]Subscribed to {}[/green]", result["repo"]))
             console.print(path_line("  Path: ", result["path"]))
-            console.print(f"  KBs discovered: {len(result['kbs'])}")
+            console.print(markup_line("  KBs discovered: {}", len(result["kbs"])))
             for kb in result["kbs"]:
-                console.print(f"    - {kb}")
-            console.print(f"  Entries indexed: {result['entries_indexed']}")
+                console.print(markup_line("    - {}", kb))
+            console.print(markup_line("  Entries indexed: {}", result["entries_indexed"]))
         else:
-            cli_error(
-                result["error"],
-                error_code="SUBSCRIBE_FAILED",
-                retryable=True,
-            )
+            refuse_registration(result, "SUBSCRIBE_FAILED")
     finally:
         db.close()
 
@@ -71,21 +86,17 @@ def repo_fork(
     """Fork a repo on GitHub, clone the fork, and set up upstream tracking."""
     config, db, repo_service, _ = _get_db_and_services()
     try:
-        console.print(f"[dim]Forking {url}...[/dim]")
+        console.print(markup_line("[dim]Forking {}...[/dim]", url))
         result = repo_service.fork_and_subscribe(url)
 
         if result["success"]:
-            console.print(f"[green]Forked and cloned {result['repo']}[/green]")
+            console.print(markup_line("[green]Forked and cloned {}[/green]", result["repo"]))
             console.print(path_line("  Path: ", result["path"]))
-            console.print(f"  Upstream: {result.get('upstream', 'N/A')}")
+            console.print(markup_line("  Upstream: {}", result.get("upstream", "N/A")))
             if result.get("kbs"):
-                console.print(f"  KBs: {', '.join(result['kbs'])}")
+                console.print(markup_line("  KBs: {}", ", ".join(result["kbs"])))
         else:
-            cli_error(
-                result["error"],
-                error_code="FORK_FAILED",
-                retryable=True,
-            )
+            refuse_registration(result, "FORK_FAILED")
     finally:
         db.close()
 
@@ -110,12 +121,12 @@ def repo_sync(
         repos = result.get("repos", {})
         for repo_name, info in repos.items():
             if info["success"]:
-                console.print(f"[green]{repo_name}:[/green] {info['message']}")
+                console.print(markup_line("[green]{}:[/green] {}", repo_name, info["message"]))
                 if info.get("changes", 0) > 0:
-                    console.print(f"  Changed files: {info['changes']}")
-                    console.print(f"  Re-indexed: {info.get('reindexed', 0)}")
+                    console.print(markup_line("  Changed files: {}", info["changes"]))
+                    console.print(markup_line("  Re-indexed: {}", info.get("reindexed", 0)))
             else:
-                console.print(f"[red]{repo_name}:[/red] {info['error']}")
+                console.print(markup_line("[red]{}:[/red] {}", repo_name, info["error"]))
         from ..utils.errors import exit_unless_whole
 
         failed = sum(1 for info in repos.values() if not info["success"])
@@ -143,9 +154,9 @@ def repo_unsubscribe(
         result = repo_service.unsubscribe(name, delete_files=delete_files)
 
         if result["success"]:
-            console.print(f"[green]Unsubscribed from {result['repo']}[/green]")
+            console.print(markup_line("[green]Unsubscribed from {}[/green]", result["repo"]))
             if result["kbs_removed"]:
-                console.print(f"  KBs removed: {', '.join(result['kbs_removed'])}")
+                console.print(markup_line("  KBs removed: {}", ", ".join(result["kbs_removed"])))
         else:
             cli_error(
                 result["error"],
@@ -180,33 +191,33 @@ def repo_status(
 
         formatted = _format_output(status, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
-        console.print(f"\n[bold cyan]{status['name']}[/bold cyan]")
+        console.print(markup_line("\n[bold cyan]{}[/bold cyan]", status["name"]))
         console.print(path_line("  Path: ", status["local_path"]))
         if status.get("remote_url"):
-            console.print(f"  Remote: {status['remote_url']}")
+            console.print(markup_line("  Remote: {}", status["remote_url"]))
         if status.get("current_branch"):
-            console.print(f"  Branch: {status['current_branch']}")
+            console.print(markup_line("  Branch: {}", status["current_branch"]))
         if status.get("head_commit"):
-            console.print(f"  HEAD: {status['head_commit'][:12]}")
+            console.print(markup_line("  HEAD: {}", status["head_commit"][:12]))
         if status.get("last_synced"):
-            console.print(f"  Last synced: {status['last_synced']}")
+            console.print(markup_line("  Last synced: {}", status["last_synced"]))
         if status.get("is_fork"):
-            console.print(f"  Fork of: repo ID {status.get('upstream_repo_id')}")
+            console.print(markup_line("  Fork of: repo ID {}", status.get("upstream_repo_id")))
 
-        console.print(f"\n  KBs: {status.get('kb_count', 0)}")
+        console.print(markup_line("\n  KBs: {}", status.get("kb_count", 0)))
         for kb_name in status.get("kb_names", []):
             count = repo_service.kb_entry_count(kb_name)
-            console.print(f"    - {kb_name} ({count} entries)")
+            console.print(markup_line("    - {} ({} entries)", kb_name, count))
 
         contributors = status.get("contributors", [])
         if contributors:
-            console.print(f"\n  Contributors: {len(contributors)}")
+            console.print(markup_line("\n  Contributors: {}", len(contributors)))
             for c in contributors[:10]:
                 login = c.get("author_github_login") or c["author_name"]
-                console.print(f"    - {login} ({c['commits']} commits)")
+                console.print(markup_line("    - {} ({} commits)", login, c["commits"]))
     finally:
         db.close()
 
@@ -235,7 +246,7 @@ def repo_list_extended(
 
         formatted = _format_output({"repos": repos}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            emit(formatted, output_format)
             return
 
         table = Table(title="Repositories")
@@ -258,12 +269,12 @@ def repo_list_extended(
             kb_count = len(repo_service.repo_kb_names(repo["id"]))
 
             table.add_row(
-                repo["name"],
-                str(repo["local_path"]),
-                remote,
-                is_fork,
-                last_synced,
-                str(kb_count),
+                literal(repo["name"]),
+                literal(str(repo["local_path"])),
+                literal(remote),
+                literal(is_fork),
+                literal(last_synced),
+                literal(str(kb_count)),
             )
 
         console.print(table)

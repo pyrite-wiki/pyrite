@@ -127,6 +127,7 @@ export interface TagMatch {
 
 export interface EntryResponse {
 	id: string;
+	content_hash?: string | null;
 	kb_name: string;
 	entry_type: string;
 	title: string;
@@ -200,6 +201,7 @@ export interface CreateEntryRequest {
 
 export interface UpdateEntryRequest {
 	kb: string;
+	content_hash?: string;
 	title?: string;
 	body?: string;
 	importance?: number;

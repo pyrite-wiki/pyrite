@@ -45,10 +45,15 @@ export default defineConfig({
 	retries: 0,
 	// PW_WORKERS locally (else Playwright's default), 1 in CI: see e2e/workers.ts.
 	workers: playwrightWorkers(process.env),
-	reporter: 'list',
+	// `list` for the console; `html` writes web/playwright-report/, which CI
+	// uploads when the job fails (#2142). open: 'never' keeps a local failed
+	// run from starting a report server.
+	reporter: [['list'], ['html', { open: 'never' }]],
 	use: {
 		baseURL: `http://localhost:${E2E_VITE_PORT}`,
-		trace: 'on-first-retry'
+		// With retries at 0, 'on-first-retry' never records. Keep the trace of a
+		// failed test; the html report carries it into the uploaded artefact.
+		trace: 'retain-on-failure'
 	},
 	projects: [
 		{

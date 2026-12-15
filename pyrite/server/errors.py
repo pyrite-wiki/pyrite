@@ -58,6 +58,9 @@ _STATUS_BY_CODE: dict[str, int] = {
     "ENTRY_NOT_FOUND": 404,
     "KB_NOT_FOUND": 404,
     "KB_READ_ONLY": 403,
+    # A git operation on a KB outside a repository: 400, as the commit route
+    # answered it before it had its own code (#2054).
+    "NOT_A_GIT_REPO": 400,
     "KB_PROTECTED": 403,
     "INVALID_FRONTMATTER": 422,
     # A file its declared type cannot load (ADR-0042 8a; the code chosen for
@@ -119,6 +122,12 @@ _STATUS_BY_CODE: dict[str, int] = {
     "UNAUTHENTICATED": 401,
     "FORBIDDEN": 403,
     "KB_PATH_NOT_ALLOWED": 403,
+    # A file where a KB preset makes a folder: the request conflicts with
+    # what is in the folder, and nothing was written.
+    "PATH_EXISTS": 409,
+    # A subscribe or fork whose unwind did not finish: /repos answers it in
+    # its 400 body (as every refused subscribe or fork); the same status here.
+    "REGISTRATION_INCOMPLETE": 400,
 }
 
 

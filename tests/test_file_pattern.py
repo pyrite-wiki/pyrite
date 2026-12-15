@@ -4,6 +4,8 @@ import pytest
 
 from pyrite.schema.field_schema import TypeSchema
 
+pytestmark = pytest.mark.filesystem
+
 
 class TestTypeSchemaFilePattern:
     """Test TypeSchema.resolve_filename with file_pattern."""

@@ -463,23 +463,6 @@ _NO_JSON_FORM = {"binary_5", "str_tag_7"}
 _UNREADABLE = "a value Pyrite cannot read"
 
 
-# An update that leaves a 30-digit importance on disk writes the file, then the index
-# upsert raises OverflowError (SQLite INTEGER), so the command answers NO_OUTCOME (CLI) or
-# INTERNAL (MCP) and the index has no row for the entry. Same on dev; the storage defect is
-# #1584 and not part of this change (the check answers with a row). The cell is expected
-# to fail only that way: `_IndexOverflowError` is raised only for that answer, with the file
-# rewritten, and `raises=` makes any other failure a real one.
-class _IndexOverflowError(Exception):
-    pass
-
-
-_INDEX_OVERFLOW = pytest.mark.xfail(
-    strict=True,
-    raises=_IndexOverflowError,
-    reason="#1584: the index upsert overflows SQLite INTEGER on a 30-digit value on disk",
-)
-
-
 def _raw_file(etype: str, entry_id: str, raw: str | None, spelling: str = "top") -> str:
     lines = ["---", f"id: {entry_id}", f"type: {etype}", f"title: {entry_id}"]
     if etype == "event":
@@ -564,10 +547,7 @@ def _importance_rows(res: dict) -> list[dict]:
 @spellings
 @pytest.mark.parametrize(
     "kind",
-    [
-        pytest.param(k, marks=[_INDEX_OVERFLOW] if k == "big_30_digits" else [])
-        for k in sorted(KINDS)
-    ],
+    sorted(KINDS),
 )
 def test_a_value_already_on_disk_never_stops_an_update_of_another_field(
     world, etype, surf, spelling, kind
@@ -581,9 +561,13 @@ def test_a_value_already_on_disk_never_stops_an_update_of_another_field(
         assert _UNREADABLE in res["error"], res
         assert path.read_text() == before_text
         return
-    if kind == "big_30_digits" and res.get("error_code") in ("NO_OUTCOME", "INTERNAL"):
-        assert "changed" in path.read_text(), "the known failure comes after the file is written"
-        raise _IndexOverflowError(res)
+    if kind == "big_30_digits":
+        # The index cannot store the value (SQLite INTEGER is 64 bits): the update is refused
+        # before the file is written, with a typed error that names the field (#1584).
+        assert res.get("error_code") == "VALIDATION_FAILED", res
+        assert "importance" in res["error"], res
+        assert path.read_text() == before_text
+        return
     _no_crash(code, res)
     assert code == 0, res
     assert (file == "bad") == _kept(res), res  # kept and reported only when it is a violation

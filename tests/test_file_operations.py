@@ -47,6 +47,8 @@ from pyrite.storage.file_operations import (
     values_equal,
 )
 
+pytestmark = pytest.mark.filesystem
+
 # --- original #730 shapes plus #756 splitter forms ------------------------
 
 SHAPES: dict[str, str] = {

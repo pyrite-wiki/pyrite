@@ -42,9 +42,10 @@ Index (database.py → PyriteDB.upsert_entry)
     │  Inserts/updates SQLite row, updates FTS5 index, syncs tags
     │
     ▼
-Embed (embedding_service.py → EmbeddingWorker)
-    Background process: generates vector embedding, stores in sqlite-vec
-    Triggered by post-save hook or batch reindex
+Embed (embedding_service.py → EmbeddingWorker / settle_embed_queue)
+    SQLite embed_queue table: writes enqueue pending rows; synchronous drain via
+    settle_embed_queue(db) (called on server startup, POST /api/index/sync, and
+    pyrite index embed/sync/build) generates vectors and stores them in sqlite-vec
 ```
 
 ## Update Path
@@ -75,8 +76,10 @@ entry_writer.publish_entry_text(path, text, expect=raw) (storage/entry_writer.py
 ```
 
 `entry_writer` is the only module that writes an entry file's bytes.
-`tests/test_entry_file_writers_are_one_function.py` enforces it. Its list of
-exceptions only shrinks; today it holds one, `ids pin`'s own no-follow write.
+`tests/test_entry_file_writers_are_one_function.py` enforces it. Its unconverted
+ratchet (`ENTRY_FILE_WRITERS_NOT_YET_CONVERTED`) is now empty; `ids pin`
+delegates through `KBFiles.write_bytes` (the entry writer's own write with
+compare-and-replace).
 Rename, `schema migrate` and the extensions' migrations publish through
 `entry_writer`. `metadata.k` is a second
 spelling of field `k`, not a separate field:
@@ -120,11 +123,11 @@ SearchService.search()
 
 ## Embedding Pipeline
 
-Background process managed by `EmbeddingWorker`:
+SQLite queue table (`embed_queue`) managed by `EmbeddingWorker` (not a background thread):
 
-1. `EmbeddingWorker` runs in a separate thread, polling for unembedded entries
-2. `EmbeddingService.embed_entry()` generates vectors via configured provider
-3. Vectors stored in sqlite-vec virtual table
+1. Writes with `auto_embed: true` enqueue `pending` rows into `embed_queue` via `EmbeddingWorker.enqueue()`
+2. `settle_embed_queue(db)` synchronously drains pending rows via `EmbeddingWorker.process_batch()` / `drain()` (invoked on server startup, `POST /api/index/sync`, and `pyrite index embed`/`sync`/`build`)
+3. `EmbeddingService.embed_entry()` generates vectors via configured provider and stores them in the sqlite-vec virtual table
 4. `search_similar()` does KNN search against stored vectors
 
-The pipeline is optional — if no embedding provider is configured, semantic and hybrid search gracefully degrade to keyword-only.
+The pipeline is optional — if embeddings are unavailable, `hybrid` search gracefully degrades to keyword-only, whereas pure `semantic` mode returns empty results with `actual_mode = "none"` and a warning (it never silently falls back to keyword).

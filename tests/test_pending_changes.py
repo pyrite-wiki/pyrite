@@ -1,5 +1,6 @@
 """Tests for pending changes API (review & publish workflow)."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import pytest
 
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.exceptions import NotAGitRepoError
 from pyrite.services.git_service import GitService
 from pyrite.services.kb_service import KBService
 from pyrite.storage.database import PyriteDB
@@ -745,8 +747,18 @@ def test_a_folder_outside_git_has_no_changes(tmp_path):
             "unstaged": [],
             "untracked": [],
         }
-        result = svc.publish_changes("plain", summary="s")
-        assert result == {"success": False, "error": "Not a git repository"}
+    finally:
+        db.close()
+
+
+def test_publish_outside_git_raises_the_commit_s_refusal(tmp_path):
+    """#2282: publish refuses a KB outside a repository as commit does."""
+    _kb, svc, db = _non_git_kb(tmp_path)
+    try:
+        with pytest.raises(NotAGitRepoError) as refused:
+            svc.publish_changes("plain", summary="s")
+        assert refused.value.error_code == "NOT_A_GIT_REPO"
+        assert "git init" in refused.value.suggestion
     finally:
         db.close()
 
@@ -765,6 +777,29 @@ def test_rest_refuses_when_the_repository_check_fails(rest_world):
     assert resp.json()["success"] is False, resp.json()
     assert resp.json()["error_code"] == "COMMIT_FAILED"
     assert str(top) not in pending.text + resp.text
+
+
+def test_rest_publish_outside_git_answers_the_code_the_cli_answers(tmp_path):
+    """#2282: the publish route answers `kb commit`'s refusal, not a bare dict."""
+    from tests._world import build_world
+
+    kb = tmp_path / "plain-kb"
+    world = build_world(tmp_path / "world", kbs=[KBConfig(name="plain", path=kb)])
+    try:
+        (kb / "hello.md").write_text(ENTRY.format(id="hello", title="Hello", body="X"))
+
+        resp = world.client.post("/api/kbs/plain/publish", json={"summary": "s"})
+        cli = world.cli("kb", "commit", "-k", "plain", "-m", "x", "--format", "json")
+
+        assert resp.status_code == 400, resp.text
+        detail = resp.json()["detail"]
+        assert cli.exit_code == 1, cli.stdout + cli.stderr
+        assert json.loads(cli.stdout)["error_code"] == detail["code"] == "NOT_A_GIT_REPO"
+        assert detail["retryable"] is False
+        assert "git init" in detail["hint"]
+        assert str(kb) not in resp.text
+    finally:
+        world.close()
 
 
 def test_no_changes_is_never_built_from_an_unread_status(git_kb):

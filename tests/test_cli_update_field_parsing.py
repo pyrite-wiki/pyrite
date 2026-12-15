@@ -62,6 +62,42 @@ def _create_note(world) -> None:
     assert result.exit_code == 0, result.output
 
 
+@pytest.mark.parametrize("flag", ["--append", "--remove"])
+def test_update_item_flag_without_equals_names_the_flag(tmp_path, flag):
+    world, kb_path = _make_env(tmp_path)
+    _create_note(world)
+    entry_id = _entry_id(kb_path)
+    path = list(kb_path.rglob("*.md"))[0]
+    before = path.read_bytes()
+
+    result = _invoke(world, ["update", entry_id, "-k", "notes", flag, "tags", "--format", "json"])
+
+    assert result.exit_code == 1, result.output
+    payload = _json_payload(result)
+    assert payload["error_code"] == "VALIDATION_FAILED", payload
+    assert payload["errors"][0]["field"] == flag, payload
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("flag", ["--append", "--remove"])
+def test_update_item_flag_with_empty_field_names_the_operation(tmp_path, flag):
+    world, kb_path = _make_env(tmp_path)
+    _create_note(world)
+    entry_id = _entry_id(kb_path)
+    path = list(kb_path.rglob("*.md"))[0]
+    before = path.read_bytes()
+
+    result = _invoke(world, ["update", entry_id, "-k", "notes", flag, "=x", "--format", "json"])
+
+    assert result.exit_code == 1, result.output
+    payload = _json_payload(result)
+    assert payload["error_code"] == "VALIDATION_FAILED", payload
+    assert flag.removeprefix("--") in payload["error"].lower(), payload
+    assert "empty field name" in payload["error"].lower(), payload
+    assert "got dict" not in payload["error"].lower(), payload
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("key", ["tags", "metadata.tags"])
 def test_update_field_tags_is_refused_pointing_at_the_tags_flag(tmp_path, key):
     config, kb_path = _make_env(tmp_path)

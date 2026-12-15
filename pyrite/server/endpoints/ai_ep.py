@@ -5,6 +5,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from ...config import PyriteConfig
 from ...exceptions import QuerySyntaxError, public_text
@@ -279,7 +280,8 @@ async def ai_suggest_links(
         try:
             # The semantic leg embeds the title itself, not the OR string
             # (#431).
-            related = search_svc.search(
+            related = await run_in_threadpool(
+                search_svc.search,
                 query=derived_query,
                 semantic_query=clip_semantic_text(title),
                 kb_name=req.kb_name,
@@ -300,7 +302,8 @@ async def ai_suggest_links(
             logger.warning(
                 "suggest-links hybrid search failed; retrying keyword-only", exc_info=True
             )
-            related = search_svc.search(
+            related = await run_in_threadpool(
+                search_svc.search,
                 query=derived_query,
                 kb_name=req.kb_name,
                 kb_names=kb_names,
@@ -368,6 +371,9 @@ async def ai_chat(
     svc: KBService = Depends(get_read_kb_service),
     search_svc: SearchService = Depends(get_search_service),
     user_ctx: dict | None = Depends(get_user_llm_context),
+    config: PyriteConfig = Depends(get_config),
+    auth_service: AuthService = Depends(get_auth_service),
+    usage_svc: LLMUsageService = Depends(get_llm_usage_service),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
     """Chat with your knowledge base using RAG. Returns SSE stream.
@@ -380,6 +386,7 @@ async def ai_chat(
     """
     llm = _resolve_llm(llm, user_ctx)
     _require_configured(llm)
+    _enforce_llm_quota(request, config, auth_service, usage_svc, kind="chat")
 
     if not req.messages:
         raise HTTPException(
@@ -405,7 +412,8 @@ async def ai_chat(
             results = []
         else:
             try:
-                results = search_svc.search(
+                results = await run_in_threadpool(
+                    search_svc.search,
                     query=derived_query,
                     semantic_query=clip_semantic_text(last_msg),
                     kb_name=req.kb,
@@ -422,7 +430,8 @@ async def ai_chat(
             except Exception:
                 # Recovered, but not silently (#437 cold read).
                 logger.warning("chat hybrid search failed; retrying keyword-only", exc_info=True)
-                results = search_svc.search(
+                results = await run_in_threadpool(
+                    search_svc.search,
                     query=derived_query,
                     kb_name=req.kb,
                     kb_names=kb_names,

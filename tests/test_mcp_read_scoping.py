@@ -750,3 +750,49 @@ class TestTheFindersReturnAFullPage:
         assert {e["id"] for e in out["entries"]} == {f"{PUBLIC}-0", f"{PUBLIC}-1"}, out
         assert out["count"] == 2
         assert PRIVATE not in json.dumps(out)
+
+
+class TestIndexJobStatusScoping:
+    """`kb_index_job_status` must not reveal private KB names or unscoped jobs
+    to a scoped caller over a real MCP session."""
+
+    def test_scoped_caller_sees_only_readable_kb_jobs(self, env):
+        from pyrite.services.index_worker import IndexWorker
+
+        db = env["db"]
+        # Ensure the index_job table is initialized via IndexWorker.
+        IndexWorker(db, env["config"])
+        with db._raw_cursor() as cur:
+            cur.executemany(
+                "INSERT INTO index_job (job_id, kb_name, operation, status, created_at) "
+                "VALUES (?, ?, 'sync', 'running', '2026-12-14T00:00:00+00:00')",
+                [
+                    ("job-public", PUBLIC),
+                    ("job-private", PRIVATE),
+                    ("job-global", None),
+                ],
+            )
+            cur.connection.commit()
+
+        listed = _call(env, "peer", "kb_index_job_status", {})
+        assert [j["job_id"] for j in listed["jobs"]] == ["job-public"]
+        assert PRIVATE not in json.dumps(listed)
+
+        private_lookup = _call(env, "peer", "kb_index_job_status", {"job_id": "job-private"})
+        assert private_lookup.get("error_code") == "NOT_FOUND"
+        assert PRIVATE not in json.dumps(private_lookup)
+
+        global_lookup = _call(env, "peer", "kb_index_job_status", {"job_id": "job-global"})
+        assert global_lookup.get("error_code") == "NOT_FOUND"
+
+        public_lookup = _call(env, "peer", "kb_index_job_status", {"job_id": "job-public"})
+        assert public_lookup["job_id"] == "job-public"
+        assert public_lookup["kb_name"] == PUBLIC
+
+        # Unscoped admin still sees every active job.
+        admin_listed = _call(env, "admin-user", "kb_index_job_status", {}, tier="admin")
+        assert {j["job_id"] for j in admin_listed["jobs"]} == {
+            "job-public",
+            "job-private",
+            "job-global",
+        }

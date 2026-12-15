@@ -1502,7 +1502,7 @@
             "type": "array"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -1956,7 +1956,7 @@
             "type": "string"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -2230,7 +2230,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {
@@ -5242,7 +5243,7 @@
             "type": "array"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -5439,7 +5440,7 @@
             "type": "string"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -5563,7 +5564,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {
@@ -7887,7 +7889,7 @@
             "type": "array"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -8199,7 +8201,7 @@
             "type": "string"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -8323,7 +8325,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {
