@@ -21,6 +21,8 @@ amends the decision recorded on issue #1608 ("a ratchet's pin never makes two
 honest pull requests conflict"), carried out by #1614 and #2002 and extended by
 #2087. Acceptance is the maintainer's: it changes what protected guards assert.
 
+Accepted by the maintainer, 2026-12-15 (#2122): the tighten workflow, `scripts/tighten_ratchets.py` and the `ratchet_slack` marker are in use on dev.
+
 ## Context
 
 A ratchet is a list of exceptions that may only shrink: an allowlist, a
