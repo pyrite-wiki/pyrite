@@ -29,7 +29,7 @@ The maintainer merges any PR that touches:
 - a public interface (item 4 above);
 - more than 10 files.
 
-That list is the whole list: `scripts/`, release tooling included, is not on it by itself (cutting a release stays the maintainer's). Anything else may be merged once a review on the current head recommends it and CI is green on current `dev`. Say which case applies in the recommendation line.
+Anything else may be merged once a review on the current head recommends it and CI is green on current `dev`. Say which case applies in the recommendation line.
 
 ## How a review is written
 
