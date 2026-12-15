@@ -605,7 +605,7 @@ def _linux_jobs_installing_all(*, cached: bool = False) -> list[str]:
 class TestCIInstallsCpuOnlyTorch:
     """#2420 T1, decision 3: CI installs CPU-only torch; pyproject.toml does not change.
 
-    `uv.lock` resolves CUDA torch on Linux: 18 nvidia/triton/cuda packages, a
+    `uv.lock` resolves CUDA torch on Linux: 19 nvidia/cuda/triton packages, a
     2.78 GB uv cache restored by every test leg, on runners with no GPU.
     `UV_TORCH_BACKEND=cpu` makes uv fetch torch (only the torch family) from the
     PyTorch CPU index, still at the version the lock pins. setup-uv keys its
