@@ -3112,15 +3112,18 @@ class TestReview:
                 assert result["reviewed"] is True
                 assert result["outcome"] == "approved"
                 assert result["new_status"] == "done"
-                assert "review_id" in result
-                # CAS was called with review → done
-                mock_svc.claim_entry.assert_called_once_with(
-                    "item-1",
-                    "test",
-                    "dev-1",
-                    from_status="review",
-                    to_status="done",
-                )
+                assert result["review"]["reviewer"] == "reviewer-1"
+                assert result["review"]["outcome"] == "approved"
+                # CAS was called with review → done and an Append op for frontmatter reviews
+                mock_svc.claim_entry.assert_called_once()
+                call_args, call_kwargs = mock_svc.claim_entry.call_args
+                assert call_args == ("item-1", "test", "dev-1")
+                assert call_kwargs["from_status"] == "review"
+                assert call_kwargs["to_status"] == "done"
+                assert len(call_kwargs["ops"]) == 1
+                assert call_kwargs["ops"][0].path == "reviews"
+                assert call_kwargs["ops"][0].value["reviewer"] == "reviewer-1"
+                assert call_kwargs["ops"][0].value["outcome"] == "approved"
             finally:
                 db.close()
 
@@ -3166,12 +3169,16 @@ class TestReview:
                 assert result["reviewed"] is True
                 assert result["outcome"] == "changes_requested"
                 assert result["new_status"] == "in_progress"
-                mock_svc.claim_entry.assert_called_once_with(
-                    "item-1",
-                    "test",
-                    "dev-1",
-                    from_status="review",
-                    to_status="in_progress",
+                mock_svc.claim_entry.assert_called_once()
+                call_args, call_kwargs = mock_svc.claim_entry.call_args
+                assert call_args == ("item-1", "test", "dev-1")
+                assert call_kwargs["from_status"] == "review"
+                assert call_kwargs["to_status"] == "in_progress"
+                assert len(call_kwargs["ops"]) == 1
+                assert call_kwargs["ops"][0].path == "reviews"
+                assert call_kwargs["ops"][0].value["outcome"] == "changes_requested"
+                assert (
+                    call_kwargs["ops"][0].value["feedback"] == "Missing error handling in edge case"
                 )
             finally:
                 db.close()
@@ -3254,7 +3261,7 @@ class TestReview:
                 db.close()
 
     def test_review_creates_review_record(self):
-        """After approved, review record exists in DB."""
+        """After approved, review record is passed via Append op (not SQLite review table)."""
         from unittest.mock import MagicMock, patch
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -3283,7 +3290,7 @@ class TestReview:
                     patch("pyrite.config.load_config"),
                     patch("pyrite.services.kb_service.KBService", return_value=mock_svc),
                 ):
-                    plugin._mcp_review(
+                    result = plugin._mcp_review(
                         {
                             "item_id": "item-1",
                             "kb_name": "test",
@@ -3292,12 +3299,10 @@ class TestReview:
                             "feedback": "LGTM",
                         }
                     )
-                # Verify review record in DB
-                reviews = db.get_reviews("item-1", "test")
-                assert len(reviews) == 1
-                assert reviews[0]["reviewer"] == "reviewer-1"
-                assert reviews[0]["result"] == "approved"
-                assert reviews[0]["details"] == "LGTM"
+                assert result["review"]["reviewer"] == "reviewer-1"
+                assert result["review"]["outcome"] == "approved"
+                assert result["review"]["feedback"] == "LGTM"
+                assert db.get_reviews("item-1", "test") == []
             finally:
                 db.close()
 

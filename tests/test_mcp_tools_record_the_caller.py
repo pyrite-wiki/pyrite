@@ -276,11 +276,15 @@ class TestAScopedCallerIsRecordedAsThemselves:
         assert _rows(config, "SELECT * FROM review") == []
 
     def test_a_review_with_no_reviewer_records_the_callers_account(self, env):
+        import json
+
         client, world, config = env
         args = {"item_id": "item-done", "kb_name": SW, "outcome": "approved"}
         result = _call(client, world, _alice(world), "sw_review", args)
         assert result.get("reviewed") is True, result
-        reviewers = [r["reviewer"] for r in _rows(config, "SELECT reviewer FROM review")]
+        [row] = _rows(config, "SELECT metadata FROM entry WHERE id = 'item-done'")
+        reviews = json.loads(row["metadata"]).get("reviews", [])
+        reviewers = [r["reviewer"] for r in reviews]
         assert reviewers == [_key(world, "alice")]
 
 

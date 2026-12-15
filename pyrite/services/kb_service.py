@@ -112,6 +112,17 @@ from .wikilink_service import WikilinkService
 
 logger = logging.getLogger(__name__)
 
+
+def append_op(field: str, value: Any) -> Append:
+    """Build an ``Append`` file operation for a managed list field.
+
+    Extensions pass this into ``KBService.claim_entry(..., ops=[...])`` and
+    ``KBService.apply_operations(...)`` without importing from
+    ``pyrite.storage`` directly (ADR-0040).
+    """
+    return Append(field, value)
+
+
 #: The most files a lookup of an id the index lacks will read (see
 #: ``KBService._files_the_index_may_miss``).
 MISS_SCAN_MAX_FILES = 200

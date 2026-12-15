@@ -1056,6 +1056,7 @@ SAFE = {
     "pyrite sw pull-next": "one claim; failure exits 1",
     "pyrite sw refine": "one transition; failure exits 1",
     "pyrite sw review": "one transition; failure exits 1",
+    "pyrite sw reviews export": "Outcome.from_counts exits 0/3/1 on done/partial/all-failed",
     "pyrite sw submit": "one transition; failure exits 1",
     "pyrite sw transition": "one transition; failure exits 1",
     "pyrite task checkpoint": "one write",

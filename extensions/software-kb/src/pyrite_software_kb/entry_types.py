@@ -65,6 +65,7 @@ MILESTONE_SETTLED_STATUSES = ("closed",)
 DESIGN_DOC_SETTLED_STATUSES = ("obsolete", "implemented")
 BACKLOG_PRIORITIES = ("critical", "high", "medium", "low")
 BACKLOG_EFFORTS = ("XS", "S", "M", "L", "XL")
+BACKLOG_REVIEW_OUTCOMES = ("approved", "changes_requested")
 RUNBOOK_KINDS = ("howto", "troubleshooting", "setup", "operations", "onboarding")
 MILESTONE_STATUSES = ("open", "closed")
 
@@ -282,6 +283,14 @@ class BacklogItemEntry(Assignable, Statusable, NoteEntry):
     priority: str = "medium"  # string priority, not Prioritizable (domain-specific vocabulary)
     effort: str = ""
     rank: int = 0  # explicit ordering within priority band, 0 = unranked
+    # Structured review history: each item is {date, reviewer, outcome, feedback}.
+    # Appended by `sw review` in the same compare-and-set write as the status
+    # transition, and migrated from legacy index rows by `sw reviews export` (#2362).
+    reviews: list[dict[str, Any]] = field(default_factory=list)
+
+    #: Written by `sw review` and `sw reviews export`, never by a caller's field
+    #: update: the review trail must record what actually happened (#2362).
+    managed_fields: ClassVar[frozenset[str]] = frozenset({"reviews"})
 
     @property
     def entry_type(self) -> str:
@@ -306,6 +315,8 @@ class BacklogItemEntry(Assignable, Statusable, NoteEntry):
         # here by hand while `priority` two lines up went unguarded is exactly
         # the defect that made the guard central (#46).
         meta["rank"] = self.rank
+        if self.reviews:
+            meta["reviews"] = self.reviews
         return meta
 
     @classmethod
@@ -319,6 +330,7 @@ class BacklogItemEntry(Assignable, Statusable, NoteEntry):
             assignee=meta.get("assignee", ""),
             effort=meta.get("effort", ""),
             rank=int(meta.get("rank", 0)),
+            reviews=meta.get("reviews", []) or [],
         )
 
 

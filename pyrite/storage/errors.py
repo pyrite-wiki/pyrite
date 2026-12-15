@@ -41,7 +41,7 @@ _DISK_SQLITE_MARKERS = (
 #: derived from the markdown files only in part.
 INDEX_ONLY_STATE = (
     "KBs added with `pyrite kb add` (add them again), and the users, sessions, API "
-    "keys, permissions, stars, reviews, settings and version history kept only in "
+    "keys, permissions, stars, QA reviews, settings and version history kept only in "
     "the index file"
 )
 
