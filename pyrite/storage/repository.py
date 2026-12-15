@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import stat
-from collections.abc import Callable, Iterator, Mapping, Set
+from collections.abc import Callable, Iterator, Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import overload
@@ -30,6 +30,8 @@ from ..migrations import get_migration_registry, load_plugin_migrations
 from ..models import Entry, EventEntry
 from ..models.collection import CollectionEntry
 from ..models.core_types import (
+    _refused_fields,
+    _without,
     could_hold_id,
     entry_from_frontmatter,
     explicit_entry_id,
@@ -350,85 +352,6 @@ def load_problem(field_path: str, error: str) -> dict[str, str]:
         "severity": "warning",
         "message": f"{field_path}: {error}",
     }
-
-
-def _loader_refuses(fm: dict, body: str = "") -> str | None:
-    """The loader's message when the type ``fm`` declares refuses it, else None."""
-    try:
-        entry_from_frontmatter(fm, body)
-    except Exception as e:  # noqa: BLE001 - a probe of the type's own loader
-        # A loader's text (a plugin's, a library's) reaches the refusal's
-        # message and its fields: a network caller gets Pyrite's own text
-        # (ADR-0052 N3, `outside_text`); the CLI and stdio MCP get the loader's.
-        return outside_text(e, already_logged=True) or type(e).__name__
-    return None
-
-
-def _without(fm: dict, refused: Mapping[str, str]) -> dict:
-    """``fm`` without the refused keys (``rank``, or ``metadata.rank`` inside
-    a ``metadata:`` mapping)."""
-    kept = dict(fm)
-    nested = dict(kept["metadata"]) if isinstance(kept.get("metadata"), dict) else None
-    for key in refused:
-        head, _, sub = key.partition(".")
-        if sub and head == "metadata" and nested is not None:
-            nested.pop(sub, None)
-        else:
-            kept.pop(key, None)
-    if nested is not None and "metadata" in kept:
-        kept["metadata"] = nested
-    return kept
-
-
-def _refused_fields(fm: dict, body: str) -> dict[str, str]:
-    """``{file key: loader message}`` for each key the declared type's loader
-    refuses with the other kept fields present, or ``{}`` for an unisolated error.
-
-    A key is a candidate when the loader raises on the base keys (``type``,
-    ``id``, ``title``) plus that key alone; a ``metadata:`` mapping is probed
-    key by key, so ``metadata.rank`` is named as such. If the base and the file
-    without the candidates both load, put back any candidate that loads in
-    context, one at a time and in file order. Runs only for a file that
-    already failed to load.
-    """
-    base = {k: fm[k] for k in ("type", "id", "title") if k in fm}
-    if _loader_refuses(base) is not None:
-        return {}
-    refused: dict[str, str] = {}
-    for key, value in fm.items():
-        if key in base:
-            continue
-        whole = _loader_refuses({**base, key: value})
-        if whole is None:
-            continue
-        if key == "metadata" and isinstance(value, dict):
-            subs = {
-                f"metadata.{sub}": msg
-                for sub, sub_value in value.items()
-                if (msg := _loader_refuses({**base, "metadata": {sub: sub_value}})) is not None
-            }
-            if subs:
-                refused.update(subs)
-                continue
-        refused[str(key)] = whole
-    if not refused:
-        return {}
-    if _loader_refuses(_without(fm, refused), body) is not None:
-        return {}
-
-    # Restoring a field can make an earlier candidate load on the next pass.
-    # Each successful pass shrinks the set, in deterministic file order.
-    while refused:
-        count = len(refused)
-        for key in tuple(refused):
-            remaining = refused.copy()
-            del remaining[key]
-            if _loader_refuses(_without(fm, remaining), body) is not None:
-                continue
-            refused = remaining
-        if len(refused) == count:
-            break
-    return refused
 
 
 class KBRepository:

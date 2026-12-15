@@ -3996,13 +3996,83 @@ class KBService:
         ids: list[tuple[str, str]],
         *,
         include_warnings: bool = False,
+        unreadable: list[dict[str, str]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Batch-get multiple entries by (entry_id, kb_name) pairs."""
+        """Batch-get multiple entries by (entry_id, kb_name) pairs.
+
+        When ``unreadable`` is passed, each requested ``(entry_id, kb_name)``
+        absent from the index is checked once via the single-read seam
+        (``_read_entry``): a file whose declared type cannot load it (or whose
+        frontmatter Pyrite cannot model) is appended as ``{"entry_id",
+        "kb_name", "code", "message"}`` (``ENTRY_UNREADABLE`` or
+        ``VALIDATION_FAILED``) instead of being left to ``not_found`` or
+        failing the whole batch (#1854). Callers that do not pass
+        ``unreadable`` keep the existing index-only behaviour.
+        """
         rows = self.db.get_entries(ids)
+        if unreadable is not None:
+            found = {(r["id"], r["kb_name"]) for r in rows}
+            seen_missing: set[tuple[str, str]] = set()
+            for eid, kb in ids:
+                pair = (eid, kb)
+                if pair in found or pair in seen_missing:
+                    continue
+                seen_missing.add(pair)
+                item = self._unreadable_batch_item(eid, kb)
+                if item is not None:
+                    unreadable.append(item)
         if include_warnings:
             # Read against the stored location, before it is shaped for the caller.
             rows = attach_importance_warnings(self.db, rows)
         return self._located_rows(rows)
+
+    def _unreadable_batch_item(self, entry_id: str, kb_name: str) -> dict[str, str] | None:
+        """Report a missing batch-read id as unreadable when its file exists
+        but its declared type cannot load it or its frontmatter cannot be
+        modelled (#1854, ADR-0042 8a).
+
+        Reuses ``_read_entry`` (the single-read seam): an isolated field
+        refusal returns ``load_problems``; an unisolated refusal raises
+        ``EntryLoadError`` (``ENTRY_UNREADABLE``) and an unmodellable
+        frontmatter raises ``ValidationError`` (``VALIDATION_FAILED``). A truly
+        absent file returns None, and a valid unindexed file has no
+        ``load_problems`` (batch reads stay index reads). Never exposes a
+        server filesystem path; loader text is already filtered through
+        ``outside_text``.
+        """
+        try:
+            found = self._read_entry(entry_id, kb_name)
+        except ValidationError as exc:
+            return {
+                "entry_id": entry_id,
+                "kb_name": kb_name,
+                "code": exc.error_code,
+                "message": str(exc),
+            }
+        if not found or not found.get("load_problems"):
+            return None
+        problems = found["load_problems"]
+        entry_type = found.get("entry_type") or "note"
+        root = config_roots(self.config)(kb_name)
+        rel = ""
+        file_path = found.get("file_path")
+        if file_path and root is not None:
+            try:
+                rel = Path(file_path).relative_to(root).as_posix()
+            except ValueError:
+                rel = ""
+        details = "; ".join(p["message"] for p in problems if p.get("message"))
+        prefix = f"{rel} " if rel else ""
+        message = (
+            f"{prefix}does not load as its type `{entry_type}` ({details}). "
+            "Pyrite reads it but writes nothing to it until the file is fixed by hand."
+        )
+        return {
+            "entry_id": entry_id,
+            "kb_name": kb_name,
+            "code": EntryLoadError.error_code,
+            "message": message,
+        }
 
     def list_entries(
         self,
