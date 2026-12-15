@@ -333,6 +333,9 @@ def test_slice_one_removes_no_field(world_of):
     assert "created_at" not in read["derived"]
 
 
+@pytest.mark.control(
+    reason="a row with no file had no `derived` before; pinned so the split never reaches it"
+)
 def test_a_row_with_no_file_is_returned_as_it_is_without_derived(world_of):
     """A row the journalism tools create with no file (#92) has no file to
     derive from: the read is the row, as before."""
@@ -414,6 +417,10 @@ def test_cli_update_of_derived_writes_nothing_and_says_so(world_of):
     assert [w["rule"] for w in out.get("warnings", [])] == ["derived_ignored"], out
 
 
+@pytest.mark.control(
+    reason="`metadata.derived` was written before too; pinned so ignoring a top-level "
+    "`derived` never takes the file's own key with it"
+)
 def test_a_files_own_derived_key_is_still_written_through_metadata(world_of):
     """The counter-case for Decision 1: a user whose files use `derived:`
     writes it as `metadata.derived`, the bag's spelling a read shows."""
@@ -431,7 +438,7 @@ def test_a_files_own_derived_key_is_still_written_through_metadata(world_of):
 
 #: (file line, entry type, field, the file's value). Reused, with credit, from
 #: PR #2394's `tests/test_a_read_returns_the_files_spelling.py` (sumitkhond111-del).
-SPELLINGS: list[tuple[str, str, str, Any]] = [
+SPELLINGS: list[Any] = [
     ('priority: "7"', "chore", "priority", "7"),
     ('priority: "-7"', "chore", "priority", "-7"),
     ("priority: high", "task", "priority", "high"),
@@ -446,14 +453,25 @@ SPELLINGS: list[tuple[str, str, str, Any]] = [
     ("status: 1", "flag", "status", 1),
     ("status: 0", "flag", "status", 0),
     ("importance: high", "note", "importance", "high"),
-    ("created_at: 2026-01-01T10:00:00Z", "note", "created_at", "2026-01-01T10:00:00+00:00"),
+    pytest.param(
+        "created_at: 2026-01-01T10:00:00Z",
+        "note",
+        "created_at",
+        "2026-01-01T10:00:00+00:00",
+        marks=[
+            pytest.mark.control(
+                reason="a parsed timestamp already read as the loader's spelling; pinned so the "
+                "file-value rule keeps it (#951)"
+            )
+        ],
+    ),
 ]
 
 
 @pytest.mark.parametrize(
     ("line", "entry_type", "key", "value"),
     SPELLINGS,
-    ids=[s[0] for s in SPELLINGS],
+    ids=[s.values[0] if hasattr(s, "values") else s[0] for s in SPELLINGS],
 )
 def test_a_carried_key_reads_as_the_files_value_and_writes_back_unchanged(
     world_of, line, entry_type, key, value
@@ -566,6 +584,9 @@ _RENDERERS = [
 ]
 
 
+@pytest.mark.control(
+    reason="a guard: no renderer held a key list on dev either; it fails when one is added"
+)
 @pytest.mark.parametrize(("path", "name"), _RENDERERS, ids=[n for _p, n in _RENDERERS])
 def test_no_single_read_renderer_keeps_its_own_list_of_keys(path, name):
     from pyrite.schema.field_aliases import READ_NOT_FIELDS
