@@ -147,6 +147,15 @@ class TaskClaimMachine(RuleBasedStateMachine):
             with acting_as(OPERATOR):
                 return True, service()
         except RefusedError as e:
+            # A misspelled flag (CLI exit 2, USAGE_ERROR) or a malformed body
+            # (REST 422, `detail` a list of validation errors) is a broken
+            # call, not a refusal, and must not pass C1/C4 as "refused". A
+            # lost claim is a refusal with no error_code on the CLI, so a
+            # missing code alone is not the sign.
+            malformed = e.code == "USAGE_ERROR" or (
+                e.via == "rest" and isinstance(e.payload, dict) and isinstance(e.payload.get("detail"), list)
+            )
+            assert not malformed, f"{via} answered a malformed call, not a refusal: {e.payload}"
             return False, e.payload
         except PyriteError as e:  # the service's typed refusal
             return False, {"error": str(e)}
@@ -292,7 +301,7 @@ class TaskClaimMachine(RuleBasedStateMachine):
         # Unpark follows park's holder rule; a done task may be unparked. A
         # task that is not parked is left as it is (a success that writes
         # nothing).
-        can = holder in (None, who) or status == "done" and holder in (None, who)
+        can = holder in (None, who)
         expect = (status, holder, False) if can else None
         before = self.paths[t].read_bytes()
         self._op(
@@ -445,7 +454,7 @@ def test_c5_claim_retry_by_the_holder_is_already_held(via):
 
 
 @_C5
-@pytest.mark.parametrize("via", ["mcp"])
+@pytest.mark.parametrize("via", ["cli", "rest", "mcp"])
 def test_c5_start_retry_by_the_holder_is_already_held(via):
     start = {"t": "t1", "who": "agent:a", "via": via}
     _run_c5([("start", start), ("start", start)])

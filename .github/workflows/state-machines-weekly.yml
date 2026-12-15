@@ -7,8 +7,11 @@ name: State machines, weekly deep run
 # shrinking any failure to its minimal sequence, and opens (or updates) one
 # issue per machine with that sequence and the seed that replays it:
 #
-#   PYRITE_MACHINE_SEED=<seed> PYRITE_INVARIANT_SHRINK=1 \
-#     pytest tests/<file>::<test> -p no:randomly
+#   PYRITE_INVARIANT_EXAMPLES=2500 PYRITE_MACHINE_SEED=<seed> PYRITE_INVARIANT_SHRINK=1 \
+#     pytest tests/<file>::<test> -p no:randomly --timeout=5000
+#
+# (PYRITE_CLAIM_MACHINE_EXAMPLES for the task-claim machine: a replay with the
+# default 15 or 10 examples does not reach the sequence the weekly run found.)
 #
 # A finding is a bug to triage: replay it, then pin it as a strict xfail tied
 # to its own issue (the files' "one test per known violation" layer). It is
@@ -99,6 +102,8 @@ jobs:
           NAME: ${{ matrix.name }}
           TEST_ID: ${{ matrix.test }}
           SEED: ${{ steps.seed.outputs.seed }}
+          EXAMPLES_VAR: ${{ matrix.examples_var }}
+          EXAMPLES: ${{ matrix.examples }}
         run: |
           title="tests: the weekly $NAME state machine found a failing sequence"
           {
@@ -109,7 +114,7 @@ jobs:
             echo "Replay:"
             echo
             echo '```'
-            echo "PYRITE_MACHINE_SEED=$SEED PYRITE_INVARIANT_SHRINK=1 pytest $TEST_ID -p no:randomly"
+            echo "$EXAMPLES_VAR=$EXAMPLES PYRITE_MACHINE_SEED=$SEED PYRITE_INVARIANT_SHRINK=1 pytest $TEST_ID -p no:randomly --timeout=5000"
             echo '```'
             echo
             echo "The shrunk sequence and the assertion (the end of the log):"

@@ -443,7 +443,8 @@ class StorageMachine(RuleBasedStateMachine):
     def full_index(self, via="service"):
         def run():
             if via == "cli":
-                self.world.cli("index", "build", "-k", KB, "--no-embed")
+                result = self.world.cli("index", "build", "-k", KB, "--no-embed")
+                assert result.exception is None, f"I11: pyrite index build raised {result.exception!r}"
             else:
                 self.idx.index_kb(KB)
 
