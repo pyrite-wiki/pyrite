@@ -1,0 +1,1 @@
+`read_entry_id` now derives the ID of an id-less entry file whose type refuses specific fields (using the same field-isolation rule as `load_for_read`), so `get` returns a partial read with `load_problems` across CLI, `pyrite-read`, REST, and MCP instead of `NOT_FOUND`, `create` refuses duplicates with `ENTRY_EXISTS`, and `delete` refuses with `ENTRY_UNREADABLE` (#1857).
