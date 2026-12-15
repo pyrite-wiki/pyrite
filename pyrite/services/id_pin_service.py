@@ -337,21 +337,21 @@ def scan(kb_config: KBConfig) -> IdScan:
             continue
         meta = parsed[0]
         current, why = repo.read_id(path)
-        if current is None:
-            result.skipped.append(
-                {"path": rel, "reason": why or "Pyrite cannot read an id from it"}
-            )
-            continue
         explicit = id_text(meta.get("id")) is not None
-        if not explicit:
+        if current is not None and not explicit:
             # ADR-0042 decision 8a: never write into a file whose type cannot
             # fully load it, even though `read_id` derives its read-side id.
             try:
                 repo.load_entry_from_bytes(path, raw)
             except (EntryLoadError, FrontmatterError) as e:
                 result.taken.add(current)
-                result.skipped.append({"path": rel, "reason": outside_text(e)})
-                continue
+                current, why = None, outside_text(e)
+        if current is None:
+            result.skipped.append(
+                {"path": rel, "reason": why or "Pyrite cannot read an id from it"}
+            )
+            continue
+        if not explicit:
             status = "empty_id" if "id" in meta else "missing"
             result.missing.append({"path": rel, "id": current, "status": status})
             result.digests[rel] = _digest(raw)
