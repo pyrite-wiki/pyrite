@@ -114,6 +114,9 @@
 	// Fetch note dates when month changes or KB changes
 	$effect(() => {
 		fetchNoteDates(kbStore.activeKB, viewYear, viewMonth);
+		return () => {
+			fetchSeq++;
+		};
 	});
 
 	// When selectedDate changes, navigate calendar to that month without

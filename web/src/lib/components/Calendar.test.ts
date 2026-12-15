@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { tick } from 'svelte';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 
 const mockKbStore = vi.hoisted(() => ({ activeKB: 'test-kb' as string | null }));
@@ -265,7 +266,7 @@ describe('Calendar', () => {
 		// Now resolve stale March request; it must NOT overwrite April's note dates
 		resolveMarch({ dates: ['2026-03-10'] });
 		await Promise.resolve();
-		await Promise.resolve();
+		await tick();
 
 		const april12 = screen.getByTestId('calendar-day-2026-04-12');
 		expect(april12.querySelector('.rounded-full')).not.toBeNull();
@@ -288,5 +289,36 @@ describe('Calendar', () => {
 			const mar10 = screen.getByTestId('calendar-day-2026-03-10');
 			expect(mar10.querySelector('.rounded-full')).toBeNull();
 		});
+	});
+
+	it('invalidates in-flight getDailyDates fetches when activeKB becomes null', async () => {
+		let resolveMarch!: (value: { dates: string[] }) => void;
+		const marchPromise = new Promise<{ dates: string[] }>((r) => {
+			resolveMarch = r;
+		});
+
+		vi.mocked(api.getDailyDates).mockImplementation((_kb: string, month?: string) => {
+			if (month === '2026-03') return marchPromise;
+			return Promise.resolve({ dates: [] });
+		});
+
+		render(Calendar, { props: { selectedDate: '2026-03-15', onselect: vi.fn() } });
+		expect(screen.getByText('March 2026')).toBeInTheDocument();
+
+		// Clear activeKB while March's fetch is still in flight, then trigger the effect
+		mockKbStore.activeKB = null;
+		await fireEvent.click(screen.getByLabelText('Next month'));
+		await fireEvent.click(screen.getByLabelText('Previous month'));
+		await waitFor(() => {
+			expect(screen.getByText('March 2026')).toBeInTheDocument();
+		});
+
+		// Resolving the stale pre-clear request must NOT repopulate dots
+		resolveMarch({ dates: ['2026-03-10'] });
+		await Promise.resolve();
+		await tick();
+
+		const mar10 = screen.getByTestId('calendar-day-2026-03-10');
+		expect(mar10.querySelector('.rounded-full')).toBeNull();
 	});
 });
