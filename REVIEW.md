@@ -26,10 +26,11 @@ The rules come from [CONTRIBUTING.md](CONTRIBUTING.md) and [kb/design.md](kb/des
 
 The maintainer merges any PR that touches:
 - `pyrite/storage/`, `pyrite/server/`, `pyrite/schema/` or authentication and access control;
-- a public interface (item 4 above);
+- a public interface: a diff that touches a golden or schema snapshot listed under `GOLDENS` in `tests/pins_surface.py`, or a removal or rename under item 4;
+- `.github/` or `scripts/release.py`;
 - more than 10 files.
 
-Anything else may be merged once a review on the current head recommends it and CI is green on current `dev`. Say which case applies in the recommendation line.
+Other changes under `scripts/` follow the next paragraph. Anything else may be merged once a review on the current head recommends it and CI is green on current `dev`. Say which case applies in the recommendation line.
 
 ## How a review is written
 
