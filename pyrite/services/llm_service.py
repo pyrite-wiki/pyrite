@@ -184,7 +184,7 @@ class LLMService:
                 self._anthropic_complete, prompt, system, max_tokens, cache_system, kind
             )
         if self._provider in self._OPENAI_COMPAT_PROVIDERS:
-            return await to_thread.run_sync(self._openai_complete, prompt, system, max_tokens)
+            return await to_thread.run_sync(self._openai_complete, prompt, system, max_tokens, kind)
         return ""
 
     async def stream(
@@ -192,15 +192,16 @@ class LLMService:
         prompt: str,
         system: str | None = None,
         cache_system: bool = False,
+        kind: str = "chat",
     ) -> AsyncIterator[str]:
         """Stream completion tokens as an async iterator.
 
-        See :meth:`complete` for ``cache_system`` semantics.
+        See :meth:`complete` for ``cache_system`` and ``kind`` semantics.
         """
         if self._provider == "anthropic":
-            chunks = self._anthropic_stream(prompt, system, cache_system)
+            chunks = self._anthropic_stream(prompt, system, cache_system, kind)
         elif self._provider in self._OPENAI_COMPAT_PROVIDERS:
-            chunks = self._openai_stream(prompt, system)
+            chunks = self._openai_stream(prompt, system, kind)
         else:
             return
         try:
@@ -256,43 +257,100 @@ class LLMService:
         ]
 
     @staticmethod
-    def _log_anthropic_cache_usage(response) -> None:
+    def _int_or_zero(value: Any) -> int:
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    @classmethod
+    def _log_anthropic_cache_usage(cls, response) -> None:
         """If the response's usage carries cache token counts, emit a one-
         line INFO log so operators can measure cache hit rate after rollout.
         """
         usage = getattr(response, "usage", None)
         if usage is None:
             return
-        created = getattr(usage, "cache_creation_input_tokens", 0) or 0
-        read = getattr(usage, "cache_read_input_tokens", 0) or 0
+        created = cls._int_or_zero(getattr(usage, "cache_creation_input_tokens", 0))
+        read = cls._int_or_zero(getattr(usage, "cache_read_input_tokens", 0))
         if created or read:
             logger.info(
                 "Anthropic prompt-cache usage: creation=%d read=%d (input=%d output=%d)",
                 created,
                 read,
-                getattr(usage, "input_tokens", 0) or 0,
-                getattr(usage, "output_tokens", 0) or 0,
+                cls._int_or_zero(getattr(usage, "input_tokens", 0)),
+                cls._int_or_zero(getattr(usage, "output_tokens", 0)),
             )
 
-    def _record_anthropic_usage(self, response, kind: str = "chat") -> None:
+    def _record_anthropic_usage(
+        self, response, kind: str = "chat", *, record_when_missing: bool = False
+    ) -> None:
         """Record token usage via the injected usage_service, if configured.
         No-op when usage_service is unset (default) -- callers that don't
         wire tracking keep working exactly as before."""
         if self._usage_service is None:
             return
-        usage = getattr(response, "usage", None)
-        if usage is None:
+        usage = getattr(response, "usage", None) if response is not None else None
+        if usage is None and not record_when_missing:
             return
         self._usage_service.record_usage(
             user_id=self._user_id,
             provider=self._provider,
             model=self._settings.ai_model,
             kind=kind,
-            input_tokens=getattr(usage, "input_tokens", 0) or 0,
-            output_tokens=getattr(usage, "output_tokens", 0) or 0,
-            cache_read_tokens=getattr(usage, "cache_read_input_tokens", 0) or 0,
-            cache_creation_tokens=getattr(usage, "cache_creation_input_tokens", 0) or 0,
+            input_tokens=self._int_or_zero(getattr(usage, "input_tokens", 0))
+            if usage is not None
+            else 0,
+            output_tokens=self._int_or_zero(getattr(usage, "output_tokens", 0))
+            if usage is not None
+            else 0,
+            cache_read_tokens=self._int_or_zero(getattr(usage, "cache_read_input_tokens", 0))
+            if usage is not None
+            else 0,
+            cache_creation_tokens=self._int_or_zero(
+                getattr(usage, "cache_creation_input_tokens", 0)
+            )
+            if usage is not None
+            else 0,
         )
+
+    def _record_openai_usage(
+        self, usage: Any, kind: str = "chat", *, record_when_missing: bool = False
+    ) -> None:
+        """Record OpenAI-compatible token usage via the injected usage_service."""
+        if self._usage_service is None:
+            return
+        if usage is None and not record_when_missing:
+            return
+        details = getattr(usage, "prompt_tokens_details", None) if usage is not None else None
+        self._usage_service.record_usage(
+            user_id=self._user_id,
+            provider=self._provider,
+            model=self._settings.ai_model,
+            kind=kind,
+            input_tokens=self._int_or_zero(getattr(usage, "prompt_tokens", 0))
+            if usage is not None
+            else 0,
+            output_tokens=self._int_or_zero(getattr(usage, "completion_tokens", 0))
+            if usage is not None
+            else 0,
+            cache_read_tokens=self._int_or_zero(getattr(details, "cached_tokens", 0))
+            if details is not None
+            else 0,
+            cache_creation_tokens=0,
+        )
+
+    @staticmethod
+    def _extract_anthropic_stream_message(stream: Any, *, completed: bool) -> Any:
+        """Read the Anthropic stream's final message (or snapshot on early close)."""
+        if completed:
+            get_final = getattr(stream, "get_final_message", None)
+            if callable(get_final):
+                try:
+                    return get_final()
+                except RuntimeError:
+                    logger.warning(
+                        "Anthropic stream completed without a final message; falling back to snapshot",
+                        exc_info=True,
+                    )
+        return getattr(stream, "current_message_snapshot", None)
 
     def _anthropic_complete(
         self,
@@ -312,7 +370,7 @@ class LLMService:
             kwargs["system"] = self._anthropic_system_arg(system, cache_system)
         response = client.messages.create(**kwargs)
         self._log_anthropic_cache_usage(response)
-        self._record_anthropic_usage(response, kind=kind)
+        self._record_anthropic_usage(response, kind=kind, record_when_missing=True)
         return response.content[0].text
 
     def _anthropic_stream(
@@ -320,6 +378,7 @@ class LLMService:
         prompt: str,
         system: str | None,
         cache_system: bool = False,
+        kind: str = "chat",
     ):
         client = self._get_anthropic_client()
         kwargs: dict[str, Any] = {
@@ -330,7 +389,21 @@ class LLMService:
         if system:
             kwargs["system"] = self._anthropic_system_arg(system, cache_system)
         with client.messages.stream(**kwargs) as stream:
-            yield from stream.text_stream
+            completed = False
+            yielded = False
+            try:
+                for text in stream.text_stream:
+                    yielded = True
+                    yield text
+                completed = True
+            finally:
+                if completed or yielded:
+                    final_message = self._extract_anthropic_stream_message(
+                        stream, completed=completed
+                    )
+                    if final_message is not None:
+                        self._log_anthropic_cache_usage(final_message)
+                    self._record_anthropic_usage(final_message, kind=kind, record_when_missing=True)
 
     def _resolve_base_url(self) -> str | None:
         """Resolve the effective base URL for the current provider."""
@@ -442,7 +515,9 @@ class LLMService:
             kwargs["base_url"] = base_url
         return mod.OpenAI(**kwargs)
 
-    def _openai_complete(self, prompt: str, system: str | None, max_tokens: int) -> str:
+    def _openai_complete(
+        self, prompt: str, system: str | None, max_tokens: int, kind: str = "chat"
+    ) -> str:
         client = self._get_openai_client()
         messages: list[dict[str, str]] = []
         if system:
@@ -453,23 +528,41 @@ class LLMService:
             messages=messages,
             max_tokens=max_tokens,
         )
+        self._record_openai_usage(
+            getattr(response, "usage", None), kind=kind, record_when_missing=True
+        )
         return response.choices[0].message.content or ""
 
-    def _openai_stream(self, prompt: str, system: str | None):
+    def _openai_stream(self, prompt: str, system: str | None, kind: str = "chat"):
         client = self._get_openai_client()
         messages: list[dict[str, str]] = []
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
-        response = client.chat.completions.create(
-            model=self._settings.ai_model,
-            messages=messages,
-            stream=True,
-        )
+        kwargs: dict[str, Any] = {
+            "model": self._settings.ai_model,
+            "messages": messages,
+            "stream": True,
+        }
+        if self._usage_service is not None:
+            kwargs["stream_options"] = {"include_usage": True}
+        response = client.chat.completions.create(**kwargs)
+        last_usage = None
+        completed = False
+        yielded = False
         with response as chunks:
-            for chunk in chunks:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    yield chunk.choices[0].delta.content
+            try:
+                for chunk in chunks:
+                    chunk_usage = getattr(chunk, "usage", None)
+                    if chunk_usage is not None:
+                        last_usage = chunk_usage
+                    if chunk.choices and chunk.choices[0].delta.content:
+                        yielded = True
+                        yield chunk.choices[0].delta.content
+                completed = True
+            finally:
+                if completed or yielded:
+                    self._record_openai_usage(last_usage, kind=kind, record_when_missing=True)
 
     def _openai_embed(self, texts: list[str]) -> list[list[float]]:
         client = self._get_openai_client()
