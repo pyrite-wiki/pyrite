@@ -659,6 +659,18 @@ def _no_value(value: Any) -> bool:
     return value is None or (isinstance(value, str | list | dict) and not value)
 
 
+def _loader_text_of(file_value: Any, read_value: Any) -> bool:
+    """Whether ``read_value`` is the loader's text of the float ``file_value``."""
+    if not isinstance(file_value, float) or isinstance(file_value, bool):
+        return False
+    if not isinstance(read_value, str):
+        return False
+    try:
+        return float(read_value) == float(file_value)
+    except ValueError:
+        return False
+
+
 def _json_safe(value: Any) -> Any:
     import json
 
@@ -692,7 +704,8 @@ def split_derived(
     the file writes (``written_fields``) at the file's value, made JSON-safe
     (#2376): ``priority: high`` is ``"high"``, not the task model's 7. A
     temporal value keeps the reading, which is the loader's own spelling of
-    it (#951), and so do ``FIELDS_SHOWN_AS_READ``.
+    it (#951), as does a float the reading spells as the loader's text
+    (#1697), and so do ``FIELDS_SHOWN_AS_READ``.
 
     ``derived`` holds Pyrite's reading of each key the file does not write,
     when Pyrite reads a value for it (not ``null``, ``""``, ``[]`` or
@@ -729,7 +742,13 @@ def split_derived(
                 derived[key] = read_value
             continue
         file_value = written[key]
-        temporal = isinstance(file_value, _date | _datetime)
+        # The loader's own spelling of the file's value is the reading of a
+        # timestamp (#951) and of a float whose `repr` is not the author's
+        # text (`7.50` reads "7.50", #1697): JSON's form of it would respell
+        # the file on a write-back.
+        temporal = isinstance(file_value, _date | _datetime) or _loader_text_of(
+            file_value, read_value
+        )
         if temporal or key in FIELDS_SHOWN_AS_READ:
             fields[key] = read_value
         else:
