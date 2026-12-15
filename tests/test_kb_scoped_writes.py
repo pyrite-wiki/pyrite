@@ -20,16 +20,17 @@ Driven through `TestClient` on a real app with auth enabled and real session
 cookies -- the surface where the per-KB role chain actually runs.
 """
 
+import socket
 import tempfile
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
 from pyrite.server.api import create_app
 from pyrite.services.auth_service import AuthService
-from pyrite.services.clipper import ClipperService, ClipResult
 from pyrite.storage.database import PyriteDB
 from tests.auth_seed import seed_user
 
@@ -44,14 +45,29 @@ def _token(db, config, username, password="password123") -> str:
     return AuthService(db, config.settings.auth).login(username, password)[1]
 
 
+def _close_app_db(app) -> None:
+    state_db = getattr(app.state, "pyrite_db", None)
+    if state_db is not None:
+        state_db.close()
+
+
 @pytest.fixture
 def stub_clip(monkeypatch):
-    """Stub only the network fetch; the clip route itself runs for real."""
+    """Stub only DNS and HTTP transport at the process edge; ClipperService runs for real."""
 
-    async def fake_clip(self, url, title=None):
-        return ClipResult(title=title or "Clipped", body="clipped body", source_url=url)
+    def page(request):
+        return httpx.Response(200, html="<html><title>Clipped</title><p>clipped body</p></html>")
 
-    monkeypatch.setattr(ClipperService, "clip_url", fake_clip)
+    class _StubAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(page)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "pyrite.utils.public_destination.socket.getaddrinfo",
+        lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
+    monkeypatch.setattr("pyrite.services.clipper.httpx.AsyncClient", _StubAsyncClient)
 
 
 @pytest.fixture
@@ -104,6 +120,7 @@ def env(stub_clip):
             yield {"app": app, "tokens": tokens, "db": db, "tmp": tmp, "users": users}
         finally:
             db.close()
+            _close_app_db(app)
 
 
 def _as(env, user) -> TestClient:
@@ -341,10 +358,14 @@ def test_anonymous_visitor_has_no_star_list(tmp_path):
             auth=AuthConfig(enabled=True, allow_registration=True, anonymous_tier="write"),
         ),
     )
-    client = TestClient(create_app(config=config))
-    r = client.post("/api/starred", json={"entry_id": "x", "kb_name": OPEN})
-    assert r.status_code == 401, r.text
-    assert client.get("/api/starred").json() == {"count": 0, "starred": []}
+    app = create_app(config=config)
+    try:
+        client = TestClient(app)
+        r = client.post("/api/starred", json={"entry_id": "x", "kb_name": OPEN})
+        assert r.status_code == 401, r.text
+        assert client.get("/api/starred").json() == {"count": 0, "starred": []}
+    finally:
+        _close_app_db(app)
 
 
 def test_a_failed_v24_rebuild_leaves_the_old_table_intact(tmp_path):
@@ -457,6 +478,7 @@ def test_read_tier_operator_key_gets_the_same_refusal_for_missing_and_existing_r
         assert db.get_review(rid) is not None
     finally:
         db.close()
+        _close_app_db(app)
 
 
 # ---------------------------------------------------------------------------

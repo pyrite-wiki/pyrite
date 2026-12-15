@@ -840,6 +840,12 @@ and `GEMINI_API_KEY`. Pyrite is bring-your-own-key. It uses the first of those
 three that is set, whatever the provider, so set only the one you need. `ollama`
 needs no key.
 
+When the server records AI usage (`pyrite serve` and the MCP server), a streamed
+chat on a provider that speaks the OpenAI API asks for usage with
+`stream_options: {"include_usage": true}`. Pyrite does not check that the
+provider accepts it. If you point `OPENAI_API_BASE` at a server that refuses
+unknown request options, check that it supports `stream_options`.
+
 ## Output
 
 | Variable | Default | Meaning |

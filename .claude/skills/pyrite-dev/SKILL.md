@@ -57,7 +57,8 @@ pwd                           # your checkout; a worktree under ../pyrite-wt/ if
    pyrite` for a backlog item), or the request you were given, and its
    `## Groom` comment if it has one, then the contracts and pointers it names.
    With no groom, find them yourself: `pyrite search "<topic>" -k pyrite`,
-   `pyrite sw adrs`, [architecture.md](architecture.md).
+   `pyrite sw adrs`, [architecture.md](architecture.md). Before you say there
+   is no issue, run that search: a groomed backlog item in `kb/` is the issue.
 2. **If the issue has a `## Groom`, test the groom's riskiest assumption
    first**: its "this groom is wrong if" line, then its out-of-scope list.
    With no groom, name your own riskiest assumption (the one that, if false,
@@ -287,7 +288,9 @@ Done means the whole theme, with evidence for every claim. Then, in order:
    hook hands off to CI by itself when it cannot finish locally. If it still
    cannot pass for a reason unrelated to your change, say so on the PR and
    stop.
-4. **Report with the pushed SHA**, in the PR body. Then mark the PR ready
+4. **Report with the pushed SHA**, in the PR body. Map each acceptance
+   bullet (the issue's, the groom's, or your stated property) to the named
+   test that proves it; a bullet with no test is a gap to close or to state. Then mark the PR ready
    when you think it is done (CONTRIBUTING), unless whoever dispatched you
    marks it ready; in that case it stays a draft.
 
