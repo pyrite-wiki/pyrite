@@ -1,0 +1,1 @@
+The `/daily` calendar sidebar now keeps manual Previous/Next month navigation instead of snapping back to `selectedDate`'s month, discards stale out-of-order daily-date fetches, and clears note-indicator dots when no KB is active (#2513).
