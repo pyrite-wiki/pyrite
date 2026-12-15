@@ -1485,7 +1485,9 @@ class KBService:
         be handed a model holding a default for a refused value.
 
         ``scan``: after the indexed file and the files named like the id, scan
-        the KB (``_files_holding``); False stops at the names."""
+        the markdown files the index may have missed
+        (``_files_the_index_may_miss``), agreeing with ``find_file`` on which
+        files can hold an id; False stops at the names."""
         repo = KBRepository(kb_config)
         indexed = Path(row["file_path"]) if row else None
         prefilter = not repo._migrations_apply()
@@ -1510,9 +1512,6 @@ class KBService:
                 missed = self._files_the_index_may_miss(repo)
                 for p in repo.list_files():
                     if p in missed and p not in tried:
-                        yield p, False
-                for p in repo.list_collection_files():
-                    if p not in tried:
                         yield p, False
 
         unreadable: list[tuple[dict[str, object], str]] = []
@@ -1910,7 +1909,12 @@ class KBService:
             is_pending = False
         if taken or is_pending:
             holder = repo.holder_of_path(resolved_path) if taken else None
-            if taken and holder is None and not is_pending and repo.read_id(resolved_path)[1]:
+            if (
+                taken
+                and holder is None
+                and not is_pending
+                and repo.read_id(resolved_path, _capture=[])[1]
+            ):
                 raise EntryExistsError(
                     f"Entry with ID '{entry.id}' would resolve to a file that already "
                     f"exists ({resolved_path.name}) in KB '{kb_name}', but the file cannot be read. "
@@ -4063,12 +4067,16 @@ class KBService:
 
         When ``unreadable`` is passed, each requested ``(entry_id, kb_name)``
         absent from the index is checked once via the single-read seam
-        (``_read_entry``): a file whose declared type cannot load it (or whose
-        frontmatter Pyrite cannot model) is appended as ``{"entry_id",
-        "kb_name", "code", "message"}`` (``ENTRY_UNREADABLE`` or
-        ``VALIDATION_FAILED``) instead of being left to ``not_found`` or
-        failing the whole batch (#1854). Callers that do not pass
-        ``unreadable`` keep the existing index-only behaviour.
+        (``_read_entry``): a file that cannot be read or parsed, whose
+        declared type cannot load it, or whose frontmatter Pyrite cannot model
+        is appended as ``{"entry_id", "kb_name", "code", "message"}``
+        (``ENTRY_UNREADABLE`` for broken YAML, non-UTF-8 bytes, unreadable
+        permissions, duplicate keys, non-mapping roots, broken
+        ``__collection.yaml``, and type-load refusals; ``VALIDATION_FAILED``
+        for other unmodellable frontmatter such as tagged/complex keys)
+        instead of being left to ``not_found`` or failing the whole batch
+        (#1854, #777). Callers that do not pass ``unreadable`` keep the
+        existing index-only behaviour.
         """
         rows = self.db.get_entries(ids)
         if unreadable is not None:
@@ -4093,13 +4101,14 @@ class KBService:
         modelled (#1854, ADR-0042 8a).
 
         Reuses ``_read_entry`` (the single-read seam): an isolated field
-        refusal returns ``load_problems``; an unisolated refusal raises
-        ``EntryLoadError`` (``ENTRY_UNREADABLE``) and an unmodellable
-        frontmatter raises ``ValidationError`` (``VALIDATION_FAILED``). A truly
-        absent file returns None, and a valid unindexed file has no
-        ``load_problems`` (batch reads stay index reads). Never exposes a
-        server filesystem path; loader text is already filtered through
-        ``outside_text``.
+        refusal returns ``load_problems``; an unreadable/unparseable file, a
+        duplicate key or non-mapping root, or an unisolated type refusal raises
+        ``EntryUnreadableError`` / ``EntryLoadError`` (``ENTRY_UNREADABLE``),
+        and other unmodellable frontmatter (tagged/complex keys) raises
+        ``ValidationError`` (``VALIDATION_FAILED``). A truly absent file
+        returns None, and a valid unindexed file has no ``load_problems``
+        (batch reads stay index reads). Never exposes a server filesystem path;
+        loader text is already filtered through ``outside_text``.
         """
         try:
             found = self._read_entry(entry_id, kb_name)

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 from pathlib import Path
 import pytest
@@ -184,18 +185,22 @@ def _rest_detail(resp) -> tuple[int, str, str, dict]:
         "cli.backlinks",
     ],
 )
-def test_bad_yaml_answers_entry_unreadable_across_cli_commands(make_world, cli_args):
+def test_bad_yaml_answers_entry_unreadable_across_cli_commands(make_world, cli_args, caplog):
     world = make_world({"t": {"notes/bad-one.md": BAD_ONE_TEXT, "notes/good-one.md": GOOD_TEXT}})
     bad_path = world.kb_path("t") / "notes" / "bad-one.md"
     before = bad_path.read_bytes()
 
-    exit_code, data, stderr = _cli_json(world, *cli_args)
+    with caplog.at_level(logging.WARNING, logger="pyrite"):
+        exit_code, data, stderr = _cli_json(world, *cli_args)
 
     assert exit_code == 1, data
     assert data["error_code"] == "ENTRY_UNREADABLE", data
     assert "notes/bad-one.md" in data["error"], data
     assert "line 4, column 27" in data["error"], data
     assert "Skipping unreadable file during id lookup" not in stderr
+    assert not any(
+        "Skipping unreadable file during id lookup" in r.message for r in caplog.records
+    ), [r.message for r in caplog.records]
     assert bad_path.read_bytes() == before
     assert "candidates" in data, data
     assert data["candidates"][0]["path"] == "notes/bad-one.md"
@@ -313,7 +318,7 @@ def test_bad_yaml_mcp_answers_entry_unreadable(make_world, tool, args):
     ],
 )
 def test_unreadable_shapes_answer_entry_unreadable_on_get_update_delete_rest_mcp(
-    make_world, shape, rel, content, entry_id, expected_reason, expected_snippet
+    make_world, shape, rel, content, entry_id, expected_reason, expected_snippet, caplog
 ):
     world = make_world({"t": {rel: content, "notes/good-one.md": GOOD_TEXT}})
 
@@ -326,12 +331,17 @@ def test_unreadable_shapes_answer_entry_unreadable_on_get_update_delete_rest_mcp
         ("link", entry_id, "good-one", "-k", "t"),
         ("link", "good-one", entry_id, "-k", "t"),
     ):
-        exit_code, data, stderr = _cli_json(world, *cli_args)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="pyrite"):
+            exit_code, data, stderr = _cli_json(world, *cli_args)
         assert exit_code == 1, (shape, cli_args, data)
         assert data["error_code"] == "ENTRY_UNREADABLE", (shape, cli_args, data)
         assert rel in data["error"], (shape, cli_args, data)
         assert expected_snippet.lower() in data["error"].lower(), (shape, cli_args, data)
         assert "Skipping unreadable file during id lookup" not in stderr
+        assert not any(
+            "Skipping unreadable file during id lookup" in r.message for r in caplog.records
+        ), (shape, cli_args, [r.message for r in caplog.records])
 
     # REST GET + PUT -> 422 ENTRY_UNREADABLE without abs path
     for method, kw in (
@@ -357,7 +367,7 @@ def test_unreadable_shapes_answer_entry_unreadable_on_get_update_delete_rest_mcp
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses chmod 000")
-def test_mode_000_file_answers_entry_unreadable_and_agrees_with_index_health(make_world):
+def test_mode_000_file_answers_entry_unreadable_and_agrees_with_index_health(make_world, caplog):
     world = make_world(
         {
             "t": {
@@ -376,11 +386,16 @@ def test_mode_000_file_answers_entry_unreadable_and_agrees_with_index_health(mak
         ("link", "perm-one", "good-one", "-k", "t"),
         ("link", "good-one", "perm-one", "-k", "t"),
     ):
-        exit_code, data, stderr = _cli_json(world, *cli_args)
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="pyrite"):
+            exit_code, data, stderr = _cli_json(world, *cli_args)
         assert exit_code == 1, (cli_args, data)
         assert data["error_code"] == "ENTRY_UNREADABLE", (cli_args, data)
         assert "notes/perm-one.md" in data["error"], (cli_args, data)
         assert "Skipping unreadable file during id lookup" not in stderr
+        assert not any(
+            "Skipping unreadable file during id lookup" in r.message for r in caplog.records
+        ), (cli_args, [r.message for r in caplog.records])
         assert data["candidates"][0]["reason"] == "unreadable_files"
 
     resp = world.client.get("/api/entries/perm-one", params={"kb": "t"})
@@ -502,17 +517,21 @@ def test_symlink_outside_kb_stays_not_found(make_world):
 # ---------------------------------------------------------------------------
 
 
-def test_create_colliding_with_unreadable_file_says_cannot_be_read(make_world):
+def test_create_colliding_with_unreadable_file_says_cannot_be_read(make_world, caplog):
     world = make_world({"t": {"notes/bad-one.md": BAD_ONE_TEXT}})
 
-    exit_code, data, _stderr = _cli_json(
-        world, "create", "-k", "t", "-t", "note", "--title", "Bad One", "--body", "New"
-    )
+    with caplog.at_level(logging.WARNING, logger="pyrite"):
+        exit_code, data, _stderr = _cli_json(
+            world, "create", "-k", "t", "-t", "note", "--title", "Bad One", "--body", "New"
+        )
     assert exit_code == 1, data
     assert data["error_code"] == "ENTRY_EXISTS", data
     assert "cannot be read" in data["error"].lower(), data
     assert "use update" not in data["error"].lower(), data
     assert "\n" not in data["error"], data
+    assert not any(
+        "Skipping unreadable file during id lookup" in r.message for r in caplog.records
+    ), [r.message for r in caplog.records]
 
 
 # ---------------------------------------------------------------------------

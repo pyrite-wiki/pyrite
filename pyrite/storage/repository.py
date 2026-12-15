@@ -1104,7 +1104,8 @@ class KBRepository:
                 and not isinstance(e, (FileNotFoundError, IsADirectoryError, NotADirectoryError))
             ):
                 _capture.append(os_reason(e))
-            logger.warning("Skipping unreadable file during id lookup: %s (%s)", file_path, e)
+            if _capture is None:
+                logger.warning("Skipping unreadable file during id lookup: %s (%s)", file_path, e)
             # One line, KB-relative: a ruamel message spans lines and may name
             # an absolute path, and this text is shown to the user.
             why = (outside_text(e, already_logged=True).splitlines() or [""])[0].replace(
@@ -1375,22 +1376,18 @@ class KBRepository:
             held, _why = self.read_id(md_file, _capture=cap, _prefilter_id=prefilter_id)
             if held == entry_id:
                 return md_file
-            if held is None and cap and isinstance(cap[0], bytes):
-                diag = self._diagnose_from_capture(md_file, entry_id, cap, allow_filename=False)
+            if held is None and _why is not None:
+                diag = (
+                    self._diagnose_from_capture(md_file, entry_id, cap, allow_filename=False)
+                    if cap and isinstance(cap[0], bytes)
+                    else None
+                )
                 if diag is not None:
                     unreadable.append(diag)
-
-        for yaml_file in self.list_collection_files():
-            if yaml_file in tried or yaml_file.parent == self.path:
-                continue
-            cap = []
-            held, _why = self.read_id(yaml_file, _capture=cap)
-            if held == entry_id:
-                return yaml_file
-            if held is None and cap and isinstance(cap[0], bytes):
-                diag = self._diagnose_from_capture(yaml_file, entry_id, cap, allow_filename=False)
-                if diag is not None:
-                    unreadable.append(diag)
+                elif _why != "not a regular file":
+                    logger.warning(
+                        "Skipping unreadable file during id lookup: %s (%s)", md_file, _why
+                    )
 
         if unreadable:
             raise unreadable_entry_error(entry_id, unreadable)
