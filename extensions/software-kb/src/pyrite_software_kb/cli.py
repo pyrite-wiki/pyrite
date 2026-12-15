@@ -2058,16 +2058,25 @@ def sw_context_for_item(
             feedback_val = (
                 r.get("feedback") if r.get("feedback") not in (None, "") else r.get("details")
             )
-            source_tag = " [dim](from index)[/dim]" if r.get("source") == "index" else ""
             result_style = "green" if outcome == "approved" else "yellow"
-            console.print(
-                markup_line(
-                    f"  [{result_style}]{{}}[/] by {{}} [dim]{{}}[/dim]{source_tag}",
-                    outcome,
-                    r.get("reviewer", ""),
-                    date_val,
+            if r.get("source") == "index":
+                console.print(
+                    markup_line(
+                        f"  [{result_style}]{{}}[/] by {{}} [dim]{{}}[/dim] [dim](from index)[/dim]",
+                        outcome,
+                        r.get("reviewer", ""),
+                        date_val,
+                    )
                 )
-            )
+            else:
+                console.print(
+                    markup_line(
+                        f"  [{result_style}]{{}}[/] by {{}} [dim]{{}}[/dim]",
+                        outcome,
+                        r.get("reviewer", ""),
+                        date_val,
+                    )
+                )
             if feedback_val:
                 console.print(markup_line("    {}", feedback_val))
 
@@ -2083,10 +2092,12 @@ def sw_reviews_export(
     output_format: str = OUTPUT_FORMAT,
 ) -> Outcome:
     """Export legacy index-only software-kb reviews into backlog item files."""
+    from pyrite.services.access_policy import UNSCOPED
+
     from .plugin import SoftwareKBPlugin
 
     plugin = SoftwareKBPlugin()
-    data = plugin._export_reviews(kb_name=kb_name, dry_run=dry_run)
+    data = plugin._export_reviews(kb_name=kb_name, dry_run=dry_run, readable_kbs=UNSCOPED)
 
     def rich(console: Console, payload: dict[str, Any]) -> None:
         verb = "Would export" if payload["dry_run"] else "Exported"

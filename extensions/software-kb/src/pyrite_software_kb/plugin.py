@@ -3401,6 +3401,7 @@ class SoftwareKBPlugin:
         kb_name: str | None = None,
         *,
         dry_run: bool = False,
+        readable_kbs: frozenset[str] | None,
     ) -> dict[str, Any]:
         """Export legacy index-only backlog item reviews into item files (#2362).
 
@@ -3410,7 +3411,6 @@ class SoftwareKBPlugin:
         """
         import json
 
-        from pyrite.services.access_policy import UNSCOPED
         from pyrite.services.kb_resolver import resolve_kb
         from pyrite.services.kb_service import KBService, append_op
 
@@ -3418,7 +3418,7 @@ class SoftwareKBPlugin:
         try:
             config = self._get_config()
             if kb_name:
-                resolve_kb(config, kb_name, readable_kbs=UNSCOPED, db=db)
+                resolve_kb(config, kb_name, readable_kbs=readable_kbs, db=db)
 
             sql = (
                 "SELECT r.id, r.entry_id, r.kb_name, r.reviewer, r.result, "
@@ -3434,6 +3434,8 @@ class SoftwareKBPlugin:
             sql += " ORDER BY r.created_at ASC, r.id ASC"
 
             rows = db.execute_sql(sql, params)
+            if readable_kbs is not None:
+                rows = [r for r in rows if r["kb_name"] in readable_kbs]
             grouped: dict[tuple[str, str], tuple[dict[str, Any], list[dict[str, Any]]]] = {}
             for row in rows:
                 key = (row["kb_name"], row["entry_id"])
