@@ -17,6 +17,7 @@
 /scripts/known_cloud_failures.py            @markramm
 /scripts/known-cloud-failures.json          @markramm
 conftest.py                                 @markramm
+/tests/pins_surface.py                      @markramm
 /.pre-commit-config.yaml                    @markramm
 /.vscode/                                   @markramm
 *.code-workspace                            @markramm

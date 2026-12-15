@@ -34,6 +34,17 @@ def _checkout(root: Path) -> dict[str, Path]:
         "    return False\n",
         encoding="utf-8",
     )
+    # The root conftest also imports the `tooling` (#2066), `pins` (#2113), and `wide` (#2114) mappings.
+    (root / "tests" / "tooling_surface.py").write_text(
+        "def is_tooling(path):\n    return False\n", encoding="utf-8"
+    )
+    (root / "tests" / "pins_surface.py").write_text(
+        "def is_pin(path):\n    return False\n", encoding="utf-8"
+    )
+    (root / "tests" / "wide_surface.py").write_text(
+        "def is_wide(path):\n    return False\n\ndef wide_selected_files():\n    return frozenset()\n",
+        encoding="utf-8",
+    )
     test = root / "test_marker.py"
     test.write_text(
         "from pathlib import Path\n"

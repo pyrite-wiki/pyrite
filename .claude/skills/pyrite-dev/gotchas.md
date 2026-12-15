@@ -19,7 +19,7 @@ class MyPlugin:
         return {"after_save": [self._after_save]}
 
     def _after_save(self, entry, context):
-        self._ctx.db.execute_sql("UPDATE ...")  # Works
+        self._ctx.db.execute_write_sql("UPDATE ...")  # Works (commits DML)
 ```
 
 **Gotcha:** Hooks defined as standalone functions (not methods) still don't have DB access. Always use instance methods that can reach the plugin's stored context.
@@ -257,12 +257,12 @@ The `build_entry()` factory in `factory.py` introspects the resolved entry class
 # This will NOT see uncommitted ORM writes:
 db._raw_conn.execute("SELECT * FROM entry WHERE id = ?", (entry_id,))
 
-# This WILL see ORM writes (goes through session):
-db.execute_sql("SELECT * FROM entry WHERE id = ?", (entry_id,))
+# This WILL see ORM writes (goes through session; uses SQLAlchemy named :param dict):
+db.execute_sql("SELECT * FROM entry WHERE id = :id", {"id": entry_id})
 ```
 
 **Rules:**
-- Use `db.execute_sql()` for reads that need to see ORM writes
+- Use `db.execute_sql(sql, {"param": value})` for reads that need to see ORM writes, and `db.execute_write_sql(sql, {"param": value})` for committed writes
 - `db.conn` property returns `_raw_conn` — treat it as deprecated
 - In tests, if you must use `_raw_conn`, ensure prior ORM operations are committed first
 
@@ -574,10 +574,11 @@ rule, every place a DB handle *enters* a surface: `_raw_conn`, any `.db` read
 (so `d = svc.db` and `getattr(svc, "db")` count), `db.<anything>` but
 `close`, `get_db` under any name and `AuthService(` outside `api.py`,
 `PyriteDB`, `sqlite3`, and any import or use of a `pyrite.storage` class.
-Composition roots and the allowlist both pin a count per (function, rule)
-and a list size, so one more reach anywhere fails. The fix is a service
-method plus a provider (`api.py` for REST, `cli/context.py` for the CLI),
-never a new entry: `ALLOWLIST_SIZE` only goes down.
+Composition roots pin a count per (function, rule) and a list size, so one
+more reach anywhere fails. The allowlists pin a count per (function, rule)
+and are guarded as shrink-only by `scripts/check_ratchets_only_shrink.py`.
+The fix is a service method plus a provider (`api.py` for REST,
+`cli/context.py` for the CLI), never a new entry.
 
 Two traps met on the way:
 - `import pyrite.cli.context` imports the whole `pyrite.cli` package (the

@@ -4,8 +4,10 @@ The invariant (epic #1531, ``kb/design.md`` principles 2 and 8): a handler
 returns a result or raises a ``PyriteError``; three transport boundaries turn
 an exception into the one envelope. This test stops the side doors from
 growing while later T4 slices close them. Adding one site of any of the four
-shapes below fails here; removing one fails here too until its baseline line
-is lowered (a line that stays high would leave room for a new site to hide in).
+shapes below fails here. Removing a site of shapes 1-3 leaves slack, which the
+weekly tighten job takes out of the baseline (ADR-0054), so a pull request that
+removes sites need not edit it; room is left for at most a week. Shape 4's
+classification table is still exact.
 
 The baselines are in ``tests/failure_shapes_baseline.txt``, one line per
 file (or per handler group), so two pull requests lowering different files
@@ -62,6 +64,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._ratchet import report_slack
+
 _control = pytest.mark.control(
     reason="a ratchet over code this PR does not change: it guards the next failure-shaped site"
 )
@@ -117,23 +121,25 @@ def _read_baseline() -> tuple[
 
 
 def _compare(shape: str, observed: dict[str, int], baseline: dict[str, int]) -> list[str]:
-    """What is wrong between a scan and its baseline: growth and stale room."""
+    """Growth between a scan and its baseline; slack is :func:`_slack`'s (ADR-0054)."""
     problems = []
-    for path in sorted(set(observed) | set(baseline)):
-        now, allowed = observed.get(path, 0), baseline.get(path, 0)
+    for path in sorted(observed):
+        now, allowed = observed[path], baseline.get(path, 0)
         if now > allowed:
             problems.append(
                 f"{path}: {now} site(s), baseline {allowed}. A new {shape} site: use the one "
                 "envelope (raise a PyriteError); do not raise the baseline."
             )
-        elif now < allowed:
-            problems.append(
-                f"{path}: {now} site(s), baseline {allowed}. Lower its line in "
-                f"{BASELINE_FILE.name} to '{shape} | {now} | {path}'"
-                + (" (delete it)" if now == 0 else "")
-                + "; room left over would let a new site hide."
-            )
     return problems
+
+
+def _slack(observed: dict[str, int], baseline: dict[str, int]) -> dict[str, int]:
+    """path -> the count the tree needs, for each baseline line above it."""
+    return {
+        path: observed.get(path, 0)
+        for path, allowed in sorted(baseline.items())
+        if observed.get(path, 0) < allowed
+    }
 
 
 # --- scanners over source text ------------------------------------------------
@@ -373,6 +379,24 @@ def test_a_shape_is_at_or_below_its_baseline(shape: str) -> None:
     assert not problems, "\n".join(problems)
 
 
+@pytest.mark.ratchet_slack
+@_control
+def test_slack_in_shapes_1_to_3_goes_to_the_tighten_job() -> None:
+    """A line above what the tree holds is lowered or deleted by the weekly
+    tighten job (ADR-0054). Skipped unless PYRITE_RATCHET_TIGHTEN is set."""
+    counts, _ = _read_baseline()
+    observed = _observed()
+    report_slack(
+        BASELINE_FILE.relative_to(REPO).as_posix(),
+        BASELINE_FILE.name,
+        {
+            (shape, path): n
+            for shape in SHAPES
+            for path, n in _slack(observed[shape], counts[shape]).items()
+        },
+    )
+
+
 @_control
 def test_every_broad_handler_is_classified() -> None:
     _, table = _read_baseline()
@@ -552,17 +576,23 @@ def test_a_reraise_row_must_match_the_ast_and_give_a_reason() -> None:
 
 
 @_control
-def test_compare_flags_growth_and_stale_room_and_passes_equal() -> None:
+def test_compare_flags_growth_only_and_slack_goes_to_the_tighten_job() -> None:
     assert _compare("error_dict", {"a.py": 2}, {"a.py": 2}) == []
     assert _compare("error_dict", {}, {}) == []
     grew = _compare("error_dict", {"a.py": 3}, {"a.py": 2})
     assert len(grew) == 1 and "new error_dict site" in grew[0]
     unlisted = _compare("error_dict", {"new.py": 1}, {})
     assert len(unlisted) == 1 and "new.py" in unlisted[0]
-    shrank = _compare("error_dict", {"a.py": 1}, {"a.py": 2})
-    assert len(shrank) == 1 and "error_dict | 1 | a.py" in shrank[0]
-    gone = _compare("error_dict", {}, {"a.py": 2})
-    assert len(gone) == 1 and "(delete it)" in gone[0]
+    # A pull request that removes sites passes (ADR-0054) ...
+    assert _compare("error_dict", {"a.py": 1}, {"a.py": 2}) == []
+    assert _compare("error_dict", {}, {"a.py": 2}) == []
+    # ... and the room it leaves is what the tighten job takes out.
+    assert _slack({"a.py": 1}, {"a.py": 2, "b.py": 1, "c.py": 1}) == {
+        "a.py": 1,
+        "b.py": 0,
+        "c.py": 0,
+    }
+    assert _slack({"a.py": 2}, {"a.py": 2}) == {}
 
 
 @_control

@@ -33,7 +33,7 @@ Reference map of the core modules. Consult it when planning a change, to know wh
 | `pyrite/storage/database.py` | `PyriteDB` (SQLite + FTS5) |
 | `pyrite/storage/queries.py` | SQL queries (FTS search, tag search, graph) |
 | `pyrite/storage/file_operations.py` | `apply(text, ops, span)`: field operations on a file's own text, a value-level patch (ADR-0042) |
-| `pyrite/storage/entry_writer.py` | The only writer of an entry file's bytes (one exception left, `ids pin`): `create_entry_text`, `publish_entry_text` (compare-and-replace under the lock) |
+| `pyrite/storage/entry_writer.py` | The only writer of an entry file's bytes (`ENTRY_FILE_WRITERS_NOT_YET_CONVERTED` is empty): `create_entry_text`, `publish_entry_text` (compare-and-replace under the lock) |
 
 ## Server (REST + MCP)
 
@@ -51,7 +51,7 @@ Reference map of the core modules. Consult it when planning a change, to know wh
 | `pyrite/services/kb_resolver.py` | The one KB resolver: a KB name becomes one KB, a KB set, or `KB_NOT_FOUND` (ADR-0049) |
 | `pyrite/services/search_service.py` | `SearchService` — keyword, semantic, hybrid search + RRF |
 | `pyrite/services/embedding_service.py` | `EmbeddingService` — vector storage, similarity search |
-| `pyrite/services/embedding_worker.py` | `EmbeddingWorker` — background embedding pipeline |
+| `pyrite/services/embedding_worker.py` | `EmbeddingWorker` & `settle_embed_queue` — SQLite embedding queue and synchronous drain |
 | `pyrite/services/llm_service.py` | `LLMService` — provider-agnostic LLM abstraction |
 | `pyrite/services/template_service.py` | `TemplateService` — entry templates and presets |
 | `pyrite/services/git_service.py` | `GitService` — git operations, commit, diff |

@@ -13,7 +13,13 @@ from ...exceptions import (
     public_text,
 )
 from ...services.access_policy import AccessPolicy
-from ..api import get_access_policy, get_worktree_resolver, limiter, requires_tier
+from ..api import (
+    get_access_policy,
+    get_worktree_resolver,
+    limiter,
+    requires_kb_tier,
+    requires_tier,
+)
 from ..authz import resolve_named_kb
 from ..errors import error_response
 
@@ -139,20 +145,22 @@ def worktree_status(
     )
 
 
+# Worktree submit/reset operate on a change set that already exists, so they
+# enforce per-KB write permission via ``requires_kb_tier("write",
+# record_landing=False)`` without asking the landing rule to create a worktree
+# (which would also block discarding a read-only KB's existing change set).
 @router.post(
     "/worktree/submit",
     response_model=SubmitResponse,
-    dependencies=[Depends(requires_tier("write"))],
+    dependencies=[Depends(requires_kb_tier("write", record_landing=False))],
 )
 @limiter.limit("10/minute")
 def worktree_submit(
     request: Request,
     req: SubmitRequest,
     resolver=Depends(get_worktree_resolver),
-    policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Submit worktree changes for admin review."""
-    _resolve_named_kb(request, policy, req.kb)
     auth_user = getattr(request.state, "auth_user", None)
     if not auth_user:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -232,17 +240,15 @@ def worktree_changes(
 
 @router.post(
     "/worktree/reset",
-    dependencies=[Depends(requires_tier("write"))],
+    dependencies=[Depends(requires_kb_tier("write", record_landing=False))],
 )
 @limiter.limit("5/minute")
 def worktree_reset(
     request: Request,
     req: ResetRequest,
     resolver=Depends(get_worktree_resolver),
-    policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Reset worktree to main (discard all changes)."""
-    _resolve_named_kb(request, policy, req.kb)
     auth_user = getattr(request.state, "auth_user", None)
     if not auth_user:
         raise HTTPException(status_code=401, detail="Authentication required")

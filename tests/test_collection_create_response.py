@@ -2,44 +2,27 @@
 
 import hashlib
 import pytest
-from fastapi.testclient import TestClient
-from pyrite.config import KBConfig, PyriteConfig, Settings
-from pyrite.server.api import create_app, get_db
-from pyrite.storage.database import PyriteDB
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def env(tmp_path):
-    root = tmp_path / "kb"
-    root.mkdir()
-    kb = KBConfig(name="test", path=root)
-    config = PyriteConfig(
-        knowledge_bases=[kb],
-        settings=Settings(
-            index_path=tmp_path / "index.db",
-            api_keys=[
-                {
-                    "key_hash": hashlib.sha256(b"write-test").hexdigest(),
-                    "role": "write",
-                    "label": "test-write",
-                },
-                {
-                    "key_hash": hashlib.sha256(b"read-test").hexdigest(),
-                    "role": "read",
-                    "label": "test-read",
-                },
-            ],
-        ),
+def env(make_client):
+    client, config, db = make_client(
+        kb_name="test",
+        api_keys=[
+            {
+                "key_hash": hashlib.sha256(b"write-test").hexdigest(),
+                "role": "write",
+                "label": "test-write",
+            },
+            {
+                "key_hash": hashlib.sha256(b"read-test").hexdigest(),
+                "role": "read",
+                "label": "test-read",
+            },
+        ],
     )
-    db = PyriteDB(config.settings.index_path)
-    db.register_kb("test", "generic", str(root))
-    app = create_app(config=config)
-    app.dependency_overrides[get_db] = lambda: db
-    client = TestClient(app)
-    yield client, db, KBRepository(kb)
-    client.close()
-    db.close()
+    return client, db, KBRepository(config.get_kb("test"))
 
 
 @pytest.mark.parametrize(

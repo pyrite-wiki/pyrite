@@ -11,7 +11,7 @@ tags:
 # Pyrite's design, on one page
 
 > Approved by the maintainer, 2026-10-02. Where the code does not match yet,
-> the last section says so. Read this before a ticket, a groom or a review; judge the work against
+> the last section says so. Read this before a ticket, a plan or a review; judge the work against
 > it.
 
 ## What Pyrite is
@@ -134,7 +134,7 @@ contracts are alpha.
 
 One short page per area: the design today, invariants a test could check, the
 ADRs in reading order, where the code starts, the tests that pin it, and the
-known gaps. Cite one in a groom's "contracts that apply". For the lessons
+known gaps. Cite one when you plan or review a change. For the lessons
 behind the principles, and one row per ADR, see [[adr-learnings]].
 
 | Question | Map |
@@ -152,6 +152,7 @@ behind the principles, and one row per ADR, see [[adr-learnings]].
 | Which LLM providers? Who enforces a rule when another agent runs the work? | [[map-ai-integration-and-agent-runs]] |
 | How does an agent claim work? Tasks, kanban, gates? | [[map-work-coordination-and-agent-teams]] |
 | What test fails if code goes around this rule? | [[map-validation-qa-and-pinning-tests]] |
+| Which layer is a `pyrite/` package in? Which import rules are enforced? | [[map-code-layers]] |
 | How does a change reach `dev` and `main`? Where do I file it? | [[map-development-process-and-releases]] |
 
 Working in a guest file: [[pyrite-is-a-guest-in-state-it-does-not-own]].

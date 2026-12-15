@@ -72,7 +72,7 @@ def test_unknown_install_uses_git_fallback(monkeypatch, metadata):
     ]
 
 
-def test_admin_index_embed_hint_is_the_source_install_command(monkeypatch, tmp_path):
+def test_admin_index_embed_hint_is_the_source_install_command(monkeypatch, tmp_path, cli_world):
     """`pyrite-admin index embed` without the extra names the source install.
 
     The KB is a real one: the command resolves its KB before the dependency
@@ -81,14 +81,11 @@ def test_admin_index_embed_hint_is_the_source_install_command(monkeypatch, tmp_p
     from typer.testing import CliRunner
 
     from pyrite import admin_cli
-    from pyrite.config import KBConfig, PyriteConfig, Settings
+    from pyrite.config import KBConfig, KBType
 
-    (tmp_path / "demo").mkdir()
-    config = PyriteConfig(
-        knowledge_bases=[KBConfig(name="demo", path=tmp_path / "demo", kb_type="generic")],
-        settings=Settings(index_path=tmp_path / "index.db"),
-    )
-    monkeypatch.setattr("pyrite.cli.context.load_config", lambda: config)
+    demo = tmp_path / "demo"
+    demo.mkdir()
+    cli_world(kbs=[KBConfig(name="demo", path=demo, kb_type=KBType.GENERIC)])
     monkeypatch.setattr(embedding_service, "is_available", lambda: False)
     result = CliRunner().invoke(admin_cli.app, ["index", "embed", "demo"])
     text = result.output + getattr(result, "stderr", "")

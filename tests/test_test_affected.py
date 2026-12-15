@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.cli_help import plain
+
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "test-affected"
 
 
@@ -163,6 +165,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _select(repo: Path, *changed: str, **kw):
+    kw.setdefault("affected", True)
     return ta.select(repo, list(changed), **kw)
 
 
@@ -359,21 +362,24 @@ class TestFullSuiteFallback:
             "tests/conftest.py",
             "pyproject.toml",
             "extensions/foo/pyproject.toml",
-            ".pre-commit-config.yaml",
-            ".github/workflows/ci.yml",
             "pytest.ini",
             "setup.cfg",
             "tests/fixtures/roundtrip/entry.md",
             "tox.ini",
         ],
     )
-    def test_infrastructure_changes_run_everything(self, repo, path):
+    def test_infrastructure_changes_take_the_reduced_set(self, repo, path):
+        # #2166: the trigger never means the full suite locally; CI has it.
+        # (#2112 moved .pre-commit-config.yaml and .github/workflows/ci.yml to
+        # tooling selection, tested in TestBoundedDefault.)
         sel = _select(repo, path)
-        assert sel.full is not None and path in sel.full
+        assert sel.full is None
+        assert sel.reduced is not None and path in sel.reduced
 
-    def test_helper_imported_by_many_tests_runs_everything(self, repo):
+    def test_helper_imported_by_many_tests_takes_the_reduced_set(self, repo):
         sel = _select(repo, "tests/helpers.py", helper_threshold=1)
-        assert sel.full is not None and "tests/helpers.py" in sel.full
+        assert sel.full is None
+        assert sel.reduced is not None and "tests/helpers.py" in sel.reduced
 
     def test_helper_imported_by_few_tests_selects_its_importers(self, repo):
         sel = _select(repo, "tests/helpers.py", helper_threshold=5)
@@ -505,7 +511,7 @@ class TestPytestArgs:
         assert "tests/test_core_module.py" in args
 
     def test_full_run_is_tests_and_extensions(self, repo):
-        sel = _select(repo, "conftest.py")
+        sel = ta.Selection(files={}, core=[], full="--full")
         args = ta.pytest_args(sel, workers=2)
         assert args[:2] == ["-n", "2"]
         assert "tests/" in args and "extensions/" in args
@@ -581,7 +587,15 @@ class TestBaseFallback:
         (repo / "pyrite" / "b.py").write_text("def func():\n    return 2\n")
         _git(repo, "commit", "-qam", "change b")
         out = subprocess.run(
-            [sys.executable, str(SCRIPT), "--root", str(repo), "--list", "--committed"],
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--root",
+                str(repo),
+                "--list",
+                "--affected",
+                "--committed",
+            ],
             capture_output=True,
             text=True,
             timeout=120,
@@ -632,7 +646,7 @@ class TestPushedRange:
 
     def _list(self, repo, **env):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), "--root", str(repo), "--list"],
+            [sys.executable, str(SCRIPT), "--root", str(repo), "--list", "--affected"],
             capture_output=True,
             text=True,
             env={**os.environ, **env},
@@ -689,26 +703,26 @@ class TestCLI:
         )
 
     def test_list_prints_selected_paths(self, repo):
-        out = self._run(repo, "--list", "--files", "pyrite/b.py")
+        out = self._run(repo, "--list", "--affected", "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
         lines = out.stdout.split()
         assert "tests/test_b.py" in lines
         assert "tests/test_unrelated.py" not in lines
 
     def test_explain_prints_reasons(self, repo):
-        out = self._run(repo, "--explain", "--files", "pyrite/b.py")
+        out = self._run(repo, "--explain", "--affected", "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
         assert "tests/test_a.py" in out.stdout and "pyrite.a" in out.stdout
         assert "core" in out.stdout
 
     def test_explain_names_the_fallback(self, repo):
         out = self._run(repo, "--explain", "--files", "tests/conftest.py")
-        assert "full suite" in out.stdout and "tests/conftest.py" in out.stdout
+        assert "reduced set" in out.stdout and "tests/conftest.py" in out.stdout
 
-    def test_run_dry_run_shows_the_pytest_command_with_four_workers(self, repo):
-        out = self._run(repo, "--run", "--dry-run", "--files", "pyrite/b.py")
+    def test_run_dry_run_shows_the_pytest_command_with_two_workers(self, repo):
+        out = self._run(repo, "--run", "--dry-run", "--affected", "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
-        assert "pytest -n 4" in out.stdout
+        assert "pytest -n 2" in out.stdout
         assert "tests/test_b.py" in out.stdout
 
     def test_run_uses_the_repository_venv_not_the_shebang_python(self, repo):
@@ -748,7 +762,7 @@ class TestCLI:
             "tests/experimental_surface.py",
             "def is_experimental(nodeid):\n    return nodeid.startswith('tests/test_b.py')\n",
         )
-        out = self._run(repo, "--run", "--dry-run", "--files", "pyrite/b.py")
+        out = self._run(repo, "--run", "--dry-run", "--affected", "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
         assert "1 experimental test" in out.stderr and "1 file" in out.stderr
         assert "--experimental" in out.stderr
@@ -773,7 +787,7 @@ class TestCLI:
     def test_experimental_tests_are_one_flag_or_variable_away(self, repo, how, monkeypatch):
         if not how:
             monkeypatch.setenv("PYRITE_PUSH_EXPERIMENTAL", "1")
-        out = self._run(repo, "--run", "--dry-run", *how, "--files", "pyrite/b.py")
+        out = self._run(repo, "--run", "--dry-run", "--affected", *how, "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
         assert "not experimental" not in out.stdout
         assert "tests/test_b.py" in out.stdout
@@ -782,6 +796,105 @@ class TestCLI:
         out = self._run(repo, "--run", "--dry-run", "--full", "-n", "3", "--files", "pyrite/b.py")
         assert out.returncode == 0, out.stderr
         assert "pytest -n 3 tests/ extensions/" in out.stdout
+
+
+class TestReducedFallback:
+    """#2166: the local check finishes or hands off to CI; it is never the
+    full suite unless asked for."""
+
+    def _run(self, repo: Path, *args: str, **env) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(repo), *args],
+            capture_output=True,
+            text=True,
+            env={**os.environ, **env},
+            timeout=120,
+        )
+
+    def test_own_conftest_change_runs_collection_core_and_selection(self, repo):
+        out = self._run(
+            repo, "--run", "--dry-run", "--affected", "--files", "tests/conftest.py", "pyrite/b.py"
+        )
+        assert out.returncode == 0, out.stderr
+        commands = out.stdout.strip().splitlines()
+        assert len(commands) == 2, out.stdout
+        collect, run = commands
+        assert (
+            "--collect-only" in plain(collect) and "tests/" in collect and "extensions/" in collect
+        )
+        assert "--collect-only" not in plain(run)
+        assert "tests/test_b.py" in run and "tests/test_core_module.py" in run
+        assert "tests/ extensions/" not in run
+
+    def test_the_left_to_ci_line_is_printed(self, repo):
+        out = self._run(repo, "--run", "--dry-run", "--files", "tests/conftest.py")
+        assert "left to CI" in out.stderr
+        assert "tests/conftest.py" in out.stderr
+
+    def test_push_full_env_still_selects_everything(self, repo):
+        out = self._run(repo, "--run", "--dry-run", "--files", "pyrite/b.py", PYRITE_PUSH_FULL="1")
+        assert out.returncode == 0, out.stderr
+        assert "tests/ extensions/" in out.stdout
+        assert "--collect-only" not in plain(out.stdout)
+        assert "left to CI" not in out.stderr
+
+    def test_a_plain_selection_prints_no_left_to_ci_line(self, repo):
+        out = self._run(repo, "--run", "--dry-run", "--affected", "--files", "pyrite/b.py")
+        assert out.returncode == 0, out.stderr
+        assert "left to CI" not in out.stderr
+        assert "--collect-only" not in plain(out.stdout)
+
+
+class TestMergeFromDev:
+    """A merge of dev into a branch is judged by the branch's own change."""
+
+    @pytest.fixture
+    def merged(self, repo):
+        _git(repo, "init", "-q", "-b", "dev")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", "base")
+        _git(repo, "checkout", "-qb", "feature/x")
+        (repo / "pyrite" / "b.py").write_text("def func():\n    return 2\n")
+        _git(repo, "commit", "-qam", "own change")
+        old_tip = _git(repo, "rev-parse", "HEAD").strip()
+        _git(repo, "checkout", "-q", "dev")
+        (repo / "tests" / "conftest.py").write_text(
+            (repo / "tests" / "conftest.py").read_text() + "\n# dev changed this\n"
+        )
+        _git(repo, "commit", "-qam", "dev changes conftest")
+        _git(repo, "checkout", "-q", "feature/x")
+        _git(repo, "merge", "-q", "--no-edit", "dev")
+        return repo, old_tip, _git(repo, "rev-parse", "HEAD").strip()
+
+    def _hook_run(self, repo, from_ref, to_ref, *args):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(repo), "--run", "--dry-run", *args],
+            capture_output=True,
+            text=True,
+            env={
+                **os.environ,
+                "PRE_COMMIT_FROM_REF": from_ref,
+                "PRE_COMMIT_TO_REF": to_ref,
+            },
+            timeout=120,
+        )
+
+    def test_conftest_that_came_from_dev_runs_no_full_suite(self, merged):
+        repo, old_tip, tip = merged
+        out = self._hook_run(repo, old_tip, tip)
+        assert out.returncode == 0, out.stderr
+        assert "--collect-only" not in plain(out.stdout)
+        assert "tests/ extensions/" not in out.stdout
+        assert "left to CI" not in out.stderr
+
+    def test_conftest_changed_by_the_branch_itself_still_triggers(self, merged):
+        repo, _, _ = merged
+        conftest = repo / "tests" / "conftest.py"
+        conftest.write_text(conftest.read_text() + "\n# branch edit\n")
+        _git(repo, "commit", "-qam", "own conftest change")
+        tip = _git(repo, "rev-parse", "HEAD").strip()
+        out = self._hook_run(repo, _git(repo, "rev-parse", "HEAD~1").strip(), tip)
+        assert "left to CI" in out.stderr
 
 
 class TestThisRepository:
@@ -793,7 +906,7 @@ class TestThisRepository:
 
     def test_selector_parses_the_repository(self):
         root = SCRIPT.parent.parent
-        sel = ta.select(root, ["pyrite/storage/database.py"])
+        sel = ta.select(root, ["pyrite/storage/database.py"], affected=True)
         assert sel.full is None
         assert any(p.startswith("tests/") for p in sel.files)
 
@@ -830,3 +943,281 @@ class TestThisRepository:
     def test_core_set_is_exactly_the_named_surfaces(self):
         root = SCRIPT.parent.parent
         assert set(ta.select(root, []).core) == self.CORE
+
+
+class TestBoundedDefault:
+    """#2112: default selection is bounded (core + pins + changed tests);
+    import-affected moves behind --affected; workflows select tooling."""
+
+    def _run(self, repo: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--root", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+    @pytest.fixture
+    def shaped_repo(self, repo: Path) -> Path:
+        """Extend `repo` with a ratchet registry file, a tooling surface map,
+        and a docs/kb file so all 9 commit shapes from #2112 can be tested."""
+        _write(
+            repo,
+            "scripts/check_ratchets_only_shrink.py",
+            """
+            REGISTRY = [
+                ("tests/test_ratchet_pin.py", "ALLOWLIST"),
+                ("tests/some_baseline.txt", "some_baseline.txt"),
+            ]
+            """,
+        )
+        _write(repo, "tests/test_ratchet_pin.py", "ALLOWLIST = set()\ndef test_pin():\n    pass\n")
+        _write(
+            repo,
+            "tests/tooling_surface.py",
+            """
+            TOOLING_TESTS = ("tests/test_ci_*.py", "tests/test_tooling_pin.py")
+            """,
+        )
+        _write(repo, "tests/test_ci_triggers.py", "def test_ci():\n    pass\n")
+        _write(repo, "tests/test_tooling_pin.py", "def test_tp():\n    pass\n")
+        _write(repo, "docs/guide.md", "# Guide\n")
+        _write(repo, "kb/note.md", "# Note\n")
+        _write(repo, ".github/workflows/ci.yml", "name: CI\n")
+        _write(repo, ".pre-commit-config.yaml", "repos: []\n")
+        _write(
+            repo,
+            "extensions/foo/tests/test_foo.py",
+            "from pyrite_foo.plugin import func\n\ndef test_foo():\n    assert func()\n",
+        )
+        _write(
+            repo,
+            "tests/test_tool.py",
+            "from pathlib import Path\n\nTOOL = Path('scripts') / 'tool.py'\n\ndef test_tool():\n    pass\n",
+        )
+        return repo
+
+    @pytest.mark.parametrize(
+        ("shape", "changed", "must_include", "must_exclude", "expect_reduced", "expect_left"),
+        [
+            (
+                "product_source",
+                ["pyrite/b.py"],
+                {"tests/test_ratchet_pin.py", "tests/test_guards.py::test_scan_per_file"},
+                {"tests/test_b.py", "tests/test_a.py", "tests/test_unrelated.py"},
+                False,
+                True,
+            ),
+            (
+                "docs_kb_only",
+                ["docs/guide.md", "kb/note.md"],
+                {"tests/test_ratchet_pin.py", "tests/test_guards.py::test_scan_per_file"},
+                {"tests/test_b.py", "tests/test_unrelated.py"},
+                False,
+                False,
+            ),
+            (
+                "test_helper_small",
+                ["tests/helpers.py"],
+                {"tests/test_helper_user.py", "tests/test_ratchet_pin.py"},
+                {"tests/test_b.py", "tests/test_unrelated.py"},
+                False,
+                False,
+            ),
+            (
+                "test_files_only",
+                ["tests/test_unrelated.py"],
+                {"tests/test_unrelated.py", "tests/test_ratchet_pin.py"},
+                {"tests/test_b.py", "tests/test_a.py"},
+                False,
+                False,
+            ),
+            (
+                "scripts",
+                ["scripts/tool.py"],
+                {"tests/test_ratchet_pin.py"},
+                {"tests/test_b.py", "tests/test_unrelated.py"},
+                False,
+                True,
+            ),
+            (
+                "conftest_or_pyproject",
+                ["tests/conftest.py"],
+                {"tests/test_ratchet_pin.py"},
+                {"tests/test_b.py", "tests/test_unrelated.py"},
+                True,
+                False,
+            ),
+            (
+                "workflow_config",
+                [".github/workflows/ci.yml"],
+                {"tests/test_ci_triggers.py", "tests/test_tooling_pin.py"},
+                {"tests/test_b.py", "tests/test_unrelated.py"},
+                False,
+                False,
+            ),
+            (
+                "hook_config",
+                [".pre-commit-config.yaml"],
+                {"tests/test_ci_triggers.py", "tests/test_tooling_pin.py"},
+                {"tests/test_b.py", "tests/test_unrelated.py"},
+                False,
+                False,
+            ),
+            (
+                "deleted_test_file",
+                ["tests/test_deleted_long_ago.py"],
+                {"tests/test_ratchet_pin.py", "tests/test_guards.py::test_scan_per_file"},
+                {"tests/test_deleted_long_ago.py", "tests/test_b.py"},
+                False,
+                False,
+            ),
+            (
+                "extension_source",
+                ["extensions/foo/src/pyrite_foo/plugin.py"],
+                {"tests/test_ratchet_pin.py"},
+                {"extensions/foo/tests/test_foo.py", "tests/test_b.py"},
+                False,
+                True,
+            ),
+        ],
+    )
+    def test_bounded_selection_across_commit_shapes(
+        self,
+        shaped_repo,
+        shape,
+        changed,
+        must_include,
+        must_exclude,
+        expect_reduced,
+        expect_left,
+    ):
+        sel = ta.select(shaped_repo, changed)
+        args = set(ta.pytest_args(sel, workers=4)[2:])
+        assert sel.full is None, shape
+        assert (sel.reduced is not None) is expect_reduced, (shape, sel.reduced)
+        assert set(sel.core) <= args, shape
+        assert must_include <= args, (shape, must_include - args, args)
+        assert not (must_exclude & args), (shape, must_exclude & args)
+        assert (sel.left_to_ci_tests > 0) is expect_left, (
+            shape,
+            sel.left_to_ci_tests,
+            sel.left_to_ci_files,
+        )
+
+    def test_affected_flag_restores_import_graph_selection(self, shaped_repo):
+        out = self._run(shaped_repo, "--list", "--affected", "--files", "pyrite/b.py")
+        assert out.returncode == 0, out.stderr
+        selected = set(out.stdout.split())
+        assert {"tests/test_a.py", "tests/test_b.py", "tests/test_patch.py"} <= selected
+        assert "tests/test_unrelated.py" not in selected
+
+    def test_dry_run_prints_left_to_ci_line_for_source_changes(self, shaped_repo):
+        out = self._run(shaped_repo, "--run", "--dry-run", "--files", "pyrite/b.py")
+        assert out.returncode == 0, out.stderr
+        assert "left to CI:" in out.stderr
+        assert "affected test" in out.stderr
+        assert "--affected" in out.stderr
+        assert "tests/test_b.py" not in out.stdout
+
+    def test_missing_tooling_surface_warns_on_stderr(self, shaped_repo):
+        (shaped_repo / "tests" / "tooling_surface.py").unlink()
+        out = self._run(shaped_repo, "--list", "--files", ".github/workflows/ci.yml")
+        assert out.returncode == 0, out.stderr
+        assert "warning:" in out.stderr and "tooling_surface.py" in out.stderr
+
+    def test_real_repo_source_change_is_bounded_to_core_and_pins(self):
+        root = SCRIPT.parent.parent
+        sel = ta.select(root, ["pyrite/cli/init_command.py"])
+        args = set(ta.pytest_args(sel, workers=4)[2:])
+        assert sel.full is None and sel.reduced is None
+        assert "tests/test_cli_commands.py" not in args
+        assert sel.pins, "bounded mode must include the pins layer"
+        # Every @pytest.mark.guard test is always in sel.pins (prepended by _pins_items).
+        assert "tests/test_test_rules.py::test_no_test_call_can_wait_forever" in sel.pins
+        # #2113: pins come directly from tests/pins_surface.py (guards, ratchets,
+        # goldens, source-reading contracts), with mixed-file node-id wildcards
+        # expanded to runnable pytest node ids.
+        assert "tests/test_test_rules.py" in args
+        assert "tests/test_layer_boundaries.py" in args
+        assert "tests/test_mcp_schema_snapshots.py" in args
+        assert (
+            "tests/test_reader_reads_where_the_writer_writes.py::"
+            "test_the_unread_fields_are_exactly_these"
+        ) in args
+        assert not any("*" in a for a in args), f"wildcards leaked into pytest args: {args}"
+        assert sel.left_to_ci_tests > 0
+        # Adding a changed test file includes that file too.
+        sel_with_test = ta.select(
+            root, ["pyrite/cli/init_command.py", "tests/test_init_agents_block.py"]
+        )
+        args_with_test = set(ta.pytest_args(sel_with_test, workers=4)[2:])
+        assert "tests/test_init_agents_block.py" in args_with_test
+
+    def test_pins_surface_all_test_patterns_and_nodeid_wildcards_expand(self, shaped_repo):
+        (shaped_repo / "tests" / "test_mixed.py").write_text(
+            "def test_pin_one(): pass\ndef test_pin_two(): pass\ndef test_other(): pass\n"
+        )
+        (shaped_repo / "tests" / "pins_surface.py").write_text(
+            "import re\n"
+            "def matches(nid, pat):\n"
+            "    t = nid if '::' in pat else nid.split('::', 1)[0]\n"
+            "    return re.match('^' + '.*'.join(re.escape(p) for p in pat.split('*')) + '$', t) is not None\n"
+            "def all_test_patterns():\n"
+            "    return ('tests/test_mixed.py::test_pin_*', 'tests/test_mixed.py::test_missing_*')\n"
+        )
+        sel = ta.select(shaped_repo, ["pyrite/a.py"])
+        args = set(ta.pytest_args(sel, workers=4)[2:])
+        assert "tests/test_mixed.py::test_pin_one" in args
+        assert "tests/test_mixed.py::test_pin_two" in args
+        assert "tests/test_mixed.py::test_other" not in args
+        # S5 (#2113): an unmatched ::name* wildcard returns nothing instead of
+        # passing a fabricated node id that would make pytest error.
+        assert "tests/test_mixed.py::test_missing_" not in args
+        assert not any("*" in a for a in args)
+
+    def test_broken_pins_surface_warns_on_stderr_and_falls_back(self, shaped_repo, capsys):
+        # S4 (#2113): a broken tests/pins_surface.py warns on stderr instead of
+        # silently shrinking the pre-push pins layer.
+        (shaped_repo / "tests" / "pins_surface.py").write_text("def broken(:\n")
+        sel = ta.select(shaped_repo, ["pyrite/a.py"])
+        err = capsys.readouterr().err
+        assert "warning:" in err and "pins_surface.py" in err
+        assert sel.pins  # fell back cleanly to guards + REGISTRY
+
+    def test_real_repo_workflow_change_selects_tooling_not_reduced(self):
+        root = SCRIPT.parent.parent
+        sel = ta.select(root, [".github/workflows/ci.yml"])
+        args = set(ta.pytest_args(sel, workers=4)[2:])
+        assert sel.full is None and sel.reduced is None
+        assert "tests/test_ci_workflow_triggers.py" in args
+        assert "tests/test_dev_process_config.py" in args
+        assert "tests/test_search.py" not in args
+
+    def test_process_docs_agree_on_bounded_pre_push_hook(self):
+        root = SCRIPT.parent.parent
+        contributing = (root / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        agents = (root / "AGENTS.md").read_text(encoding="utf-8")
+        skill = (root / ".claude" / "skills" / "pyrite-dev" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+        standards = (root / "kb" / "standards" / "testing-standards.md").read_text(encoding="utf-8")
+        adr = (root / "kb" / "adrs" / "0032-branch-flow-and-test-progression.md").read_text(
+            encoding="utf-8"
+        )
+        # All four contributor/agent docs name the bounded default (core + pins +
+        # changed tests), the --affected / PYRITE_PUSH_FULL=1 opt-ins, and CI as the gate.
+        for name, text in (
+            ("CONTRIBUTING.md", contributing),
+            ("AGENTS.md", agents),
+            ("SKILL.md", skill),
+            ("testing-standards.md", standards),
+        ):
+            lower = text.lower()
+            assert "bounded" in lower and "pins" in lower, name
+            assert "--affected" in text and "PYRITE_PUSH_FULL=1" in text, name
+        assert "#2112" in contributing
+        assert "A source-only change selects none of them" not in contributing
+        assert "Run the full suite before you push" not in agents
+        assert "CI is the gate" in agents and "CI is the verification gate" in skill
+        assert "#2112" in adr and "amended 2026-12-08" in adr

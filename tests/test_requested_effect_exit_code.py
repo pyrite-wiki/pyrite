@@ -1067,6 +1067,7 @@ SAFE = {
     "pyrite task reset": "one transition",
     "pyrite task update": "one entry",
     "pyrite update": "one entry; a refusal exits 1",
+    "pyrite wiki quality": "one field write when a level is given; a refusal exits 1",
     "pyrite wiki review": "one entry",
     "pyrite zettel new": "one entry",
     "pyrite-admin auth login": "one credential store; failure raises",
@@ -1144,6 +1145,7 @@ READ_ONLY = [
     "pyrite sw epics",
     "pyrite sw log",
     "pyrite sw milestones",
+    "pyrite sw relations",
     "pyrite sw review-queue",
     "pyrite sw standards",
     "pyrite sw validations",
@@ -1152,12 +1154,12 @@ READ_ONLY = [
     "pyrite task list",
     "pyrite task status",
     "pyrite timeline",
-    "pyrite wiki quality",
     "pyrite wiki stats",
     "pyrite wiki stubs",
     "pyrite zettel inbox",
     "pyrite zettel maturity",
     "pyrite zettel orphans",
+    "pyrite-admin api-key create",
     "pyrite-admin auth whoami",
     "pyrite-admin config show",
     "pyrite-admin index stats",
@@ -1621,6 +1623,18 @@ EXIT_CALLS = {
 # PRINTS: a printed failure (red text, "failed", "Error") with no exit after it in its block,
 #         which is how a failure inside a result dict hides from the first scan.
 HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
+    ("pyrite/admin_cli.py", "kb_discover"): (
+        "safe",
+        "a refused name is reported per row and the run registers the rest (#2244)",
+    ),
+    ("pyrite/admin_cli.py", "repo_add"): (
+        "safe",
+        "same as kb_discover: reported per row, the repository still registers (#2244)",
+    ),
+    ("pyrite/cli/__init__.py", "repo_add"): (
+        "safe",
+        "same rule on the main CLI: the refused name is printed and the rest registers (#2244)",
+    ),
     ("extensions/encyclopedia/src/pyrite_encyclopedia/cli.py", "wiki_quality"): (
         "safe",
         "bad metadata reads as empty",
@@ -1732,7 +1746,16 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "optional plugin preset resolution: falls back to built-in templates if plugin loading fails",
     ),
-    ("pyrite/cli/kb_commands.py", "kb_discover"): ("safe", "already registered is not a failure"),
+    ("pyrite/cli/kb_commands.py", "kb_validate"): (
+        "safe",
+        "a kb.yaml that fails to load becomes that KB's KB_CONFIG_INVALID error, "
+        "which exits 1 (#1756)",
+    ),
+    ("pyrite/cli/kb_commands.py", "kb_discover"): (
+        "safe",
+        "already registered is not a failure; a KB registered but not indexed is "
+        "named on stderr and exits PARTIAL_EXIT (#1861)",
+    ),
     ("pyrite/cli/mcp_setup_command.py", "_restore_unavailable_reason"): (
         "safe",
         "a probe: malformed entries become a restoration reason, not a successful effect",
@@ -1799,12 +1822,16 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "appends to the errors list the command exits on",
     ),
-    ("pyrite/cli/schema_commands.py", "schema_validate"): (
-        "safe",
-        "path outside the KB is skipped",
-    ),
     ("pyrite/services/file_search.py", "search_kb_files"): ("fixed", "TestSearchFiles"),
     ("pyrite/cli/search_commands.py", "_warn_if_stale"): ("safe", "a probe for a warning"),
+    ("pyrite/cli/context.py", "warn_if_empty_answer_is_stale"): (
+        "safe",
+        "a probe for a warning after an empty answer; the answer is printed already (#1861)",
+    ),
+    ("pyrite/cli/context.py", "_kbs_that_hold"): (
+        "safe",
+        "a KB whose kb.yaml cannot be read is left out of a warning's scope; `kb list` names it",
+    ),
     ("pyrite/cli/search_commands.py", "_run_batch"): (
         "safe",
         "a refused query fills its own slot; exit_unless_whole exits 3 or 1 on any slot",

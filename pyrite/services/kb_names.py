@@ -41,3 +41,18 @@ def refuse_reserved_kb_name(name: str) -> None:
         raise KBNameReservedError(
             f"KB name '{name}' is reserved for an API route; choose another name"
         )
+
+
+def refuse_non_plain_kb_name(name: str) -> None:
+    """Refuse a new KB's name when it is not a plain name.
+
+    Called by ``KBRegistryService.add_kb`` for a new registration, and by the
+    paths that write ``config.yaml`` directly (``pyrite init``,
+    ``repo add --discover`` and ``pyrite-admin``), which do not go through
+    ``add_kb``. A KB already written by hand in ``config.yaml`` is not
+    re-validated: nothing reads or rewrites that entry.
+    """
+    if not is_plain_kb_name(name):
+        from ..exceptions import InvalidKBNameError
+
+        raise InvalidKBNameError(f"KB name '{name}' is not a plain name: use {PLAIN_KB_NAME_RULE}")

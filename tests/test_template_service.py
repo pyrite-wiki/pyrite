@@ -7,7 +7,7 @@ import pytest
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
 from pyrite.exceptions import KBNotFoundError
-from pyrite.services.template_service import TemplateService
+from pyrite.services.template_service import FrontmatterError, TemplateService
 
 
 @pytest.fixture
@@ -149,6 +149,108 @@ class TestGetTemplate:
         with pytest.raises(KBNotFoundError, match="not found"):
             svc.get_template("no-kb", "meeting-note")
 
+    @pytest.mark.parametrize(
+        "bad_name",
+        [
+            "../README",
+            "../.hidden/secret",
+            "sub/nested",
+            "meeting-note\x00",
+        ],
+    )
+    def test_traversal_or_separator_name_is_refused(self, svc, kb_dir, bad_name):
+        """Template lookup stays inside _templates/: path separators, parent
+        references, and NUL bytes never read files outside _templates/."""
+        (kb_dir / "README.md").write_text("---\ntitle: Root Readme\n---\nSECRET_ROOT\n")
+        hidden = kb_dir / ".hidden"
+        hidden.mkdir(exist_ok=True)
+        (hidden / "secret.md").write_text("---\ntitle: Secret\n---\nSECRET_HIDDEN\n")
+        sub = kb_dir / "_templates" / "sub"
+        sub.mkdir(exist_ok=True)
+        (sub / "nested.md").write_text("---\ntitle: Nested\n---\nNESTED\n")
+
+        with pytest.raises(FileNotFoundError):
+            svc.get_template("test-kb", bad_name)
+
+    @pytest.mark.control(
+        reason="Negative control: empty, dot, and backslash names must also raise FileNotFoundError."
+    )
+    @pytest.mark.parametrize("bad_name", ["", ".", "..", "..\\.hidden\\secret"])
+    def test_invalid_stem_names_raise_not_found(self, svc, bad_name):
+        with pytest.raises(FileNotFoundError):
+            svc.get_template("test-kb", bad_name)
+
+    def test_symlink_from_templates_to_kb_root_file_is_refused(self, svc, kb_dir):
+        """A symlink inside _templates/ pointing to a non-template file inside
+        the same KB is refused rather than served as a template."""
+        from pyrite.utils.kb_files import KBFileOutsideRootError
+
+        hidden = kb_dir / ".hidden"
+        hidden.mkdir(exist_ok=True)
+        secret_file = hidden / "secret.md"
+        secret_file.write_text("---\ntitle: Secret\n---\nSECRET_HIDDEN\n")
+        link = kb_dir / "_templates" / "escape.md"
+        link.symlink_to(secret_file)
+
+        with pytest.raises(KBFileOutsideRootError):
+            svc.get_template("test-kb", "escape")
+        # list_templates also skips intra-KB symlinks escaping _templates/
+        names = [t["name"] for t in svc.list_templates("test-kb")]
+        assert "Secret" not in names and "escape" not in names
+
+    def test_templates_dir_symlink_inside_kb_still_works_and_confines_escapes(self, tmp_path):
+        """A hand-maintained KB whose `_templates` symlinks to another directory
+        inside the same KB (e.g. `shared/templates/`) continues to list and serve
+        templates there, while symlinks escaping that target folder are refused."""
+        from pyrite.utils.kb_files import KBFileOutsideRootError
+
+        kb = tmp_path / "linked-kb"
+        shared = kb / "shared" / "templates"
+        shared.mkdir(parents=True)
+        (shared / "standup.md").write_text(
+            "---\ntemplate_name: Standup\nentry_type: note\n---\nDaily standup\n"
+        )
+        hidden = kb / ".hidden"
+        hidden.mkdir()
+        secret = hidden / "secret.md"
+        secret.write_text("---\ntitle: Secret\n---\nSECRET\n")
+        (shared / "escape.md").symlink_to(secret)
+        (kb / "_templates").symlink_to(shared)
+
+        cfg = PyriteConfig(
+            knowledge_bases=[KBConfig(name="linked-kb", path=kb, kb_type="generic")],
+            settings=Settings(),
+        )
+        linked_svc = TemplateService(cfg)
+
+        listed = linked_svc.list_templates("linked-kb")
+        assert [t["name"] for t in listed] == ["Standup"]
+        tpl = linked_svc.get_template("linked-kb", "standup")
+        assert tpl["body"] == "Daily standup\n"
+
+        with pytest.raises(KBFileOutsideRootError):
+            linked_svc.get_template("linked-kb", "escape")
+
+    def test_templates_dir_symlink_to_kb_root_is_refused(self, tmp_path):
+        """A `_templates` symlink pointing to the KB root itself must not expose
+        top-level files (such as README.md) as templates."""
+        from pyrite.utils.kb_files import KBFileOutsideRootError
+
+        kb = tmp_path / "rootlink-kb"
+        kb.mkdir()
+        (kb / "README.md").write_text("---\ntitle: Root Readme\n---\nTOP_SECRET\n")
+        (kb / "_templates").symlink_to(kb)
+
+        cfg = PyriteConfig(
+            knowledge_bases=[KBConfig(name="rootlink-kb", path=kb, kb_type="generic")],
+            settings=Settings(),
+        )
+        rootlink_svc = TemplateService(cfg)
+
+        assert rootlink_svc.list_templates("rootlink-kb") == []
+        with pytest.raises(KBFileOutsideRootError):
+            rootlink_svc.get_template("rootlink-kb", "README")
+
 
 # ---- Render tests ----
 
@@ -202,3 +304,19 @@ class TestRenderTemplate:
     def test_missing_kb_raises(self, svc):
         with pytest.raises(KBNotFoundError):
             svc.render_template("no-kb", "meeting-note", {})
+
+    def test_invalid_date_or_deep_nesting_does_not_hide_other_templates(self, svc):
+        kb_dir = svc._kb_path("test-kb") / "_templates"
+        (kb_dir / "bad-date.md").write_text(
+            "---\ncreated: 2024-02-30\n---\nBody\n", encoding="utf-8"
+        )
+        deep = "a:\n" + "".join("  " * i + "b:\n" for i in range(1, 210)) + "  " * 210 + "c: 1\n"
+        (kb_dir / "deep.md").write_text(f"---\n{deep}---\nBody\n", encoding="utf-8")
+        names = [t["name"] for t in svc.list_templates("test-kb")]
+        assert "Meeting Note" in names
+        assert "bad-date" not in names
+        assert "deep" not in names
+        with pytest.raises(FrontmatterError):
+            svc.get_template("test-kb", "bad-date")
+        with pytest.raises(FrontmatterError):
+            svc.get_template("test-kb", "deep")

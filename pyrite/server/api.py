@@ -81,6 +81,18 @@ def _anonymized_key_func(request: Request) -> str:
     return client_key(request)
 
 
+def principal_rate_key(request: Request) -> str:
+    """Rate-limit key per principal: a signed-in user's own budget,
+    whatever address the requests come from; any other caller (an API key,
+    the anonymous visitor, auth off) is keyed by its client network, as
+    ``_anonymized_key_func`` keys it. Read from what ``verify_api_key``
+    recorded, which runs before a route's handler (and its limit check)."""
+    auth_user = getattr(request.state, "auth_user", None)
+    if isinstance(auth_user, dict) and auth_user.get("id") is not None:
+        return f"user:{auth_user['id']}"
+    return _anonymized_key_func(request)
+
+
 # =============================================================================
 # Dependencies (imported by endpoint modules)
 #
@@ -1052,7 +1064,7 @@ async def _record_write_target(
     )
 
 
-def requires_kb_tier(tier: str, *, resolve_kb=None):
+def requires_kb_tier(tier: str, *, resolve_kb=None, record_landing: bool = True):
     """FastAPI dependency factory: enforce a minimum tier on the KB(s) a write changes.
 
     Resolution chain, per KB:
@@ -1103,7 +1115,7 @@ def requires_kb_tier(tier: str, *, resolve_kb=None):
             db: PyriteDB = Depends(get_db),
         ):
             await _enforce_kb_tier(request, config, db, row.kb_name, tier, row.not_found)
-            if tier == "write":
+            if tier == "write" and record_landing:
                 await _record_write_target(request, config, db, [row.kb_name])
 
         return _check_row_kb_tier
@@ -1143,7 +1155,7 @@ def requires_kb_tier(tier: str, *, resolve_kb=None):
             # The name as the caller spelled it: the policy resolves it
             # (#952), so a shortname is refused with the full name suggested.
             await _enforce_kb_tier(request, config, db, kb_name, tier, None)
-        if tier == "write":
+        if tier == "write" and record_landing:
             await _record_write_target(request, config, db, kb_names)
 
     return _check_kb_tier

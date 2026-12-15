@@ -7,6 +7,8 @@ from pyrite.exceptions import KBReadOnlyError
 from pyrite.models.factory import build_entry
 from pyrite.services.kb_service import KBService
 from pyrite.storage.database import PyriteDB
+
+pytestmark = pytest.mark.filesystem
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 

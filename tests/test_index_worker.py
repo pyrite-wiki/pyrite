@@ -80,8 +80,6 @@ class TestSubmitSync:
 
     def test_get_job_returns_status(self, worker):
         job_id = worker.submit_sync(kb_name="test-events")
-        # Give the thread a moment to start
-        time.sleep(0.2)
         job = worker.get_job(job_id)
         assert job is not None
         assert job["job_id"] == job_id
@@ -91,23 +89,16 @@ class TestSubmitSync:
     def test_sync_completes(self, worker, sample_events):
         """Sync job runs to completion with sample data."""
         job_id = worker.submit_sync(kb_name="test-events")
-        # Wait for completion
-        for _ in range(50):
-            job = worker.get_job(job_id)
-            if job["status"] in ("completed", "failed"):
-                break
-            time.sleep(0.1)
+        worker.wait_for_idle(timeout=5)
+        job = worker.get_job(job_id)
         assert job["status"] == "completed"
         assert job["added"] >= 0
 
     def test_sync_all_kbs(self, worker, sample_events):
         """Sync with kb_name=None syncs all KBs."""
         job_id = worker.submit_sync(kb_name=None)
-        for _ in range(50):
-            job = worker.get_job(job_id)
-            if job["status"] in ("completed", "failed"):
-                break
-            time.sleep(0.1)
+        worker.wait_for_idle(timeout=5)
+        job = worker.get_job(job_id)
         assert job["status"] == "completed"
 
 
@@ -116,11 +107,8 @@ class TestSubmitRebuild:
 
     def test_submit_rebuild(self, worker, sample_events):
         job_id = worker.submit_rebuild(kb_name="test-events")
-        for _ in range(50):
-            job = worker.get_job(job_id)
-            if job["status"] in ("completed", "failed"):
-                break
-            time.sleep(0.1)
+        worker.wait_for_idle(timeout=5)
+        job = worker.get_job(job_id)
         assert job["status"] == "completed"
         assert job["added"] >= 0
 
@@ -155,6 +143,42 @@ class TestThreadCleanup:
             f"expected the job to have finished by the time wait_for_idle() "
             f"returns; got status={job['status']!r}"
         )
+
+    def test_submit_sync_prunes_finished_threads(self, worker, sample_events):
+        """Repeated submit_sync calls drop finished threads instead of leaking them (#2137)."""
+        for _ in range(3):
+            worker.submit_sync(kb_name="test-events")
+            # Join current threads directly so we verify submit_sync itself prunes
+            # finished threads even when wait_for_idle() is never called.
+            for thread in list(worker._threads):
+                thread.join(timeout=5)
+                assert not thread.is_alive()
+
+        worker.submit_sync(kb_name="test-events")
+        live = sum(1 for t in worker._threads if t.is_alive())
+        assert len(worker._threads) <= max(live, 1), (
+            f"expected finished threads to be pruned on submit_sync; "
+            f"found {len(worker._threads)} tracked ({live} live)"
+        )
+        worker.wait_for_idle(timeout=5)
+        assert worker._threads == []
+
+    def test_submit_rebuild_prunes_finished_threads(self, worker, sample_events):
+        """Repeated submit_rebuild calls drop finished threads instead of leaking them (#2137)."""
+        for _ in range(3):
+            worker.submit_rebuild(kb_name="test-events")
+            for thread in list(worker._threads):
+                thread.join(timeout=5)
+                assert not thread.is_alive()
+
+        worker.submit_rebuild(kb_name="test-events")
+        live = sum(1 for t in worker._threads if t.is_alive())
+        assert len(worker._threads) <= max(live, 1), (
+            f"expected finished threads to be pruned on submit_rebuild; "
+            f"found {len(worker._threads)} tracked ({live} live)"
+        )
+        worker.wait_for_idle(timeout=5)
+        assert worker._threads == []
 
 
 class TestConcurrency:
@@ -201,11 +225,8 @@ class TestProgress:
         worker.on_progress = track_progress
         job_id = worker.submit_sync(kb_name="test-events")
 
-        for _ in range(50):
-            job = worker.get_job(job_id)
-            if job["status"] in ("completed", "failed"):
-                break
-            time.sleep(0.1)
+        worker.wait_for_idle(timeout=5)
+        job = worker.get_job(job_id)
 
         assert job["status"] == "completed"
         # sync_incremental always reports a final tick; each carries the
@@ -244,11 +265,7 @@ class TestGetActiveJobs:
     def test_completed_not_in_active(self, worker, sample_events):
         """Completed jobs don't appear in active list."""
         job_id = worker.submit_sync(kb_name="test-events")
-        for _ in range(50):
-            job = worker.get_job(job_id)
-            if job["status"] in ("completed", "failed"):
-                break
-            time.sleep(0.1)
+        worker.wait_for_idle(timeout=5)
 
         active = worker.get_active_jobs()
         job_ids = [j["job_id"] for j in active]
@@ -261,11 +278,8 @@ class TestFailure:
     def test_invalid_kb_fails_gracefully(self, worker):
         """Sync for nonexistent KB completes (no entries to sync)."""
         job_id = worker.submit_sync(kb_name="nonexistent-kb")
-        for _ in range(50):
-            job = worker.get_job(job_id)
-            if job["status"] in ("completed", "failed"):
-                break
-            time.sleep(0.1)
+        worker.wait_for_idle(timeout=5)
+        job = worker.get_job(job_id)
         # Should complete (sync_incremental handles missing KBs gracefully)
         assert job["status"] == "completed"
 
@@ -297,7 +311,9 @@ class TestAdminEndpoints:
         assert "job_id" in data
         assert data["status"] == "submitted"
         # Wait for completion to avoid teardown race
-        self._wait_for_job(client, data["job_id"])
+        job = self._wait_for_job(client, data["job_id"])
+        assert job is not None
+        assert job["status"] == "completed"
 
     def test_get_job_status(self, rest_api_env):
         client = rest_api_env["client"]
@@ -311,7 +327,9 @@ class TestAdminEndpoints:
         data = resp.json()
         assert data["job_id"] == job_id
         # Wait for completion to avoid teardown race
-        self._wait_for_job(client, job_id)
+        job = self._wait_for_job(client, job_id)
+        assert job is not None
+        assert job["status"] == "completed"
 
     def test_get_nonexistent_job(self, rest_api_env):
         client = rest_api_env["client"]
