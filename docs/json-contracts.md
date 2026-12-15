@@ -2926,8 +2926,10 @@ named rather than dropped:
   (1 when none did). A sync that runs in the foreground (REST
   `POST /api/index/sync` with `wait=true`, MCP `kb_index_sync` without
   `background`) names it the same way, in the result's `unreadable_kbs` list.
-  A background sync job keeps the rows too, and its job result does not yet
-  name the KB; `pyrite index health` does. A sync, rebuild or reindex of that
+  A background sync job keeps the rows too and names each skipped KB in its job
+  result's `unreadable_kbs` list (`{kb, error, error_code}`), as REST
+  `GET /api/index/jobs/{job_id}` and MCP `kb_index_job_status` return it (`[]`
+  when none were skipped). A sync, rebuild or reindex of that
   one KB answers `KB_UNREADABLE` and changes nothing. `pyrite index build`
   skips it, names it, and exits 3 or 1 the same way.
 - Every operation that needs its files answers `KB_UNREADABLE`.
@@ -3063,8 +3065,9 @@ not parse still loses its row, as before.
   walk lists nothing there), and the KB's root, which is "A KB whose files
   cannot be read".
 - **Limit:** only the outermost of nested folders it could not list can be
-  named. A background sync job keeps the rows but does not yet name the
-  folders in its job result (#1548); `pyrite index health` does.
+  named. A background sync job keeps the rows and reports `unreadable_folders`
+  and `unreadable_files` as integer counts in its job result (never server
+  paths); `pyrite index health` names each folder and file locally.
 
 ## `index sync --confirm`: is each named entry indexed and searchable?
 
