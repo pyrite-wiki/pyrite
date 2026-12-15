@@ -3365,8 +3365,9 @@ class SoftwareKBPlugin:
                 "date": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "reviewer": reviewer,
                 "outcome": outcome,
-                "feedback": feedback or "",
             }
+            if feedback:
+                review_item["feedback"] = feedback
 
             config = self._get_config()
             svc = KBService(config, db)
@@ -3393,7 +3394,7 @@ class SoftwareKBPlugin:
                 "new_status": target,
                 "review": review_item,
                 # Deprecated: verdicts live in frontmatter so no DB row id exists.
-                # Kept as null until 0.29 (docs/json-contracts.md).
+                # Kept as null until 0.28 (docs/json-contracts.md).
                 "review_id": None,
             }
             if gate_result:
@@ -3459,14 +3460,15 @@ class SoftwareKBPlugin:
                         except (json.JSONDecodeError, TypeError):
                             meta = {}
                     grouped[key] = (meta, [])
-                grouped[key][1].append(
-                    {
-                        "date": _normalize_review_date(row.get("created_at")),
-                        "reviewer": str(row.get("reviewer") or ""),
-                        "outcome": str(row.get("result") or ""),
-                        "feedback": "" if row.get("details") is None else str(row.get("details")),
-                    }
-                )
+                legacy_item: dict[str, Any] = {
+                    "date": _normalize_review_date(row.get("created_at")),
+                    "reviewer": str(row.get("reviewer") or ""),
+                    "outcome": str(row.get("result") or ""),
+                }
+                details_val = row.get("details")
+                if details_val:
+                    legacy_item["feedback"] = str(details_val)
+                grouped[key][1].append(legacy_item)
 
             svc = KBService(config, db)
             exported_items = 0

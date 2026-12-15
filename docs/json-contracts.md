@@ -170,7 +170,7 @@ blank means no name. These details apply equally to CLI and REST resolution.
 - `pyrite sw standards`: emit a deprecation warning on stderr naming `0.28.0`. Use `pyrite sw validations` or `pyrite sw conventions` instead. Leaves in 0.28.0.
 - The global git identity fallback for network commits: set `git_identity` (`name`, `email`) in `config.yaml`. Leaves in 0.28.0.
 - orient's `schema.guidelines`, `schema.goals`, `schema.evaluation_rubric`, `schema.types.<type>.ai_instructions` (and the type's `guidelines`, `goals`, `evaluation_rubric`) and top-level `guidelines`: read `kb_authored` and `pyrite_guidance`. Leaves in 0.28.
-- `sw_review` response key `review_id`: always `null` now that software-kb review verdicts live in frontmatter; read `review` instead (#2362). Leaves in 0.29.
+- `sw_review` response key `review_id`: always `null` now that software-kb review verdicts live in frontmatter; read `review` instead (#2362). Leaves in 0.28.
 
 The compatibility warnings name the release in each line, following the maintainer decision (#1901).
 

@@ -545,6 +545,48 @@ def test_mixed_legacy_index_and_file_reviews_merge_without_duplicates_and_export
         world.close()
 
 
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+def test_approved_review_without_feedback_omits_feedback_key(tmp_path: Path, surface: str):
+    """A verdict with no feedback omits the `feedback` key from frontmatter and
+    the returned `review` record (a write never adds values the caller didn't send)."""
+    world = _make_software_world(tmp_path)
+    try:
+        if surface == "cli":
+            res = world.cli(
+                "sw",
+                "review",
+                "fallback-signer",
+                "-k",
+                "proj",
+                "--outcome",
+                "approved",
+                "--reviewer",
+                "agent:rev-1",
+            )
+            assert res.exit_code == 0, res.output
+        else:
+            out = world.mcp()._dispatch_tool(
+                "sw_review",
+                {
+                    "item_id": "fallback-signer",
+                    "kb_name": "proj",
+                    "outcome": "approved",
+                    "reviewer": "agent:rev-1",
+                },
+            )
+            assert out.get("reviewed") is True, out
+            assert "review_id" in out and out["review_id"] is None, out
+            assert "feedback" not in out["review"], out["review"]
+
+        item_file = world.kb_path("proj") / "backlog" / "fallback-signer.md"
+        fm = _parse_frontmatter(item_file)
+        assert len(fm["reviews"]) == 1
+        assert set(fm["reviews"][0].keys()) == {"date", "reviewer", "outcome"}
+        assert "feedback:" not in item_file.read_text(encoding="utf-8")
+    finally:
+        world.close()
+
+
 def test_backlog_entry_round_trips_reviews_without_mutating_empty_files(tmp_path: Path):
     """BacklogItemEntry loads and serializes `reviews`, omitting the key when empty."""
     world = _make_software_world(tmp_path)
