@@ -240,10 +240,6 @@ class KBRegistryService:
             self.db.merge_registered_kbs(self.config)
             return count
         except (sqlite3.Error, SQLAlchemyError) as exc:
-            try:
-                self.db.session.rollback()
-            except (sqlite3.Error, SQLAlchemyError):
-                logger.debug("Session rollback failed after registry seed error", exc_info=True)
             raise storage_error_from(exc, "Syncing KB registry with index failed") from exc
 
     def _seeded_default_role(self, kb: KBConfig) -> str | None:
