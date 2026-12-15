@@ -1,5 +1,6 @@
 """Grammar, directive, and skill-sync tests for docs/tutorials/agentic-development.md (#1894, #1895)."""
 
+import json
 import re
 import shlex
 from pathlib import Path
@@ -146,3 +147,68 @@ def test_hand_cycle_and_session_skills_follow_documented_sw_verb_sequences():
         "log",
         "submit",
     ]
+
+
+_ELIDED_OBJECT = {"__elided__": True}
+
+
+def _parse_elided_json_excerpt(block: str) -> dict:
+    """Parse a JSON output excerpt that uses `{ ... }` and standalone `...` lines."""
+    cleaned = re.sub(r"\{\s*\.\.\.\s*\}", json.dumps(_ELIDED_OBJECT), block)
+    cleaned = re.sub(r"^\s*\.\.\.\s*,?\s*$", "", cleaned, flags=re.M)
+    cleaned = re.sub(r",(\s*[}\]])", r"\1", cleaned)
+    parsed = json.loads(cleaned)
+    assert isinstance(parsed, dict)
+    return parsed
+
+
+def _assert_excerpt_matches(shown: dict, actual: dict, path: str = "") -> None:
+    for key, value in shown.items():
+        dotted = f"{path}.{key}" if path else key
+        assert key in actual, f"tutorial excerpt key {dotted!r} is not printed by orient"
+        if value == _ELIDED_OBJECT:
+            assert isinstance(actual[key], dict), (
+                f"tutorial excerpt shows {dotted!r} as an object, got {type(actual[key]).__name__}"
+            )
+        elif isinstance(value, dict):
+            assert isinstance(actual[key], dict), (
+                f"tutorial excerpt shows {dotted!r} as an object, got {type(actual[key]).__name__}"
+            )
+            _assert_excerpt_matches(value, actual[key], dotted)
+        else:
+            assert actual[key] == value, (
+                f"tutorial excerpt {dotted!r} is {value!r}, real orient printed {actual[key]!r}"
+            )
+
+
+def test_act_1_orient_excerpt_and_directives_match_real_output(cli_world, tmp_path):
+    """#2367: Act 1 step 4's orient excerpt and expect-text phrases match real orient output."""
+    tutorial_text = TUTORIAL.read_text(encoding="utf-8")
+    step_4 = tutorial_text.split("### 4. Let the KB explain itself", 1)[1].split("### 5.", 1)[0]
+
+    phrases = [
+        m.group(1).strip()
+        for m in re.finditer(r"<!--\s*runner:\s*expect-text\s+(.*?)\s*-->", step_4)
+    ]
+    assert phrases, "Act 1 step 4 has no runner: expect-text directives"
+
+    json_match = re.search(r"```json\n(.*?)```", step_4, re.S)
+    assert json_match, "Act 1 step 4 has no JSON excerpt block"
+    shown = _parse_elided_json_excerpt(json_match.group(1))
+
+    world = cli_world(kbs=[])
+    kb_path = tmp_path / "itsdangerous" / "kb"
+    init_res = world.cli("init", "-t", "software", "-p", str(kb_path), "--name", "itsdangerous")
+    assert init_res.exit_code == 0, init_res.output
+
+    orient_res = world.cli("orient", "-k", "itsdangerous", "--detail", "brief")
+    assert orient_res.exit_code == 0, orient_res.output
+
+    real_output = orient_res.output
+    real_data = json.loads(real_output)
+
+    for phrase in phrases:
+        assert phrase in real_output, (
+            f"expect-text phrase {phrase!r} is not a verbatim substring of orient output"
+        )
+    _assert_excerpt_matches(shown, real_data)
