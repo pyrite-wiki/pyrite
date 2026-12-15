@@ -1020,7 +1020,8 @@ jobs:
       # Diff coverage (the 0.26 test-evidence item): are the lines this PR
       # changes run by some test? ADVISORY -- continue-on-error, so a low
       # number never fails this job or `gate`. The table goes to the step
-      # summary; the JSON goes to verify-red.
+      # summary; the JSON is kept as the `diff-cover` artifact (#2420 T1:
+      # verify-red no longer waits for it).
       - name: Diff coverage (pull_request, advisory)
         if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' }}
         continue-on-error: true
@@ -1032,7 +1033,7 @@ jobs:
           if [ "$status" -ne 0 ]; then
             echo "::warning title=diff coverage::below 80% of changed lines (advisory; see the summary)"
           fi
-      - name: Keep the diff coverage for verify-red
+      - name: Keep the diff coverage
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1040,7 +1041,8 @@ jobs:
           name: diff-cover
           path: diff-cover.json
           if-no-files-found: ignore
-          retention-days: 1
+          # As long as verify-red's test-evidence, which used to carry it.
+          retention-days: 90
 
   # ===========================================================================
   # mypy: advisory, in its own job so the `test` log opens with the failure,
@@ -1521,8 +1523,9 @@ jobs:
   # out into a throwaway worktree, overlays the PR's test-side files, runs the
   # new tests, overlays the rest of the change and runs them again. The
   # summary line and a table of the tests that are not red go to the run
-  # summary; `test-evidence.json` (verdict counts plus the test job's diff
-  # coverage) is the measurement for the gating decision.
+  # summary; `test-evidence.json` (verdict counts) is the measurement for the
+  # gating decision. Diff coverage is shard-report's (its summary and the
+  # `diff-cover` artifact, kept as long as this evidence).
   #
   # ADVISORY (#1074): not in `gate`'s needs, and CI does not pass --enforce-fix
   # (a local flag), so its verdict never blocks a merge. Gating waits for #1104's
@@ -1530,11 +1533,13 @@ jobs:
   # base tip now, so PRs merged since this one was opened are not graded as its
   # own). The job goes red only for a control marker the PR adds at module or
   # class level, or when the check itself could not run (exit 2); neither blocks.
-  # It waits for `test` (for the diff coverage) but runs whatever `test` concluded.
+  # It needs only `changes` (#2420 T1): it used to wait for the shards and
+  # shard-report for the diff-coverage number alone, and so reported after
+  # `gate`. Its own work takes seconds, so its verdict now comes first.
   # It runs on pull_request only: it is skipped in the merge queue (merge_group).
   # ===========================================================================
   verify-red:
-    needs: [changes, test, shard-report]
+    needs: [changes]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     env:
@@ -1573,12 +1578,6 @@ jobs:
             if [ -f "$ext/pyproject.toml" ]; then uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"; fi
           done
 
-      - name: Fetch the diff coverage
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: diff-cover
-
       - name: Run the new tests with and without the change
         env:
           HF_HUB_OFFLINE: "1"
@@ -1590,7 +1589,6 @@ jobs:
           --title "$PR_TITLE"
           --pr "${{ github.event.pull_request.number }}"
           --head-sha "${{ github.event.pull_request.head.sha }}"
-          --diff-cover-json diff-cover.json
           --json test-evidence.json
 
       - name: Keep the evidence

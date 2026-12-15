@@ -201,8 +201,9 @@ the summary prints `n/a`.
 
 ## The evidence file
 
-The `verify-red` job waits for `test`, whatever its result, and writes
-`test-evidence.json` (artifact `test-evidence`, kept 90 days):
+The `verify-red` job needs only `changes`, so it starts with the shards and
+reports before `gate` (#2420). It writes `test-evidence.json` (artifact
+`test-evidence`, kept 90 days):
 
 ```json
 {
@@ -221,7 +222,10 @@ The `verify-red` job waits for `test`, whatever its result, and writes
 PR changes only test-side or inert files, has an empty diff, or has code but
 no new or edited test. The summary names the kind of change and the file counts.
 `diff_coverage` is `null`
-when the test job produced no report. To collect the file:
+when no report was passed in with `--diff-cover-json`; CI no longer passes one,
+because waiting for the shards' coverage made the evidence arrive after `gate`.
+In CI, diff coverage is in `shard-report`'s step summary and its `diff-cover`
+artifact (`diff-cover.json`, kept 90 days). To collect the file:
 `gh run download <run-id> -n test-evidence`.
 
 ## Process-tooling tests on a pull request (#2066)
