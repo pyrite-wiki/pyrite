@@ -489,12 +489,8 @@ def _kb_for_files(md_files: list[Path], kbs) -> Any:
     """Return the first KB whose folder contains any of ``md_files``."""
     for kb in kbs:
         kb_root = kb.path.resolve()
-        for f in md_files:
-            try:
-                f.resolve().relative_to(kb_root)
-                return kb
-            except ValueError:
-                continue
+        if any(f.resolve().is_relative_to(kb_root) for f in md_files):
+            return kb
     return None
 
 
