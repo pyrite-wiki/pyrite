@@ -304,6 +304,50 @@ def test_init_agents_md_can_populate_on_rerun_for_existing_kb(cli_world, tmp_pat
 
 
 @pytest.mark.cli
+def test_init_agents_md_rerun_without_name_uses_existing_kb_yaml_name(
+    cli_world, tmp_path, monkeypatch
+):
+    repo = tmp_path / "rerun-no-name"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    world = cli_world(kbs=[])
+
+    # Step 1: create software KB with an explicit --name that differs from the directory name.
+    res1 = world.cli("init", "-t", "software", "-p", "kb", "--name", "demo-sw", "--format", "json")
+    assert res1.exit_code == 0, res1.output
+    assert not (repo / "AGENTS.md").exists()
+
+    # Step 2: re-run with --agents-md and NO --name; must read `demo-sw` from kb.yaml.
+    res2 = world.cli("init", "-t", "software", "-p", "kb", "--agents-md", "--format", "json")
+    assert res2.exit_code == 0, res2.output
+    payload2 = json.loads(res2.stdout)
+    assert payload2["status"] == "exists"
+    assert payload2["name"] == "demo-sw"
+    assert payload2["agents_md"]["status"] == "created"
+    written = (repo / "AGENTS.md").read_text(encoding="utf-8")
+    assert "The KB `demo-sw` lives in `kb`." in written
+    assert "pyrite orient -k demo-sw" in written
+    assert "-k kb" not in written
+
+
+@pytest.mark.cli
+def test_init_agents_md_rerun_refuses_non_software_existing_kb(cli_world, tmp_path, monkeypatch):
+    repo = tmp_path / "rerun-non-software"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    world = cli_world(kbs=[])
+
+    res1 = world.cli("init", "-t", "empty", "-p", "kb", "--name", "my-empty", "--format", "json")
+    assert res1.exit_code == 0, res1.output
+
+    res2 = world.cli("init", "-t", "software", "-p", "kb", "--agents-md", "--format", "json")
+    assert res2.exit_code == 1, res2.output
+    payload2 = json.loads(res2.stdout)
+    assert payload2["error_code"] == "VALIDATION_FAILED"
+    assert not (repo / "AGENTS.md").exists()
+
+
+@pytest.mark.cli
 @pytest.mark.control(reason="default without --agents-md keeps 0.27 print-only behavior")
 def test_init_without_agents_md_flag_writes_nothing(cli_world, tmp_path, monkeypatch):
     repo = tmp_path / "no-flag"

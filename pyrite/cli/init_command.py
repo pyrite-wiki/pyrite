@@ -624,6 +624,30 @@ def _say_if_software_kb_is_missing(template: str) -> None:
     )
 
 
+def _read_existing_kb_yaml(kb_yaml_path: Path, kb_root: Path) -> dict[str, Any] | None:
+    """Best-effort read of an existing ``kb.yaml`` on idempotent ``init`` (#1903)."""
+    from ruamel.yaml.error import YAMLError
+
+    from ..exceptions import PyriteError
+    from ..utils.yaml import load_yaml_file
+
+    try:
+        data = load_yaml_file(kb_yaml_path, kb_root=kb_root)
+    except (OSError, ValueError, RecursionError, YAMLError, PyriteError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _is_software_kb_yaml(data: dict[str, Any]) -> bool:
+    """True if an existing ``kb.yaml`` describes a software KB (either with
+    ``kb_type: software`` when software-kb is installed, or with the built-in
+    software preset types when it is not)."""
+    if data.get("kb_type") == "software":
+        return True
+    types = data.get("types")
+    return isinstance(types, dict) and {"adr", "backlog_item", "component"} <= set(types)
+
+
 def _apply_agents_md(target: Path, block: str) -> dict[str, Any]:
     """Write the project-memory block to ``target``, converting ``PyriteError`` into
     the structured ``agents_md`` sub-object so ``init`` can exit ``PARTIAL_EXIT`` (#1903)."""
@@ -664,8 +688,8 @@ def init_kb(
     agents_md: bool = typer.Option(
         False,
         "--agents-md",
-        help="Append the Pyrite project-memory block to AGENTS.md in the current directory "
-        "(software template only)",
+        help="Create or append the Pyrite project-memory block to ./AGENTS.md in the current "
+        "directory (software template only)",
     ),
     output_format: str = typer.Option(
         "json",
@@ -737,9 +761,25 @@ def init_kb(
     # so re-running `init -t software --agents-md` is an idempotent no-op or
     # populates AGENTS.md for an already-initialized software KB, #1903).
     if kb_yaml_path.exists():
+        existing_yaml = _read_existing_kb_yaml(kb_yaml_path, path)
+        raw_existing_name = existing_yaml.get("name") if existing_yaml is not None else None
+        effective_name = (
+            raw_existing_name.strip()
+            if isinstance(raw_existing_name, str) and raw_existing_name.strip()
+            else kb_name
+        )
+        if agents_md and existing_yaml is not None and not _is_software_kb_yaml(existing_yaml):
+            from ..utils.errors import cli_error
+
+            cli_error(
+                f"Existing KB '{effective_name}' is not a software KB; --agents-md is only "
+                "supported for software KBs.",
+                output_format,
+                error_code="VALIDATION_FAILED",
+            )
         result: dict[str, Any] = {
             "status": "exists",
-            "name": kb_name,
+            "name": effective_name,
             "path": str(path),
             "message": "kb.yaml already exists",
         }
@@ -747,7 +787,7 @@ def init_kb(
         if agents_md:
             from .agent_instructions import render_software_agent_instructions
 
-            block = render_software_agent_instructions(kb_name, path)
+            block = render_software_agent_instructions(effective_name, path)
             agents_result = _apply_agents_md(Path.cwd() / "AGENTS.md", block)
             result["agents_md"] = agents_result
         formatted = _format_output(result, output_format)

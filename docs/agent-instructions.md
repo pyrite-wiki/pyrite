@@ -4,7 +4,7 @@ When a repository tracks its architecture decisions, components, and backlog in 
 
 ## The `AGENTS.md` block
 
-`pyrite init -t software --path kb` prints this block with your KB's name and directory filled in without modifying `AGENTS.md`. Pass `--agents-md` (`pyrite init -t software --path kb --agents-md`) to create `AGENTS.md` or append the delimited block atomically (preserving existing bytes and line endings, and skipping as a no-op if the block is already present). To add it by hand, paste it into your repository's `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md`), replacing `<kb>` with your KB's name from `kb.yaml` and `<kb-dir>` with its directory path:
+`pyrite init -t software --path kb` prints this block with your KB's name and directory filled in without modifying `AGENTS.md`. Pass `--agents-md` (`pyrite init -t software --path kb --agents-md`) to create `./AGENTS.md` in your current working directory or append the delimited block atomically (preserving existing bytes and line endings, and skipping as a no-op if the block is already present). Run it from your repository root so `./AGENTS.md` lands beside your project's root files. To add it by hand, paste it into your repository's `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md`), replacing `<kb>` with your KB's name from `kb.yaml` and `<kb-dir>` with its directory path:
 
 ```markdown
 ## Project memory (Pyrite)

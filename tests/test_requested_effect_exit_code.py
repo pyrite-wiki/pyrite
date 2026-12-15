@@ -1746,6 +1746,10 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "converts PyriteError into agents_md status=error; init_kb prints to stderr and "
         "exits PARTIAL_EXIT (#1903)",
     ),
+    ("pyrite/cli/init_command.py", "_read_existing_kb_yaml"): (
+        "safe",
+        "best-effort read of existing kb.yaml on idempotent init rerun; falls back to CLI name (#1903)",
+    ),
     ("pyrite/cli/init_command.py", "available_templates"): (
         "safe",
         "optional plugin preset discovery: built-in templates still resolve if plugin loading fails",
