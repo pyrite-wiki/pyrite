@@ -12,9 +12,9 @@ The rules come from [CONTRIBUTING.md](CONTRIBUTING.md) and [kb/design.md](kb/des
 
 ## What every PR is checked for
 
-1. **It does what its issue asks, and only that.** Read the issue and its latest groom (`## Groom` comment) first; the acceptance there is the bar. With no issue, the PR body must state the property the change guarantees; that is the bar. Work beyond it belongs in another PR.
+1. **It does what its issue asks, and only that.** Read the issue and its latest groom (`## Groom` comment) first; the acceptance there is the bar. Before saying a PR has no issue, search the KB backlog as well (`pyrite search "<topic>" -k pyrite`): a groomed backlog item is its issue. With no issue, the PR body must state the property the change guarantees; that is the bar. Each acceptance bullet maps to a named test; a bullet with no test is a finding. Work beyond it belongs in another PR.
 2. **The design holds.** A KB is files any tool can use, and Pyrite adds to hand maintenance; it doesn't take it over. A read shows what the file says. State lives in the files, and the index can be rebuilt from them. A write never adds values the caller didn't send. See `kb/design.md` and the ADRs in `kb/adrs/`.
-3. **A test proves the change**, written to fail before the fix and pass after. A `fix:` commit touches `tests/`. Prefer tests that drive real wiring (a real KB, the CLI or MCP) over mocks. A change that tightens validation says what happens to data already stored and to the oldest dependency version `pyproject.toml` allows. A lookup keyed by a fixed set of values has a test that its keys match the list they come from.
+3. **A test proves the change**, written to fail before the fix and pass after. A `fix:` commit touches `tests/`. Prefer tests that drive real wiring (a real KB, the CLI or MCP) over mocks. A change that tightens validation says what happens to data already stored and to the oldest dependency version `pyproject.toml` allows. A lookup keyed by a fixed set of values has a test that its keys match the list they come from. An opt-out parameter on a central check (such as `requires_kb_tier`'s, or an exemption list) has a test listing the callers allowed to use it. A storage refactor says which error paths changed: what is rolled back, and what is raised where.
 4. **No public option is removed or renamed in one step.** A CLI flag, MCP argument, REST field, error code, JSON key or file format first gets a release that warns: the old form still works, prints a warning naming the replacement and the release that removes it, and has a row in `docs/json-contracts.md` ("Deprecated, still accepted"). CONTRIBUTING, "Removing or renaming a public option".
 5. **Protected tests are not weakened.** `tests/pins_surface.py` lists the guards, ratchets, goldens and contract tests, and the one edit each kind allows. A shrink-only ratchet only shrinks. A new broad `except` is narrowed to what the code means rather than added to a baseline. If a protected test blocks the change, the PR says so and asks; it doesn't edit the test to pass.
 6. **Tests the PR didn't come to change are kept.** Rewriting or deleting one is acceptable only when the issue asks for the behaviour it pins to change, and the PR body says so for each.
@@ -29,7 +29,7 @@ The maintainer merges any PR that touches:
 - a public interface (item 4 above);
 - more than 10 files.
 
-Anything else may be merged once a review on the current head recommends it and CI is green on current `dev`. Say which case applies in the recommendation line.
+That list is the whole list: `scripts/`, release tooling included, is not on it by itself (cutting a release stays the maintainer's). Anything else may be merged once a review on the current head recommends it and CI is green on current `dev`. Say which case applies in the recommendation line.
 
 ## How a review is written
 
@@ -40,6 +40,9 @@ Anything else may be merged once a review on the current head recommends it and 
 - Then notes that don't block.
 - End with exactly one line: `Recommendation: merge`, `Recommendation: merge once <x>`, or `Recommendation: changes`, followed by `(maintainer's merge)` when the section above applies.
 - Review the current head. When the author pushes again, review the delta, and say which earlier findings it answers.
+- **Re-read the head just before posting** (`gh pr view N --json headRefOid`). If it moved while you read, say which head the review covers; it is not a review of the new one.
+- **A design call left to the maintainer** is named as such, and the review says the PR waits for it. The author pushes no fix across a pending decision.
+- **A PR that enumerates sites** ("pin every X", "convert every Y"): run `git merge-tree` against current `dev` and re-count the sites in the merged tree. Sites added on `dev` after the PR's base are missed otherwise.
 
 ## Security
 

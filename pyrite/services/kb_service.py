@@ -1403,6 +1403,15 @@ class KBService:
         only ids without one (``get_entry``'s two passes without a KB).
 
         Lists, search and batch reads stay index reads and may lag.
+
+        Refusals a caller reusing this read must handle (a batch that catches
+        one and not the other fails whole on the other, #2458):
+        ``EntryLoadError`` when the file's type cannot load it at all, and
+        ``ValidationError`` when its frontmatter cannot be modelled or read
+        (the shapes of #760, pinned in
+        ``tests/test_unmodellable_frontmatter_grid.py``). A file
+        whose type refuses only some fields is not a refusal: it is read,
+        with ``load_problems`` (``tests/test_loader_failure_keeps_the_type.py``).
         """
         row = self.db.get_entry(entry_id, kb_name)
         if unindexed is not None and unindexed != (row is None):

@@ -2559,6 +2559,12 @@ The four keys survive a `fields` projection that kept `body`: a bounded
 body always arrives with the means to tell it was bounded (ADR-0034 rule
 2). A projection that excluded `body` carries none of them.
 
+A **preview row** is not a chunk. A row that carries `body_preview` instead of
+`body` (the related entries `sw context-for-item` returns) gains only
+`body_truncated` and `body_length` when the preview was shortened. The preview
+always starts at offset 0 and is not a place to continue from: read the whole
+body with `kb_get`, or `kb_read_body` from offset 0.
+
 ### `body_chunk_size: 0` in a multi-entry read
 
 `kb_batch_read`, and the other tools that return several bodies, spend a
