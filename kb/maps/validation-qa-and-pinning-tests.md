@@ -54,6 +54,9 @@ this one collects the method.
 10. QA reports what Pyrite no longer repairs on save: files with no `id:`,
     aliases, schema-behind files, links to retired derived ids. **decided**
     ADR-0042 decisions 7 and 8.
+11. A ratchet list only shrinks on a pull request; slack is tightened by a weekly
+    job (`@pytest.mark.ratchet_slack`, `scripts/tighten_ratchets.py`). **decided**
+    [[adr-0054]] (file status `accepted`; its status note still says proposed).
 
 ## Invariants a test could check
 

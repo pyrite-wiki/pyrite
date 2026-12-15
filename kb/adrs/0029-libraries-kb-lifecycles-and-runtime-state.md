@@ -36,6 +36,11 @@ links:
 > content, section 5's absorption of [[adr-0003]]) and the parts [[adr-0039]]
 > and [[adr-0042]] restated. Whether sections 2 to 4 are still the plan, or
 > should return to `proposed`, is the maintainer's call.
+>
+> **Re-checked 2026-12-15 (v0.27.0).** All of the above still holds. The
+> accepted 2026-12-14 amendment (reviews are in the files) changes section 4 for
+> review verdicts only; its build (#2362) has not merged, and sections 2 and 3
+> and the rest of section 4 are untouched by it.
 
 ## Context
 
