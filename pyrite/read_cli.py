@@ -370,7 +370,13 @@ def backlinks_cmd(
 
         console.print(backlinks_table(entry_id, links))
     except (PyriteError, ValueError) as e:
-        _emit_error(str(e), output_format, error_code=getattr(e, "error_code", "ERROR"))
+        _emit_error(
+            str(e),
+            output_format,
+            error_code=getattr(e, "error_code", "ERROR"),
+            suggestion=getattr(e, "suggestion", None),
+            extra=refusal_fields(e),
+        )
         raise typer.Exit(1) from None
     finally:
         db.close()

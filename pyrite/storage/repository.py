@@ -21,9 +21,12 @@ from ..exceptions import (
     EntryExistsError,
     EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     FrontmatterError,
     ValidationError,
+    YamlLimitError,
     kb_origin,
+    os_reason,
     outside_text,
 )
 from ..migrations import get_migration_registry, load_plugin_migrations
@@ -35,14 +38,22 @@ from ..models.core_types import (
     could_hold_id,
     entry_from_frontmatter,
     explicit_entry_id,
+    raw_frontmatter_ids,
+    raw_yaml_ids,
     read_entry_id,
 )
 from ..schema import CORE_TYPES, expand_subdirectory_template
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT
-from ..utils.frontmatter import Frontmatter, describe, split_frontmatter
+from ..utils.frontmatter import (
+    Frontmatter,
+    Malformed,
+    NoFrontmatter,
+    describe,
+    split_frontmatter,
+)
 from ..utils.kb_files import KBFileReadOutsideRootError, KBFiles, KBPresenceUnknownError
-from ..utils.yaml import load_yaml
+from ..utils.yaml import load_yaml, yaml_error_position
 from . import entry_paths
 from .entry_writer import (
     FileChanged,
@@ -63,6 +74,58 @@ _TEMPLATE_FIELD_RE = re.compile(r"\{(\w+)\}")
 #: How many times a rename re-reads a linking file whose bytes changed under
 #: it before giving up (the same bound as an update's, ADR-0042 decision 10).
 _REWRITE_ATTEMPTS = 6
+
+
+def unreadable_entry_error(
+    entry_id: str,
+    candidates: list[tuple[dict[str, object], str]],
+) -> EntryUnreadableError:
+    """Build an ``EntryUnreadableError`` from diagnosed candidate pairs.
+
+    Each item in ``candidates`` is ``(candidate_dict, detail_text)``. Deduplicates
+    by KB-relative path preserving order. Single candidate names it directly;
+    multiple candidates list every matching file (#777).
+    """
+    unique: list[tuple[dict[str, object], str]] = []
+    seen_paths: set[str] = set()
+    for cand, detail in candidates:
+        rel = str(cand.get("path", ""))
+        if rel in seen_paths:
+            continue
+        seen_paths.add(rel)
+        unique.append((cand, detail))
+    cands = [c for c, _ in unique]
+    details = [d for _, d in unique]
+    if len(details) == 1:
+        msg = f"Entry '{entry_id}' cannot be read: {details[0]}"
+    else:
+        msg = (
+            f"Entry '{entry_id}' cannot be read "
+            f"({len(details)} unreadable candidate files): {'; '.join(details)}"
+        )
+    return EntryUnreadableError(msg, entry_id=entry_id, candidates=cands)
+
+
+def _match_unreadable_id(
+    raw_ids: tuple[str, ...], entry_id: str, *, allow_filename: bool
+) -> str | None:
+    """Matching rule for unreadable files (#777).
+
+    An explicit ``id:`` line inside the frontmatter/YAML decides identity over
+    the filename: if present, the file matches iff one of its stated ids equals
+    ``entry_id``. Without any readable ``id:`` line, the file matches only when
+    ``allow_filename`` is True (its filename stem or indexed path matches).
+    """
+    if raw_ids:
+        return "id_line" if entry_id in raw_ids else None
+    return "filename" if allow_filename else None
+
+
+def _is_duplicate_or_non_mapping(reason: str) -> bool:
+    """Whether an ``unmodellable_in_text`` reason is one of the two unparseable
+    shapes moved from ``VALIDATION_FAILED`` to ``ENTRY_UNREADABLE`` (#777,
+    maintainer decision 2026-10-23)."""
+    return "duplicate key" in reason or "not a mapping" in reason
 
 
 @dataclass(frozen=True)
@@ -981,7 +1044,14 @@ class KBRepository:
         """
         return self.read_id(file_path)[0]
 
-    def read_id(self, file_path: Path, text: str | None = None) -> tuple[str | None, str | None]:
+    def read_id(
+        self,
+        file_path: Path,
+        text: str | None = None,
+        *,
+        _capture: list[object] | None = None,
+        _prefilter_id: str | None = None,
+    ) -> tuple[str | None, str | None]:
         """``id_of_file`` with the reason: ``(id, None)``, or ``(None, why)``
         where ``why`` is the loader's own message (``title must be a string,
         got a list``), or None when the file simply holds no entry.
@@ -994,24 +1064,208 @@ class KBRepository:
         is the refusal whatever the link points at; a path with nothing to
         read (absent, a FIFO, a device) is "not a regular file", and is never
         opened in a way that blocks. So no id, existence or hint depends on a
-        file outside the KB."""
+        file outside the KB.
+
+        ``_capture``: optional internal list for ``find_file`` / ``load`` /
+        ``not_found_hint`` (#777) to receive the bytes or ``os_reason`` string
+        observed on this single read without opening the file a second time;
+        receives nothing for ``KBFileReadOutsideRootError`` or absent/non-regular
+        paths.
+
+        ``_prefilter_id``: when given for a markdown file in a KB with no schema
+        migrations, skip parsing whenever ``could_hold_id`` rules the file out
+        (#135) and leave ``_capture`` empty.
+        """
         try:
             if text is None:
                 raw = self._inside_bytes(file_path)
                 if raw is None:
                     return None, "not a regular file"
+                if _capture is not None:
+                    _capture.append(raw)
                 text = _text_of(raw)
             if file_path.name == "__collection.yaml":
                 return self._collection_of(file_path, text).id or None, None
+            if _prefilter_id is not None and not could_hold_id(text, _prefilter_id):
+                if _capture is not None:
+                    _capture.clear()
+                return None, None
             return read_entry_id(text, migrate=self._maybe_migrate), None
         except Exception as e:
-            logger.warning("Skipping unreadable file during id lookup: %s (%s)", file_path, e)
+            if (
+                _capture is not None
+                and isinstance(e, OSError)
+                and not isinstance(e, (FileNotFoundError, IsADirectoryError, NotADirectoryError))
+            ):
+                _capture.append(os_reason(e))
+            logger.debug("Skipping unreadable file during id lookup: %s (%s)", file_path, e)
             # One line, KB-relative: a ruamel message spans lines and may name
             # an absolute path, and this text is shown to the user.
             why = (outside_text(e, already_logged=True).splitlines() or [""])[0].replace(
                 f"{self.path}/", ""
             )
             return None, why or type(e).__name__
+
+    def diagnose_unreadable(
+        self,
+        file_path: Path,
+        entry_id: str,
+        *,
+        allow_filename: bool,
+        raw: bytes | None = None,
+        os_err: OSError | None = None,
+        os_why: str | None = None,
+    ) -> tuple[dict[str, object], str] | None:
+        """If ``file_path`` cannot be read/parsed and may hold ``entry_id``,
+        return ``(candidate_dict, detail_text)`` for :class:`EntryUnreadableError`;
+        otherwise ``None`` (#777).
+
+        Every message respects ADR-0052 N3: KB-relative path and Pyrite-formatted
+        ``line N, column M`` go to every caller; parser/codec detail goes through
+        ``outside_text`` (local process sees it; network callers see
+        ``the server log has the details``); OS errors use ``os_reason`` (never
+        an absolute path).
+        """
+        from .file_operations import reason_for_read, unmodellable_in_text
+
+        try:
+            rel = file_path.relative_to(self.path).as_posix()
+        except ValueError:
+            rel = file_path.name
+
+        if os_err is not None or os_why is not None:
+            if not allow_filename:
+                return None
+            why_os = os_why if os_why is not None else os_reason(os_err)
+            cand: dict[str, object] = {
+                "path": rel,
+                "reason": "unreadable_files",
+                "matched_by": "filename",
+            }
+            return cand, f"{rel} ({why_os})"
+
+        if raw is None:
+            return None
+
+        is_collection = file_path.name == "__collection.yaml"
+
+        try:
+            text = _text_of(raw)
+        except UnicodeDecodeError as exc:
+            lossy = raw.decode("utf-8", errors="replace")
+            raw_ids = raw_yaml_ids(lossy) if is_collection else raw_frontmatter_ids(lossy)
+            matched_by = _match_unreadable_id(raw_ids, entry_id, allow_filename=allow_filename)
+            if matched_by is None:
+                return None
+            cand = {
+                "path": rel,
+                "reason": "malformed_frontmatter",
+                "matched_by": matched_by,
+            }
+            return cand, f"{rel}: invalid UTF-8 bytes ({outside_text(exc)})"
+
+        if is_collection:
+            raw_ids = raw_yaml_ids(text)
+            matched_by = _match_unreadable_id(raw_ids, entry_id, allow_filename=allow_filename)
+            if matched_by is None:
+                return None
+            try:
+                load_yaml(text)
+            except FrontmatterError as exc:
+                pos = yaml_error_position(text)
+                cand = {
+                    "path": rel,
+                    "reason": "malformed_frontmatter",
+                    "matched_by": matched_by,
+                }
+                if pos is not None:
+                    cand["line"], cand["column"] = pos
+                    return cand, f"{rel} (line {pos[0]}, column {pos[1]}): {exc}"
+                return cand, f"{rel}: {exc}"
+            except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
+                cand = {
+                    "path": rel,
+                    "reason": "malformed_frontmatter",
+                    "matched_by": matched_by,
+                }
+                return cand, f"{rel}: {outside_text(exc)}"
+            return None
+
+        split = split_frontmatter(text)
+        if isinstance(split, NoFrontmatter):
+            return None
+
+        raw_ids = raw_frontmatter_ids(text)
+        matched_by = _match_unreadable_id(raw_ids, entry_id, allow_filename=allow_filename)
+        if matched_by is None:
+            return None
+
+        if not isinstance(split, Frontmatter):
+            cand = {
+                "path": rel,
+                "reason": "malformed_frontmatter",
+                "matched_by": matched_by,
+            }
+            if isinstance(split, Malformed):
+                cand["line"] = split.line
+            return cand, f"{rel}: {describe(split)}"
+
+        unmod = unmodellable_in_text(text)
+        if unmod is not None and _is_duplicate_or_non_mapping(unmod[0]):
+            reason_text, line = unmod
+            clean = reason_for_read(reason_text)
+            cand = {
+                "path": rel,
+                "reason": "unmodellable_frontmatter",
+                "matched_by": matched_by,
+                "line": line,
+            }
+            return cand, f"{rel}: {clean} (line {line})"
+
+        try:
+            load_yaml(split.text)
+        except FrontmatterError as exc:
+            pos = yaml_error_position(split.text)
+            cand = {
+                "path": rel,
+                "reason": "malformed_frontmatter",
+                "matched_by": matched_by,
+            }
+            if pos is not None:
+                cand["line"], cand["column"] = pos
+                return cand, f"{rel} (line {pos[0]}, column {pos[1]}): {exc}"
+            return cand, f"{rel}: {exc}"
+        except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
+            cand = {
+                "path": rel,
+                "reason": "malformed_frontmatter",
+                "matched_by": matched_by,
+            }
+            return cand, f"{rel}: {outside_text(exc)}"
+
+        return None
+
+    def _diagnose_from_capture(
+        self,
+        file_path: Path,
+        entry_id: str,
+        captured: list[object],
+        *,
+        allow_filename: bool,
+    ) -> tuple[dict[str, object], str] | None:
+        """Turn what ``read_id(..., _capture=...)`` observed into a candidate."""
+        if not captured:
+            return None
+        obs = captured[0]
+        if isinstance(obs, str):
+            return self.diagnose_unreadable(
+                file_path, entry_id, allow_filename=allow_filename, os_why=obs
+            )
+        if isinstance(obs, bytes):
+            return self.diagnose_unreadable(
+                file_path, entry_id, allow_filename=allow_filename, raw=obs
+            )
+        return None
 
     def find_file(self, entry_id: str) -> Path | None:
         """The file that holds ``entry_id``, or None (ADR-0038 I8).
@@ -1036,6 +1290,12 @@ class KBRepository:
         so a get, update, delete or rename by id answers not-found whatever
         such a file holds (maintainer decision 2026-11-10): no answer differs
         by what a file outside the KB holds. There is no raw mode.
+
+        When no readable file holds ``entry_id`` and one or more files inside
+        the KB that may hold it cannot be read or parsed (broken YAML, bad
+        UTF-8, unreadable permissions, duplicate keys, non-mapping roots,
+        unparseable ``__collection.yaml``), raises :class:`EntryUnreadableError`
+        instead of returning ``None`` (#777). A readable holder always wins.
         """
         if not isinstance(entry_id, str) or not entry_id:
             return None
@@ -1046,13 +1306,52 @@ class KBRepository:
             plain = False
 
         tried: set[Path] = set()
+        unreadable: list[tuple[dict[str, object], str]] = []
+
         if plain:
             for candidate in self._filename_candidates(entry_id):
                 tried.add(candidate)
-                if self._lexically_inside(candidate) and self.read_id(candidate)[0] == entry_id:
+                if not self._lexically_inside(candidate):
+                    continue
+                cap: list[object] = []
+                held, _why = self.read_id(candidate, _capture=cap)
+                if held == entry_id:
                     return candidate
+                if held is None and cap:
+                    diag = self._diagnose_from_capture(
+                        candidate, entry_id, cap, allow_filename=True
+                    )
+                    if diag is not None:
+                        unreadable.append(diag)
 
-        return next(self._files_holding(entry_id, skip=tried), None)
+        prefilter_id = entry_id if not self._migrations_apply() else None
+        for md_file in self.list_files():
+            if md_file in tried:
+                continue
+            cap = []
+            held, _why = self.read_id(md_file, _capture=cap, _prefilter_id=prefilter_id)
+            if held == entry_id:
+                return md_file
+            if held is None and cap and isinstance(cap[0], bytes):
+                diag = self._diagnose_from_capture(md_file, entry_id, cap, allow_filename=False)
+                if diag is not None:
+                    unreadable.append(diag)
+
+        for yaml_file in self.list_collection_files():
+            if yaml_file in tried:
+                continue
+            cap = []
+            held, _why = self.read_id(yaml_file, _capture=cap)
+            if held == entry_id:
+                return yaml_file
+            if held is None and cap and isinstance(cap[0], bytes):
+                diag = self._diagnose_from_capture(yaml_file, entry_id, cap, allow_filename=False)
+                if diag is not None:
+                    unreadable.append(diag)
+
+        if unreadable:
+            raise unreadable_entry_error(entry_id, unreadable)
+        return None
 
     def _files_holding(
         self,
@@ -1223,7 +1522,8 @@ class KBRepository:
             return ""
         for candidate in self._filename_candidates(entry_id):
             # Only a file the KB would read: the hint quotes the id it holds.
-            held = self.read_id(candidate)[0]
+            cap: list[object] = []
+            held = self.read_id(candidate, _capture=cap)[0]
             if held and held != entry_id:
                 rel = candidate.relative_to(self.path)
                 return (
@@ -1231,6 +1531,20 @@ class KBRepository:
                     f"comes from its title unless it has an `id:` line). Use '{held}', "
                     f"or add `id: {entry_id}` to the file"
                 )
+            if held is None and cap and isinstance(cap[0], bytes):
+                lossy = cap[0].decode("utf-8", errors="replace")
+                raw_ids = (
+                    raw_yaml_ids(lossy)
+                    if candidate.name == "__collection.yaml"
+                    else raw_frontmatter_ids(lossy)
+                )
+                if raw_ids and entry_id not in raw_ids:
+                    rel = candidate.relative_to(self.path)
+                    stated = raw_ids[0]
+                    return (
+                        f"; no file holds id '{entry_id}', but {rel} states id '{stated}' "
+                        f"(and cannot be read). Use '{stated}', or fix the file"
+                    )
         return ""
 
     def read_for_write(self, entry_id: str) -> tuple[Path, bytes] | None:
@@ -1259,13 +1573,13 @@ class KBRepository:
     def load(self, entry_id: str) -> Entry | None:
         """Load an entry by ID, strictly: None when no file holds the id.
 
-        A file its declared type cannot load raises ``EntryLoadError``
-        (``ENTRY_UNREADABLE``), never None: every caller that loads by id to
-        write (delete, link, the task and qa services) is then refused before
-        any hook runs, instead of reading None as "not found" or as "no entry
-        to hand the hooks" (ADR-0042 decision 8a; ``delete_entry`` ran
-        ``before_delete`` only ``if entry``). The file's other faults (YAML,
-        bytes, permissions) are still None until #777 gives them the same code.
+        A file its declared type cannot load or that cannot be read/parsed
+        raises :class:`EntryUnreadableError` (or subclass
+        :class:`EntryLoadError`, code ``ENTRY_UNREADABLE``), never None: every
+        caller that loads by id to write (delete, link, the task and qa
+        services) is then refused before any hook runs, instead of reading None
+        as "not found" or as "no entry to hand the hooks" (ADR-0042 decision
+        8a, #777).
         """
         file_path = self.find_file(entry_id)
         if not file_path:
@@ -1276,7 +1590,17 @@ class KBRepository:
             entry.kb_name = self.name
             entry.file_path = file_path
             return entry
-        except EntryLoadError:
+        except EntryUnreadableError:
+            raise
+        except (FrontmatterError, UnicodeDecodeError, PermissionError) as e:
+            if isinstance(e, PermissionError):
+                diag = self.diagnose_unreadable(file_path, entry_id, allow_filename=True, os_err=e)
+            else:
+                cap: list[object] = []
+                self.read_id(file_path, _capture=cap)
+                diag = self._diagnose_from_capture(file_path, entry_id, cap, allow_filename=True)
+            if diag is not None:
+                raise unreadable_entry_error(entry_id, [diag]) from e
             raise
         except Exception as e:
             logger.warning("Could not load %s: %s", file_path, e)
@@ -1437,7 +1761,7 @@ class KBRepository:
                     entry = self._load_entry(file_path, text=_text_of(state[1]))
                 else:
                     entry = self._load_entry(file_path)
-            except EntryLoadError:
+            except EntryUnreadableError:
                 raise
             except Exception:  # noqa: BLE001 - names nothing a judge reads
                 continue

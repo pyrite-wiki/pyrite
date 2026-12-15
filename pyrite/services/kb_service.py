@@ -32,6 +32,7 @@ from ..exceptions import (
     EntryExistsError,
     EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     Forbidden,
     IndexSyncRecoveryHintError,
     KBNotFoundError,
@@ -53,7 +54,7 @@ from ..exceptions import (
 )
 from ..models import Entry
 from ..models.base import _is_blank_title, _timestamp_instant
-from ..models.core_types import as_stored_text, id_text, read_entry_id
+from ..models.core_types import as_stored_text, could_hold_id, id_text, read_entry_id
 from ..models.factory import build_entry
 from ..plugins.context import PluginContext
 from ..schema import Link, Source
@@ -87,7 +88,7 @@ from ..storage.file_operations import (
     values_equal,
 )
 from ..storage.index import IndexManager, content_hash
-from ..storage.repository import KBRepository, _text_of
+from ..storage.repository import KBRepository, _text_of, unreadable_entry_error
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT, LockDirError, LockTimeout
 from ..utils.frontmatter import Frontmatter, NoFrontmatter, describe, split_frontmatter
@@ -681,9 +682,9 @@ def _load_link_source(repo: KBRepository, entry_id: str) -> Entry | None:
         return None
     try:
         return repo.load_entry_from_bytes(*found)
-    except EntryLoadError:
-        # Its declared type cannot load it: refused, never "not found", so a
-        # link write never lands on it (ADR-0042 8a), as `KBRepository.load`.
+    except EntryUnreadableError:
+        # Unreadable or declared type cannot load it: refused, never "not found",
+        # so a link write never lands on it (ADR-0042 8a, #777), as `KBRepository.load`.
         raise
     except Exception as e:  # noqa: BLE001 - unloadable, as `KBRepository.load` reads it
         logger.warning("Could not load %s: %s", found[0], e)
@@ -1356,16 +1357,35 @@ class KBService:
             for kb in self.config.all_kbs()
             if readable_kbs is None or kb.name in readable_kbs
         ]
+        unreadable_errors: list[EntryUnreadableError] = []
         for unindexed in (False, True):
             matches: list[tuple[str, dict[str, Any]]] = []
             for name in readable:
-                result = self._read_entry(entry_id, name, unindexed=unindexed)
+                try:
+                    result = self._read_entry(entry_id, name, unindexed=unindexed)
+                except EntryUnreadableError as exc:
+                    unreadable_errors.append(exc)
+                    continue
                 if result and (entry_type is None or result.get("entry_type") == entry_type):
                     matches.append((name, result))
             if len(matches) > 1:
                 raise AmbiguousEntryError(entry_id, [name for name, _ in matches])
             if matches:
                 return matches[0]
+        if unreadable_errors:
+            if len(unreadable_errors) == 1:
+                raise unreadable_errors[0]
+            all_cands: list[dict[str, object]] = []
+            messages: list[str] = []
+            for err in unreadable_errors:
+                if err.candidates:
+                    all_cands.extend(err.candidates)
+                messages.append(str(err))
+            raise EntryUnreadableError(
+                "; ".join(messages),
+                entry_id=entry_id,
+                candidates=all_cands or None,
+            )
         return None
 
     def _read_entry(
@@ -1468,18 +1488,16 @@ class KBService:
         the KB (``_files_holding``); False stops at the names."""
         repo = KBRepository(kb_config)
         indexed = Path(row["file_path"]) if row else None
+        prefilter = not repo._migrations_apply()
 
-        def candidates() -> Iterator[Path]:
+        def candidates() -> Iterator[tuple[Path, bool]]:
             # Lazy: the indexed file is tried first, and the KB's directories
-            # are walked (``_filename_candidates`` runs ``rglob``) only when it
-            # does not hold the id. A hit never walks a directory.
+            # are walked (``_filename_candidates`` runs ``os.scandir``) only
+            # when it does not hold the id. A hit never walks a directory.
             if indexed is not None:
-                yield indexed
+                yield indexed, True
             if indexed is not None and not repo._lexically_inside(indexed):
                 return  # an overlay row: never main's file in its place
-            # find_file's steps: the files named like the id, then (one KB
-            # named) the prefiltered scan of the KB (#135), so a read and a
-            # create agree on which file holds the id.
             try:
                 repo._validate_entry_id(entry_id)
             except ValidationError:
@@ -1487,15 +1505,19 @@ class KBService:
             else:
                 for c in repo._filename_candidates(entry_id):
                     if c != indexed and repo._lexically_inside(c):
-                        yield c
+                        yield c, True
             if scan:
-                yield from repo._files_holding(
-                    entry_id, skip=tried, only=self._files_the_index_may_miss(repo)
-                )
+                missed = self._files_the_index_may_miss(repo)
+                for p in repo.list_files():
+                    if p in missed and p not in tried:
+                        yield p, False
+                for p in repo.list_collection_files():
+                    if p not in tried:
+                        yield p, False
 
-        unreadable: tuple[Path, Exception] | None = None
+        unreadable: list[tuple[dict[str, object], str]] = []
         tried: set[Path] = set()
-        for path in candidates():
+        for path, allow_filename in candidates():
             if path in tried:
                 continue
             tried.add(path)
@@ -1507,26 +1529,48 @@ class KBService:
                     raw = repo._read_inside(path)
                 else:
                     raw = self._read_overlay_file(kb_config.name, path)
-            except (OSError, KBFileOutsideRootError):
+            except (
+                KBFileOutsideRootError,
+                FileNotFoundError,
+                IsADirectoryError,
+                NotADirectoryError,
+            ):
                 continue
+            except OSError as os_err:
+                if allow_filename:
+                    diag = repo.diagnose_unreadable(
+                        path, entry_id, allow_filename=True, os_err=os_err
+                    )
+                    if diag is not None:
+                        unreadable.append(diag)
+                continue
+            if not allow_filename and path.name != "__collection.yaml" and prefilter:
+                try:
+                    decoded = _text_of(raw)
+                except UnicodeDecodeError:
+                    decoded = None
+                if decoded is not None and not could_hold_id(decoded, entry_id):
+                    continue
             try:
                 # One read: the entry is parsed from the bytes that are hashed.
                 entry, problems = repo.load_for_read(path, raw)
             except Exception as exc:
-                # A file the loader refuses (a duplicate key, a root that is
-                # no mapping) is the unmodellable refusal, not a miss (#1035).
-                _refuse_unmodellable(raw, entry_id, "read")
                 if isinstance(exc, EntryLoadError) and _holds_id(raw, entry_id):
                     # Its type cannot load it and the refusal is not isolated
                     # to fields: the file is there, so the read says why it
                     # cannot be answered, never "not found" (ADR-0042 8a).
                     raise exc
-                unreadable = unreadable or (path, exc)
+                diag = repo.diagnose_unreadable(
+                    path, entry_id, allow_filename=allow_filename, raw=raw
+                )
+                if diag is not None:
+                    unreadable.append(diag)
                 continue
             if id_text(entry.id) == entry_id:
                 return path, content_hash(raw), entry, problems
-        if unreadable is not None:
-            self._unreadable_entry_file(kb_config.name, entry_id, *unreadable)
+
+        if unreadable:
+            self._unreadable_entry_file(kb_config.name, entry_id, unreadable)
         return None
 
     def _files_the_index_may_miss(self, repo: KBRepository) -> set[Path]:
@@ -1548,13 +1592,16 @@ class KBService:
         raise KBFileOutsideRootError()
 
     @staticmethod
-    def _unreadable_entry_file(kb_name: str, entry_id: str, path: Path, exc: Exception) -> None:
-        """The file that may hold ``entry_id`` cannot be parsed.
+    def _unreadable_entry_file(
+        kb_name: str, entry_id: str, candidates: list[tuple[dict[str, object], str]]
+    ) -> NoReturn:
+        """One or more files that may hold ``entry_id`` cannot be read or parsed.
 
-        A miss for now, with one log line and never a traceback. #777 gives
-        this its own error (``MALFORMED_ENTRY``): raise it here.
+        Raises :class:`EntryUnreadableError` (``ENTRY_UNREADABLE``, HTTP 422,
+        #777) listing every matching unreadable candidate by KB-relative path.
         """
-        logger.warning("get %s/%s: cannot parse %s: %s", kb_name, entry_id, path, exc)
+        logger.debug("get %s/%s: unreadable candidate(s): %d", kb_name, entry_id, len(candidates))
+        raise unreadable_entry_error(entry_id, candidates)
 
     def _attach_links(
         self,
@@ -1811,7 +1858,18 @@ class KBService:
         # Create never replaces. Ids are derived from titles, so two entries
         # sharing a title is ordinary -- and used to destroy the first one while
         # reporting "Created". Callers that mean to replace use update_entry.
-        if KBRepository(kb_config).exists(entry.id) or entry.id in (pending_ids or ()):
+        repo = KBRepository(kb_config)
+        try:
+            id_exists = repo.exists(entry.id)
+        except EntryUnreadableError as e:
+            rel_hint = ""
+            if e.candidates and e.candidates[0].get("path"):
+                rel_hint = f" ({e.candidates[0]['path']})"
+            raise EntryExistsError(
+                f"Entry with ID '{entry.id}' already exists{rel_hint} in KB '{kb_name}', "
+                "but the file cannot be read. Fix the file by hand, or choose a different title/id."
+            ) from e
+        if id_exists or entry.id in (pending_ids or ()):
             raise EntryExistsError(
                 f"Entry with ID '{entry.id}' already exists in KB '{kb_name}'. "
                 "Use update to change it, or choose a different title/id."
@@ -1825,7 +1883,6 @@ class KBService:
         # overwrite the first's file. The pending set uses the resolved path
         # itself as its key so a dry-run batch catches an in-batch collision
         # the same way the real filesystem does for a non-dry-run one.
-        repo = KBRepository(kb_config)
         resolved_path = repo._resolve_file_path(
             entry,
             repo._infer_subdir(entry),
@@ -1853,6 +1910,12 @@ class KBService:
             is_pending = False
         if taken or is_pending:
             holder = repo.holder_of_path(resolved_path) if taken else None
+            if taken and holder is None and not is_pending and repo.read_id(resolved_path)[1]:
+                raise EntryExistsError(
+                    f"Entry with ID '{entry.id}' would resolve to a file that already "
+                    f"exists ({resolved_path.name}) in KB '{kb_name}', but the file cannot be read. "
+                    "Fix the file by hand, or choose a different title/id."
+                )
             held = f", which holds '{holder}'" if holder and holder != entry.id else ""
             raise EntryExistsError(
                 f"Entry with ID '{entry.id}' would resolve to a file that already "
@@ -2038,12 +2101,21 @@ class KBService:
         # _prepare looked the id up once, and save_entry trusts that answer
         # (#135). A hook that changed the id is looked up again, or a create
         # would write a second file holding an id another file holds.
-        if entry.id != prepared_id and KBRepository(kb_config).exists(entry.id):
-            raise EntryExistsError(
-                f"Entry with ID '{entry.id}' already exists in KB '{kb_name}' "
-                f"(a before_save hook changed the id from '{prepared_id}'). "
-                "Use update to change it, or choose a different title/id."
-            )
+        if entry.id != prepared_id:
+            try:
+                hook_id_exists = KBRepository(kb_config).exists(entry.id)
+            except EntryUnreadableError as e:
+                raise EntryExistsError(
+                    f"Entry with ID '{entry.id}' already exists in KB '{kb_name}' "
+                    f"(a before_save hook changed the id from '{prepared_id}'), "
+                    "but the file cannot be read. Fix the file by hand, or choose a different title/id."
+                ) from e
+            if hook_id_exists:
+                raise EntryExistsError(
+                    f"Entry with ID '{entry.id}' already exists in KB '{kb_name}' "
+                    f"(a before_save hook changed the id from '{prepared_id}'). "
+                    "Use update to change it, or choose a different title/id."
+                )
         # Hooks return the entry that will be persisted, so validate their
         # changes before the file is written.
         warnings = self._validate_write(entry, kb_name, kb_config)
@@ -2686,9 +2758,9 @@ class KBService:
             _refuse_unmodellable(raw, entry_id, "update")
             try:
                 # Strict: a file its declared type cannot load is refused here,
-                # before any operation, validator or hook (ADR-0042 8a).
+                # before any operation, validator or hook (ADR-0042 8a, #777).
                 entry = repo.load_entry_from_bytes(path, raw)
-            except EntryLoadError:
+            except EntryUnreadableError:
                 raise
             except Exception as e:
                 logger.warning("Could not load %s: %s", path, e)
@@ -3876,9 +3948,9 @@ class KBService:
             if source_id not in loaded:
                 try:
                     loaded[source_id] = _load_link_source(repo, source_id)
-                except EntryLoadError as e:
-                    # A source its type cannot load fails its own items, the
-                    # rest of the batch goes on (ADR-0042 8a).
+                except EntryUnreadableError as e:
+                    # A source that cannot be read or loaded fails its own items,
+                    # the rest of the batch goes on (ADR-0042 8a, #777).
                     results[i] = {
                         "status": "failed",
                         "error": _safe_message(e),
@@ -5224,7 +5296,7 @@ class KBService:
         and ``EntryLoadError`` for a file its declared type cannot load."""
         try:
             read = self._claim_file(entry_id, kb_name)
-        except EntryLoadError:
+        except EntryUnreadableError:
             raise
         except (OSError, ValidationError, ValueError):  # FrontmatterError is one
             return None, None
