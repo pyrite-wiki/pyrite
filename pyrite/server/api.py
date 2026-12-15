@@ -1064,7 +1064,7 @@ async def _record_write_target(
     )
 
 
-def requires_kb_tier(tier: str, *, resolve_kb=None):
+def requires_kb_tier(tier: str, *, resolve_kb=None, record_landing: bool = True):
     """FastAPI dependency factory: enforce a minimum tier on the KB(s) a write changes.
 
     Resolution chain, per KB:
@@ -1115,7 +1115,7 @@ def requires_kb_tier(tier: str, *, resolve_kb=None):
             db: PyriteDB = Depends(get_db),
         ):
             await _enforce_kb_tier(request, config, db, row.kb_name, tier, row.not_found)
-            if tier == "write":
+            if tier == "write" and record_landing:
                 await _record_write_target(request, config, db, [row.kb_name])
 
         return _check_row_kb_tier
@@ -1155,7 +1155,7 @@ def requires_kb_tier(tier: str, *, resolve_kb=None):
             # The name as the caller spelled it: the policy resolves it
             # (#952), so a shortname is refused with the full name suggested.
             await _enforce_kb_tier(request, config, db, kb_name, tier, None)
-        if tier == "write":
+        if tier == "write" and record_landing:
             await _record_write_target(request, config, db, kb_names)
 
     return _check_kb_tier
