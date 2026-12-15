@@ -326,6 +326,8 @@ def ci_command(
 
     config = load_config()
 
+    err_format = "rich" if output_format == "text" else output_format
+
     # A tier that cannot run is refused before anything else, even with no
     # KB to validate: `ci` never says "pass" for a tier that did not run (#795).
     llm_service = LLMService(config.settings) if tier >= 2 else None
@@ -334,7 +336,7 @@ def ci_command(
             tier, llm_available=lambda: bool(llm_service and llm_service.status()["configured"])
         )
     except PyriteError as exc:
-        cli_error_from(exc, output_format)
+        cli_error_from(exc, err_format)
     # Resolve KBs as the other commands do, DB-registered ones merged, so a
     # named KB's checks (schema, files, rubric) read its real config. A KB
     # that resolves to nothing is refused: the index alone cannot run them,
@@ -343,7 +345,7 @@ def ci_command(
     try:
         # The one resolver (#952, #924): an unknown name or a shortname is
         # KB_NOT_FOUND with its hint, the same as every other command.
-        require_kb(config, kb, db=db, output_format=output_format)
+        require_kb(config, kb, db=db, output_format=err_format)
 
         # `config.knowledge_bases` is config.yaml only; `all_kbs()` adds the
         # `kb add` ones, the set `validate_all` sweeps. Zero KBs read is not a
@@ -354,7 +356,7 @@ def ci_command(
                     "no KBs configured or registered, nothing was validated "
                     "(add one with `pyrite kb add`)"
                 ),
-                "rich" if output_format == "text" else output_format,
+                err_format,
                 error_code="NO_KBS_TO_VALIDATE",
             )
 
@@ -1030,7 +1032,8 @@ def import_entries(
             r.get("error", "unknown error"),
         )
 
-    with cli_context(kbs=(kb_name,), output_format=fmt) as (config, db, svc):
+    # `--format` (`fmt`) is the input file format, not an output format (#2483).
+    with cli_context(kbs=(kb_name,), output_format="rich") as (config, db, svc):
         try:
             results = svc.bulk_create_entries(
                 kb_name,
