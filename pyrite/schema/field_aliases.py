@@ -564,6 +564,183 @@ def _spellings_present(
     return found
 
 
+# --- One read value: the file's fields, and Pyrite's reading (#2402) ---------
+
+#: The key under which a single-entry read names Pyrite's reading of the
+#: entry: a flat map, beside the fields (the maintainer's decision 1a on
+#: #2379; ADR-0042 decision 9). A key no update writes (``_INDEX_ONLY_KEYS``),
+#: and a reserved name a ``kb.yaml`` cannot declare (``RESERVED_FIELD_NAMES``).
+DERIVED_KEY = "derived"
+
+#: THE keys of a single-entry read that are neither one of the file's fields
+#: nor Pyrite's reading of one: the entry's identity, the index's
+#: bookkeeping, the links Pyrite derives (already named as links, and set
+#: aside on an echo), what the read says about the file, and the reading
+#: itself. ``metadata`` is the bag of keys the type does not declare, each
+#: holding the file's own value. ``split_derived`` reads this, and no other
+#: list of keys decides what a read's fields are
+#: (``tests/test_a_read_names_what_is_derived.py`` fails on a second list in
+#: ``read_fields`` or a REST renderer).
+READ_NOT_FIELDS: frozenset[str] = frozenset(
+    {
+        "id",
+        "kb_name",
+        "entry_type",
+        "file_path",
+        "content_hash",
+        "body",
+        "metadata",
+        "links",
+        "outlinks",
+        "backlinks",
+        "load_problems",
+        "entry_warnings",
+        "indexed_at",
+        "created_by",
+        "modified_by",
+        DERIVED_KEY,
+    }
+)
+
+#: Keys whose field still shows Pyrite's reading where the file spells the
+#: value another way; ``derived`` names the reading as well. ``tags``,
+#: ``sources`` and ``aliases``: a scalar is read as a list, which #2379 takes
+#: out of the fields in 0.27.2 (announced in 0.27.1, the maintainer's decision
+#: 2a). ``title`` and ``summary``: the text the model reads a non-text value
+#: as (REST types both as text). ``created_at`` and ``updated_at``: the
+#: loader's timestamp, which ``_TIMESTAMPS`` covers below.
+FIELDS_SHOWN_AS_READ: frozenset[str] = frozenset(
+    {"tags", "sources", "aliases", "title", "summary", "created_at", "updated_at"}
+)
+
+#: A timestamp Pyrite fills when the file has none (or none it can parse) is
+#: the time of indexing, never the entry's time: it is no reading, and is not
+#: in ``derived`` (the maintainer's decision 3 on #2379).
+_TIMESTAMPS = ("created_at", "updated_at")
+
+
+def written_fields(
+    file_values: Mapping[str, Any] | None, cls: type, entry_type: str
+) -> dict[str, Any]:
+    """``{field: the file's value}`` for every field the file writes, at any
+    spelling ``read_view`` accepts: its own name, an alias, or under
+    ``metadata:`` for a declared field. A field spelled twice is read at its
+    own name (decision 3). Keys that are no field (``id``, ``type``,
+    ``body``, ``metadata`` itself) are not listed. A key the type does not
+    declare is listed under its own name."""
+    if not isinstance(file_values, Mapping) or not file_values:
+        return {}
+    view = read_view(dict(file_values), cls, entry_type)
+    out: dict[str, Any] = {}
+    for key, value in view.items():
+        if not isinstance(key, str) or key in _NOT_FIELDS:
+            continue
+        try:
+            field, _rest = field_at(cls, entry_type, (key,))
+        except ValueError:
+            continue
+        if field in out and key != field:
+            continue  # the field's own name wins over an alias
+        out[field] = value
+    return out
+
+
+def written_keys(
+    file_values: Mapping[str, Any] | None, cls: type, entry_type: str
+) -> frozenset[str]:
+    """The fields a file writes (``written_fields``' keys): "did this file
+    write that key", the one answer a read's split and a rubric checker
+    (#1695) share."""
+    return frozenset(written_fields(file_values, cls, entry_type))
+
+
+def _no_value(value: Any) -> bool:
+    """Pyrite reads nothing for the key: no reading to name."""
+    return value is None or (isinstance(value, str | list | dict) and not value)
+
+
+def _json_safe(value: Any) -> Any:
+    import json
+
+    from ..utils.json_utils import SafeEncoder
+
+    return json.loads(json.dumps(value, cls=SafeEncoder))
+
+
+def _json_text(value: Any) -> str:
+    import json
+
+    from ..utils.json_utils import SafeEncoder
+
+    return json.dumps(value, sort_keys=True, cls=SafeEncoder)
+
+
+def split_derived(
+    reading: Mapping[str, Any],
+    file_values: Mapping[str, Any] | None,
+    cls: type,
+    entry_type: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(fields, derived)`` of a single-entry read: THE rule for what is the
+    file's and what is Pyrite's (#2402; ADR-0042 decision 9).
+
+    ``reading`` is Pyrite's reading of the entry, key for key what an index
+    row built from the same parse holds (``IndexManager.read_fields``).
+    ``file_values`` is the file's own frontmatter.
+
+    ``fields`` holds the keys in ``READ_NOT_FIELDS`` as read, and every key
+    the file writes (``written_fields``) at the file's value, made JSON-safe
+    (#2376): ``priority: high`` is ``"high"``, not the task model's 7. A
+    temporal value keeps the reading, which is the loader's own spelling of
+    it (#951), and so do ``FIELDS_SHOWN_AS_READ``.
+
+    ``derived`` holds Pyrite's reading of each key the file does not write,
+    when Pyrite reads a value for it (not ``null``, ``""``, ``[]`` or
+    ``{}``), and of each key the file writes that Pyrite reads differently.
+    A timestamp is never in it (``_TIMESTAMPS``). A key the read left out
+    (a field the type's loader refused, ADR-0042 8a) is in neither.
+
+    A key the file does not write is not in ``fields``: the caller decides
+    whether the read still shows it (0.27.1 does; 0.27.2 does not, the
+    maintainer's decision 2a on #2379).
+    """
+    from datetime import date as _date
+    from datetime import datetime as _datetime
+
+    declared = declared_fields(cls, entry_type)
+    # A key the file writes is a field of the read when the type declares it,
+    # or when the read promoted it to its own name with a value (a kb.yaml
+    # type's declared `priority` column). An index column the type does not
+    # use reads empty at the top level, and the file's value stays in
+    # `metadata` (a note's `priority`): it is not this entry's field.
+    written = {
+        k: v
+        for k, v in written_fields(file_values, cls, entry_type).items()
+        if k in declared or not _no_value(reading.get(k))
+    }
+    fields: dict[str, Any] = {}
+    derived: dict[str, Any] = {}
+    for key, read_value in reading.items():
+        if key in READ_NOT_FIELDS:
+            fields[key] = read_value
+            continue
+        if key not in written:
+            if key not in _TIMESTAMPS and not _no_value(read_value):
+                derived[key] = read_value
+            continue
+        file_value = written[key]
+        temporal = isinstance(file_value, _date | _datetime)
+        if temporal or key in FIELDS_SHOWN_AS_READ:
+            fields[key] = read_value
+        else:
+            fields[key] = _json_safe(file_value)
+        if temporal or key in _TIMESTAMPS:
+            continue
+        if _json_text(_json_safe(file_value)) != _json_text(read_value):
+            derived[key] = read_value
+    return fields, derived
+
+
 def entry_alias_names(entry: Any) -> frozenset[str]:
     """Alias names for a loaded entry: the schema's, plus the deprecated class attribute.
 

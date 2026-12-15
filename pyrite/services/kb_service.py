@@ -58,6 +58,7 @@ from ..models.factory import build_entry
 from ..plugins.context import PluginContext
 from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
+from ..schema.field_aliases import DERIVED_KEY
 from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..schema.validators import metadata_shape_warning
@@ -270,6 +271,10 @@ _INDEX_ONLY_KEYS = frozenset(
         # A read of a file its type does not fully load names the fields it
         # left out (ADR-0042 decision 8a); an update never writes it back.
         "load_problems",
+        # A single read's map of Pyrite's reading (#2402): set aside, never
+        # written, so a whole read sent back writes nothing (the maintainer's
+        # decision 1 on #2402; ADR-0042 decision 4's amendment).
+        DERIVED_KEY,
     }
 )
 
@@ -281,6 +286,49 @@ _INDEX_ONLY_KEYS = frozenset(
 _READ_RESULT_MARKERS = (_INDEX_ONLY_KEYS - {"type", "content_hash"}) | {"id", "file_path"}
 
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+#: What every update surface answers for a top-level ``derived`` it set aside
+#: (the maintainer's decision 1 on #2402): ignored, never refused, and said.
+_DERIVED_IGNORED_WARNING: dict[str, Any] = {
+    "field": DERIVED_KEY,
+    "rule": "derived_ignored",
+    "severity": "warning",
+    "message": (
+        "`derived` is Pyrite's reading of the entry, not one of the file's fields, "
+        "so an update never writes it; it was ignored. A key of that name in the "
+        "file is the bag's: set it as `metadata.derived`."
+    ),
+}
+
+
+def _set_aside_derived(
+    updates: dict[str, Any],
+    append: dict[str, Any] | None,
+    remove: dict[str, Any] | None,
+    unset: list[str] | None,
+) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, list[str] | None, bool]:
+    """The update's operations without a top-level ``derived``, and whether
+    one was there. One rule for every update surface (MCP ``kb_update``,
+    REST PUT and PATCH, CLI ``update``): ``derived`` is a read's map of
+    Pyrite's reading (#2402), and an update that names it writes nothing for
+    it. ``metadata.derived``, the file's own key, is written as asked."""
+    found = DERIVED_KEY in updates
+    found |= bool(append and DERIVED_KEY in append)
+    found |= bool(remove and DERIVED_KEY in remove)
+    found |= bool(unset and DERIVED_KEY in unset)
+    if not found:
+        return updates, append, remove, unset, False
+
+    def without(ops: dict[str, Any] | None) -> dict[str, Any] | None:
+        return None if ops is None else {k: v for k, v in ops.items() if k != DERIVED_KEY}
+
+    return (
+        {k: v for k, v in updates.items() if k != DERIVED_KEY},
+        without(append),
+        without(remove),
+        None if unset is None else [k for k in unset if k != DERIVED_KEY],
+        True,
+    )
 
 
 def _pop_content_hash_candidates(
@@ -2544,7 +2592,10 @@ class KBService:
             EntryNotFoundError: If entry not found
             ValidationError: (or a subclass) if the write is refused
         """
-        return self._update(
+        updates, append, remove, unset, set_aside = _set_aside_derived(
+            updates, append, remove, unset
+        )
+        written = self._update(
             entry_id,
             kb_name,
             updates,
@@ -2553,6 +2604,9 @@ class KBService:
             expected_hash=content_hash,
             hash_in_updates=hash_in_updates,
         )
+        if set_aside:
+            written.warnings.append(_DERIVED_IGNORED_WARNING)
+        return written
 
     def apply_operations(
         self,
