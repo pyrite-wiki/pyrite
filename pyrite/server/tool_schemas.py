@@ -980,10 +980,11 @@ WRITE_TOOLS = {
                 },
             },
             "required": ["entry_id", "kb_name"],
-            # A field the entry type does not declare is stored as a custom
-            # field (see the description), so any top-level key is an
-            # argument: the dispatcher's unknown-key refusal skips this tool
-            # (#1758).
+            # Kept open in the static JSON schema so per-type declared fields
+            # (core, plugin, kb.yaml) and echoed `kb_get` keys reach
+            # `KBService.split_echoed_update`, which refuses undeclared
+            # top-level arguments with VALIDATION_FAILED (#1522); the
+            # dispatcher's static unknown-key check skips this tool (#1758).
             "additionalProperties": True,
         },
     },

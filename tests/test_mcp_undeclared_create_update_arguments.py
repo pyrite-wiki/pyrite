@@ -373,6 +373,11 @@ def test_declared_fields_aliases_kb_yaml_mappings_metadata_and_managed_fields(tm
             },
         )
         assert mapped.get("created") is True, mapped
+        mapped_got = world.mcp()._dispatch_tool(
+            "kb_get", {"kb_name": INV_KB, "entry_id": mapped["entry_id"]}
+        )
+        assert mapped_got["entry"]["entry_type"] == "investigation_event", mapped_got
+        assert mapped_got["entry"]["verification_status"] == "confirmed", mapped_got
 
         # 4. allow_undeclared type: base fields & metadata work, undeclared top-level refused.
         undecl_bad = world.mcp()._dispatch_tool(
@@ -413,6 +418,45 @@ def test_declared_fields_aliases_kb_yaml_mappings_metadata_and_managed_fields(tm
         assert not any(r.get("rule") == "unknown_field" for r in managed_res.get("errors", [])), (
             managed_res
         )
+    finally:
+        world.close()
+
+
+@pytest.mark.parametrize("via_bulk", [False, True], ids=["kb_create", "kb_bulk_create"])
+def test_create_accepts_top_level_links_and_sources(tmp_path: Path, via_bulk: bool):
+    """Top-level `links` and `sources` are a new entry's own content (not managed on create)."""
+    world = _make_world(tmp_path)
+    try:
+        target = world.mcp()._dispatch_tool(
+            "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Link Target"}
+        )
+        assert target.get("created") is True, target
+
+        spec = {
+            "entry_type": "note",
+            "title": "With Links And Sources",
+            "links": [{"target": target["entry_id"], "relation": "related_to"}],
+            "sources": [{"title": "Reference Doc", "url": "https://example.com/doc"}],
+        }
+        if via_bulk:
+            res = world.mcp()._dispatch_tool("kb_bulk_create", {"kb_name": KB, "entries": [spec]})
+            assert res.get("created") == 1, res
+            entry_id = res["results"][0]["entry_id"]
+        else:
+            res = world.mcp()._dispatch_tool("kb_create", {"kb_name": KB, **spec})
+            assert res.get("created") is True, res
+            entry_id = res["entry_id"]
+
+        got = world.mcp()._dispatch_tool("kb_get", {"kb_name": KB, "entry_id": entry_id})
+        entry = got["entry"]
+        assert any(
+            lnk.get("target_id") == target["entry_id"] or lnk.get("target") == target["entry_id"]
+            for lnk in (entry.get("links") or entry.get("outlinks") or [])
+        ), entry
+        assert any(
+            src.get("title") == "Reference Doc" and src.get("url") == "https://example.com/doc"
+            for src in (entry.get("sources") or [])
+        ), entry
     finally:
         world.close()
 

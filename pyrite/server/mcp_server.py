@@ -1984,14 +1984,15 @@ class PyriteMCPServer:
     ) -> dict[str, Any]:
         """Update an existing entry.
 
-        Every argument other than the tool's own goes to ``KBService.update``,
-        so a key the type does not declare is stored the way CLI and REST
-        store it (#455). An agent that echoes a whole read result back still
-        cannot rewrite the id, path, timestamps, a type's managed fields or
-        index columns: ``KBService.split_echoed_update`` sets those aside,
-        and the result names them in ``ignored``. A field an echo carries at
-        the value the read returned is not written either; the result names
-        it in ``unchanged`` (#561).
+        Declared fields for the entry type travel at the top level and custom
+        fields travel under ``metadata`` (ADR-0051 writes them at top level in
+        the file). Any undeclared top-level argument is refused with
+        ``VALIDATION_FAILED`` (#1522). An agent that echoes a whole read result
+        back still cannot rewrite the id, path, timestamps, a type's managed
+        fields or index columns: ``KBService.split_echoed_update`` sets those
+        aside, and the result names them in ``ignored``. A field an echo
+        carries at the value the read returned is not written either; the
+        result names it in ``unchanged`` (#561).
         """
         entry_id = args.get("entry_id")
         kb_name = args.get("kb_name")

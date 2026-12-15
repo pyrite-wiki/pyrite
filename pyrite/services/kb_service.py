@@ -1814,6 +1814,7 @@ class KBService:
                     must_be_declared,
                     tool_label=tool_label,
                     extra_allowed=_CREATE_SPEC_BASE_KEYS | frozenset(MARKER_KEYS),
+                    for_create=True,
                 )
             if not ingest:
                 self._refuse_non_initial_status_on_create(entry_type, kb_config, fields)
@@ -2453,11 +2454,19 @@ class KBService:
 
     @classmethod
     def _declared_top_level_fields(
-        cls, entry_type: str, kb_config: KBConfig | None
+        cls,
+        entry_type: str,
+        kb_config: KBConfig | None,
+        *,
+        for_create: bool = False,
     ) -> frozenset[str]:
         """Every top-level field name declared for ``entry_type`` (#1522):
         model fields, merged schema fields (core < plugin < kb.yaml), and
-        declared field aliases, minus managed and timestamp fields."""
+        declared field aliases, minus managed and timestamp fields.
+
+        On create (``for_create=True``), ``_ITEM_LISTS`` (``links``, ``sources``)
+        are included because they are a new entry's own content (matching
+        ``_managed_spellings``), not managed-on-create fields."""
         from ..models.core_types import get_entry_class
         from ..schema.field_aliases import class_field_aliases, field_aliases
 
@@ -2468,7 +2477,10 @@ class KBService:
         aliases = set(class_field_aliases(entry_cls, entry_type)) | set(
             field_aliases(entry_type, kb_schema)
         )
-        return frozenset((updatable | schema_fields | aliases) - managed - _TIMESTAMP_FIELDS)
+        declared = (updatable | schema_fields | aliases) - managed - _TIMESTAMP_FIELDS
+        if for_create:
+            declared = declared | _ITEM_LISTS
+        return frozenset(declared)
 
     @classmethod
     def _refuse_undeclared_top_level(
@@ -2480,10 +2492,11 @@ class KBService:
         *,
         tool_label: str,
         extra_allowed: AbstractSet[str] = frozenset(),
+        for_create: bool = False,
     ) -> None:
         """Refuse any top-level MCP key in ``check_keys`` that ``entry_type``
         does not declare (maintainer decision on #1522, Option A)."""
-        declared = cls._declared_top_level_fields(entry_type, kb_config)
+        declared = cls._declared_top_level_fields(entry_type, kb_config, for_create=for_create)
         allowed = declared | extra_allowed | {"metadata"}
         unknown = sorted(k for k in check_keys if k not in allowed)
         if not unknown:

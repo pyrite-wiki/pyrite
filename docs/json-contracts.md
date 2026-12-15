@@ -835,9 +835,7 @@ REST-only key remains: `participants: []` on an entry whose type has no
 such field, an `EntryResponse` default the web client reads unguarded
 (under review, #1025). An anonymous REST reader of a public KB sees the
 same keys as an authenticated one: the read scope decides whether the
-entry is returned, never which of its keys. An echo of a read back through REST `PUT` or
-MCP `kb_update`, with a key added or a field edited, is written; a `metadata`
-key the file did not hold lands at the top level of the file (decision 6).
+entry is returned, never which of its keys. An echo of a read back through REST `PUT` or MCP `kb_update`, with a declared field edited or a custom key added under `metadata`, is written; a `metadata` key the file did not hold lands at the top level of the file (decision 6). On MCP `kb_update`, an added top-level key the entry type does not declare is refused with `VALIDATION_FAILED` (#1522; send custom keys under `metadata`), while unchanged custom keys echoed from the read are listed in `unchanged`.
 The index row (`db.get_entry`, `db.list_entries`, the shape the plugins
 read) keeps its whole `metadata` bag. `aliases` is its own row column, so a file with a
 top-level `aliases:` reads it at the top level and never under `metadata`,
@@ -988,8 +986,8 @@ them with the other write-side blocks.
 
 **Update fields.** An update applies the fields it names: the entry type's
 own fields (its model's fields and every field its `kb.yaml` names for the
-type) and, on every surface, keys the type does not declare, which are
-stored as custom fields. Keys the request does not name keep the file's
+type) and custom fields (at top level via CLI `-f`, or under `metadata` on
+REST and MCP; MCP `kb_update` refuses undeclared top-level keys, #1522). Keys the request does not name keep the file's
 value as written, including values Pyrite reads differently (#557). Fields Pyrite maintains are never set by
 an update: `id`, `file_path`, `kb_name`, `links`, `sources`, `provenance`,
 plus a type's own `managed_fields` (a task's `status_change_log`,
