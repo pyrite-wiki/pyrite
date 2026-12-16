@@ -305,13 +305,15 @@ class TestProtocolListCli:
         from typer.testing import CliRunner
 
         from pyrite.cli import app
-        from pyrite.plugins import get_registry
+        from pyrite.plugins.registry import PluginRegistry
 
-        def _boom():
+        def _boom(self):
             raise RuntimeError("registry get_all_protocols boom")
 
-        registry = get_registry()
-        monkeypatch.setattr(registry, "get_all_protocols", _boom)
+        # Patch the named class, not the registry instance: the
+        # surface-not-the-mock guard cannot trace a local instance to a
+        # name and refuses it as <unresolved>.
+        monkeypatch.setattr(PluginRegistry, "get_all_protocols", _boom)
         result = CliRunner().invoke(app, ["protocol", "list"])
 
         assert result.exit_code == 1, result.output
