@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from pyrite.formats.importers.csv_importer import import_csv
 from pyrite.formats.importers.json_importer import import_json
 from pyrite.formats.importers.markdown_importer import import_markdown
@@ -56,6 +58,44 @@ class TestJsonImporter:
         assert entries[0]["date"] == "2024-01-01"
         assert entries[0]["importance"] == 5
         assert entries[0]["entry_type"] == "event"
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            "null",
+            "42",
+            "3.14",
+            "true",
+            "false",
+            '{"entries": null}',
+            '{"entries": 42}',
+            '{"entries": true}',
+            '{"entries": false}',
+        ],
+    )
+    def test_import_invalid_scalars_and_wrapped_scalars_return_empty(self, raw):
+        assert import_json(raw) == []
+
+    def test_import_wrapped_single_object(self):
+        data = json.dumps(
+            {
+                "entries": {
+                    "id": "wrapped-solo",
+                    "title": "Wrapped Solo",
+                    "body": "Body",
+                    "type": "event",
+                    "tags": ["a"],
+                }
+            }
+        )
+        entries = import_json(data)
+        assert len(entries) == 1
+        assert entries[0]["id"] == "wrapped-solo"
+        assert entries[0]["title"] == "Wrapped Solo"
+        assert entries[0]["body"] == "Body"
+        assert entries[0]["entry_type"] == "event"
+        assert entries[0]["tags"] == ["a"]
+        assert "type" not in entries[0]
 
 
 class TestCsvImporter:

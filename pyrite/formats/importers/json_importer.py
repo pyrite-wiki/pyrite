@@ -32,12 +32,18 @@ def import_json(data: str | bytes) -> list[dict[str, Any]]:
     except ValueError as e:  # json's text quotes only the caller's upload
         raise caller_owned(e) from None
 
+    if parsed is None:
+        return []
+
     if isinstance(parsed, dict):
         # Single entry or wrapped format
         if "entries" in parsed:
             parsed = parsed["entries"]
         else:
             parsed = [parsed]
+
+    if not isinstance(parsed, list):
+        parsed = [parsed]
 
     entries = []
     for item in parsed:
