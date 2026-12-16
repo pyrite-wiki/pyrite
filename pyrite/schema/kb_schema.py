@@ -182,7 +182,7 @@ class KBSchema:
                 types[type_name] = TypeSchema(name=type_name)
 
         validation = data.get("validation") or {}
-        rubric_action = data.get("rubric_action") or "fail"
+        rubric_action = data.get("rubric_action", "fail")
 
         return cls(
             name=data.get("name") or "",

@@ -791,3 +791,6 @@ class TestSchemaValidationEdgeCases:
         )
         res = schema.validate_entry("note", {"title": "Fine"})
         assert res["valid"], res
+        # Explicit invalid rubric_action values stay untouched for config_error reporting.
+        assert KBSchema.from_dict({"rubric_action": None}).rubric_action is None
+        assert KBSchema.from_dict({"rubric_action": 0}).rubric_action == 0
