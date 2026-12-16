@@ -59,21 +59,38 @@ class TestJsonImporter:
         assert entries[0]["importance"] == 5
         assert entries[0]["entry_type"] == "event"
 
+    @pytest.mark.parametrize("raw", ["null", '{"entries": null}'])
+    def test_import_null_inputs_return_empty(self, raw):
+        assert import_json(raw) == []
+
     @pytest.mark.parametrize(
         "raw",
         [
-            "null",
+            b"5",
             "42",
             "3.14",
             "true",
             "false",
-            '{"entries": null}',
             '{"entries": 42}',
+            '{"entries": 3.14}',
             '{"entries": true}',
             '{"entries": false}',
         ],
     )
-    def test_import_invalid_scalars_and_wrapped_scalars_return_empty(self, raw):
+    def test_import_non_null_non_string_scalars_raise_value_error(self, raw):
+        from pyrite.exceptions import OUTSIDE_TEXT_WITHHELD, outside_text
+
+        with pytest.raises(ValueError, match="JSON import expects") as exc_info:
+            import_json(raw)
+        assert outside_text(exc_info.value, already_logged=True, local=False) == (
+            OUTSIDE_TEXT_WITHHELD
+        )
+
+    @pytest.mark.control(
+        reason="string scalars already returned [] before #2539; verify they stay unchanged"
+    )
+    @pytest.mark.parametrize("raw", ['"hello"', '{"entries": "hello"}'])
+    def test_import_string_scalars_return_empty(self, raw):
         assert import_json(raw) == []
 
     def test_import_wrapped_single_object(self):
