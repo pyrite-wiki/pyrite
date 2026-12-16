@@ -114,3 +114,15 @@ def test_a_kb_type_row_loads_its_type_and_warns_about_nothing(tmp_path, monkeypa
     assert cfg.knowledge_bases[0].kb_type == "events"
     assert "knowledge_bases[cascade-timeline]" not in caplog.text
     assert Path(cfg.knowledge_bases[0].path) == (tmp_path / "notes").resolve()
+
+
+def test_a_row_key_that_is_not_a_string_is_named_not_raised(tmp_path, monkeypatch, caplog):
+    """ruamel loads `1: x` as an int key. Matching it against the known keys
+    needs a string, or `difflib.get_close_matches` raises TypeError on a file
+    that loaded fine before this change.
+    """
+    data = {"knowledge_bases": [{**ROW, "path": str(tmp_path / "notes"), 1: "x"}]}
+    with caplog.at_level(logging.WARNING, logger="pyrite.config"):
+        cfg = _load_trusted(tmp_path, monkeypatch, data)
+    assert cfg.knowledge_bases[0].name == "cascade-timeline"
+    assert "knowledge_bases[cascade-timeline].1" in caplog.text

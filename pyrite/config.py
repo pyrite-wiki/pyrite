@@ -2091,7 +2091,10 @@ def _warn_unknown_kb_row_keys(data: Any, config_file: Path) -> None:
         for key in kb:
             if key in _KB_ROW_KEYS:
                 continue
-            close = difflib.get_close_matches(key, sorted(_KB_ROW_KEYS), n=1, cutoff=0.6)
+            # ruamel loads `1: x` as an int key, and difflib needs a string:
+            # without this, a row key that is not a string raised TypeError
+            # where such a file used to load fine.
+            close = difflib.get_close_matches(str(key), sorted(_KB_ROW_KEYS), n=1, cutoff=0.6)
             logger.warning(
                 "Ignoring knowledge_bases[%s].%s in %s: a knowledge base row has no `%s` key%s",
                 kb.get("name"),
