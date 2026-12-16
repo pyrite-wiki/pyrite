@@ -880,13 +880,13 @@ Before you commit what the agent wrote, review it in both repositories: `git -C 
 ```
 
 ```text
-loop.sh: tick 1 of 3 (1 dispatchable, up to 2 workers)
+loop.sh: tick 1 of 3 (2 dispatchable, up to 2 workers)
+loop.sh: tick 1 closed 2 ticket(s)
 ...
-loop.sh: tick 1 closed 1 ticket(s)
 loop.sh: tick cap (3) reached; stopping.
 ```
 
-This runs at most 3 ticks, 2 workers per tick, and $5 per tick (at most $15 total), stopping early if the queue empties, a tick closes nothing, or `.research-stop` exists. The [`kb-research-conductor`](../../.claude/skills/kb-research-conductor/SKILL.md) skill runs workers in parallel, then syncs, validates, and commits within those caps; see [Run a research queue in a loop](../research-queue-loop.md) for all bounds, cron scheduling, watching progress, stopping, and reviewing runs.
+This runs at most 3 ticks, 2 workers per tick, and $5 per tick (at most $15 total), stopping early if the queue empties, a tick closes nothing, or `.research-stop` exists. The [`kb-research-conductor`](../../.claude/skills/kb-research-conductor/SKILL.md) skill runs workers in parallel, then syncs, validates, and commits when the KB and queue share a repository, within those caps; see [Run a research queue in a loop](../research-queue-loop.md) for all bounds, cron scheduling, watching progress, stopping, and reviewing runs.
 
 If you have no agent installed, `claude` is not found and `loop.sh` prints `the agent exited 127; stopping.` — skip this step and continue to Act 6. Because `cunningham` and `cunningham-queue` are separate git repositories on this page, `loop.sh` tells the conductor to skip committing and leaves its changes on disk; review them with `git -C cunningham status --short` and `git -C cunningham-queue status --short` (as in step 2). If you want the loop to stop before the next tick, run `touch .research-stop` (or press `Ctrl-C` to stop the current tick uncommitted).
 
@@ -957,7 +957,7 @@ Author: ...
 }
 ```
 
-`git log --stat` is the history of what you and the agents did, one commit per tick. `index health -k cunningham` checks only your new knowledge base (the collection's own health is tracked in #1670). If it says `unhealthy`, its `checks` name the entry and the problem.
+`git log --stat` is the history of what you and the agents did, one commit per tick you committed (the loop's ticks in Act 5.3 stay on disk until you review and commit them, because `cunningham` and `cunningham-queue` are separate repositories). `index health -k cunningham` checks only your new knowledge base (the collection's own health is tracked in #1670). If it says `unhealthy`, its `checks` name the entry and the problem.
 
 **Why this works ([`kb/design.md`](../../kb/design.md), "What Pyrite is not": *not a replacement for git*):** changes are shared as commits, branches and pull requests. Pyrite keeps the files and the index; git keeps the history.
 
