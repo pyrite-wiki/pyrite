@@ -278,11 +278,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         2,
         "patches get_hooks_for_kb on a local registry; unresolved",
     ),
-    "tests/test_repo_error_disclosure.py": (
-        10,
-        "unit tests of GitService's error text patch GitService in a file whose other classes drive REST via make_client; split the file (Q8) or migrate. "
-        "2 answer the host rule's own git lookups (_remote_plan, _pull_remote; _effective_url is an EDGE) so the stubbed failure is the clone's",
-    ),
     "tests/test_shipped_schemas_accept_workflows.py": (
         1,
         "patch target built with an f-string; unresolved",
