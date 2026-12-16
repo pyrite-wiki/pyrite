@@ -108,7 +108,6 @@ load_config 1 tests/test_qa_commands_run.py
 load_config 2 tests/test_qa_records_only_what_ran.py
 load_config 2 tests/test_read_shaping_parity.py
 load_config 2 tests/test_reader_reads_where_the_writer_writes.py
-load_config 2 tests/test_readme.py
 load_config 3 tests/test_reads_and_echoes_keep_values.py
 load_config 2 tests/test_refuse_before_acting.py
 load_config 9 tests/test_remaining_writers_write_through_apply.py
