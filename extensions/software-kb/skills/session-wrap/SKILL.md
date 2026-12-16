@@ -7,7 +7,7 @@ description: "Wrap up work on a claimed Pyrite software KB item: log decisions a
 
 Use this skill after implementing and testing the code change for a claimed backlog item to record decisions in the project memory and move the item to `review`.
 
-See the [software-kb README](../../README.md) for the backlog lifecycle and link vocabulary, and [JSON contracts](../../../../docs/json-contracts.md) for CLI output and refusal shapes.
+See the [software-kb README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/extensions/software-kb/README.md) for the backlog lifecycle and link vocabulary, and [JSON contracts](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/docs/json-contracts.md) for CLI output and refusal shapes.
 
 ## Scope and limits
 
@@ -28,7 +28,7 @@ pyrite sw --help
 pyrite kb list
 ```
 
-- **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](../../../../README.md#install) and stop.
+- **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/README.md#install) and stop.
 - **If `./kb` is not registered:** run `pyrite kb discover --add` (it registers and indexes the KB).
 - **If a `pyrite sw` list prints `Warning: index may be stale` on stderr:** its empty answer may be missing entries; run `pyrite index sync` and retry.
 - **If a query returns `[]` unexpectedly:** run `pyrite index sync` and `pyrite index health -k <kb>` before continuing.
@@ -48,19 +48,13 @@ pyrite sw log <id> -k <kb> -s "<summary>" --decisions "<text>" --rejected "<text
 
 If the implementation introduced or changed an architectural decision:
 
-1. Create the ADR skeleton (`## Context`, `## Decision`, `## Consequences`):
+1. Write the ADR body (`## Context`, `## Decision`, `## Consequences`, and `## Alternatives rejected`, citing the code/commit or ticket source for every claim) to a scratch file, then create the ADR in one call:
 
 ```bash
-pyrite sw new-adr "<title>" -k <kb> --status proposed
+pyrite sw new-adr "<title>" -k <kb> --status proposed --tags <tags> --body-file <file>
 ```
 
-2. Add `## Alternatives rejected` and cite the code/commit or ticket source for every claim, then write the body from a file:
-
-```bash
-pyrite update <adr-id> -k <kb> --body-file <file>
-```
-
-3. Link the backlog item and affected component using the declared vocabulary in the [software-kb README](../../README.md#entry-types):
+2. Link the backlog item and affected component using the declared vocabulary in the [software-kb README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/extensions/software-kb/README.md#entry-types):
 
 ```bash
 pyrite link <id> <adr-id> -r tracks -k <kb>
@@ -70,7 +64,7 @@ pyrite link <id> <adr-id> -r tracks -k <kb>
 pyrite link <component> <adr-id> -r implements -k <kb>
 ```
 
-4. If the new ADR replaces an earlier ADR, link it with `supersedes` — never overwrite the old ADR's decision text:
+3. If the new ADR replaces an earlier ADR, link it with `supersedes` — never overwrite the old ADR's decision text:
 
 ```bash
 pyrite link <adr-id> <old-adr-id> -r supersedes -k <kb>
@@ -110,4 +104,4 @@ pyrite sw submit <id> -k <kb>
 
 ### 6. Report changed KB files
 
-List the created and updated entry IDs and show the working tree status under `kb/` (`git status kb/`). Leave committing and pushing to the developer's workflow.
+List the created and updated entry IDs and show the working tree status under `kb/` (`git status --short -uall kb/`). Leave committing and pushing to the developer's workflow.

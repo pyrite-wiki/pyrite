@@ -1,6 +1,6 @@
 # journalism-investigation
 
-**EXPERIMENTAL: Unsupported until the 0.28 alpha plugin/API contract.**
+**EXPERIMENTAL: Unsupported until the 0.29 alpha plugin/API contract.**
 The journalism-investigation MCP tools are not a supported product surface.
 
 Tracked issues: [#92](https://github.com/pyrite-wiki/pyrite/issues/92), [#93](https://github.com/pyrite-wiki/pyrite/issues/93), [#94](https://github.com/pyrite-wiki/pyrite/issues/94), and [#98](https://github.com/pyrite-wiki/pyrite/issues/98).

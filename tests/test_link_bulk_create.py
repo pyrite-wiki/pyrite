@@ -1,5 +1,7 @@
 """Tests for `pyrite links bulk-create` command."""
 
+import json
+
 import pytest
 import yaml
 from typer.testing import CliRunner
@@ -185,6 +187,17 @@ class TestBulkCreate:
             assert "0 created" in result.output
             assert "1 failed" in result.output
             assert "source entry not found" in result.output
+
+        # A caller reading --format json must tell "no such source" from a
+        # refused relation without parsing English (#2290).
+        with _patch_config(bulk_env):
+            result = runner.invoke(
+                app,
+                ["links", "bulk-create", str(yaml_file), "--kb", "test-notes", "--format", "json"],
+            )
+            assert result.exit_code == 1
+            body = json.loads(result.output)
+            assert body["results"][0]["error_code"] == "ENTRY_NOT_FOUND", body
 
     def test_invalid_yaml(self, bulk_env):
         """Invalid YAML input produces an error."""

@@ -36,6 +36,7 @@ from ..exceptions import (
     IndexSyncRecoveryHintError,
     KBNotFoundError,
     KBReadOnlyError,
+    NotAGitRepoError,
     PyriteError,
     SchemaViolationError,
     StorageBusyError,
@@ -57,6 +58,7 @@ from ..models.factory import build_entry
 from ..plugins.context import PluginContext
 from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
+from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..schema.validators import metadata_shape_warning
 from ..storage import entry_paths
@@ -158,6 +160,15 @@ def _lost_claim(
     else:
         error = f"Entry '{entry_id}' is '{current}', not '{from_status}'"
     return {"claimed": False, "error": error, "current_status": current}
+
+
+def _missing_claim_entry(entry_id: str, kb_name: str) -> dict[str, Any]:
+    """Refusal dict when a claim or start targets an entry not in the KB."""
+    return {
+        "claimed": False,
+        "error": f"Entry '{entry_id}' not found in KB '{kb_name}'",
+        "error_code": EntryNotFoundError.error_code,
+    }
 
 
 def _refuse_assignee_values(entry_id: str, old: str, new: str) -> None:
@@ -1392,6 +1403,15 @@ class KBService:
         only ids without one (``get_entry``'s two passes without a KB).
 
         Lists, search and batch reads stay index reads and may lag.
+
+        Refusals a caller reusing this read must handle (a batch that catches
+        one and not the other fails whole on the other, #2458):
+        ``EntryLoadError`` when the file's type cannot load it at all, and
+        ``ValidationError`` when its frontmatter cannot be modelled or read
+        (the shapes of #760, pinned in
+        ``tests/test_unmodellable_frontmatter_grid.py``). A file
+        whose type refuses only some fields is not a refusal: it is read,
+        with ``load_problems`` (``tests/test_loader_failure_keeps_the_type.py``).
         """
         row = self.db.get_entry(entry_id, kb_name)
         if unindexed is not None and unindexed != (row is None):
@@ -1719,6 +1739,7 @@ class KBService:
                 f"owns must be a frozenset of field names, got {type(owns).__name__}"
             )
         ensure_not_truncated(spec)
+        _refuse_blank_field_names(spec)
         # MARKER_KEYS are ADR-0034 read transport, never entry content: an
         # allowed `body_truncated: false` must not be persisted as frontmatter.
         # A None value means "not given", so the model's default applies.
@@ -3248,6 +3269,7 @@ class KBService:
             raise ValidationError(
                 message, errors=[{"field": field, "rule": "managed", "message": message}]
             )
+        _require_nonblank_field_name(field)
         if field == "body":
             # The request named `body` where only a frontmatter key can land
             # (under `metadata`): the body is the entry's text, never a key.
@@ -3698,13 +3720,22 @@ class KBService:
             publish re-applies on ``FileChanged`` and the last writer wins; a
             duplicate pair is what the check tolerates on a replay). A file
             that spells ``links`` only under ``metadata:`` gets the item
-            appended there, where the reader now reads it (#1025).
+            appended there, where the reader now reads it (#1025). When the
+            relation is not in the declared vocabulary (core plus installed
+            plugins), the result also carries ``warnings`` with one
+            ``UNDECLARED_RELATION`` dict naming the relation and the declared
+            relations; a declared relation, the ``related`` alias, and the
+            ``related_to`` default carry no ``warnings`` key (#1274). The write
+            still succeeds: the warning reports the relation, it never refuses it.
         """
         # A malformed request is refused before anything is loaded or written
         # (#846); every link writer passes through this one check.
         target_id, relation, note = check_link_spec(
             target_id, relation, note=note, target_kb=target_kb
         )
+        # A relation nobody declared is reported, not refused (principle 2):
+        # the write lands and the result carries the warning (#1274).
+        warning = relation_warning(relation)
         kb_config = self.require_kb(source_kb)
         kb_config.refuse_writes()
 
@@ -3754,11 +3785,14 @@ class KBService:
                 # (`existing.relation`), not the caller's own argument: on
                 # legacy data those can differ in spelling while still
                 # matching under `_norm_relation` (round-2 cold read).
-                return {
+                result = {
                     "resolved": _target_exists(),
                     "created": False,
                     "relation": existing.relation,
                 }
+                if warning is not None:
+                    result["warnings"] = [warning]
+                return result
 
         resolved = _target_exists()
         if not resolved and not allow_dangling:
@@ -3771,7 +3805,10 @@ class KBService:
         # the target KB, the source's own included).
         item = Link(target=target_id, relation=relation, note=note, kb=tkb).to_dict()
         self.apply_operations(source_id, source_kb, [Append("links", item)])
-        return {"resolved": resolved, "created": True, "relation": relation}
+        result = {"resolved": resolved, "created": True, "relation": relation}
+        if warning is not None:
+            result["warnings"] = [warning]
+        return result
 
     def _same_link_kb(self, written: Any, source_kb: str, target_kb: str) -> bool:
         """The duplicate key's KB comparison: the KB the file's ``kb:``
@@ -3804,7 +3841,11 @@ class KBService:
 
         Returns one result per spec, in input order:
         ``{"status": "created" | "skipped" | "failed", "error"?: str,
-        "error_code"?: str}``. A spec that is malformed (not a mapping, no
+        "error_code"?: str}``. A created or skipped row whose relation is not
+        in the declared vocabulary also carries ``warnings`` with one
+        ``UNDECLARED_RELATION`` dict (#1274); a declared relation, the
+        ``related`` alias, and the ``related_to`` default carry no
+        ``warnings`` key. A spec that is malformed (not a mapping, no
         source, a target or relation :func:`check_link_spec` refuses) or names
         a ``target_kb`` that does not exist is ``failed`` before its source is
         touched, with the code that refusal carries; the other specs go on
@@ -3845,15 +3886,29 @@ class KBService:
                     }
                     continue
                 except StorageError as e:
-                    results[i] = {"status": "failed", "error": _safe_message(e)}
+                    results[i] = {
+                        "status": "failed",
+                        "error": _safe_message(e),
+                        "error_code": e.error_code,
+                    }
                     continue
             entry = loaded[source_id]
             if entry is None:
-                results[i] = {"status": "failed", "error": f"source entry not found: {source_id}"}
+                # A caller reading `--format json` must be able to tell a missing
+                # source from a refused relation without parsing English, and
+                # docs/json-contracts.md asks every error to carry a code (#2290).
+                results[i] = {
+                    "status": "failed",
+                    "error": f"source entry not found: {source_id}",
+                    "error_code": EntryNotFoundError.error_code,
+                }
                 continue
             # Duplicate key matches add_link's: (target, kb, relation) (#396),
             # normalised the same way so legacy data (no `relation:` key,
             # loaded as "related") matches this method's "related_to" default.
+            # A relation nobody declared is reported on the row, not refused
+            # (#1274): the batch still writes it.
+            warning = relation_warning(relation)
             if any(
                 _same_target(existing.target, target_id)
                 and self._same_link_kb(existing.kb, kb_name, tkb)
@@ -3861,6 +3916,8 @@ class KBService:
                 for existing in entry.links
             ):
                 results[i] = {"status": "skipped"}
+                if warning is not None:
+                    results[i]["warnings"] = [warning]
                 continue
             # The model's list is what the duplicate check above reads, so a
             # second spec for the same link in this batch is skipped too.
@@ -3868,6 +3925,8 @@ class KBService:
             entry.links.append(link)
             new_items.setdefault(source_id, []).append(link.to_dict())
             results[i] = {"status": "created"}
+            if warning is not None:
+                results[i]["warnings"] = [warning]
             dirty.setdefault(source_id, []).append(i)
 
         if dry_run:
@@ -3926,13 +3985,83 @@ class KBService:
         ids: list[tuple[str, str]],
         *,
         include_warnings: bool = False,
+        unreadable: list[dict[str, str]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Batch-get multiple entries by (entry_id, kb_name) pairs."""
+        """Batch-get multiple entries by (entry_id, kb_name) pairs.
+
+        When ``unreadable`` is passed, each requested ``(entry_id, kb_name)``
+        absent from the index is checked once via the single-read seam
+        (``_read_entry``): a file whose declared type cannot load it (or whose
+        frontmatter Pyrite cannot model) is appended as ``{"entry_id",
+        "kb_name", "code", "message"}`` (``ENTRY_UNREADABLE`` or
+        ``VALIDATION_FAILED``) instead of being left to ``not_found`` or
+        failing the whole batch (#1854). Callers that do not pass
+        ``unreadable`` keep the existing index-only behaviour.
+        """
         rows = self.db.get_entries(ids)
+        if unreadable is not None:
+            found = {(r["id"], r["kb_name"]) for r in rows}
+            seen_missing: set[tuple[str, str]] = set()
+            for eid, kb in ids:
+                pair = (eid, kb)
+                if pair in found or pair in seen_missing:
+                    continue
+                seen_missing.add(pair)
+                item = self._unreadable_batch_item(eid, kb)
+                if item is not None:
+                    unreadable.append(item)
         if include_warnings:
             # Read against the stored location, before it is shaped for the caller.
             rows = attach_importance_warnings(self.db, rows)
         return self._located_rows(rows)
+
+    def _unreadable_batch_item(self, entry_id: str, kb_name: str) -> dict[str, str] | None:
+        """Report a missing batch-read id as unreadable when its file exists
+        but its declared type cannot load it or its frontmatter cannot be
+        modelled (#1854, ADR-0042 8a).
+
+        Reuses ``_read_entry`` (the single-read seam): an isolated field
+        refusal returns ``load_problems``; an unisolated refusal raises
+        ``EntryLoadError`` (``ENTRY_UNREADABLE``) and an unmodellable
+        frontmatter raises ``ValidationError`` (``VALIDATION_FAILED``). A truly
+        absent file returns None, and a valid unindexed file has no
+        ``load_problems`` (batch reads stay index reads). Never exposes a
+        server filesystem path; loader text is already filtered through
+        ``outside_text``.
+        """
+        try:
+            found = self._read_entry(entry_id, kb_name)
+        except ValidationError as exc:
+            return {
+                "entry_id": entry_id,
+                "kb_name": kb_name,
+                "code": exc.error_code,
+                "message": str(exc),
+            }
+        if not found or not found.get("load_problems"):
+            return None
+        problems = found["load_problems"]
+        entry_type = found.get("entry_type") or "note"
+        root = config_roots(self.config)(kb_name)
+        rel = ""
+        file_path = found.get("file_path")
+        if file_path and root is not None:
+            try:
+                rel = Path(file_path).relative_to(root).as_posix()
+            except ValueError:
+                rel = ""
+        details = "; ".join(p["message"] for p in problems if p.get("message"))
+        prefix = f"{rel} " if rel else ""
+        message = (
+            f"{prefix}does not load as its type `{entry_type}` ({details}). "
+            "Pyrite reads it but writes nothing to it until the file is fixed by hand."
+        )
+        return {
+            "entry_id": entry_id,
+            "kb_name": kb_name,
+            "code": EntryLoadError.error_code,
+            "message": message,
+        }
 
     def list_entries(
         self,
@@ -5003,10 +5132,7 @@ class KBService:
             except _ClaimRefusedError:
                 return self._claim_refused(entry_id, kb_name, from_status, check, change_set)
             if file_row is None and not rows:
-                return {
-                    "claimed": False,
-                    "error": f"Entry '{entry_id}' not found in KB '{kb_name}'",
-                }
+                return _missing_claim_entry(entry_id, kb_name)
             seen = rows[0] if rows else None
             stale = seen is None or seen.get("content_hash") != (file_row or {}).get("content_hash")
             if file_row is not None and path is not None and stale:
@@ -5441,7 +5567,7 @@ class KBService:
             check = self._claim_precondition(entry_id, kb_name, assignee, from_status, holder)
         entry = self.db.get_entry(entry_id, kb_name)
         if not entry:
-            return {"claimed": False, "error": f"Entry '{entry_id}' not found in KB '{kb_name}'"}
+            return _missing_claim_entry(entry_id, kb_name)
         current = entry.get("status")
         current_holder = entry.get("assignee") or ""
         if not (current == from_status or (from_status == "open" and not current)) or (
@@ -5785,6 +5911,11 @@ class KBService:
 
         Auto-generates a commit message from the change summary.
         Returns dict with success, commit_hash, entries_published.
+
+        Raises:
+            NotAGitRepoError: the KB's folder is not in a git repository
+                (``NOT_A_GIT_REPO``), as ``commit_kb`` and ``push_kb`` refuse
+                it -- the same code, suggestion and message on every surface.
         """
         from ..services.git_service import GitService
 
@@ -5793,7 +5924,7 @@ class KBService:
         kb_path = kb_config.path
         repository = GitService.in_repository(kb_path)
         if repository is False:
-            return {"success": False, "error": "Not a git repository"}
+            raise NotAGitRepoError(kb_name, kb_path_for_caller(kb_path))
 
         # Check what's pending. A repository or status that cannot be read is
         # the commit's own failure (COMMIT_FAILED, as the commit answers it),
@@ -5970,6 +6101,22 @@ class _ClaimCheck:
 _ITEM_LISTS = frozenset({"links", "sources"})
 
 
+def _require_nonblank_field_name(name: str) -> None:
+    if not name.strip():
+        raise ValidationError(
+            f"A field name must contain a non-whitespace character (got {name!r})."
+        )
+
+
+def _refuse_blank_field_names(fields: dict[str, Any]) -> None:
+    """Top-level keys and keys in the metadata envelope name entry fields."""
+    for mapping in (fields, fields.get("metadata")):
+        if isinstance(mapping, dict):
+            for name in mapping:
+                if isinstance(name, str):
+                    _require_nonblank_field_name(name)
+
+
 def _request_operations(updates: dict[str, Any]) -> list[Any]:
     """The request's fields as operations, paths as sent: ``body`` a
     ``ReplaceBody``, ``metadata: {k: v}`` one ``Set(("metadata", k))`` per
@@ -5982,6 +6129,7 @@ def _request_operations(updates: dict[str, Any]) -> list[Any]:
     # a literal key the refusal never saw (#1001 review).
     from ..schema.field_aliases import path_segments
 
+    _refuse_blank_field_names(updates)
     ops: list[Any] = []
     try:
         for key, value in updates.items():
@@ -6085,13 +6233,13 @@ def _item_operations(
                 f"item), got {type(value).__name__}."
             )
         if any(not isinstance(k, str) for k in value):
-            raise ValidationError(f"`{name}` field names must be non-empty strings.")
-        if any(not k for k in value):
+            raise ValidationError(f"`{name}` field names must be strings.")
+        if any(not k.strip() for k in value):
             raise ValidationError(f"`{name}` has an empty field name.")
         return value
 
     if unset is not None and (
-        not isinstance(unset, list) or any(not isinstance(k, str) or not k for k in unset)
+        not isinstance(unset, list) or any(not isinstance(k, str) or not k.strip() for k in unset)
     ):
         raise ValidationError(
             f'`unset` must be a list of field names, e.g. ["tags"], got {unset!r}.'

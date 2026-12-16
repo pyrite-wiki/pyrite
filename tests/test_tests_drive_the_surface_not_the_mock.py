@@ -158,10 +158,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         2,
         "behind CliRunner: storage.repository.KBRepository._get_file_path",
     ),
-    "tests/test_anonymous_and_missing_kb_writes.py": (
-        1,
-        "behind TestClient: clipper.ClipperService.clip_url",
-    ),
     "tests/test_auth_bootstrap.py": (
         3,
         "behind CliRunner, TestClient: auth_service.AuthService._verify_password, auth_service.AuthService.login",
@@ -205,7 +201,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         1,
         "behind TestClient: ephemeral_service.save_config, repo_service.save_config ...",
     ),
-    "tests/test_kb_scoped_writes.py": (1, "behind TestClient: clipper.ClipperService.clip_url"),
     "tests/test_mcp_server.py": (
         1,
         "behind PyriteMCPServer: build_sdk_server",
@@ -243,18 +238,13 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "behind TestClient: embedding_worker.EmbeddingWorker._get_embedding_svc",
     ),
     "tests/test_untrusted_local_config.py": (
-        3,
-        "behind CliRunner, TestClient: embedding_service.EmbeddingService.__init__",
-    ),
-    "tests/test_websocket_credential_lifetime.py": (
         1,
-        "behind TestClient: clipper.ClipperService.clip_url",
+        "behind CliRunner, TestClient: embedding_service.EmbeddingService.__init__",
     ),
     "tests/test_websocket_kb_policy_lifetime.py": (
         1,
         "behind TestClient: repo_service.save_config",
     ),
-    "tests/test_websocket_scoping.py": (1, "behind TestClient: clipper.ClipperService.clip_url"),
     "tests/test_write_pipeline.py": (
         9,
         "behind CliRunner, PyriteMCPServer, TestClient, _dispatch_tool: clipper.ClipperService.clip_url, kb_service.KBService._prepare_and_save",
@@ -287,11 +277,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
     "tests/test_plugin_integration.py": (
         2,
         "patches get_hooks_for_kb on a local registry; unresolved",
-    ),
-    "tests/test_repo_error_disclosure.py": (
-        10,
-        "unit tests of GitService's error text patch GitService in a file whose other classes drive REST via make_client; split the file (Q8) or migrate. "
-        "2 answer the host rule's own git lookups (_remote_plan, _pull_remote; _effective_url is an EDGE) so the stubbed failure is the clone's",
     ),
     "tests/test_shipped_schemas_accept_workflows.py": (
         1,

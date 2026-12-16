@@ -9,8 +9,16 @@ import math
 from typing import Any
 
 import pytest
+from pyrite.config import KBConfig, PyriteConfig
 from pyrite.services.access_policy import UNSCOPED
+from pyrite.services.embedding_service import EmbeddingService
+from pyrite.services.embedding_worker import EmbeddingWorker
+from pyrite.services.index_confirm import confirm_entries
 from pyrite.storage.backends import sqlite_backend
+from pyrite.storage.database import PyriteDB
+from pyrite.storage.index import IndexManager
+
+from tests.search_verdict_seed import QUERY_VECTOR, install_fake_model
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +214,29 @@ class TestTags:
         tags = backend.get_all_tags()
         tag_dict = dict(tags)
         assert tag_dict["shared"] == 2
+
+    def test_get_tags_for_entries(self, backend):
+        """Every key is answered: tags for a tagged entry, [] for an untagged one,
+        [] for a key no entry holds (#1986)."""
+        backend.upsert_entry(_make_entry("e1", tags=["alpha", "beta"]))
+        backend.upsert_entry(_make_entry("e2", tags=[]))
+        keys = [("e1", "test"), ("e2", "test"), ("ghost", "test")]
+        tags = backend.get_tags_for_entries(keys)
+        assert set(tags) == set(keys)
+        assert sorted(tags[("e1", "test")]) == ["alpha", "beta"]
+        assert tags[("e2", "test")] == []
+        assert tags[("ghost", "test")] == []
+
+    def test_get_tags_for_entries_empty_keys(self, backend):
+        assert backend.get_tags_for_entries([]) == {}
+
+    def test_get_tags_for_entries_keys_are_id_and_kb(self, backend_with_db):
+        backend, _db = backend_with_db
+        backend.upsert_entry(_make_entry("same", kb_name="test", tags=["one"]))
+        backend.upsert_entry(_make_entry("same", kb_name="other", tags=["two"]))
+        tags = backend.get_tags_for_entries([("same", "test"), ("same", "other")])
+        assert tags[("same", "test")] == ["one"]
+        assert tags[("same", "other")] == ["two"]
 
     def test_get_tags_as_dicts(self, backend):
         backend.upsert_entry(_make_entry("e1", tags=["alpha", "beta"]))
@@ -1029,6 +1060,24 @@ class TestMarkdownLinkRows:
 # =========================================================================
 
 
+@pytest.fixture
+def embedding_db(backend_with_db, tmp_path, monkeypatch):
+    """Run the services with a real index backend and a real embedding queue."""
+    backend, db = backend_with_db
+    install_fake_model(monkeypatch)
+    if db is not None:
+        if not db.vec_available:
+            pytest.skip("sqlite-vec unavailable")
+        yield db
+    else:
+        # PyriteDB owns the SQLite app state (including the queue) even when
+        # the index reads and writes go to Postgres.
+        with PyriteDB(tmp_path / "app.db") as db:
+            db._backend = backend
+            db.vec_available = backend.vec_available
+            yield db
+
+
 class TestEmbeddingInterface:
     """Tests the embedding API surface. Actual vector search requires sqlite-vec."""
 
@@ -1052,6 +1101,62 @@ class TestEmbeddingInterface:
         assert len(result) >= 1
         assert "id" in result[0]
         assert "title" in result[0]
+
+    def test_embedding_keys_match_across_kb_filters(self, backend_with_db):
+        backend, db = backend_with_db
+        if db is not None and not db.vec_available:
+            pytest.skip("sqlite-vec unavailable")
+        for kb in ("test", "other"):
+            backend.upsert_entry(_make_entry("shared", kb_name=kb))
+        assert backend.upsert_embedding("shared", "other", QUERY_VECTOR)
+
+        embedded = backend.get_embedded_rowids()
+        for kb in ("test", "other"):
+            (row,) = backend.get_entries_for_embedding(kb)
+            assert (row["rowid"] in embedded) == (kb == "other")
+
+    def test_embed_all_skips_existing_vectors_unless_forced(self, embedding_db):
+        backend = embedding_db.backend
+        service = EmbeddingService(embedding_db)
+        for kb in ("test", "other"):
+            backend.upsert_entry(_make_entry("shared", kb_name=kb))
+
+        assert service.embed_entry("shared", "test")
+        assert backend.has_embeddings("test")
+        assert not backend.has_embeddings("other")
+        assert service.embed_all() == {"embedded": 1, "skipped": 1, "errors": 0, "truncated": 0}
+        assert backend.has_embeddings("other")
+        assert service.embed_all() == {"embedded": 0, "skipped": 2, "errors": 0, "truncated": 0}
+        assert service.embed_all(kb_name="other", force=True)["embedded"] == 1
+
+    def test_index_confirmation_tracks_embeddings_per_kb(self, embedding_db, tmp_path):
+        kbs = [KBConfig(name=name, path=tmp_path / name) for name in ("test", "other")]
+        for kb in kbs:
+            kb.path.mkdir()
+            (kb.path / "shared.md").write_text(
+                "---\nid: shared\ntitle: Shared\ntype: note\n---\nBody\n"
+            )
+        manager = IndexManager(embedding_db, PyriteConfig(knowledge_bases=kbs))
+        sync = manager.sync_incremental()
+        service = EmbeddingService(embedding_db)
+
+        def confirmed_state(kb):
+            result = confirm_entries(manager, kb, ["shared"], sync)
+            assert result["outcome"] == "done", result
+            (row,) = result["entries"]
+            return row["embedding"]
+
+        first, other = kbs
+        assert service.embed_entry("shared", first.name)
+        assert confirmed_state(first) == "embedded"
+        assert confirmed_state(other) == "queued"
+        assert service.embed_all()["embedded"] == 1
+        assert confirmed_state(other) == "embedded"
+
+        # A queued edit takes precedence over the old vector in that KB only.
+        EmbeddingWorker(embedding_db).enqueue("shared", first.name)
+        assert confirmed_state(first) == "queued"
+        assert confirmed_state(other) == "embedded"
 
     def test_search_semantic_empty(self, backend):
         # With no embeddings, should return empty list

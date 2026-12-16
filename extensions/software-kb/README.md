@@ -16,7 +16,7 @@ The extension needs Pyrite itself. Install that first
 Without a clone, pinned to the release tag:
 
 ```bash
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"
 ```
 
 From a clone of this repository:
@@ -189,6 +189,10 @@ Error: Cannot transition from 'proposed' to 'ready'. Allowed: planned, accepted,
 blocks. `superseded` is a valid `status` value that no move leads to; set it with
 `pyrite update`.
 
+A claim starts only from `accepted`. `sw claim` and `sw_claim` refuse an item in
+any other status and leave it unchanged; to send work in review back, use
+`sw review -o changes_requested` or `sw transition <item> in_progress -r "<reason>"`.
+
 The CLI and the MCP tools name the same moves, but only MCP `sw_claim` checks
 blockers (and the board's Definition of Ready gate); see below.
 
@@ -338,7 +342,8 @@ change the KB.
 | `log <item> -s <summary>` | Log a work session (`--decisions`, `--rejected`, `--open-questions`) | `sw_log` |
 | `check-ready <item>` | Check Definition of Ready without claiming | `sw_check_ready` |
 | `refine` | Scan the backlog for Definition of Ready gaps | `sw_refine` |
-| `context-for-item <item>` | ADRs, components, validations, conventions, reviews, work logs and dependencies for an item | `sw_context_for_item` |
+| `context-for-item <item>` | Direct and component-linked ADRs (`via: <component>`), components, validations, conventions, reviews, structured work logs (`date`, `decisions`, `rejected`, `open_questions`), and dependencies; shortened previews include `body_truncated` and `body_length` | `sw_context_for_item` |
+| `relations` | List software relations, their inverses and intended entry types (`--format rich` for a table) | none |
 
 There is no `sw` command to create a backlog item: use `pyrite create -t
 backlog_item`, or MCP `sw_create_backlog_item`.

@@ -248,10 +248,6 @@ REST_ACCESS_EXCLUSIONS: dict[tuple[str, str], str] = {
         "lists the caller's OWN GitHub account's repos via their stored token; "
         "no KB param, no dependency on the route."
     ),
-    # Index: instance-wide.
-    ("GET", "/api/index/embed-status"): (
-        "instance-wide embedding queue status, no KB param, no auth dependency."
-    ),
     # Auth / session / GitHub OAuth / API keys / invite codes: keyed by user
     # identity or global admin, zero kb/kb_name anywhere in any of these.
     ("POST", "/auth/register"): "no KB param anywhere; creates the caller's account.",
@@ -304,14 +300,6 @@ MCP_ACCESS_EXCLUSIONS: dict[str, str] = {
     ),
     "kb_registry_reindex": "admin tool tier only; no per-KB branch beyond KBNotFoundError.",
     "kb_registry_health": "admin tool tier only; no per-KB branch beyond KBNotFoundError.",
-    # Already excluded from kb_bearing_mcp_tool_names's OWN output (it
-    # subtracts NON_KB_CONTENT_TOOLS, mcp_server.py's own authoritative "no
-    # KB content" list) -- added here too (#476 round-2 issue 2's
-    # completeness sweep) so the reasoning is visible in the one place a
-    # reviewer checks coverage, not only in production code.
-    "kb_index_job_status": (
-        "NON_KB_CONTENT_TOOLS (mcp_server.py): background job state keyed by job id, not a KB."
-    ),
 }
 MCP_ACCESS_EXCLUSIONS_COUNT = len(MCP_ACCESS_EXCLUSIONS)
 

@@ -30,6 +30,7 @@ from pyrite.cli import app
 from pyrite.cli.outcome import Outcome
 from pyrite.cli.output import declares_shared_format
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.schema.provenance import relation_warning
 from pyrite.storage.database import PyriteDB
 
 runner = CliRunner()
@@ -573,6 +574,9 @@ def test_add_rename_and_link_succeed_as_one_json_document_by_default(env):
             }
         ],
         "outcome": "done",
+        # "informs" is not a declared relation, so the UNDECLARED_RELATION
+        # warning rides the link document (#1274).
+        "warnings": [relation_warning("informs")],
     }
 
     renamed = run(env, "rename", "hello", "hi", "-k", "notes")

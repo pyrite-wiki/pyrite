@@ -1,5 +1,7 @@
 # Call the REST API
 
+> **Experimental:** the web UI, `pyrite serve` and the REST API are experimental in 0.27.
+
 How to start the server, authenticate and read the API's own reference.
 Result and error shapes are in [JSON contracts](json-contracts.md); this page
 does not repeat them.
@@ -114,6 +116,13 @@ curl -H "X-API-Key: my-key" "http://127.0.0.1:8088/api/search?q=Hello&kb=test-kb
 curl -H "X-API-Key: my-key" "http://127.0.0.1:8088/api/entries/hello?kb=test-kb"
 curl -X POST -H "X-API-Key: my-key" -H "Content-Type: application/json" -d '{"kb":"test-kb","entry_type":"note","title":"REST example","body":"Example body"}' "http://127.0.0.1:8088/api/entries"
 ```
+
+Page a search with `limit` and `offset` (`&limit=20&offset=20` is the second
+page; `offset` is 0 or more, as in MCP `kb_search` and `pyrite search --offset`).
+The response's `has_more` is true when the page was full, so another may follow,
+and each result carries the entry's `tags`. `offset` is refused together with
+`group_by_kb=true`, and a grouped answer reports `has_more: false`: it has no next page
+to ask for. To page through every hit, drop `group_by_kb` and page with `offset`.
 
 The entry route needs a full KB name when an ID is ambiguous. Use only the documented body keys and put optional custom entry data in its
 documented field; the running OpenAPI schema describes accepted fields. The API reference at `/docs` and `/redoc` owns the route

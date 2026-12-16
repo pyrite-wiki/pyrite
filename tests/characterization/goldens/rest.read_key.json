@@ -3266,6 +3266,42 @@
     },
     "status": 200
   },
+  "GET /api/index/embed-status | read_key | missing-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 3,
+      "processing": 0,
+      "total": 3
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | read_key | no-default-role-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 3,
+      "processing": 0,
+      "total": 3
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | read_key | private-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 3,
+      "processing": 0,
+      "total": 3
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | read_key | readable-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 3,
+      "processing": 0,
+      "total": 3
+    },
+    "status": 200
+  },
   "GET /api/kbs | read_key | missing-kb": {
     "body": {
       "kbs": [
@@ -3755,6 +3791,8 @@
         "relationship_types": {
           "advised_by": "Advised by another entity",
           "advises": "Advisory relationship",
+          "affected_by": "Component affected by a backlog item",
+          "affects": "Backlog item affects a component",
           "amended_by": "An ADR is amended by a later one",
           "amends": "A later ADR amends an earlier one",
           "answers_question": "Answers a question",
@@ -3795,8 +3833,8 @@
           "has_party": "Legal action has an entity as a party",
           "has_session": "Backlog item has a work session log",
           "has_subtask": "Epic or large item decomposed into subtasks",
-          "implemented_by": "Component implements a design doc",
-          "implements": "Design doc implemented by a component",
+          "implemented_by": "ADR or design doc implemented by a component",
+          "implements": "Component implements an ADR or design doc",
           "involved_in": "Involved in",
           "involves": "Involvement",
           "is_example_of": "Example of a concept",
@@ -4125,6 +4163,8 @@
         "relationship_types": {
           "advised_by": "Advised by another entity",
           "advises": "Advisory relationship",
+          "affected_by": "Component affected by a backlog item",
+          "affects": "Backlog item affects a component",
           "amended_by": "An ADR is amended by a later one",
           "amends": "A later ADR amends an earlier one",
           "answers_question": "Answers a question",
@@ -4165,8 +4205,8 @@
           "has_party": "Legal action has an entity as a party",
           "has_session": "Backlog item has a work session log",
           "has_subtask": "Epic or large item decomposed into subtasks",
-          "implemented_by": "Component implements a design doc",
-          "implements": "Design doc implemented by a component",
+          "implemented_by": "ADR or design doc implemented by a component",
+          "implements": "Component implements an ADR or design doc",
           "involved_in": "Involved in",
           "involves": "Involvement",
           "is_example_of": "Example of a concept",
@@ -4495,6 +4535,8 @@
         "relationship_types": {
           "advised_by": "Advised by another entity",
           "advises": "Advisory relationship",
+          "affected_by": "Component affected by a backlog item",
+          "affects": "Backlog item affects a component",
           "amended_by": "An ADR is amended by a later one",
           "amends": "A later ADR amends an earlier one",
           "answers_question": "Answers a question",
@@ -4535,8 +4577,8 @@
           "has_party": "Legal action has an entity as a party",
           "has_session": "Backlog item has a work session log",
           "has_subtask": "Epic or large item decomposed into subtasks",
-          "implemented_by": "Component implements a design doc",
-          "implements": "Design doc implemented by a component",
+          "implemented_by": "ADR or design doc implemented by a component",
+          "implements": "Component implements an ADR or design doc",
           "involved_in": "Involved in",
           "involves": "Involvement",
           "is_example_of": "Example of a concept",
@@ -4827,6 +4869,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -4867,8 +4911,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -5143,6 +5187,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -5183,8 +5229,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -5459,6 +5505,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -5499,8 +5547,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -6365,6 +6413,7 @@
   "GET /api/search | read_key | no-default-role-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"
@@ -6393,6 +6442,7 @@
   "GET /api/search | read_key | private-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"
@@ -6421,6 +6471,7 @@
   "GET /api/search | read_key | readable-kb": {
     "body": {
       "count": "<ENUMERATION_CONTENT>",
+      "has_more": false,
       "keyword_match": "all_terms",
       "legs_run": [
         "keyword"
@@ -7459,49 +7510,61 @@
   },
   "POST /api/worktree/reset | read_key | missing-kb": {
     "body": {
-      "detail": "Insufficient permissions: requires 'write' tier, your role is 'read'"
+      "detail": {
+        "code": "KB_NOT_FOUND",
+        "did_you_mean": [],
+        "hint": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name.",
+        "message": "KB 'missing-kb' not found",
+        "retryable": false
+      }
     },
-    "status": 403
+    "status": 404
   },
   "POST /api/worktree/reset | read_key | no-default-role-kb": {
     "body": {
-      "detail": "Insufficient permissions: requires 'write' tier, your role is 'read'"
+      "detail": "Insufficient permissions on KB 'no-default-role-kb': requires 'write' tier"
     },
     "status": 403
   },
   "POST /api/worktree/reset | read_key | private-kb": {
     "body": {
-      "detail": "Insufficient permissions: requires 'write' tier, your role is 'read'"
+      "detail": "Insufficient permissions on KB 'private-kb': requires 'write' tier"
     },
     "status": 403
   },
   "POST /api/worktree/reset | read_key | readable-kb": {
     "body": {
-      "detail": "Insufficient permissions: requires 'write' tier, your role is 'read'"
+      "detail": "Insufficient permissions on KB 'readable-kb': requires 'write' tier"
     },
     "status": 403
   },
   "POST /api/worktree/submit | read_key | missing-kb": {
     "body": {
-      "detail": "Insufficient permissions: requires 'write' tier, your role is 'read'"
+      "detail": {
+        "code": "KB_NOT_FOUND",
+        "did_you_mean": [],
+        "hint": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name.",
+        "message": "KB 'missing-kb' not found",
+        "retryable": false
+      }
     },
-    "status": 403
+    "status": 404
   },
   "POST /api/worktree/submit | read_key | no-default-role-kb": {
     "body": {
-      "detail": "Insufficient permissions: requires 'write' tier, your role is 'read'"
+      "detail": "Insufficient permissions on KB 'no-default-role-kb': requires 'write' tier"
     },
     "status": 403
   },
   "POST /api/worktree/submit | read_key | private-kb": {
     "body": {
-      "detail": "Insufficient permissions: requires 'write' tier, your role is 'read'"
+      "detail": "Insufficient permissions on KB 'private-kb': requires 'write' tier"
     },
     "status": 403
   },
   "POST /api/worktree/submit | read_key | readable-kb": {
     "body": {
-      "detail": "Insufficient permissions: requires 'write' tier, your role is 'read'"
+      "detail": "Insufficient permissions on KB 'readable-kb': requires 'write' tier"
     },
     "status": 403
   },

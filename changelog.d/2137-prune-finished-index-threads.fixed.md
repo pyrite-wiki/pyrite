@@ -1,1 +1,0 @@
-- **`IndexWorker` no longer retains finished background threads for the life of the process (#2137).** Completed sync and rebuild threads are now pruned under the worker lock on each submit and after `wait_for_idle()`.

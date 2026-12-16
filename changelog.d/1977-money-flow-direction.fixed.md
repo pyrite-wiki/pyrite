@@ -1,1 +1,0 @@
-Validate `--direction` on `pyrite investigation money-flow` and `--format` on `pyrite investigation export` with exit code 2 on unknown values, and declare the `direction` enum on the `investigation_money_flow` MCP tool schema (#1977).

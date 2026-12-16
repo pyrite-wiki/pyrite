@@ -8,12 +8,12 @@ Every field is optional except title.
 import functools
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from ..exceptions import FrontmatterError
+from ..exceptions import FrontmatterError, outside_text
 from ..schema import (
     EventStatus,
     ResearchStatus,
@@ -504,6 +504,95 @@ def as_stored_text(value: Any) -> Any:
     return id_text(value)
 
 
+def _probe_entry(fm: dict[str, Any], body: str = "") -> tuple[Entry | None, Exception | None]:
+    """Run ``entry_from_frontmatter`` and return ``(entry, None)`` or ``(None, exc)``."""
+    try:
+        return entry_from_frontmatter(fm, body), None
+    except Exception as e:  # noqa: BLE001 - a probe of the type's own loader
+        return None, e
+
+
+def _loader_refuses(fm: dict[str, Any], body: str = "") -> str | None:
+    """The loader's message when the type ``fm`` declares refuses it, else None."""
+    _, err = _probe_entry(fm, body)
+    if err is None:
+        return None
+    # A loader's text (a plugin's, a library's) reaches the refusal's
+    # message and its fields: a network caller gets Pyrite's own text
+    # (ADR-0052 N3, `outside_text`); the CLI and stdio MCP get the loader's.
+    return outside_text(err, already_logged=True) or type(err).__name__
+
+
+def _without(fm: dict[str, Any], refused: Mapping[str, str]) -> dict[str, Any]:
+    """``fm`` without the refused keys (``rank``, or ``metadata.rank`` inside
+    a ``metadata:`` mapping). Shared with ``KBRepository.load_for_read``."""
+    kept = dict(fm)
+    nested = dict(kept["metadata"]) if isinstance(kept.get("metadata"), dict) else None
+    for key in refused:
+        head, _, sub = key.partition(".")
+        if sub and head == "metadata" and nested is not None:
+            nested.pop(sub, None)
+        else:
+            kept.pop(key, None)
+    if nested is not None and "metadata" in kept:
+        kept["metadata"] = nested
+    return kept
+
+
+def _refused_fields(fm: dict[str, Any], body: str) -> dict[str, str]:
+    """``{file key: loader message}`` for each key the declared type's loader
+    refuses with the other kept fields present, or ``{}`` for an unisolated error.
+
+    Shared with ``KBRepository.load_for_read`` and ``read_entry_id`` so partial
+    reads and id derivation apply one isolation rule.
+
+    A key is a candidate when the loader raises on the base keys (``type``,
+    ``id``, ``title``) plus that key alone; a ``metadata:`` mapping is probed
+    key by key, so ``metadata.rank`` is named as such. If the base and the file
+    without the candidates both load, put back any candidate that loads in
+    context, one at a time and in file order. Runs only for a file that
+    already failed to load.
+    """
+    base: dict[str, Any] = {k: fm[k] for k in ("type", "id", "title") if k in fm}
+    if _loader_refuses(base) is not None:
+        return {}
+    refused: dict[str, str] = {}
+    for key, value in fm.items():
+        if key in base:
+            continue
+        whole = _loader_refuses({**base, key: value})
+        if whole is None:
+            continue
+        if key == "metadata" and isinstance(value, dict):
+            subs = {
+                f"metadata.{sub}": msg
+                for sub, sub_value in value.items()
+                if (msg := _loader_refuses({**base, "metadata": {sub: sub_value}})) is not None
+            }
+            if subs:
+                refused.update(subs)
+                continue
+        refused[str(key)] = whole
+    if not refused:
+        return {}
+    if _loader_refuses(_without(fm, refused), body) is not None:
+        return {}
+
+    # Restoring a field can make an earlier candidate load on the next pass.
+    # Each successful pass shrinks the set, in deterministic file order.
+    while refused:
+        count = len(refused)
+        for key in tuple(refused):
+            remaining = refused.copy()
+            del remaining[key]
+            if _loader_refuses(_without(fm, remaining), body) is not None:
+                continue
+            refused = remaining
+        if len(refused) == count:
+            break
+    return refused
+
+
 def read_entry_id(
     text: str, migrate: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 ) -> str | None:
@@ -516,12 +605,15 @@ def read_entry_id(
     splits it (the closing ``---`` must be a line of its own, not the first
     ``---`` anywhere), the type dispatched as ``entry_from_frontmatter``
     dispatches it, so the id is an explicit ``id:`` or, when there is none,
-    the one the type derives from the title. ``migrate`` is the repository's
-    schema migration, applied to the frontmatter before the id is read, as
-    the loader applies it.
+    the one the type derives from the title. When the file has no ``id:`` and
+    the type's loader refuses specific fields (isolated by ``_refused_fields``,
+    the same rule ``KBRepository.load_for_read`` uses), the id is derived from
+    the accepted fields through the type's own loader (#1857). ``migrate`` is
+    the repository's schema migration, applied to the frontmatter before the
+    id is read, as the loader applies it.
 
     None when the text has no frontmatter; raises what the loader would
-    raise on malformed frontmatter.
+    raise on malformed frontmatter or an unisolated loader refusal.
     """
     parsed = load_frontmatter(text)
     if parsed is None:
@@ -534,7 +626,14 @@ def read_entry_id(
         # so building the entry only to read it back costs a KB walk its
         # largest share for nothing.
         return id_text(meta["id"])
-    return id_text(entry_from_frontmatter(meta, body).id)
+    entry, err = _probe_entry(meta, body)
+    if entry is not None:
+        return id_text(entry.id)
+    assert err is not None
+    refused = _refused_fields(meta, body)
+    if refused:
+        return id_text(entry_from_frontmatter(_without(meta, refused), body).id)
+    raise err
 
 
 # ``could_hold_id``'s line shapes. Neither may hold a lone CR or a Unicode line

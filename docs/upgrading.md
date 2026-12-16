@@ -1,5 +1,7 @@
 # Upgrade Pyrite
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 A how-to for someone who runs Pyrite today (scripts, an MCP config, maybe a
 server) and is moving to a newer release. One section per release, newest
 first. Each says what stops working, what to run and in what order, and how
@@ -8,8 +10,33 @@ to tell you are done. The reasons and the full detail are in the
 [JSON contracts](json-contracts.md), which this page links and does not
 repeat.
 
+## Upgrading from 0.27.0 to 0.27.1
+
+- **Batch reads report unloadable files under `unreadable` (#1854).** REST
+  `POST /api/entries/batch`, MCP `kb_batch_read`, and CLI `pyrite batch-read`
+  now place requested IDs whose file on disk cannot load (`ENTRY_UNREADABLE`)
+  or cannot be modelled (`VALIDATION_FAILED`) in `unreadable` instead of
+  `not_found`. The `unreadable` key is omitted when empty, so existing
+  responses with no unreadable entries are unchanged; API clients that sum
+  `found + len(not_found)` should add `len(response.get("unreadable", []))`.
+
 ## Upgrading from 0.26.x to 0.27
 
+- **Pyrite reads no `.env` file.** Operator settings (`PYRITE_*` variables)
+  come only from the operator's environment, the trusted config directory or
+  explicit flags. If you kept `PYRITE_*` or AI provider variables in a `.env`,
+  export them from whatever starts Pyrite instead: a shell profile, systemd
+  `EnvironmentFile=`, or Compose `env_file:`. See
+  [Configuration](configuration.md).
+- **More requests are rate limited.** MCP `prompts/get` and `resources/read`
+  are charged to the client's limit, as tool calls are, and the `/api/repos`
+  and GitHub auth routes have per-principal limits. A client may see
+  `RATE_LIMITED` (MCP) or 429 with `Retry-After` (REST): wait and retry.
+- **`repo subscribe` and `repo fork` refusals carry their own code.**
+  `pyrite repo subscribe|fork` and `pyrite-admin repo subscribe|fork` answer
+  with the same code as REST (`REPO_NAME_CONFLICT`, `CLONE_FAILED`,
+  `REGISTRATION_INCOMPLETE` and the rest); `SUBSCRIBE_FAILED` and
+  `FORK_FAILED` remain only where no specific code applies.
 - **`pyrite kb commit` defaults to JSON (#1983).** Scripts that parse the
   former human-readable output should pass `--format text` (or `--format rich`).
   The JSON answer and exit codes are documented under

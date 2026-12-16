@@ -786,6 +786,11 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "a classified byte writer: its callers (delete, rename) load strictly first; "
         "removes only names that still hold the judged state (unlink_unchanged)",
     ),
+    "pyrite/services/id_pin_service.py::scan": (
+        SAFE,
+        "strict-loads each id-less file before listing it for a pin (ADR-0042 decision 8a); "
+        "a file whose type refuses a field is skipped, never written",
+    ),
     "pyrite/services/id_pin_service.py::_write_pin": (
         SAFE,
         "`pyrite ids pin`: reads the file's bytes and plans an `id:` line on them, not the "
@@ -804,9 +809,14 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "written; a file that did not load never reaches a save",
     ),
     "pyrite/cli/__init__.py::generate_readme_cmd": (NOT_ENTRY, "writes the KB's README.md"),
-    "pyrite/services/kb_registry_service.py::KBRegistryService._apply_preset": (
+    "pyrite/services/kb_registry_service.py::_Created.write_new": (
         NOT_ENTRY,
-        "creates a new KB's kb.yaml (expect=ABSENT)",
+        "creates a new KB's kb.yaml and _templates files for _apply_preset (expect=ABSENT)",
+    ),
+    "pyrite/services/kb_registry_service.py::_Created.undo": (
+        NOT_ENTRY,
+        "removes the kb.yaml and _templates files this registration created, only while "
+        "their bytes are the ones written",
     ),
     "pyrite/services/schema_service.py::SchemaService._save_kb_yaml": (
         NOT_ENTRY,

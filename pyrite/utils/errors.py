@@ -103,23 +103,23 @@ def cli_error(
 
 def _print_error_line(payload: dict[str, Any]) -> None:
     """The rich form of the error shape, on stdout."""
-    from rich.text import Text
-
-    from pyrite.cli.output import cli_console
+    from pyrite.cli.output import cli_console, markup_line
 
     console = cli_console()
-    # The styled labels are ours and stay markup; the message and the
-    # suggestion are data -- an extra like `pyrite[semantic]`, a JSON
+    # The styled labels are ours and stay markup; the code, the message and
+    # the suggestion are data -- an extra like `pyrite[semantic]`, a JSON
     # example, an entry id -- and Rich would parse their brackets as style
     # tags. `pip install pyrite[semantic]` rendered as `pip install
     # pyrite`, a command that does not fix the error it is offered for.
-    # Wrapping them in `Text` is what keeps them literal -- passing them as
-    # a separate argument is NOT enough, Rich parses each string argument.
+    # Each fills a hole of the line (literal: markup as written, every
+    # control character shown as an escape, none dropped).
     console.print(
-        f"[red]ERROR[/red] [[yellow]{payload['error_code']}[/yellow]]:", Text(payload["error"])
+        markup_line(
+            "[red]ERROR[/red] \\[[yellow]{}[/yellow]]: {}", payload["error_code"], payload["error"]
+        )
     )
     if payload.get("suggestion"):
-        console.print("    [dim]hint:[/dim]", Text(payload["suggestion"]))
+        console.print(markup_line("    [dim]hint:[/dim] {}", payload["suggestion"]))
 
 
 def cli_error_from(
@@ -147,9 +147,10 @@ def cli_error_from(
     release, per the maintainer's decision (2026-09-25); a CLI caller was
     never promised the old MCP spelling.
 
-    ``error_code`` replaces the class's code for one documented CLI spelling
-    (``NOT_FOUND``; see ``_CLI_CODE_OVERRIDES``), and ``extra`` adds keys as
-    ``cli_error``'s does. Always raises ``typer.Exit(1)`` (via ``cli_error``).
+    ``error_code`` replaces the class's code for a documented CLI spelling
+    (``NOT_FOUND``; see ``cli_error_code`` and ``_CLI_CODE_OVERRIDES``), and
+    ``extra`` adds keys as ``cli_error``'s does. Always raises
+    ``typer.Exit(1)`` (via ``cli_error``).
     """
     message = public_text(exc, log=logger)
     cli_error(
@@ -162,10 +163,30 @@ def cli_error_from(
     )
 
 
-# The CLI spells a missing entry NOT_FOUND (docs/json-contracts.md, "Error
-# codes"); the class says ENTRY_NOT_FOUND. One override, here, until #610 settles
-# the spelling for every transport at once.
-_CLI_CODE_OVERRIDES = {"ENTRY_NOT_FOUND": "NOT_FOUND"}
+# Where the CLI spells a class's code differently (docs/json-contracts.md,
+# "Error codes"): a missing entry is NOT_FOUND, not the class's
+# ENTRY_NOT_FOUND (one override, here, until #610 settles the spelling for
+# every transport at once). One table, read by every CLI refusal helper; a call
+# site that shipped another spelling keeps it there (`_kb_error`'s
+# `kb remove`, which answers PERMISSION_DENIED).
+_CLI_CODE_OVERRIDES = {
+    "ENTRY_NOT_FOUND": "NOT_FOUND",
+}
+
+
+def cli_error_code(exc: BaseException) -> str:
+    """The code a CLI refusal answers for ``exc``: its class's own code, in the
+    CLI's spelling, and ``ERROR`` for an exception that carries none (a bare
+    ``ValueError``, a transitional case; see ``_refusal_payload``).
+
+    A call site that shipped another spelling for one class keeps it above this
+    lookup: ``_kb_error`` answers ``PERMISSION_DENIED`` for `kb remove` of a
+    config KB.
+    """
+    code = getattr(exc, "error_code", None)
+    if not isinstance(code, str) or not code:
+        return "ERROR"
+    return _CLI_CODE_OVERRIDES.get(code, code)
 
 
 def _refusal_payload(exc: BaseException) -> dict[str, Any]:
@@ -182,7 +203,7 @@ def _refusal_payload(exc: BaseException) -> dict[str, Any]:
     if not isinstance(exc, PyriteError):
         logger.debug("CLI command raised %s", type(exc).__name__, exc_info=exc)
         return {"outcome": REFUSED, **build_error(str(exc), "ERROR")}
-    code = _CLI_CODE_OVERRIDES.get(exc.error_code, exc.error_code)
+    code = cli_error_code(exc)
     return {
         "outcome": REFUSED,
         # A refusal's public extras (AMBIGUOUS's candidate_kbs, #528), from
@@ -388,7 +409,9 @@ def _click_exception() -> type[Exception]:
 def _tell_a_person(error: Any) -> None:
     """The one plain line on stderr."""
     try:
-        sys.stderr.write(f"Error: {error.format_message()}\n")
+        from .terminal_text import inert
+
+        sys.stderr.write(f"Error: {inert(error.format_message())}\n")
         sys.stderr.flush()
     except (OSError, ValueError):  # no stderr to tell a person on
         pass
@@ -719,8 +742,10 @@ def _emit(answer: _Answer, fmt: str) -> None:
         except BaseException as exc:
             logger.debug("rendering raised %s", type(exc).__name__, exc_info=exc)
             answer = _error_answer(_no_outcome_payload(f"rendering raised {_named(exc)}"), fmt)
-            assert answer.show is not None
-            answer.show()
+            if answer.text is not None:
+                typer.echo(answer.text)
+            elif answer.show is not None:
+                answer.show()
     if answer.code:
         raise typer.Exit(answer.code)
 
@@ -873,13 +898,13 @@ class PyriteCLIGroup(TyperGroup):
         # Click normally closes the root after invoke returns. Drain its
         # ExitStack while stdout is still held; the later close is idempotent.
         try:
-            ctx.close()
-        except KeyboardInterrupt:
-            raise
-        except BaseException as exc:
-            if not isinstance(raised, KeyboardInterrupt):
-                raised = exc
-        try:
+            try:
+                ctx.close()
+            except KeyboardInterrupt:
+                raise
+            except BaseException as exc:
+                if not isinstance(raised, KeyboardInterrupt):
+                    raised = exc
             # Still watched: serialising a payload can print or raise too.
             try:
                 answer = self._decide(

@@ -96,6 +96,29 @@ def test_template_get_refuses_a_template_outside_the_kb(world, form):
     assert "OUTSIDE_KB_ROOT" in r.text or "NOT_FOUND" in r.text
 
 
+def test_template_get_and_render_refuse_intra_kb_escape(world):
+    """A template symlink inside _templates/ pointing to a non-template file
+    elsewhere in the same KB (e.g. a dot-folder) is refused on get and render."""
+    make, kb, _outside = world
+    (kb / "_templates").mkdir()
+    hidden = kb / ".hidden"
+    hidden.mkdir()
+    secret_file = hidden / "secret.md"
+    secret_file.write_text(f"---\ntitle: Hidden\n---\n{SECRET}\n")
+    (kb / "_templates" / "escape.md").symlink_to(secret_file)
+    w = make()
+
+    r_get = w.client.get(f"/api/kbs/{KB}/templates/escape")
+    assert SECRET not in r_get.text
+    assert r_get.status_code in (404, 422), r_get.text
+    assert "OUTSIDE_KB_ROOT" in r_get.text or "NOT_FOUND" in r_get.text
+
+    r_render = w.client.post(f"/api/kbs/{KB}/templates/escape/render", json={"variables": {}})
+    assert SECRET not in r_render.text
+    assert r_render.status_code in (404, 422), r_render.text
+    assert "OUTSIDE_KB_ROOT" in r_render.text or "NOT_FOUND" in r_render.text
+
+
 @pytest.mark.parametrize("form", FORMS)
 def test_daily_note_copies_no_template_from_outside_the_kb(world, form):
     """``POST /api/daily/{date}`` builds the note from ``_templates/daily.md``:
