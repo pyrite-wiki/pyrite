@@ -84,18 +84,50 @@ Components [[qa-service]], [[rubric-checkers]], [[llm-rubric-evaluator]],
 
 ## Tests that pin it
 
-`tests/test_every_entry_point_passes_the_policy.py`,
-`tests/test_read_scoping_is_structural.py`,
-`tests/test_kb_write_guard_is_structural.py`, `tests/test_layer_boundaries.py`,
-`tests/test_storage_invariants.py`, `tests/test_plugin_contract.py`,
-`tests/test_dev_process_config.py`, `tests/test_enum_enforcement.py`,
-`tests/characterization/`, `tests/e2e/`, `tests/test_gates.py`.
+- Structural guards, invariants, and contracts:
+  `tests/test_every_entry_point_passes_the_policy.py`,
+  `tests/test_read_scoping_is_structural.py`,
+  `tests/test_kb_write_guard_is_structural.py`, `tests/test_layer_boundaries.py`,
+  `tests/test_storage_invariants.py`, `tests/test_plugin_contract.py`,
+  `tests/test_dev_process_config.py`, `tests/test_enum_enforcement.py`,
+  `tests/characterization/`, `tests/e2e/`, `tests/test_gates.py`.
+- Surface-map registries governing CI pins and test selection (and their
+  companion tests): `tests/pins_surface.py` (`tests/test_pins_surface.py`),
+  `tests/wide_surface.py` (`tests/test_wide_surface.py`),
+  `tests/tooling_surface.py` (`tests/test_tooling_surface.py`), and
+  `tests/experimental_surface.py` (`tests/test_experimental_surface.py`).
+- Doc-as-test and skill/doc contract suite (`tests/test_doc_*.py`, 10 modules):
+  `tests/test_doc_agent_contracts.py`,
+  `tests/test_doc_agentic_development_tutorial.py`,
+  `tests/test_doc_agentic_teammate_clone.py`,
+  `tests/test_doc_contributor_claims.py`,
+  `tests/test_doc_developer_skills.py`,
+  `tests/test_doc_kb_lifecycle_skill.py`,
+  `tests/test_doc_pinning_entry_ids.py`,
+  `tests/test_doc_research_skills.py`,
+  `tests/test_doc_wiki_in_20_minutes_tutorial.py`, and
+  `tests/test_doc_write_as_patch.py` (ADR-0042; shared by [[adr-0041]]).
+- Executable tutorials in CI's `smoke` job (`.github/workflows/ci.yml`, via
+  `scripts/run_tutorial.sh`): `docs/getting-started.md`,
+  `docs/tutorials/pyrite-in-20-minutes.md`,
+  `docs/tutorials/agentic-development.md`, and
+  `docs/tutorials/a-wiki-in-20-minutes.md`.
 
 ## Known gaps
 
-- No `tests/test_doc_*` file exists; the doc-as-test runners proposed in
-  ADR-0041 to ADR-0045 are unwritten. `scripts/run_tutorial.sh` runs the
-  getting-started guide in the smoke job ([[adr-0032]]).
+- Doc-as-test coverage is partial across the architecture ADRs: ten
+  `tests/test_doc_*.py` contract modules exist and `scripts/run_tutorial.sh`
+  runs four tutorials in the `smoke` job (`docs/getting-started.md`,
+  `docs/tutorials/pyrite-in-20-minutes.md`,
+  `docs/tutorials/agentic-development.md`, and
+  `docs/tutorials/a-wiki-in-20-minutes.md`; [[adr-0032]]). [[adr-0041]] shares
+  ADR-0042's existing runner (`tests/test_doc_write_as_patch.py`), though
+  acceptance coverage over ADR-0041/ADR-0042 remains incomplete (remaining
+  `KNOWN_DIVERGENCES` xfail and broader hand-authored/other-tool corpus
+  criteria). The separate doc-as-test runners proposed in ADR-0043
+  (`tests/test_doc_who_can_do_what.py`), ADR-0044
+  (`tests/test_doc_internal_pull_requests.py`), and ADR-0045
+  (`tests/test_doc_adding_a_type.py`) are unwritten.
 - [[adr-0037]] themes 3b to 5 have not landed, so its allowlist is not empty and
   the four older structural tests have not folded in.
 - `judgment` criteria cannot fail by design ([[adr-0021]]).
