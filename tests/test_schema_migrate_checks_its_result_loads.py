@@ -169,3 +169,33 @@ def test_a_file_that_did_not_load_before_the_migration_is_refused_not_stamped(tm
     assert out["migrated"] == 0, out
     assert [e["path"] for e in out["errors"]] == ["items/broken.md"], out
     assert "title must be a string, got a list" in out["errors"][0]["error"], out
+
+
+def test_migrate_entries_refuses_downgrade_and_invalid_schema_version(tmp_path, migrations):
+    """#2530: entries newer than the target schema version or with a boolean /
+    non-integer `_schema_version` are reported in `errors` and never overwritten."""
+    migrations("task", (0, 2, _stamp_only))
+    newer = (
+        "---\nid: newer\ntype: task\ntitle: newer\nstatus: open\n_schema_version: 3\n---\n\nbody\n"
+    )
+    bool_sv = (
+        "---\n"
+        "id: bool-sv\n"
+        "type: task\n"
+        "title: bool-sv\n"
+        "status: open\n"
+        "_schema_version: true\n"
+        "---\n\nbody\n"
+    )
+    config, kb_path = _world(
+        tmp_path,
+        "task",
+        {"items/newer.md": newer, "items/bool-sv.md": bool_sv},
+    )
+    before = _snapshot(kb_path)
+
+    out = SchemaService(config).migrate_entries(KB)
+
+    assert _snapshot(kb_path) == before
+    assert out["migrated"] == 0, out
+    assert sorted(e["path"] for e in out["errors"]) == ["items/bool-sv.md", "items/newer.md"], out

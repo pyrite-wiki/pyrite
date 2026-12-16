@@ -574,7 +574,11 @@ def _validate_field_value(
 
     if ft == "number":
         try:
+            if isinstance(value, bool):
+                raise ValueError("boolean is not a number")
             num = int(value) if isinstance(value, int) else float(value)
+            if not math.isfinite(num):
+                raise ValueError("number must be finite")
             min_val = field_schema.constraints.get("min")
             max_val = field_schema.constraints.get("max")
             plain_num = _plain_scalar(value)
@@ -626,7 +630,10 @@ def _validate_field_value(
             )
 
     elif ft == "date":
-        if isinstance(value, str) and not validate_date(value):
+        valid_date = (isinstance(value, date) and not isinstance(value, datetime)) or (
+            isinstance(value, str) and validate_date(value)
+        )
+        if not valid_date:
             got = str(value)
             errors.append(
                 {
@@ -640,21 +647,25 @@ def _validate_field_value(
             )
 
     elif ft == "datetime":
-        if isinstance(value, str):
+        valid_dt = isinstance(value, datetime)
+        if not valid_dt and isinstance(value, str):
             try:
                 datetime.fromisoformat(value)
+                valid_dt = True
             except ValueError:
-                got = str(value)
-                errors.append(
-                    {
-                        "field": field_name,
-                        "rule": "field_datetime",
-                        "expected": "ISO 8601 datetime",
-                        "got": got,
-                        "message": f"expected an ISO 8601 datetime (such as 2026-01-15T09:00:00Z), got {got!r}",
-                        "suggestion": f"use an ISO 8601 datetime for {field_name}, e.g. 2026-01-15T09:00:00Z",
-                    }
-                )
+                valid_dt = False
+        if not valid_dt:
+            got = str(value)
+            errors.append(
+                {
+                    "field": field_name,
+                    "rule": "field_datetime",
+                    "expected": "ISO 8601 datetime",
+                    "got": got,
+                    "message": f"expected an ISO 8601 datetime (such as 2026-01-15T09:00:00Z), got {got!r}",
+                    "suggestion": f"use an ISO 8601 datetime for {field_name}, e.g. 2026-01-15T09:00:00Z",
+                }
+            )
 
     elif ft == "checkbox":
         if not isinstance(value, bool):
