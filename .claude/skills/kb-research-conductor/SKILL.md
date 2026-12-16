@@ -120,6 +120,7 @@ tick should run.
 |---|---|
 | The dispatchable list is empty | Stop: report "queue empty". `loop.sh` stops too. |
 | A worker reports `blocked` | Leave it; report the ticket and its reason. A person decides what it needs. |
+| A worker exits non-zero | Leave its ticket `in_progress`, report the id and exit status, and finish the tick for the workers that succeeded. |
 | `qa validate` shows errors | Do not commit. Report the ids and errors and stop the loop (`touch .research-stop`). |
 | Not a git work tree | Skip the commit; the changes stay on disk for the person. |
 
@@ -139,7 +140,8 @@ tick should run.
 `loop.sh` calls `${AGENT_CMD:-claude -p}` once per tick with this skill's
 prompt, `--max-budget-usd` and an `--allowedTools` list. It never skips
 permission prompts: a tool not on the list is refused. Its default list allows
-`pyrite`, file reads and writes, web fetch and search, and sub-agents. For git
+`pyrite`, file reads and writes, web fetch and search, sub-agents, and
+`touch` on the exact stop file. For git
 it allows only the four commands of step 4, each as an exact string with the
 paths it resolved, and none at all when the two directories are not in one
 work tree (or a path has a space). So the agent cannot push, reset, clean,

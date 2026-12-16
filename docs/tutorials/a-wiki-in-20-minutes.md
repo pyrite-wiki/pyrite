@@ -875,15 +875,11 @@ Before you commit what the agent wrote, review it in both repositories: `git -C 
 
 ### 3. Run it in a loop
 
-**Ask your agent:**
-
-<!-- Prompt placeholder: the prompt for this step lands with #1667; the loop how-to is #1668. -->
-
-```text
-(The prompt for this step is added by #1667: use the kb-research-conductor skill on cunningham-queue, with a tick cap, a worker cap, a budget and a stop file.)
+```bash
+.claude/skills/kb-research-conductor/loop.sh --queue cunningham-queue --kb cunningham --ticks 3 --workers 2
 ```
 
-The [`kb-research-conductor`](../../.claude/skills/kb-research-conductor/SKILL.md) skill runs several workers per tick, then syncs, validates and commits, and repeats within a tick cap, a time cap, a budget and a stop file. If the loop runs on after you want it to stop, create its stop file; the skill says where.
+For bounds, budget, cron scheduling, watching progress, stopping, and reviewing commits after a run, see [Run a research queue in a loop](../research-queue-loop.md). If you want the loop to stop before the next tick, create its stop file (`touch .research-stop`); press `Ctrl-C` to stop the current tick without committing.
 
 ---
 
