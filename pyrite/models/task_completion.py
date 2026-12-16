@@ -103,10 +103,18 @@ def derive_completion(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         # was done). Read only after `tid` is decided (post-order).
         return complete.get(tid, False) and status[tid] != "cancelled"
 
+    # Terminal tasks are decided strictly by their own status (ADR-0045
+    # decision 7), so record them before the DFS. Otherwise a parent cycle
+    # containing a terminal task depends on which node the walk enters first.
+    complete: dict[str, bool] = {}
+    for tid in status:
+        own = _own_terminal(tid)
+        if own is not None:
+            complete[tid] = own
+
     # Post-order walk with an explicit stack: a node is decided after all of
     # its children. A child met while still on the path (a cycle) is left
     # undecided, and an undecided child counts as not complete.
-    complete: dict[str, bool] = {}
     on_path: set[str] = set()
     for root in status:
         if root in complete:
@@ -118,15 +126,11 @@ def derive_completion(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
                 continue
             kids = children.get(tid, [])
             if expanded:
-                own = _own_terminal(tid)
-                if own is not None:
-                    complete[tid] = own
-                else:
-                    complete[tid] = (
-                        bool(kids)
-                        and all(complete.get(k, False) for k in kids)
-                        and any(_counts_as_done(k) for k in kids)
-                    )
+                complete[tid] = (
+                    bool(kids)
+                    and all(complete.get(k, False) for k in kids)
+                    and any(_counts_as_done(k) for k in kids)
+                )
                 on_path.discard(tid)
                 continue
             if tid in on_path:
