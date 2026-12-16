@@ -7,7 +7,7 @@ description: "Seed a Pyrite software KB from an existing code repository's READM
 
 Use this skill in a code repository to seed a verifiable project memory in `kb/` from what the repository already records: components, architecture decision records (ADRs), and initial backlog items.
 
-See the [software-kb README](../../README.md) for entry types, the backlog lifecycle, and the link vocabulary, and [JSON contracts](../../../../docs/json-contracts.md) for CLI result and refusal shapes.
+See the [software-kb README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/extensions/software-kb/README.md) for entry types, the backlog lifecycle, and the link vocabulary, and [JSON contracts](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/docs/json-contracts.md) for CLI result and refusal shapes.
 
 ## Scope and limits
 
@@ -29,7 +29,7 @@ pyrite --version
 pyrite sw --help
 ```
 
-- **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](../../../../README.md#install) (`pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"`) and stop.
+- **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/README.md#install) (`pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"`) and stop.
 
 Check whether `./kb` is already registered:
 
@@ -72,32 +72,24 @@ Inspect only what the repository states in its own tree and history:
 Create one `component` entry per real top-level module, service, or CLI package in the repository. Write the body to a scratch file first, then run:
 
 ```bash
-pyrite create -k <kb> -t component --title "<title>" -f kind=module -f path=<path> -f owner=<name> --body-file <file>
+pyrite create -k <kb> -t component --title "<title>" -f kind=module -f path=<path> -f owner=<name> --tags <tags> --body-file <file>
 ```
 
-- **If refused with `SCHEMA_VIOLATION`:** read the allowed `kind` values in the refusal message (or in the [software-kb README](../../README.md#entry-types)), fix the `-f kind=<value>` argument, and re-run.
+- **If refused with `SCHEMA_VIOLATION`:** read the allowed `kind` values in the refusal message (or in the [software-kb README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/extensions/software-kb/README.md#entry-types)), fix the `-f kind=<value>` argument, and re-run.
 
 ### 4. Record ADRs from sourced decisions
 
-Identify 3 to 6 architectural decisions visible in the sources. For each decision:
-
-1. Create the ADR entry (which generates the `## Context`, `## Decision`, and `## Consequences` sections):
+Identify 3 to 6 architectural decisions visible in the sources. For each decision, write the ADR body (with `## Context`, `## Decision`, `## Consequences`, `## Alternatives rejected`, and `## Open Questions` when rationale is missing, citing the commit, changelog entry, or doc section for every claim) to a scratch file, then create the ADR in one call:
 
 ```bash
-pyrite sw new-adr "<title>" -k <kb> --status accepted
-```
-
-2. Fill the body by keeping the `sw new-adr` sections, adding an `## Alternatives rejected` section (and `## Open Questions` when rationale is missing), citing the commit, changelog entry, or doc section for every claim, and updating the entry from a file:
-
-```bash
-pyrite update <adr-id> -k <kb> --body-file <file>
+pyrite sw new-adr "<title>" -k <kb> --status accepted --tags <tags> --body-file <file>
 ```
 
 (MCP equivalent: `sw_create_adr` followed by `kb_update`.)
 
 ### 5. Link components and ADRs
 
-Connect each component to the ADRs it realizes using the declared vocabulary in the [software-kb README](../../README.md#entry-types) (never invent relation names):
+Connect each component to the ADRs it realizes using the declared vocabulary in the [software-kb README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/extensions/software-kb/README.md#entry-types) (never invent relation names):
 
 ```bash
 pyrite link <component> <adr-id> -r implements -k <kb>
@@ -108,13 +100,17 @@ pyrite link <component> <adr-id> -r implements -k <kb>
 Create 3 to 5 `backlog_item` entries from open TODOs, known gaps, or the changelog's unreleased section. Leave every item in the initial `proposed` status (accepting work is the developer's call):
 
 ```bash
-pyrite create -k <kb> -t backlog_item --title "<title>" -f kind=improvement -f priority=medium -f effort=S --body-file <file>
+pyrite create -k <kb> -t backlog_item --title "<title>" -f kind=improvement -f priority=medium -f effort=S --tags <tags> --body-file <file>
 ```
 
-Link each backlog item to the ADR it tracks:
+Link each backlog item to the ADR it tracks and to the component it changes:
 
 ```bash
 pyrite link <id> <adr-id> -r tracks -k <kb>
+```
+
+```bash
+pyrite link <id> <component> -r related_to -k <kb>
 ```
 
 ### 7. Verify and report
@@ -128,4 +124,4 @@ pyrite qa validate <kb>
 - **If `qa validate` or an earlier `pyrite sw` listing returned `[]` unexpectedly:** run `pyrite index sync` and `pyrite index health -k <kb>`, then re-run the check.
 - **If an entry you wrote has a validation error:** fix it with `pyrite update <id> -k <kb> -f <field>=<value>`. Only delete an entry with `pyrite delete <id> -k <kb>` if you created that entry in this session — never delete pre-existing entries.
 
-Report the created component, ADR, and backlog item IDs along with `git status kb/`.
+Report the created component, ADR, and backlog item IDs along with `git status --short -uall kb/`.

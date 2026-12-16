@@ -134,6 +134,40 @@ def test_qa_validate_reports_a_settled_status_outside_the_declared_vocabulary(cl
     )
 
 
+@pytest.mark.parametrize(
+    ("unknown", "named"),
+    [
+        (1, "'u0'"),
+        (2, "'u0', 'u1'"),
+        (25, ", ".join(f"'u{i}'" for i in range(10)) + " ... and 15 more"),
+    ],
+)
+def test_qa_validate_reports_the_unknown_names_of_one_list_in_one_warning(
+    cli_world, unknown, named
+):
+    """#1572: one `config_error` warning for the path, naming the first ten names and the
+    count of the rest, not one warning per name."""
+    world = cli_world()
+    names = ", ".join(f"u{i}" for i in range(unknown))
+    (world.kb_path("test-kb") / "kb.yaml").write_text(
+        "name: test-kb\ntypes:\n  ticket:\n    fields:\n      status:\n"
+        f"        type: select\n        options: [open, shipped]\n    settled_statuses: [shipped, {names}]\n",
+        encoding="utf-8",
+    )
+    world.index()
+
+    issues = json.loads(world.cli("qa", "validate", "test-kb", "--format", "json").stdout)["issues"]
+
+    found = [i for i in issues if i.get("field") == "types.ticket.settled_statuses"]
+    assert len(found) == 1, issues
+    assert found[0]["rule"] == "config_error"
+    assert found[0]["severity"] == "warning"
+    assert (
+        f"names {named}, which {'is' if unknown == 1 else 'are'} not in the type's"
+        in found[0]["message"]
+    )
+
+
 def test_qa_validate_is_quiet_for_a_well_formed_declaration(cli_world):
     world = cli_world()
     (world.kb_path("test-kb") / "kb.yaml").write_text(

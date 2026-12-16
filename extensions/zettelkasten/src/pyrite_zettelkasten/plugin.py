@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import Any, ClassVar
 
+from pyrite.exceptions import EntryNotFoundError, ValidationError
 from pyrite.plugins.capabilities import Capability
 
 from .entry_types import LiteratureNoteEntry, ZettelEntry
@@ -213,13 +214,19 @@ class ZettelkastenPlugin:
             or not isinstance(depth, int)
             or not 1 <= depth <= MAX_GRAPH_DEPTH
         ):
-            return {"error": f"depth must be between 1 and {MAX_GRAPH_DEPTH}"}
+            return {
+                "error": f"depth must be between 1 and {MAX_GRAPH_DEPTH}",
+                "error_code": ValidationError.error_code,
+            }
 
         db, should_close = self._get_db()
         try:
             entry = db.get_entry(entry_id, kb_name)
             if not entry:
-                return {"error": f"Entry '{entry_id}' not found"}
+                return {
+                    "error": f"Entry '{entry_id}' not found",
+                    "error_code": EntryNotFoundError.error_code,
+                }
 
             outlinks = db.get_outlinks(entry_id, kb_name, readable_kbs=readable_kbs)
             backlinks = db.get_backlinks(entry_id, kb_name, readable_kbs=readable_kbs)

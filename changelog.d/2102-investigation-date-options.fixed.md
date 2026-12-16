@@ -1,1 +1,0 @@
-Validate `--from`/`--to` on `pyrite investigation timeline`, `sources` and `money-flow` as a real calendar date (`YYYY-MM-DD`): a value like `bogus` or `03/04/2026` is now a usage error (exit 2) naming the option, instead of filtering the dates as text and answering wrongly with exit 0 (#2102).

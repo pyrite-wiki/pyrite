@@ -1,0 +1,1 @@
+Background index sync jobs (`IndexWorker`, REST `GET /api/index/jobs/{job_id}`, and MCP `kb_index_job_status`) now record and return `unreadable_kbs` (`[{kb, error, error_code}]`), `unreadable_folders`, and `unreadable_files` counts instead of silently dropping skipped KBs on completion (#1548).

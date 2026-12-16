@@ -12,6 +12,8 @@ By the end, a fresh agent session with no chat history answers **"why is this mo
 - Any terminal coding agent (Claude Code is the tested example; the prompts and CLI commands work with any agent that can run shell commands).
 - Your own code repository, or the small BSD-3 Python library [`pallets/itsdangerous`](https://github.com/pallets/itsdangerous) pinned at tag `2.2.0` to follow along verbatim (and which CI runs on `dev`).
 
+**How long it takes.** Measured on macOS with a fresh Python 3.13 virtual environment on `v0.27.0` (recorded 2026-12-11 in `feedback/2026-12-11-hallway-agentic-development-027.md`): about 10.5 minutes end to end excluding reading and diff review — about 1.5 minutes for the shell steps (58 s for the two `pip install` steps, 22 s for the repository and skill clones, and ~12 s for Pyrite CLI commands) and about 9 minutes across the three fresh coding-agent sessions (Act 2 bootstrap ~4.5 min, Act 3 dev session ~2.5 min, Act 4 review ~2 min). Exact per-step timings and token counts are in the dated feedback record.
+
 See the [software-kb extension guide](../../extensions/software-kb/README.md) for the complete entry-type reference, link vocabulary, and backlog state machine.
 
 ---
@@ -23,8 +25,8 @@ See the [software-kb extension guide](../../extensions/software-kb/README.md) fo
 Install Pyrite and the `pyrite-software-kb` extension directly from the release tag (no clone of Pyrite required):
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5"
-pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.26.5#subdirectory=extensions/software-kb"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"
 ```
 
 ### 2. Enter your repository (or clone the pinned example)
@@ -32,7 +34,7 @@ pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.2
 To follow every output on this page verbatim, clone `pallets/itsdangerous` at release tag `2.2.0`:
 
 ```bash
-git clone --branch 2.2.0 --depth 1 https://github.com/pallets/itsdangerous.git
+git clone --branch 2.2.0 https://github.com/pallets/itsdangerous.git
 cd itsdangerous
 ```
 
@@ -67,7 +69,12 @@ pyrite init -t software -p ./kb --name itsdangerous
     "milestone",
     "task"
   ],
-  "entries_indexed": 0
+  "entries_indexed": 0,
+  "agent_instructions": {
+    "docs_path": "docs/agent-instructions.md",
+    "docs_url": "https://github.com/pyrite-wiki/pyrite/blob/dev/docs/agent-instructions.md",
+    "block": "## Project memory (Pyrite)\n\n- The KB `itsdangerous` lives in `kb`. ..."
+  }
 }
 ```
 
@@ -81,37 +88,39 @@ Run `pyrite orient` to see the entry types, recent changes, and operational cont
 pyrite orient -k itsdangerous --detail brief
 ```
 
-<!-- runner: expect-text "name": "itsdangerous" -->
+<!-- runner: expect-text "kb": "itsdangerous" -->
+<!-- runner: expect-text "kb_type": "software" -->
 <!-- runner: expect-text "backlog_item" -->
 
 ```json
 {
-  "kb": {
-    "name": "itsdangerous",
-    "type": "software",
-    "entry_count": 0
-  },
-  "entry_types": {
-    "adr": {"count": 0},
-    "backlog_item": {"count": 0},
-    "component": {"count": 0}
-  },
-  "outcome": "done"
+  "kb": "itsdangerous",
+  "kb_type": "software",
+  "total_entries": 0,
+  "schema": { ... },
+  "operational_contracts": { ... },
+  "software": { ... },
+  "detail": "brief",
+  ...
 }
 ```
+
+The full answer is about 15 KB and returns the merged type schemas (`adr`, `backlog_item`, `component`, and the rest of the software types), the operational contracts (indexing, error shape, search quoting, task claims), and the `software` board summary.
 
 **Why this works ([`kb/design.md`](../../kb/design.md), Principle 6 — *Types give structure; protocols give behaviour*):** The schema and operational rules live in the KB itself, so every new agent session reads them in one call instead of learning from trial and error.
 
 ### 5. Install the developer skills and `AGENTS.md` block
 
-Copy the three single-file developer skills ([`extensions/software-kb/skills/`](../../extensions/software-kb/skills/)) into your repository (clone Pyrite and copy them until the first release tag carrying these skills is published) and add the project-memory block to `AGENTS.md` (see [Add Pyrite to your project's agent instructions](../agent-instructions.md)). The `.claude/skills/` path below is specific to Claude Code; any other coding agent reads the same three `SKILL.md` files from disk:
+Copy the three single-file developer skills ([`extensions/software-kb/skills/`](../../extensions/software-kb/skills/)) from the `v0.27.0` release tag into your repository using a shallow temporary checkout, and add the project-memory block to `AGENTS.md` (see [Add Pyrite to your project's agent instructions](../agent-instructions.md)). The `.claude/skills/` path below is specific to Claude Code; any other coding agent reads the same three `SKILL.md` files from disk:
 
 ```bash
-git clone https://github.com/pyrite-wiki/pyrite.git /tmp/pyrite-src
+PYRITE_TMP="$(mktemp -d)"
+git clone https://github.com/pyrite-wiki/pyrite.git --branch v0.27.0 --depth 1 "$PYRITE_TMP"
 mkdir -p .claude/skills
-cp -r /tmp/pyrite-src/extensions/software-kb/skills/project-memory-bootstrap .claude/skills/
-cp -r /tmp/pyrite-src/extensions/software-kb/skills/session-start .claude/skills/
-cp -r /tmp/pyrite-src/extensions/software-kb/skills/session-wrap .claude/skills/
+cp -r "$PYRITE_TMP"/extensions/software-kb/skills/project-memory-bootstrap .claude/skills/
+cp -r "$PYRITE_TMP"/extensions/software-kb/skills/session-start .claude/skills/
+cp -r "$PYRITE_TMP"/extensions/software-kb/skills/session-wrap .claude/skills/
+rm -rf "$PYRITE_TMP"
 ls .claude/skills
 ```
 
@@ -127,11 +136,11 @@ Give your coding agent one prompt to read the repository's existing docs, change
 
 ```text
 Use the project-memory-bootstrap skill to seed the `itsdangerous` software KB in `./kb` from this repository:
-1. Read `README.rst`, `CHANGES.rst`, `src/itsdangerous/`, and `git log --oneline -n 50`.
-2. Create component entries (`pyrite create -k itsdangerous -t component --title "<title>" -f kind=module -f path=<path> --body-file <file>`) for the core signing modules (`signer-core` for `src/itsdangerous/signer.py`, `timed-serialization` for `src/itsdangerous/timed.py`).
-3. Create accepted ADRs (`pyrite sw new-adr "<title>" -k itsdangerous --status accepted`, then `pyrite update <adr-id> -k itsdangerous --body-file <file>`) for full Unix timestamps rather than the 2011 epoch offset in `TimestampSigner` (`adr-0001`) and secret key rotation via ordered `secret_keys` and `fallback_signers` (`adr-0002`). Cite the exact file or `CHANGES.rst` version for every claim, include `## Alternatives rejected`, and mark any unrecorded rationale as an open question.
+1. Read `README.md`, `CHANGES.rst`, `src/itsdangerous/`, and `git log --oneline -n 50`.
+2. Create component entries (`pyrite create -k itsdangerous -t component --title "<title>" -f kind=module -f path=<path> --tags <tags> --body-file <file>`) for the core signing modules (`signer-core` for `src/itsdangerous/signer.py`, `timed-serialization` for `src/itsdangerous/timed.py`).
+3. Create accepted ADRs (`pyrite sw new-adr "<title>" -k itsdangerous --status accepted --tags <tags> --body-file <file>`) for full Unix timestamps rather than the 2011 epoch offset in `TimestampSigner` (`adr-0001`) and secret key rotation via ordered `secret_keys` and `fallback_signers` (`adr-0002`). Cite the exact file or `CHANGES.rst` version for every claim, include `## Alternatives rejected`, and mark any unrecorded rationale as an open question.
 4. Link components to the ADRs they implement (`pyrite link <component> <adr-id> -r implements -k itsdangerous`).
-5. Create two `proposed` backlog items (`fallback-signer-verification` and `url-safe-compression-threshold`) linked to their ADRs with `-r tracks`, then run `pyrite qa validate itsdangerous`.
+5. Create two `proposed` backlog items (`fallback-signer-verification` and `url-safe-compression-threshold`). Link each to its ADR with `-r tracks` and to the component it changes with `-r related_to`, then run `pyrite qa validate itsdangerous`.
 ```
 
 In CI, the tutorial runner seeds the entries that prompt produces:
@@ -330,16 +339,16 @@ Assemble the item's linked ADRs, components, dependencies, and prior reviews in 
 pyrite sw context-for-item fallback-signer-verification -k itsdangerous
 ```
 
-<!-- runner: expect-text adr-0002 -->
 <!-- runner: expect-text signer-core -->
 
-Also inspect the affected component and its backlinks to see every ADR linked directly to the component:
+Inspect the affected component. Its `outlinks` holds the ADRs it implements; `backlinks` shows the backlog items that touch it:
 
 ```bash
 pyrite get signer-core -k itsdangerous
 pyrite backlinks signer-core -k itsdangerous
 ```
 
+<!-- runner: expect-text adr-0002 -->
 <!-- runner: expect-text fallback-signer-verification -->
 
 **Why this works ([`kb/design.md`](../../kb/design.md), Principle 4 — *Derive; do not write*):** The agent receives the governing ADR (`adr-0002`) from the link graph instead of guessing how `secret_keys` and `fallback_signers` interact.
@@ -486,9 +495,10 @@ pyrite search "TimestampSigner" -k itsdangerous --fields id,title
 
 ### 2. Connect an MCP client
 
-If your coding agent uses MCP tools (`kb_orient`, `sw_pull_next`, `sw_context_for_item`, `sw_claim`, `sw_log`, `sw_submit`) in addition to shell commands, return to your original `HOME`, register the MCP server for your user configuration, and write a project-scoped `.mcp.json` file:
+If your coding agent uses MCP tools (`kb_orient`, `sw_pull_next`, `sw_context_for_item`, `sw_claim`, `sw_log`, `sw_submit`) in addition to shell commands, return to your original repository and `HOME`, then configure MCP. `pyrite mcp-setup --project` writes a project-scoped `.mcp.json` file for any MCP client; bare `pyrite mcp-setup` registers Pyrite in your user configuration for Claude Code or Claude Desktop (and exits `1` with `CLIENT_NOT_FOUND` if neither client is installed):
 
 ```bash
+cd ../itsdangerous
 export HOME="${OLD_HOME:-$HOME}"
 export PYRITE_CONFIG_DIR="$HOME/.pyrite"
 export PYRITE_DATA_DIR="$HOME/.pyrite"

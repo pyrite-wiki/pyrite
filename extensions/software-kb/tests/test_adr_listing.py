@@ -3,12 +3,15 @@ import json
 from io import StringIO
 from pathlib import Path
 
+import pytest
+import yaml
 from pyrite_software_kb.plugin import SoftwareKBPlugin
 from rich.console import Console
 
 import pyrite.cli
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.storage.database import PyriteDB
+from tests._world import build_world
 
 KB = "public-kb"
 
@@ -19,12 +22,24 @@ KB = "public-kb"
 cli = importlib.import_module("pyrite_software_kb.cli") if pyrite.cli else None
 
 
-def _config(tmp_path: Path) -> PyriteConfig:
-    """A config naming the KB: the CLI resolves ``--kb`` before reading (#952)."""
-    return PyriteConfig(
-        knowledge_bases=[KBConfig(name=KB, path=tmp_path, kb_type="software")],
-        settings=Settings(index_path=tmp_path / "index.db"),
-    )
+@pytest.fixture
+def adr_world(tmp_path):
+    kb = KBConfig(name=KB, path=tmp_path / KB, kb_type="software")
+    world = build_world(tmp_path / "world", kbs=[kb], rest=False)
+    try:
+        for entry in _entries():
+            front = {"id": entry["id"], "title": entry["title"], "type": "adr"}
+            if "adr_number" in entry:
+                front["adr_number"] = entry["adr_number"]
+            front["links"] = [
+                {"target": link["target_id"], "relation": link["relation"]}
+                for link in _links()
+                if link["source_id"] == entry["id"]
+            ]
+            world.add_entry(KB, "---\n" + yaml.safe_dump(front) + "---\n")
+        yield world
+    finally:
+        world.close()
 
 
 def _make_db(tmp_path: Path, entries: list[dict], links: list[dict] | None = None) -> PyriteDB:
@@ -164,13 +179,10 @@ def test_mcp_adrs_are_numbered_and_show_standing_relations(tmp_path):
         db.close()
 
 
-def test_cli_adrs_are_numbered_and_show_standing_relations(tmp_path, monkeypatch, capsys):
-    db = _make_db(tmp_path, _entries(), _links())
-    monkeypatch.setattr(cli, "load_config", lambda: _config(tmp_path))
-    # The command opens its own handle; verify the real persisted index.
-    db.close()
-    cli.sw_adrs(status=None, limit=None, offset=0, kb_name=KB, fmt="json")
-    result = json.loads(capsys.readouterr().out)
+def test_cli_adrs_are_numbered_and_show_standing_relations(adr_world):
+    run = adr_world.cli("adrs", "--kb", KB, "--format", "json", app=cli.sw_app)
+    assert run.exit_code == 0, run.output
+    result = json.loads(run.output)
     _assert_order_and_relations(result)
 
 
@@ -216,15 +228,11 @@ def test_mcp_adrs_do_not_reveal_unreadable_link_sources(tmp_path):
         db.close()
 
 
-def test_cli_rich_adrs_show_ids_and_standing_relations(tmp_path, monkeypatch):
-    db = _make_db(tmp_path, _entries(), _links())
+def test_cli_rich_adrs_show_ids_and_standing_relations(adr_world, monkeypatch):
     output = StringIO()
-    monkeypatch.setattr(cli, "load_config", lambda: _config(tmp_path))
-    # The command opens its own handle; verify the real persisted index.
-    db.close()
     monkeypatch.setattr(cli, "console", Console(file=output, width=180))
-
-    cli.sw_adrs(status=None, limit=None, offset=0, kb_name=KB, fmt="rich")
+    run = adr_world.cli("adrs", "--kb", KB, "--format", "rich", app=cli.sw_app)
+    assert run.exit_code == 0, run.output
 
     rendered = output.getvalue()
     assert "KB" in rendered and "ID" in rendered and "Relations" in rendered

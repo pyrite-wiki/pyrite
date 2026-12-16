@@ -216,18 +216,15 @@ class TestChangesFailsClosedOnAMergeGroup:
             )
 
     def test_the_pr_only_fix_commit_check_stays_pr_only(self, ci):
-        # It walks github.event.pull_request.base.sha, which does not exist on
-        # a merge group; left ungated it would fail the matrix on every queued
-        # commit. The PR gate already enforced the rule before queueing.
+        # It walks HEAD^1 HEAD, which does not exist on a merge group; left
+        # ungated it would fail on every queued commit. Lives in the unsharded
+        # `pins` job (#2113).
         step = next(
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if "check_fix_commit_has_tests.py" in str(s.get("run", ""))
         )
-        # shard 1 only (tests Q2): the test job is a 3-way shard matrix
-        assert (
-            str(step["if"]).strip() == "github.event_name == 'pull_request' && matrix.shard == 1"
-        ), step["if"]
+        assert str(step["if"]).strip() == "github.event_name == 'pull_request'", step["if"]
 
     def test_outputs_do_not_silently_default_to_false(self, changes_job):
         # `x == 'true'` on an empty string is false -- a skip. The merge_group
@@ -265,8 +262,13 @@ class TestPullRequestAndPushBehaviourIsUnchanged:
         assert "github.event_name == 'pull_request'" in matrix, matrix
         assert '["3.12"]' in matrix and '["3.11", "3.12", "3.13"]' in matrix
 
-    def test_smoke_still_never_runs_on_a_pull_request(self, ci):
-        assert "pull_request" not in str(ci["jobs"]["smoke"]["if"])
+    def test_smoke_runs_on_pull_request_only_when_smoke_filter_matches(self, ci):
+        # #2214: smoke runs on pull_request only when `changes.outputs.smoke`
+        # matches (advisory, out of `gate`), so unrelated PRs and merge_group
+        # runs still skip it.
+        cond = str(ci["jobs"]["smoke"]["if"])
+        assert "pull_request" in cond and "needs.changes.outputs.smoke == 'true'" in cond, cond
+        assert "merge_group" not in cond, cond
 
 
 class TestTheMatrixNarrowsWhereItShould:
@@ -430,7 +432,7 @@ class TestWorkflowStillParses:
 
 class TestPullRequestComparisonBase:
     def test_changelog_check_uses_the_merge_ref_parent(self, ci):
-        steps = ci["jobs"]["test"]["steps"]
+        steps = ci["jobs"]["pins"]["steps"]
         checkout = next(
             step for step in steps if step.get("uses", "").startswith("actions/checkout")
         )
