@@ -187,7 +187,6 @@ def test_stub_loop_stops_at_tick_cap_never_works_a_ticket_twice_and_opens_follow
         ):
             follow_ups.append(meta)
 
-    assert 1 <= len(done_tasks) <= 6
     assert len(done_tasks) == 6
     assert follow_ups, "expected stub workers to open follow-up tickets"
     for follow in follow_ups:
@@ -337,6 +336,9 @@ def test_howto_states_bounds_before_first_command_and_is_indexed():
         )
     assert "cron" in text.lower()
     assert "budget" in text.split("## ", 1)[1].lower()
+    assert "PATH=" in text
+    assert "flock" in text and "lockf" in text
+    assert "pyrite task reset" in text
 
     readme = DOCS_README.read_text(encoding="utf-8")
     organize = re.search(r"^## Organize work\n(.*?)(?=^## |\Z)", readme, re.M | re.S)
@@ -385,4 +387,8 @@ def test_tutorial_step_11_links_to_howto_without_restating_loop():
     assert "Prompt placeholder" not in step
     assert "#1667" not in step and "#1668" not in step
     assert "../research-queue-loop.md" in step
-    assert len(step.splitlines()) <= 15, f"step 11 should link, not restate the loop:\n{step}"
+    assert "--budget" in step
+    assert "loop.sh: tick 1 of 3" in step
+    assert "127" in step
+    assert "separate git repositories" in step
+    assert len(step.splitlines()) <= 25, f"step 11 should link, not restate the loop:\n{step}"

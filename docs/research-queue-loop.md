@@ -2,8 +2,9 @@
 
 Run the [`kb-research-conductor`](../.claude/skills/kb-research-conductor/SKILL.md)
 loop script (`.claude/skills/kb-research-conductor/loop.sh`) to work through a
-Pyrite research queue a few tickets at a time, committing each tick into git for
-review.
+Pyrite research queue a few tickets at a time, committing each tick into git
+when the target KB and queue share a single git work tree (or leaving the
+changes on disk to review when they live in separate repositories).
 
 ## Bounds (checked before every tick)
 
@@ -51,14 +52,23 @@ commands (`rev-parse` on each KB, `add -- <kb-dir> <queue-dir>`, and
 
 ## Schedule ticks with cron
 
-`cron` has **no budget, tick cap, or overlap guard of its own**. Always pass
-explicit `--ticks`, `--workers`, `--budget`, `--max-minutes`, and `--stop-file`
-bounds to `loop.sh`, and guard against overlapping runs with a lockfile such as
-`flock`:
+`cron` has **no budget, tick cap, or overlap guard of its own**, and it runs
+jobs with a minimal `PATH` (typically `/usr/bin:/bin`) that omits virtualenv,
+`pipx`, and agent CLIs. Always set `PATH` above the entry so `pyrite` and
+`claude` are found, pass explicit `--ticks`, `--workers`, `--budget`,
+`--max-minutes`, and `--stop-file` bounds to `loop.sh`, and guard against
+overlapping runs with a platform lock (`flock` on Linux, `/usr/bin/lockf` on
+macOS):
 
 ```text
-# Every 30 minutes: run at most 1 bounded tick (2 workers, $2 budget, 15 min cap).
+# Put your virtualenv/pipx bin directory and agent CLI on PATH for cron.
+PATH=/path/to/venv/bin:/usr/local/bin:/usr/bin:/bin
+
+# Linux (flock): every 30 minutes, run at most 1 bounded tick ($2 budget, 15 min cap).
 */30 * * * * cd /path/to/workspace && flock -n /tmp/pyrite-research.lock .claude/skills/kb-research-conductor/loop.sh --queue <queue> --kb <kb> --ticks 1 --workers 2 --budget 2 --max-minutes 15 --stop-file /path/to/workspace/.research-stop >> /tmp/pyrite-research.log 2>&1
+
+# macOS (lockf): same bounded tick with macOS's built-in lock utility.
+*/30 * * * * cd /path/to/workspace && /usr/bin/lockf -t 0 /tmp/pyrite-research.lock .claude/skills/kb-research-conductor/loop.sh --queue <queue> --kb <kb> --ticks 1 --workers 2 --budget 2 --max-minutes 15 --stop-file /path/to/workspace/.research-stop >> /tmp/pyrite-research.log 2>&1
 ```
 
 To pause the cron job without editing your crontab, create its stop file
@@ -67,9 +77,10 @@ resume.
 
 ## Watch progress while it runs
 
-Poll the queue from another terminal (`watch -n 30` refreshes every 30 seconds,
-or run the `pyrite task list` line once by hand) and check tick commits as they
-land:
+Poll the queue from another terminal (`watch -n 30` on Linux — on macOS,
+install it with `brew install watch` or run the `pyrite task list` line by
+hand) and check tick commits in the shared git repository holding `<kb>` and
+`<queue>` (when they are separate repositories, check `git -C <kb-dir> status --short` instead):
 
 ```bash
 watch -n 30 pyrite task list -k <queue> --format rich
@@ -87,8 +98,10 @@ rm <stop-file>
 
 ## Review after a run
 
-Inspect what each tick committed, validate the target KB, and check for blocked
-or unfinished tickets:
+Inspect what each tick committed in the shared repository (or `git -C <kb-dir> status --short`
+and `git -C <queue-dir> status --short` when `<kb>` and `<queue>` are separate
+repositories), validate the target KB, and check for blocked or unfinished
+tickets:
 
 ```bash
 git log --stat
@@ -102,8 +115,10 @@ pyrite task list -k <queue> --status in_progress --fields id,title,assignee
   hint or cancel it.
 - **In-progress tickets** (`--status in_progress`): a worker exited non-zero or
   was interrupted before finishing. Because `--dispatchable` skips `in_progress`
-  tickets, the loop continues on other tickets without retrying it twice; inspect
-  the ticket and either finish it or reset it to `open` (see [Tasks](tasks.md)).
+  tickets, the loop continues on other tickets without working it twice;
+  inspect the ticket and either finish it or release the claim back to `open`
+  with `pyrite task reset <id> -k <queue> --reason "Worker stopped" --operator <you>`
+  (see [Tasks](tasks.md)).
 - **QA errors**: if `qa validate` reports errors during a tick, the conductor
   skips the commit and creates the stop file so you can fix the entries before
   starting another run.

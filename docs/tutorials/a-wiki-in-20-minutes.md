@@ -876,10 +876,19 @@ Before you commit what the agent wrote, review it in both repositories: `git -C 
 ### 3. Run it in a loop
 
 ```bash
-.claude/skills/kb-research-conductor/loop.sh --queue cunningham-queue --kb cunningham --ticks 3 --workers 2
+.claude/skills/kb-research-conductor/loop.sh --queue cunningham-queue --kb cunningham --ticks 3 --workers 2 --budget 5
 ```
 
-For bounds, budget, cron scheduling, watching progress, stopping, and reviewing commits after a run, see [Run a research queue in a loop](../research-queue-loop.md). If you want the loop to stop before the next tick, create its stop file (`touch .research-stop`); press `Ctrl-C` to stop the current tick without committing.
+```text
+loop.sh: tick 1 of 3 (1 dispatchable, up to 2 workers)
+...
+loop.sh: tick 1 closed 1 ticket(s)
+loop.sh: tick cap (3) reached; stopping.
+```
+
+This runs at most 3 ticks, 2 workers per tick, and $5 per tick (at most $15 total), stopping early if the queue empties, a tick closes nothing, or `.research-stop` exists. The [`kb-research-conductor`](../../.claude/skills/kb-research-conductor/SKILL.md) skill runs workers in parallel, then syncs, validates, and commits within those caps; see [Run a research queue in a loop](../research-queue-loop.md) for all bounds, cron scheduling, watching progress, stopping, and reviewing runs.
+
+If you have no agent installed, `claude` is not found and `loop.sh` prints `the agent exited 127; stopping.` — skip this step and continue to Act 6. Because `cunningham` and `cunningham-queue` are separate git repositories on this page, `loop.sh` tells the conductor to skip committing and leaves its changes on disk; review them with `git -C cunningham status --short` and `git -C cunningham-queue status --short` (as in step 2). If you want the loop to stop before the next tick, run `touch .research-stop` (or press `Ctrl-C` to stop the current tick uncommitted).
 
 ---
 

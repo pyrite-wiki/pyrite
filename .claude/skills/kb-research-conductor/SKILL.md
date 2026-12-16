@@ -121,7 +121,7 @@ tick should run.
 | The dispatchable list is empty | Stop: report "queue empty". `loop.sh` stops too. |
 | A worker reports `blocked` | Leave it; report the ticket and its reason. A person decides what it needs. |
 | A worker exits non-zero | Leave its ticket `in_progress`, report the id and exit status, and finish the tick for the workers that succeeded. |
-| `qa validate` shows errors | Do not commit. Report the ids and errors and stop the loop (`touch .research-stop`). |
+| `qa validate` shows errors | Do not commit. Report the ids and errors and stop the loop (`touch` the stop file named in the prompt, default `.research-stop`). |
 | Not a git work tree | Skip the commit; the changes stay on disk for the person. |
 
 ## Scope and limits
