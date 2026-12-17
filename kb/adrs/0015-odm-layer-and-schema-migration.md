@@ -13,6 +13,18 @@ links:
 - extension-type-protocols
 ---
 
+> **Amended / historical note (2026-12-03).** [[adr-0042]] decision 7
+> (accepted 2026-10-03) overrides the write-back half of the on-load migration
+> below: migrations are reading rules, applied in memory on load and
+> idempotent; a file behind its type's version is reported, never migrated as
+> a side effect of a load or an update. Files are rewritten only by the
+> explicit `pyrite schema migrate` command. In code, `KBRepository._maybe_migrate`
+> (`pyrite/storage/repository.py`) applies the chain to the frontmatter it
+> returns and writes nothing. The sentence "the ODM optionally writes the
+> migrated version back to the file", and "the migration script is just a
+> forced load", no longer hold. The schema-versioning registry,
+> `_schema_version`, `since_version` and the `SearchBackend` seam stand.
+
 # ADR-0015: Object-Document Mapper (ODM) Layer with Schema Versioning and On-Load Migration
 
 ## Context

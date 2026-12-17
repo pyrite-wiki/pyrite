@@ -7,9 +7,6 @@ status: proposed
 date: 2026-10-02
 tags: [architecture, multi-user, git, collaboration, write-path, invariants]
 links:
-- target: adr-0024
-  relation: supersedes
-  kb: pyrite
 - target: adr-0029
   relation: amends
   kb: pyrite
@@ -37,6 +34,10 @@ links:
 - target: worktree-no-lost-commits-invariant
   relation: related
   kb: pyrite
+- target: adr-0024
+  relation: related
+  kb: pyrite
+  note: Supersedes ADR-0024 once this ADR is accepted; set the relation to supersedes then
 ---
 
 # ADR-0044: Internal pull requests
