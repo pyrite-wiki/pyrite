@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { tick } from 'svelte';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
+
+const mockKbStore = vi.hoisted(() => ({ activeKB: 'test-kb' as string | null }));
 
 // Mock API and kbStore before importing Calendar
 vi.mock('$lib/api/client', () => ({
@@ -9,15 +12,18 @@ vi.mock('$lib/api/client', () => ({
 }));
 
 vi.mock('$lib/stores/kbs.svelte', () => ({
-	kbStore: { activeKB: 'test-kb' }
+	kbStore: mockKbStore
 }));
 
+import { api } from '$lib/api/client';
 import Calendar from './Calendar.svelte';
 
 afterEach(() => {
 	cleanup();
 	vi.useRealTimers();
+	mockKbStore.activeKB = 'test-kb';
 	vi.clearAllMocks();
+	vi.mocked(api.getDailyDates).mockResolvedValue({ dates: [] });
 });
 
 describe('Calendar', () => {
@@ -196,5 +202,123 @@ describe('Calendar', () => {
 		});
 		expect(fillerDays.length).toBeGreaterThan(0);
 		expect(fillerDays[0].className).toContain('text-zinc-300');
+	});
+
+	it('allows browsing other months when selectedDate is set and syncs when selectedDate changes', async () => {
+		const onselect = vi.fn();
+		const { rerender } = render(Calendar, {
+			props: { selectedDate: '2026-03-15', onselect }
+		});
+		expect(screen.getByText('March 2026')).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByLabelText('Previous month'));
+		await waitFor(() => {
+			expect(screen.getByText('February 2026')).toBeInTheDocument();
+		});
+
+		await fireEvent.click(screen.getByLabelText('Next month'));
+		await waitFor(() => {
+			expect(screen.getByText('March 2026')).toBeInTheDocument();
+		});
+
+		await fireEvent.click(screen.getByLabelText('Next month'));
+		await waitFor(() => {
+			expect(screen.getByText('April 2026')).toBeInTheDocument();
+		});
+
+		await rerender({ selectedDate: '2025-11-02', onselect });
+		await waitFor(() => {
+			expect(screen.getByText('November 2025')).toBeInTheDocument();
+		});
+	});
+
+	it('ignores stale out-of-order getDailyDates responses during rapid month navigation', async () => {
+		let resolveMarch!: (value: { dates: string[] }) => void;
+		let resolveApril!: (value: { dates: string[] }) => void;
+		const marchPromise = new Promise<{ dates: string[] }>((r) => {
+			resolveMarch = r;
+		});
+		const aprilPromise = new Promise<{ dates: string[] }>((r) => {
+			resolveApril = r;
+		});
+
+		vi.mocked(api.getDailyDates).mockImplementation((_kb: string, month?: string) => {
+			if (month === '2026-03') return marchPromise;
+			if (month === '2026-04') return aprilPromise;
+			return Promise.resolve({ dates: [] });
+		});
+
+		render(Calendar, { props: { selectedDate: '2026-03-15', onselect: vi.fn() } });
+		expect(screen.getByText('March 2026')).toBeInTheDocument();
+
+		await fireEvent.click(screen.getByLabelText('Next month'));
+		await waitFor(() => {
+			expect(screen.getByText('April 2026')).toBeInTheDocument();
+		});
+
+		// Resolve newer (April) request before older (March) request
+		resolveApril({ dates: ['2026-04-12'] });
+		await waitFor(() => {
+			const april12 = screen.getByTestId('calendar-day-2026-04-12');
+			expect(april12.querySelector('.rounded-full')).not.toBeNull();
+		});
+
+		// Now resolve stale March request; it must NOT overwrite April's note dates
+		resolveMarch({ dates: ['2026-03-10'] });
+		await Promise.resolve();
+		await tick();
+
+		const april12 = screen.getByTestId('calendar-day-2026-04-12');
+		expect(april12.querySelector('.rounded-full')).not.toBeNull();
+	});
+
+	it('clears note indicator dots when activeKB becomes null', async () => {
+		vi.mocked(api.getDailyDates).mockResolvedValue({ dates: ['2026-03-10'] });
+
+		render(Calendar, { props: { selectedDate: '2026-03-15', onselect: vi.fn() } });
+		await waitFor(() => {
+			const mar10 = screen.getByTestId('calendar-day-2026-03-10');
+			expect(mar10.querySelector('.rounded-full')).not.toBeNull();
+		});
+
+		mockKbStore.activeKB = null;
+		await fireEvent.click(screen.getByLabelText('Next month'));
+		await fireEvent.click(screen.getByLabelText('Previous month'));
+
+		await waitFor(() => {
+			const mar10 = screen.getByTestId('calendar-day-2026-03-10');
+			expect(mar10.querySelector('.rounded-full')).toBeNull();
+		});
+	});
+
+	it('invalidates in-flight getDailyDates fetches when activeKB becomes null', async () => {
+		let resolveMarch!: (value: { dates: string[] }) => void;
+		const marchPromise = new Promise<{ dates: string[] }>((r) => {
+			resolveMarch = r;
+		});
+
+		vi.mocked(api.getDailyDates).mockImplementation((_kb: string, month?: string) => {
+			if (month === '2026-03') return marchPromise;
+			return Promise.resolve({ dates: [] });
+		});
+
+		render(Calendar, { props: { selectedDate: '2026-03-15', onselect: vi.fn() } });
+		expect(screen.getByText('March 2026')).toBeInTheDocument();
+
+		// Clear activeKB while March's fetch is still in flight, then trigger the effect
+		mockKbStore.activeKB = null;
+		await fireEvent.click(screen.getByLabelText('Next month'));
+		await fireEvent.click(screen.getByLabelText('Previous month'));
+		await waitFor(() => {
+			expect(screen.getByText('March 2026')).toBeInTheDocument();
+		});
+
+		// Resolving the stale pre-clear request must NOT repopulate dots
+		resolveMarch({ dates: ['2026-03-10'] });
+		await Promise.resolve();
+		await tick();
+
+		const mar10 = screen.getByTestId('calendar-day-2026-03-10');
+		expect(mar10.querySelector('.rounded-full')).toBeNull();
 	});
 });
