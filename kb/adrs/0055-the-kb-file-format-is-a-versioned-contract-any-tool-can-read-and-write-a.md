@@ -9,6 +9,7 @@ tags:
 - format
 - compatibility
 - testing
+- meta
 importance: 5
 adr_number: 55
 status: proposed
@@ -32,20 +33,37 @@ links:
 - target: adr-0029
   relation: related
   kb: pyrite
+- target: adr-0034
+  relation: related
+  kb: pyrite
+- target: adr-0051
+  relation: related
+  kb: pyrite
+- target: adr-0054
+  relation: related
+  kb: pyrite
+- target: adr-0052
+  relation: related
+  kb: pyrite
 ---
 
 # ADR-0055: The KB file format is a versioned contract any tool can read and write; a conformance suite is how it is kept
 
 ## In short
 
-**Content lives in the file; metadata about the file lives beside it.** A KB
-is a folder of Markdown files. What an author or editor says about an entry
-(its title, body, links, the fields a person sets, the sources it cites) is in
-the entry's own file, and a plain reader needs nothing else. What automation
-records *about* an entry (work logs, verification and review records,
-timestamps and other derived values, task and lease state) lives in one
-directory beside the entries, `.kb/`, never in the entry file. Deleting every
-file under `.kb/` loses records about the entries, never the entries.
+**Content lives in the file; meta about the file lives beside it.** A KB is a
+folder of Markdown files. What an author or editor says about an entry (its
+title, body, links, the fields a person sets, the sources it cites, the
+claims it makes) is in the entry's own file, and a plain reader needs nothing
+else. What automation records *about* an entry (work logs, verification and
+review records, check results) lives as meta records in one directory beside
+the entries, `.kb/meta/`, never in the entry file. Deleting `.kb/meta/` loses
+records about the entries, never the entries.
+
+A fixed list of keys can never be meta. Beyond that list, the KB author
+decides where the line between content and meta falls, in `kb.yaml`; core and
+plugins only give defaults. A field can be split: the citation or the
+assertion stays in the file, and the checks about it go to `.kb/meta/`.
 
 This ADR writes that down as a contract with a version number, says what any
 tool, Pyrite included, may and may not do to the files, and makes a
@@ -57,13 +75,14 @@ explicit, reversible conversion.
 ## Status note
 
 Proposed 2026-12-17, for the maintainer's review, and revised the same day
-around the maintainer's correction (below). It changes no existing KB: every
-KB Pyrite reads today is a format-1 KB without edits. The decisions taken on
-the proposal, including how each conflict with an accepted ADR or merged
-behaviour is resolved (answered "as recommended" on 2026-12-17), are written
-into the text and listed in "Decisions recorded on the proposal". Acceptance
-of the ADR as a whole is the maintainer's; the rollout is #2569 (read),
-#2570 (writers) and #2571 (conversion).
+around the maintainer's correction and his decisions on the cold read's
+blocking findings (both below). It changes no existing KB: every KB Pyrite
+reads today is a format-1 KB without edits. The decisions taken on the
+proposal, including how each conflict with an accepted ADR or merged
+behaviour is resolved, are written into the text and listed in "Decisions
+recorded on the proposal". Acceptance of the ADR as a whole is the
+maintainer's. The rollout is #2569 (read), #2570 (writers) and #2571
+(conversion); the other tickets are listed under "Tickets".
 
 ## Context
 
@@ -96,23 +115,23 @@ A second problem shapes the contract:
 - **Readers Pyrite does not own already exist.** KBs are published by static
   site generators that read frontmatter directly (`sources`, `date`, `tags`,
   `id`). Scripts, editors and other agents read the same keys.
-- **Other writers exist too, and they can disagree with every reader.** A
-  migration that moved *content* (`sources`, `claims`, `links`) out of
-  frontmatter into a sidecar, derived different ids for files that carry no
-  `id:`, renamed types and replaced `kb.yaml` produced KBs that were complete
-  by the migrating tool's own reading and incomplete by every other reader's.
-  A site generator that reads frontmatter produced pages without their
-  sources. Moving metadata out of the file is the fix for the first problem;
-  moving content out is this failure.
+- **Moving content out of the file breaks those readers.** A migration that
+  moved fields out of frontmatter left a site generator producing pages
+  without sources. A tool that moves *content* into a sidecar produces a KB
+  that is complete by its own reading and incomplete by every other reader's.
+  Moving meta out of the file is the fix for the first problem; moving content
+  out is this failure.
 - **Pyrite itself is silent where the contract should speak.** Checked on
   `dev`, 2026-12-17:
   - A top-level `version: 2` in `kb.yaml` is ignored without a word. Only
     `schema_version` is read, and only displayed (`kb_schema.py:193`).
   - Unknown `kb.yaml` keys and unknown field `type:` names are dropped at parse
-    with no report (`FieldSchema.VALID_TYPES` is referenced nowhere).
-  - An entry with no `id:` can be identified three ways: by its path in the
-    accepted design (ADR-0042 decision 5), by its title slug in Pyrite's code
-    (`read_entry_id`), and by its filename stem in another tool.
+    with no report (`FieldSchema.VALID_TYPES` is referenced nowhere in
+    `pyrite/`).
+  - An entry with no `id:` is identified by its path in the accepted design
+    (ADR-0042 decision 5) and by its title slug in Pyrite's code
+    (`read_entry_id`). A third tool could pick a third rule, and nothing says
+    it may not.
   - No document specifies the entry file or `kb.yaml` (#1485 asks for the
     `kb.yaml` half).
 
@@ -125,36 +144,49 @@ with exactly one implementation at one version.
 Compatibility is not kept by intent or by a document alone. It is kept by a
 test that a tool either passes or does not.
 
+**How this refines ADR-0041.** ADR-0041 decision 1 says what a site generator
+expects is "the exporter's concern, not a property of the KB". That stays
+true of layout and templates. This ADR adds one property that is the KB's:
+whatever a plain frontmatter reader got from a file before a conforming tool
+touched it, it still gets after.
+
 ## Decision
 
-### 1. Content is in the file, metadata is beside it, and the format is a versioned contract
+### 1. Content is in the file, meta is beside it, and the format is a versioned contract
 
 **The design rule.** Every value about an entry is one of two kinds, and each
 kind has one home:
 
 - **Content** is what an author or editor says: the title, the body, the
-  links, the fields a person sets, and the sources the piece cites. It lives
-  in the entry file. A plain reader (a site generator, `grep`, an editor)
-  needs nothing else to render or understand the entry.
-- **Metadata** is what automation records about an entry: work logs,
-  verification and claim-check records, review and QA results, timestamps and
-  other derived values, task and lease state. It lives beside the file, under
-  `.kb/` (decision 3), and not in it.
+  links, the fields a person sets, the sources the piece cites, and what the
+  text asserts. It lives in the entry file. A plain reader (a site generator,
+  `grep`, an editor) needs nothing else to render or understand the entry.
+- **Meta** is what automation records about an entry: work logs,
+  verification and claim-check records, review and QA results. It lives
+  beside the file as meta records under `.kb/meta/` (decision 3), not in it.
+  Derived values (timestamps not in the file, cached checks, rollups) are not
+  meta records: they are recomputed into the index (principle 4). Lease and
+  task-runtime state is not meta either: it stays in the database (ADR-0029
+  §4).
 
-**The invariant that keeps the contract: a sidecar never holds the only copy
-of content.** Deleting every file under `.kb/` loses records about the
-entries, never the entries. A KB whose `.kb/` is absent is a complete, valid
-KB, and every content reader reads it the same.
+**The invariant that keeps the contract.** The never-meta keys (decision
+3a.2), and every key the KB has not declared meta, are always in the entry
+file. A meta record is never the only copy of either. Deleting `.kb/meta/`
+loses meta records about the entries, never the entries; a KB with no
+`.kb/meta/` is a complete, valid KB, and every content reader reads it the
+same. This does not depend on the declaration being right: the never-meta
+list is fixed, and the conformance suite checks that no declaration names a
+key on it (decision 8.2, L0).
 
-**Which fields are metadata is declared**, never inferred from a value's
-shape (decision 3a): core declares defaults for the fields Pyrite's own
-automation writes, a plugin declares its own, and `kb.yaml` declares per type,
-adding or removing names.
+**Where the line falls is declared**, never inferred from a value's shape
+(decision 3a): core and plugins declare defaults for what their own
+automation writes, and the KB author's `kb.yaml` governs, adding names,
+taking a default back into the file, or splitting a field by sub-key.
 
-**Pyrite's own automation writes new metadata beside the file, not into
+**Pyrite's own automation writes new meta beside the file, not into
 frontmatter**, once read support exists. The rollout is in three phases
-(decision 3a.5): read support, then Pyrite's own writers, then an explicit,
-reversible conversion for metadata already in files. No phase rewrites an
+(decision 3a.7): read support, then Pyrite's own writers, then an explicit,
+reversible conversion for meta already in files. No phase rewrites an
 existing file as a side effect of an upgrade.
 
 **The format is a contract with a version.** It is specified in one page,
@@ -164,10 +196,11 @@ format-1 reader reads every converted KB's content correctly. Pyrite is one
 implementation of the format. A tool is conforming when it passes the
 conformance suite (decision 8), not when it resembles Pyrite.
 
-The contract covers what is on disk: entry files, `kb.yaml`, and `.kb/`. It
-does not cover the index, CLI output, MCP or REST shapes, error codes, or
+The contract covers what is on disk: entry files, `kb.yaml`, and `.kb/meta/`.
+It does not cover the index, CLI output, MCP or REST shapes, error codes, or
 concurrency tokens; those are each surface's own contract
-(`docs/json-contracts.md`).
+(`docs/json-contracts.md`). Where a decision here changes one of those shapes,
+it says so and gives the change its deprecation (decision 3a.8).
 
 ### 2. The entry file holds the content
 
@@ -176,6 +209,13 @@ then a body. The frontmatter split follows the rule
 `pyrite/utils/frontmatter.py` documents (Hugo's convention, with the
 departures listed there); the spec page restates it and the suite pins it.
 
+**Which files are entries.** Below the KB root, a path is an entry file unless
+one of these holds (the rule of `pyrite/storage/entry_paths.py:10-20`, stated
+here so another tool can apply it): a path part starts with `.`; a part is
+`_templates` in any letter case; the file name is `README.md` in any letter
+case; the file name does not end in `.md`, compared case-sensitively. Hugo's
+`_index.md` is an entry (its id is its `id:`, or its path, decision 4.4).
+
 **The entry file alone carries the entry's content.** A tool that reads one
 `.md` file and nothing else gets:
 
@@ -183,141 +223,284 @@ departures listed there); the spec page restates it and the suite pins it.
 |---|---|
 | Identity | `id:` (decision 4) |
 | Type | `type:` (decision 5) |
-| Title, summary, tags, aliases | `title`, `summary`, `tags`, `aliases` |
+| Title, summary, tags, aliases, date, status | `title`, `summary`, `tags`, `aliases`, `date`, `status` |
 | Typed links to other entries | `links:`, a list of `{target, relation, kb?, note?}`; and body wikilinks `[[id]]`, `[[kb:id]]`, `![[id]]` |
 | Sources the text cites | `sources:`, a list of mappings (keys in the spec page; unknown keys are kept) |
-| What the text asserts, and published corrections | `claims:` (each claim's assertion and its span) and `corrections:` (ADR-0047; their check records are metadata, recorded decision 12) |
-| The fields a person sets | `status` and the type's other declared fields that are not declared metadata |
+| What the text asserts, and published corrections | `claims:` (each claim's assertion) and `corrections:` (each correction's published text), ADR-0047 |
+| The fields a person sets | the type's other declared fields that the KB has not declared meta |
 | Any key the author added | top-level keys, as written |
 
-These are the **contract keys**. The first five rows are fixed names. The rest
-are whatever `kb.yaml` declares for the type plus whatever the file already
-carries. Unknown keys are legal, are kept, and are never a reason to refuse a
-read (ADR-0041 decision 3).
+`![[x.png]]`, an embed whose target names a file with an extension other than
+`.md`, is an embedded file, not a link to an entry; it is never reported as a
+broken link (the backlog item on embedded images).
 
-**`sources` cited by the text are content; records about checking them are
-metadata.** A source's identity and what the piece takes from it (its URL,
-title, publisher, date, the passage quoted) stay in the file, because a page
-that renders the piece renders them. Whether the URL still resolves, when it
-was last fetched, an archive snapshot taken by a checker, a verifier's verdict
-on whether the source supports the claim: those are records about the source,
-and they live beside the file. Pyrite's URL checker already keeps its results
-in a cache file, not in entries (`pyrite/services/url_checker.py:270-300`).
+These are the **contract keys**. Unknown keys are legal, are kept, and are
+never a reason to refuse a read (ADR-0041 decision 3).
 
-Frontmatter is a YAML mapping. A tool that cannot read a particular file (a
-construct it does not support, such as an anchor or a merge key) refuses *that
-file*, untouched and by name. It does not refuse the KB and it does not guess.
+**`sources` cited by the text are content; checks about them are meta.** A
+source's identity and what the piece takes from it (its URL, title,
+publisher, date, the passage quoted) stay in the file, because a page that
+renders the piece renders them. Whether the URL still resolves, when it was
+last fetched, a checker's archive snapshot, a verifier's verdict on whether
+the source supports the claim: those are meta about the source, and a KB that
+wants them out of the file declares them as sub-keys (decision 3a.3). Pyrite's
+URL checker already keeps its results in a cache file, not in entries
+(`pyrite/services/url_checker.py:270-300`).
 
-### 3. Metadata lives under `.kb/`: additive, never the only copy of content
+**How the YAML is read.** Frontmatter is a YAML mapping, read as YAML 1.2,
+with a plain scalar in date form read as a date (what Pyrite reads today).
+YAML 1.1 reads some plain scalars differently (`yes`, `on`, `0o7`, a leading
+zero). A conforming writer quotes any string a YAML 1.1 reader would read as
+something else (Pyrite does, `pyrite/utils/yaml.py:54-118`), so what a tool
+writes reads the same under either. For such scalars in hand-written files,
+the spec page lists each spelling, and the manifests record the YAML 1.2
+value and mark the case as one where readers differ.
 
-1. **One directory.** Metadata about entries, Pyrite's and any other tool's,
-   lives under `.kb/` at the KB root, reserved by this contract. Every
-   conforming tool skips dot-directories when it looks for entries (Pyrite
-   does: `entry_paths.py:10-20`) and never modifies or deletes another tool's
-   files there. A tool keeps its own records under its own subdirectory.
-2. **Two classes, one line each.** Pyrite's layout keeps two classes apart so
-   that the owner's choice of what to version is one `.gitignore` line:
-   - `.kb/records/`: records a team usually wants to keep and share, such as
-     verification and claim-check records, review and QA results, work logs.
-     Typically **versioned** (committed).
-   - `.kb/state/`: task and lease bookkeeping and derived values (timestamps,
-     cached checks), which can be recomputed or which matter only on one
-     machine. Typically **ignored**.
-   The spec page fixes the file naming inside each (filename encoding for
-   every legal id, the long-id form, the record envelope, append-only
-   semantics) before any writer ships (decision 3a.5).
-3. **Whether metadata is versioned is the KB owner's choice, made with
-   ordinary git.** A sidecar that is committed is versioned and shared. A
-   sidecar listed in `.gitignore` is local and unversioned. Pyrite has no
-   setting of its own for this and works correctly either way: reads work
-   when `.kb/` or any part of it is absent (after a fresh clone of a KB whose
-   sidecars are ignored, for example), and nothing treats a missing sidecar
-   as an error or as lost content. `index sync` rebuilds what the present
-   files hold and reports nothing missing.
-4. **Never the only copy of content.** A sidecar never holds the only copy of
-   a contract key. A tool does not remove a content key from an entry file
-   because it wrote the value somewhere else. A tool that wants content in its
-   own store **copies** it; the file stays as it was, byte for byte.
-5. **The file wins on content.** Where a sidecar and an entry file disagree
-   about a contract key, the file is right and the sidecar is stale
+A tool that cannot read a particular file (a construct it does not support,
+such as an anchor or a merge key) refuses *that file*, untouched and by name.
+It does not refuse the KB and it does not guess. The manifests mark such cases
+"may refuse": a tool passes by reading the file correctly or by refusing it
+by name.
+
+### 3. Meta lives under `.kb/meta/`: additive, never the only copy of content
+
+1. **One directory, owned by the format.** Meta records about entries live
+   under `.kb/meta/` at the KB root. The directory, its file naming and its
+   record envelope are part of this contract, not Pyrite's private layout: any
+   conforming tool reads and appends there, and two tools read the same
+   records the same way. The rest of `.kb/` is reserved by the contract; a
+   conforming tool keeps nothing else there, preserves anything it finds
+   there, and never reads it as meta. Every conforming tool skips
+   dot-directories when it looks for entries (decision 2).
+2. **One ledger per entry.** An entry's meta records are one append-only JSON
+   Lines file, `.kb/meta/<encoded-id>.jsonl`, one compact UTF-8 JSON object
+   per line. Per-entry files keep two agents working on different entries
+   from conflicting.
+   - **Encoding.** In the id, `%` becomes `%25` and `/` becomes `%2F`,
+     nothing else changes, and `.jsonl` is appended. That direct form is used
+     when the id is at most 180 bytes and the file name is at most 240 bytes.
+     Otherwise the name is `<prefix>--h<32 hex digits>.jsonl`: the digits are
+     the 128-bit FNV-1a hash of the id's UTF-8 bytes, and the prefix is the
+     id's first 96 characters with `/` written as `-` and every character
+     other than ASCII letters, digits, `.`, `_` and `-` dropped, trailing `-`
+     and `.` removed, and `entry` if nothing is left. Decoding reverses the
+     direct form (`%2F` or `%2f` to `/`, then `%25` to `%`); a hashed name is
+     resolved through the index.
+   - **Record envelope.** Required: `id` (the record's own id), `ts` (UTC,
+     RFC 3339), `author` (who recorded it), `kind`, `target`, `note`.
+     Optional: `quote`, `value_hash`, `anchored_excerpt`, `source_ref`,
+     `scope`, `verdict`, `resolved`, `supersedes`, `data`. Kinds:
+     `verification`, `sweep`, `challenge`, `work_log`, `pass_log`, `review`,
+     `absorption`, `comment`; a KB may declare more. `target` says what the
+     record is anchored to: `entry`, `field:<name>`, `block:^<id>`,
+     `heading:<slug>` or `quote`.
+   - **Append-only.** A record is never edited in place. A correction is a new
+     record whose `supersedes` names the old one. A line that does not parse
+     is skipped and reported, never repaired.
+   The spec page and the vectors (decision 8.7) fix the byte-level details.
+3. **Whether meta is versioned is the KB owner's choice, made with one line
+   of git.** Commit `.kb/meta/` to version and share it; list it in
+   `.gitignore` to keep it local. Pyrite has no setting of its own for this and
+   works correctly either way: reads work when `.kb/meta/` is absent (after a
+   fresh clone of a KB that ignores it, for example), and nothing treats a
+   missing ledger as an error or as lost content. `index sync` rebuilds what
+   the present files hold and reports nothing missing.
+4. **Never the only copy of content.** A tool does not remove a contract key
+   from an entry file because it wrote the value somewhere else, except the
+   explicit conversion of declared meta (decision 3a.7, phase 3). A tool that
+   wants content in its own store **copies** it; the file stays as it was,
+   byte for byte.
+5. **The file wins on content.** Where a meta record and an entry file
+   disagree about a contract key, the file is right and the record is stale
    (principle 5).
 6. **Reads keep the two apart.** A read returns the file's own fields as
-   `fields`, what the file says (the rule of #2402), and metadata from `.kb/`
-   under a separate key that marks where it came from, never mixed in.
-7. **Temporary and lock files** are dot-prefixed, never committed, and
-   preferably outside the KB's tree (Pyrite's are under the git directory).
+   `fields`, what the file says (the rule of #2402), and meta rebuilt from
+   `.kb/meta/` under a separate key that marks where it came from, never mixed
+   in (the one temporary exception is the deprecation of decision 3a.8).
+7. **Reach over the network.** A ledger under `.kb/meta/` is part of its
+   entry's read. It is served only to a caller who may read that entry, by
+   the same grant, and through the same read (principle 7, ADR-0052). Nothing
+   else under `.kb/` is served over the network.
+8. **Temporary and lock files** are dot-prefixed, never committed, and kept
+   outside `.kb/meta/` and preferably outside the KB's tree (Pyrite's are
+   under the git directory).
 
 Moving a **content** key out of the files is a format change. It needs a new
-format version (decision 7) and is not proposed. Moving a declared
-**metadata** key is not a format change: no content reader's reading changes.
+format version (decision 7) and is not proposed. Moving a declared **meta**
+key is not a format change: no content reader's reading changes.
 
-### 3a. Declaring metadata, and the rollout
+### 3a. Declaring meta, splitting a field, and the rollout
 
-1. **Declaration.** Core declares the metadata fields its own automation
-   writes (the defaults: the task protocol's bookkeeping, review and QA
-   records, claim-check results and timestamps, as recorded decisions 8 to 14
-   settle them). A plugin declares its own through the same schema
-   merge as its fields (`get_field_schemas()`). `kb.yaml` declares per type,
-   under its own key, `metadata_fields` (not to be confused with the
-   `metadata:` spelling of ADR-0051; #2568's bounded reads use the same key), and may add a name or
+1. **Declaration.** Per type, `kb.yaml` declares `types.<t>.meta_fields: [...]`.
+   Core declares defaults for what its own automation writes (recorded
+   decisions 8 to 14). A plugin declares its own through the same schema merge
+   as its fields (`get_field_schemas()`). The KB author's `kb.yaml` list
+   replaces the merged default for that type, so the author can add a name, or
    take a default back into the file (a KB whose site build reads `updated_at`
    as a page date keeps it there). A reader learns from `kb.yaml` and the
-   defaults alone which fields are metadata.
-2. **Limits.** `id`, `type`, `title`, `tags`, `aliases`, `links`, `sources`
-   and the body are content and are never declared metadata.
-3. **One home per field per entry.** Where an entry file already carries a
-   declared key, the value stays there and a write goes where the value is
-   (ADR-0042: a write changes what was asked, where it is), until the owner
-   converts it. Where the file does not carry it, the value lives under
-   `.kb/`. A reader takes the file's key when present, else the sidecar's,
-   and reports an entry that has both.
-4. **Existing KBs keep working unchanged.** An upgrade rewrites no file and
-   moves no field. A KB never converted keeps its automation fields in
-   frontmatter, and Pyrite keeps reading and writing them there.
-5. **Phases, each its own ticket:**
-   1. **Read support.** The spec and shared vectors for `.kb/` (naming,
-      envelope, append-only rules). Pyrite reads `.kb/` metadata, returns it
-      under its own key (3.6), rebuilds the index from it, and works with it
-      absent. No writer changes. #2569.
-   2. **Pyrite's own writers.** New metadata from Pyrite's automation is
-      written under `.kb/`, for every entry whose file does not already carry
-      the key (3a.3). This needs the ADR-0041 decision-5 amendment
-      (recorded decision 9). #2570.
-   3. **Conversion of existing data.** One command moves the declared
-      metadata fields out of entry files into `.kb/`, per field, in its own
-      commit, reporting per field what moved; a conversion with nothing
-      declared changes no file. Its inverse writes them back. "Move, then
-      inline" returns every file to an equal parsed value, and that round
+   defaults alone where every field lives. (The key is not ADR-0051's
+   `metadata:` spelling, which is a second spelling of a field; #2568's
+   bounded reads use the same `meta_fields` key.)
+2. **Never-meta keys.** These are content in every KB and can never be
+   declared meta, whole: `id`, `type`, `title`, the body, `links`, `tags`,
+   `date`, `status`, `summary`, `sources`, `claims`, `corrections`; and, found
+   when the list was checked against core and extension schemas on `dev`
+   (`4c0f57c3`):
+   - `aliases`: a plain reader resolves `[[alias]]` links with it
+     (`pyrite/services/wikilink_service.py:62-80`);
+   - `assignee`: the claim compare-and-set is judged on the file's bytes,
+     which is how two clones see one claim through git (recorded decision 11);
+   - `lifecycle`: whether an entry is archived is the author's statement, and
+     renderers and lists filter on it (`pyrite/models/base.py:300`);
+   - `_schema_version`: a reader needs it to read the file's fields under the
+     right migration.
+   A plugin may add its own types' keys to the list (journalism-investigation's
+   claim `assertion` is the case found), never remove one. A declaration that
+   names a never-meta key whole is refused with a validation error naming the
+   key, and the conformance suite checks every fixture's declarations against
+   the list.
+3. **Splitting a field.** A declaration may name a sub-key instead of a whole
+   field: `sources[].verified` declares the `verified` key of every item of
+   `sources` as meta; `provenance.agent_confidence` declares one key of a
+   mapping. The spelling is the field path writes already take
+   (`sources[0].verified`, `pyrite/utils/field_path.py`), with `[]` for "every
+   item"; the same parser reads it, extended with `[]` for declarations only,
+   so a refusal and a write cannot read one path two ways. A never-meta field
+   may be split, only by sub-key: the citation or the assertion itself always
+   stays in the file. For a source, the author may split `verified`,
+   `verified_date`, `verified_by`, `archive_url`, `confidence` and
+   `key_facts_confirmed` (the check keys of `pyrite/schema/provenance.py:24-29`);
+   `title`, `url`, `outlet`, `date`, `author` and the quoted passage stay. For
+   a claim, `outcome`, `checked`, `read`, `found_by` and `verified_by` may be
+   split; `id`, `type`, `value`, `qualifier`, `span` and `url` stay. Core
+   declares no source or claim split by default; the author declares it.
+   (`archive_url` is content when the author cites an archived copy and meta
+   when a checker took the snapshot; the declaration is how the author says
+   which.)
+4. **The record key.** A meta record about one item of a list field points to
+   it with `data.source_key`, the field's name (`sources`, `claims`), and the
+   item's key:
+   - for `sources`, `source_ref`: the source's `url` as written, or its
+     `title` when it has no `url`;
+   - for any other list (`claims`, `corrections`, a declared `x[].y`),
+     `data.item_id`: the item's own `id:`.
+   The record also carries the item's position (`data.source_index`,
+   `data.claim_index`) to order a rebuild; the position is never the key.
+   Records join to items by exact string equality of the field name and key,
+   within the entry's own ledger.
+   - **Edited key or removed item.** When the item's key changes (its URL or
+     `id:` is edited) or the item is removed from the file, its records are
+     orphaned: kept, never deleted, never reattached by a guess, left out of
+     the rebuilt value, and reported once by `index health`. Reattaching them
+     is an explicit command (phase 3).
+   - **Duplicate keys.** Two items of one field with the same key: records for
+     that key attach to neither and are reported.
+   - **No key.** An item with no key (a claim with no `id:`, a source with
+     neither `url` nor `title`) cannot carry split meta. A writer refuses to
+     record about it and says so; giving the item an `id:` is a content write
+     the author makes (or an explicit pin command, phase 3), never a side
+     effect of recording.
+5. **Every spelling counts.** "The file carries key `k`" means any spelling
+   Pyrite reads as `k`: ADR-0051's `metadata.k`, and a declared field alias
+   (ADR-0045 decision 8). A declaration of `k` covers all of them.
+6. **One home per field per entry.** Where an entry file already carries a
+   declared key (in any spelling), the value stays there and a write goes
+   where the value is (ADR-0042: a write changes what was asked, where it is),
+   until the owner converts it. Where the file does not carry it, new records
+   go under `.kb/meta/`. A reader takes the file's key when present, else the
+   rebuilt meta, and reports an entry that has both. **Exception, timestamps
+   (recorded decision 14):** `created_at` and `updated_at` are stamped in the
+   file where the file carries them, and where it does not, nothing is
+   recorded anywhere; the time is derived from git.
+7. **Phases, each its own ticket.** Existing KBs keep working unchanged: an
+   upgrade rewrites no file and moves no field, and a KB never converted keeps
+   its automation fields in frontmatter, where Pyrite keeps reading and
+   writing them.
+   1. **Read support.** The `.kb/meta/` spec section and vectors. Pyrite reads
+      ledgers, returns rebuilt meta under its own key (3.6), rebuilds the index
+      from them, and works with them absent. No writer changes. #2569.
+   2. **Pyrite's own writers.** New meta from Pyrite's automation is appended
+      under `.kb/meta/`, for every entry whose file does not already carry the
+      key (3a.6). This needs the ADR-0041 decision-5 amendment (recorded
+      decision 9). #2570.
+   3. **Conversion of existing data.** One command moves the declared meta
+      fields and sub-keys out of entry files into `.kb/meta/`, per field, as
+      one change of its own, reporting per field what moved; a conversion with
+      nothing declared changes no file. Its inverse writes them back. "Move,
+      then inline" returns every file to an equal parsed value, and that round
       trip is a conformance case. It is never run by an upgrade. #2571.
-6. **Every conforming tool rebuilds the same value.** Two tools asked for the
-   same entry's metadata return equal values; the vectors are the test.
-7. **`.kb/` has its own layout version**, separate from the format version,
-   recorded inside `.kb/`. A tool that meets a layout version it does not know
-   reads content as usual, reads and writes no metadata, and says so. Content
-   is never refused because of metadata (recorded decision 15).
+8. **Read shapes change only with a warning.** Declaring a default does not by
+   itself change what any read returns. A bounded read (ADR-0034, #2568)
+   leaves out only the keys the KB's own `kb.yaml` lists in `meta_fields`:
+   the author opted in. So `kb_get` keeps returning `created_at`, `updated_at`
+   and `agent_context` where it returns them today. When phase 2 starts
+   writing a task's `status_change_log`, `evidence` and `agent_context` under
+   `.kb/meta/`, the release that ships it also returns those rebuilt values at
+   their old place in `fields`, marked deprecated, with a warning that names
+   the separate key and the release that stops (CONTRIBUTING, "Removing or
+   renaming a public option"). The next release removes the mirror.
+9. **Every conforming tool rebuilds the same value.** Two tools asked for the
+   same entry's rebuilt meta return equal values; the vectors are the test.
+10. **The meta layout has its own version**, separate from the format version:
+    top-level `meta_format_version:` in `kb.yaml`, an integer, absent meaning
+    1. A tool that meets a meta layout version it does not know reads content
+    as usual, reads and writes no meta, and says so. Content is never refused
+    because of meta (recorded decision 15).
+11. **Core's default list and `managed_fields` are two facts.**
+    `Entry.managed_fields` (`pyrite/models/task.py:587-590`) says who may
+    write a key: the service, never a caller's field update. `meta_fields`
+    says where the key lives. They overlap and are not the same list:
+    `adr_number` and `assigned_at` are managed and stay in the file. Core's
+    defaults are declared once, on the model, beside `managed_fields`; a test
+    pins that every core default is a key Pyrite's own automation writes (a
+    managed field, or a timestamp).
+
+**Fields the declaration does not settle by default**, classified so no
+reader has to guess (checked on `dev` at `4c0f57c3`):
+
+| Key | Default | Why |
+|---|---|---|
+| `provenance` (`pyrite/models/base.py:73`, `pyrite/schema/provenance.py:211-227`) | content | Who wrote an entry is content (principle 5, as amended keeps "or who wrote it"), and a person may write it. A KB may split sub-keys such as `provenance.agent_confidence`. |
+| encyclopedia `review_status`, `quality` (`extensions/encyclopedia/src/pyrite_encyclopedia/preset.py:30-31`) | content | A person sets them, and they gate publication (`validators.py:16-27`). |
+| `_schema_version` | never meta | 3a.2. |
+| `lifecycle` | never meta | 3a.2. |
+| task `evidence` (`task_service.py:1566`) | meta (core default) | It records what an agent cited while working. Its entry ids are indexed as references from meta, labelled so; an author's own references go in `links`. |
+| `qa_assessment` entries (`pyrite/models/core_types.py:328`) | read as today | New assessments are meta records (recorded decision 13); existing entries move only by conversion. |
 
 ### 4. Ids are stable
 
 1. **`id:` is the identity.** A file that carries `id:` has exactly that id, in
    every tool, compared as an exact string. The filename, the folder and the
    title do not enter into it.
-2. **An id is path-safe.** No `/`, `\` or NUL, no leading `.`, non-empty
-   (`_validate_entry_id`). A tool does not create ids outside that set.
+2. **An id may contain `/`** (ADR-0042 decision 5). No segment may be empty,
+   `.`, `..` or `-`, or start with `.`; `\` and NUL are refused; the path built
+   from the id stays inside the KB. **Known gap in Pyrite:**
+   `_validate_entry_id` (`pyrite/storage/repository.py:569-585`) still refuses
+   every `/`. It is ticketed (#2578) and listed in Pyrite's known-gaps
+   file, as the id-less cases are; the format does not adopt it.
 3. **No tool changes an id** except a command whose stated purpose is to rename
    one. Opening, indexing, converting and upgrading change no id. A converter
-   that would change one reports it and stops. A rename moves the entry's
-   records under `.kb/` with it, in the same commit.
-4. **A file with no `id:`** is identified by its path relative to the KB root
-   (ADR-0042 decision 5) and is reported as missing one. That is the contract.
-   Pyrite's code still derives a title slug here (`kb/design.md`, "Where the
-   code does not match yet"); this is a **known gap in Pyrite, to close in
-   0.28**, and the format does not adopt it. Until the switch ships, an id-less
-   file's id is **not portable**: the portable KB is one whose ids are pinned
-   (`pyrite ids pin`). A tool must not persist a derived id into any *other*
-   file (a link, a record under `.kb/`) unless that id is pinned in its own
-   file first.
-5. **Duplicates.** Two files with one id: the lexicographically first
-   KB-relative path holds the id, and the duplicate is reported loudly
+   that would change one reports it and stops. A rename carries the entry's
+   ledger with it as part of one write (one change set on a `landing: review`
+   KB). The order makes an interruption visible, never lossy: write the
+   ledger under the new id, move the entry file, then remove the old ledger.
+   Interrupted, it leaves a ledger with no entry, which `index health` reports;
+   it never loses one. A delete appends a `work_log` record with
+   `verdict: "deleted"` and keeps the ledger (git keeps the rest); a deleted
+   entry's ledger is not reported as an orphan.
+4. **A file with no `id:`** is identified by its path relative to the KB root,
+   without `.md`, with `/` separators (ADR-0042 decision 5), and is reported
+   as missing one. That is the contract, and a path id in a subfolder contains
+   `/` (`posts/intro`), which 4.2 allows. Pyrite's code still derives a title
+   slug here (`kb/design.md`, "Where the code does not match yet"); this is a
+   **known gap in Pyrite, to close in 0.28** (#2579), and the format
+   does not adopt it. Until the switch ships, an id-less file's id is **not
+   portable**: the portable KB is one whose ids are pinned (`pyrite ids pin`).
+   A tool must not persist a derived id into any *other* file (a link, a
+   ledger under `.kb/meta/`) unless that id is pinned in its own file first.
+5. **Duplicates.** Two files with one id: the file whose KB-relative path
+   (`/` separators, as written on disk, no Unicode normalisation) sorts first
+   by its UTF-8 bytes holds the id, and the duplicate is reported loudly
    (ADR-0038, decided 2026-09-26). A read by a duplicated id never silently
    picks one without the report.
 
@@ -326,13 +509,15 @@ format version (decision 7) and is not proposed. Moving a declared
 1. **`type:` is an exact string.** `timeline_event` and `timeline-event` are
    two types. No tool normalises a type name on read, on write or on
    conversion, except by a command whose stated purpose is to rename a type,
-   in its own commit.
+   as one change of its own.
 2. **A missing `type:`** reads as `note` and is reported.
 3. **A type `kb.yaml` does not declare** is read, indexed and reported. It is
    never a reason to refuse a read. A filter on a type name that matches
-   nothing declared and nothing on disk says so; it is not an empty success.
-4. **Aliases, when added, are declared in `kb.yaml`** on the type they point
-   to, are additive, and rewrite no file (ADR-0045 decision 8).
+   nothing declared and nothing on disk says so; it is not an empty success
+   (#2576).
+4. **Type-name aliases, when added (#59), are declared in `kb.yaml`** on the
+   type they point to, are additive, and rewrite no file, as field aliases
+   already are (ADR-0045 decision 8).
 
 ### 6. Writes by any tool
 
@@ -342,14 +527,21 @@ writer, in the form another tool can be tested on:
 1. A one-field change produces a diff of that field's lines.
 2. A change that is already true writes nothing.
 3. **Opening is not writing.** Registering, indexing, searching and reading a
-   KB leave `git status` clean, `.kb/` included.
+   KB leave `git status` clean, `.kb/meta/` included.
 4. **Strictness is opt-in.** A tool does not refuse a write only because the
    file or the KB carries a key the schema does not declare. A KB may ask for
    that in `kb.yaml`; it is never the default.
 5. A value's spelling is not changed as a side effect: a number stays a number
    (`priority: 7` is not rewritten as a label), a list stays the list it was.
-6. **Recording metadata is not editing content.** A write of declared
-   metadata to `.kb/` leaves the entry file byte-identical.
+6. **Recording meta is not editing content.** Appending a meta record leaves
+   the entry file byte-identical.
+7. **A write with both parts orders them.** Where one operation changes
+   content and records meta about it (a review verdict moves `status` and
+   records the review), the content write is judged and made first and the
+   record is appended only after it succeeds, as one write (one change set on
+   a `landing: review` KB). Interrupted between the two, the content change
+   stands without its record; a record never stands without its content
+   change, and a lost compare-and-set records nothing.
 
 ### 7. `kb.yaml` and the format version
 
@@ -359,29 +551,31 @@ writer, in the form another tool can be tested on:
 2. **The version key is top-level `version:`, an integer.** Absent means 1.
    `schema_version` keeps its present meaning, the KB author's own revision
    counter, and is not the format version. A type's own `version:` (entry
-   migrations) is unchanged. The spec page says which is which.
+   migrations) is unchanged. `meta_format_version` (3a.10) is the meta
+   layout's. The spec page says which is which.
 3. **Additive changes do not bump the version.** A new optional top-level key,
    type key or field key is format 1 as long as a reader that ignores it still
    reads every entry correctly. Unknown keys are ignored on read, **preserved
-   on rewrite**, and reported once by `index health`, not on every command.
-   The metadata declaration (3a.1) is such a key.
+   on rewrite**, and reported once by `index health`, not on every command
+   (#2574). The meta declaration (3a.1) is such a key.
 4. **The version is bumped only when an older reader would misread the
    files.** Moving a content key, changing how an id or type is determined,
    or changing the meaning of an existing key are bumps.
-5. **A reader that meets a higher version than it knows refuses, clearly, for
-   reads and writes alike.** Nothing is read, nothing is written, and the
-   refusal names the version found, the highest version this tool reads, and
-   the release that reads it. Reading "the subset it understands" is rejected:
+5. **A reader that meets a version it does not know refuses, clearly, for
+   reads and writes alike.** That is a higher integer, or a `version:` that is
+   not a positive integer (`"1.0"`, `1.5`, `true`, `0`). Nothing is read,
+   nothing is written, and the refusal names the value found and the highest
+   version this tool reads. Reading "the subset it understands" is rejected:
    under rule 4 a higher version means exactly that the subset would be
    misread, and a partial read that looks complete is the failure this ADR
    exists to prevent. Because additive keys never bump the version, refusals
-   stay rare. **In Pyrite this arrives in two steps:** 0.27.2 warns on a
-   `version:` above 1, naming 0.28 as the release that refuses; 0.28 refuses.
+   stay rare. **In Pyrite this arrives in two steps:** 0.27.2 warns, naming
+   0.28 as the release that refuses (#2572); 0.28 refuses (#2573).
 6. **Field type names are a closed, documented list** (`text`, `number`,
    `date`, `datetime`, `checkbox`, `select`, `multi-select`, `object-ref`,
-   `list`, `tags`). A name outside it is read as `text` and reported. A tool
-   may accept synonyms on read; it writes only listed names into a format-1
-   `kb.yaml`.
+   `list`, `tags`, `object`). A name outside it is read as `text` and reported
+   (#2575). A tool may accept synonyms on read; it writes only listed names
+   into a format-1 `kb.yaml`.
 7. **`kb.yaml` is the author's file.** A tool that edits it changes the keys it
    was asked to change and keeps the rest (Pyrite's `_save_kb_yaml` keeps
    unknown keys; it re-serialises the document, which is a known gap against
@@ -390,7 +584,9 @@ writer, in the form another tool can be tested on:
 8. **`read_only`.** The operator's registry flag is the rule
    (`knowledge_bases[].read_only`, enforced by `KBConfig.refuse_writes`). A
    `read_only: true` in `kb.yaml` is the author's request and may only add a
-   restriction: a KB is read-only if either says so.
+   restriction: a KB is read-only if either says so. Pyrite reads only the
+   registry's flag today (`pyrite/config.py:89`); honouring the `kb.yaml` key
+   is #2577.
 
 Other additive ideas (a `state_machine` per type, which Pyrite already reads;
 protocol bindings; id templates; declared inverse relations; orient profiles)
@@ -400,48 +596,62 @@ own ticket, when Pyrite has a use for it.
 ### 8. The conformance suite is the mechanism
 
 1. **Fixture KBs.** A directory of small KBs, each with a manifest of expected
-   results as plain JSON and YAML. No fixture contains real names or real
-   reporting; they are synthetic. The set, at minimum:
+   results as plain JSON. No fixture contains real names or real reporting;
+   they are synthetic. The set, at minimum:
    - `hand-written`: no `kb.yaml`, files made in an editor;
    - `typed`: a `kb.yaml` with declared types, links, sources, claims;
    - `hugo-shaped`: dated ids (`2026-01-01--slug`), `_index.md`, sources in
      frontmatter, as a published timeline KB is laid out;
-   - `spellings`: BOM, CRLF, comments, quoting styles, anchors and merge keys
-     (seeded from `tests/fixtures/roundtrip/`);
-   - `identity`: id differs from filename, id-less files, duplicate ids;
+   - `spellings`: BOM, CRLF, comments, quoting styles, YAML 1.1/1.2
+     differences, anchors and merge keys (seeded from
+     `tests/fixtures/roundtrip/`);
+   - `identity`: id differs from filename, id-less files, ids with `/`,
+     duplicate ids;
    - `types`: `_` and `-` type names side by side, a missing type, an
      undeclared type;
    - `kb-yaml`: unknown keys, an unknown field type, no version, `version: 1`,
-     `version: 2`, a metadata declaration;
-   - `metadata`: a populated `.kb/records/` and `.kb/state/`, another tool's
-     subdirectory under `.kb/`, and entries that also carry legacy automation
-     keys in frontmatter.
+     `version: 2`, `version: "1.0"`, a meta declaration with sub-keys, a
+     declaration naming a never-meta key;
+   - `meta`: a populated `.kb/meta/`, a file elsewhere under `.kb/`, split
+     sources and claims, an orphaned record, and entries that also carry
+     legacy automation keys in frontmatter.
 2. **Levels.** A tool states the level it passes.
-   - **L0 Read.** For every file: the id, the type, the frontmatter mapping as
-     written, the body's bytes, the links. Refusals match the manifest.
-     **Every fixture is also read with its `.kb/` deleted, and the content
-     answers are equal**: that is the invariant of decision 1 as a test.
+   - **L0 Read.** For every entry file: the id, the type, the frontmatter
+     mapping (as the manifest records it under decision 2's YAML reading), the
+     body's bytes, the links. Refusals match the manifest, where a case marked
+     "may refuse" passes either way. **Every fixture is also read with
+     `.kb/meta/` deleted, and the content answers are equal**: decision 1's
+     invariant as a test. **No fixture's declaration names a never-meta key
+     whole**, and the `kb-yaml` fixture's one that does is refused.
    - **L1 Open.** Register, index, list, search and read every fixture, with
-     `.kb/` present and with it absent; `git status` is clean afterwards,
+     `.kb/meta/` present and with it absent; `git status` is clean afterwards,
      including `kb.yaml` and `.kb/`, and nothing reports an error for the
      missing directory.
    - **L2 Write.** A table of operations (set, append, remove, unset, replace
-     body, rename, delete, record metadata), each with the exact expected
-     bytes afterwards, in the entry file and under `.kb/`. Create is compared
-     by re-reading, not by bytes: create is the one place a tool chooses
-     spelling (ADR-0042 decision 13).
+     body, rename, delete, record meta), each with the expected state
+     afterwards. Entry files are compared by bytes. The adapter's `apply`
+     takes a fixed clock and actor; under them, ledger lines are compared by
+     bytes too. A tool that cannot fix its clock or actor declares so, and its
+     ledger lines and any stamped timestamp line are compared by parsed value
+     with `id`, `ts` and `author` masked. Create is compared by re-reading, not
+     by bytes: create is the one place a tool chooses spelling (ADR-0042
+     decision 13).
    - **L3 Round trip.** Tool A applies the L2 table; tool B then passes L0 and
      L1 on the result, and the reverse.
 3. **The outside-reader check.** A reader of about fifty lines that knows only
    "split the frontmatter, parse YAML" extracts the contract keys from every
-   file. Its output is recorded before and after each tool opens, writes to,
-   upgrades or converts a fixture. The two must be equal for every file the
-   operation did not name, and for a metadata conversion equal on every
-   content key. This stands in for every site generator and script the
-   project will never see, and it is the check the migration described in
-   Context would have failed.
+   entry file. It parses with PyYAML's `safe_load`, the YAML 1.1 reader most
+   scripts use, and it is its own script with that one dependency, run in the
+   same CI job as the runner, not part of the stdlib-only runner. Its output is
+   recorded before and after each tool opens, writes to, upgrades or converts
+   a fixture. The two must be equal for every file the operation did not name,
+   and, for a meta conversion, equal on every key that is not declared meta.
+   This stands in for every site generator and script the project will never
+   see, and it is the check a migration that moved content out of frontmatter
+   would have failed.
 4. **How a tool is run.** The runner is one stdlib-only Python script that
-   imports nothing from Pyrite. It drives a tool through a small adapter, an
+   imports nothing from Pyrite and parses no YAML: it compares the adapter's
+   JSON with the manifests' JSON. It drives a tool through a small adapter, an
    executable that answers `read`, `list`, `open` and `apply` with JSON on
    stdout. Pyrite's adapter wraps its CLI and lives beside the fixtures. A
    second implementation writes its own. The runner compares answers with the
@@ -449,19 +659,23 @@ own ticket, when Pyrite has a use for it.
 5. **Known gaps are a shrinking list.** Each adapter may ship a list of
    fixture cases it does not pass yet, each with an issue number. The list may
    only shrink (ADR-0054's rule). Pyrite's starts with the id-less cases
-   (decision 4.4), the read-defaults cases until #2402 slice 2 lands, and the
-   metadata cases until phase 1 (3a.5) lands.
+   (decision 4.4), the ids-with-`/` cases (4.2), the read-defaults cases until
+   #2402 slice 2 lands, and the meta cases until phase 1 (3a.7) lands.
 6. **Where it lives.** In this repository, under `conformance/`, named for the
    format rather than for Pyrite, and run in CI on every pull request at L0 to
    L2 for Pyrite. The fixtures and runner carry no Pyrite dependency, so the
    directory can become its own repository when a second implementation needs
    to vendor it. L3 runs wherever two conforming tools are installed; it is not
    a gate on Pyrite's pull requests.
-7. **Metadata vectors are part of the same suite.** The `.kb/` cases (id to
-   filename, record lines to parsed records, records to rebuilt values, move
-   and inline round trips) are language-neutral data files under
-   `conformance/records/`, run through the same adapter. They are written once
-   and shared; no tool keeps a private copy of the rules.
+7. **Meta vectors are part of the same suite.** The `.kb/meta/` cases are
+   language-neutral JSON files of `{input, expected}` under
+   `conformance/meta/`, one directory per class: `filename/` (id to ledger
+   name, both forms, 180 and 181 bytes, `%` and `/`, non-ASCII), `parse/`
+   (ledger lines to records, blank and malformed lines skipped), `rebuild/`
+   (records to field values, ordering, orphans), `convert/` (frontmatter and
+   declarations to records, untouched keys byte-identical) and `inline/`
+   (move-then-inline round trips). They are written once and shared; no tool
+   keeps a private copy of the rules.
 8. **A format change is a fixture change first.** A pull request that changes
    what Pyrite reads or writes on disk changes a manifest in the same pull
    request, and the manifests are protected goldens (`tests/pins_surface.py`,
@@ -471,22 +685,22 @@ own ticket, when Pyrite has a use for it.
 
 Taken by the maintainer on 2026-12-17 and written into the decisions above:
 
-1. **Content in the file, metadata beside it** (correction of 2026-12-17,
+1. **Content in the file, meta beside it** (correction of 2026-12-17,
    replacing the earlier "entry file canonical; an opt-in second format for
    heavy KBs"). The split is the design rule for every KB; Pyrite's own
-   automation writes new metadata beside the file; which fields are metadata
-   is declared; the rollout is read support, then writers, then conversion;
+   automation writes new meta beside the file; which fields are meta is
+   declared; the rollout is read support, then writers, then conversion;
    existing files are not rewritten by an upgrade (decisions 1, 3, 3a).
 2. **`sources`** cited by the text are content; verification records about
-   them are metadata (decision 2).
-3. **Versioning metadata is ordinary git.** "If you want that metadata
-   versioned keep the sidecar in git, if not gitignore it." Pyrite has no
-   setting for it and works either way; the layout makes the choice one
-   `.gitignore` line (decision 3.2, 3.3).
+   them are meta (decisions 2 and 3a.3).
+3. **Versioning meta is ordinary git.** "If you want that metadata versioned
+   keep the sidecar in git, if not gitignore it." Pyrite has no setting for it
+   and works either way; the choice is one `.gitignore` line for `.kb/meta/`
+   (decision 3.3).
 4. **The version key** is top-level `version`. `schema_version` keeps its
    current meaning (decision 7.2).
-5. **A higher version** is refused for both reads and writes: a warning in
-   0.27.2, the refusal in 0.28 (decision 7.5).
+5. **A version the reader does not know** is refused for both reads and
+   writes: a warning in 0.27.2, the refusal in 0.28 (decision 7.5).
 6. **Id-less files.** The contract states ADR-0042's path rule; today's
    title-slug behaviour is a known gap in Pyrite, to close in 0.28 (decision
    4.4).
@@ -494,72 +708,154 @@ Taken by the maintainer on 2026-12-17 and written into the decisions above:
    dependency (decision 8.6).
 
 Recorded 2026-12-17, the maintainer answering "as recommended" on each
-conflict with an accepted ADR, a proposed ADR or merged behaviour. Line
-numbers were read on `dev` at `4c0f57c3`.
+conflict with an accepted ADR, a proposed ADR or merged behaviour, and revised
+the same day by his decisions on the cold read (16 to 19). Line numbers were
+read on `dev` at `4c0f57c3`.
 
-8. **Review records are metadata under `.kb/records/`**, for software-kb and
-   core QA reviews alike. This supersedes the in-file `reviews` list of
-   ADR-0029's 2026-12-14 amendment
+8. **Review records are meta records** (kind `review`) under `.kb/meta/`, for
+   software-kb and core QA reviews alike. This supersedes the in-file
+   `reviews` list of ADR-0029's 2026-12-14 amendment
    (`kb/adrs/0029-libraries-kb-lifecycles-and-runtime-state.md:276-305`), and
    #2373's one entry file per review (decided 2026-12-15); ADR-0029 gets a
    dated note. The amendment's aim, a review that survives a clone, holds
-   whenever `.kb/records/` is committed, which a team that wants reviews
+   whenever `.kb/meta/` is committed, which a team that wants reviews
    versioned does. The in-file status a reader sees is the item's own
    `status`, which a verdict moves and which stays content. Writing a review
    no longer changes the reviewed file, which removes #2373's stale-hash
-   problem. A verdict is two files in one commit: the status change, judged
-   by the compare-and-set, then the record, written only after the
-   compare-and-set is won. #2474 is reworked against #2570. Rejected: a second
-   short review key in frontmatter (it duplicates `status`), and keeping the
-   amendment (the bloat this ADR exists to stop).
+   problem. A verdict follows decision 6.7: the status change, judged by the
+   compare-and-set, then the record, appended only after the compare-and-set
+   is won. Rejected: a second short review key in frontmatter (it duplicates
+   `status`), and keeping the amendment (the bloat this ADR exists to stop).
+   **The rollout runs one way:** #2570 builds the shared record writer;
+   #2474 (software-kb reviews) and #2373 (core QA reviews) are reworked to
+   write through it and depend on #2570, not the reverse. **#2362**
+   (milestone 0.27.1: reviews lost on clone) therefore closes with #2570's
+   review slice, not in 0.27.1; this is said on #2362. To close it sooner,
+   #2570 could ship its review writer as its first slice, right after #2569 in
+   0.28; whether to is the maintainer's call.
 9. **ADR-0041 decision 5 and `kb/design.md` principle 5 are amended** in the
-   pull request that accepts this ADR, with a dated note: Pyrite keeps no
-   record outside a file of *what is in it*; records *about* it live under
-   `.kb/`, never the only copy of content, and the index is never the
-   tiebreaker (`kb/adrs/0041-a-kb-is-files-any-tool-can-use-pyrite-is-additive.md:103-105`;
-   `kb/design.md:47-50`). Phase 2 waits for it.
-10. **The task protocol's bookkeeping is metadata and moves in phase 2**
-    (#2570): `status_change_log` (`pyrite/services/task_service.py:317`,
-    `:1776-1792`), `evidence` (`:1506-1509`, `:1566`) and checkpoint text,
-    today appended to the body (`:1486-1493`), to `.kb/records/`;
-    `agent_context` (`:1495-1505`) and `assigned_at`
-    (`pyrite/models/protocols.py:22-30`) to `.kb/state/`. Existing tasks keep
-    theirs in the file until converted (3a.3).
-11. **`status` and `assignee` stay in the file; only lease bookkeeping
-    moves.** `claim_entry` (`pyrite/services/kb_service.py:5021`) judges its
-    compare-and-set on the file's bytes, which is how two clones see one claim
-    through git. Lease bookkeeping (`assigned_at`, any expiry) goes to
-    `.kb/state/`. Moving the lease itself waits for ADR-0029's state registry
-    (#1487).
-12. **ADR-0047 is amended before its acceptance.** A claim's assertion (`id`,
-    `type`, `value`, `qualifier`, `span`, `url`) and a correction's published
-    text (`date`, `was`, `now`, `why`) are content. `outcome`, `checked`,
-    `read`, `found_by` and `verified_by` are metadata under `.kb/records/`,
-    keyed by entry and claim id
+   pull request that accepts this ADR, with a dated note. The amended
+   principle keeps both halves: "Pyrite keeps no record outside the KB's files
+   about what is in an entry or who wrote it. Records about an entry,
+   including who did what to it (a review, a transition, a check), are meta
+   records under `.kb/meta/`, which are KB files; they are never the only copy
+   of content, and the index is never the tiebreaker." Authorship that is
+   content (a byline, `author`, `provenance` a person wrote) stays in the
+   entry file (`kb/adrs/0041-a-kb-is-files-any-tool-can-use-pyrite-is-additive.md:103-105`;
+   `kb/design.md:47-50`). The standard
+   `kb/standards/pyrite-is-a-guest-in-state-it-does-not-own.md` (property 1,
+   "record nothing outside it") gets a dated note in the same pull request:
+   `.kb/meta/` holds records about entries in the KB's own format, and Pyrite
+   never consults one to decide what a file holds or who owns an entry in a
+   host file. Principle 4 needs no amendment: derived values stay in the index
+   (decision 1). Phase 2 waits for the amendment.
+10. **The task protocol's bookkeeping is meta and moves in phase 2** (#2570):
+    `status_change_log` (`pyrite/services/task_service.py:317`,
+    `:1776-1792`), `evidence` (`:1506-1509`, `:1566`), checkpoint text, today
+    appended to the body (`:1486-1493`), and `agent_context` (`:1495-1505`),
+    each as `work_log` records under `.kb/meta/`. Existing tasks keep theirs
+    in the file until converted (3a.6). Reads follow 3a.8.
+11. **`status`, `assignee` and `assigned_at` stay in the file; lease state
+    stays in the database** (revised by decision 19). `claim_entry`
+    (`pyrite/services/kb_service.py:5021`) judges its compare-and-set on the
+    file's bytes, which is how two clones see one claim through git.
+    `assigned_at` is part of that claim, read by the Assignable index column
+    and `find assigned` (`pyrite/models/protocols.py:22-30`). Lease expiry and
+    renewal are runtime state: they live in the database's state tables
+    (ADR-0029 §4, #1487), never in a file and never under `.kb/`.
+12. **ADR-0047 is amended before its acceptance** (replaced by decision 17's
+    wording). A claim's assertion (`id`, `type`, `value`, `qualifier`, `span`,
+    `url`) and a correction's published text (`date`, `was`, `now`, `why`)
+    are content and always stay. `outcome`, `checked`, `read`, `found_by` and
+    `verified_by` may be split out as sub-keys (3a.3), keyed by the claim's or
+    correction's `id:` (3a.4)
     (`kb/adrs/0047-claims-are-content-pyrite-checks-them-deterministically-verifiers-are-callers.md:57-73`).
-    KBs that carry them in frontmatter keep them there until converted.
-13. **New QA assessments go to `.kb/records/`** in phase 2, not into new
-    `qa_assessment` entries (`pyrite/services/qa_service.py:758-826`;
+    **Absent meta is unknown, not false.** A KB that ignores `.kb/meta/`, or a
+    fresh clone without it, has unknown claim outcomes. ADR-0047's derived
+    verification level then reads as unknown, not `reported`; the
+    `status_exceeds_claims` rule does not fire and `qa fix` does not lower
+    `status` on unknown outcomes; and rule 5(a) (a verdict signed by the
+    finding's `found_by` is refused) refuses when `found_by` is unknown, since
+    it cannot show the signer is someone else. KBs that carry these keys in
+    frontmatter keep them there until converted. The amendment has its own
+    backlog item.
+13. **New QA assessments are meta records under `.kb/meta/`** in phase 2,
+    not new `qa_assessment` entries (`pyrite/services/qa_service.py:758-826`;
     `pyrite/models/core_types.py:328`). Existing `qa_assessment` entries are
     still read, and move only by conversion.
 14. **Timestamps stay where present; nothing new is recorded.** Core declares
-    `created_at` and `updated_at` metadata. Where a file carries one, it stays
-    and is stamped there as today (`pyrite/storage/entry_writer.py:101`;
-    ADR-0042 decision 7, unchanged); where it does not, Pyrite records nothing
-    and derives the time from git (principle 4).
-15. **`.kb/` has its own layout version**, separate from the format version.
-    An unknown layout is read as content only, with no metadata read or
-    written (3a.7). The declaration key is `metadata_fields`.
+    `created_at` and `updated_at` meta by default. Where a file carries one,
+    it stays and is stamped there as today (`pyrite/storage/entry_writer.py:101`;
+    ADR-0042 decision 7, unchanged); where it does not, Pyrite records
+    nothing and derives the time from git (principle 4). This is the stated
+    exception to 3a.6.
+15. **The meta layout has its own version**, separate from the format
+    version: `meta_format_version` in `kb.yaml`. An unknown layout is read as
+    content only, with no meta read or written (3a.10). The declaration key
+    is `meta_fields`.
+
+Taken by the maintainer on 2026-12-17 on the cold read's blocking findings:
+
+16. **Never-meta keys, and the author's line** (B1). `id`, `type`, `title`,
+    the body, `links`, `tags`, `date`, `status`, `summary`, `sources`,
+    `claims` and `corrections` can never be declared meta. Checked against
+    core and extension schemas, `aliases`, `assignee`, `lifecycle` and
+    `_schema_version` are added, each with its reason (3a.2). Beyond the list,
+    the KB author decides where the split between content and meta lives,
+    through `kb.yaml`; core and plugins give defaults and the author's
+    declaration governs. The conformance suite checks that no never-meta key
+    is declared meta. **The invariant:** the never-meta keys, and anything the
+    author has not declared meta, are always in the file (decision 1).
+17. **Splitting a field** (B2). Part of a field may be content that stays in
+    the file and part meta that goes to `.kb/meta/`: a source's citation
+    (`url`, `title`, publisher) stays, and its `verified`, `verified_by`,
+    `archive_url` and `confidence` may go. The KB author declares the split by
+    sub-key, `sources[].verified` (3a.3); the spelling is the field-path
+    syntax writes already use, so one parser reads both. Records are keyed to
+    the item they describe by a stable key, with a stated rule for an edited
+    or removed item (3a.4). A never-meta field is split only by sub-key; the
+    citation or assertion itself always stays. For claims: the assertion
+    stays; `outcome`, `checked`, `read`, `found_by` and `verified_by` may be
+    split out (decision 12 as rewritten).
+18. **Ids with `/`** (B3). The contract states ADR-0042 decision 5's rule
+    (4.2). Today's `_validate_entry_id` is a known gap, treated as the id-less
+    files are, with a ticket.
+19. **No state directory** (B4). Leases and task-runtime state stay in the
+    database (ADR-0029 §4 holds), and derived values are recomputed into the
+    index (principle 4 holds). `.kb/` holds meta records only, so the commit
+    or ignore choice is about one directory, `.kb/meta/`. Decision 11 is
+    revised to match.
 
 Already consistent, no decision needed: the URL checker's results are in a
 cache file (`url_checker.py:270-300`); the software-kb `work_log` type
 (`pyrite/cli/init_command.py:213`) is a session note a person writes, its own
 entry, and stays content.
 
-Bounded reads (ADR-0034) of declared metadata are #2568, which uses the same
-`metadata_fields` declaration. Once metadata is under `.kb/` an omitted
-metadata key is the default shape of a bounded read (3.6), so #2568 matters
-most for the legacy keys still in frontmatter.
+Bounded reads (ADR-0034) of declared meta are #2568, which uses the same
+`meta_fields` declaration and leaves out only what the KB's own `kb.yaml`
+declares (3a.8). Once meta is under `.kb/meta/`, an omitted meta key is the
+default shape of a bounded read (3.6), so #2568 matters most for the legacy
+keys still in frontmatter.
+
+## Tickets
+
+Each behaviour change or report this ADR names has its own ticket, linked to
+#2565:
+
+- Rollout: #2569 (phase 1, read, 0.28), #2570 (phase 2, writers, 0.29),
+  #2571 (phase 3, conversion, 0.29); #2568 (bounded reads of declared meta).
+- `version:` (7.5): the 0.27.2 warning #2572 and the 0.28 refusal #2573.
+- Reports: unknown `kb.yaml` keys (7.3) #2574, unknown field types (7.6)
+  #2575, a type filter that matches nothing (5.3) #2576; `read_only` in
+  `kb.yaml` (7.8) #2577.
+- Ids: `/` in ids (4.2) #2578, and the switch to path ids for id-less files
+  (4.4) #2579.
+- Conformance: L0 and the first fixtures (backlog item
+  `format-conformance-suite-fixtures-runner-pyrite-s-adapter-and-the-read-level-l0`),
+  L1 #2580, L2 #2581, L3 #2582, and the outside-reader check #2583.
+- ADR-0047's amendment (recorded decisions 12 and 17): backlog item
+  `adr-0047-is-amended-claim-check-keys-may-be-split-out-as-meta-adr-0055`.
+
 
 ## Acceptance
 
@@ -568,29 +864,33 @@ Written as the passage the docs will carry; its claims are the suite's levels.
 > **Your KB files are a stable format**
 >
 > A KB is a folder of Markdown files. What you write about an entry is in its
-> own file: its id, its type, its text, its links, the sources it cites. Any
-> tool that reads frontmatter can read a KB. What Pyrite's automation records
-> about an entry (work logs, checks, reviews, timestamps) goes in `.kb/`
-> beside your entries, not into your files. Commit `.kb/` if you want those
-> records versioned and shared; add it to `.gitignore` if you do not. Delete
-> it and you lose those records, never an entry. Open a KB with Pyrite and
-> `git status` is clean. Upgrade Pyrite and your files do not change. If a KB
-> was written in a newer format than your Pyrite reads, Pyrite says so and
-> touches nothing.
+> own file: its id, its type, its text, its links, the sources it cites, the
+> claims it makes. Any tool that reads frontmatter can read a KB. What
+> Pyrite's automation records about an entry (work logs, checks, reviews) goes
+> in `.kb/meta/` beside your entries, not into your files. Commit `.kb/meta/`
+> if you want those records versioned and shared; add it to `.gitignore` if
+> you do not. Delete it and you lose those records, never an entry. You decide
+> which fields count as meta in `kb.yaml`; a title, a status or a source's
+> citation never does. Open a KB with Pyrite and `git status` is clean.
+> Upgrade Pyrite and your files do not change. If a KB was written in a newer
+> format than your Pyrite reads, Pyrite says so and touches nothing.
 
 1. Every fixture KB passes L0, L1 and L2 for Pyrite in CI.
-2. Every fixture's L0 content answers are equal with `.kb/` present and with it
-   deleted, and L1 passes with `.kb/` absent without an error.
-3. The outside-reader check is equal before and after every operation in the
+2. Every fixture's L0 content answers are equal with `.kb/meta/` present and
+   with it deleted, and L1 passes with `.kb/meta/` absent without an error.
+3. A `kb.yaml` that declares a never-meta key whole is refused, naming the
+   key; one that declares `sources[].verified` reads, and a conversion moves
+   only that sub-key.
+4. The outside-reader check is equal before and after every operation in the
    L2 table, and across an upgrade from the oldest fixture in
    `tests/fixtures/user-kbs/`.
-4. A `kb.yaml` with `version: 2` is refused with the message of decision 7.5;
-   one with unknown keys is read, reported once, and survives
-   `kb schema add-type` with those keys intact.
-5. After phase 2, a task transition, a review and a QA check on an entry whose
+5. A `kb.yaml` with `version: 2` or `version: "1.0"` is refused with the
+   message of decision 7.5; one with unknown keys is read, reported once, and
+   survives `kb schema add-type` with those keys intact.
+6. After phase 2, a task transition, a review and a QA check on an entry whose
    file carries none of their keys leave that file byte-identical.
-6. `docs/kb-format.md` exists, and every example in it is a fixture.
-7. A second implementation can run the suite from the directory alone.
+7. `docs/kb-format.md` exists, and every example in it is a fixture.
+8. A second implementation can run the suite from the directory alone.
 
 ## Consequences
 
@@ -600,35 +900,41 @@ Written as the passage the docs will carry; its claims are the suite's levels.
 - **Entry files stop growing with machine records** once phase 2 ships, for
   new records; existing records move when the owner converts.
 - **Diffs read as edits.** A status change or a review is a one-line change in
-  the entry and an append under `.kb/`, not a timestamped block in the
-  author's file. Concurrent appends land in separate record files.
+  the entry and an append to its ledger, not a timestamped block in the
+  author's file. Appends for different entries land in different files.
 - **Publishing keeps working.** A generator that reads frontmatter reads the
   same content keys after any conforming tool has touched the KB, and has no
   machine keys to skip. The outside-reader check is the test.
-- **Versioning records is the owner's git choice**, and Pyrite must be correct
-  for both answers. Every reader of metadata tolerates its absence.
+- **Versioning meta is the owner's git choice**, and Pyrite must be correct
+  for both answers. Every reader of meta tolerates its absence, and treats
+  absent meta as unknown.
 - **Pyrite becomes a writer of files beside entries.** That needs the
   ADR-0041 decision-5 amendment, which travels with this ADR's acceptance
   (recorded decision 9), and moves review records out of frontmatter
   (recorded decision 8).
 - **Accepted and open work changes course:** ADR-0029's 2026-12-14 amendment
-  gets a dated note, #2474 is reworked against #2570, #2373's placement moves
-  to `.kb/records/`, and ADR-0047 is amended before its acceptance.
-- **One behaviour change in Pyrite now:** a top-level `version:` above 1 in
-  `kb.yaml` is refused where it is ignored today. It warns in 0.27.2, naming
-  0.28 as the release that refuses.
+  gets a dated note, #2474 and #2373 are reworked against #2570, #2362 closes
+  with #2570 rather than in 0.27.1, and ADR-0047 is amended before its
+  acceptance.
+- **A read shape changes with a warning:** a task's moved bookkeeping is
+  mirrored at its old place for one release, marked deprecated (3a.8).
+- **Behaviour changes in Pyrite, each ticketed:** a `version:` Pyrite does not
+  know is refused where it is ignored today (warning in 0.27.2, refusal in
+  0.28); ids may contain `/`; an id-less file's id becomes its path.
 - **Reports appear where there was silence:** unknown `kb.yaml` keys, unknown
-  field types, an entry with a metadata key in both places.
+  field types, a type filter that matches nothing, an entry with a meta key in
+  both places, orphaned meta records.
 - **Format work gets slower on purpose.** A change to the on-disk format now
   needs a fixture, and a breaking one needs a version and an ADR.
-- **The id-less gap becomes visible** as a named known gap with an issue,
-  where today it is a line in "Where the code does not match yet".
+- **The id-less and `/` gaps become visible** as named known gaps with issues,
+  where today one is a line in "Where the code does not match yet" and the
+  other is not written down.
 - **Pyrite stops being the definition.** A bug in Pyrite that contradicts a
   manifest is a bug in Pyrite.
-- **Cost:** the suite is new code to keep (a runner, an adapter, eight fixture
-  KBs); the `.kb/` layout needs a spec, vectors, a reader and, later, writers
-  and a conversion command with its inverse; a rename and a delete must carry
-  an entry's records with it.
+- **Cost:** the suite is new code to keep (a runner, an adapter, an
+  outside-reader script, eight fixture KBs); the `.kb/meta/` layout needs a
+  spec, vectors, a reader and, later, writers and a conversion command with
+  its inverse; a rename and a delete must carry an entry's ledger with them.
 
 ## Alternatives considered
 
@@ -639,17 +945,30 @@ Written as the passage the docs will carry; its claims are the suite's levels.
   Rejected by the maintainer's correction: the bloat comes from automation,
   which every KB Pyrite works on has, and a split that most KBs never adopt
   leaves Pyrite's own writers putting records into files by default.
-- **Move content to a sidecar too (records canonical for `sources`,
-  `claims`, `links`).** Rejected. Every reader that is not the tool that
-  wrote the sidecar loses the content: a site generator renders a piece with
-  no sources, `grep` and the repository's web view see an entry without its
-  evidence. That is the migration in Context.
-- **Infer metadata from a value's shape** (any list of dated mappings is a
-  log). Rejected: ADR-0041 refused "a marker inferred from an entry's shape",
-  and a person's own dated list is content.
-- **A Pyrite setting for whether metadata is versioned.** Rejected: git
-  already answers it with one `.gitignore` line, and a second switch could
-  disagree with it.
+- **Move content to a sidecar too (meta canonical for `sources`, `claims`,
+  `links`).** Rejected. Every reader that is not the tool that wrote the
+  sidecar loses the content: a site generator renders a piece with no
+  sources, `grep` and the repository's web view see an entry without its
+  evidence. That is the failure in Context.
+- **Let any field be declared meta, with no fixed list.** Rejected (recorded
+  decision 16): the invariant would then hold by definition, since a declared
+  field stops being content, and a declaration could move `status` or
+  `summary` out of every reader's sight.
+- **Declare sub-keys under a separate per-field key** (`meta_subkeys:
+  {sources: [verified]}`). Not taken: it is a second shape for one fact, and a
+  second path reading beside the one writes use.
+- **Key item records by position.** Rejected: reordering a list would move
+  every record to the wrong item. The position is kept only to order a
+  rebuild.
+- **A `.kb/state/` directory for lease and derived state.** Rejected (recorded
+  decision 19): leases are runtime state in the database (ADR-0029 §4), and
+  derived values belong to the index (principle 4).
+- **Infer meta from a value's shape** (any list of dated mappings is a log).
+  Rejected: ADR-0041 refused "a marker inferred from an entry's shape", and a
+  person's own dated list is content.
+- **A Pyrite setting for whether meta is versioned.** Rejected: git already
+  answers it with one `.gitignore` line, and a second switch could disagree
+  with it.
 - **Two formats and a one-way converter.** Rejected. It splits every
   downstream reader into before and after and makes rollback a restore from a
   tag. The conversion here has an inverse and moves no content.
@@ -664,7 +983,7 @@ Written as the passage the docs will carry; its claims are the suite's levels.
   single files with a warning). Rejected in decision 7.5 for the same reason
   as the subset read.
 - **Document the format and skip the suite.** Rejected. The format was already
-  described in ADRs 0038, 0041, 0042 and 0047; three id rules exist anyway.
+  described in ADRs 0038, 0041, 0042 and 0047; two id rules exist anyway.
 - **Put the suite in its own repository now.** Deferred. One repository keeps
   the fixture and the change that needs it in one pull request while there is
   one conforming implementation.

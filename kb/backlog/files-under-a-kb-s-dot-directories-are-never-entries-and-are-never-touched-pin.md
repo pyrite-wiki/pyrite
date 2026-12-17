@@ -22,11 +22,11 @@ links:
 ---
 
 - **Milestone:** 0.27.2. Good first issue.
-- **Depends on:** nothing. Feeds the `sidecar` conformance fixture (ADR-0055 decision 8.1).
+- **Depends on:** nothing. Feeds the `meta` conformance fixture (ADR-0055 decision 8.1).
 
 ## Problem
 
-Other tools keep their own files inside a KB's folder: an editor's `.obsidian/`, a tool's records under `.kb/`. Under ADR-0055, `.kb/` is also where metadata about entries lives (work logs, check and review records, lease state), Pyrite's included, and a KB owner may commit it or list it in `.gitignore`. Pyrite's entry scan skips any path with a dot-prefixed part (`pyrite/storage/entry_paths.py:10-20`, code at 250-271), which is right. But:
+Other tools keep their own files inside a KB's folder: an editor's `.obsidian/`, for example. Under ADR-0055, `.kb/meta/` is where meta records about entries live (work logs, check and review records), Pyrite's and any conforming tool's, and a KB owner may commit it or list it in `.gitignore`; the rest of `.kb/` is reserved and preserved. Pyrite's entry scan skips any path with a dot-prefixed part (`pyrite/storage/entry_paths.py:10-20`, code at 250-271), which is right. But:
 
 - nothing in `docs/` tells a tool author that a dot-directory is the safe place for their files;
 - no test asserts that those files survive what Pyrite does around them: `index build`, an update, `rename`, `delete`, `kb schema add-type`, `qa fix`.
@@ -38,9 +38,9 @@ Other tools keep their own files inside a KB's folder: an editor's `.obsidian/`,
 - [ ] One test builds a KB with `.kb/meta/some-entry.jsonl`, `.kb/notes.txt` and `.obsidian/app.json`, then runs index build and sync, an update, a rename and a delete of `some-entry`, and a schema edit. It asserts each dot-file is byte-identical, none is indexed, and `index health` reports none of them as stray or unreadable.
 - [ ] A second run of the same steps on the same KB with `.kb/` deleted (as after a fresh clone of a KB that ignores it) succeeds, reports no error, warning or lost content for the missing directory, and indexes the same entries.
 - [ ] The tests go through the CLI (medium size, real wiring).
-- [ ] `docs/kb-format.md` (or, until it exists, `docs/how-pyrite-edits-your-files.md`) gains a short section: what Pyrite skips (dot-prefixed parts, `_templates/`, `README.md`, non-`.md` files), that `.kb/` is the home for metadata about entries (content stays in the entry file; a file under `.kb/` is never the only copy of content), and that committing `.kb/` or ignoring it is the owner's choice, which Pyrite works with either way.
+- [ ] `docs/kb-format.md` (or, until it exists, `docs/how-pyrite-edits-your-files.md`) gains a short section: what Pyrite skips (dot-prefixed parts, `_templates/`, `README.md`, non-`.md` files), that `.kb/meta/` is the home for meta records about entries (content stays in the entry file; a meta record is never the only copy of content), and that committing `.kb/meta/` or ignoring it is the owner's one-line choice, which Pyrite works with either way.
 - [ ] If any step does touch a dot-file, the PR stops at the failing test and files the bug; it does not fix it in the same PR.
 
 ## Non-goals
 
-Reading or displaying anything under `.kb/`. Moving or deleting a tool's record when its entry is renamed or deleted: Pyrite does not know the tool's naming rule and leaves the file where it is. Pyrite's own metadata under `.kb/` (ADR-0055 decision 3a, phase 2) does not exist yet; when it does, its writes are confined to Pyrite's own subdirectories (`.kb/records/`, `.kb/state/`), and this test keeps pinning every other file under `.kb/`.
+Reading or displaying anything under `.kb/`. Moving or deleting a tool's record when its entry is renamed or deleted: Pyrite does not know the tool's naming rule and leaves the file where it is. Pyrite's own meta records under `.kb/meta/` (ADR-0055 decision 3a, phase 2, #2570) do not exist yet. When they do, a rename carries `some-entry`'s ledger and a delete appends a deletion record to it (ADR-0055 decision 4.3), so #2570 changes this test's expectation for `.kb/meta/some-entry.jsonl` only; every other file under `.kb/` stays pinned byte-identical.

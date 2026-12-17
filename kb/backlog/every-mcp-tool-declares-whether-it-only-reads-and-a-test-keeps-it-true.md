@@ -14,10 +14,7 @@ status: proposed
 priority: medium
 effort: M
 rank: 0
-links:
-- target: adr-0055
-  relation: related
-  kb: pyrite
+links: []
 ---
 
 - **Milestone:** 0.27.2. Help wanted.

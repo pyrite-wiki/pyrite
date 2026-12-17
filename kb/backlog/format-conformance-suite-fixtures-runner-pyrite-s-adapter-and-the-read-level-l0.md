@@ -37,12 +37,13 @@ Pyrite's file format is pinned only by tests that import Pyrite. `tests/test_rou
 - `conformance/adapters/pyrite`: wraps `pyrite get --format json` and `pyrite list-entries`, in a throwaway `HOME`.
 - `conformance/known-gaps/pyrite.txt`: `fixture/case  #issue`, shrink-only, registered with `scripts/check_ratchets_only_shrink.py`.
 
-First two fixtures in this item: `hand-written` (no `kb.yaml`) and `typed` (declared types, `links:`, `sources:`, a `claims:` list, and a small `.kb/` of metadata records beside the entries). The runner reads every fixture twice, as given and with `.kb/` deleted: ADR-0055's invariant is that deleting metadata loses records about entries, never entries. No fixture contains real names or real reporting.
+First two fixtures in this item: `hand-written` (no `kb.yaml`) and `typed` (declared types, `links:`, `sources:`, a `claims:` list, and a small `.kb/meta/` of meta records beside the entries). The runner reads every fixture twice, as given and with `.kb/meta/` deleted: ADR-0055's invariant is that the never-meta keys, and every key the KB has not declared meta, are always in the file. The runner also checks that no fixture's `meta_fields` names a never-meta key whole. Manifests are JSON and record the frontmatter mapping under ADR-0055 decision 2's YAML reading; the runner parses no YAML. A case a tool may refuse (an anchor, a merge key) is marked "may refuse" and passes either way. No fixture contains real names or real reporting.
 
 ## Acceptance
 
 - [ ] `python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0` passes on both fixtures, with any failing case on the known-gaps list beside an open issue number.
-- [ ] The L0 content answers for each fixture are equal with `.kb/` present and with it deleted; the runner reports the deleted-`.kb/` pass as its own case.
+- [ ] The L0 content answers for each fixture are equal with `.kb/meta/` present and with it deleted; the runner reports the deleted-`.kb/meta/` pass as its own case.
+- [ ] A fixture whose `kb.yaml` declares a never-meta key whole (`meta_fields: [status]`) fails the runner's declaration check (a red run on the PR).
 - [ ] The runner fails when an expected file is edited to a wrong id, type, key or body hash (a red run is shown on the PR; `scripts/verify-red.sh`).
 - [ ] `run.py` has no `import pyrite` and no third-party import (a test reads its AST).
 - [ ] A CI job `format-conformance` runs L0 on every pull request; it takes under a minute.
@@ -51,4 +52,4 @@ First two fixtures in this item: `hand-written` (no `kb.yaml`) and `typed` (decl
 
 ## Non-goals
 
-Levels L1 to L3 and the other six fixtures (separate items, after this one). No change to Pyrite's behaviour: a mismatch found here is filed as its own issue and listed as a known gap.
+Levels L1 (#2580, with the other six fixtures), L2 (#2581) and L3 (#2582), and the outside-reader check (#2583). No change to Pyrite's behaviour: a mismatch found here is filed as its own issue and listed as a known gap.
