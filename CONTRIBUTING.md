@@ -341,15 +341,15 @@ Nine things to know about an executable page:
    checks output asserts text only the real output carries.
 6. Example or fixture records (ADRs, decisions) cite only rationale that is
    actually recorded; anything else goes under "Open questions".
-7. An output block with no `expect-text` is still checked by readers: derive its
+7. An output block with no `expect-text` is still checked by the reviewer: derive its
    counts and lines from the page's state at that step (the fixtures and the
    steps above it), never write them by hand.
 8. A PR that changes how the runner matches (`scripts/run_tutorial.py`) runs every
    executable page and fixes the mismatches a stricter matcher reveals; `smoke` is
    advisory on PRs, so a green `gate` does not show them.
 9. A command that spends money (an agent loop) passes an explicit budget. A cron
-   example sets `PATH` and uses a lock that exists on macOS (`flock` does not ship
-   there).
+   example sets `PATH` and uses a lock that exists on macOS (the `flock` command does
+   not ship there).
 
 Use `-n 2`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
 each with its own databases and temp trees, and several worktrees doing that

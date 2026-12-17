@@ -294,7 +294,7 @@ Done means the whole theme, with evidence for every claim. Then, in order:
    content. Then `git push --force-with-lease`. Only your own branch, only
    before the PR is marked ready, and never once review has started. Skip
    this step if whoever dispatched you says not to rewrite or force-push.
-3. **Push**: run `scripts/pr-preflight` before pushing (ruff, changelog fragment, goldens, Python 3.11 scan, about a minute). In a cloud container, first run
+3. **Push**: run `scripts/pr-preflight` before pushing (ruff, changelog fragment, goldens, the pins layer, Python 3.11 scan, about a minute). In a cloud container, first run
    `python3 scripts/known_cloud_failures.py`, the reading path for
    `scripts/known-cloud-failures.json`. Compare exact test nodes; do not
    spend a task rediscovering a recorded cloud-only failure. Do not waive a
@@ -306,9 +306,10 @@ Done means the whole theme, with evidence for every claim. Then, in order:
    hook hands off to CI by itself when it cannot finish locally. If it still
    cannot pass for a reason unrelated to your change, say so on the PR and
    stop.
-4. **Report with the pushed SHA**, in the PR body, only after reading `gate` on
-   that SHA: a red `gate` is not a report. A fix round that edits a handler `dev`
-   has touched since your base merges `dev` first. `verify-red` grades against
+4. **Report with the pushed SHA**, in the PR body, after reading `gate` on that
+   SHA. If it is red, the report names the failing job and says whether your
+   change caused it (step 3 says when to stop instead). A fix round that edits a handler `dev`
+   has touched since your base should merge `dev` first. `verify-red` grades against
    `dev`, so it cannot show a new assertion inside an already-red test; paste
    that test's failing output against your previous head instead. Map each acceptance
    bullet (the issue's, the groom's, or your stated property) to the named
