@@ -14,6 +14,7 @@ here.
 
 from __future__ import annotations
 
+import json
 import shutil
 
 import pytest
@@ -29,6 +30,10 @@ from tests.test_mcp_tool_registry_is_scoped import (
     ADMIN_TOOLS_NAMING_KB_OUTSIDE_THE_CHECK,
     NESTED_KB_PATHS_FILTERED_BY_THE_HANDLER,
 )
+from tests.test_kb_walk_cli import FULL as CLI_FULL
+from tests.test_kb_walk_cli import GONE as CLI_GONE
+from tests.test_kb_walk_cli import _make_gone as _remake_gone
+from tests.test_kb_walk_cli import _run, cli_files, cli_world  # noqa: F401 (fixtures)
 
 GONE_SHAPES = ("missing", "file", "dangling-link")
 KB = "gone"
@@ -190,3 +195,137 @@ def test_rest_entries_batch_keeps_an_unknown_kb_a_plain_miss(world):
     response = _batch(config, "nope")
     assert response.status_code == 200, response.text
     assert response.json()["not_found"] == [{"entry_id": ENTRY, "kb_name": "nope"}]
+
+
+# ---------------------------------------------------------------------------
+# Round 3: the rest of the entry points that name a KB outside the walks.
+#
+# Each reaches the one resolver already (round 3's enumeration, in the PR
+# body); none had a test with a KB whose folder is gone, so none would have
+# failed had it stopped asking. The CLI walk (tests/test_kb_walk_cli.py) reads
+# `-k`/`--kb` and the KB parameter names; it never sees a KB inside a `kb:id`
+# spec, a `--batch` file's slot or a link spec's `target_kb`. The REST walk
+# (tests/test_kb_walk.py) covers the KB-scoped routes and the admin `/kbs/...`
+# routes; `POST /api/index/sync?kb=` and the merge-queue routes are neither.
+# ---------------------------------------------------------------------------
+
+
+def _unreadable_cli(result, tmp) -> None:
+    assert result.exit_code == 1, (result.exit_code, result.output)
+    assert '"error_code": "KB_UNREADABLE"' in result.output, result.output
+    assert "Traceback" not in result.output
+    assert str(tmp) not in result.output, result.output
+
+
+@pytest.mark.parametrize("shape", GONE_SHAPES)
+def test_cli_batch_read_answers_kb_unreadable_for_a_gone_kb_in_a_spec(
+    cli_world,  # noqa: F811 (the fixture imported above)
+    shape,
+):
+    """`batch-read KB:ID` names its KB inside the spec; each KB goes through
+    `require_kb` (`browse_commands.batch_read`)."""
+    gone = CLI_GONE[shape]
+    try:
+        result = _run("pyrite", ["batch-read", f"{gone}:hello", "--format", "json"])
+        _unreadable_cli(result, cli_world["tmp"])
+    finally:
+        _remake_gone(cli_world["tmp"] / gone, shape)
+
+
+@pytest.mark.parametrize("root", ["pyrite", "pyrite-read"])
+@pytest.mark.parametrize("shape", GONE_SHAPES)
+def test_cli_search_batch_answers_kb_unreadable_in_the_slot(
+    cli_world,  # noqa: F811 (the fixture imported above)
+    root,
+    shape,
+):
+    """A `--batch` slot names its KB under `kb`; each slot resolves it with
+    `require_kb`. The gone KB's slot is refused with KB_UNREADABLE, the
+    other slot is served, and the batch exits 3 (part done)."""
+    gone = CLI_GONE[shape]
+    batch = cli_world["tmp"] / f"batch-{root}-{shape}.json"
+    batch.write_text(
+        json.dumps([{"query": "hello", "kb": gone}, {"query": "hello", "kb": CLI_FULL}])
+    )
+    try:
+        result = _run(root, ["search", "--batch", str(batch), "--format", "json"])
+        assert result.exit_code == 3, (result.exit_code, result.output)
+        slots = json.loads(result.output)["searches"]
+        assert slots[0]["error_code"] == "KB_UNREADABLE", slots[0]
+        assert slots[0]["results"] == []
+        assert str(cli_world["tmp"]) not in json.dumps(slots[0])
+        assert slots[1].get("error_code") is None and slots[1]["count"] == 1, slots[1]
+    finally:
+        _remake_gone(cli_world["tmp"] / gone, shape)
+
+
+@pytest.mark.parametrize("shape", GONE_SHAPES)
+def test_cli_links_bulk_create_answers_kb_unreadable_for_a_gone_target_kb(
+    cli_world,  # noqa: F811 (the fixture imported above)
+    shape,
+):
+    """A link spec names its target KB under `target_kb`;
+    `KBService._checked_bulk_spec` asks `require_kb` for it. A gone target
+    refuses the call before any source is written."""
+    gone = CLI_GONE[shape]
+    source = cli_world["tmp"] / CLI_FULL
+    before = {p: p.read_bytes() for p in source.rglob("*.md")}
+    specs = cli_world["tmp"] / f"links-{shape}.yaml"
+    specs.write_text(f"- source: hello\n  target: hello\n  target_kb: {gone}\n")
+    try:
+        result = _run(
+            "pyrite", ["links", "bulk-create", str(specs), "-k", CLI_FULL, "--format", "json"]
+        )
+        _unreadable_cli(result, cli_world["tmp"])
+        assert {p: p.read_bytes() for p in source.rglob("*.md")} == before
+    finally:
+        _remake_gone(cli_world["tmp"] / gone, shape)
+
+
+def _rest_admin(config, method: str, url: str, **kwargs):
+    pytest.importorskip("fastapi")
+    from starlette.testclient import TestClient
+
+    from pyrite.server.api import create_app
+
+    with TestClient(create_app(config=config)) as client:
+        return client.request(method, url, **kwargs)
+
+
+#: The admin routes that name a KB in the query or body and resolve it inline
+#: (`authz.resolve_named_kb`), outside the REST walk's route set.
+ADMIN_ROUTES_OUTSIDE_THE_WALK = [
+    ("POST", f"/api/index/sync?kb={KB}&wait=true", {}),
+    ("POST", f"/api/index/sync?kb={KB}", {}),
+    ("GET", f"/api/admin/merge-queue?kb={KB}", {}),
+    ("GET", f"/api/admin/merge-queue/someone/diff?kb={KB}", {}),
+    ("POST", "/api/admin/merge-queue/someone/merge", {"json": {"kb": KB}}),
+    ("POST", "/api/admin/merge-queue/someone/reject", {"json": {"kb": KB}}),
+]
+
+
+@pytest.mark.parametrize("shape", GONE_SHAPES)
+@pytest.mark.parametrize(
+    ("method", "url", "kwargs"), ADMIN_ROUTES_OUTSIDE_THE_WALK, ids=lambda v: str(v)[:40]
+)
+def test_rest_admin_routes_outside_the_walk_answer_kb_unreadable(world, shape, method, url, kwargs):
+    _server, config, folder = world
+    _make_gone(folder, shape)
+    response = _rest_admin(config, method, url, **kwargs)
+    assert response.status_code == 500, response.text
+    assert response.json()["detail"]["code"] == "KB_UNREADABLE", response.text
+    assert str(folder) not in response.text
+    assert _rows(config) == [ENTRY]
+
+
+@pytest.mark.control(reason="an unknown KB on these routes was KB_NOT_FOUND before, and still is")
+@pytest.mark.parametrize(
+    ("method", "url", "kwargs"), ADMIN_ROUTES_OUTSIDE_THE_WALK, ids=lambda v: str(v)[:40]
+)
+def test_rest_admin_routes_outside_the_walk_keep_kb_not_found(world, method, url, kwargs):
+    _server, config, _folder = world
+    url = url.replace(f"kb={KB}", "kb=nope")
+    kwargs = {"json": {"kb": "nope"}} if kwargs else {}
+    response = _rest_admin(config, method, url, **kwargs)
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"]["code"] == "KB_NOT_FOUND", response.text
