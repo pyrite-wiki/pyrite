@@ -74,7 +74,15 @@ def project_fields(
     if not fields:
         return record
     keys = dict.fromkeys((*required, *fields, ENTRY_WARNINGS_KEY))
-    return {key: record[key] for key in keys if key in record}
+    out = {key: record[key] for key in keys if key in record}
+    if "derived" in record and isinstance(record["derived"], dict):
+        if "derived" in fields:
+            out["derived"] = record["derived"]
+        else:
+            projected_derived = {k: v for k, v in record["derived"].items() if k in keys}
+            if projected_derived:
+                out["derived"] = projected_derived
+    return out
 
 
 # --- The CLI search row (#54) -------------------------------------------------

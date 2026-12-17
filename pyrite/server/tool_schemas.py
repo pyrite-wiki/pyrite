@@ -128,7 +128,7 @@ READ_TOOLS = {
         },
     },
     "kb_get": {
-        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read.",
+        "description": "Get a specific entry by its ID. Returns the file's own fields (including body, metadata, and links). Keys absent from the file (such as type defaults or absent timestamps) are omitted from the top-level fields, and Pyrite's reading of defaults or normalized values is returned under `derived`. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read.",
         "inputSchema": {
             "type": "object",
             "properties": {

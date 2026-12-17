@@ -270,6 +270,8 @@ _INDEX_ONLY_KEYS = frozenset(
         # A read of a file its type does not fully load names the fields it
         # left out (ADR-0042 decision 8a); an update never writes it back.
         "load_problems",
+        # Derived defaults and normalized values (#2379); never written back.
+        "derived",
     }
 )
 

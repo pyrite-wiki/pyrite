@@ -2543,6 +2543,13 @@ text. Rich CLI tables also show type and status. (#1505)
 The type-specific tools (`task_*`, `sw_*` and the other plugin tools) return
 their own dicts, not index rows. (#1503)
 
+On a single-entry read (`kb_get`, `pyrite get`, `pyrite-read get`, REST
+`GET /api/entries/{id}`), any key the file does not carry (type defaults,
+absent `created_at`/`updated_at` timestamps) is omitted from the top-level
+fields; Pyrite's reading of defaults and normalized scalars (e.g. `tags: Foo`
+-> `["Foo"]`) is returned under `derived` (#2379). A `fields` projection keeps
+`derived` limited to the projected keys.
+
 ## Body truncation
 
 Entries with large bodies may come back chunked. When truncated, the
