@@ -36,6 +36,7 @@ from ..exceptions import (
     IndexSyncRecoveryHintError,
     KBNotFoundError,
     KBReadOnlyError,
+    KBUnreadableError,
     NotAGitRepoError,
     PyriteError,
     SchemaViolationError,
@@ -94,6 +95,7 @@ from ..utils.frontmatter import Frontmatter, NoFrontmatter, describe, split_fron
 from ..utils.kb_files import (
     KBFileOutsideRootError,
     KBFiles,
+    KBFoldersUnreadableError,
     config_roots,
     entries_for_caller,
     entry_for_caller,
@@ -1356,16 +1358,23 @@ class KBService:
             for kb in self.config.all_kbs()
             if readable_kbs is None or kb.name in readable_kbs
         ]
+        unreadable: KBUnreadableError | None = None
         for unindexed in (False, True):
             matches: list[tuple[str, dict[str, Any]]] = []
             for name in readable:
-                result = self._read_entry(entry_id, name, unindexed=unindexed)
+                try:
+                    result = self._read_entry(entry_id, name, unindexed=unindexed)
+                except KBUnreadableError as exc:
+                    unreadable = unreadable or exc
+                    continue
                 if result and (entry_type is None or result.get("entry_type") == entry_type):
                     matches.append((name, result))
             if len(matches) > 1:
                 raise AmbiguousEntryError(entry_id, [name for name, _ in matches])
             if matches:
                 return matches[0]
+        if unreadable is not None:
+            raise unreadable
         return None
 
     def _read_entry(
@@ -1485,15 +1494,19 @@ class KBService:
             except ValidationError:
                 pass
             else:
-                for c in repo._filename_candidates(entry_id):
+                for c in repo._filename_candidates(entry_id, unreadable=unreadable_folders):
                     if c != indexed and repo._lexically_inside(c):
                         yield c
             if scan:
                 yield from repo._files_holding(
-                    entry_id, skip=tried, only=self._files_the_index_may_miss(repo)
+                    entry_id,
+                    skip=tried,
+                    only=self._files_the_index_may_miss(repo),
+                    unreadable=unreadable_folders,
                 )
 
         unreadable: tuple[Path, Exception] | None = None
+        unreadable_folders: list[str] = []
         tried: set[Path] = set()
         for path in candidates():
             if path in tried:
@@ -1527,6 +1540,8 @@ class KBService:
                 return path, content_hash(raw), entry, problems
         if unreadable is not None:
             self._unreadable_entry_file(kb_config.name, entry_id, *unreadable)
+        if unreadable_folders:
+            raise KBFoldersUnreadableError(unreadable_folders)
         return None
 
     def _files_the_index_may_miss(self, repo: KBRepository) -> set[Path]:

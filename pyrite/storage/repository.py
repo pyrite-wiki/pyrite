@@ -41,7 +41,12 @@ from ..schema import CORE_TYPES, expand_subdirectory_template
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT
 from ..utils.frontmatter import Frontmatter, describe, split_frontmatter
-from ..utils.kb_files import KBFileReadOutsideRootError, KBFiles, KBPresenceUnknownError
+from ..utils.kb_files import (
+    KBFileReadOutsideRootError,
+    KBFiles,
+    KBFoldersUnreadableError,
+    KBPresenceUnknownError,
+)
 from ..utils.yaml import load_yaml
 from . import entry_paths
 from .entry_writer import (
@@ -857,7 +862,9 @@ class KBRepository:
         target = os.path.normpath(os.path.abspath(path))
         return os.path.commonpath([top, target]) == top
 
-    def _filename_candidates(self, entry_id: str) -> Iterator[Path]:
+    def _filename_candidates(
+        self, entry_id: str, unreadable: list[str] | None = None
+    ) -> Iterator[Path]:
         """Files whose NAME matches ``entry_id``; ``entry_id`` must already be
         a plain stem. A name is a hint for a fast lookup, never evidence of
         the id the file holds: ``find_file`` verifies each one."""
@@ -868,7 +875,7 @@ class KBRepository:
         # By name, never as a pattern (`*` must not match, and so let
         # `kb_delete` remove, whichever entry globs first), and never by
         # whether a link's target exists (``_named``).
-        for match in self._named(f"{entry_id}.md"):
+        for match in self._named(f"{entry_id}.md", unreadable=unreadable):
             if match != root_path and self._listed(match):
                 yield match
 
@@ -877,7 +884,7 @@ class KBRepository:
             folder_name = entry_id[len("collection-") :]
             if folder_name in ("", ".", ".."):
                 return
-            for subdir in self._named(folder_name):
+            for subdir in self._named(folder_name, unreadable=unreadable):
                 yaml_path = subdir / "__collection.yaml"
                 if self.present(yaml_path):
                     yield yaml_path
@@ -1045,20 +1052,27 @@ class KBRepository:
         except ValidationError:
             plain = False
 
+        unreadable: list[str] = []
         tried: set[Path] = set()
         if plain:
-            for candidate in self._filename_candidates(entry_id):
+            for candidate in self._filename_candidates(entry_id, unreadable=unreadable):
                 tried.add(candidate)
                 if self._lexically_inside(candidate) and self.read_id(candidate)[0] == entry_id:
                     return candidate
 
-        return next(self._files_holding(entry_id, skip=tried), None)
+        found = next(self._files_holding(entry_id, skip=tried, unreadable=unreadable), None)
+        if found is not None:
+            return found
+        if unreadable:
+            raise KBFoldersUnreadableError(unreadable)
+        return None
 
     def _files_holding(
         self,
         entry_id: str,
         skip: Set[Path] = frozenset(),
         only: Set[Path] | None = None,
+        unreadable: list[str] | None = None,
     ) -> Iterator[Path]:
         """Every file ``list_files`` walks that holds ``entry_id``, in walk
         order: the whole-KB scan behind ``find_file``, ``files_to_delete`` and
@@ -1078,7 +1092,7 @@ class KBRepository:
         skipped (``find_file``).
         """
         prefilter = not self._migrations_apply()
-        for md_file in self.list_files():
+        for md_file in self.list_files(unreadable=unreadable):
             if md_file in skip or (only is not None and md_file not in only):
                 continue
             text = self._inside_text(md_file)
@@ -1187,9 +1201,10 @@ class KBRepository:
             and self._listed(indexed_path)
         ):
             candidates.append(indexed_path)
+        unreadable: list[str] = []
         try:
             self._validate_entry_id(entry_id)
-            candidates.extend(self._filename_candidates(entry_id))
+            candidates.extend(self._filename_candidates(entry_id, unreadable=unreadable))
         except ValidationError:
             pass
         held = {c: self._holds(c, entry_id) for c in dict.fromkeys(candidates)}
@@ -1197,8 +1212,13 @@ class KBRepository:
         if explicit:
             return explicit
 
-        held = {f: self._holds(f, entry_id) for f in self._files_holding(entry_id)}
+        held = {
+            f: self._holds(f, entry_id)
+            for f in self._files_holding(entry_id, unreadable=unreadable)
+        }
         held = {f: how for f, how in held.items() if how}
+        if not held and unreadable:
+            raise KBFoldersUnreadableError(unreadable)
         if len(held) > 1:
             self._refuse_if_derived(entry_id, held)
         return list(held)
@@ -1727,10 +1747,10 @@ class KBRepository:
             f"({_REWRITE_ATTEMPTS} attempts); nothing more was written to it",
         )
 
-    def list_files(self) -> Iterator[Path]:
+    def list_files(self, unreadable: list[str] | None = None) -> Iterator[Path]:
         """Iterate over all markdown entry files in the KB: not an alias
         (``alias_target``), so each real file is listed once."""
-        for md_file, target in self.walk_files():
+        for md_file, target in self.walk_files(unreadable=unreadable):
             if target is None:
                 yield md_file
 
