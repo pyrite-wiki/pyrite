@@ -37,10 +37,18 @@ links:
 > and [[adr-0042]] restated. Whether sections 2 to 4 are still the plan, or
 > should return to `proposed`, is the maintainer's call.
 >
-> **Re-checked 2026-12-15 (v0.27.0).** All of the above still holds. The
-> accepted 2026-12-14 amendment (reviews are in the files) changes section 4 for
-> review verdicts only; its build (#2362) has not merged, and sections 2 and 3
-> and the rest of section 4 are untouched by it.
+> **Re-checked 2026-12-17 (maintainer, 2026-12-17).** Status stays `accepted`;
+> the sections below are not moved back to `proposed`.
+>
+> - Section 4 holds: leases do not become files. Proposed ADR-0055 (#2565),
+>   decision 11, confirms it.
+> - The 2026-12-14 amendment ("reviews are in the files") is to be superseded
+>   when ADR-0055 is accepted. ADR-0055 is still proposed. Its decision 8 puts
+>   review records in `.kb/meta/` beside the file, not in the item's frontmatter.
+>   The build moves from #2362 to #2570.
+> - Sections 2 and 3 (the `library` command, the state-table registry) are
+>   accepted, not yet carried out: at v0.27.0 `pyrite library` is still "No such
+>   command" and there is no registry of state tables.
 
 ## Context
 
