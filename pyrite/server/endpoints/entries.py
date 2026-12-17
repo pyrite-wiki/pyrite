@@ -971,6 +971,9 @@ def update_entry(
         fields["tags"] = req.tags
     if req.metadata is not None:
         fields["metadata"] = req.metadata
+    if "derived" in req.model_fields_set:
+        # A GET's reading, sent back: set aside and named in `ignored` (#2402).
+        fields["derived"] = req.derived
 
     updates, ignored, unchanged = svc.split_echoed_update(entry_id, req.kb, fields)
     # `id` is never something the client sent (see the comment above) -- a
