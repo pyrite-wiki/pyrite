@@ -71,7 +71,8 @@ def query_timeline(
                     "actors": actors,
                 }
             )
-    events.sort(key=lambda e: e.get("date", ""))
+    # Undated events sort after every dated one, so a `limit` drops them first.
+    events.sort(key=lambda e: (e["date"] == "", e["date"]))
     trimmed = events[:limit]
     summary = f"Found {len(trimmed)} events between {from_date or 'start'} and {to_date or 'now'}"
     return {"count": len(trimmed), "events": trimmed, "summary": summary}

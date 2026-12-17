@@ -9,6 +9,7 @@ through the real MCP dispatcher and ``PyriteDB`` rather than fake dicts.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -153,6 +154,74 @@ def test_timeline_sorts_within_single_type_before_applying_limit(tmp_path: Path)
         assert res["count"] == 1
         assert res["events"][0]["id"] == "evt-earliest"
         assert res["events"][0]["date"] == "2019-01-01"
+    finally:
+        world.close()
+
+
+def _seed_undated_mix(world) -> None:
+    # Undated rows are updated most recently, so list_entries yields them first.
+    for i, d in enumerate(["2024-03-01", "2024-01-01", "2024-02-01"]):
+        _upsert_raw(
+            world.db,
+            entry_id=f"dated-{i}",
+            entry_type="investigation_event",
+            title=f"Dated {i}",
+            date=d,
+            updated_at=f"2026-01-0{i + 1}T00:00:00+00:00",
+        )
+    _upsert_raw(
+        world.db,
+        entry_id="undated-null",
+        entry_type="transaction",
+        title="Undated null",
+        date=None,
+        updated_at="2026-06-01T00:00:00+00:00",
+    )
+    _upsert_raw(
+        world.db,
+        entry_id="undated-empty",
+        entry_type="legal_action",
+        title="Undated empty",
+        date="",
+        updated_at="2026-06-02T00:00:00+00:00",
+    )
+
+
+def test_timeline_undated_entries_sort_after_every_dated_entry(tmp_path: Path):
+    """Maintainer decision (#2494, 2026-12-17): undated events sort last, so a
+    `limit` that cuts into the tail drops undated rows before dated ones. The
+    timeline has one order (oldest first); there is no descending option."""
+    world = _make_world(tmp_path)
+    try:
+        _seed_undated_mix(world)
+        full = world.mcp()._dispatch_tool("investigation_timeline", {"kb_name": KB})
+        ids = [e["id"] for e in full["events"]]
+        assert ids[:3] == ["dated-1", "dated-2", "dated-0"]
+        assert sorted(ids[3:]) == ["undated-empty", "undated-null"]
+        assert all(e["date"] == "" for e in full["events"][3:])
+
+        cut = world.mcp()._dispatch_tool("investigation_timeline", {"kb_name": KB, "limit": 4})
+        cut_ids = [e["id"] for e in cut["events"]]
+        assert cut_ids[:3] == ["dated-1", "dated-2", "dated-0"]
+        assert cut_ids[3] in {"undated-empty", "undated-null"}
+
+        small = world.mcp()._dispatch_tool("investigation_timeline", {"kb_name": KB, "limit": 2})
+        assert [e["id"] for e in small["events"]] == ["dated-1", "dated-2"]
+    finally:
+        world.close()
+
+
+def test_cli_timeline_undated_entries_sort_last(tmp_path: Path):
+    from pyrite_journalism_investigation.cli import investigation_app
+
+    world = _make_world(tmp_path)
+    try:
+        _seed_undated_mix(world)
+        res = world.cli("timeline", "-k", KB, "--limit", "4", "--json", app=investigation_app)
+        assert res.exit_code == 0, res.output
+        ids = [e["id"] for e in json.loads(res.output)["events"]]
+        assert ids[:3] == ["dated-1", "dated-2", "dated-0"]
+        assert ids[3] in {"undated-empty", "undated-null"}
     finally:
         world.close()
 
