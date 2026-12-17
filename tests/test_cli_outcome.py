@@ -39,7 +39,12 @@ import typer
 from typer.testing import CliRunner
 
 from pyrite.cli.outcome import EXIT_CODES, Outcome, OutcomeKind
-from pyrite.cli.output import LEGACY_FORMAT_SHORT, OUTPUT_FORMAT, declares_shared_format
+from pyrite.cli.output import (
+    LEGACY_FORMAT_SHORT,
+    OUTPUT_FORMAT,
+    OUTPUT_FORMAT_UNASKED,
+    declares_shared_format,
+)
 from pyrite.exceptions import EntryNotFoundError, KBNotFoundError, PyriteError
 from pyrite.utils.errors import PARTIAL_EXIT, PyriteCLIGroup, exit_unless_whole
 from tests.outcome_walk import (
@@ -555,6 +560,65 @@ def test_only_a_command_on_the_contract_is_watched():
     assert out.exit_code == 0, out.output
     assert seen["descriptor 1"] != outside
     assert type(seen["under the runner"]) is not type(legacy_stream)
+
+
+def test_unasked_rich_renderer_failure_emits_no_outcome_without_assertion_error(monkeypatch):
+    """When an OUTPUT_FORMAT_UNASKED command renders rich by default and that
+    renderer raises, `_emit` falls back to `fmt` (json/yaml) instead of
+    assuming the fallback answer has a `.show` callback (#2527)."""
+    monkeypatch.delenv("PYRITE_FORMAT", raising=False)
+    app = typer.Typer(cls=PyriteCLIGroup)
+
+    @app.callback()
+    def _root() -> None:
+        pass
+
+    def broken_rich(_data, _console):
+        raise RuntimeError("boom")
+
+    @app.command("health")
+    def health(output_format: str | None = OUTPUT_FORMAT_UNASKED) -> Outcome:
+        return Outcome.done({"n": 1}, rich=broken_rich)
+
+    out = runner.invoke(app, ["health"])
+    assert not isinstance(out.exception, AssertionError), out.exception
+    doc = _no_outcome(out)
+    assert "RuntimeError" in doc["error"]
+
+
+def test_keyboard_interrupt_in_ctx_close_restores_stdout_and_fd1():
+    """A KeyboardInterrupt raised by a root `call_on_close` callback must still
+    unwind `_StdoutWatch` so `sys.stdout` and fd 1 are never leaked (#2527)."""
+    from tests.outcome_walk import _current_context
+
+    app = typer.Typer(cls=PyriteCLIGroup)
+
+    @app.callback()
+    def _root() -> None:
+        pass
+
+    def interrupt():
+        raise KeyboardInterrupt
+
+    @app.command("leaf")
+    def leaf(output_format: str = OUTPUT_FORMAT) -> Outcome:
+        _current_context().find_root().call_on_close(interrupt)
+        return Outcome.done({"n": 1})
+
+    before = _stdout_identity()
+    saved_stdout = sys.stdout
+    saved_fd1 = os.dup(1)
+    after = None
+    try:
+        rv = typer.main.get_command(app).main(["leaf", "--format", "json"], standalone_mode=False)
+        after = _stdout_identity()
+    finally:
+        if after != before:
+            os.dup2(saved_fd1, 1)
+            sys.stdout = saved_stdout
+        os.close(saved_fd1)
+    assert rv == 130
+    assert after == before
 
 
 # --------------------------------------------------------------------------
