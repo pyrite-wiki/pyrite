@@ -1,25 +1,165 @@
-"""CLI output formatting utilities."""
+"""CLI output formatting utilities.
 
+Content is data, never terminal instructions. What the CLI prints for a person
+leaves by one of two ways, and each shows a control character in KB content as
+a visible escape (``\\x1b``) instead of passing it to the terminal:
+
+- ``cli_console()``: every Rich console;
+- ``emit()``: every pre-formatted string (``format_output()``,
+  ``format_response()``), escaped unless its format is one a program reads
+  (``MACHINE_FORMATS``, printed byte for byte).
+
+Content enters Rich only through ``literal()``: a cell or a line on its own,
+or a hole in a line of our own markup (``markup_line()``). Never inside an
+f-string of markup, never through ``rich.markup.escape`` (which drops nothing
+but doubles a trailing backslash). ``tests/test_cli_output_is_inert.py`` holds
+both ways out and the rule, with a ratchet over every ``.print(`` in the CLI.
+"""
+
+import os
+import re
+import sys
+from datetime import date
 from typing import Any
 
 import typer
 from rich.console import Console
+from rich.segment import Segment
 from rich.text import Text
+
+from ..utils.terminal_text import CONTROL as _CONTROL
+from ..utils.terminal_text import inert
+
+#: Width used when the output stream is not a terminal and ``COLUMNS`` is
+#: unset: comfortably wider than any real table, so piped or captured output
+#: sizes to a table's content instead of squeezing columns blank behind a
+#: long id (#1866). Still finite: a table whose combined natural width
+#: exceeds this can still be squeezed; that is Rich's ordinary behaviour at
+#: any width.
+_UNBOUNDED_WIDTH = 10_000
+
+
+def _use_unbounded_width(*, stderr: bool) -> bool:
+    """Should ``cli_console`` widen past Rich's narrow default width (#1866)?
+
+    Maintainer decision (2026-11-22): tables render unbounded when the output
+    stream is not a terminal, while interactive terminal sizing and an explicit
+    ``COLUMNS`` remain unchanged. Checking the target stream directly means a
+    command piped from an interactive shell (``pyrite sw backlog | less`` or
+    ``> out.txt``, where stdin or stderr is still a terminal) still renders
+    unbounded rather than squeezing columns against the terminal or 80-column
+    default.
+    """
+    if "COLUMNS" in os.environ:
+        return False
+    stream = sys.stderr if stderr else sys.stdout
+    return not (hasattr(stream, "isatty") and stream.isatty())
+
+
+#: Formats a program reads. Printed byte for byte: json and yaml escape
+#: control characters themselves, and csv is content as it is.
+MACHINE_FORMATS = frozenset({"json", "yaml", "csv"})
+
+
+class _InertConsole(Console):
+    """A console that prints control characters in text as visible escapes.
+
+    Strings are escaped before Rich turns them into ``Text``: ``Text`` drops
+    BEL, BS, VT, FF and CR without a trace, and an escape keeps them visible
+    (and keeps a table's column widths right).
+
+    The per-segment pass in ``render`` is a backstop, not a path: it keeps a
+    control character in a ``Text`` a caller built from reaching the terminal,
+    but it runs after layout, so inside a table the escaped form can be cropped
+    and BEL, BS, VT, FF and CR are already gone. Content goes in through
+    ``literal()``, which escapes first. The console's own styling and control
+    segments (cursor moves) are not text and stay.
+    """
+
+    def render_str(self, text: str, **kwargs: Any) -> Text:
+        return super().render_str(inert(text), **kwargs)
+
+    def render(self, renderable, options=None):
+        for segment in super().render(renderable, options):
+            if segment.control or not _CONTROL.search(segment.text):
+                yield segment
+            else:
+                yield Segment(inert(segment.text), segment.style)
 
 
 def cli_console(*, stderr: bool = False, highlight: bool = True) -> Console:
     """Keep CLI text, including paths, whole when output is captured or copied.
 
-    Rich renderables (tables, panels, etc.) still use the terminal width.
-    Strings retain their literal line breaks instead of being folded or cropped.
+    A Rich renderable (a table) sizes from the terminal when the output stream
+    is a terminal, or from an explicit ``COLUMNS``. When the output stream is
+    not a terminal and ``COLUMNS`` is unset, the console widens past Rich's
+    80-column fallback so columns are never dropped to blank cells behind a
+    long id (#1866). Strings retain their literal line breaks instead of being
+    folded or cropped.
+    Control characters in text print as visible escapes (``_InertConsole``).
     """
-    return Console(soft_wrap=True, stderr=stderr, highlight=highlight)
+    width = _UNBOUNDED_WIDTH if _use_unbounded_width(stderr=stderr) else None
+    return _InertConsole(soft_wrap=True, stderr=stderr, highlight=highlight, width=width)
+
+
+def literal(value: object, style: str = "") -> Text:
+    """Content for a Rich cell or line: no markup, control characters shown,
+    a trailing backslash kept."""
+    return Text(inert(str(value)), style=style)
+
+
+#: A hole in a ``markup_line`` template: a private-use character, never in
+#: our own markup.
+_HOLE = "\ue000"
+
+
+def markup_line(template: str, *values: object) -> Text:
+    """A line of our own markup with content in its holes.
+
+    ``template`` is ours: Rich markup with ``{}`` for each value (``{{`` and
+    ``}}`` for a literal brace, ``\\[`` for a literal bracket). Each value
+    enters through ``literal()`` and takes the style of the hole it fills, so
+    markup in content prints as written and no control character is dropped.
+    A value that is already a ``Text`` (a piece of our own markup, made with
+    ``Text.from_markup``, or another ``markup_line``) is placed as built::
+
+        markup_line("[green]Created:[/green] {} ([dim]{}[/dim])", title, entry_id)
+    """
+    shaped = Text.from_markup(template.format(*([_HOLE] * len(values))))
+    holes = [i for i, ch in enumerate(shaped.plain) if ch == _HOLE]
+    if len(holes) != len(values):
+        raise ValueError(f"markup_line: {len(holes)} holes for {len(values)} values")
+    cuts = sorted({c for i in holes for c in (i, i + 1)})
+    line = Text(style=shaped.style, end=shaped.end)
+    filled = iter(values)
+    for piece in shaped.divide(cuts):
+        if piece.plain == _HOLE:
+            given = next(filled)
+            # A Text is already ours or already literal: kept as built.
+            value = given.copy() if isinstance(given, Text) else literal(given)
+            # The hole's style is the base; a Text value's own spans stay on top.
+            for span in reversed(piece.spans):
+                value.stylize_before(span.style)
+            if piece.style:
+                value.stylize_before(piece.style)
+            line.append_text(value)
+        else:
+            line.append_text(piece)
+    return line
+
+
+def emit(text: str, fmt: str = "text", *, err: bool = False, nl: bool = True) -> None:
+    """Print a pre-formatted string: byte for byte for a machine format,
+    control characters shown as escapes for anything a person reads."""
+    if fmt not in MACHINE_FORMATS:
+        text = inert(text)
+    typer.echo(text, err=err, nl=nl)
 
 
 def path_line(
-    prefix: str,
+    prefix: str | Text,
     path: object,
-    suffix: str = "",
+    suffix: str | Text = "",
     *,
     style: str = "",
     path_style: str = "",
@@ -29,13 +169,14 @@ def path_line(
     Use this for any path printed next to Rich markup.
     A Text value also preserves trailing backslashes, which markup escaping
     can duplicate or consume when combined with surrounding style tags.
+    ``prefix`` and ``suffix`` are our markup; one that carries content is a
+    ``markup_line()``, placed as built.
     """
-    return Text.assemble(
-        Text.from_markup(prefix),
-        Text(str(path), style=path_style),
-        Text.from_markup(suffix),
-        style=style,
-    )
+
+    def label(part: str | Text) -> Text:
+        return part if isinstance(part, Text) else Text.from_markup(part)
+
+    return Text.assemble(label(prefix), literal(path, style=path_style), label(suffix), style=style)
 
 
 def validate_output_format(value: str) -> str:
@@ -123,19 +264,6 @@ UNASKED_OUTCOME_FORMAT = "rich"
 UNASKED_REFUSAL_FORMAT = "rich"
 
 
-#: Commands whose unasked default (text, ``OUTPUT_FORMAT_UNASKED``) is going:
-#: the warning printed on stderr when no format was asked for, keyed by the
-#: command's path under the root. Printed here, before the body runs, so the
-#: body never reads its format and a refusal carries the warning too.
-UNASKED_DEFAULT_DEPRECATIONS = {
-    "kb commit": (
-        "Warning: text as the default output of `pyrite kb commit` is deprecated; "
-        "0.27 makes JSON the default. Pass --format rich to keep text, or "
-        "--format json (or set PYRITE_FORMAT)."
-    ),
-}
-
-
 def _command_path(ctx: typer.Context) -> str:
     """The command's path under the root (``kb commit``), whatever the program name."""
     names = []
@@ -150,10 +278,11 @@ def _record_format(ctx: typer.Context, param: typer.CallbackParam, value: str | 
         # Only OUTPUT_FORMAT_UNASKED has no default, and only when neither
         # --format nor PYRITE_FORMAT gave one (click reads the variable first).
         ctx.meta[UNASKED_META_KEY] = True
-        warning = UNASKED_DEFAULT_DEPRECATIONS.get(_command_path(ctx))
-        if warning:
-            typer.echo(warning, err=True)
     else:
+        # The old human-readable spelling remains available for this command
+        # only. Keep validation and rendering shared with all other commands.
+        if value == "text" and _command_path(ctx) == "kb commit":
+            value = "rich"
         value = validate_shared_format(value)
         ctx.meta.pop(UNASKED_META_KEY, None)
     if _given_on_the_command_line(ctx, param):
@@ -185,7 +314,7 @@ def _record_short_format(ctx: typer.Context, value: str | None) -> str | None:
         raise _two_answers()
     value = validate_shared_format(value)
     typer.echo(
-        f"Warning: -f is deprecated and will stop meaning --format in 0.27; "
+        f"Warning: -f is deprecated and will stop meaning --format in 0.28; "
         f"use --format {value} (or set PYRITE_FORMAT).",
         err=True,
     )
@@ -225,7 +354,7 @@ OUTPUT_FORMAT_UNASKED = typer.Option(
 )
 
 #: ``-f`` meant ``--format`` on the task commands. #303: it keeps working until
-#: 0.27, with a warning on stderr, then goes. Declared beside OUTPUT_FORMAT on
+#: 0.28, with a warning on stderr, then goes. Declared beside OUTPUT_FORMAT on
 #: a command that had ``-f``; hidden from help.
 LEGACY_FORMAT_SHORT = typer.Option(None, "-f", hidden=True, callback=_record_short_format)
 
@@ -279,7 +408,43 @@ def note_entry_warnings(data: Any) -> None:
         if not isinstance(row, dict):
             continue
         for warning in row.get(ENTRY_WARNINGS_KEY) or ():
-            print(f"warning: {row.get('id', '')}: {warning}", file=sys.stderr)
+            print(inert(f"warning: {row.get('id', '')}: {warning}"), file=sys.stderr)
+
+
+def print_entry(console: Console, result: dict) -> None:
+    """One entry as `get` prints it for a person, shared by `pyrite` and
+    `pyrite-read`. Every field is content, printed literally."""
+    console.print(Text("\n") + literal(result.get("title", ""), "bold cyan"))
+    console.print(
+        Text.assemble(
+            "KB: ",
+            literal(result.get("kb_name", "")),
+            " | Type: ",
+            literal(result.get("entry_type", "")),
+            " | ID: ",
+            literal(result.get("id", "")),
+            "\n",
+            style="dim",
+        )
+    )
+
+    summary = result.get("summary")
+    if summary:
+        console.print(literal(summary, "italic") + Text("\n"))
+
+    body = result.get("body", "")
+    if body:
+        console.print(literal(body))
+
+    sources = result.get("sources", [])
+    if sources:
+        console.print(markup_line("\n[bold]Sources ({}):[/bold]", len(sources)))
+        for src in sources:
+            if isinstance(src, dict):
+                title, url = src.get("title", ""), src.get("url", "")
+            else:
+                title, url = src.title, src.url
+            console.print(literal(f"  • {title}: {url}"))
 
 
 def print_rich_entry_warnings(console: Console, data: Any) -> None:
@@ -298,7 +463,7 @@ def print_rich_entry_warnings(console: Console, data: Any) -> None:
             console.print(
                 Text.assemble(
                     Text("Warning: ", style="yellow"),
-                    Text(f"{prefix}{warning}"),
+                    literal(f"{prefix}{warning}"),
                 )
             )
 
@@ -317,10 +482,9 @@ def backlinks_table(entry_id: str, links: list[dict]):
     ``[[x]]`` are two rows from one source. Their relations stand one per
     line in the cells, in the order the rows came.
     """
-    from rich.markup import escape
     from rich.table import Table
 
-    table = Table(title=f"Backlinks to {escape(entry_id)}")
+    table = Table(title=Text.assemble("Backlinks to ", literal(entry_id)))
     table.add_column("ID", style="cyan")
     table.add_column("Title")
     table.add_column("Type", style="dim")
@@ -331,13 +495,13 @@ def backlinks_table(entry_id: str, links: list[dict]):
         sources.setdefault((link.get("kb_name", ""), link.get("id", "")), []).append(link)
     for rows in sources.values():
         first = rows[0]
-        # Cells are Rich markup: a relation is free text and may hold brackets.
+        # Cells are content: a relation is free text and may hold brackets.
         table.add_row(
-            first.get("id", ""),
-            first.get("title", ""),
-            first.get("entry_type", ""),
-            "\n".join(escape(r.get("relation") or "") for r in rows),
-            "\n".join(escape(r.get("forward_relation") or "") for r in rows),
+            literal(first.get("id", "")),
+            literal(first.get("title", "")),
+            literal(first.get("entry_type", "")),
+            literal("\n".join(r.get("relation") or "" for r in rows)),
+            literal("\n".join(r.get("forward_relation") or "" for r in rows)),
         )
     return table
 
@@ -356,11 +520,35 @@ def timeline_table(entries: list[dict]):
 
     for entry in entries:
         table.add_row(
-            entry.get("date", ""),
-            entry.get("title", ""),
-            Text(entry["entry_type"]),
-            Text(entry["status"] or ""),
-            str(entry.get("importance", "")),
-            entry.get("kb_name", ""),
+            literal(entry.get("date", "")),
+            literal(entry.get("title", "")),
+            literal(entry["entry_type"]),
+            literal(entry["status"] or ""),
+            literal(str(entry.get("importance", ""))),
+            literal(entry.get("kb_name", "")),
         )
     return table
+
+
+def print_timeline(console: Console, entries: list[dict]) -> None:
+    """The timeline table as `timeline` prints it for a person, shared by
+    `pyrite` and `pyrite-read`. Every cell is content, printed literally."""
+    console.print(timeline_table(entries))
+
+
+def _iso_date(value: str | None) -> str | None:
+    """Callback for ``--from``/``--to``: a real calendar date as ``YYYY-MM-DD`` (#2019).
+
+    The index compares entry dates as text, so any other string filtered as
+    text and answered wrongly with exit 0. Refused here, before the search runs.
+    """
+    if value is None:
+        return None
+    message = f"{value!r} is not a calendar date written YYYY-MM-DD"
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        raise typer.BadParameter(message)
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise typer.BadParameter(message) from None
+    return value

@@ -50,8 +50,9 @@ The rules:
 2. **Do not override `get_db` and do not patch `load_config`.** The world
    gives you both for real. `tests/test_production_wiring_guard.py` counts
    the sites still left (`tests/production_wiring_baseline.txt`). The count
-   only shrinks: a new site fails, and so does a file that dropped below its
-   line until you lower that line.
+   only shrinks: a new site fails. A file that dropped below its line passes,
+   and the weekly tighten job lowers the line (ADR-0054), so you need not
+   edit the baseline.
 3. **Stub only the process edge.** An LLM provider, a git remote or an HTTP
    call is an edge. Override that one dependency (`make_client(...,
    dependency_overrides={get_repo_service: ...})`); never the database or the

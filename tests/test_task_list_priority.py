@@ -8,33 +8,23 @@ from typer.testing import CliRunner
 from tests.cli_help import plain
 
 from pyrite.cli import app
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.services.task_service import TaskService
-from pyrite.storage.database import PyriteDB
 
 runner = CliRunner()
 
 
 @pytest.fixture
-def task_list_env(tmp_path, monkeypatch):
+def task_list_env(tmp_path, cli_world):
     tasks_path = tmp_path / "tasks-kb"
     (tasks_path / "tasks").mkdir(parents=True)
-    config = PyriteConfig(
-        knowledge_bases=[KBConfig(name="test-tasks", path=tasks_path, kb_type="task")],
-        settings=Settings(index_path=tmp_path / "index.db"),
-    )
-    db = PyriteDB(config.settings.index_path)
-    try:
-        db.register_kb(name="test-tasks", kb_type="task", path=str(tasks_path))
-        svc = TaskService(config, db)
-        svc.create_task(kb_name="test-tasks", title="Seven open", priority=7)
-        claimed = svc.create_task(kb_name="test-tasks", title="Seven claimed", priority=7)
-        svc.claim_task(claimed["entry_id"], "test-tasks", "agent:test")
-        svc.create_task(kb_name="test-tasks", title="Five open", priority=5)
-        monkeypatch.setattr("pyrite.cli.context.load_config", lambda: config)
-        yield svc
-    finally:
-        db.close()
+    world = cli_world(kbs=[KBConfig(name="test-tasks", path=tasks_path, kb_type="task")])
+    svc = TaskService(world.config, world.db)
+    svc.create_task(kb_name="test-tasks", title="Seven open", priority=7)
+    claimed = svc.create_task(kb_name="test-tasks", title="Seven claimed", priority=7)
+    svc.claim_task(claimed["entry_id"], "test-tasks", "agent:test")
+    svc.create_task(kb_name="test-tasks", title="Five open", priority=5)
+    return svc
 
 
 @pytest.mark.parametrize(

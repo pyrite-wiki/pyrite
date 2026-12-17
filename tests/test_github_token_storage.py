@@ -3,16 +3,12 @@
 import sqlite3
 import tempfile
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
 
 import pytest
 
 fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
 
-from fastapi.testclient import TestClient
-
-from pyrite.config import AuthConfig, KBConfig, OAuthProviderConfig, PyriteConfig, Settings
-from pyrite.server.api import create_app, get_config, get_db
+from pyrite.config import AuthConfig, OAuthProviderConfig
 from pyrite.services.auth_service import AuthService
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.migrations import MigrationManager
@@ -32,40 +28,25 @@ def auth_env(tmpdir):
     db = PyriteDB(db_path)
     config = AuthConfig(enabled=True)
     service = AuthService(db, config)
-    return service, db
+    try:
+        yield service, db
+    finally:
+        db.close()
 
 
-def _make_github_client(tmpdir, github_configured=True):
-    """Create TestClient with GitHub OAuth configured."""
-    db_path = tmpdir / "index.db"
-    kb_path = tmpdir / "kb"
-    kb_path.mkdir(exist_ok=True)
-
+def _github_auth(github_configured: bool = True) -> AuthConfig:
+    """Build AuthConfig with optional GitHub OAuth provider."""
     providers = {}
     if github_configured:
         providers["github"] = OAuthProviderConfig(
             client_id="test-client-id",
             client_secret="test-client-secret",
         )
-
-    config = PyriteConfig(
-        knowledge_bases=[KBConfig(name="test-kb", path=kb_path, kb_type="generic")],
-        settings=Settings(
-            index_path=db_path,
-            auth=AuthConfig(
-                enabled=True,
-                allow_registration=True,
-                providers=providers,
-            ),
-        ),
+    return AuthConfig(
+        enabled=True,
+        allow_registration=True,
+        providers=providers,
     )
-
-    application = create_app(config=config)
-    db = PyriteDB(db_path)
-    application.dependency_overrides[get_config] = lambda: config
-    application.dependency_overrides[get_db] = lambda: db
-
-    return TestClient(application), config, db
 
 
 class TestMigrationV14:
@@ -115,7 +96,12 @@ class TestMigrationV14:
         conn.commit()
 
         mgr = MigrationManager(conn)
-        mgr._apply_v14()  # Should not raise
+        mgr._apply_v14()
+        mgr._apply_v14()
+
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(local_user)").fetchall()}
+        assert "github_access_token" in columns
+        assert "github_token_scopes" in columns
         conn.close()
 
 
@@ -162,24 +148,24 @@ class TestAuthServiceTokenMethods:
 
 
 class TestGitHubStatusEndpoint:
-    def test_status_no_github_configured(self, tmpdir):
-        client, _, _ = _make_github_client(tmpdir, github_configured=False)
+    def test_status_no_github_configured(self, make_client):
+        client, _, _ = make_client(auth=_github_auth(github_configured=False))
         r = client.get("/auth/github/status")
         assert r.status_code == 200
         data = r.json()
         assert data["connected"] is False
         assert data["github_configured"] is False
 
-    def test_status_not_logged_in(self, tmpdir):
-        client, _, _ = _make_github_client(tmpdir)
+    def test_status_not_logged_in(self, make_client):
+        client, _, _ = make_client(auth=_github_auth())
         r = client.get("/auth/github/status")
         assert r.status_code == 200
         data = r.json()
         assert data["connected"] is False
         assert data["github_configured"] is True
 
-    def test_status_logged_in_no_token(self, tmpdir):
-        client, _, _ = _make_github_client(tmpdir)
+    def test_status_logged_in_no_token(self, make_client):
+        client, _, _ = make_client(auth=_github_auth())
         # The sole admin, seeded via the operator path, and signed in.
         seed_and_sign_in(client, "alice", "password123")
         r = client.get("/auth/github/status")
@@ -189,13 +175,13 @@ class TestGitHubStatusEndpoint:
 
 
 class TestGitHubConnectEndpoint:
-    def test_connect_requires_auth(self, tmpdir):
-        client, _, _ = _make_github_client(tmpdir)
+    def test_connect_requires_auth(self, make_client):
+        client, _, _ = make_client(auth=_github_auth())
         r = client.get("/auth/github/connect", follow_redirects=False)
         assert r.status_code == 401
 
-    def test_connect_redirects_to_github(self, tmpdir):
-        client, _, _ = _make_github_client(tmpdir)
+    def test_connect_redirects_to_github(self, make_client):
+        client, _, _ = make_client(auth=_github_auth())
         seed_and_sign_in(client, "alice", "password123")
         r = client.get("/auth/github/connect", follow_redirects=False)
         assert r.status_code == 302
@@ -203,22 +189,21 @@ class TestGitHubConnectEndpoint:
         assert "github.com/login/oauth/authorize" in location
         assert "public_repo" in location
 
-    def test_connect_404_when_github_not_configured(self, tmpdir):
-        client, _, _ = _make_github_client(tmpdir, github_configured=False)
-        # Can't easily register without GitHub, so just test unauthenticated
+    def test_connect_404_when_github_not_configured(self, make_client):
+        client, _, _ = make_client(auth=_github_auth(github_configured=False))
+        seed_and_sign_in(client, "alice", "password123")
         r = client.get("/auth/github/connect", follow_redirects=False)
-        # When not configured, we get 404 before auth check
-        assert r.status_code in (401, 404)
+        assert r.status_code == 404
 
 
 class TestGitHubDisconnectEndpoint:
-    def test_disconnect_requires_auth(self, tmpdir):
-        client, _, _ = _make_github_client(tmpdir)
+    def test_disconnect_requires_auth(self, make_client):
+        client, _, _ = make_client(auth=_github_auth())
         r = client.delete("/auth/github/connect")
         assert r.status_code == 401
 
-    def test_disconnect_clears_token(self, tmpdir):
-        client, config, db = _make_github_client(tmpdir)
+    def test_disconnect_clears_token(self, make_client):
+        client, config, db = make_client(auth=_github_auth())
         # The sole admin, seeded via the operator path, and signed in.
         seed_and_sign_in(client, "alice", "password123")
 

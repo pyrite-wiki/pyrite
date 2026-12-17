@@ -594,6 +594,7 @@ BACKEND_NOT_ROWS = {
     "upsert_entry": "write",
     "delete_entry": "write",
     "count_entries": "a count",
+    "get_tags_for_entries": "tag names by entry key, no entry rows (#1986)",
     "get_distinct_types": "type names",
     "get_entries_for_indexing": "the indexer's id/path/hash projection, no metadata",
     "upsert_embedding": "write",
@@ -980,6 +981,15 @@ SERVICES_ENTRY_SQL = {
     ("pyrite/services/kb_service.py", "claim_entry"): (
         "a write: reads the assignee and status columns to arbitrate a claim; "
         "returns the claim outcome, not a row"
+    ),
+    ("pyrite/services/kb_service.py", "_claim_refused"): (
+        "a write: compares the row's status, assignee and content_hash with the "
+        "row built from the file, to rebuild a row that has fallen behind (#2074); "
+        "returns the claim outcome, not a row"
+    ),
+    ("pyrite/services/kb_service.py", "_undo_claim_swap"): (
+        "a write: reads the row's status and assignee to undo a claim's swap only "
+        "while the row is still that swap (#2074); returns nothing"
     ),
     ("pyrite/services/qa_analytics_service.py", "coverage_stats"): (
         "counts and grouped counts (one leg counts links per entry); returns a stats dict, not rows"

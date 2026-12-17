@@ -317,6 +317,7 @@ class TestInteriorPageCorruptionRefusal:
     """Interior page corruption passes the open-time header probe; any mid-command
     sqlite3.DatabaseError must refuse with STORAGE_ERROR (#1182)."""
 
+    @pytest.mark.control(reason="a query error was never corruption; pins that it stays one")
     def test_non_corruption_query_errors_keep_their_sqlite_identity(self, tmp_path):
         from sqlalchemy.exc import OperationalError
 
@@ -328,6 +329,9 @@ class TestInteriorPageCorruptionRefusal:
                 with db._raw_cursor() as cursor:
                     cursor.execute("SELECT nonexistent_column FROM entry")
             assert raw.value.sqlite_errorcode == sqlite3.SQLITE_ERROR
+            with pytest.raises(sqlite3.OperationalError) as direct:
+                db._raw_conn.execute("SELECT nonexistent_column FROM entry")
+            assert direct.value.sqlite_errorcode == sqlite3.SQLITE_ERROR
 
     @pytest.fixture
     def corrupt_interior_page_index(self, scratch_home: dict[str, Path]) -> dict[str, Path]:
@@ -386,6 +390,207 @@ class TestInteriorPageCorruptionRefusal:
     ):
         result = runner.invoke(app, argv)
         _assert_clean_storage_refusal(result)
+
+    def test_a_command_that_reads_through_raw_conn_exits_1_with_storage_error(
+        self, corrupt_interior_page_index: dict[str, Path]
+    ):
+        # `sw backlog` reads `entry` with db._raw_conn.execute, not a session.
+        result = runner.invoke(app, ["sw", "backlog", "-k", "t"])
+        _assert_clean_storage_refusal(result)
+
+
+def _index_with_unreadable_last_page(path: Path) -> None:
+    """A real index with a table ``probe`` whose last page cannot be read.
+
+    The first rows of ``probe`` still read, so a scan fails partway through.
+    """
+    _healthy_index(path)
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE probe (id INTEGER PRIMARY KEY, v BLOB)")
+    conn.executemany("INSERT INTO probe (v) VALUES (?)", [(b"x" * 1000,)] * 200)
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    page_size = conn.execute("PRAGMA page_size").fetchone()[0]
+    page_count = conn.execute("PRAGMA page_count").fetchone()[0]
+    conn.close()
+    with path.open("r+b") as fh:
+        fh.seek((page_count - 1) * page_size)
+        fh.write(b"\xff\xff\xff\xff")
+
+
+def _scan_then_fetchall(conn):
+    cursor = conn.execute("SELECT id FROM probe")
+    assert cursor.fetchone() is not None
+    cursor.fetchall()
+
+
+def _scan_then_fetchmany(conn):
+    cursor = conn.execute("SELECT id FROM probe")
+    assert cursor.fetchone() is not None
+    cursor.fetchmany(1000)
+
+
+def _scan_then_iterate(conn):
+    cursor = conn.execute("SELECT id FROM probe")
+    assert cursor.fetchone() is not None
+    list(cursor)
+
+
+RAW_CONN_CALLS = {
+    "execute": lambda conn: conn.execute("SELECT count(*) FROM probe"),
+    "cursor().execute": lambda conn: conn.cursor().execute("SELECT count(*) FROM probe"),
+    "executemany": lambda conn: conn.executemany(
+        "UPDATE probe SET v = ? WHERE id = ?", [(b"y", 200)]
+    ),
+    "executescript": lambda conn: conn.executescript("SELECT count(*) FROM probe;"),
+    "fetchall": _scan_then_fetchall,
+    "fetchmany": _scan_then_fetchmany,
+    "iteration": _scan_then_iterate,
+}
+
+
+def _with_block(conn):
+    with conn:
+        pass
+
+
+FINISHING_CALLS = {
+    "commit": lambda conn: conn.commit(),
+    "rollback": lambda conn: conn.rollback(),
+    "with block": _with_block,
+}
+
+
+class TestRawConnectionRefusesCorruptIndex:
+    """Code that calls ``db._raw_conn`` directly sees corruption as STORAGE_ERROR."""
+
+    @pytest.mark.parametrize("call", RAW_CONN_CALLS.values(), ids=RAW_CONN_CALLS.keys())
+    def test_corruption_raises_storage_error(self, tmp_path: Path, call):
+        index = tmp_path / "index.db"
+        _index_with_unreadable_last_page(index)
+
+        with PyriteDB(index) as db:
+            with pytest.raises(StorageError) as caught:
+                call(db._raw_conn)
+
+        assert caught.value.error_code == "STORAGE_ERROR"
+        assert "pyrite index build" in (caught.value.suggestion or "")
+        assert isinstance(caught.value.__cause__, sqlite3.DatabaseError)
+
+    @pytest.mark.parametrize("finish", FINISHING_CALLS.values(), ids=FINISHING_CALLS.keys())
+    def test_corruption_on_commit_or_rollback_raises_storage_error(self, tmp_path: Path, finish):
+        from pyrite.storage.connection import IndexConnection
+
+        malformed = sqlite3.DatabaseError("database disk image is malformed")
+        malformed.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+
+        class FailsToFinish(sqlite3.Connection):
+            def commit(self):
+                raise malformed
+
+            def rollback(self):
+                raise malformed
+
+            def __exit__(self, *exc_info):
+                raise malformed
+
+        inner = sqlite3.connect(tmp_path / "index.db", factory=FailsToFinish)
+        try:
+            with pytest.raises(StorageError) as caught:
+                finish(IndexConnection(inner, tmp_path / "index.db"))
+        finally:
+            inner.close()
+
+        assert caught.value.error_code == "STORAGE_ERROR"
+        assert caught.value.__cause__ is malformed
+
+    def test_corruption_on_cursor_creation_and_context_enter_raises_storage_error(
+        self, tmp_path: Path
+    ):
+        from pyrite.storage.connection import IndexConnection
+
+        malformed = sqlite3.DatabaseError("database disk image is malformed")
+        malformed.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+
+        class FailsOnOpenOrEnter(sqlite3.Connection):
+            def cursor(self, *args, **kwargs):
+                raise malformed
+
+            def __enter__(self):
+                raise malformed
+
+        inner = sqlite3.connect(tmp_path / "index.db", factory=FailsOnOpenOrEnter)
+        proxy = IndexConnection(inner, tmp_path / "index.db")
+        try:
+            with pytest.raises(StorageError) as caught_cursor:
+                proxy.cursor()
+            assert caught_cursor.value.error_code == "STORAGE_ERROR"
+            assert caught_cursor.value.__cause__ is malformed
+
+            with pytest.raises(StorageError) as caught_enter:
+                with proxy:
+                    pass
+            assert caught_enter.value.error_code == "STORAGE_ERROR"
+            assert caught_enter.value.__cause__ is malformed
+        finally:
+            inner.close()
+
+    @pytest.mark.control(reason="a constraint error was never corruption; pins that it stays one")
+    def test_constraint_error_keeps_its_sqlite_identity(self, tmp_path: Path):
+        with PyriteDB(tmp_path / "index.db") as db:
+            db._raw_conn.execute("CREATE TABLE probe (id INTEGER PRIMARY KEY)")
+            db._raw_conn.execute("INSERT INTO probe (id) VALUES (1)")
+            with pytest.raises(sqlite3.IntegrityError):
+                db._raw_conn.execute("INSERT INTO probe (id) VALUES (1)")
+            db._raw_conn.rollback()
+
+    @pytest.mark.control(reason="a lock was never corruption; pins that it stays retryable")
+    def test_lock_keeps_its_sqlite_identity(self, tmp_path: Path):
+        index = tmp_path / "index.db"
+        with PyriteDB(index) as db:
+            db._raw_conn.execute("PRAGMA busy_timeout = 0")
+            other = sqlite3.connect(index)
+            other.execute("BEGIN IMMEDIATE")
+            try:
+                with pytest.raises(sqlite3.OperationalError) as caught:
+                    db._raw_conn.execute("CREATE TABLE probe (id INTEGER PRIMARY KEY)")
+            finally:
+                other.rollback()
+                other.close()
+
+        assert caught.value.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+
+    def test_every_holder_shares_the_one_translating_connection(self, tmp_path: Path):
+        from pyrite.storage.backends.overlay_backend import WorktreeDB
+        from pyrite.storage.connection import IndexConnection
+
+        with PyriteDB(tmp_path / "main.db") as main, PyriteDB(tmp_path / "diff.db") as diff:
+            assert isinstance(main._raw_conn, IndexConnection)
+            assert main.backend._raw_conn is main._raw_conn
+            assert WorktreeDB(main, diff)._raw_conn is main._raw_conn
+            with main.request_handle() as handle:
+                assert handle._raw_conn is main._raw_conn
+                assert handle.backend._raw_conn is main._raw_conn
+
+    @pytest.mark.control(
+        reason="the open already used the bare connection; pins that it still does"
+    )
+    def test_the_open_works_on_the_bare_sqlite3_connection(self, tmp_path: Path):
+        # sqlite_vec.load and create_fts_tables need a real sqlite3.Connection.
+        seen: list[type] = []
+
+        class RecordingDB(PyriteDB):
+            def _load_extensions(self):
+                seen.append(type(self._raw_conn))
+                super()._load_extensions()
+
+            def _prepare_schema(self):
+                seen.append(type(self._raw_conn))
+                super()._prepare_schema()
+
+        RecordingDB(tmp_path / "index.db").close()
+
+        assert seen == [sqlite3.Connection, sqlite3.Connection]
 
 
 # ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 import pytest
 from pyrite_zettelkasten.entry_types import LiteratureNoteEntry, ZettelEntry
-from pyrite_zettelkasten.plugin import ZettelkastenPlugin
+from pyrite_zettelkasten.plugin import MAX_GRAPH_DEPTH, ZettelkastenPlugin
 from pyrite_zettelkasten.preset import ZETTELKASTEN_PRESET
 from pyrite_zettelkasten.validators import validate_zettel
 
@@ -636,3 +636,80 @@ class TestZettelNewGoesThroughPipeline:
 
         assert result.exit_code != 0, result.output
         assert "KB_NOT_FOUND" in result.output, result.output
+
+
+# =========================================================================
+# `zettel_graph` refusals carry an error_code (#2288)
+# =========================================================================
+
+
+class TestZettelGraphRefusalsCarryErrorCode:
+    """A `zettel_graph` refusal is `{error: ...}` with no `error_code`, so an
+    agent cannot branch on it without parsing English. `docs/json-contracts.md`
+    says every error carries one; these tests pin the codes on a real index.
+    """
+
+    @pytest.fixture
+    def env(self, tmp_path):
+        from pyrite.config import KBConfig, PyriteConfig, Settings
+        from pyrite.storage.database import PyriteDB
+        from pyrite.storage.index import IndexManager
+
+        kb_path = tmp_path / "zettel-kb"
+        (kb_path / "zettels").mkdir(parents=True)
+        (kb_path / "kb.yaml").write_text(
+            "name: zettel-kb\n"
+            "kb_type: zettelkasten\n"
+            "validation:\n"
+            "  enforce: true\n"
+            "types:\n"
+            "  zettel:\n"
+            "    optional: [zettel_type, maturity, source_ref, processing_stage]\n"
+            "    subdirectory: zettels/\n"
+        )
+        (kb_path / "zettels" / "note-a.md").write_text(
+            "---\ntype: zettel\ntitle: Note A\n---\n\nBody.\n"
+        )
+        db_path = tmp_path / "index.db"
+        config = PyriteConfig(
+            knowledge_bases=[KBConfig(name="zettel-kb", path=kb_path, kb_type="zettelkasten")],
+            settings=Settings(index_path=db_path, auto_embed=False),
+        )
+        db = PyriteDB(db_path)
+        IndexManager(db, config).index_all()
+        db.close()
+        return {"config": config, "kb_path": kb_path, "db_path": db_path}
+
+    @pytest.fixture
+    def graph_plugin(self, env):
+        from pyrite.plugins.context import PluginContext
+        from pyrite.storage.database import PyriteDB
+
+        plugin = ZettelkastenPlugin()
+        db = PyriteDB(env["db_path"])
+        plugin.set_context(PluginContext(config=env["config"], db=db, kb_name="zettel-kb"))
+        yield plugin
+        db.close()
+
+    @pytest.mark.parametrize(
+        "depth", [0, MAX_GRAPH_DEPTH + 1, True, "2"], ids=["zero", "over-max", "bool", "str"]
+    )
+    def test_bad_depth_is_refused_with_validation_failed(self, graph_plugin, depth):
+        answer = graph_plugin._mcp_graph(
+            {"entry_id": "note-a", "kb_name": "zettel-kb", "depth": depth}
+        )
+        assert answer["error"] == f"depth must be between 1 and {MAX_GRAPH_DEPTH}", answer
+        assert answer["error_code"] == "VALIDATION_FAILED", answer
+
+    def test_missing_entry_is_refused_with_entry_not_found(self, graph_plugin):
+        answer = graph_plugin._mcp_graph(
+            {"entry_id": "no-such-note", "kb_name": "zettel-kb", "depth": 1}
+        )
+        assert answer["error"] == "Entry 'no-such-note' not found", answer
+        assert answer["error_code"] == "ENTRY_NOT_FOUND", answer
+
+    def test_good_graph_is_unchanged(self, graph_plugin):
+        answer = graph_plugin._mcp_graph({"entry_id": "note-a", "kb_name": "zettel-kb", "depth": 1})
+        assert "error" not in answer, answer
+        assert answer["center"] == {"id": "note-a", "title": "Note A"}, answer
+        assert answer["outlinks"] == [] and answer["backlinks"] == [], answer

@@ -11,6 +11,7 @@ Usage:
     status = worker.get_job(job_id)
 """
 
+import json
 import logging
 import threading
 import uuid
@@ -50,15 +51,30 @@ class IndexWorker:
         """Block until every spawned thread has finished (or timeout).
 
         Safe to call with no active jobs (no-op). Threads that already
-        finished are skipped without blocking.
+        finished are skipped without blocking and pruned from tracking.
         """
         with self._lock:
             threads = list(self._threads)
         for thread in threads:
             thread.join(timeout=timeout)
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+
+    def _start_thread(self, thread: threading.Thread) -> None:
+        """Prune finished threads, start ``thread``, and track it under ``_lock``.
+
+        Starting under ``_lock`` ensures every tracked thread is already
+        started before another submit prunes ``not t.is_alive()`` or
+        ``wait_for_idle()`` calls ``join()``.
+        """
+        with self._lock:
+            self._threads = [t for t in self._threads if t.is_alive()]
+            thread.start()
+            self._threads.append(thread)
 
     def _ensure_table(self):
-        """Create the index_job table if it doesn't exist."""
+        """Create the index_job table if it doesn't exist and add columns
+        introduced after the initial schema in place (#1548)."""
         with self.db._raw_cursor() as cur:
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS index_job (
@@ -73,9 +89,20 @@ class IndexWorker:
                     removed INTEGER DEFAULT 0,
                     error TEXT,
                     created_at TEXT NOT NULL,
-                    completed_at TEXT
+                    completed_at TEXT,
+                    unreadable_kbs TEXT NOT NULL DEFAULT '[]',
+                    unreadable_folders INTEGER NOT NULL DEFAULT 0,
+                    unreadable_files INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            existing = {row[1] for row in cur.execute("PRAGMA table_info(index_job)").fetchall()}
+            for col_name, col_def in (
+                ("unreadable_kbs", "TEXT NOT NULL DEFAULT '[]'"),
+                ("unreadable_folders", "INTEGER NOT NULL DEFAULT 0"),
+                ("unreadable_files", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col_name not in existing:
+                    cur.execute(f"ALTER TABLE index_job ADD COLUMN {col_name} {col_def}")
             self.db._raw_conn.commit()
 
     def submit_sync(self, kb_name: str | None = None) -> str:
@@ -103,9 +130,7 @@ class IndexWorker:
                 self.db._raw_conn.commit()
 
         thread = threading.Thread(target=self._run_sync, args=(job_id, kb_name), daemon=True)
-        with self._lock:
-            self._threads.append(thread)
-        thread.start()
+        self._start_thread(thread)
         return job_id
 
     def submit_rebuild(self, kb_name: str) -> str:
@@ -128,9 +153,7 @@ class IndexWorker:
                 self.db._raw_conn.commit()
 
         thread = threading.Thread(target=self._run_rebuild, args=(job_id, kb_name), daemon=True)
-        with self._lock:
-            self._threads.append(thread)
-        thread.start()
+        self._start_thread(thread)
         return job_id
 
     def get_job(self, job_id: str) -> dict | None:
@@ -193,15 +216,29 @@ class IndexWorker:
 
             results = index_mgr.sync_incremental(kb_name, progress_callback=progress_cb)
 
+            unreadable_kbs = json.dumps(results.get("unreadable_kbs") or [])
+            unreadable_folders = len(results.get("unreadable_folders") or [])
+            unreadable_files = len(results.get("unreadable_files") or [])
+
             now = datetime.now(UTC).isoformat()
             db._raw_conn.execute(
                 """
                 UPDATE index_job
                 SET status = 'completed', added = ?, updated = ?, removed = ?,
+                    unreadable_kbs = ?, unreadable_folders = ?, unreadable_files = ?,
                     completed_at = ?
                 WHERE job_id = ?
                 """,
-                (results["added"], results["updated"], results["removed"], now, job_id),
+                (
+                    results["added"],
+                    results["updated"],
+                    results["removed"],
+                    unreadable_kbs,
+                    unreadable_folders,
+                    unreadable_files,
+                    now,
+                    job_id,
+                ),
             )
             db._raw_conn.commit()
         except Exception as e:
@@ -293,20 +330,40 @@ class IndexWorker:
     def _row_to_dict(row) -> dict:
         """Convert a sqlite3.Row or tuple to a dict."""
         if hasattr(row, "keys"):
-            return dict(row)
-        # Fallback for tuple rows
-        cols = [
-            "job_id",
-            "kb_name",
-            "operation",
-            "status",
-            "progress_current",
-            "progress_total",
-            "added",
-            "updated",
-            "removed",
-            "error",
-            "created_at",
-            "completed_at",
-        ]
-        return dict(zip(cols, row, strict=False))
+            data = dict(row)
+        else:
+            # Fallback for tuple rows (matches table column order)
+            cols = [
+                "job_id",
+                "kb_name",
+                "operation",
+                "status",
+                "progress_current",
+                "progress_total",
+                "added",
+                "updated",
+                "removed",
+                "error",
+                "created_at",
+                "completed_at",
+                "unreadable_kbs",
+                "unreadable_folders",
+                "unreadable_files",
+            ]
+            data = dict(zip(cols, row, strict=False))
+
+        raw_kbs = data.get("unreadable_kbs")
+        if isinstance(raw_kbs, str):
+            try:
+                parsed = json.loads(raw_kbs)
+                data["unreadable_kbs"] = parsed if isinstance(parsed, list) else []
+            except ValueError:
+                data["unreadable_kbs"] = []
+        elif isinstance(raw_kbs, list):
+            data["unreadable_kbs"] = raw_kbs
+        else:
+            data["unreadable_kbs"] = []
+
+        data["unreadable_folders"] = int(data.get("unreadable_folders") or 0)
+        data["unreadable_files"] = int(data.get("unreadable_files") or 0)
+        return data

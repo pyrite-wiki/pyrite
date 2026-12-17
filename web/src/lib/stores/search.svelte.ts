@@ -1,11 +1,13 @@
 /** Search state with debounce */
 
 import { api } from '$lib/api/client';
-import type { SearchResult } from '$lib/api/types';
+import type { SearchResult, TagMatch } from '$lib/api/types';
 
 class SearchStore {
 	query = $state('');
 	results = $state<SearchResult[]>([]);
+	/** The tags the last search's whole query equals, on a keyword miss (#2055). */
+	tagMatches = $state<TagMatch[]>([]);
 	loading = $state(false);
 	error = $state<string | null>(null);
 	mode = $state<'keyword' | 'semantic' | 'hybrid'>('keyword');
@@ -18,6 +20,7 @@ class SearchStore {
 		if (this.debounceTimer) clearTimeout(this.debounceTimer);
 		if (!q.trim()) {
 			this.results = [];
+			this.tagMatches = [];
 			return;
 		}
 		this.debounceTimer = setTimeout(() => this.execute(), 300);
@@ -46,7 +49,10 @@ class SearchStore {
 				date_to: options.date_to,
 				tags: options.tags,
 			});
-			if (requestId === this.requestId) this.results = res.results;
+			if (requestId === this.requestId) {
+				this.results = res.results;
+				this.tagMatches = res.tag_matches ?? [];
+			}
 		} catch (e) {
 			if (requestId === this.requestId) {
 				this.error = e instanceof Error ? e.message : 'Search failed';
@@ -59,6 +65,7 @@ class SearchStore {
 	clear() {
 		this.query = '';
 		this.results = [];
+		this.tagMatches = [];
 	}
 }
 

@@ -111,10 +111,23 @@ export interface SearchResponse {
 	 * presence. No UI consumes this yet.
 	 */
 	warnings?: string[];
+	/**
+	 * A keyword miss whose whole query is a tag in the KBs searched (#2055): one
+	 * entry per KB. Absent otherwise. `hint` says the same in words.
+	 */
+	tag_matches?: TagMatch[];
+	hint?: string;
+}
+
+export interface TagMatch {
+	tag: string;
+	kb: string;
+	count: number;
 }
 
 export interface EntryResponse {
 	id: string;
+	content_hash?: string | null;
 	kb_name: string;
 	entry_type: string;
 	title: string;
@@ -188,6 +201,7 @@ export interface CreateEntryRequest {
 
 export interface UpdateEntryRequest {
 	kb: string;
+	content_hash?: string;
 	title?: string;
 	body?: string;
 	importance?: number;

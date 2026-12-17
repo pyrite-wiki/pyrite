@@ -162,9 +162,14 @@ def build_investigation_pack(
     }
 
 
-def export_as_json(pack: dict) -> str:
-    """Serialize pack to formatted JSON string."""
-    return json.dumps(pack, indent=2, ensure_ascii=False)
+def export_as_json(pack: dict, *, ascii_only: bool = False) -> str:
+    """Serialize pack to formatted JSON string.
+
+    ``ascii_only`` writes every non-ASCII character and DEL as a ``\\u``
+    escape, as the CLI's ``--format json`` does: for a terminal, where DEL and
+    C1 control characters must not arrive raw. The same document either way.
+    """
+    return json.dumps(pack, indent=2, ensure_ascii=ascii_only)
 
 
 def export_as_markdown(pack: dict) -> str:

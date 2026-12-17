@@ -1271,8 +1271,6 @@ OUT_OF_GRANT_REACHED: dict[str, tuple[tuple[int, ...], str]] = {
     "POST /api/kbs/{name}/permissions": ((404,), _NOT_FOUND),
     "GET /api/worktree/changes": ((404,), _NOT_FOUND),
     "GET /api/worktree/status": ((404,), _NOT_FOUND),
-    "POST /api/worktree/reset": ((404,), _NOT_FOUND),
-    "POST /api/worktree/submit": ((404,), _NOT_FOUND),
     "POST /api/entries/batch": (
         (200,),
         "a raw body; each unreadable pair is reported as not found, as a missing one",

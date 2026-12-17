@@ -1,0 +1,1 @@
+- **`LLMService.with_user_key` provider isolation**: When a user supplies a BYOK key for a different provider than the operator's `ai_provider`, pass the target provider's official default base URL explicitly so neither `ai_api_base` / `OPENAI_API_BASE` nor SDK environment fallbacks (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`) redirect the key to another provider's endpoint.

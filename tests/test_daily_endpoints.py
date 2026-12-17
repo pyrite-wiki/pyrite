@@ -7,60 +7,42 @@ request carries a real read-tier user, matching the reported bug's
 exact condition.
 """
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
 fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
 
 from fastapi.testclient import TestClient
 
-from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
-from pyrite.server.api import create_app, get_config, get_db
-from pyrite.storage.database import PyriteDB
+from pyrite.config import AuthConfig, KBConfig
+from tests._world import build_world
 from tests.auth_seed import seed_and_sign_in
 
 
 @pytest.fixture
-def daily_env():
-    with tempfile.TemporaryDirectory() as d:
-        tmpdir = Path(d)
-        db_path = tmpdir / "index.db"
-        kb_path = tmpdir / "kb"
-        kb_path.mkdir()
+def daily_env(tmp_path):
+    kb_path = tmp_path / "kb"
+    kb_path.mkdir()
 
-        config = PyriteConfig(
-            knowledge_bases=[
-                KBConfig(name="test-kb", path=kb_path, kb_type="generic", default_role="read")
-            ],
-            settings=Settings(
-                index_path=db_path,
-                auth=AuthConfig(enabled=True, allow_registration=True),
-            ),
-        )
-
-        app = create_app(config=config)
-        db = PyriteDB(db_path)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-
-        client = TestClient(app)
+    world = build_world(
+        tmp_path,
+        kbs=[KBConfig(name="test-kb", path=kb_path, kb_type="generic", default_role="read")],
+        settings={"auth": AuthConfig(enabled=True, allow_registration=True)},
+    )
+    try:
         # The sole admin (write access), seeded via the operator path.
-        seed_and_sign_in(client, "admin", "password123")
-        admin_client = client
+        seed_and_sign_in(world.client, "admin", "password123")
 
         # Second user is read-tier by default.
-        reader_client = TestClient(app)
+        reader_client = TestClient(world.app)
         reader_client.post("/auth/register", json={"username": "reader", "password": "password123"})
-
         yield {
-            "admin_client": admin_client,
+            "admin_client": world.client,
             "reader_client": reader_client,
-            "config": config,
-            "db": db,
+            "config": world.config,
+            "db": world.db,
         }
-        db.close()
+    finally:
+        world.close()
 
 
 class TestCreateDailyNoteEndpoint:

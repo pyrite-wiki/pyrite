@@ -22,7 +22,10 @@ import pytest
 from pyrite.config import KBConfig
 from pyrite.storage.repository import KBRepository
 
-pytestmark = pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are POSIX-only")
+pytestmark = [
+    pytest.mark.filesystem,
+    pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are POSIX-only"),
+]
 
 ALPHA = "---\nid: alpha\ntitle: Alpha\ntype: note\n---\n\nSee [[beta]].\n"
 BETA = "---\nid: beta\ntitle: Beta\ntype: note\n---\n\nText.\n"

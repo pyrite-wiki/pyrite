@@ -80,3 +80,35 @@ def test_load_config_honours_the_local_dir(home_and_repo, monkeypatch):
     cfg = config_module.load_config()
     assert [kb.name for kb in cfg.knowledge_bases] == ["local"]
     assert os.path.samefile(cfg.knowledge_bases[0].path, repo / "kb")
+
+
+def test_unreadable_ancestor_is_skipped(home_and_repo, monkeypatch):
+    home, repo = home_and_repo
+    blocked = repo / ".pyrite" / "config.yaml"
+    real_is_file = Path.is_file
+
+    def guarded_is_file(self: Path) -> bool:
+        if self == blocked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", guarded_is_file)
+    monkeypatch.chdir(repo / "sub" / "dir")
+    assert config_module.resolve_config_source() == ((home / ".pyrite").resolve(), True)
+
+
+def test_unreadable_child_falls_back_to_readable_parent(home_and_repo, monkeypatch):
+    _, repo = home_and_repo
+    child = repo / "sub"
+    (child / ".pyrite").mkdir()
+    blocked = child / ".pyrite" / "config.yaml"
+    real_is_file = Path.is_file
+
+    def guarded_is_file(self: Path) -> bool:
+        if self == blocked:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", guarded_is_file)
+    monkeypatch.chdir(child / "dir")
+    assert config_module.resolve_config_source() == ((repo / ".pyrite").resolve(), False)

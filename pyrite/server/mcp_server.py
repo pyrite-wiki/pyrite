@@ -35,6 +35,7 @@ from ..exceptions import (
     KBProtectedError,
     KBReadOnlyError,
     KBUnreadableError,
+    NotAGitRepoError,
     PyriteError,
     QuerySyntaxError,
     QueryTooLongError,
@@ -135,7 +136,7 @@ def _project_fields(entry: dict, fields: list[str] | None) -> dict:
 
 # ADR-0037 theme 2 (maintainer decision, 2026-09-25): "one code per
 # exception, and REST's code wins. For one release, MCP keeps emitting its
-# current code in a legacy_error_code field, then switches." (Removal: 0.27.)
+# current code in a legacy_error_code field, then switches." (Removal: 0.28.)
 # Codes now live on the exception classes (``pyrite.exceptions``) -- REST's spelling, since
 # REST's is the more specific one where the two transports used to disagree.
 #
@@ -144,7 +145,7 @@ def _project_fields(entry: dict, fields: list[str] | None) -> dict:
 # most-specific-first via isinstance, falling back to the class's own old
 # error_code attribute, and finally to "REQUEST_REFUSED") -- kept only to
 # detect where that disagrees with the class's new code and populate
-# ``legacy_error_code`` until 0.27. It is not consulted for the code
+# ``legacy_error_code`` until 0.28. It is not consulted for the code
 # MCP reports going forward (``exc.error_code`` is). A hand-picked list of
 # "the codes that changed" was tried first and missed cases (FrontmatterError,
 # TruncatedBodyError, PluginError, StorageError -- anything that used to fall
@@ -349,7 +350,7 @@ def _error(
 def _with_old_kb_update_code(refusal: dict) -> dict:
     """``kb_update``'s ``legacy_error_code`` for a class its old handler never
     named: ``UPDATE_FAILED``, the one code it answered every such failure
-    with (its ``except PyriteError`` catch-all), kept until 0.27 (ADR-0037
+    with (its ``except PyriteError`` catch-all), kept until 0.28 (ADR-0037
     theme 2). ``_refusal`` alone would carry the module-wide fallback
     ``REQUEST_REFUSED``, a code ``kb_update`` never gave (#990)."""
     refusal["legacy_error_code"] = "UPDATE_FAILED"
@@ -369,7 +370,7 @@ def _refusal(exc: PyriteError, *, already_logged: bool = False) -> dict:
     ``VALIDATION_ERROR``). Where the class's code differs from what MCP used
     to report for this class (``_legacy_mcp_code``, replaying the old
     ``_LEGACY_DOMAIN_ERROR_CODES``/``_LEGACY_OWN_ERROR_CODE`` lookup), the old
-    code is carried until 0.27 in ``legacy_error_code`` so an existing
+    code is carried until 0.28 in ``legacy_error_code`` so an existing
     MCP caller matching on the old string is not broken outright (ADR-0037
     theme 2, maintainer decision 2026-09-25). A class MCP and REST already
     agreed on gets no ``legacy_error_code`` key at all -- there is nothing
@@ -440,6 +441,23 @@ def _protocol_refusal(err: dict) -> Exception:
 MAX_TIMELINE_EVENTS = 50
 MAX_BULK_CREATE_ENTRIES = 50
 MAX_RESOURCE_LIST_ENTRIES = 200
+
+#: The request kinds the dispatch seam (`PyriteMCPServer._run_in_seam`) does
+#: not charge to the rate limiter: the registry listings, answered from this
+#: instance's in-memory tool, prompt and resource tables, which read no KB.
+#: The SDK's own `tools/call` handler also issues `tools/list` internally on
+#: a connection's first call, so charging it would spend two tokens on one
+#: call. They still pass through the seam and run under its bindings. Every
+#: other kind -- including one the seam has never seen -- is charged.
+#: Pinned by `tests/test_mcp_every_request_passes_the_seam.py`.
+#: The key of `_dispatch_tool`'s answer when the SDK's input-schema check,
+#: run behind the rate decision (`validate_schema`), fails; the value is the
+#: SDK's own message, returned to the client as the SDK's error result.
+INPUT_SCHEMA_ERROR = "_input_schema_error"
+
+UNCHARGED_REQUEST_KINDS = frozenset(
+    {"tools/list", "prompts/list", "resources/list", "resources/templates/list"}
+)
 
 #: Write tools whose handlers go through KBService's write pipeline, which
 #: makes the ADR-0034 truncated-body refusal itself (per item, for bulk). The
@@ -537,7 +555,6 @@ READABLE_KBS_KWARG = "readable_kbs"
 # inventory with a reason apiece.
 NON_KB_CONTENT_TOOLS = frozenset(
     {
-        "kb_index_job_status",  # background job state, keyed by job id
         "kb_registry_remove",  # admin: registration, not content
         # Admin tier only, unscoped callers only. These two read the KB they
         # name (reindex its files, health parses every one) through `name`,
@@ -740,7 +757,7 @@ def _kb_refusal(svc: KBService, kb_name: object, readable_kbs: set[str] | None) 
     existence is itself private, so a caller cannot tell "you may not read
     this" from "there is no such KB". The envelope is `_refusal`'s: the class
     code `KB_NOT_FOUND`, the resolver's suggestion, `did_you_mean` and the
-    old `NOT_FOUND` in `legacy_error_code` until 0.27 (#66, ADR-0037
+    old `NOT_FOUND` in `legacy_error_code` until 0.28 (#66, ADR-0037
     theme 2). A handler's own not-found answer is only ever reached for a
     name the caller may read.
     """
@@ -766,7 +783,12 @@ class PyriteMCPServer:
 
     VALID_TIERS = ROLES
 
-    def __init__(self, config: PyriteConfig | None = None, tier: str = "read"):
+    def __init__(
+        self,
+        config: PyriteConfig | None = None,
+        tier: str = "read",
+        db: PyriteDB | None = None,
+    ):
         if tier not in self.VALID_TIERS:
             raise ConfigError(f"Invalid tier '{tier}'. Must be one of {self.VALID_TIERS}")
 
@@ -776,7 +798,11 @@ class PyriteMCPServer:
         # PYRITE_BODY_* to stop the server at start, not to be discovered by
         # the first oversized read.
         self.body_bounds: BodyBounds = load_body_bounds()
-        self.db = PyriteDB(self.config.settings.index_path)
+        # A server built by the REST app shares its database, so the tiers
+        # leave one connection pool and the plugin context names the database
+        # the calls actually use (#2146). A standalone server opens its own.
+        self._owns_db = db is None
+        self.db = db or PyriteDB(self.config.settings.index_path)
         self.db.merge_registered_kbs(self.config)
         self.index_mgr = IndexManager(self.db, self.config)
 
@@ -1091,6 +1117,7 @@ class PyriteMCPServer:
             # but `results` goes into the payload as it is.
             response = self.search_svc.search_response(
                 query=query,
+                listing="mcp",  # a tag hint names kb_list_entries (#2055)
                 caller_wrote_query=True,  # the caller's own words, as written
                 kb_name=args.get("kb_name"),
                 kb_names=None if args.get("kb_name") else readable_kbs,
@@ -1113,12 +1140,9 @@ class PyriteMCPServer:
             # agents into pointless retry loops on a query that will fail
             # identically every time. search-query-syntax-error-contract.
             return _error(
-                "QUERY_SYNTAX",
+                e.error_code,
                 str(e),
-                suggestion=(
-                    "quote tokens containing - : . yourself when your query "
-                    "uses AND/OR/NOT or phrase quotes"
-                ),
+                suggestion=e.suggestion or e.quoting_suggestion,
                 retryable=False,
             )
         results = response.pop("results")
@@ -1140,9 +1164,8 @@ class PyriteMCPServer:
         payload: dict[str, Any] = {
             "query": query,
             "count": len(results),
-            "has_more": len(results) == limit,
             "results": results,
-            **response,
+            **response,  # `has_more` among them: decided once, in the assembler (#1986)
         }
         return payload
 
@@ -1512,7 +1535,8 @@ class PyriteMCPServer:
         if readable_kbs is not None:
             # Items in KBs the caller may not read are reported as not found.
             ids = [(eid, kb) for eid, kb in ids if kb in readable_kbs]
-        results = self.svc.get_entries(ids, include_warnings=True)
+        unreadable: list[dict[str, str]] = []
+        results = self.svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
         # The per-body ceiling does not bound a response: 50 entries at the
         # ceiling is a megabyte. fill_budget spends PYRITE_BODY_RESPONSE_BUDGET
@@ -1524,20 +1548,26 @@ class PyriteMCPServer:
             results = [_project_fields(r, fields) for r in results]
 
         found_ids = {(r["id"], r["kb_name"]) for r in results}
+        unreadable_ids = {(u["entry_id"], u["kb_name"]) for u in unreadable}
         # From what was *requested*, not from the filtered `ids`: a pair
         # dropped by scoping must appear here, indistinguishable from one
         # that simply does not exist. Dropping it from the response entirely
         # would be its own signal.
         requested = [(e["entry_id"], e["kb_name"]) for e in entries_spec]
         not_found = [
-            {"entry_id": eid, "kb_name": kb} for eid, kb in requested if (eid, kb) not in found_ids
+            {"entry_id": eid, "kb_name": kb}
+            for eid, kb in requested
+            if (eid, kb) not in found_ids and (eid, kb) not in unreadable_ids
         ]
 
-        return {
+        payload: dict[str, Any] = {
             "entries": results,
             "found": len(results),
             "not_found": not_found,
         }
+        if unreadable:
+            payload["unreadable"] = unreadable
+        return payload
 
     def _kb_list_entries(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
@@ -1988,7 +2018,7 @@ class PyriteMCPServer:
         except ConflictError as e:
             # A write that lost the race for its file (#955): the class's
             # own code, with the old code this handler gave everything it
-            # did not name (ADR-0037, removal in 0.27).
+            # did not name (ADR-0037, removal in 0.28).
             return _with_old_kb_update_code(_refusal(e))
         except StorageError as e:
             # A storage fault on the write (a hard-linked file, the lock
@@ -1997,7 +2027,7 @@ class PyriteMCPServer:
             logger.error("Tool kb_update failed: %s", e, exc_info=e)
             return _with_old_kb_update_code(_refusal(e, already_logged=True))
         except (EntryNotFoundError, KBNotFoundError) as e:
-            # Keep the old handler-level spelling until 0.27 while the
+            # Keep the old handler-level spelling until 0.28 while the
             # class code becomes the primary contract (ADR-0037).
             refusal = _refusal(e)
             refusal["legacy_error_code"] = "UPDATE_FAILED"
@@ -2131,6 +2161,10 @@ class PyriteMCPServer:
             "relation": result["relation"],
             "resolved": result["resolved"],
             "created": result["created"],
+            # A relation nobody declared is reported, not refused: the write
+            # landed and the warning rides along (#1274). Omitted when the
+            # relation is declared, as `kb_create` omits empty `warnings`.
+            **({"warnings": result["warnings"]} if "warnings" in result else {}),
         }
 
     # =========================================================================
@@ -2471,6 +2505,12 @@ class PyriteMCPServer:
         kb_name = args.get("kb_name")
         background = args.get("background", False)
         confirm = _confirm_names(args.get("confirm"), kb_name=kb_name, background=background)
+        if confirm is not None:
+            # A blank kb_name names no KB: refused before any sync, with
+            # the one code every surface gives (#1747).
+            from ..services.index_confirm import refuse_blank_confirm_kb
+
+            refuse_blank_confirm_kb(kb_name)
 
         if background:
             worker = self._get_index_worker()
@@ -2489,7 +2529,7 @@ class PyriteMCPServer:
             # handler runs (fail closed; tests/test_mcp_tool_registry_is_scoped.py,
             # OPTIONAL_KB_TOOLS), and declaring a readable set here would turn
             # that refusal off. `_confirm_names` has refused an absent name;
-            # a blank one resolves to None, which the confirm refuses.
+            # a blank one was refused above, before the sync (#1747).
             resolved = self.svc.resolve_kb(kb_name, readable_kbs=None)
             results["confirm"] = confirm_entries(self.index_mgr, resolved, confirm, results)
         # What a network caller gets of the result (#1546, #1552), the confirm
@@ -2514,17 +2554,22 @@ class PyriteMCPServer:
             answer["confirm"] = shaped["confirm"]
         return answer
 
-    def _kb_index_job_status(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Check status of a background index job."""
+    def _kb_index_job_status(
+        self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
+    ) -> dict[str, Any]:
+        """Check status of a background index job, scoped to readable KBs."""
         job_id = args.get("job_id")
-        if not job_id:
-            # List active jobs
-            worker = self._get_index_worker()
-            return {"jobs": worker.get_active_jobs()}
-
         worker = self._get_index_worker()
+        if not job_id:
+            # List active jobs visible to this caller; whole-index jobs
+            # (kb_name is None) and unreadable KBs are withheld from scoped callers.
+            jobs = worker.get_active_jobs()
+            if readable_kbs is not None:
+                jobs = [j for j in jobs if j.get("kb_name") in readable_kbs]
+            return {"jobs": jobs}
+
         job = worker.get_job(job_id)
-        if not job:
+        if not job or (readable_kbs is not None and job.get("kb_name") not in readable_kbs):
             return _error("NOT_FOUND", f"Job '{job_id}' not found")
         return job
 
@@ -2628,6 +2673,20 @@ class PyriteMCPServer:
             # KB_UNREADABLE (#1542), KB_CONFIG_INVALID (#1547) or
             # OUTSIDE_KB_ROOT keeps its own code, never retryable; nothing written.
             return _refusal(e)
+        except KBNotFoundError as e:
+            # This refusal used to answer OPERATION_FAILED (#2227); an MCP
+            # caller matching on it keeps working until 0.28.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
+        except ValidationError as e:
+            refusal = _refusal(e)
+            if action != "remove_type":
+                # add_type/set_schema refusals answered OPERATION_FAILED before
+                # #2227; remove_type's answered no code at all, so it gets no
+                # legacy key.
+                refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except (PyriteError, ValueError) as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
@@ -2649,6 +2708,12 @@ class PyriteMCPServer:
             )
         except KBReadOnlyError as e:
             return _refusal(e)
+        except NotAGitRepoError as e:
+            # This refusal used to answer OPERATION_FAILED (#2054); an MCP
+            # caller matching on it keeps working until 0.28.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except PyriteError as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
@@ -2665,6 +2730,12 @@ class PyriteMCPServer:
             return self.export_svc.push_kb(kb_name, remote=remote, branch=branch)
         except KBReadOnlyError as e:
             return _refusal(e)
+        except NotAGitRepoError as e:
+            # This refusal used to answer OPERATION_FAILED (#2098); an MCP
+            # caller matching on it keeps working until 0.28.
+            refusal = _refusal(e)
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+            return refusal
         except InvalidGitRefError as e:
             return _error("VALIDATION_ERROR", str(e))
         except PyriteError as e:
@@ -2672,6 +2743,8 @@ class PyriteMCPServer:
 
     def _kb_registry_add(self, args: dict[str, Any]) -> dict[str, Any]:
         """Register a new user KB by path."""
+        from ..exceptions import ConfigError
+
         name = args.get("name")
         path = args.get("path")
         if not name or not path:
@@ -2686,7 +2759,22 @@ class PyriteMCPServer:
             return {"created": True, **result}
         except KBPathNotAllowedError as e:
             return _refusal(e)
-        except (PyriteError, ValueError) as e:
+        except ConfigError as e:
+            # The name and tree refusals: CONFLICT, as REST's create_kb answers
+            # them (its ConfigError catch), until the CLI/REST code for this
+            # family is decided.
+            return _error("CONFLICT", _safe_message(e))
+        except PyriteError as e:
+            # Every other refusal by its class's own code, as REST and the CLI
+            # answer it (PATH_EXISTS, OUTSIDE_KB_ROOT, KB_UNREADABLE, CONFLICT
+            # for a write that met a change). MCP answered each CONFLICT
+            # before; the old spelling is carried as every MCP transition is,
+            # until 0.27.
+            refusal = _refusal(e)
+            if refusal["error_code"] != "CONFLICT":
+                refusal["legacy_error_code"] = "CONFLICT"
+            return refusal
+        except ValueError as e:
             return _error("CONFLICT", _safe_message(e))
 
     def _kb_registry_remove(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -2792,16 +2880,35 @@ class PyriteMCPServer:
         }
 
     def _get_prompt(
-        self, name: str, arguments: dict[str, Any], *, readable_kbs: set[str] | None = None
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        readable_kbs: set[str] | None = None,
+        client_id: str = "local",
+        client_kind: str | None = None,
+        principal: Principal | None = None,
     ) -> dict[str, Any]:
         """``_get_prompt_checked`` with the tools' one error contract
-        (``_contained``, outermost: a fault in opening or closing the session
-        is contained too), run in a database session of the call's own
-        (``_get_prompt_in_session``)."""
+        (``_contained``, outermost: a fault anywhere inside is contained),
+        through the dispatch seam (``_run_in_seam``: the rate limit, decided
+        before any Pyrite work -- the name check, the database session -- and
+        the acting bindings), in a database session of the call's own
+        (``_get_prompt_in_session``). An unknown name is charged, then refused
+        with the ``OPERATION_FAILED`` envelope, as an unknown tool is charged
+        and refused with ``UNKNOWN_TOOL``. The caller arguments mean what they
+        mean to ``_dispatch_tool``."""
         return self._contained(
             "Prompt",
             name,
-            lambda: self._get_prompt_in_session(name, arguments, readable_kbs=readable_kbs),
+            lambda: self._run_in_seam(
+                "prompts/get",
+                lambda: self._get_prompt_in_session(name, arguments, readable_kbs=readable_kbs),
+                client_id=client_id,
+                client_kind=client_kind,
+                readable_kbs=readable_kbs,
+                principal=principal,
+            ),
         )
 
     def _get_prompt_in_session(
@@ -2915,6 +3022,9 @@ class PyriteMCPServer:
                 ]
             }
 
+        # The body is chunked as kb_get chunks it (ADR-0034 rule 3); the
+        # marker says there is more, for kb_read_body.
+        entry = self.body_bounds.chunk_body(entry)
         entry_text = json.dumps(entry, separators=(",", ":"), default=str)
         return {
             "messages": [
@@ -2950,6 +3060,12 @@ class PyriteMCPServer:
         entry_b = self.svc.get_entry(
             entry_b_id, kb_name=args.get("kb_b"), readable_kbs=readable_kbs
         )
+        # Two bodies in one response: one response budget, filled in order,
+        # as kb_batch_read fills it (ADR-0034 rule 4).
+        found = [e for e in (entry_a, entry_b) if e]
+        bounded = iter(self.body_bounds.fill_budget(found))
+        entry_a = next(bounded) if entry_a else entry_a
+        entry_b = next(bounded) if entry_b else entry_b
 
         entry_a_text = (
             json.dumps(entry_a, separators=(",", ":"), default=str)
@@ -3052,14 +3168,31 @@ class PyriteMCPServer:
             },
         ]
 
-    def _read_resource(self, uri: str, *, readable_kbs: set[str] | None = None) -> dict[str, Any]:
+    def _read_resource(
+        self,
+        uri: str,
+        *,
+        readable_kbs: set[str] | None = None,
+        client_id: str = "local",
+        client_kind: str | None = None,
+        principal: Principal | None = None,
+    ) -> dict[str, Any]:
         """``_read_resource_checked`` with the tools' one error contract
-        (``_contained``, outermost), in a session of the call's own
+        (``_contained``, outermost), through the dispatch seam
+        (``_run_in_seam``: the rate limit, decided before the database session
+        opens, and the acting bindings), in a session of the call's own
         (``_read_resource_in_session``)."""
         return self._contained(
             "Resource",
             uri,
-            lambda: self._read_resource_in_session(uri, readable_kbs=readable_kbs),
+            lambda: self._run_in_seam(
+                "resources/read",
+                lambda: self._read_resource_in_session(uri, readable_kbs=readable_kbs),
+                client_id=client_id,
+                client_kind=client_kind,
+                readable_kbs=readable_kbs,
+                principal=principal,
+            ),
         )
 
     def _read_resource_in_session(
@@ -3135,6 +3268,9 @@ class PyriteMCPServer:
             entries = self.svc.list_entries(
                 kb_name=kb_name, limit=MAX_RESOURCE_LIST_ENTRIES, include_warnings=True
             )
+            # Up to 200 whole bodies: the response budget, as kb_list_entries
+            # spends it (ADR-0034 rule 3).
+            entries = self.body_bounds.fill_budget(entries)
             return {
                 "contents": [
                     {
@@ -3171,6 +3307,8 @@ class PyriteMCPServer:
                 return _refusal(e)
             if not entry:
                 return _error("NOT_FOUND", f"Entry '{entry_id}' not found")
+            # Chunked as kb_get chunks it (ADR-0034 rule 3).
+            entry = self.body_bounds.chunk_body(entry)
             return {
                 "contents": [
                     {
@@ -3355,9 +3493,9 @@ class PyriteMCPServer:
         Empty for an unregistered tool (refused on its own) and a free-form
         one. Beside the tool's declared keys:
 
-        - On a read tool, every KB argument name (`KB_ARGUMENT_NAMES`): the
-          resolver and the read check run on each KB a call names under any
-          of them, so naming one narrows what the caller may be served.
+        - On a read tool, only its declared keys (#2053): any undeclared
+          KB argument name (e.g. `kb` on `kb_orient`) is still access-checked
+          by the dispatcher, and is reported in `ignored_arguments`.
         - On a write tool, every argument the caller sent must decide the
           call or be refused (round 1 on #1774). A KB argument name the tool
           does not declare is access-checked and then dropped: the write
@@ -3378,7 +3516,8 @@ class PyriteMCPServer:
             return []
         accepted = set(declared)
         if self._tool_tiers.get(name, "read") == "read":
-            accepted.update(KB_ARGUMENT_NAMES)
+            if self.tools[name].get("locates_entry"):
+                accepted.add("kb_name")
         else:
             accepted.update(MARKER_KEYS)
             if not accepted & set(KB_ARGUMENT_NAMES):
@@ -3397,9 +3536,23 @@ class PyriteMCPServer:
         readable_kbs: set[str] | None = None,
         writable_kbs: set[str] | None = None,
         principal: Principal | None = None,
+        validate_schema: bool = False,
     ) -> dict[str, Any]:
         """Run one tool call through `_dispatch_tool_checked`, with one error
         contract for the whole of it (ADR-0037).
+
+        The rate limit is decided first, in the dispatch seam
+        (`_run_in_seam`), before any refusal and before the database
+        session opens: an unknown tool, one above this server's tier, an
+        undeclared argument and (with `validate_schema`) a schema failure are
+        each charged, then refused.
+
+        `validate_schema` is the SDK's own input check (`jsonschema` against
+        the tool's `inputSchema`), moved behind the charge: `build_sdk_server`
+        registers `call_tool(validate_input=False)` and passes True here. A
+        failure answers ``{INPUT_SCHEMA_ERROR: message}``, which the closure
+        turns into the SDK's exact error result. Direct callers leave it
+        False, as they always ran without it.
 
         A `PyriteError` raised anywhere -- a check, a default KB, the lookup
         of an id, the handler -- is its own refusal (`_refusal`); a storage
@@ -3422,9 +3575,6 @@ class PyriteMCPServer:
         key its schema leaves out (`task_status` reads `body_limit`) keeps
         working, so the report never costs a caller anything.
         """
-        ignored: list[str] = []
-        if self._tool_tiers.get(name, "read") == "read":
-            ignored = self._unknown_arguments(name, arguments)
         result = self._dispatch_tool_contained(
             name,
             arguments,
@@ -3433,9 +3583,19 @@ class PyriteMCPServer:
             readable_kbs=readable_kbs,
             writable_kbs=writable_kbs,
             principal=principal,
+            validate_schema=validate_schema,
         )
-        if ignored and isinstance(result, dict):
-            result = {**result, IGNORED_ARGUMENTS: ignored}
+        # After the call, so no Pyrite work precedes the rate decision; the
+        # report depends only on the name and the arguments, so it is the
+        # same whenever it is computed.
+        if (
+            isinstance(result, dict)
+            and INPUT_SCHEMA_ERROR not in result
+            and self._tool_tiers.get(name, "read") == "read"
+        ):
+            ignored = self._unknown_arguments(name, arguments)
+            if ignored:
+                result = {**result, IGNORED_ARGUMENTS: ignored}
         return result
 
     def _dispatch_tool_contained(
@@ -3448,19 +3608,30 @@ class PyriteMCPServer:
         readable_kbs: set[str] | None,
         writable_kbs: set[str] | None,
         principal: Principal | None,
+        validate_schema: bool = False,
     ) -> dict[str, Any]:
-        """`_dispatch_tool`'s error contract around `_dispatch_tool_checked`."""
+        """`_dispatch_tool`'s error contract around the dispatch seam, which
+        decides the rate limit at the tool's registered tier (an unknown name
+        at the read tier) before the call's database session opens and
+        before `_dispatch_tool_checked` runs any check."""
         try:
-            with session_for_call(self._db):
-                return self._dispatch_tool_checked(
+            return self._run_in_seam(
+                "tools/call",
+                lambda: self._dispatch_tool_in_session(
                     name,
                     arguments,
-                    client_id=client_id,
                     client_kind=client_kind,
                     readable_kbs=readable_kbs,
                     writable_kbs=writable_kbs,
                     principal=principal,
-                )
+                    validate_schema=validate_schema,
+                ),
+                client_id=client_id,
+                client_kind=client_kind,
+                readable_kbs=readable_kbs,
+                principal=principal,
+                tier=self._tool_tiers.get(name, "read"),
+            )
         except PyriteError as e:
             # A refused request, not a crash: the service said no for a reason
             # the caller can act on, and it is not logged as an exception --
@@ -3480,18 +3651,26 @@ class PyriteMCPServer:
                 "INTERNAL", "Internal error; the server log has the details.", retryable=True
             )
 
+    def _dispatch_tool_in_session(self, name: str, arguments: dict[str, Any], **kw) -> dict:
+        """`_dispatch_tool_checked` in one database session of the call's
+        own, closed with it (``session_for_call``)."""
+        with session_for_call(self._db):
+            return self._dispatch_tool_checked(name, arguments, **kw)
+
     def _dispatch_tool_checked(
         self,
         name: str,
         arguments: dict[str, Any],
         *,
-        client_id: str,
         client_kind: str | None,
         readable_kbs: set[str] | None,
         writable_kbs: set[str] | None,
         principal: Principal | None,
+        validate_schema: bool = False,
     ) -> dict[str, Any]:
-        """Execute a tool and return result.
+        """Execute a tool and return result. Reached only through the
+        dispatch seam (`_dispatch_tool_contained`), so the client is within
+        its limit and the call's acting bindings are made.
 
         `client_kind` is the caller's principal kind (`Principal.kind`) and
         `client_id` its id within that kind; the rate-limit bucket is the
@@ -3556,18 +3735,131 @@ class PyriteMCPServer:
                 suggestion="Use list_tools to see available tools",
             )
 
-        # Rate limiting (skip for the local principal kind when configured)
-        if not (client_kind == "local" and self.config.settings.mcp_rate_limit_exempt_local):
-            tool_tier = self._tool_tiers.get(name, "read")
-            allowed, info = self.rate_limiter.check(f"{client_kind}:{client_id}", tool_tier)
-            if not allowed:
-                return _error(
-                    "RATE_LIMITED",
-                    f"Rate limit exceeded for {tool_tier} tier. Retry after {info['retry_after']}s.",
-                    suggestion=f"Wait {info['retry_after']} seconds",
-                    retryable=True,
-                )
+        if validate_schema:
+            # The SDK's input check, in its message, run here so a call it
+            # refuses is charged first. Checked against the published schema
+            # minus its top-level `additionalProperties` (#1779): whether a
+            # top-level key is declared is the dispatcher's question, with
+            # #1758's refusal on a write tool and `ignored_arguments` on a
+            # read tool, and the keys the dispatcher reads itself (the KB
+            # argument names, the ADR-0034 markers) are deliberately not in
+            # `properties`. Everything else the SDK checked is checked the
+            # same way: required keys, types, ranges, enums, nested shapes.
+            import jsonschema
 
+            schema = {
+                key: value
+                for key, value in (self.tools[name].get("inputSchema") or {}).items()
+                if key != "additionalProperties"
+            }
+            try:
+                jsonschema.validate(instance=arguments, schema=schema)
+            except jsonschema.ValidationError as e:
+                return {INPUT_SCHEMA_ERROR: f"Input validation error: {e.message}"}
+
+        return self._dispatch_tool_admitted(
+            name,
+            arguments,
+            readable_kbs=readable_kbs,
+            writable_kbs=writable_kbs,
+            principal=principal,
+        )
+
+    def _rate_refusal(self, client_id: str, client_kind: str | None, tier: str) -> dict | None:
+        """The RATE_LIMITED refusal when this client is over its limit at
+        `tier`, else None. The bucket is the (kind, id) pair; only the `local`
+        kind may be exempt (`mcp_rate_limit_exempt_local`, P-L1)."""
+        if client_kind == "local" and self.config.settings.mcp_rate_limit_exempt_local:
+            return None
+        allowed, info = self.rate_limiter.check(f"{client_kind}:{client_id}", tier)
+        if allowed:
+            return None
+        return _error(
+            "RATE_LIMITED",
+            f"Rate limit exceeded for {tier} tier. Retry after {info['retry_after']}s.",
+            suggestion=f"Wait {info['retry_after']} seconds",
+            retryable=True,
+        )
+
+    @staticmethod
+    @contextlib.contextmanager
+    def _acting_bindings(principal: Principal | None, readable_kbs: set[str] | None):
+        """Bind who this call acts for, for the duration of the call.
+
+        - ``acting_as``: the account the write pipeline's caller-dependent
+          rules read (`services.acting`). With no principal the caller's own
+          binding stands: an embedded caller that bound `OPERATOR` is the
+          operator, one that bound nothing is nobody.
+        - ``local_process``: only the `local` kind (stdio) is the local
+          process; with no principal the caller's own binding stands.
+        - ``read_grant``: the KBs whose quoted bytes the caller may see (D4,
+          `acting.may_read_kb`). An anonymous principal reads no text quoted
+          from a KB file, whatever its readable set (maintainer decision on
+          D4, 2026-11-16); with no principal the caller's own binding stands.
+        """
+        if principal is None:
+            yield
+            return
+        grant = (
+            None
+            if principal.kind == "anonymous"
+            else (lambda kb: readable_kbs is None or kb in readable_kbs)
+        )
+        with (
+            acting_as(acting_for(principal)),
+            local_process(principal.kind == "local"),
+            read_grant(grant),
+        ):
+            yield
+
+    def _run_in_seam(
+        self,
+        kind: str,
+        call,
+        *,
+        client_id: str,
+        client_kind: str | None,
+        readable_kbs: set[str] | None,
+        principal: Principal | None,
+        tier: str = "read",
+    ):
+        """The one dispatch seam every MCP request kind passes through.
+
+        `kind` is the request's JSON-RPC method (``tools/call``,
+        ``prompts/get``, ``resources/read``, the listings). The seam charges
+        the client's rate limit at `tier` -- every kind except the registry
+        listings in `UNCHARGED_REQUEST_KINDS`, and so any kind it was never
+        told about -- and runs `call` under the call's acting bindings
+        (`_acting_bindings`). Returns the RATE_LIMITED envelope instead of
+        calling `call` when the client is over its limit.
+
+        Every handler `build_sdk_server` registers reaches Pyrite code only
+        through here; `tests/test_mcp_every_request_passes_the_seam.py`
+        enumerates the SDK's registered handlers and fails on one that does
+        not. The ADR-0034 body bounds are applied where a body is put in a
+        response (the tool, prompt and resource handlers), since only they
+        know its shape; that test holds each prompt and resource that embeds
+        a body to the matching tool's bound.
+        """
+        if kind not in UNCHARGED_REQUEST_KINDS:
+            refusal = self._rate_refusal(client_id, client_kind, tier)
+            if refusal is not None:
+                return refusal
+        with self._acting_bindings(principal, readable_kbs):
+            return call()
+
+    def _dispatch_tool_admitted(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        readable_kbs: set[str] | None,
+        writable_kbs: set[str] | None,
+        principal: Principal | None,
+    ) -> dict[str, Any]:
+        """`_dispatch_tool_checked` past the seam: the checks and the handler
+        of a registered tool, for a client within its limit, under the call's
+        acting bindings."""
         # A write tool's argument key it does not declare is refused HERE,
         # before any lookup, default KB or check that reads the arguments, and
         # before the handler (#1758): the caller asked for something the tool
@@ -3779,37 +4071,9 @@ class PyriteMCPServer:
             kwargs[READABLE_KBS_KWARG] = readable_kbs
         if tool.get(ACTING_KEYWORD):
             kwargs["acting"] = person_key(principal)
-        # The account this call acts for, for the write pipeline's rules
-        # that depend on the caller (`services.acting`). With no principal
-        # the caller's own binding stands: an embedded caller that bound
-        # `OPERATOR` is the operator, one that bound nothing is nobody, the
-        # same answer `_landing_target` gave.
-        acting_ctx = (
-            acting_as(acting_for(principal)) if principal is not None else contextlib.nullcontext()
-        )
-        # Where the call comes from (`services.acting.is_local_process`): a
-        # principal says so (only the `local` kind, stdio, is the local
-        # process); with none, the caller's own binding stands (the CLI's for
-        # stdio under it; nothing, so not local, for an embedded caller).
-        local_ctx = (
-            local_process(principal.kind == "local")
-            if principal is not None
-            else contextlib.nullcontext()
-        )
-        # The KBs the caller reads, for text that quotes a KB's bytes (D4,
-        # `acting.read_grant`); with no principal the caller's own binding
-        # stands (nothing, so KB text is withheld, for an embedded caller).
-        # An anonymous principal reads no text quoted from a KB file, whatever
-        # its readable set (maintainer decision on D4, 2026-11-16).
-        grant_ctx = (
-            read_grant(None)
-            if principal is not None and principal.kind == "anonymous"
-            else read_grant(lambda kb: readable_kbs is None or kb in readable_kbs)
-            if principal is not None
-            else contextlib.nullcontext()
-        )
-        # The call's own session is already open (``_dispatch_tool``).
-        with binding(target), acting_ctx, local_ctx, grant_ctx:
+        # The call's own session is already open (``_dispatch_tool``), and the
+        # acting bindings were made by the seam (``_run_in_seam``).
+        with binding(target):
             if spec and kb_name_named:
                 # Verifies each id in the `kb_name` the caller named (the
                 # checks above ran on it); raises the refusal.
@@ -3862,7 +4126,6 @@ class PyriteMCPServer:
             default, and what `run_stdio()` passes -- is no session identity.
         """
         import anyio.to_thread
-        import jsonschema
         from mcp.server import Server
         from mcp.server.lowlevel.helper_types import ReadResourceContents
         from mcp.types import (
@@ -3889,52 +4152,54 @@ class PyriteMCPServer:
         _writable_kbs = writable_kbs
         _principal = principal
 
+        def _seam(kind: str, call):
+            """Run `call` through the dispatch seam as this connection's
+            caller. Every handler below reaches Pyrite code only
+            through here (`tests/test_mcp_every_request_passes_the_seam.py`)."""
+            return mcp_server._run_in_seam(
+                kind,
+                call,
+                client_id=_client_id,
+                client_kind=_client_kind,
+                readable_kbs=_readable_kbs,
+                principal=_principal,
+            )
+
+        def _listing(kind: str, build):
+            """A registry listing through the seam: `build()`'s items, or the
+            seam's refusal as a JSON-RPC error."""
+            result = _seam(kind, lambda: {"items": build()})
+            if "error" in result:
+                raise _protocol_refusal(result)
+            return result["items"]
+
         @sdk.list_tools()
         async def _list_tools():
-            return [
-                Tool(
-                    name=name,
-                    description=meta["description"],
-                    inputSchema=meta["inputSchema"],
-                )
-                for name, meta in mcp_server.tools.items()
-            ]
+            return _listing(
+                "tools/list",
+                lambda: [
+                    Tool(
+                        name=name,
+                        description=meta["description"],
+                        inputSchema=meta["inputSchema"],
+                    )
+                    for name, meta in mcp_server.tools.items()
+                ],
+            )
 
+        # validate_input=False: the SDK's input check runs behind the rate
+        # decision instead (`_dispatch_tool(validate_schema=True)`), so a call
+        # it refuses is charged first; its message and result are unchanged.
         @sdk.call_tool(validate_input=False)
         async def _call_tool(name: str, arguments: dict):
-            # Input validation is this closure's, not the SDK's, for one
-            # reason (#1779): a closed tool's published schema says
-            # `"additionalProperties": false`, and whether a top-level key
-            # is declared is the dispatcher's question to answer, with
-            # #1758's refusal on a write tool and `ignored_arguments` on a
-            # read tool. The SDK's generic check would pre-empt both with
-            # one plain message, and would refuse the keys the dispatcher
-            # reads itself (the KB argument names, the ADR-0034 markers),
-            # which are deliberately not in `properties`. Everything else
-            # the SDK checked is checked here the same way, against the
-            # published schema minus its top-level `additionalProperties`:
-            # required keys, types, ranges, enums and nested shapes.
-            meta = mcp_server.tools.get(name)
-            if meta is not None:
-                schema = {
-                    key: value
-                    for key, value in (meta.get("inputSchema") or {}).items()
-                    if key != "additionalProperties"
-                }
-                try:
-                    jsonschema.validate(instance=arguments or {}, schema=schema)
-                except jsonschema.ValidationError as exc:
-                    return CallToolResult(
-                        content=[
-                            TextContent(type="text", text=f"Input validation error: {exc.message}")
-                        ],
-                        isError=True,
-                    )
             # A handler is synchronous and can run for seconds (a search, an
             # index pass, a git call). On the event loop it held up every
             # other session in the process, so it runs in a worker thread.
             # `to_thread.run_sync` copies the caller's contextvars into the
             # thread, which is how a per-call binding reaches the handler.
+            # `_dispatch_tool` enters the seam itself (`_dispatch_tool_contained`),
+            # before any check or refusal, so its embedded callers are held to
+            # it too.
             result = await anyio.to_thread.run_sync(
                 functools.partial(
                     mcp_server._dispatch_tool,
@@ -3945,8 +4210,14 @@ class PyriteMCPServer:
                     readable_kbs=_readable_kbs,
                     writable_kbs=_writable_kbs,
                     principal=_principal,
+                    validate_schema=True,
                 )
             )
+            if INPUT_SCHEMA_ERROR in result:
+                return CallToolResult(
+                    content=[TextContent(type="text", text=result[INPUT_SCHEMA_ERROR])],
+                    isError=True,
+                )
             return [
                 TextContent(
                     type="text", text=json.dumps(result, separators=(",", ":"), default=str)
@@ -3955,29 +4226,38 @@ class PyriteMCPServer:
 
         @sdk.list_prompts()
         async def _list_prompts():
-            return [
-                Prompt(
-                    name=p["name"],
-                    description=p.get("description"),
-                    arguments=[
-                        PromptArgument(
-                            name=a["name"],
-                            description=a.get("description"),
-                            required=a.get("required", False),
-                        )
-                        for a in p.get("arguments", [])
-                    ],
-                )
-                for p in mcp_server.prompts.values()
-            ]
+            return _listing(
+                "prompts/list",
+                lambda: [
+                    Prompt(
+                        name=p["name"],
+                        description=p.get("description"),
+                        arguments=[
+                            PromptArgument(
+                                name=a["name"],
+                                description=a.get("description"),
+                                required=a.get("required", False),
+                            )
+                            for a in p.get("arguments", [])
+                        ],
+                    )
+                    for p in mcp_server.prompts.values()
+                ],
+            )
 
         @sdk.get_prompt()
         async def _get_prompt(name: str, arguments: dict[str, str] | None):
-            if name not in mcp_server.prompts:
-                raise ValueError(f"Unknown prompt: {name}")
+            # An unknown name is answered by the seam's own check
+            # (`_get_prompt_checked`), after the rate limit is charged.
             result = await anyio.to_thread.run_sync(
                 functools.partial(
-                    mcp_server._get_prompt, name, arguments or {}, readable_kbs=_readable_kbs
+                    mcp_server._get_prompt,
+                    name,
+                    arguments or {},
+                    readable_kbs=_readable_kbs,
+                    client_id=_client_id,
+                    client_kind=_client_kind,
+                    principal=_principal,
                 )
             )
             if "error" in result:
@@ -3994,32 +4274,45 @@ class PyriteMCPServer:
 
         @sdk.list_resources()
         async def _list_resources():
-            return [
-                Resource(
-                    uri=AnyUrl(r["uri"]),
-                    name=r["name"],
-                    description=r.get("description"),
-                    mimeType=r.get("mimeType"),
-                )
-                for r in mcp_server.resources
-            ]
+            return _listing(
+                "resources/list",
+                lambda: [
+                    Resource(
+                        uri=AnyUrl(r["uri"]),
+                        name=r["name"],
+                        description=r.get("description"),
+                        mimeType=r.get("mimeType"),
+                    )
+                    for r in mcp_server.resources
+                ],
+            )
 
         @sdk.list_resource_templates()
         async def _list_resource_templates():
-            return [
-                ResourceTemplate(
-                    uriTemplate=t["uriTemplate"],
-                    name=t["name"],
-                    description=t.get("description"),
-                    mimeType=t.get("mimeType"),
-                )
-                for t in mcp_server.resource_templates
-            ]
+            return _listing(
+                "resources/templates/list",
+                lambda: [
+                    ResourceTemplate(
+                        uriTemplate=t["uriTemplate"],
+                        name=t["name"],
+                        description=t.get("description"),
+                        mimeType=t.get("mimeType"),
+                    )
+                    for t in mcp_server.resource_templates
+                ],
+            )
 
         @sdk.read_resource()
         async def _read_resource(uri: AnyUrl):
             result = await anyio.to_thread.run_sync(
-                functools.partial(mcp_server._read_resource, str(uri), readable_kbs=_readable_kbs)
+                functools.partial(
+                    mcp_server._read_resource,
+                    str(uri),
+                    readable_kbs=_readable_kbs,
+                    client_id=_client_id,
+                    client_kind=_client_kind,
+                    principal=_principal,
+                )
             )
             if "error" in result:
                 raise _protocol_refusal(result)
@@ -4047,7 +4340,9 @@ class PyriteMCPServer:
 
     def close(self):
         """Clean up resources."""
-        self.db.close()
+        # A database the app owns outlives the server it lent it to (#2146).
+        if self._owns_db:
+            self.db.close()
 
 
 def main():

@@ -206,7 +206,9 @@ def _newest_in_suite(runs: list[dict], name: str) -> tuple[dict, str]:
     return next((r, v) for r, v in tied if v == worst)
 
 
-def counted_runs(checks: list[dict], required: tuple[str, ...]) -> list[tuple[dict, str]] | None:
+def counted_runs(
+    checks: list[dict], required: tuple[str, ...], post_merge: tuple[str, ...] = ()
+) -> list[tuple[dict, str]] | None:
     """The runs a verdict is read from, each with its own verdict: for every
     required name, one per workflow run (check suite) of this repository's CI.
     None when a required name has no such run. Raises UnreadableAnswerError
@@ -219,6 +221,8 @@ def counted_runs(checks: list[dict], required: tuple[str, ...]) -> list[tuple[di
     counted: list[tuple[dict, str]] = []
     for name in required:
         own = _own_runs(checks, name)
+        if name in post_merge:
+            own = [r for r in own if r.get("conclusion") != "skipped"]
         if not own:
             return None
         suites: dict[int, list[dict]] = {}
@@ -228,7 +232,11 @@ def counted_runs(checks: list[dict], required: tuple[str, ...]) -> list[tuple[di
     return counted
 
 
-def decide(checks: list[dict], required: tuple[str, ...] | None = None) -> str:
+def decide(
+    checks: list[dict],
+    required: tuple[str, ...] | None = None,
+    post_merge: tuple[str, ...] = (),
+) -> str:
     """Verdict over the NAMED checks a verified commit requires, for one SHA.
 
     PASSED means: for every required name, this repository's CI (the GitHub
@@ -250,13 +258,18 @@ def decide(checks: list[dict], required: tuple[str, ...] | None = None) -> str:
     A required check that is absent is MISSING, not a pass. An answer that
     cannot be attributed or ordered is UNKNOWN, not a pass.
 
+    `post_merge` names checks CI runs only after the merge to `dev` (`smoke`).
+    The merge queue tests the same SHA and reports such a check `skipped`, so
+    for these names alone a skipped run is no run at all: it is not red, and
+    with nothing else it is MISSING, never a pass. The hook passes none.
+
     This function only reads a verdict; it cannot start a run.
     """
     required = required or REQUIRED_CHECKS
     if not checks:
         return MISSING
     try:
-        counted = counted_runs(checks, required)
+        counted = counted_runs(checks, required, post_merge)
     except UnreadableAnswerError:
         return UNKNOWN
     if counted is None:
@@ -416,10 +429,10 @@ def read_check_runs(raw: str, sha: str) -> list[dict]:
     return runs
 
 
-def _why_unknown(checks: list[dict], required: tuple[str, ...]) -> str:
+def _why_unknown(checks: list[dict], required: tuple[str, ...], post_merge: tuple[str, ...]) -> str:
     """The reason `decide` could not read a verdict, in its own words."""
     try:
-        counted_runs(checks, required)
+        counted_runs(checks, required, post_merge)
     except UnreadableAnswerError as exc:
         return str(exc)
     return "the required check's runs could not be read as a verdict"
@@ -435,6 +448,7 @@ def verdict_for(
     slug: str,
     run: Callable[[list[str]], str],
     required: tuple[str, ...] | None = None,
+    post_merge: tuple[str, ...] = (),
 ) -> Verdict:
     """Ask GitHub, once, whether `sha` is verified on `slug`.
 
@@ -472,16 +486,20 @@ def verdict_for(
         return verdict(UNKNOWN, f"the lookup failed: {_last_line(text)}")
     try:
         checks = read_check_runs(raw if isinstance(raw, str) else "", sha)
-        state = decide(checks, required)
+        state = decide(checks, required, post_merge)
         if state == UNKNOWN:
-            return verdict(UNKNOWN, _why_unknown(checks, required), checks)
+            return verdict(UNKNOWN, _why_unknown(checks, required, post_merge), checks)
+        if state == MISSING:
+            absent = [n for n in required if counted_runs(checks, (n,), post_merge) is None]
+            detail = f"no run of {', '.join(absent)} on {sha[:12]}"
+            if set(absent) & set(post_merge):
+                detail += " (a skipped run does not count)"
+            return verdict(MISSING, detail, checks)
     except UnreadableAnswerError as exc:
         return verdict(UNKNOWN, str(exc))
     except Exception as exc:  # noqa: BLE001 - a bug in reading is not a green light
         return verdict(UNKNOWN, f"the answer could not be read ({type(exc).__name__}: {exc})")
-    if state == MISSING:
-        return verdict(MISSING, f"no run of {', '.join(required)} on {sha[:12]}", checks)
-    counted = counted_runs(checks, required) or []
+    counted = counted_runs(checks, required, post_merge) or []
     not_green = tuple(
         (str(run.get("name")), str(run.get("conclusion") or run.get("status")), *_where(run, slug))
         for run, each in counted

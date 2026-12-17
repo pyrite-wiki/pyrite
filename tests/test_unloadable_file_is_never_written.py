@@ -99,7 +99,7 @@ def _text(entry_type: str, shape: Shape, entry_id: str = "x", body: str = "Body\
     )
 
 
-def _refusing(original, *, str_metadata: bool):
+def _refusing(original):
     """A ``from_frontmatter`` that raises on the injected shapes, the way a
     loader raises, and otherwise is ``original``."""
 
@@ -109,7 +109,7 @@ def _refusing(original, *, str_metadata: bool):
         nested = meta.get("metadata")
         if isinstance(nested, dict) and nested.get("probe") == "bad":
             raise ValueError("probe: refused by the loader")
-        if str_metadata and isinstance(nested, str):
+        if isinstance(nested, str):
             raise TypeError("'str' object is not a mapping")
         return original(klass, meta, body)
 
@@ -118,13 +118,12 @@ def _refusing(original, *, str_metadata: bool):
 
 @pytest.fixture(autouse=True)
 def _loaders_that_refuse(monkeypatch):
-    """The injected shapes, inside each type's own loader; a file without them
-    loads as before. (`task` refuses a string `metadata:` on its own.)"""
+    """Inject refusals in each loader; a file without those shapes loads normally."""
     from pyrite.models.task import TaskEntry
     from pyrite_software_kb.entry_types import BacklogItemEntry
 
-    task_loader = _refusing(TaskEntry.from_frontmatter.__func__, str_metadata=False)
-    backlog_loader = _refusing(BacklogItemEntry.from_frontmatter.__func__, str_metadata=True)
+    task_loader = _refusing(TaskEntry.from_frontmatter.__func__)
+    backlog_loader = _refusing(BacklogItemEntry.from_frontmatter.__func__)
     monkeypatch.setattr(TaskEntry, "from_frontmatter", task_loader)
     monkeypatch.setattr(BacklogItemEntry, "from_frontmatter", backlog_loader)
 
@@ -707,7 +706,9 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         WRITER,
         ["cli_link", "mcp_link", "bulk_link"],
     ),
-    "pyrite/services/kb_service.py::KBService.claim_entry": (
+    # claim_entry's strict load, ahead of the index row's compare-and-swap (also
+    # the read `_undo_claim_swap` rebuilds the row from; it writes no file)
+    "pyrite/services/kb_service.py::KBService._claim_file": (
         WRITER,
         ["cli_task_claim", "mcp_task_claim", "cli_task_start", "mcp_task_start"],
     ),
@@ -785,6 +786,11 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "a classified byte writer: its callers (delete, rename) load strictly first; "
         "removes only names that still hold the judged state (unlink_unchanged)",
     ),
+    "pyrite/services/id_pin_service.py::scan": (
+        SAFE,
+        "strict-loads each id-less file before listing it for a pin (ADR-0042 decision 8a); "
+        "a file whose type refuses a field is skipped, never written",
+    ),
     "pyrite/services/id_pin_service.py::_write_pin": (
         SAFE,
         "`pyrite ids pin`: reads the file's bytes and plans an `id:` line on them, not the "
@@ -803,9 +809,14 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "written; a file that did not load never reaches a save",
     ),
     "pyrite/cli/__init__.py::generate_readme_cmd": (NOT_ENTRY, "writes the KB's README.md"),
-    "pyrite/services/kb_registry_service.py::KBRegistryService._apply_preset": (
+    "pyrite/services/kb_registry_service.py::_Created.write_new": (
         NOT_ENTRY,
-        "creates a new KB's kb.yaml (expect=ABSENT)",
+        "creates a new KB's kb.yaml and _templates files for _apply_preset (expect=ABSENT)",
+    ),
+    "pyrite/services/kb_registry_service.py::_Created.undo": (
+        NOT_ENTRY,
+        "removes the kb.yaml and _templates files this registration created, only while "
+        "their bytes are the ones written",
     ),
     "pyrite/services/schema_service.py::SchemaService._save_kb_yaml": (
         NOT_ENTRY,
@@ -825,6 +836,13 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "export and the daily note: propagates or counts",
     ),
     "pyrite/services/qa_fix_service.py::QAFixService._load": (READER, "no callers"),
+    # after an update's publish, the file as it is under the index lock (#2074,
+    # fix round 2); it writes no file, and a file it cannot load leaves the
+    # published row stored
+    "pyrite/services/kb_service.py::KBService._index_published_row": (
+        READER,
+        "indexes the file as it is now",
+    ),
     "pyrite/services/qa_service.py::QAService._check_file_values": (
         READER,
         "qa validation reports the file",

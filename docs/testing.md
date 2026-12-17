@@ -224,6 +224,29 @@ no new or edited test. The summary names the kind of change and the file counts.
 when the test job produced no report. To collect the file:
 `gh run download <run-id> -n test-evidence`.
 
+## Process-tooling tests on a pull request (#2066)
+
+About 6.6% of the test ids check the repository's own process tooling (the
+release script, `verify-red`, `test-affected`, the ratchets, the workflow
+guards). A change to application code cannot break them. `tests/tooling_surface.py`
+lists them and the root `conftest.py` applies the `tooling` marker from it
+(nobody writes it by hand).
+
+- **On a pull request** the `changes` job's `select` step deselects them
+  (`-m ... and not (tooling)`) when the PR changes none of `TOOLING_PATHS`
+  (`scripts/`, `.github/`, `.pre-commit-config.yaml`, the conftests,
+  `tests/experimental_surface.py`, `pyproject.toml`, `uv.lock`, the baselines,
+  `CHANGELOG.md`, `CONTRIBUTING.md`, `docs/testing.md`) or one of the tooling
+  test files. If it changes anything under `tests/` they are deselected
+  except the `guard`-marked source scanners (`tooling and not guard`).
+- **Always run**: the merge queue, the push to `dev`, `main` and
+  `workflow_dispatch`, and every local run (`pytest`, `scripts/test-affected`,
+  the pre-push hook). Only CI's pull-request `test` and `collect` steps drop them.
+- `tests/test_tooling_surface.py` pins the filter to the mapping. A new
+  `test_ci_*.py`, `test_release_*.py` or `test_test_affected*.py` is marked by
+  its name; any other new tooling test file must be added to `TOOLING_TESTS`
+  and to the filter in the same change (the pin fails until it is).
+
 ## Experimental tests and the ratchet
 
 A third CI job, `experimental`, is not about the PR's own tests: it keeps the
@@ -264,8 +287,8 @@ merge.
 Run either set locally:
 
 ```bash
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4 -m "not slow and not e2e and not experimental"
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4 -m "experimental and not slow and not e2e"
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2 -m "not slow and not e2e and not experimental"
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2 -m "experimental and not slow and not e2e"
 ```
 
 ## Automatic shard timing refresh

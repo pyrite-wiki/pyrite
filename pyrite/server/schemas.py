@@ -157,6 +157,14 @@ class SearchResult(BaseModel):
     entry_warnings: list[str] | None = None
 
 
+class TagMatch(BaseModel):
+    """A tag the whole search query equals, in one KB, with its entry count (#2055)."""
+
+    tag: str
+    kb: str
+    count: int
+
+
 class SearchResponse(BaseModel):
     """Response for search queries.
 
@@ -172,6 +180,9 @@ class SearchResponse(BaseModel):
     query: str
     count: int
     results: list[SearchResult]
+    #: Whether the page was full, so another may follow: ``count == limit``. A
+    #: short page is the last (#1986).
+    has_more: bool
     #: What the page is worth: ``strong``, ``weak`` or ``none``. ``none``: the
     #: KB does not contain an answer, and the rows are the nearest entries.
     match: str
@@ -204,6 +215,11 @@ class SearchResponse(BaseModel):
     #: ``SearchService.search``'s docstring, "what a search response owes its
     #: caller", for the convention this follows (#56).
     warnings: list[str] | None = None
+    #: A keyword miss whose whole query is a tag in the KBs searched (#2055):
+    #: one ``{tag, kb, count}`` per KB. Omitted otherwise.
+    tag_matches: list[TagMatch] | None = None
+    #: With ``tag_matches``: the same in words, naming ``GET /api/entries?tag=``.
+    hint: str | None = None
 
 
 # =============================================================================
