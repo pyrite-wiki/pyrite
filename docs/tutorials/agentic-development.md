@@ -304,7 +304,7 @@ pyrite sw check-ready fallback-signer-verification -k itsdangerous
 pyrite sw pull-next -k itsdangerous
 ```
 
-<!-- runner: expect-text "id": "fallback-signer-verification" -->
+<!-- runner: expect-text "id":"fallback-signer-verification" -->
 
 ```json
 {

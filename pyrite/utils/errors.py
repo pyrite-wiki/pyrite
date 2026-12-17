@@ -742,8 +742,10 @@ def _emit(answer: _Answer, fmt: str) -> None:
         except BaseException as exc:
             logger.debug("rendering raised %s", type(exc).__name__, exc_info=exc)
             answer = _error_answer(_no_outcome_payload(f"rendering raised {_named(exc)}"), fmt)
-            assert answer.show is not None
-            answer.show()
+            if answer.text is not None:
+                typer.echo(answer.text)
+            elif answer.show is not None:
+                answer.show()
     if answer.code:
         raise typer.Exit(answer.code)
 
@@ -896,13 +898,13 @@ class PyriteCLIGroup(TyperGroup):
         # Click normally closes the root after invoke returns. Drain its
         # ExitStack while stdout is still held; the later close is idempotent.
         try:
-            ctx.close()
-        except KeyboardInterrupt:
-            raise
-        except BaseException as exc:
-            if not isinstance(raised, KeyboardInterrupt):
-                raised = exc
-        try:
+            try:
+                ctx.close()
+            except KeyboardInterrupt:
+                raise
+            except BaseException as exc:
+                if not isinstance(raised, KeyboardInterrupt):
+                    raised = exc
             # Still watched: serialising a payload can print or raise too.
             try:
                 answer = self._decide(
