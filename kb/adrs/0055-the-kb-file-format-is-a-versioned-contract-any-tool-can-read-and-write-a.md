@@ -70,19 +70,28 @@ citation or the assertion stays in the file, and those checks may go to
 it checked, so a record about a value that has since changed reads as stale,
 never as current.
 
+**Every meta behaviour is opt-in.** A KB that declares no `meta_fields`
+behaves exactly as today: no read, write, file or result shape changes for a
+KB that has not opted in. A KB opts in with one key in `kb.yaml`:
+`meta_fields: defaults` takes the core and plugin defaults for every type, and
+a type's own `meta_fields` list says exactly what is meta for that type
+(decision 3a.1).
+
 This ADR writes that down as a contract with a version number, says what any
 tool, Pyrite included, may and may not do to the files, and makes a
 conformance suite of fixture KBs the test that keeps it. No existing KB
 changes: what is on disk today is format 1, existing files are not rewritten
-by an upgrade, and moving automation fields already in a file out of it is an
-explicit, reversible conversion.
+by an upgrade, a KB that does not opt in sees no meta behaviour at all, and
+moving automation fields already in a file out of it is an explicit,
+reversible conversion.
 
 ## Status note
 
 Proposed 2026-12-17, for the maintainer's review, and revised the same day
 around the maintainer's correction and his decisions on three cold reads'
 blocking findings (all below). It changes no existing KB: every KB Pyrite
-reads today is a format-1 KB without edits. The decisions taken on the
+reads today is a format-1 KB without edits, and every meta behaviour waits
+for the KB to opt in (recorded decision 29). The decisions taken on the
 proposal, including how each conflict with an accepted ADR or merged
 behaviour is resolved, are written into the text and listed in "Decisions
 recorded on the proposal". Acceptance of the ADR as a whole is the
@@ -159,6 +168,29 @@ touched it, it still gets after.
 
 ### 1. Content is in the file, meta is beside it, and the format is a versioned contract
 
+**The opt-in invariant** (recorded decision 29). A KB that declares no
+`meta_fields` behaves exactly as today. Every meta behaviour is opt-in: no
+read, write, file or result shape changes for a KB that has not opted in.
+Every decision below is held to it. Its only exceptions are named:
+
+- the `version:` refusal (7.5), which touches only a KB whose `kb.yaml` has
+  a `version:` other than 1 (the earlier warning release is dropped,
+  recorded decision 33);
+- pure reports, which change no data and no exit code unless the decision
+  says so: unknown `kb.yaml` keys (7.3), unknown field types (7.6), a type
+  filter that matches nothing (5.3), an embed not reported as a broken link
+  (2), a `.kb/meta/` found on a KB that has not opted in (3a.7);
+- ADR-0042's path-id rule for files with no `id:` (4.4, #2579), which is
+  not a meta behaviour and has its own rollout (recorded decision 31).
+
+What else in this ADR reaches a KB that has not opted in is listed under
+Consequences, each with its ticket; none is a meta behaviour.
+
+"Opted in" is per type, and the KB author's alone (3a.1): a type is opted in
+when its effective `meta_fields` comes from `kb.yaml`, its own list or the
+KB-wide `meta_fields: defaults`. Core and plugin defaults are what
+`defaults` takes; on their own they move, hide or write nothing.
+
 **The design rule.** Every value about an entry is one of two kinds, and each
 kind has one home:
 
@@ -195,15 +227,17 @@ leaves the file only by the explicit conversion (3a.7, phase 3).
 
 **Where the line falls is declared**, never inferred from a value's shape
 (decision 3a): core and plugins declare defaults for what their own
-automation writes, and the KB author's `kb.yaml` governs, adding names,
-taking a default back into the file, or splitting a never-meta field by one
-of the sub-keys its split list allows.
+automation writes, and the KB author's `kb.yaml` governs, taking the
+defaults, naming its own list, or splitting a never-meta field by one of the
+sub-keys its split list allows.
 
-**Pyrite's own automation writes new meta beside the file, not into
-frontmatter**, once read support exists. The rollout is in three phases
+**On a KB that has opted in, Pyrite's own automation writes new meta beside
+the file, not into frontmatter**, once read support exists. On a KB that has
+not, it writes where it writes today. The rollout is in three phases
 (decision 3a.7): read support, then Pyrite's own writers, then an explicit,
 reversible conversion for meta already in files. No phase rewrites an
-existing file as a side effect of an upgrade.
+existing file as a side effect of an upgrade, and no phase changes anything
+for a KB that has not opted in.
 
 **The format is a contract with a version.** It is specified in one page,
 `docs/kb-format.md`, and versioned by one integer. Today's Pyrite KBs are
@@ -417,7 +451,9 @@ by name.
 6. **Reads keep the two apart.** A read returns the file's own fields as
    `fields`, what the file says (the rule of #2402), and meta rebuilt from
    `.kb/meta/` under a separate key that marks where it came from, never mixed
-   in (the one temporary exception is the deprecation of decision 3a.8).
+   in (the one temporary exception is the deprecation of decision 3a.8). On
+   a KB that has not opted in, the separate key is absent, not empty, and
+   the read is today's.
 7. **Reach over the network.** A ledger under `.kb/meta/` is part of its
    entry's read. It is served only to a caller who may read that entry, by
    the same grant, and through the same read (principle 7, ADR-0052). Nothing
@@ -432,23 +468,51 @@ key is not a format change: no content reader's reading changes.
 
 ### 3a. Declaring meta, splitting a field, and the rollout
 
-1. **Declaration.** Per type, `kb.yaml` declares `types.<t>.meta_fields: [...]`.
+1. **Declaration, and the opt-in** (recorded decisions 24 and 30). The
+   opt-in is the declaration itself: one key, `meta_fields`, with two
+   spellings.
+   - **`meta_fields: defaults`**, top-level in `kb.yaml`, opts every type in
+     to the merged core and plugin defaults. It is the one line a KB adds to
+     take what Pyrite's automation would move.
+   - **`types.<t>.meta_fields`**, per type, is either `defaults` (that type's
+     merged defaults) or a list, which is the whole list for that type and
+     replaces the defaults (decided, recorded decision 24). It overrides the
+     top-level spelling for that type; `[]` takes a type back out.
+   - **No `meta_fields` anywhere: nothing is meta**, and the KB behaves
+     exactly as today (decision 1's opt-in invariant). A type with no
+     effective declaration is not opted in, even when the KB opts other
+     types in.
    Core declares defaults for what its own automation writes (recorded
-   decisions 8 to 14). A plugin declares its own through the same schema merge
-   as its fields (`get_field_schemas()`). **The KB author's `kb.yaml` list
-   replaces the merged default for that type; it is the whole list**
-   (decided, recorded decision 24). An
-   author who adds a name restates the defaults they keep: a task list of
-   `[status_change_log, agent_context, evidence, revision_log]` adds
-   `revision_log`, and `[status_change_log, revision_log]` adds it and takes
-   `agent_context` and `evidence` back into the file. A default the author's
-   list leaves out is written in the file from then on, as before this ADR.
-   So that leaving one out is never silent, `pyrite orient`, `kb_orient` and
-   `index health` show, per type, the merged list in effect and any default
-   the author's list leaves out (#2569). A reader learns from `kb.yaml` and
-   the defaults alone where every field lives. (The key is not ADR-0051's
+   decisions 8 to 14), once, on the model (3a.11). A plugin declares its
+   own through the same schema merge as its fields (`get_field_schemas()`).
+   **The defaults are a menu, not a behaviour:** they take effect only
+   through `defaults`. An author who writes a list restates the defaults
+   they keep: a task list of `[status_change_log, agent_context, evidence,
+   checkpoints, revision_log]` adds `revision_log`, and `[status_change_log,
+   revision_log]` adds it and keeps `agent_context`, `evidence` and the
+   checkpoint text where they are written today.
+   **Names that are not frontmatter keys.** Three defaults name a writer
+   whose output is not a frontmatter field today: `checkpoints` (the
+   checkpoint section a task's body gains), `reviews` (review records,
+   recorded decision 8) and `qa_assessments` (QA assessments, recorded
+   decision 13). They are declared like fields and mean "this writer's
+   output about an entry of this type is meta records". A type that also
+   declares a field of one of these names has the declaration refused, by
+   name, as ambiguous.
+   So that leaving a default out is never silent, `pyrite orient`,
+   `kb_orient` and `index health` show, for each opted-in type, the list in
+   effect and any default its list leaves out (#2569); for a KB that has not
+   opted in they show nothing new. A reader learns from `kb.yaml` and the
+   defaults alone where every field lives. (The key is not ADR-0051's
    `metadata:` spelling, which is a second spelling of a field; #2568's
    bounded reads use the same `meta_fields` key.)
+   **Why one key, not a switch.** A separate `meta: true` would be a second
+   fact that can disagree with the first (`meta: false` beside a list, or a
+   list with no switch), and a reader would need both to know where a field
+   lives; the same reason a Pyrite setting for versioning meta was
+   rejected. With one key, opting in, choosing what moves and taking a type
+   back out are the same edit, and "this KB has opted in" is "this KB's
+   `kb.yaml` has `meta_fields`".
 2. **Never-meta keys.** These are content in every KB and can never be
    declared meta, whole: `id`, `type`, `title`, the body, `links`, `tags`,
    `date`, `status`, `summary`, `sources`, `claims`, `corrections`; and, found
@@ -655,52 +719,69 @@ key is not a format change: no content reader's reading changes.
    and `updated_at` are stamped in the file where the file carries them, and
    where it does not, nothing is recorded anywhere; the time is derived from
    git.
-7. **Phases, each its own ticket.** Existing KBs keep working unchanged: an
-   upgrade rewrites no file and moves no field, and a KB never converted keeps
-   its automation fields in frontmatter, where Pyrite keeps reading and
-   writing them.
-   1. **Read support.** The `.kb/meta/` spec section and vectors. Pyrite reads
-      ledgers, returns rebuilt meta under its own key (3.6), rebuilds the index
-      from them, and works with them absent. No writer changes. #2569.
-   2. **Pyrite's own writers.** New meta from Pyrite's automation is appended
-      under `.kb/meta/`, for every entry whose file does not already carry the
-      key (3a.6). This needs the ADR-0041 decision-5 amendment (recorded
-      decision 9). #2570.
+7. **Phases, each its own ticket, each gated on the opt-in** (recorded
+   decision 30). Existing KBs keep working unchanged: an upgrade rewrites no
+   file and moves no field, and a KB never converted keeps its automation
+   fields in frontmatter, where Pyrite keeps reading and writing them. A KB
+   that has not opted in (3a.1) sees none of the three phases.
+   1. **Read support.** The `.kb/meta/` spec section and vectors. On an
+      opted-in KB, Pyrite reads ledgers, returns rebuilt meta under its own
+      key (3.6), rebuilds the index from them, and works with them absent. No
+      writer changes. On a KB that has not opted in, Pyrite does not read
+      `.kb/meta/` and its reads carry no meta key; if the directory exists
+      (another tool wrote it), `index health` says so once, a pure report.
+      #2569.
+   2. **Pyrite's own writers.** On an opted-in type, new meta from Pyrite's
+      automation that the type's effective `meta_fields` names is appended
+      under `.kb/meta/`, for every entry whose file does not already carry
+      the key (3a.6). Everything else, and every type of a KB that has not
+      opted in, is written exactly where it is written today: a task's
+      `status_change_log`, `agent_context`, `evidence` and checkpoint text in
+      the file, QA assessments as `qa_assessment` entries, review records
+      where they are kept today. This needs the ADR-0041 decision-5
+      amendment (recorded decision 9). #2570; QA assessments, #2587.
    3. **Conversion of existing data.** One command moves the declared meta
       fields and sub-keys out of entry files into `.kb/meta/`, per field, as
       one change of its own, reporting per field what moved; a conversion with
       nothing declared changes no file. Its inverse writes them back. "Move,
       then inline" returns every file to an equal parsed value, and that round
       trip is a conformance case. It is never run by an upgrade. #2571.
-8. **Read shapes change only with a warning.** Declaring a default does not by
-   itself change what any read returns. A bounded read (ADR-0034, #2568)
-   leaves out only the keys the KB's own `kb.yaml` lists in `meta_fields`:
-   the author opted in. So `kb_get` keeps returning `created_at`, `updated_at`
-   and `agent_context` where it returns them today. Each shape that phase 2
-   changes gets a release that warns, then a named release that removes the
-   old shape (CONTRIBUTING, "Removing or renaming a public option"):
-   - **A task's bookkeeping.** When #2570 (0.28) starts writing a task's
-     `status_change_log`, `evidence` and `agent_context` under `.kb/meta/`,
-     0.28 also returns those rebuilt values at their old place in `fields`,
-     marked deprecated, with a warning that names the separate key and says
-     0.29 removes the mirror. 0.29 removes it, with a changelog row under
-     `removed` (CONTRIBUTING: the removal release is the one the decision
-     names).
+8. **Read shapes change only when the KB opts in; opting in is the
+   consent** (recorded decisions 30 and 33). Core and plugin defaults do not
+   by themselves change what any read returns. A bounded read (ADR-0034,
+   #2568) leaves out only the keys the KB's own `kb.yaml` makes meta, by a
+   list or by `defaults`: the author opted in. On a KB that has not, `kb_get`
+   keeps returning `created_at`, `updated_at` and `agent_context` where it
+   returns them today, and every other shape below stays as it is.
+   No shape change here gets a warning release first. CONTRIBUTING,
+   "Removing or renaming a public option", protects a caller from an option
+   or shape that changes under it on upgrade; here nothing changes on
+   upgrade, and the shape changes only when the KB's owner edits `kb.yaml`
+   to ask for it, with the opt-in docs in hand. That edit is the notice and
+   the consent, and taking it back (removing the key, or the conversion's
+   inverse) is the way back. Each change has a changelog line and is in the
+   opt-in docs (the spec page and `docs/agent-write-path.md`):
+   - **A task's bookkeeping.** On a task type whose list names them, #2570
+     writes a task's `status_change_log`, `evidence`, `agent_context` and
+     checkpoint text under `.kb/meta/`, and a read returns the rebuilt
+     values under the separate key (3.6), not at their old place in
+     `fields`. There is no mirror at the old place.
    - **QA assessments** (recorded decision 13). Today `qa assess` returns an
      `assessment_id` that is an entry id (`pyrite/services/qa_service.py:815-826`),
      the MCP tool says it "Creates qa_assessment entries"
      (`pyrite/server/tool_schemas.py:1321`), `get_assessments`
      (`qa_service.py:1012`) reads entries, and `link_qa_assessment` appends
      that id to a task's `evidence` as an entry reference
-     (`pyrite/services/task_service.py:1548-1566`). 0.28 keeps that shape and
-     still writes `qa_assessment` entries; every `qa assess` result, CLI,
-     MCP and REST, carries a deprecation warning that says 0.29 writes
-     assessments as `verification` records under `.kb/meta/`, that
-     `assessment_id` becomes a record id, and that `get_assessments` and a
-     task's `evidence` then name records. 0.29 makes the switch, and
-     `get_assessments` from then on reads both existing entries and new
-     records in one shape. The 0.28 warning is part of #2570; the 0.29
-     switch is its own ticket, #2587.
+     (`pyrite/services/task_service.py:1548-1566`). On a KB that has not
+     opted in, all of that stays as it is, with no warning. When the
+     assessed entry's type names `qa_assessments`, `qa assess` writes a
+     `verification` record under `.kb/meta/` instead, `assessment_id` is
+     that record's id, and `get_assessments` and a task's `evidence` name
+     records; `get_assessments` reads existing entries and new records in
+     one shape. It ships with the opt-in, in #2587.
+   - **Review records** (recorded decision 8). When the reviewed entry's
+     type names `reviews`, a verdict's record is a `review` record under
+     `.kb/meta/`; otherwise reviews are kept where they are kept today.
 9. **Every conforming tool rebuilds the same value.** Two tools asked for the
    same entry's rebuilt meta return equal values; the vectors are the test.
 10. **The meta layout has its own version**, separate from the format version:
@@ -716,7 +797,8 @@ key is not a format change: no content reader's reading changes.
     `assigned_at` are managed and stay in the file. Core's defaults are
     declared once, on the model, beside `managed_fields`; a test pins that
     every core default is a key Pyrite's own automation writes (a managed
-    field, or a timestamp).
+    field, or a timestamp) or one of 3a.1's three writer names. Declaring
+    them moves nothing; only a KB's opt-in does (3a.1).
 12. **Writing back a bounded read never drops split sub-keys, and never keeps
     a stale one as current** (recorded decisions 21, 22 and 25). A bounded
     read leaves a declared sub-key out of each item (`claims[].outcome`), so
@@ -730,7 +812,14 @@ key is not a format change: no content reader's reading changes.
       under `.kb/meta/` stay attached. A sub-key the update names explicitly
       is the caller's write and wins.
     - **Value changed** (the hashes differ): the check keys were given on
-      the old value, so they are not kept beside the new one. The declared
+      the old value, so they are not kept beside the new one. **In 0.27.2
+      (#2568), which writes nothing under `.kb/meta/`** (recorded decision
+      32), such an update is refused with `META_ITEM_UNMATCHED`, `reason:
+      value_changed`, and nothing is written. Its `suggestion` gives two
+      ways on: send the update with those sub-keys cleared explicitly (the
+      caller's write, `"outcome": null`, which drops the old checks
+      knowingly), or `remove` the item by key and `append` the edited one.
+      **From 0.28 (#2591)** the update is accepted as follows. The declared
       sub-keys the file carries on that item are removed from the item in
       the file; they are preserved as one meta record under `.kb/meta/`
       (kind `verification`, `data.source_key` and the item's key, the
@@ -751,7 +840,8 @@ key is not a format change: no content reader's reading changes.
       whole update** with error code `META_ITEM_UNMATCHED` (category
       `VALIDATION_FAILED`). Nothing is written. The error names the field
       and, per unmatched existing item, its key, the sub-keys that would be
-      lost, and a `reason`, which tells the two dead ends apart:
+      lost, and a `reason`, which tells the dead ends apart (0.27.2 adds
+      `value_changed`, above, until #2591):
       - `key_not_in_update`: no item of the update has that key. The
         `suggestion` gives the item-level `remove` that drops it, ready to
         run, for example `pyrite update c1 -k <kb> --remove
@@ -774,10 +864,13 @@ key is not a format change: no content reader's reading changes.
       for a source `url`, else `title`). Every other key the caller's item
       carries must equal the stored item's, split-list keys included when
       given; keys it leaves out are not compared. Then:
-      - one stored item matches: it is removed. Declared sub-keys the file
-        carried on it are preserved as one record, as above (orphaned by
-        3a.4 unless the key is used again), its records stay, and the result
-        names it under `removed`, with the record `id`;
+      - one stored item matches: it is removed, and the result names it
+        under `removed` with the declared sub-keys the file carried on it.
+        In 0.27.2 (#2568) those sub-keys are reported and dropped with the
+        item; nothing is written under `.kb/meta/`. From 0.28 (#2591) they
+        are preserved as one record, as above (orphaned by 3a.4 unless the
+        key is used again), and `removed` names the record `id`; the item's
+        existing records stay;
       - several match and they are equal in every key, split-list keys
         included: the first in file order is removed (they cannot be told
         apart);
@@ -796,17 +889,24 @@ key is not a format change: no content reader's reading changes.
       `--remove 'sources={"url": "<url>"}'` drops one by key, as above;
       changing a source's citation is that remove, then the append of the
       corrected item, in a second update (the corrected item's records
-      attach again only if its content is what they checked). The `managed`
-      refusal for `sources` names this path in its `suggestion`. A check
+      attach again only if its content is what they checked). On a KB that
+      declares a `sources[]` sub-key, the `managed` refusal for `sources`
+      names this path in its `suggestion`; on any other KB the refusal is
+      today's, word for word (decision 1's invariant). A check
       sub-key is written by the check's own command, never by a field
       update.
     Items with no declared sub-keys, and fields with no declared sub-keys,
-    follow today's whole-field and `remove` rules unchanged. The rule ships
-    with #2568 (0.27.2), which first omits sub-keys from a read, for the
-    file's own sub-keys; preserving changed check keys as a record makes
-    #2568 the first writer of a ledger line, so it carries the ledger
-    naming, the envelope and `value_hash` with their vectors, and needs the
-    ADR-0041 decision-5 amendment (recorded decision 9) accepted first.
+    follow today's whole-field and `remove` rules unchanged, and so does
+    every field of a KB that has not opted in. **The rule ships in two
+    halves** (recorded decision 32). #2568 (0.27.2) ships the file's own
+    sub-keys: matching by key, `value_hash` and its vectors, the unchanged
+    case, every refusal (`value_changed` included), `remove` by key and the
+    sources path. It writes nothing under `.kb/meta/`, so it does not wait
+    on this ADR's acceptance or the ADR-0041 decision-5 amendment. #2591
+    (0.28) replaces the `value_changed` refusal with the stale record and
+    `stale_meta`, and keeps a removed item's sub-keys as a record; it is the
+    first writer of a ledger line from this rule, so it carries the ledger
+    naming and the envelope and needs the amendment (recorded decision 9).
     #2569 and #2570 extend the rule to sub-keys held as records.
 
 **Fields the declaration does not settle by default**, classified so no
@@ -818,8 +918,8 @@ reader has to guess (checked on `dev` at `4c0f57c3`):
 | encyclopedia `review_status`, `quality` (`extensions/encyclopedia/src/pyrite_encyclopedia/preset.py:30-31`) | content | A person sets them, and they gate publication (`validators.py:16-27`). |
 | `_schema_version` | never meta | 3a.2. |
 | `lifecycle` | never meta | 3a.2. |
-| task `evidence` (`task_service.py:1566`) | meta (core default) | It records what an agent cited while working. Its entry ids are indexed as references from meta, labelled so; an author's own references go in `links`. |
-| `qa_assessment` entries (`pyrite/models/core_types.py:328`) | read as today | New assessments are meta records (recorded decision 13); existing entries move only by conversion. |
+| task `evidence` (`task_service.py:1566`) | core default: meta once the type opts in, in the file until then | It records what an agent cited while working. Its entry ids are indexed as references from meta, labelled so; an author's own references go in `links`. |
+| `qa_assessment` entries (`pyrite/models/core_types.py:328`) | read as today | New assessments are meta records once the assessed type opts in (`qa_assessments`, recorded decisions 13 and 30); until then, and on every KB that has not opted in, they are entries as today. Existing entries move only by conversion. |
 
 ### 4. Ids are stable
 
@@ -852,6 +952,24 @@ reader has to guess (checked on `dev` at `4c0f57c3`):
    **known gap in Pyrite, to close in 0.28** (#2579), and the format
    does not adopt it. Until the switch ships, an id-less file's id is **not
    portable**: the portable KB is one whose ids are pinned (`pyrite ids pin`).
+   **The switch reaches KBs that never opted in to anything**, so it is not
+   a meta behaviour and the opt-in does not gate it (decision 1); it gets a
+   release of notice instead (recorded decision 31):
+   - **0.27.2 announces it.** A changelog row under `deprecated` names 0.28
+     and the two commands below; `index sync` and `index health` say once,
+     on a KB with id-less files whose id would change, how many there are,
+     that 0.28 changes them, and to run `pyrite ids pin` (a report: no
+     data and no exit code changes).
+   - **0.27.2 gives the dry run.** `pyrite ids missing` lists, per id-less
+     file, the id it has today and the path id it takes in 0.28, and marks
+     the ones that differ (additive JSON keys; its exit codes are
+     unchanged). `pyrite ids pin --dry-run` already writes nothing and shows
+     each line a file would gain.
+   - **The one-time conversion already exists:** `pyrite ids pin` writes
+     each id-less file's current id into it as an explicit `id:` line and
+     changes no other byte (`docs/pinning-entry-ids.md`). A pinned file's
+     id does not move in 0.28.
+   - **0.28 switches** (#2579): an id-less file's id is its path.
    A tool must not persist a derived id into any *other* file (a link, a
    ledger under `.kb/meta/`) unless that id is pinned in its own file first.
 5. **Duplicates.** Two files with one id: the file whose KB-relative path
@@ -927,8 +1045,11 @@ writer, in the form another tool can be tested on:
    under rule 4 a higher version means exactly that the subset would be
    misread, and a partial read that looks complete is the failure this ADR
    exists to prevent. Because additive keys never bump the version, refusals
-   stay rare. **In Pyrite this arrives in two steps:** 0.27.2 warns, naming
-   0.28 as the release that refuses (#2572); 0.28 refuses (#2573).
+   stay rare. **In Pyrite this is one change, in 0.28** (#2573; recorded
+   decision 33): a KB whose `version:` Pyrite does not know is refused with
+   that message. No release warns first: such a KB exists only where an
+   author or another tool wrote a `version:` other than 1, and the refusal
+   is the clear message. #2572 (the 0.27.2 warning) is superseded.
 6. **Field type names are a closed, documented list** (`text`, `number`,
    `date`, `datetime`, `checkbox`, `select`, `multi-select`, `object-ref`,
    `list`, `tags`, `object`). A name outside it is read as `text` and reported
@@ -1089,17 +1210,19 @@ Taken by the maintainer on 2026-12-17 and written into the decisions above:
 4. **The version key** is top-level `version`. `schema_version` keeps its
    current meaning (decision 7.2).
 5. **A version the reader does not know** is refused for both reads and
-   writes: a warning in 0.27.2, the refusal in 0.28 (decision 7.5).
+   writes, in 0.28 (decision 7.5). Revised by decision 33: the 0.27.2
+   warning release is dropped; the refusal is one change (#2573).
 6. **Id-less files.** The contract states ADR-0042's path rule; today's
    title-slug behaviour is a known gap in Pyrite, to close in 0.28 (decision
-   4.4).
+   4.4), after a release of notice in 0.27.2 (decision 31).
 7. **The suite** lives in `conformance/` in this repository, with no Pyrite
    dependency (decision 8.6).
 
 Recorded 2026-12-17, the maintainer answering "as recommended" on each
 conflict with an accepted ADR, a proposed ADR or merged behaviour, and revised
 the same day by his decisions on the cold read (16 to 19) and on the second
-cold read (20 to 22), and on the third (23 to 28). Line numbers were
+cold read (20 to 22), on the third (23 to 28), and after it (29 to 33).
+Line numbers were
 read on `dev` at `4c0f57c3`.
 
 8. **Review records are meta records** (kind `review`) under `.kb/meta/`, for
@@ -1116,6 +1239,14 @@ read on `dev` at `4c0f57c3`.
    compare-and-set, then the record, appended only after the compare-and-set
    is won. Rejected: a second short review key in frontmatter (it duplicates
    `status`), and keeping the amendment (the bloat this ADR exists to stop).
+   **Gated on the opt-in** (revised by decision 30): a verdict is a
+   `review` record under `.kb/meta/` when the reviewed entry's type names
+   `reviews` in its effective `meta_fields` (`defaults` includes it). On a
+   type or KB that has not opted in, reviews are kept where they are kept
+   today: in the index only (#2362's report), with no warning release
+   (decision 33). So #2362 closes for opted-in KBs only; whether a KB that
+   never opts in should also get reviews that survive a clone, and where,
+   is the maintainer's call, recorded on #2362.
    **The rollout runs one way:** #2570 builds the shared record writer;
    #2474 (software-kb reviews) and #2373 (core QA reviews) are reworked to
    write through it and depend on #2570, not the reverse. **#2362**
@@ -1145,8 +1276,12 @@ read on `dev` at `4c0f57c3`.
     `status_change_log` (`pyrite/services/task_service.py:317`,
     `:1776-1792`), `evidence` (`:1506-1509`, `:1566`), checkpoint text, today
     appended to the body (`:1486-1493`), and `agent_context` (`:1495-1505`),
-    each as `work_log` records under `.kb/meta/`. Existing tasks keep theirs
-    in the file until converted (3a.6). Reads follow 3a.8.
+    each as `work_log` records under `.kb/meta/`. **Only on a task type that
+    has opted in** and whose effective list names them (`defaults` names
+    all four; revised by decision 30); on every other task, and every task
+    of a KB that has not opted in, they are written in the file as today.
+    Existing tasks keep theirs in the file until converted (3a.6). Reads
+    follow 3a.8: no mirror at the old place (decision 33).
 11. **`status`, `assignee` and `assigned_at` stay in the file; lease state
     stays in the database** (revised by decision 19). `claim_entry`
     (`pyrite/services/kb_service.py:5021`) judges its compare-and-set on the
@@ -1174,11 +1309,14 @@ read on `dev` at `4c0f57c3`.
     it cannot show the signer is someone else. KBs that carry these keys in
     frontmatter keep them there until converted. The amendment has its own
     backlog item.
-13. **New QA assessments are meta records under `.kb/meta/`**, from 0.29
-    after a 0.28 release that warns (3a.8), not new `qa_assessment` entries
-    (`pyrite/services/qa_service.py:758-826`;
-    `pyrite/models/core_types.py:328`). Existing `qa_assessment` entries are
-    still read, and move only by conversion.
+13. **New QA assessments are meta records under `.kb/meta/`**, not new
+    `qa_assessment` entries (`pyrite/services/qa_service.py:758-826`;
+    `pyrite/models/core_types.py:328`), **when the assessed entry's type has
+    opted in** and names `qa_assessments` (revised by decisions 30 and 33:
+    no 0.28 warning and 0.29 switch; the switch ships with the opt-in,
+    #2587). On a KB that has not opted in, `qa assess` writes entries and
+    returns their ids as today, with no warning. Existing `qa_assessment`
+    entries are still read, and move only by conversion.
 14. **Timestamps stay where present; nothing new is recorded.** Core declares
     `created_at` and `updated_at` meta by default. Where a file carries one,
     it stays and is stamped there as today (`pyrite/storage/entry_writer.py:101`;
@@ -1295,7 +1433,10 @@ S6) and on the three calls left open by round 5:
     whole-field set and `--unset 'sources[0]'` refuse as managed, the
     agent's path is item-level append and remove by key (3a.12). #2568
     stays in 0.27.2 and its acceptance gains an end-to-end test that
-    follows the error's own advice to a successful update.
+    follows the error's own advice to a successful update. **Revised by
+    decision 32:** 0.27.2 refuses the changed-value case (`value_changed`)
+    and drops a removed item's sub-keys with a report; the stale record and
+    the record on `remove` are #2591, in 0.28.
 26. **Unknown is never false** (S4). A split sub-key with no value in the
     file and no attached record reads as unknown or absent on every
     surface; `Source`'s defaults (`verified: False`, `confidence:
@@ -1310,6 +1451,61 @@ S6) and on the three calls left open by round 5:
     about the whole entry now carry over the entry's content. A writer that
     re-creates an id whose ledger has no closing boundary (a hand delete)
     appends one first (3.2, 3a.4).
+
+Taken by the maintainer on 2026-12-17 after the third cold read's round:
+
+29. **The opt-in invariant.** "A KB that declares no `meta_fields` behaves
+    exactly as today. Every meta behaviour is opt-in: no read, write, file or
+    result shape changes for a KB that has not opted in." Stated in decision
+    1 and in Consequences, and every decision is held to it. The allowed
+    exceptions: the `version:` refusal, which touches only a KB with a
+    `version:` other than 1; pure reports (unknown `kb.yaml` keys, unknown
+    field types, a type filter that matches nothing), which change no data
+    and no exit code unless stated; and ADR-0042's path-id rule for files
+    with no `id:` (#2579), which is not a meta behaviour (decision 31).
+30. **Phase 2 is gated on the opt-in, and the opt-in is `meta_fields`.**
+    Core and plugin defaults (a task's `status_change_log`,
+    `agent_context`, `evidence` and checkpoint text; QA assessments; review
+    records) define what moves only once a KB opts in. The opt-in is the
+    `meta_fields` declaration itself, not a second switch: top-level
+    `meta_fields: defaults` takes the core and plugin defaults for every
+    type; `types.<t>.meta_fields` is `defaults` or a list that replaces them
+    (consistent with decision 24), and `[]` takes a type back out (3a.1).
+    A switch such as `meta: true` was not taken: it is a second fact that
+    can disagree with the list. With no opt-in, Pyrite's writers write
+    exactly where they do today. The same gate holds for #2587 (QA
+    assessments) and review records (decision 8); decisions 8, 10 and 13
+    and the rollout are revised to match. Three defaults that name a writer
+    rather than a frontmatter key are spelled `checkpoints`, `reviews` and
+    `qa_assessments` (3a.1).
+31. **#2579 gets a release of notice.** It touches KBs that never opted in,
+    so it is announced in 0.27.2, the release before it changes: a
+    changelog row under `deprecated`, a one-time line from `index sync` and
+    `index health` on a KB it affects, and `pyrite ids missing` listing each
+    id-less file's id today and its 0.28 path id, marking those that
+    differ. The one-time conversion is the existing `pyrite ids pin`,
+    which writes today's ids into the files as explicit `id:` so nothing
+    moves. 0.28 switches (4.4). #2579 keeps its 0.28 label; its 0.27.2
+    half needs a 0.27.2 slot, which is the maintainer's to give.
+32. **#2568 is split.** 0.27.2 (#2568) writes nothing under `.kb/meta/`. A
+    changed value that carries split sub-keys is refused with
+    `META_ITEM_UNMATCHED`, `reason: value_changed`; `remove` by key drops
+    the item's sub-keys and reports them. The stale-record writes move to
+    #2591 (0.28). 3a.12 and decision 25 say so.
+33. **An opt-in behaviour needs no warning release; opting in is the
+    consent.** CONTRIBUTING, "Removing or renaming a public option", asks a
+    release that warns before a public option or shape changes, because the
+    caller did not ask for the change and meets it on upgrade. An opt-in
+    behaviour reaches no one on upgrade: it starts only when the KB's owner
+    adds `meta_fields`, an edit that is itself the notice, and removing it
+    is the way back. So: the task fields' deprecation mirror is dropped (a
+    changelog line and the opt-in docs say where an opted-in task's
+    bookkeeping is read); QA assessments and review records move when the
+    KB opts in, with no 0.28 warning and 0.29 switch (#2587 ships with the
+    opt-in); and the `version:` warning and refusal collapse into one
+    change, the refusal in 0.28 (#2573; #2572 is superseded). The rule does
+    not reach #2579, which touches KBs that never opted in and keeps its
+    release of notice (decision 31).
 
 Already consistent, no decision needed: the URL checker's results are in a
 cache file (`url_checker.py:270-300`); the software-kb `work_log` type
@@ -1328,16 +1524,23 @@ keys still in frontmatter.
 Each behaviour change or report this ADR names has its own ticket, linked to
 #2565:
 
-- Rollout: #2568 (bounded reads of declared meta, and writing them back,
-  3a.12; 0.27.2), #2569 (phase 1, read, 0.28), #2570 (phase 2, writers,
-  0.28), #2571 (phase 3, conversion, 0.28), and the 0.29 switch of QA
-  assessments to records (3a.8) #2587.
-- `version:` (7.5): the 0.27.2 warning #2572 and the 0.28 refusal #2573.
+Every rollout ticket is gated on the opt-in (recorded decision 30): on a KB
+that declares no `meta_fields`, none of them changes anything.
+
+- Rollout: #2568 (bounded reads of declared meta, and writing them back
+  without writing under `.kb/meta/`, 3a.12; 0.27.2), #2591 (the write-back's
+  stale records, 0.28), #2569 (phase 1, read, 0.28), #2570 (phase 2,
+  writers, 0.28), #2571 (phase 3, conversion, 0.28), and QA assessments as
+  records once a KB opts in (3a.8), #2587 (no milestone set; it no longer
+  waits on a 0.28 warning).
+- `version:` (7.5): the 0.28 refusal #2573; #2572 (a 0.27.2 warning) is
+  superseded by it (recorded decision 33), for the maintainer to close.
 - Reports: unknown `kb.yaml` keys (7.3) #2574, unknown field types (7.6)
   #2575, a type filter that matches nothing (5.3) #2576; `read_only` in
   `kb.yaml` (7.8) #2577.
 - Ids: `/` in ids (4.2) #2578, and the switch to path ids for id-less files
-  (4.4) #2579.
+  (4.4) #2579: announced with its dry run in 0.27.2, switched in 0.28
+  (recorded decision 31).
 - Conformance: L0 and the first fixtures (backlog item
   `format-conformance-suite-fixtures-runner-pyrite-s-adapter-and-the-read-level-l0`),
   L1 #2580, L2 #2581, L3 #2582, and the outside-reader check #2583.
@@ -1354,8 +1557,10 @@ Written as the passage the docs will carry; its claims are the suite's levels.
 > A KB is a folder of Markdown files. What you write about an entry is in its
 > own file: its id, its type, its text, its links, the sources it cites, the
 > claims it makes. Any tool that reads frontmatter can read a KB. What
-> Pyrite's automation records about an entry (work logs, checks, reviews) goes
-> in `.kb/meta/` beside your entries, not into your files. Commit `.kb/meta/`
+> Pyrite's automation records about an entry (work logs, checks, reviews) can
+> go in `.kb/meta/` beside your entries, not into your files: add
+> `meta_fields: defaults` to `kb.yaml`. Until you do, nothing about your KB
+> changes. Commit `.kb/meta/`
 > if you want those records versioned and shared; add it to `.gitignore` if
 > you do not. Delete it and you lose those records, never an entry. You decide
 > which fields count as meta in `kb.yaml`; a title, a status or a source's
@@ -1378,12 +1583,13 @@ Written as the passage the docs will carry; its claims are the suite's levels.
    release, then run L1's open sequence (register, index, list, search, read)
    on it.
 5. A `kb.yaml` with `version: 2`, `version: "1.0"` or `version: "1"` is
-   refused with the message of decision 7.5; one with unknown keys is read,
+   refused with the message of decision 7.5, from 0.28 (#2573); one with unknown keys is read,
    reported once, and survives `kb schema add-type` with those keys intact.
-6. After phase 2, on an entry whose file carries none of their keys, a task
-   transition and a review verdict change only the file's `status` line, and
-   the rest of the file is byte-identical; a task checkpoint and a QA check
-   leave the file byte-identical.
+6. After phase 2, on a KB with `meta_fields: defaults` and an entry whose
+   file carries none of their keys, a task transition and a review verdict
+   change only the file's `status` line, and the rest of the file is
+   byte-identical; a task checkpoint and a QA check leave the file
+   byte-identical.
 7. `docs/kb-format.md` exists, and every example in it is a fixture.
 8. The adapter interface (`read`, `list`, `declarations`, `open`, `apply`,
    JSON on stdout) is
@@ -1393,8 +1599,10 @@ Written as the passage the docs will carry; its claims are the suite's levels.
    needs nothing of Pyrite's to run.
 9. A whole-field update written back from a bounded read keeps an item's
    declared sub-keys when its `value_hash` is unchanged; when the value
-   changed, the file no longer carries them beside the new value, a stale
-   record holds them and the result names it under `stale_meta`; an update
+   changed, 0.27.2 refuses it (`value_changed`, nothing written) and from
+   0.28 (#2591) the file no longer carries them beside the new value, a
+   stale record holds them and the result names it under `stale_meta`; an
+   update
    that cannot match an item carrying them is refused with
    `META_ITEM_UNMATCHED`, and following that error's own `suggestion` from a
    bounded read ends in a successful update, not a loop (3a.12, #2568).
@@ -1404,14 +1612,46 @@ Written as the passage the docs will carry; its claims are the suite's levels.
 11. A declared split sub-key with no value in the file and no attached
     record reads as unknown on every surface, never as `false` or
     `unverified` (3a.4, #2569).
+12. **The opt-in invariant as a test** (recorded decision 29). On a copy of
+    each fixture with every `meta_fields` removed from its `kb.yaml`, every
+    read, write, file and result shape on CLI, MCP and REST equals the
+    previous release's (the same operations, compared as L2 compares them),
+    except the named exceptions of decision 1; nothing is written under
+    `.kb/`.
 
 ## Consequences
+
+- **A KB that declares no `meta_fields` behaves exactly as today.** Every
+  meta behaviour is opt-in: no read, write, file or result shape changes for
+  a KB that has not opted in (decision 1, recorded decision 29). Opting in
+  is one line, `meta_fields: defaults`, and is the consent: no meta
+  behaviour has a warning release (recorded decision 33).
+- **What still reaches a KB that has not opted in**, none of it a meta
+  behaviour, each with its ticket:
+  - a `version:` other than 1 is refused in 0.28 (#2573), where it is
+    ignored today;
+  - an id-less file's id becomes its path in 0.28 (#2579), after 0.27.2's
+    notice, dry run and `pyrite ids pin`;
+  - pure reports: unknown `kb.yaml` keys (#2574), an unknown field type
+    (#2575), a type filter that matches nothing (#2576, a warning in the
+    result, same exit code), a `.kb/meta/` present on a KB that has not
+    opted in (#2569); and an `![[x.png]]` embed no longer reported as a
+    broken link (one false report fewer);
+  - `/` allowed in ids (#2578): a create refused today succeeds; nothing
+    that works today changes;
+  - `read_only: true` in `kb.yaml` refuses writes (#2577), only on a KB
+    whose author wrote that key;
+  - #2575 reads an unknown field type as `text`. Its ticket calls that a
+    report; if its build finds that the validation of a value changes, that
+    is a behaviour change and the ticket must say so.
 
 - **No existing KB changes on upgrade.** Format 1 is what is on disk now. No
   file is rewritten and no field moves unless the owner runs the conversion,
   which has an inverse.
-- **Entry files stop growing with machine records** once phase 2 ships, for
-  new records; existing records move when the owner converts.
+- **Entry files stop growing with machine records** on a KB that opts in,
+  once phase 2 ships, for new records; existing records move when the owner
+  converts. A KB that does not opt in keeps today's bloat, by its owner's
+  choice.
 - **Diffs read as edits.** A status change or a review is a one-line change in
   the entry and an append to its ledger, not a timestamped block in the
   author's file. Appends for different entries land in different files.
@@ -1429,20 +1669,27 @@ Written as the passage the docs will carry; its claims are the suite's levels.
   gets a dated note, #2474 and #2373 are reworked against #2570, #2362 closes
   with #2570 rather than in 0.27.1, and ADR-0047 is amended before its
   acceptance.
-- **Read shapes change with a warning:** a task's moved bookkeeping is
-  mirrored at its old place in 0.28, marked deprecated, and the mirror is
-  removed in 0.29; QA assessments keep their entry shape in 0.28 with a
-  warning and become records in 0.29 (3a.8).
-- **Some writes are refused or answered differently than today:** a
+- **Read shapes change only on opt-in, with no warning release** (3a.8,
+  recorded decision 33): an opted-in task's moved bookkeeping is read under
+  the separate meta key, with no mirror at its old place; an opted-in
+  type's QA assessments and reviews are records. A changelog line and the
+  opt-in docs say so.
+- **#2362 (reviews lost on clone) closes only for opted-in KBs** (recorded
+  decision 8): a KB that never opts in keeps its reviews in the index, as
+  today. Whether it should get a fix of its own is the maintainer's call.
+- **On a KB with declared sub-keys, some writes are refused or answered
+  differently than today:** a
   whole-field update that would drop an item carrying declared meta sub-keys
   (`META_ITEM_UNMATCHED`, 3a.12); on a field with declared sub-keys, a
   `remove` that matches by key where it found nothing before, and that
-  answers `nothing` rather than `done` when it finds nothing; check keys
-  taken off an item whose value changed (kept as a stale record); a declaration off the split lists (3a.3), and a record about an
-  entry whose id differs only in case from another's (3.2).
+  answers `nothing` rather than `done` when it finds nothing; check keys on
+  an item whose value changed (refused as `value_changed` in 0.27.2, kept as
+  a stale record from 0.28); a declaration off the split lists (3a.3), and a
+  record about an entry whose id differs only in case from another's (3.2).
 - **Behaviour changes in Pyrite, each ticketed:** a `version:` Pyrite does not
-  know is refused where it is ignored today (warning in 0.27.2, refusal in
-  0.28); ids may contain `/`; an id-less file's id becomes its path.
+  know is refused where it is ignored today (one change, in 0.28); ids may
+  contain `/`; an id-less file's id becomes its path (0.28, after 0.27.2's
+  notice).
 - **Reports appear where there was silence:** unknown `kb.yaml` keys, unknown
   field types, a type filter that matches nothing, an entry with a meta key in
   both places, orphaned and stale meta records, defaults an author's
@@ -1464,10 +1711,25 @@ Written as the passage the docs will carry; its claims are the suite's levels.
 - **Keep automation data in frontmatter; hide it from bounded reads**
   (ADR-0034). Rejected as the answer: it helps agents only. A person editing,
   a `git diff`, a merge and a site generator still see every machine record.
-- **Sidecars only for KBs that opt in (the earlier draft's "format 2").**
-  Rejected by the maintainer's correction: the bloat comes from automation,
-  which every KB Pyrite works on has, and a split that most KBs never adopt
-  leaves Pyrite's own writers putting records into files by default.
+- **Sidecars as a second format for KBs that opt in (the earlier draft's
+  "format 2").** Rejected by the maintainer's correction: the split is one
+  format-1 design rule for every KB, not a second format with its own
+  readers. Revisited by recorded decision 29: the *behaviour* is now
+  opt-in, so Pyrite's writers do keep putting records into files on a KB
+  that never opts in. What stays rejected is the second format: an opted-in
+  KB is format 1, every content reader reads it the same, and opting in is
+  one `kb.yaml` line, not a migration.
+- **Core and plugin defaults that apply without an opt-in** (rounds 3 to 6).
+  Not taken (recorded decisions 29 and 30): they change what Pyrite writes
+  and returns for every KB on upgrade, which needs a warning release per
+  shape and still surprises an owner who never asked.
+- **A separate switch, `meta: true`, beside `meta_fields`.** Not taken
+  (recorded decision 30): a second fact that can disagree with the list.
+- **A warning release before each opt-in behaviour** (round 6's task mirror,
+  the 0.28 QA warning, the 0.27.2 `version:` warning). Not taken (recorded
+  decision 33): an opt-in behaviour reaches only an owner who asked for it,
+  so the warning has no one to warn; #2579, which reaches everyone, keeps
+  its notice.
 - **Move content to a sidecar too (meta canonical for `sources`, `claims`,
   `links`).** Rejected. Every reader that is not the tool that wrote the
   sidecar loses the content: a site generator renders a piece with no
