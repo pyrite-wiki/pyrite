@@ -49,10 +49,10 @@
 		if (!q.trim()) {
 			return;
 		}
+		loading = true;
 		const requestId = searchRequestId;
 		debounceTimer = setTimeout(async () => {
 			debounceTimer = null;
-			loading = true;
 			try {
 				const res = await api.search(q, { limit: 20 });
 				if (requestId !== searchRequestId) return;

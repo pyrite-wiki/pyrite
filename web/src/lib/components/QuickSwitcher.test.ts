@@ -153,21 +153,30 @@ describe('QuickSwitcher', () => {
 	});
 
 	it('shows empty state when query has no results', async () => {
-		mockSearch.mockResolvedValue({
-			query: 'zzz',
-			count: 0,
-			results: []
-		});
+		vi.useFakeTimers();
+		type SearchResponse = Awaited<ReturnType<typeof api.search>>;
+		let resolveSearch!: (value: SearchResponse) => void;
+		mockSearch.mockReturnValue(new Promise<SearchResponse>((resolve) => {
+			resolveSearch = resolve;
+		}));
 
 		render(QuickSwitcher);
 		await openSwitcher();
 
 		const input = screen.getByTestId('quick-switcher-input');
 		await fireEvent.input(input, { target: { value: 'zzz' } });
+		expect(screen.queryByTestId('quick-switcher-empty')).not.toBeInTheDocument();
+		expect(screen.getByText('Searching...')).toBeInTheDocument();
+		expect(mockSearch).not.toHaveBeenCalled();
 
-		await waitFor(() => {
-			expect(screen.getByTestId('quick-switcher-empty')).toBeInTheDocument();
-		}, { timeout: 2000 });
+		await vi.advanceTimersByTimeAsync(300);
+		expect(mockSearch).toHaveBeenCalledWith('zzz', { limit: 20 });
+		expect(screen.queryByTestId('quick-switcher-empty')).not.toBeInTheDocument();
+
+		resolveSearch({ query: 'zzz', count: 0, results: [] });
+		await Promise.resolve();
+		await tick();
+		expect(screen.getByTestId('quick-switcher-empty')).toBeInTheDocument();
 	});
 
 	it('registers keyboard shortcut on mount', () => {
@@ -362,6 +371,7 @@ describe('QuickSwitcher', () => {
 		await Promise.resolve();
 		await tick();
 		expect(screen.queryByText('Beta Stale')).not.toBeInTheDocument();
+		expect(screen.queryByTestId('quick-switcher-empty')).not.toBeInTheDocument();
 
 		// After debounce, C loads cleanly
 		await vi.advanceTimersByTimeAsync(300);
