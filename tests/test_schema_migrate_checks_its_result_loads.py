@@ -199,3 +199,20 @@ def test_migrate_entries_refuses_downgrade_and_invalid_schema_version(tmp_path, 
     assert _snapshot(kb_path) == before
     assert out["migrated"] == 0, out
     assert sorted(e["path"] for e in out["errors"]) == ["items/bool-sv.md", "items/newer.md"], out
+
+
+@pytest.mark.parametrize("raw", ['"2"', "2.0", "1.5", '"abc"', "[1]"], ids=str)
+def test_migrate_entries_reports_non_integer_schema_version_untouched(tmp_path, migrations, raw):
+    """#2530: a quoted, float or list `_schema_version` is a per-file error, never coerced."""
+    migrations("task", (0, 2, _stamp_only))
+    text = (
+        f"---\nid: odd\ntype: task\ntitle: odd\nstatus: open\n_schema_version: {raw}\n---\n\nbody\n"
+    )
+    config, kb_path = _world(tmp_path, "task", {"items/odd.md": text})
+    before = _snapshot(kb_path)
+
+    out = SchemaService(config).migrate_entries(KB)
+
+    assert _snapshot(kb_path) == before
+    assert out["migrated"] == 0, out
+    assert [e["path"] for e in out["errors"]] == ["items/odd.md"], out

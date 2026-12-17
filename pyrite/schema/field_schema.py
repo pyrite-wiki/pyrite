@@ -647,7 +647,10 @@ def _validate_field_value(
             )
 
     elif ft == "datetime":
-        valid_dt = isinstance(value, datetime)
+        # A native date or datetime (an unquoted YAML `2026-01-15` loads as a
+        # date) and any fromisoformat string pass, so quoted and unquoted
+        # spellings of the same text get one verdict (#2530).
+        valid_dt = isinstance(value, date)
         if not valid_dt and isinstance(value, str):
             try:
                 datetime.fromisoformat(value)

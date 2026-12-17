@@ -15,6 +15,7 @@ from .field_schema import (
     EndpointSpec,
     FieldSchema,
     TypeSchema,
+    _plain_scalar,
     _validate_field_value,
 )
 from .provenance import get_all_relationship_types
@@ -154,6 +155,8 @@ class KBSchema:
                             accepts=ep_data.get("accepts", []),
                         )
 
+                # An explicit `required: null` means no required fields; a
+                # missing key keeps the default ["title"].
                 raw_required = type_data.get("required", ["title"])
                 types[type_name] = TypeSchema(
                     name=type_name,
@@ -173,7 +176,7 @@ class KBSchema:
                     goals=type_data.get("goals") or "",
                     evaluation_rubric=type_data.get("evaluation_rubric") or [],
                     settled_statuses=type_data.get("settled_statuses"),
-                    edge_type=bool(type_data.get("edge_type", False)),
+                    edge_type=type_data.get("edge_type", False),
                     endpoints=endpoints,
                     state_machine=type_data.get("state_machine"),
                     field_aliases=type_data.get("field_aliases") or {},
@@ -672,7 +675,7 @@ class KBSchema:
                         "field": field_name,
                         "rule": "range",
                         "expected": rule["range"],
-                        "got": value,
+                        "got": _plain_scalar(value),
                     }
                     if self.validation.get("enforce", False):
                         errors.append(item)
