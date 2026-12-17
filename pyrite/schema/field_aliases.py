@@ -751,6 +751,18 @@ def split_derived(
                 derived[key] = read_value
             continue
         file_value = written[key]
+        try:
+            file_json = _json_safe(file_value)
+        except (TypeError, ValueError):
+            # A YAML node JSON cannot carry (`!!binary`, a `!!str`-tagged
+            # scalar): the read cannot hold the file's value, so the field
+            # keeps the reading, as before #2402, and `derived` names it,
+            # since the file spells it otherwise. Refusing the read would
+            # refuse every update of another field too.
+            fields[key] = read_value
+            if key not in _TIMESTAMPS and not _no_value(read_value):
+                derived[key] = read_value
+            continue
         # The loader's own spelling of the file's value is the reading of a
         # timestamp (#951) and of a float whose `repr` is not the author's
         # text (`7.50` reads "7.50", #1697): JSON's form of it would respell
@@ -761,10 +773,10 @@ def split_derived(
         if temporal or key in FIELDS_SHOWN_AS_READ:
             fields[key] = read_value
         else:
-            fields[key] = _json_safe(file_value)
+            fields[key] = file_json
         if temporal or key in _TIMESTAMPS:
             continue
-        if _json_text(_json_safe(file_value)) != _json_text(read_value):
+        if _json_text(file_json) != _json_text(read_value):
             derived[key] = read_value
     return fields, derived
 

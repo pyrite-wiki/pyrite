@@ -618,6 +618,30 @@ def test_a_carried_key_reads_as_the_files_value_and_writes_back_unchanged(
     assert path.read_bytes() == before, ("rest", path.read_text())
 
 
+#: A YAML node JSON cannot carry (#1588's `_NO_JSON_FORM`), and Pyrite's
+#: reading of it, by hand: `!!str 7` is the text "7", which importance reads
+#: as 7; bytes are no number, so importance reads the default 5, as
+#: `importance: high` does (the `importance-word` shape).
+NO_JSON_FORM = [("importance: !!str 7", 7), ("importance: !!binary NQ==", 5)]
+
+
+@pytest.mark.parametrize(("line", "reading"), NO_JSON_FORM, ids=["str-tag", "binary"])
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_value_with_no_json_form_reads_as_pyrites_reading(world_of, surface, line, reading):
+    """A file value the read cannot carry never refuses the read (merge-queue
+    ejection of #2490, round 3): the field keeps Pyrite's reading, as dev's
+    read did, and `derived` names it, because the file spells it otherwise
+    (decision 1a)."""
+    world, path = world_of(Shape(_note(line)))
+    before = path.read_bytes()
+
+    read = SURFACES[surface](world, "k", None)
+
+    assert read["importance"] == reading and type(read["importance"]) is int, read
+    assert read["derived"]["importance"] == reading, read
+    assert path.read_bytes() == before
+
+
 def test_lists_and_task_list_keep_the_types_reading(world_of):
     """Index rows stay derived (ADR-0042 decision 10, #628): only the single
     read changed. From PR #2394's test of the same name."""
