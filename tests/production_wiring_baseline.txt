@@ -63,7 +63,6 @@ get_db 1 tests/test_write_surface_parity.py
 load_config 1 extensions/journalism-investigation/tests/test_json_error_exit.py
 load_config 17 extensions/software-kb/tests/test_software_kb.py
 load_config 2 extensions/zettelkasten/tests/test_zettelkasten.py
-load_config 2 tests/search_verdict_seed.py
 load_config 6 tests/test_admin_cli.py
 load_config 4 tests/test_build_entry_generic_fields.py
 load_config 2 tests/test_bulk_create_no_overwrite.py
@@ -84,7 +83,6 @@ load_config 3 tests/test_enum_enforcement.py
 load_config 3 tests/test_export_target_option.py
 load_config 1 tests/test_field_aliases.py
 load_config 2 tests/test_field_operations_on_every_surface.py
-load_config 4 tests/test_fields_every_format.py
 load_config 2 tests/test_frontmatter_splitter.py
 load_config 1 tests/test_gates.py
 load_config 3 tests/test_get_reads_the_file.py
