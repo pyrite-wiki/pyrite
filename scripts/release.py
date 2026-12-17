@@ -22,7 +22,8 @@ change the world come after every check:
                        `origin/main` is an ancestor of the SHA, so step d can
                        only ever fast-forward; the version in pyproject.toml is
                        <version>; README install tags match <version> (so does
-                       extensions/software-kb/README.md, when it exists); so do
+                       extensions/software-kb/README.md, the tutorials, and the
+                       software-kb developer skills, when they exist); so do
                        pyrite-mcp's version, its `pyrite @ git+...@v<tag>`
                        dependency and its README's tags (when `pyrite-mcp/` exists);
                        `uv lock --check` passes (a version bump leaves uv.lock
@@ -372,12 +373,46 @@ def check_version_matches(repo: Path, version: str) -> None:
 # a quote or the `#subdirectory=` fragment pyrite-mcp's install line carries.
 _INSTALL_TAG = re.compile(r"git\+https://github\.com/pyrite-wiki/pyrite@v([0-9][^\s\"'#]*)")
 
+# Additional release-tag pins carried by tutorials and developer skills:
+# shallow `git clone https://github.com/pyrite-wiki/pyrite.git --branch v<tag>`
+# (and `--branch v<tag> ... https://github.com/pyrite-wiki/pyrite`) and
+# absolute GitHub blob URLs `https://github.com/pyrite-wiki/pyrite/blob/v<tag>/`.
+_CLONE_BRANCH_TAG = re.compile(
+    r"github\.com/pyrite-wiki/pyrite(?:\.git)?\s+--branch\s+v([0-9][^\s\"'#]*)"
+    r"|--branch\s+v([0-9][^\s\"'#]*)\s+(?:--\S+\s+)*https://github\.com/pyrite-wiki/pyrite(?:\.git)?(?=\s|$)"
+)
+_BLOB_URL_TAG = re.compile(r"https://github\.com/pyrite-wiki/pyrite/blob/v([0-9][^\s\"'#/]*)/")
 
-def _install_tag_problem(name: str, text: str, version: str) -> str | None:
-    """What is wrong with the install tags in `text` (the file `name`), or None."""
+_DEVELOPER_SKILLS = (
+    "extensions/software-kb/skills/project-memory-bootstrap/SKILL.md",
+    "extensions/software-kb/skills/session-start/SKILL.md",
+    "extensions/software-kb/skills/session-wrap/SKILL.md",
+)
+
+
+def _all_pinned_tags(text: str) -> list[str]:
+    """Every Pyrite release tag (`v<version>`) pinned in `text`."""
     tags = _INSTALL_TAG.findall(text)
-    if not tags:
+    for after_url, before_url in _CLONE_BRANCH_TAG.findall(text):
+        tags.append(after_url or before_url)
+    tags.extend(_BLOB_URL_TAG.findall(text))
+    return tags
+
+
+def _install_tag_problem(
+    name: str,
+    text: str,
+    version: str,
+    *,
+    require_install_line: bool = True,
+) -> str | None:
+    """What is wrong with the release tag pins in `text` (the file `name`), or None."""
+    install_tags = _INSTALL_TAG.findall(text)
+    if require_install_line and not install_tags:
         return f"{name} has no git+...@v<version> install line."
+    tags = _all_pinned_tags(text)
+    if not tags:
+        return f"{name} has no pinned v<version> install line or GitHub URL."
     if set(tags) != {version}:
         found = ", ".join(f"v{t}" for t in sorted(set(tags)))
         return f"{name} installs {found}, but requested version is {version!r}."
@@ -410,6 +445,16 @@ def check_readme_install_tag(repo: Path, version: str) -> None:
         except FileNotFoundError:
             continue
         problem = _install_tag_problem(extra, text, version)
+        if problem:
+            raise ReleaseError(problem)
+    # The developer skills carry pinned pip install lines and/or absolute GitHub
+    # blob URLs at the release tag so they stay valid once copied out of the repo.
+    for skill in _DEVELOPER_SKILLS:
+        try:
+            text = (repo / skill).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        problem = _install_tag_problem(skill, text, version, require_install_line=False)
         if problem:
             raise ReleaseError(problem)
 

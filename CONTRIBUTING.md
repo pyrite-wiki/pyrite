@@ -316,7 +316,7 @@ has built up by that point (which directory the shell is in, which KBs and
 names already exist); otherwise say that the section starts fresh and have it
 do the `cd` or use a new name itself.
 
-Six things to know about an executable page:
+Nine things to know about an executable page:
 
 1. The runner does not compare a page's shown output with what the command
    prints. It checks only what the markers name (the words in `expect-text`,
@@ -344,6 +344,15 @@ Six things to know about an executable page:
    checks output asserts text only the real output carries.
 6. Example or fixture records (ADRs, decisions) cite only rationale that is
    actually recorded; anything else goes under "Open questions".
+7. An output block with no `expect-text` is still checked by the reviewer: derive its
+   counts and lines from the page's state at that step (the fixtures and the
+   steps above it), never write them by hand.
+8. A PR that changes how the runner matches (`scripts/run_tutorial.py`) runs every
+   executable page and fixes the mismatches a stricter matcher reveals; `smoke` is
+   advisory on PRs, so a green `gate` does not show them.
+9. A command that spends money (an agent loop) passes an explicit budget. A cron
+   example sets `PATH` and uses a lock that exists on macOS (the `flock` command does
+   not ship there).
 
 Use `-n 2`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
 each with its own databases and temp trees, and several worktrees doing that
@@ -648,6 +657,20 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
 - Use pytest fixtures for common setup (`tmp_kb`, isolated plugin registry);
   close any `PyriteDB` you open
 - Use `in` not `len` for registry assertions (see [testing standards](kb/standards/testing-standards.md))
+- Assert the exact shape a read returns. A test that accepts either of two shapes
+  (`a or b`) passes when the code drifts to the other one.
+- A pinned test that fails after your change: first ask whether the change widened
+  behaviour. Special-casing the test so it passes is rewriting it.
+- A `test:` change whose new tests pass on `dev` (the bug was in a test, or they
+  guard behaviour that already holds) says so in the PR body and says what each
+  guards; don't call them reproductions.
+- A new guard test that passes on `dev` is a control to `verify-red`, which cannot
+  show it red. Do a hand mutation check: remove the guard, show the test fail, and
+  paste that output in the PR body.
+- A timing claim in a code comment or PR body cites the CI run id it came from.
+- If you isolate a test (a subprocess, a fresh registry, a reset) to get past state another
+  test leaked, file an issue for the leak and name it in the PR body. The isolation hides the
+  leak from everyone else; the issue is how it gets fixed.
 
 ### Guards
 
@@ -705,9 +728,21 @@ A public-interface change touches more than the code. When you change an MCP arg
 - the tool's description and input schema in `pyrite/server/tool_schemas.py`, so an agent reading the tool list sees the new argument;
 - the same option on the other surfaces (CLI, REST, MCP), or say in the PR why one surface differs;
 - a range, choice set, format, length or item count on the argument: declare it once as an `Arg` in `pyrite/arguments.py` (a per-surface value goes in the same entry, with `why`) and splat its adapter on each surface; `tests/test_argument_bounds_have_one_source.py` refuses a bound written on a surface (see `kb/maps/surfaces-and-output-contracts.md`, "Bounded arguments");
-- `docs/json-contracts.md`, when the change adds an error code or changes a response shape;
+- `docs/json-contracts.md`, when the change adds an error code or changes a response shape (a code cell holds the code only; prose goes in the description column);
+- the prose that describes a REST route, when its status code or who may call it changes:
+  `docs/json-contracts.md` and `docs/web-ui.md`, not only the goldens;
+- the pins of a guard that lists reachable routes: tightening access on a route removes its
+  pin from `OUT_OF_GRANT_REACHED` (`tests/test_no_kb_text_without_a_read_grant.py`) in the
+  same PR. A stale pin there can fail only in the merge queue's interpreter, after PR CI
+  was green;
+- every other place the step is described, including the "MCP equivalent" lines in the
+  skills (`.claude/skills/`, `extensions/*/skills/`): when a CLI step changes shape, its
+  MCP line changes with it. When a claim on a page changes, grep that page and `docs/` for
+  the old wording, and fix the second place a review finding quotes as well as the first;
 - the goldens above, then read `git diff tests/characterization/goldens/`;
-- a `changelog.d/` fragment that names the new option;
+- for a check added to or changed in `scripts/pr-preflight`: its docstring, the "Before a push"
+  row in "Running the tests" and the pyrite-dev skill's push step, which list its checks;
+- a `changelog.d/` fragment that names the new option, and names any error code exactly as the JSON emits it (`STORAGE_BUSY` is not a code because a class is called `StorageBusyError`). A fix round that widens a contract updates the fragment with the docs;
 - `docs/configuration.md`, "Fixed bounds on untrusted input", when the change adds a parser or a size bound on untrusted input: add a row there, and say so in the changelog fragment.
 
 Run the regenerate serially without `-n`. `golden_io.py` refuses regeneration under pytest-xdist because each worker records only the goldens its own tests observed (#712, fixed by #1225). The per-principal file lock does not make parallel regeneration supported. Review `git diff tests/characterization/goldens/` carefully before committing.
@@ -720,7 +755,7 @@ A CLI flag, MCP argument, REST field, error code or command that users and agent
 2. **The release that removes.** Only a release after one that shipped the warning may remove the option. Remove it everywhere at once: the code, the docs row, every test that pins it, and any instruction that names it (`AGENTS.md`, the skills). Grep the whole repo for the old name, then run the full suite.
 3. **Before you push either release's change,** grep the whole repo (`docs/`, `kb/`, `README*`, `AGENTS.md`, `extensions/*/README*`, and the skills under `.claude/`) for the old command or option name and for the release number the deprecation named, and update or date every mention.
 
-Whether to remove a public option at all is the maintainer's decision. An issue that lists removals asks you to carry out decisions already made; if one has no recorded decision, ask on the issue first.
+Whether to remove a public option at all is the maintainer's decision. An issue that lists removals asks you to carry out decisions already made; if one has no recorded decision, ask on the issue first. The removal release is the one the decision names; never take it from a nearby deprecation window.
 
 ## Branches, hooks and pull requests
 
@@ -804,15 +839,21 @@ test per command").
 An issue assigned to a maintainer is not open for contributors; pick one
 labelled `help wanted` or `good first issue`.
 
+An issue you file yourself and start coding minutes later has no groom, so
+nobody has written what done means. Before you code, write it in the issue:
+the property the fix guarantees and the test that proves it. That is the bar
+the review measures against.
+
 **Three open PRs until your first merge.** Until you have a merged PR here, please keep at most three pull requests open at a time. Get one through review first, then open more; each review teaches you what the next one needs. A fourth gets a pointer back here instead of a review until one of the others lands or closes.
 
 A claim with no PR after 5 days lapses. Two people on one issue is fine — the
 first PR that meets the acceptance criteria merges, and we credit the other
 in the changelog entry for the change.
 
-Before you start on an issue, search its open pull requests
-(`gh pr list --state open --search "<issue number>"`); if one exists, review
-it, extend it or comment there instead of opening another.
+Before you claim an issue, and again before you open a PR, search its open
+pull requests (`gh pr list --state open --search "<issue number>"`); if one
+exists, review it, extend it or comment there instead of opening another. A
+claim posted after a PR already exists makes a duplicate.
 
 A placeholder commit or file is not a claim, and we don't merge placeholders.
 
@@ -830,13 +871,22 @@ and "it's in a local commit" has cost a round trip more than once.
 3. Push; the pre-push hook runs the bounded set — core, pins, and changed tests (PR CI runs the suite minus untouched wide walks, and the merge queue runs the full suite; `--affected` runs import-affected tests locally)
 4. Open the PR against `dev` and fill in the template (`Fixes #N` for bugs).
    Open it as a **draft** right after your first push so CI starts; mark it
-   ready when you think it is done. From a fork, name the upstream:
+   ready when you think it is done. In the body, name any open PR that edits
+   the same files, so the reviewer can order the two. For a bug that is a pattern
+   (a null default, a parse), grep for the pattern and list the other sites in the
+   body, each fixed or out of scope. From a fork, name the upstream:
    `gh pr create --repo pyrite-wiki/pyrite --base dev --draft`. Review and
    merge are the maintainer's; you do not arm auto-merge. See "From a fork"
    below.
-5. Expect a first response **within 72 hours**. If you have heard nothing
+5. A PR open for days falls behind `dev`: merge `dev` into it before you ask
+   for another review. A guard added on `dev` after your base fails only once
+   the two are merged, so a green branch can still go red in the queue.
+6. Expect a first response **within 72 hours**. If you have heard nothing
    after that, comment on the PR — it is a lapse, not a verdict, and saying
    so is doing us a favour.
+7. Answer every review note, a non-blocking one too ("deferred, filed #N" is an
+   answer). When you point at other work, give its number and say whether it has
+   merged.
 
 **From a fork:** `scripts/new-worktree.sh`, `scripts/test-affected` and
 `scripts/verify-red.sh` all read `origin/dev`, so `origin` must be the upstream

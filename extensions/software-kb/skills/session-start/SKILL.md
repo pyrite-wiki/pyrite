@@ -7,7 +7,7 @@ description: "Start a coding session from a Pyrite software KB: verify clone reg
 
 Use this skill at the beginning of a coding session to orient on the repository's Pyrite software KB, select or resume an accepted backlog item, read its governing ADRs, and claim it.
 
-See the [software-kb README](../../README.md) for the backlog lifecycle and link vocabulary, and [JSON contracts](../../../../docs/json-contracts.md) for CLI output and refusal shapes.
+See the [software-kb README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/extensions/software-kb/README.md) for the backlog lifecycle and link vocabulary, and [JSON contracts](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/docs/json-contracts.md) for CLI output and refusal shapes.
 
 ## Scope and limits
 
@@ -28,7 +28,7 @@ pyrite sw --help
 pyrite kb list
 ```
 
-- **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](../../../../README.md#install) (`pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"`) and stop.
+- **If `pyrite sw` is missing (exit 2):** print the install line from the [main README](https://github.com/pyrite-wiki/pyrite/blob/v0.27.0/README.md#install) (`pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"`) and stop.
 - **If `./kb` is not in `pyrite kb list`:** register and index it (`discover --add` does both; if indexing fails it says so, names `pyrite index sync -k <kb>` and exits 3):
 
 ```bash

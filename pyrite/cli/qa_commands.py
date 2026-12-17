@@ -679,10 +679,6 @@ def qa_gaps(
         qa = QAService(config, db)
         result = qa.analyze_gaps(kb_name, threshold=threshold)
 
-        if "error" in result:
-            console.print(markup_line("[red]{}[/red]", result["error"]))
-            raise typer.Exit(1)
-
         if output_format == "json":
             typer.echo(json_mod.dumps(result, indent=2))
             return
