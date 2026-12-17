@@ -126,3 +126,34 @@ def test_a_row_key_that_is_not_a_string_is_named_not_raised(tmp_path, monkeypatc
         cfg = _load_trusted(tmp_path, monkeypatch, data)
     assert cfg.knowledge_bases[0].name == "cascade-timeline"
     assert "knowledge_bases[cascade-timeline].1" in caplog.text
+
+
+def test_the_row_key_set_matches_the_keys_from_dict_reads():
+    """A warning list is only safe if it is the list it comes from.
+
+    REVIEW.md asks that a lookup keyed by a fixed set of values has a test that
+    its keys match their source. Here the source is `PyriteConfig.from_dict`,
+    which reads a fixed set of keys off each `knowledge_bases` row: a key added
+    there and not here would make a working key draw a "has no `x` key" warning,
+    and a key left here would go unreported if `from_dict` stopped reading it.
+    The recording row is that list, so the two cannot drift apart silently.
+    """
+    read: set[str] = set()
+
+    class Recording(dict):
+        def __getitem__(self, key):
+            read.add(key)
+            return super().__getitem__(key)
+
+        def get(self, key, default=None):
+            read.add(key)
+            return super().get(key, default)
+
+        def __contains__(self, key):
+            read.add(key)
+            return super().__contains__(key)
+
+    config_module.PyriteConfig.from_dict(
+        {"knowledge_bases": [Recording({**ROW, "path": "/tmp/notes"})]}
+    )
+    assert read == set(config_module._KB_ROW_KEYS)
