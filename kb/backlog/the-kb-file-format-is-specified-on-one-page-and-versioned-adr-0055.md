@@ -39,11 +39,12 @@ A reader who publishes a KB with a static site generator, or writes a script aga
 ## Acceptance
 
 - [ ] ADR-0055 is in `kb/adrs/` as `proposed`, created with `pyrite sw new-adr`, then accepted or amended by the maintainer. The decisions recorded on 2026-12-17 are written into it.
-- [ ] `docs/kb-format.md` states, for format 1: the entry file (frontmatter split, contract keys, links, sources), id and type rules, `kb.yaml` keys and the version rule, what may live under `.kb/`, and what a conforming tool must not do.
+- [ ] `docs/kb-format.md` states, for format 1: the design rule (content in the entry file; metadata about it under `.kb/`; a file under `.kb/` is never the only copy of content), the entry file (frontmatter split, contract keys, links, sources), id and type rules, `kb.yaml` keys and the version rule, how metadata fields are declared (core defaults plus `kb.yaml`), the `.kb/` layout and that committing or ignoring it is the owner's git choice, and what a conforming tool must not do.
+- [ ] The "Decisions for the maintainer" in ADR-0055 are answered before the page describes the items they settle (review records, the ADR-0041 decision-5 amendment, task bookkeeping, claim-check records).
 - [ ] Every example on the page is a file in a conformance fixture, and a test fails when the page and the fixture differ (the pattern of `tests/test_doc_write_as_patch.py`).
 - [ ] `kb/design.md` "Where to read next" and `docs/README.md` link the page; `kb/maps/types-and-schema.md` and `kb/maps/links-blocks-collections-and-formats.md` cite the ADR.
-- [ ] A changelog fragment: "ADR-0055 (proposed): the KB file format as a versioned contract any tool can read and write. No existing KB changes."
+- [ ] A changelog fragment: "ADR-0055 (proposed): the KB file format as a versioned contract any tool can read and write; content lives in the entry file and metadata about it beside it, under `.kb/`. No existing KB changes."
 
 ## Non-goals
 
-No behaviour change. No format 2. No change to any existing KB.
+No behaviour change. No metadata reader, writer or conversion (ADR-0055 decision 3a, phases 1 to 3, each its own ticket). No change to any existing KB.

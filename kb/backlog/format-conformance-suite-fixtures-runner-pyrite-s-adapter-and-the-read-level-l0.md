@@ -37,11 +37,12 @@ Pyrite's file format is pinned only by tests that import Pyrite. `tests/test_rou
 - `conformance/adapters/pyrite`: wraps `pyrite get --format json` and `pyrite list-entries`, in a throwaway `HOME`.
 - `conformance/known-gaps/pyrite.txt`: `fixture/case  #issue`, shrink-only, registered with `scripts/check_ratchets_only_shrink.py`.
 
-First two fixtures in this item: `hand-written` (no `kb.yaml`) and `typed` (declared types, `links:`, `sources:`, a `claims:` list). No fixture contains real names or real reporting.
+First two fixtures in this item: `hand-written` (no `kb.yaml`) and `typed` (declared types, `links:`, `sources:`, a `claims:` list, and a small `.kb/` of metadata records beside the entries). The runner reads every fixture twice, as given and with `.kb/` deleted: ADR-0055's invariant is that deleting metadata loses records about entries, never entries. No fixture contains real names or real reporting.
 
 ## Acceptance
 
 - [ ] `python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0` passes on both fixtures, with any failing case on the known-gaps list beside an open issue number.
+- [ ] The L0 content answers for each fixture are equal with `.kb/` present and with it deleted; the runner reports the deleted-`.kb/` pass as its own case.
 - [ ] The runner fails when an expected file is edited to a wrong id, type, key or body hash (a red run is shown on the PR; `scripts/verify-red.sh`).
 - [ ] `run.py` has no `import pyrite` and no third-party import (a test reads its AST).
 - [ ] A CI job `format-conformance` runs L0 on every pull request; it takes under a minute.
