@@ -213,6 +213,23 @@ class TestPeerCannotSeePrivateKB:
     def test_export_of_private_kb(self, env):
         assert env["peer"].get(f"/api/entries/export?kb={PRIVATE}").status_code == 404
 
+    def test_embed_status_counts_only_readable_kbs(self, env):
+        from pyrite.services.embedding_worker import EmbeddingWorker
+
+        worker = EmbeddingWorker(env["db"])
+        # Fixture seeds 2 entries in PUBLIC and 3 in PRIVATE; add one more in PRIVATE.
+        worker.enqueue("secret-extra", PRIVATE)
+
+        peer_resp = env["peer"].get("/api/index/embed-status")
+        assert peer_resp.status_code == 200
+        assert peer_resp.json()["pending"] == 2
+        assert peer_resp.json()["total"] == 2
+
+        admin_resp = env["admin"].get("/api/index/embed-status")
+        assert admin_resp.status_code == 200
+        assert admin_resp.json()["pending"] == 6
+        assert admin_resp.json()["total"] == 6
+
 
 # =============================================================================
 # Every content route (part 1 of the read-scoping work)

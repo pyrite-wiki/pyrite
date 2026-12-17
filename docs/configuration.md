@@ -614,8 +614,9 @@ The `/api/repos` routes are counted per principal: a signed-in user has
 one budget whatever address the requests come from, and any other caller (an
 API key, auth off) is keyed by address as above. Subscribe, fork, sync and pull
 request allow 5 a minute, the GitHub repository listing 10, unsubscribe 30, and
-the repository reads 100. `/auth/github/callback` allows 10 a minute per client
-and `/auth/github/status` 30. A route registered without a limit fails
+the repository reads 100. `/auth/github` and `/auth/github/connect` allow 20 a
+minute per client, `/auth/github/callback` allows 10 a minute per client, and
+`/auth/github/status` 30. A route registered without a limit fails
 `tests/test_network_routes_are_rate_limited.py`.
 
 **What a self-registered user can read.** Someone who signs up without an
@@ -838,6 +839,12 @@ API keys are the providers' own variables: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`
 and `GEMINI_API_KEY`. Pyrite is bring-your-own-key. It uses the first of those
 three that is set, whatever the provider, so set only the one you need. `ollama`
 needs no key.
+
+When the server records AI usage (`pyrite serve` and the MCP server), a streamed
+chat on a provider that speaks the OpenAI API asks for usage with
+`stream_options: {"include_usage": true}`. Pyrite does not check that the
+provider accepts it. If you point `OPENAI_API_BASE` at a server that refuses
+unknown request options, check that it supports `stream_options`.
 
 ## Output
 

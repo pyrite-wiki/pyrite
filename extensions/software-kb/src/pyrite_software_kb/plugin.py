@@ -337,7 +337,13 @@ class SoftwareKBPlugin:
                 "handler": self._mcp_review_queue,
             }
             tools["sw_context_for_item"] = {
-                "description": "Assemble full context bundle for a backlog item: linked ADRs, components, validations, conventions, milestones",
+                "description": (
+                    "Assemble full context bundle for a backlog item: direct and component-linked "
+                    "ADRs (labelled with via: <component>), components, validations, conventions, "
+                    "milestones, reviews, structured work logs (date, decisions, rejected, "
+                    "open_questions), and dependencies; shortened previews include body_truncated "
+                    "and body_length"
+                ),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -2541,6 +2547,59 @@ class SoftwareKBPlugin:
             if should_close:
                 db.close()
 
+    _CONTEXT_PREVIEW_LEN = 200
+
+    @staticmethod
+    def _context_row(
+        link: dict[str, Any],
+        entry: dict[str, Any] | None,
+        *,
+        via: str | None = None,
+    ) -> dict[str, Any]:
+        """Build one row for a `_context_buckets` bucket (#1863).
+
+        Shortened previews carry ADR-0034 truncation markers (`body_truncated`,
+        `body_length`). Work logs include their structured fields whole so a
+        reviewer does not need a second `get` per log.
+        """
+        import json
+
+        entry_type = link.get("entry_type", "")
+        body = (entry.get("body", "") or "") if entry else ""
+        limit = SoftwareKBPlugin._CONTEXT_PREVIEW_LEN
+        row: dict[str, Any] = {
+            "id": link.get("id", ""),
+            "title": link.get("title", ""),
+            "entry_type": entry_type,
+            "relation": link.get("relation", ""),
+            "body_preview": body[:limit] if body else "",
+        }
+        if len(body) > limit:
+            row["body_truncated"] = True
+            row["body_length"] = len(body)
+        if via:
+            row["via"] = via
+        if entry_type == "work_log" and entry:
+            meta: dict[str, Any] = {}
+            raw_meta = entry.get("metadata")
+            if isinstance(raw_meta, dict):
+                meta = raw_meta
+            elif isinstance(raw_meta, str) and raw_meta:
+                try:
+                    parsed = json.loads(raw_meta)
+                    if isinstance(parsed, dict):
+                        meta = parsed
+                except (json.JSONDecodeError, TypeError):
+                    meta = {}
+            date_val = entry.get("date") or meta.get("date")
+            if date_val:
+                row["date"] = date_val
+            for field_name in ("decisions", "rejected", "open_questions"):
+                val = meta.get(field_name)
+                if val:
+                    row[field_name] = val
+        return row
+
     @staticmethod
     def _context_buckets(
         db,
@@ -2552,8 +2611,11 @@ class SoftwareKBPlugin:
     ) -> dict[str, list]:
         """Group context for both the full bundle and pull-next's preview.
 
-        Keep both link directions and duplicate links, excluding the ids
-        already classified as dependencies by the existing dependency rules.
+        Keep both link directions and duplicate links for direct edges,
+        excluding the ids already classified as dependencies by the existing
+        dependency rules. Then walk one hop from each linked component to
+        include ADRs governing that component (labelled `via: <component>`),
+        deduplicating against direct ADRs and respecting `readable_kbs` (#1863).
         """
         outlinks = db.get_outlinks(item_id, kb_name, readable_kbs=readable_kbs)
         backlinks = db.get_backlinks(item_id, kb_name, readable_kbs=readable_kbs)
@@ -2580,25 +2642,55 @@ class SoftwareKBPlugin:
             "work_log": "work_logs",
         }
 
+        seen_adr_keys: set[tuple[str, str]] = set()
+        seen_components: set[tuple[str, str]] = set()
+        component_refs: list[tuple[str, str]] = []
+
         for link in outlinks + backlinks:
             # Skip dependency links — they go in the dependencies bucket
             if link.get("id", "") in dep_link_ids:
                 continue
             entry_type = link.get("entry_type", "")
             bucket = type_to_bucket.get(entry_type, "related")
+            link_kb = link["kb_name"]
+            link_id = link["id"]
             entry = SoftwareKBPlugin._readable_entry(
-                db, link["id"], link["kb_name"], readable_kbs=readable_kbs
+                db, link_id, link_kb, readable_kbs=readable_kbs
             )
-            body = (entry.get("body", "") or "") if entry else ""
-            buckets[bucket].append(
-                {
-                    "id": link.get("id", ""),
-                    "title": link.get("title", ""),
-                    "entry_type": entry_type,
-                    "relation": link.get("relation", ""),
-                    "body_preview": body[:200] if body else "",
-                }
-            )
+            buckets[bucket].append(SoftwareKBPlugin._context_row(link, entry))
+            if entry_type == "adr":
+                seen_adr_keys.add((link_kb, link_id))
+            elif entry_type == "component":
+                comp_key = (link_kb, link_id)
+                if comp_key not in seen_components:
+                    seen_components.add(comp_key)
+                    component_refs.append(comp_key)
+
+        # Second hop: ADRs linked (in either direction) to any readable component
+        # the item touches. Stops at one hop and respects readable_kbs on every read.
+        for comp_kb, comp_id in component_refs:
+            if readable_kbs is not None and comp_kb not in readable_kbs:
+                continue
+            comp_out = db.get_outlinks(comp_id, comp_kb, readable_kbs=readable_kbs)
+            comp_back = db.get_backlinks(comp_id, comp_kb, readable_kbs=readable_kbs)
+            for adr_link in comp_out + comp_back:
+                if adr_link.get("entry_type", "") != "adr":
+                    continue
+                adr_kb = adr_link["kb_name"]
+                adr_id = adr_link["id"]
+                adr_key = (adr_kb, adr_id)
+                if adr_key in seen_adr_keys:
+                    continue
+                adr_entry = SoftwareKBPlugin._readable_entry(
+                    db, adr_id, adr_kb, readable_kbs=readable_kbs
+                )
+                if adr_entry is None:
+                    continue
+                seen_adr_keys.add(adr_key)
+                buckets["adrs"].append(
+                    SoftwareKBPlugin._context_row(adr_link, adr_entry, via=comp_id)
+                )
+
         return buckets
 
     def _mcp_context_for_item(
@@ -2838,7 +2930,7 @@ class SoftwareKBPlugin:
         assignee, a person argument the dispatcher has set from the session."""
         import json
 
-        from .workflows import BACKLOG_WORKFLOW, can_transition, get_allowed_transitions
+        from .workflows import BACKLOG_WORKFLOW, claim_refusal, get_allowed_transitions
 
         assignee = args["assignee"]
         db, should_close = self._get_db()
@@ -2882,14 +2974,19 @@ class SoftwareKBPlugin:
                     ],
                 }
 
-            # Validate transition
-            if not can_transition(BACKLOG_WORKFLOW, current_status, "in_progress", "write"):
-                allowed = get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
+            # Only the Ready lane is claimed; rework is a named transition (#2364)
+            refusal = claim_refusal(current_status)
+            if refusal:
                 return {
                     "claimed": False,
-                    "error": f"Cannot transition from '{current_status}' to 'in_progress'",
+                    "error": refusal,
                     "current_status": current_status,
-                    "allowed_transitions": [t["to"] for t in allowed],
+                    # `in_progress` is a move, not a claim: the message names it
+                    "allowed_transitions": [
+                        t["to"]
+                        for t in get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
+                        if t["to"] != "in_progress"
+                    ],
                 }
 
             # Evaluate DoR gate

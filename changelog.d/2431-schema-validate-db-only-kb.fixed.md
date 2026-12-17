@@ -1,0 +1,1 @@
+Merge database-registered KBs (`pyrite kb add`) when running `pyrite schema validate <files>` and `pyrite schema validate --changed` so entries in DB-only KBs are validated against their `kb.yaml` schema (#2431).

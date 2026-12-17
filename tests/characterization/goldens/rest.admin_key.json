@@ -3314,6 +3314,42 @@
     },
     "status": 200
   },
+  "GET /api/index/embed-status | admin_key | missing-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 3,
+      "processing": 0,
+      "total": 3
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | admin_key | no-default-role-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 3,
+      "processing": 0,
+      "total": 3
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | admin_key | private-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 3,
+      "processing": 0,
+      "total": 3
+    },
+    "status": 200
+  },
+  "GET /api/index/embed-status | admin_key | readable-kb": {
+    "body": {
+      "failed": 0,
+      "pending": 3,
+      "processing": 0,
+      "total": 3
+    },
+    "status": 200
+  },
   "GET /api/kbs | admin_key | missing-kb": {
     "body": {
       "kbs": [

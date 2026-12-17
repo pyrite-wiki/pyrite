@@ -390,16 +390,17 @@ def open_index_for_validation(
 
 
 def get_config_with_registered_kbs(
-    config: PyriteConfig | None = None, *, name: str
+    config: PyriteConfig | None = None, *, name: str | None = None
 ) -> PyriteConfig:
-    """Resolve a KB from YAML first, then the database registry if necessary.
+    """Resolve KBs from YAML first, then the database registry if necessary.
 
-    Avoid opening the index database when the requested KB is already in
-    config.yaml. If registry lookup fails, keep the YAML config usable and let
-    the caller report that the requested KB was not found.
+    When ``name`` is given and already present in ``config.yaml``, avoid
+    opening the index database. When ``name`` is ``None`` (commands that
+    discover KBs from file paths or git changes), merge all DB-registered
+    KBs. If registry lookup fails, keep the YAML config usable.
     """
     config = config or load_config()
-    if config.get_kb(name) is not None:
+    if name is not None and config.get_kb(name) is not None:
         return config
 
     _ensure_lazy("PyriteDB", "SQLAlchemyError")
@@ -414,7 +415,7 @@ def get_config_with_registered_kbs(
             "Could not read KB registry from index database %s while resolving %r; "
             "using YAML config: %s",
             config.settings.index_path,
-            name,
+            name or "*",
             exc,
         )
     return config

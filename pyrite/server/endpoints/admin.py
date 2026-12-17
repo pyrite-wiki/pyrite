@@ -239,9 +239,13 @@ def get_all_usage(
 
 @router.get("/index/embed-status")
 @limiter.limit("100/minute")
-def embed_status(request: Request, worker: EmbeddingWorker = Depends(get_embedding_worker)):
-    """Return embedding queue status."""
-    return worker.get_status()
+def embed_status(
+    request: Request,
+    worker: EmbeddingWorker = Depends(get_embedding_worker),
+    scope: ReadScope = Depends(authorize(Action.KB_READ, AnyKB)),
+):
+    """Return embedding queue status over the KBs the caller may read."""
+    return worker.get_status(kb_names=scope.as_set())
 
 
 # =========================================================================

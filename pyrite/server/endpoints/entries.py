@@ -437,7 +437,8 @@ def batch_read_entries(
             svc.resolve_kb(kb, readable_kbs=scope.as_set())
         except KBNotFoundError:
             continue
-    results = svc.get_entries(ids, include_warnings=True)
+    unreadable: list[dict[str, str]] = []
+    results = svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
     # `[]` is no projection. A non-empty list that cleans to nothing (`[""]`,
     # `[" "]`) is still a projection, as it was before the list went through
@@ -453,12 +454,17 @@ def batch_read_entries(
         results = [project_fields(record, fields_list) for record in results]
 
     found_ids = {(r["id"], r["kb_name"]) for r in results}
+    unreadable_ids = {(u["entry_id"], u["kb_name"]) for u in unreadable}
     requested = [(e["entry_id"], e["kb_name"]) for e in entries_spec]
     not_found = [
-        {"entry_id": eid, "kb_name": kb} for eid, kb in requested if (eid, kb) not in found_ids
+        {"entry_id": eid, "kb_name": kb}
+        for eid, kb in requested
+        if (eid, kb) not in found_ids and (eid, kb) not in unreadable_ids
     ]
 
-    resp_data = {"entries": results, "found": len(results), "not_found": not_found}
+    resp_data: dict = {"entries": results, "found": len(results), "not_found": not_found}
+    if unreadable:
+        resp_data["unreadable"] = unreadable
     neg = negotiate_response(request, resp_data, fields=fields_list)
     if neg is not None:
         return neg

@@ -28,6 +28,13 @@ repeat.
   unchanged (`healthy: false`, `path_exists: false`); a script that read the
   report and expected exit 0 should check the exit code. See
   [Check commands](json-contracts.md).
+- **Batch reads report unloadable files under `unreadable` (#1854).** REST
+  `POST /api/entries/batch`, MCP `kb_batch_read`, and CLI `pyrite batch-read`
+  now place requested IDs whose file on disk cannot load (`ENTRY_UNREADABLE`)
+  or cannot be modelled (`VALIDATION_FAILED`) in `unreadable` instead of
+  `not_found`. The `unreadable` key is omitted when empty, so existing
+  responses with no unreadable entries are unchanged; API clients that sum
+  `found + len(not_found)` should add `len(response.get("unreadable", []))`.
 
 ## Upgrading from 0.26.x to 0.27
 

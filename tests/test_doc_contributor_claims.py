@@ -105,3 +105,65 @@ def test_docs_and_skills_do_not_claim_subclass_mapping():
         f"Found {len(violations)} prohibited subclass-mapping reference(s):\n"
         + "\n".join(violations)
     )
+
+
+def test_pyrite_dev_storage_and_pipeline_claims_match_code(tmp_path):
+    """#2443: storage snippets and embedding/search/writer claims in pyrite-dev match live code."""
+    from pyrite.storage.database import PyriteDB
+    from tests.test_entry_file_writers_are_one_function import (
+        ENTRY_FILE_WRITERS_NOT_YET_CONVERTED,
+    )
+
+    gotchas = (SKILLS_DIR / "gotchas.md").read_text(encoding="utf-8")
+    debugging = (SKILLS_DIR / "debugging.md").read_text(encoding="utf-8")
+    data_pipelines = (SKILLS_DIR / "data-pipelines.md").read_text(encoding="utf-8")
+    architecture = (SKILLS_DIR / "architecture.md").read_text(encoding="utf-8")
+
+    # 1. execute_sql uses SQLAlchemy text() with named :param dicts, not ? tuples.
+    assert not re.search(r"execute_sql\([^)]*\?", gotchas), (
+        "gotchas.md still shows positional '?' placeholders with db.execute_sql()"
+    )
+    assert 'execute_sql("UPDATE' not in gotchas, (
+        "gotchas.md still uses execute_sql() for UPDATE; committed DML must use execute_write_sql()"
+    )
+    assert re.search(
+        r'db\.execute_sql\("SELECT \* FROM entry WHERE id = :id",\s*\{"id":', gotchas
+    ), "gotchas.md should show named :id dict params for db.execute_sql()"
+    db = PyriteDB(tmp_path / "index.db")
+    try:
+        assert db.execute_sql("SELECT * FROM entry WHERE id = :id", {"id": "missing"}) == []
+    finally:
+        db.close()
+
+    # 2. PyriteDB takes a filesystem Path; ':memory:' creates a literal file on disk.
+    for path in sorted(SKILLS_DIR.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        assert "PyriteDB(':memory:')" not in text and 'PyriteDB(":memory:")' not in text, (
+            f"{path.name} still suggests PyriteDB(':memory:'), which creates a literal file on disk"
+        )
+    assert "PyriteDB(" in debugging
+
+    # 3. EmbeddingWorker is a SQLite queue table drained synchronously via settle_embed_queue().
+    assert "separate thread" not in data_pipelines.lower(), (
+        "data-pipelines.md still claims EmbeddingWorker runs in a separate thread"
+    )
+    assert "settle_embed_queue" in data_pipelines, (
+        "data-pipelines.md must name settle_embed_queue as the synchronous drain entry point"
+    )
+    assert "background embedding pipeline" not in architecture.lower(), (
+        "architecture.md still describes EmbeddingWorker as a background pipeline"
+    )
+
+    # 4. Pure semantic search never falls back to keyword; only hybrid degrades to keyword.
+    assert "semantic and hybrid search gracefully degrade to keyword-only" not in data_pipelines, (
+        "data-pipelines.md still claims pure semantic search falls back to keyword-only"
+    )
+
+    # 5. Entry-writer ratchet holds zero unconverted writers today.
+    if not ENTRY_FILE_WRITERS_NOT_YET_CONVERTED:
+        assert "one exception left" not in architecture.lower(), (
+            "architecture.md still claims one unconverted entry-writer exception remains"
+        )
+        assert "today it holds one" not in data_pipelines.lower(), (
+            "data-pipelines.md still claims one unconverted entry-writer exception remains"
+        )

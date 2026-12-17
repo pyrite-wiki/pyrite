@@ -654,6 +654,22 @@ triggers a new finding is still refused; create is always strict. **Limit:**
 a plugin validator finding with no `field` cannot be matched to a request
 key, so it still refuses an unrelated update.
 
+**`UNDECLARED_RELATION` (#1274).** A link written with a relation no one
+declared -- not in the core vocabulary, not in any installed plugin -- still
+succeeds (a file may hold any relation), and its result carries a warning:
+`{"code": "UNDECLARED_RELATION", "relation": "<as written>", "declared":
+[<sorted declared names>], "message": "..."}`. The warning rides every
+link-creation surface: MCP `kb_link` and `task_create` (top-level `warnings`,
+omitted when empty), `pyrite link` and `pyrite create --link` / `pyrite
+task create --link` (top-level `warnings` in `--format json`; a `Warning:`
+line on stderr in `--format rich`), and `links bulk-create` (one `warnings`
+on each result row whose relation is undeclared, including a `skipped`
+duplicate). Appending to `links` through MCP `kb_update`, CLI
+`pyrite update --append`, or REST `PATCH /api/entries` with `op: append`
+writes the link without this warning yet. Matching is exact and case-sensitive: `Implements` is not
+`implements`. The `related` alias resolves to `related_to` and draws no
+warning, and neither does a relation left out (the `related_to` default).
+
 **`index health` → `off_list_values`.** One row per off-list value of a
 declared enum: `{kb, id, type, field, value, allowed, origin, severity}`.
 `origin` is `field` or `rule` (kb.yaml) or `plugin` (a plugin validator's
@@ -1282,7 +1298,9 @@ document carries `"linked"` and `"failed_links"` (each failed link carries
 `target`, `relation`, `error`, an `error_code` — the failing exception's code,
 `VALIDATION_FAILED` for a refused input — and its `finish_up` command); a link
 that did not resolve makes the outcome `partial`
-and the exit `3`, while the created task itself is kept. MCP `task_create`
+and the exit `3`, while the created task itself is kept. A link whose relation
+is undeclared adds a `warnings` entry with code `UNDECLARED_RELATION` (see
+"Warnings" above). MCP `task_create`
 accepts optional `due_date` and `links` (`[{"target": ..., "relation": ...}]`);
 its `failed_links` records carry the same keys except `finish_up`, which the
 CLI adds.
@@ -1297,7 +1315,10 @@ with `"outcome": "partial"` and exit `3`); under
 `Already linked: ...` when that `(target, kb, relation)` already exists
 (`"created": false`). When the target does not exist yet (`"resolved": false`),
 the line ends with `— unresolved: the target does not exist yet`.
-Another relation between the same two entries is a new link.
+Another relation between the same two entries is a new link. A link whose
+relation is undeclared carries a `warnings` entry with code
+`UNDECLARED_RELATION` in the JSON document (see "Warnings" above), and a
+`Warning:` line on stderr under `--format rich`; the write still succeeds.
 
 `pyrite links check` is a check (ADR-0046): it exits `0` with `"outcome": "done"`
 when no link is broken, and `1` with `"outcome": "nothing"` when any is, with
@@ -2188,6 +2209,14 @@ decision 8a). Pyrite reads such a file partially and writes it not at all.
   the top level and from `metadata`.
 - **A refusal no field explains** (a `title` that is a list, a key the loader
   requires) answers `ENTRY_UNREADABLE`, never "not found".
+- **Batch reads** (REST `POST /api/entries/batch`, MCP `kb_batch_read`, and CLI
+  `pyrite batch-read`) report any requested ID whose file exists on disk but
+  does not load as its declared type (`ENTRY_UNREADABLE`) or whose frontmatter
+  cannot be modelled (`VALIDATION_FAILED`) under `unreadable` instead of
+  `not_found`, as `{"entry_id", "kb_name", "code", "message"}` (#1854).
+  The `unreadable` key is present only when non-empty; a truly absent ID and an
+  ID in a KB the caller may not read both stay in `not_found`. CLI `batch-read`
+  counts unreadable IDs as failed (exit 3 on partial, exit 1 when none loaded).
 - Lists, search and counts have no row for the file; `pyrite index sync` and
   `pyrite index health` list it as malformed, with its path and the loader's
   message.
@@ -2538,6 +2567,12 @@ chunk; stop once `body_offset + body_chunk_size >= body_length`.
 The four keys survive a `fields` projection that kept `body`: a bounded
 body always arrives with the means to tell it was bounded (ADR-0034 rule
 2). A projection that excluded `body` carries none of them.
+
+A **preview row** is not a chunk. A row that carries `body_preview` instead of
+`body` (the related entries `sw context-for-item` returns) gains only
+`body_truncated` and `body_length` when the preview was shortened. The preview
+always starts at offset 0 and is not a place to continue from: read the whole
+body with `kb_get`, or `kb_read_body` from offset 0.
 
 ### `body_chunk_size: 0` in a multi-entry read
 
@@ -2896,8 +2931,10 @@ named rather than dropped:
   (1 when none did). A sync that runs in the foreground (REST
   `POST /api/index/sync` with `wait=true`, MCP `kb_index_sync` without
   `background`) names it the same way, in the result's `unreadable_kbs` list.
-  A background sync job keeps the rows too, and its job result does not yet
-  name the KB; `pyrite index health` does. A sync, rebuild or reindex of that
+  A background sync job keeps the rows too and names each skipped KB in its job
+  result's `unreadable_kbs` list (`{kb, error, error_code}`), as REST
+  `GET /api/index/jobs/{job_id}` and MCP `kb_index_job_status` return it (`[]`
+  when none were skipped). A sync, rebuild or reindex of that
   one KB answers `KB_UNREADABLE` and changes nothing. `pyrite index build`
   skips it, names it, and exits 3 or 1 the same way.
 - Every operation that needs its files answers `KB_UNREADABLE`.
@@ -3033,8 +3070,9 @@ not parse still loses its row, as before.
   walk lists nothing there), and the KB's root, which is "A KB whose files
   cannot be read".
 - **Limit:** only the outermost of nested folders it could not list can be
-  named. A background sync job keeps the rows but does not yet name the
-  folders in its job result (#1548); `pyrite index health` does.
+  named. A background sync job keeps the rows and reports `unreadable_folders`
+  and `unreadable_files` as integer counts in its job result (never server
+  paths); `pyrite index health` names each folder and file locally.
 
 ## `index sync --confirm`: is each named entry indexed and searchable?
 

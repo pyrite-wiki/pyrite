@@ -1822,10 +1822,6 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "appends to the errors list the command exits on",
     ),
-    ("pyrite/cli/schema_commands.py", "schema_validate"): (
-        "safe",
-        "path outside the KB is skipped",
-    ),
     ("pyrite/services/file_search.py", "search_kb_files"): ("fixed", "TestSearchFiles"),
     ("pyrite/cli/search_commands.py", "_warn_if_stale"): ("safe", "a probe for a warning"),
     ("pyrite/cli/context.py", "warn_if_empty_answer_is_stale"): (

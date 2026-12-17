@@ -7,8 +7,10 @@ Provides:
 - Migration status reporting
 """
 
+import contextlib
 import logging
 import sqlite3
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -588,6 +590,40 @@ def _split_statements(script: str) -> list[str]:
     return statements
 
 
+@contextlib.contextmanager
+def immediate_transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    """Run a block inside one explicit ``BEGIN IMMEDIATE`` SQLite transaction.
+
+    Uses SQL ``COMMIT`` and ``ROLLBACK`` statements rather than ``conn.commit()``
+    and ``conn.rollback()`` so the transaction boundary works uniformly across
+    legacy ``isolation_level`` mode and Python 3.12+ ``autocommit=True`` /
+    ``autocommit=False`` modes. Under ``autocommit=True``, ``conn.commit()`` and
+    ``conn.rollback()`` are no-ops even after an explicit ``BEGIN IMMEDIATE``;
+    under ``autocommit=False`` (PEP 249), ``conn.commit()`` immediately opens a
+    new implicit transaction before ``BEGIN IMMEDIATE`` can run.
+    """
+    try:
+        # Anything pending belongs to the caller; settle it so BEGIN IMMEDIATE
+        # is the first statement of this transaction.
+        if conn.in_transaction:
+            conn.execute("COMMIT")
+        # IMMEDIATE takes the write lock now and waits out the busy timeout;
+        # a deferred BEGIN would read first, then fail at once on the upgrade
+        # to a write when another opener committed in between.
+        conn.execute("BEGIN IMMEDIATE")
+        yield
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        # In PEP 249 mode (Python 3.12+ autocommit=False), sqlite3 normally
+        # keeps a transaction open.
+        if getattr(conn, "autocommit", None) is False and not conn.in_transaction:
+            conn.execute("BEGIN")
+
+
 class MigrationManager:
     """
     Manages database schema migrations.
@@ -666,36 +702,26 @@ class MigrationManager:
         leave the version unrecorded. Version handlers must not commit.
         """
         try:
-            # Anything pending belongs to the caller; settle it so the BEGIN
-            # below is the first statement of this migration's transaction.
-            if self.conn.in_transaction:
-                self.conn.commit()
-            # IMMEDIATE takes the write lock now and waits out the busy timeout;
-            # a deferred BEGIN would read first, then fail at once on the
-            # upgrade to a write when another opener committed in between.
-            self.conn.execute("BEGIN IMMEDIATE")
+            with immediate_transaction(self.conn):
+                # Version-specific handlers for migrations that can't use plain SQL
+                handler = getattr(self, f"_apply_v{migration.version}", None)
+                if handler:
+                    handler()
 
-            # Version-specific handlers for migrations that can't use plain SQL
-            handler = getattr(self, f"_apply_v{migration.version}", None)
-            if handler:
-                handler()
+                # Execute the migration SQL
+                for statement in _split_statements(migration.up):
+                    self.conn.execute(statement)
 
-            # Execute the migration SQL
-            for statement in _split_statements(migration.up):
-                self.conn.execute(statement)
-
-            # Record the migration
-            self.conn.execute(
-                """
-                INSERT INTO schema_version (version, description, applied_at)
-                VALUES (?, ?, ?)
-                """,
-                (migration.version, migration.description, datetime.now(UTC).isoformat()),
-            )
-            self.conn.commit()
+                # Record the migration
+                self.conn.execute(
+                    """
+                    INSERT INTO schema_version (version, description, applied_at)
+                    VALUES (?, ?, ?)
+                    """,
+                    (migration.version, migration.description, datetime.now(UTC).isoformat()),
+                )
             logger.info("Applied migration v%d: %s", migration.version, migration.description)
         except Exception as e:
-            self.conn.rollback()
             raise MigrationError(
                 f"Failed to apply migration v{migration.version}: {outside_text(e)}",
                 version=migration.version,
@@ -1047,31 +1073,21 @@ class MigrationManager:
     def _rollback_migration(self, migration: Migration) -> None:
         """Roll back a single migration and its version record in one transaction."""
         try:
-            # Settle the caller's pending work before taking the write lock.
-            # SQL transaction statements work in all sqlite3 autocommit modes.
-            if self.conn.in_transaction:
-                self.conn.execute("COMMIT")
-            self.conn.execute("BEGIN IMMEDIATE")
+            with immediate_transaction(self.conn):
+                # Execute the rollback SQL
+                if migration.down.strip() and "Cannot rollback" not in migration.down:
+                    for statement in _split_statements(migration.down):
+                        self.conn.execute(statement)
 
-            # Execute the rollback SQL
-            if migration.down.strip() and "Cannot rollback" not in migration.down:
-                for statement in _split_statements(migration.down):
-                    self.conn.execute(statement)
-
-            # Remove the migration record
-            self.conn.execute("DELETE FROM schema_version WHERE version = ?", (migration.version,))
-            self.conn.execute("COMMIT")
+                # Remove the migration record
+                self.conn.execute(
+                    "DELETE FROM schema_version WHERE version = ?", (migration.version,)
+                )
             logger.info("Rolled back migration v%d: %s", migration.version, migration.description)
         except Exception as e:
-            if self.conn.in_transaction:
-                self.conn.execute("ROLLBACK")
             raise MigrationError(
                 f"Failed to rollback migration v{migration.version}: {outside_text(e)}"
             ) from e
-        finally:
-            # In PEP 249 mode, sqlite3 normally keeps a transaction open.
-            if getattr(self.conn, "autocommit", None) is False and not self.conn.in_transaction:
-                self.conn.execute("BEGIN")
 
     def status(self) -> dict:
         """Get migration status summary."""

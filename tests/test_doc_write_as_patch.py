@@ -542,31 +542,50 @@ def _watch_emitter(
             elif name == "SequenceStartEvent":
                 stack.append(["seq", 0])
 
-    libraries = {"pyyaml": py_emitter.Emitter, "ruamel": ru_emitter.Emitter}
-    for lib in watch:
-        cls = libraries[lib]
-        real = cls.emit
+    unknown = set(watch) - {"pyyaml", "ruamel"}
+    if unknown:
+        raise KeyError(next(iter(unknown)))
 
-        def emit(self, event, _real=real):
+    def _wrap_emit(real):
+        def emit(self, event):
             observe(self, event)
-            return _real(self, event)
+            return real(self, event)
 
-        monkeypatch.setattr(cls, "emit", emit)
+        return emit
+
+    if "pyyaml" in watch:
+        monkeypatch.setattr(py_emitter.Emitter, "emit", _wrap_emit(py_emitter.Emitter.emit))
+    if "ruamel" in watch:
+        monkeypatch.setattr(ru_emitter.Emitter, "emit", _wrap_emit(ru_emitter.Emitter.emit))
 
     try:
         from yaml import cyaml
     except ImportError:  # PyYAML without libyaml cannot open the C door
         cyaml = None
     if cyaml is not None:
-        for name in ("CBaseDumper", "CDumper", "CSafeDumper"):
-            dumper = getattr(cyaml, name)
-            real_init = dumper.__init__
 
-            def init(self, *a, _real=real_init, _name=name, **kw):
-                result.unwatched.append(f"yaml.{_name}")
-                return _real(self, *a, **kw)
+        def _wrap_init(real_init, dumper_name):
+            def init(self, *a, **kw):
+                result.unwatched.append(f"yaml.{dumper_name}")
+                return real_init(self, *a, **kw)
 
-            monkeypatch.setattr(dumper, "__init__", init)
+            return init
+
+        monkeypatch.setattr(
+            cyaml.CBaseDumper,
+            "__init__",
+            _wrap_init(cyaml.CBaseDumper.__init__, "CBaseDumper"),
+        )
+        monkeypatch.setattr(
+            cyaml.CDumper,
+            "__init__",
+            _wrap_init(cyaml.CDumper.__init__, "CDumper"),
+        )
+        monkeypatch.setattr(
+            cyaml.CSafeDumper,
+            "__init__",
+            _wrap_init(cyaml.CSafeDumper.__init__, "CSafeDumper"),
+        )
     real_get = YAML.get_serializer_representer_emitter
 
     def get_emitter(self, *a, **kw):
@@ -1187,10 +1206,22 @@ def _example(slug_start: str) -> Example:
     return next(e for e in DOC_EXAMPLES if e.slug.startswith(slug_start))
 
 
-def _install(monkeypatch: pytest.MonkeyPatch, **names: Any) -> None:
-    this = sys.modules[__name__]
-    for name, value in names.items():
-        monkeypatch.setattr(this, name, value)
+_UNSET = object()
+
+
+def _install(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    _call: Any = _UNSET,
+    kb_type_for_entry_type: Any = _UNSET,
+) -> None:
+    if _call is not _UNSET:
+        monkeypatch.setattr("tests.test_doc_write_as_patch._call", _call)
+    if kb_type_for_entry_type is not _UNSET:
+        monkeypatch.setattr(
+            "tests.test_doc_write_as_patch.KB_TYPE_FOR_ENTRY_TYPE",
+            kb_type_for_entry_type,
+        )
 
 
 def test_a_correct_write_path_is_not_hard_failed_by_the_hook_example(
@@ -1205,7 +1236,7 @@ def test_a_correct_write_path_is_not_hard_failed_by_the_hook_example(
     in play here: ModelWritePath replaces the update, so it is neither
     switched off nor run.)
     """
-    _install(monkeypatch, KB_TYPE_FOR_ENTRY_TYPE={}, _call=ModelWritePath())
+    _install(monkeypatch, kb_type_for_entry_type={}, _call=ModelWritePath())
     _check(_example("a-save-does-not"), tmp_path, monkeypatch)
 
 
