@@ -9,6 +9,7 @@ whose released code was ``OPERATION_FAILED`` keep it in
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -149,3 +150,40 @@ def test_a_read_only_kb_keeps_its_own_code(server_factory):
     assert result["error_code"] == "KB_READ_ONLY", result
     assert result["retryable"] is False, result
     assert (kb / "kb.yaml").read_bytes() == before
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="root searches any folder; the refusal needs a parent the process may not search",
+)
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param({"action": "add_type", "type_name": "extra", "type_def": {}}, id="add_type"),
+        pytest.param({"action": "set_schema", "schema": {"types": {}}}, id="set_schema"),
+    ],
+)
+def test_a_folder_the_os_will_not_stat_carries_no_operation_failed(tmp_path, args):
+    """The 0.27.0 promise was for a gone folder only: a KB whose folder the
+    OS will not stat (a parent Pyrite may not search) is KB_UNREADABLE too,
+    but as `KBFilesUnreadableError`, not `KBFolderMissingError`, and gets no
+    legacy OPERATION_FAILED. Guards the class test in the dispatcher's
+    kb_manage branch (#2408 round 3), which reads the class, not the code."""
+    outer = tmp_path / "outer"
+    kb = outer / KB
+    kb.mkdir(parents=True)
+    (kb / "kb.yaml").write_text(KB_YAML)
+    config = PyriteConfig(
+        knowledge_bases=[KBConfig(name=KB, path=kb, kb_type="generic")],
+        settings=Settings(index_path=tmp_path / "index.db"),
+    )
+    server = PyriteMCPServer(config=config, tier="admin")
+    outer.chmod(0)
+    try:
+        result = _call(server, args)
+    finally:
+        outer.chmod(0o755)
+        server.close()
+    assert result["error_code"] == "KB_UNREADABLE", result
+    assert "legacy_error_code" not in result, result
+    assert str(kb) not in str(result)

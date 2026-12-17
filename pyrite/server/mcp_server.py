@@ -4002,9 +4002,12 @@ class PyriteMCPServer:
         # must buy nothing.
         named_kbs = _kbs_named_in(arguments)
         for kb_name in named_kbs:
-            refused = _kb_refused(self.svc, kb_name, readable_kbs)
-            if refused is not None:
-                refusal = _refusal(refused)
+            # Through `_kb_refusal`, the chokepoint every check here passes
+            # (tests/test_plugin_mcp_tools_locate_ids.py records the KBs it is
+            # asked about; tests/test_mcp_internal_error_shows_no_exception_text.py
+            # faults it): no call site goes round it.
+            refusal = _kb_refusal(self.svc, kb_name, readable_kbs)
+            if refusal is not None:
                 # The one refusal, with the code the old algorithm gave this
                 # caller: an unscoped kb_update reached its handler, which
                 # answered a missing KB with UPDATE_FAILED (retryable: true)
@@ -4018,10 +4021,16 @@ class PyriteMCPServer:
                 # in 0.27.0, which promised (#2227) that a caller who used to
                 # see OPERATION_FAILED keeps it in legacy_error_code until 0.28.
                 # The resolver now answers first (#2403); the promise stands.
+                # Only a gone folder, not an unlistable one (both are
+                # KB_UNREADABLE in the envelope), so the class is read from the
+                # resolver, on this refusal path only.
                 if (
                     name == "kb_manage"
                     and arguments.get("action") in _KB_MANAGE_SCHEMA_WRITES
-                    and isinstance(refused, KBFolderMissingError)
+                    and refusal.get("error_code") == KBFolderMissingError.error_code
+                    and isinstance(
+                        _kb_refused(self.svc, kb_name, readable_kbs), KBFolderMissingError
+                    )
                 ):
                     refusal["legacy_error_code"] = "OPERATION_FAILED"
                 return refusal
