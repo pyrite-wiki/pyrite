@@ -200,7 +200,8 @@ def register_browse_commands(app: typer.Typer) -> None:
             # `not_found`. A spec with no KB (":id") is left to the read.
             for _eid, kb in parsed_ids:
                 require_kb(config, kb, db=db, output_format=output_format)
-            results = svc.get_entries(parsed_ids, include_warnings=True)
+            unreadable: list[dict[str, str]] = []
+            results = svc.get_entries(parsed_ids, include_warnings=True, unreadable=unreadable)
 
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
@@ -211,30 +212,47 @@ def register_browse_commands(app: typer.Typer) -> None:
                 results = [project_fields(record, fields_list) for record in results]
 
             found_ids = {(r.get("id"), r.get("kb_name")) for r in results}
+            unreadable_ids = {(u["entry_id"], u["kb_name"]) for u in unreadable}
             not_found = [
                 {"entry_id": eid, "kb_name": kb}
                 for eid, kb in parsed_ids
-                if (eid, kb) not in found_ids
+                if (eid, kb) not in found_ids and (eid, kb) not in unreadable_ids
             ]
 
-            resp_data = {
+            resp_data: dict = {
                 "entries": results,
                 "found": len(results),
                 "not_found": not_found,
             }
+            if unreadable:
+                resp_data["unreadable"] = unreadable
 
             from ..utils.errors import exit_unless_whole
 
+            failed = len(not_found) + len(unreadable)
             formatted = _format_output(resp_data, output_format, fields=fields_list)
             if formatted is not None:
                 emit(formatted, output_format)
-                # An id that was asked for and is not there: some read, some not (#526).
-                exit_unless_whole(len(not_found), len(results))
+                # An id that was asked for and could not be read: some read, some not (#526, #1854).
+                exit_unless_whole(failed, len(results))
                 return
 
             if not results:
                 console.print("[yellow]No entries found.[/yellow]")
-                exit_unless_whole(len(not_found), 0)
+                if unreadable:
+                    console.print(
+                        markup_line("\n[yellow]Unreadable: {} entries[/yellow]", len(unreadable))
+                    )
+                    for item in unreadable:
+                        console.print(
+                            "  ",
+                            literal(
+                                f"{item['kb_name']}:{item['entry_id']} — {item['message']}",
+                                "dim",
+                            ),
+                            sep="",
+                        )
+                exit_unless_whole(failed, 0)
                 return
 
             if fields_list:
@@ -261,7 +279,20 @@ def register_browse_commands(app: typer.Typer) -> None:
                 )
                 for nf in not_found:
                     console.print("  ", literal(f"{nf['kb_name']}:{nf['entry_id']}", "dim"), sep="")
-                exit_unless_whole(len(not_found), len(results))
+            if unreadable:
+                console.print(
+                    markup_line("\n[yellow]Unreadable: {} entries[/yellow]", len(unreadable))
+                )
+                for item in unreadable:
+                    console.print(
+                        "  ",
+                        literal(
+                            f"{item['kb_name']}:{item['entry_id']} — {item['message']}",
+                            "dim",
+                        ),
+                        sep="",
+                    )
+            exit_unless_whole(failed, len(results))
 
     @app.command("orient")
     def orient_kb(

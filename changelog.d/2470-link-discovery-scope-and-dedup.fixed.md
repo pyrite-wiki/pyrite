@@ -1,0 +1,1 @@
+`LinkDiscoveryService` now pushes `readable_kbs` into `SearchService.search` in `discover_neighbors` (preventing unreadable KBs from starving readable matches), qualifies existing-link exclusions and `batch_suggest` deduplication keys by `(kb_name, entry_id)`, and passes `db` to `require_kb` so DB-registered KBs are accepted (#2470).

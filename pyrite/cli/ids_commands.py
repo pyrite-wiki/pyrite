@@ -162,7 +162,11 @@ def ids_pin(
         result["dry_run"] = True
         result["synced"] = False
     else:
-        with cli_context(kbs=(kb_name,), output_format=output_format) as (config, _db, svc):
+        with cli_context(kbs=(kb_name,), output_format=_err_format(output_format)) as (
+            config,
+            _db,
+            svc,
+        ):
             result = _pin(config.get_kb(kb_name), kb_name, rename, output_format, write=True)
             result["dry_run"] = False
             result["synced"] = False
