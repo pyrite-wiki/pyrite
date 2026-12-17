@@ -202,6 +202,9 @@ def _refuse_assignee_values(entry_id: str, old: str, new: str) -> None:
 #: Entry attributes a caller's field update never sets, on any type: identity,
 #: storage location and structure the service owns. A type adds its own through
 #: ``Entry.managed_fields`` (a task's audit trail, an ADR's number).
+#: ``links`` and ``sources`` are managed on update yet a new entry's own content
+#: on create (the create check subtracts ``_ITEM_LISTS``): a rule about what a
+#: create or an update may set reads both sets.
 _MANAGED_FIELDS = frozenset(
     {
         "id",
