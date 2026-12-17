@@ -348,6 +348,23 @@ def test_init_agents_md_rerun_refuses_non_software_existing_kb(cli_world, tmp_pa
 
 
 @pytest.mark.cli
+def test_init_agents_md_rerun_with_kb_yaml_that_does_not_load_reports_kb_config_invalid(
+    cli_world, tmp_path, monkeypatch
+):
+    repo = tmp_path / "rerun-broken"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    world = cli_world(kbs=[])
+    (repo / "kb").mkdir()
+    (repo / "kb" / "kb.yaml").write_text("- not\n- a mapping\n", encoding="utf-8")
+
+    res = world.cli("init", "-t", "software", "-p", "kb", "--agents-md", "--format", "json")
+    assert res.exit_code == 1, res.output
+    assert json.loads(res.stdout)["error_code"] == "KB_CONFIG_INVALID"
+    assert not (repo / "AGENTS.md").exists()
+
+
+@pytest.mark.cli
 @pytest.mark.control(reason="default without --agents-md keeps 0.27 print-only behavior")
 def test_init_without_agents_md_flag_writes_nothing(cli_world, tmp_path, monkeypatch):
     repo = tmp_path / "no-flag"

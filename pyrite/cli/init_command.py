@@ -624,20 +624,6 @@ def _say_if_software_kb_is_missing(template: str) -> None:
     )
 
 
-def _read_existing_kb_yaml(kb_yaml_path: Path, kb_root: Path) -> dict[str, Any] | None:
-    """Best-effort read of an existing ``kb.yaml`` on idempotent ``init`` (#1903)."""
-    from ruamel.yaml.error import YAMLError
-
-    from ..exceptions import PyriteError
-    from ..utils.yaml import load_yaml_file
-
-    try:
-        data = load_yaml_file(kb_yaml_path, kb_root=kb_root)
-    except (OSError, ValueError, RecursionError, YAMLError, PyriteError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def _is_software_kb_yaml(data: dict[str, Any]) -> bool:
     """True if an existing ``kb.yaml`` describes a software KB (either with
     ``kb_type: software`` when software-kb is installed, or with the built-in
@@ -761,14 +747,22 @@ def init_kb(
     # so re-running `init -t software --agents-md` is an idempotent no-op or
     # populates AGENTS.md for an already-initialized software KB, #1903).
     if kb_yaml_path.exists():
-        existing_yaml = _read_existing_kb_yaml(kb_yaml_path, path)
-        raw_existing_name = existing_yaml.get("name") if existing_yaml is not None else None
+        from ..exceptions import PyriteError
+        from ..utils.yaml import read_kb_yaml
+
+        try:
+            # The one reader of a kb.yaml (#1547): a file that does not load is
+            # KB_CONFIG_INVALID / KB_UNREADABLE, reported as init reports any error.
+            existing_yaml = read_kb_yaml(path)
+        except PyriteError as exc:
+            cli_error_from(exc, output_format)
+        raw_existing_name = existing_yaml.get("name")
         effective_name = (
             raw_existing_name.strip()
             if isinstance(raw_existing_name, str) and raw_existing_name.strip()
             else kb_name
         )
-        if agents_md and existing_yaml is not None and not _is_software_kb_yaml(existing_yaml):
+        if agents_md and not _is_software_kb_yaml(existing_yaml):
             from ..utils.errors import cli_error
 
             cli_error(
