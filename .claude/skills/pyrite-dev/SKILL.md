@@ -57,7 +57,8 @@ pwd                           # your checkout; a worktree under ../pyrite-wt/ if
    pyrite` for a backlog item), or the request you were given, and its
    `## Groom` comment if it has one, then the contracts and pointers it names.
    With no groom, find them yourself: `pyrite search "<topic>" -k pyrite`,
-   `pyrite sw adrs`, [architecture.md](architecture.md).
+   `pyrite sw adrs`, [architecture.md](architecture.md). Before you say there
+   is no issue, run that search: a groomed backlog item in `kb/` is the issue.
 2. **If the issue has a `## Groom`, test the groom's riskiest assumption
    first**: its "this groom is wrong if" line, then its out-of-scope list.
    With no groom, name your own riskiest assumption (the one that, if false,
@@ -89,10 +90,20 @@ pwd                           # your checkout; a worktree under ../pyrite-wt/ if
    parse), check what already exists, not only the locked versions: the
    dependency floor in `pyproject.toml` (an install may run the oldest version
    it allows) and data already stored (accounts, files, index rows). Say in the
-   PR what happens to each, or change the floor.
+   PR what happens to each, or change the floor. A refusal or set-aside keyed on a
+   field name reads keys with the write's own path parser, so `derived.x` and
+   indexed forms are caught on every surface that takes a path.
 8. **A lookup keyed by a fixed set of values** (providers, types, statuses)
    gets a test that its keys match the list they come from, so the two cannot
    drift apart.
+9. **A change to a sort key or a null default** states where missing values
+   order (first or last) and pins it in a test.
+10. **A fix whose only caller is one surface** (the CLI, for a DB-only KB) gets a
+   test on that surface, not only at the service. A read-scope fix gets a test on
+   every surface that passes the scope.
+11. **A value read from `kb.yaml` goes through `read_kb_yaml`**
+   (`pyrite/utils/yaml.py`); a guard refuses other parse sites, sometimes only in
+   the merge queue.
 
 Bugs and user requests live in GitHub Issues, the roadmap (epics, backlog
 items, ADRs) in `kb/`, never both (ADR-0033). A bug you fix here needs no
@@ -190,7 +201,7 @@ work: CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tes
 | Backend tests pass (local) | `scripts/test-affected --run` | `N passed, 0 failed` |
 | Backend tests pass (all) | the draft PR's CI: `gh pr checks <n>` (the whole suite locally: `scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 2 -q`) | `gate` passes (it waits for every `test (<py>, <shard>)` leg) |
 | The tests guard the change (every branch that changes code, `feat` included) | `scripts/verify-red.sh`, once, or read the draft PR's `verify-red` job (it runs the same code) | `verify-red: N red · 0 import-only · 0 unexpected pass · 0 n/a`; paste its summary line, from either source, into the report |
-| Each guard is tested | delete that guard alone, run the tests | a test fails, for every guard you added |
+| Each guard is tested | delete that guard alone, run the tests; for a fix in several parts, revert one part at a time | a test fails, for every guard you added and every part |
 | A new error class, refusal message, result key or error code obeys the contracts (the tests that read the source, which your own tests never run) | the tests named in [gotchas.md](gotchas.md), "A New Error Class or Message: Run the Source-Reading Tests", and the rest its `grep` finds | all pass, before the push; CI is otherwise the first place they fail (#1542) |
 | A new CLI command or option passes the tests that walk the CLI tree | the tests named in [gotchas.md](gotchas.md), "A new CLI option" | all pass before the push |
 | Frontend passes | `cd web && npm run check && npm run test:unit && npm run build` | all green |
@@ -229,6 +240,14 @@ work: CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tes
   run while one is running; the lock and its wrapper are in CONTRIBUTING,
   "Running the tests".
 - A test that passes alone and fails in parallel is a bug in that test.
+- A script that shells out to a tool (`gh`, `git`) is run once against the real
+  tool in the PR, not only against a fake: a fake returns the clean text the
+  real binary may refuse to give.
+- Assert on a log line with `caplog`. `CliRunner` (and `build_world().cli`)
+  invokes the app without `pyrite.cli:main`, so the entry point's log handler is
+  never installed and a "nothing on stderr" assertion cannot fail.
+- When you remove an accessor or a feature, grep for what only it used (an
+  app-state slot, a helper) and remove that too.
 
 ## Capture what you learned
 
@@ -275,7 +294,7 @@ Done means the whole theme, with evidence for every claim. Then, in order:
    content. Then `git push --force-with-lease`. Only your own branch, only
    before the PR is marked ready, and never once review has started. Skip
    this step if whoever dispatched you says not to rewrite or force-push.
-3. **Push**: run `scripts/pr-preflight` before pushing (ruff, changelog fragment, goldens, Python 3.11 scan, about a minute). In a cloud container, first run
+3. **Push**: run `scripts/pr-preflight` before pushing (ruff, changelog fragment, goldens, the pins layer, Python 3.11 scan, about a minute). In a cloud container, first run
    `python3 scripts/known_cloud_failures.py`, the reading path for
    `scripts/known-cloud-failures.json`. Compare exact test nodes; do not
    spend a task rediscovering a recorded cloud-only failure. Do not waive a
@@ -287,7 +306,14 @@ Done means the whole theme, with evidence for every claim. Then, in order:
    hook hands off to CI by itself when it cannot finish locally. If it still
    cannot pass for a reason unrelated to your change, say so on the PR and
    stop.
-4. **Report with the pushed SHA**, in the PR body. Then mark the PR ready
+4. **Report with the pushed SHA**, in the PR body, after reading `gate` on that
+   SHA. If it is red, the report names the failing job and says whether your
+   change caused it (step 3 says when to stop instead). A fix round that edits a handler `dev`
+   has touched since your base should merge `dev` first. `verify-red` grades against
+   `dev`, so it cannot show a new assertion inside an already-red test; paste
+   that test's failing output against your previous head instead. Map each acceptance
+   bullet (the issue's, the groom's, or your stated property) to the named
+   test that proves it; a bullet with no test is a gap to close or to state. Then mark the PR ready
    when you think it is done (CONTRIBUTING), unless whoever dispatched you
    marks it ready; in that case it stays a draft.
 

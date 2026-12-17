@@ -350,7 +350,7 @@ READ_TOOLS = {
         },
     },
     "kb_batch_read": {
-        "description": "Fetch multiple entries in one call. Faster than sequential kb_get when you need 2+ entries. Returns found entries and lists any IDs not found. Max 50 entries per call. Bodies over {body_chunk_default} chars are auto-truncated, and the whole response carries at most {body_response_budget} body chars: bodies are filled in request order, so entries past the budget come back with an empty body plus body_truncated and their true body_length — read them with kb_read_body.",
+        "description": "Fetch multiple entries in one call. Faster than sequential kb_get when you need 2+ entries. Returns found entries and lists any IDs not found (`not_found`) or unreadable (`unreadable`). Max 50 entries per call. Bodies over {body_chunk_default} chars are auto-truncated, and the whole response carries at most {body_response_budget} body chars: bodies are filled in request order, so entries past the budget come back with an empty body plus body_truncated and their true body_length — read them with kb_read_body.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -609,13 +609,21 @@ READ_TOOLS = {
         },
     },
     "kb_index_job_status": {
-        "description": "Check status of a background index job. Omit job_id to list active jobs.",
+        "description": (
+            "Check status of a background index job. Omit job_id to list active jobs. "
+            "Scoped callers see only jobs for KBs they can read; whole-index and "
+            "unreadable-KB jobs are withheld and return NOT_FOUND if requested by job_id."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "job_id": {
                     "type": "string",
-                    "description": "Job ID to check (optional - lists active jobs if not provided)",
+                    "description": (
+                        "Job ID to check (optional; omit to list active jobs. Scoped callers see "
+                        "only jobs for KBs they can read; whole-index and unreadable-KB jobs are "
+                        "withheld and return NOT_FOUND)."
+                    ),
                 }
             },
             "required": [],
