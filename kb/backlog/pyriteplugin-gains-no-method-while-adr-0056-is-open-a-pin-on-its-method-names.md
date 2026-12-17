@@ -1,0 +1,41 @@
+---
+id: pyriteplugin-gains-no-method-while-adr-0056-is-open-a-pin-on-its-method-names
+title: "PyritePlugin gains no method while ADR-0056 is open: a pin on its method names"
+type: backlog_item
+tags:
+- plugins
+- contract
+- testing
+- protocols
+importance: 5
+metadata:
+  milestone: 0.28
+kind: chore
+status: proposed
+priority: high
+effort: S
+rank: 0
+links:
+- target: adr-0056
+  relation: related
+  kb: pyrite
+---
+
+Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
+
+- **Milestone:** 0.28. **Depends on:** nothing. This one does not wait for the ADR's acceptance: it holds the contract still while the ADR is decided.
+- **Principles:** 8 (a rule is a test), 9 (a small supported surface).
+
+## Problem
+
+`PyritePlugin` (`pyrite/plugins/protocol.py:31`) has 20 methods. ADR-0056 proposes that 8 of them are the contract that freezes in 0.29 and that 12 leave it. Until that is decided, a method added to the protocol is a method that has to be sorted, documented and possibly deprecated again. Nothing fails today when one is added.
+
+## Acceptance
+
+- [ ] A test lists the 20 method names and fails when `PyritePlugin` has a method that is not on the list, with a message that points to ADR-0056.
+- [ ] The test is in `tests/pins_surface.py` under the kind that fits (a contract test that reads the source), with the edit it allows: removing a name is allowed only with the deprecation that ADR-0056's migration section describes.
+- [ ] `kb/maps/plugins-protocols-and-extensions.md` names the test.
+
+## Out of scope
+
+Removing or deprecating any method. That is the item "The twelve plugin methods outside the frozen contract warn".
