@@ -80,7 +80,7 @@ explicit, reversible conversion.
 ## Status note
 
 Proposed 2026-12-17, for the maintainer's review, and revised the same day
-around the maintainer's correction and his decisions on two cold reads'
+around the maintainer's correction and his decisions on three cold reads'
 blocking findings (all below). It changes no existing KB: every KB Pyrite
 reads today is a format-1 KB without edits. The decisions taken on the
 proposal, including how each conflict with an accepted ADR or merged
@@ -321,21 +321,74 @@ by name.
      `verification`, `sweep`, `challenge`, `work_log`, `pass_log`, `review`,
      `absorption`, `comment`; a KB may declare more. `target` says what the
      record is anchored to: `entry`, `field:<name>`, `block:^<id>`,
-     `heading:<slug>` or `quote`.
-   - **`value_hash`, the value a record checked.** Required on every record
-     about a field (`target: field:<name>`) or about one item of a list field
-     (3a.4); optional elsewhere. It is `sha256:` followed by the lowercase hex
-     SHA-256 of the checked value's canonical JSON: the value as decision 2
-     reads it, with every key the KB declares meta for that field left out
-     (so recording a check never changes the hash it is judged by), object
-     keys sorted by code point, no insignificant whitespace, UTF-8, a date or
-     datetime written as its RFC 3339 string. For an item, the checked value
-     is the item; for a field, the field's value. The vectors (8.7,
-     `hash/`) fix the bytes. A record whose `value_hash` differs from the
-     hash of the current value is **stale** (3a.4).
+     `heading:<slug>` or `quote`. Records that make up a whole field declared
+     meta (the `work_log` records a task's `status_change_log` is rebuilt
+     from, recorded decision 10) are history, not checks of a value: they
+     use `target: entry`, name the field they rebuild in `data.source_key`,
+     and carry no `value_hash`.
+   - **`value_hash`, the value a record checked** (recorded decision 23).
+     Required on every record about a field (`target: field:<name>`) or
+     about one item of a list field (3a.4), and on every `review`,
+     `verification` and `challenge` record about the whole entry (`target: entry`, the
+     entry's content below); optional elsewhere. It is `sha256:` followed by
+     the lowercase hex SHA-256 of the UTF-8 bytes of the checked value's
+     canonical JSON, which is RFC 8785 (JSON Canonicalization Scheme, JCS):
+     keys sorted by UTF-16 code units, JCS's number and string forms, no
+     insignificant whitespace.
+     - **The checked value.** For an item, the item; for a field, the
+       field's value. **Every key on the field's closed split list (3a.3) is
+       left out, declared or not** (for `sources[]` items, `verified`,
+       `verified_date`, `verified_by`, `archive_url`, `confidence`; for
+       `claims[]` items, `outcome`, `checked`, `read`, `found_by`,
+       `verified_by`). The hash therefore does not depend on `kb.yaml`:
+       declaring a sub-key meta, or taking it back, makes no record stale,
+       and recording a check, in the file or as a record, never changes the
+       hash it is judged by. For the entry, the checked value is the JSON
+       object `{"body": <the body as a string>, "fields": <the frontmatter
+       mapping, keeping only the never-meta keys of 3a.2 (and a plugin's
+       additions), less status, assignee, assigned_at, lifecycle and
+       _schema_version, with split-list keys left out of each item>}`. A
+       review judges the text and what it cites and claims; the left-out
+       keys are what a verdict, a claim or an archive moves, so moving them
+       makes no review stale. The list is fixed by this contract, never by
+       `kb.yaml`, and an edit to a field outside it does not make a review
+       stale.
+     - **YAML to JSON** (decision 2's YAML 1.2 core-schema reading). A null
+       (`~`, `null`, empty) is `null`; `true` and `false` are booleans and
+       `yes`, `on` and the rest are strings; an integer (`012` is 12, `0o7`
+       is 7, `0x1F` is 31) is a JSON number and must lie within
+       ±(2^53 − 1); a float is a JSON number in JCS's form (`1.0` is `1`,
+       `1e3` is `1000`, `-0.0` is `0`); a plain scalar in date form is the
+       string `YYYY-MM-DD`; a datetime with an offset is the RFC 3339 string
+       of that instant in UTC, `YYYY-MM-DDTHH:MM:SS[.fraction]Z`, with the
+       fraction's trailing zeros dropped; anchors and aliases are expanded;
+       a mapping key must read as a string. A quoted string that looks like
+       a date is that string, so it hashes as the date does.
+     - **What cannot be hashed.** An item or field holding `.inf`, `-.inf` or
+       `.nan`, an integer outside ±(2^53 − 1), a datetime without an offset,
+       a non-string mapping key (`1:`, `true:`, `null:`) or a duplicate key
+       has no canonical JSON. It cannot carry split meta and no record can be
+       about it: a writer refuses, naming the item and the reason, as it does
+       for an item with no key (3a.4).
+     The vectors (8.7, `hash/`) fix the bytes for each case above. A record
+     whose `value_hash` differs from the hash of the current value is
+     **stale** (3a.4).
    - **Append-only.** A record is never edited in place. A correction is a new
      record whose `supersedes` names the old one. A line that does not parse
      is skipped and reported, never repaired.
+   - **Order.** A ledger's records are read in line order; "before" and
+     "after" in this contract mean line order, never `ts`. A line repeated
+     with the same record `id` (as a merge can leave it) is read once.
+     **A git merge** of two clones' ledgers keeps both sides' lines in an
+     order git chooses; the spec page recommends `.kb/meta/*.jsonl
+     merge=union` in the KB's `.gitattributes` so it does so without a
+     conflict (a recommendation to the owner; no tool writes that file
+     unasked). After a merge, line order is not the order records were
+     written, so nothing presented as current rests on line order alone:
+     every record that can be presented as current (a check of an item or a
+     field, a review, verification or challenge of the entry) carries `value_hash` and
+     attaches only to content with that hash (3a.4). A record without one is
+     history and is shown as history, with its `ts`.
    The spec page and the vectors (decision 8.7) fix the byte-level details.
 3. **Whether meta is versioned is the KB owner's choice, made with one line
    of git.** Commit `.kb/meta/` to version and share it; list it in
@@ -349,7 +402,8 @@ by name.
    `claims[].found_by` and ignores `.kb/meta/`, a fresh clone has those
    `found_by` values unknown, so ADR-0047's rule 5(a) refuses every verdict
    that is judged against one (recorded decision 12) until the ledgers are
-   present. A KB
+   present. This is decided (recorded decision 24): such a KB refuses those
+   verdicts; it does not fall back to signing them unchecked. A KB
    that wants verdicts signed on any clone commits `.kb/meta/`, or does not
    split `found_by`.
 4. **Never the only copy of content.** A tool does not remove a contract key
@@ -382,7 +436,8 @@ key is not a format change: no content reader's reading changes.
    Core declares defaults for what its own automation writes (recorded
    decisions 8 to 14). A plugin declares its own through the same schema merge
    as its fields (`get_field_schemas()`). **The KB author's `kb.yaml` list
-   replaces the merged default for that type; it is the whole list.** An
+   replaces the merged default for that type; it is the whole list**
+   (decided, recorded decision 24). An
    author who adds a name restates the defaults they keep: a task list of
    `[status_change_log, agent_context, evidence, revision_log]` adds
    `revision_log`, and `[status_change_log, revision_log]` adds it and takes
@@ -439,8 +494,8 @@ key is not a format change: no content reader's reading changes.
      verification fields of core's `Source` (`pyrite/schema/provenance.py:24-29`).
      `verified_date` and `verified_by` are written only beside `verified`
      (`provenance.py:46-50`), so they are that verdict's date and signer.
-     `verified_date` is not in the maintainer's list of four; it is added
-     here on that evidence and is the maintainer's to strike.
+     `verified_date` is kept on the list (recorded decision 24): it is the
+     date of the `verified` verdict.
    - `sources[].archive_url`: a checker's snapshot. It is content when the
      author cites an archived copy, so it stays in the file unless the author
      declares it; the declaration is how the author says which.
@@ -459,9 +514,21 @@ key is not a format change: no content reader's reading changes.
    check key a schema shows. A plugin may add split lists for its own types'
    never-meta keys, never to core's.
    Core declares no source or claim split by default; the author declares it.
+   **A declaration with an index or without `[]` is refused, by name.**
+   `sources[0].verified` names one item, not every item, and
+   `claims.outcome` names a key of a list as if it were a mapping; each is
+   refused with a validation error that names the path and gives the `[]`
+   spelling (`sources[].verified`).
+   **One machine-readable copy of the lists.** The never-meta keys (3a.2) and
+   the split lists live as one JSON file, `conformance/meta-lists.json`
+   (`{"never_meta": [...], "split_lists": {"sources": [...], "claims":
+   [...]}}`). Pyrite's check, its test and the conformance runner all read or
+   pin against that file; none parses this ADR or the spec page. #2568 adds
+   the file, and an amendment to a list changes it in the same pull request.
 4. **The record key** (recorded decisions 17 and 22). A meta record about one
-   item of a list field names the field in `data.field` (`sources`,
-   `claims`) and the item by its key:
+   item of a list field names the field in `data.source_key` (`sources`,
+   `claims`; the spelling already in use, kept beside `data.source_index`
+   and `source_ref`) and the item by its key:
    - for `sources`, `source_ref`: the source's `url` as written, or its
      `title` when it has no `url`;
    - for any other list with a non-empty split list (`claims`, or a plugin's
@@ -485,13 +552,33 @@ key is not a format change: no content reader's reading changes.
      new check writes a new record. An item re-added with exactly the content
      it had has the same hash, and its records attach again: they checked
      that value.
+   - **Unknown is never false** (recorded decision 26). A declared split
+     sub-key that neither the file nor an attached record gives a value is
+     unknown, and every surface says so rather than fill in a default.
+     Today `Source.from_dict` fills a missing `verified` with `False` and
+     `confidence` with `"unverified"` (`pyrite/schema/provenance.py:24-29`,
+     `:96`), and the index writes a missing `verified` as `0`
+     (`pyrite/storage/index.py:338`). For a sub-key the KB has declared
+     split, #2569 changes that: the model holds no value (not `False`, not
+     `"unverified"`); the JSON read leaves the key out of the item in
+     `fields` and names its path under `unknown` in the rebuilt-meta key
+     (3.6); the rich CLI read prints `unknown`; the index's source `verified`
+     column is `NULL`, never `0`; a QA rule or a count of verified sources
+     counts it as neither verified nor unverified; a renderer shows no
+     badge. On a KB that does not declare the sub-key split, a missing key
+     keeps today's meaning. ADR-0047's derived level `unknown` (recorded
+     decision 12) is the same rule for claims.
    - **One URL cited twice.** Two citations of one document share a
      `source_ref` and differ in what they take from it (the passage, the
      date), so their hashes differ and each record attaches to the one it
      checked. Position plays no part. Only two items equal in key and in
      hash are duplicates: records for them attach to neither and are
      reported, and a writer refuses to record about either (there is nothing
-     to tell them apart by).
+     to tell them apart by). The way out is to give them different keys:
+     for items keyed by `id:`, #2571's `pin-ids` subcommand gives every item
+     that shares an `id:` with an earlier one a fresh `id:`, as a reported
+     content write; for two sources equal in `url` and content, the author
+     removes one (3a.12's `remove`, or an edit of the file).
    - **Edited key or removed item.** When no item has the record's key (its
      URL or `id:` was edited, or the item was removed), the record is
      orphaned: kept, never deleted, never reattached by a guess, left out of
@@ -502,13 +589,34 @@ key is not a format change: no content reader's reading changes.
      record about it and says so; giving the item an `id:` is a content write
      the author makes (or an explicit pin command, phase 3), never a side
      effect of recording.
-   - **A re-created entry.** A delete appends a `work_log` record with
-     `verdict: "deleted"` (4.3), and that record is a boundary: a reader
-     rebuilding an entry's meta reads only records after the last such
-     record. Records before it stay in the ledger as history, are never read
-     as the new entry's meta, and are listed as history only when asked. A
-     later create with the same id starts after the boundary, and its item
-     and field records are also judged by `value_hash`.
+   - **A re-created entry** (recorded decision 28). A delete appends a
+     `work_log` record with `verdict: "deleted"` (4.3), and that record is a
+     boundary: a reader rebuilding an entry's meta reads only records after
+     the last such record, in line order (3.2, "Order"). Records before it
+     stay in the ledger as history, are never read as the new entry's meta,
+     and are listed as history only when asked. Line order is the boundary's
+     only order, and it is not enough on its own, so the hash decides what
+     is current:
+     - **After a git merge**, a record that another clone wrote about the
+       old entry can land after the boundary. If it is a check or a review,
+       its `value_hash` is the old content's, so it reads as stale against
+       the new entry (or attaches, correctly, if the new entry's content is
+       exactly what it checked). If it is history (a work log), it is shown
+       as history with its `ts`, never as a verdict.
+     - **A file deleted by hand** writes no boundary. Its ledger is then a
+       ledger with no entry, which `index health` reports. When a conforming
+       writer creates an entry whose id has such a ledger and no boundary at
+       its end, it first appends the boundary (`verdict: "deleted"`, note
+       `entry absent when re-created`), then writes the new entry's records.
+       A re-creation by hand, or by a tool that does not, is covered by the
+       hash as above.
+     - **Entry-level records.** `review`, `verification` and `challenge`
+       records about the entry carry the entry's content hash (3.2), so a re-created id
+       does not inherit its predecessor's reviews unless its content is the
+       one reviewed. Other entry-level records (`work_log`, `pass_log`,
+       `comment`, `sweep`, `absorption`) record what happened, not a
+       judgement of content; they need no hash and are never presented as a
+       current verdict.
    The same rules hold for a record about a whole field (`target:
    field:<name>`): its `value_hash` is the field's, and a mismatch is stale.
 5. **Every spelling counts, and checks run on the canonical key.** "The file
@@ -537,7 +645,13 @@ key is not a format change: no content reader's reading changes.
    routed, never refused for its spelling: to the file if that item carries
    the key, else to a record keyed to that item with its `value_hash`. If
    the item has no key or is a duplicate (3a.4), the write is refused with
-   the reason. **Exception, timestamps (recorded decision 14):** `created_at`
+   the reason. **The order of a check's writes** (recorded decision 23):
+   one check that writes some sub-keys to the file and others to records
+   (`claims[].outcome` declared, `checked` not) computes `value_hash` once,
+   from the item before the check; writes the file's sub-keys first; then
+   appends the record (6.7). The hash leaves out every split-list key, so
+   the file write does not change it, and the record attaches the moment it
+   lands. **Exception, timestamps (recorded decision 14):** `created_at`
    and `updated_at` are stamped in the file where the file carries them, and
    where it does not, nothing is recorded anywhere; the time is derived from
    git.
@@ -603,36 +717,97 @@ key is not a format change: no content reader's reading changes.
     declared once, on the model, beside `managed_fields`; a test pins that
     every core default is a key Pyrite's own automation writes (a managed
     field, or a timestamp).
-12. **Writing back a bounded read never drops split sub-keys** (recorded
-    decision 21). A bounded read leaves a declared sub-key out of each item
-    (`claims[].outcome`), so an agent that reads, edits one item and sends
-    the whole field back does not hold those sub-keys. A whole-field update
-    of a field that has declared meta sub-keys therefore **preserves them,
-    matching items by their record key** (3a.4: `source_ref` for a source,
-    `id:` for any other item):
-    - an item in the update whose key matches exactly one existing item keeps
-      that item's declared sub-keys, in the file if the file carries them
-      there, and its records under `.kb/meta/` stay keyed to it (a changed
-      content key makes them stale, 3a.4, never lost); a sub-key the update
-      names explicitly is the caller's write and wins;
-    - where several existing items share a key, the update's item matches the
-      one with the same content hash; if that does not single one out, the
-      item is unmatched;
-    - **an existing item that carries declared meta sub-keys (in the file, or
+12. **Writing back a bounded read never drops split sub-keys, and never keeps
+    a stale one as current** (recorded decisions 21, 22 and 25). A bounded
+    read leaves a declared sub-key out of each item (`claims[].outcome`), so
+    an agent that reads, edits one item and sends the whole field back does
+    not hold those sub-keys. A whole-field update of a field that has
+    declared meta sub-keys therefore matches items by their record key
+    (3a.4: `source_ref` for a source, `id:` for any other item) and then
+    compares each matched item's `value_hash` (3.2), old against new:
+    - **Value unchanged** (equal `value_hash`): the item keeps its declared
+      sub-keys, in the file if the file carries them there, and its records
+      under `.kb/meta/` stay attached. A sub-key the update names explicitly
+      is the caller's write and wins.
+    - **Value changed** (the hashes differ): the check keys were given on
+      the old value, so they are not kept beside the new one. The declared
+      sub-keys the file carries on that item are removed from the item in
+      the file; they are preserved as one meta record under `.kb/meta/`
+      (kind `verification`, `data.source_key` and the item's key, the
+      removed keys and their values in `data`, and the **old** item's
+      `value_hash`), which by 3a.4 reads as stale: kept, reported, never
+      presented as current. The item's existing records go stale by the same
+      hash rule, with nothing to move. The update's result names each such
+      item under `stale_meta` (`field`, `key`, the sub-keys, the record
+      `id`). A sub-key the update sends with a value different from the
+      stored one is the caller's new check and is written; one it sends
+      equal to the stored value, beside a changed value, is an echo of the
+      old check and is treated as not sent.
+    - **Several existing items share the key**: the update's item matches the
+      one with the same `value_hash`; if that does not single one out, the
+      item is unmatched with reason `key_ambiguous` (below).
+    - **An existing item that carries declared meta sub-keys (in the file, or
       as live records) and that no item of the update matches refuses the
       whole update** with error code `META_ITEM_UNMATCHED` (category
-      `VALIDATION_FAILED`). The error names the field, each unmatched existing
-      item's key and the sub-keys that would be lost, and says how to
-      proceed: send the item back with its key, or remove it with the
-      update's item-level `remove` operation
-      (`pyrite/services/kb_service.py:6260-6264`), which says what it removes
-      and keeps the item's records as orphans (3a.4).
-      Nothing is written, and nothing is dropped without that report.
+      `VALIDATION_FAILED`). Nothing is written. The error names the field
+      and, per unmatched existing item, its key, the sub-keys that would be
+      lost, and a `reason`, which tells the two dead ends apart:
+      - `key_not_in_update`: no item of the update has that key. The
+        `suggestion` gives the item-level `remove` that drops it, ready to
+        run, for example `pyrite update c1 -k <kb> --remove
+        'claims={"id": "k1"}'` (MCP and REST: the same `remove` argument,
+        `{"claims": {"id": "k1"}}`); then the whole-field update is sent
+        again.
+      - `key_ambiguous`: several existing items share the key and the
+        update's item singles out none of them. The `suggestion` names the
+        way out: give the items distinct `id:`s with #2571's `pin-ids`
+        subcommand (`pyrite kb meta pin-ids -k <kb> --entry c1 --field
+        claims`), or remove the one meant with `remove`, sending the keys
+        that tell them apart from an unbounded read (#2568's `--fields claims`, or its full flag).
+        Before #2571 ships (0.28), the error names `--unset 'claims[<i>]'`,
+        by index, for a field that allows it.
+    - **Item-level `remove` matches by record key** on a field with declared
+      split sub-keys, not by whole-item equality
+      (`pyrite/storage/file_operations.py:278-279`, `_remove` `:1842-1853`,
+      which today finds nothing when the caller's item lacks the omitted
+      sub-keys, and answers `done`). The caller's item gives the key (`id`;
+      for a source `url`, else `title`). Every other key the caller's item
+      carries must equal the stored item's, split-list keys included when
+      given; keys it leaves out are not compared. Then:
+      - one stored item matches: it is removed. Declared sub-keys the file
+        carried on it are preserved as one record, as above (orphaned by
+        3a.4 unless the key is used again), its records stay, and the result
+        names it under `removed`, with the record `id`;
+      - several match and they are equal in every key, split-list keys
+        included: the first in file order is removed (they cannot be told
+        apart);
+      - several match and they differ: refused, `META_ITEM_UNMATCHED` with
+        reason `key_ambiguous` and the way out above;
+      - none matches: nothing is written, the result is `"outcome":
+        "nothing"` (CLI exit 1) and names the field and key under
+        `not_found`. It is never `done`.
+      A caller's item with no key is matched by whole-item equality as
+      today, and a miss is reported the same way, never as `done`.
+    - **Sources.** `sources` is refused as a whole-field set on update, and so
+      is any path under it, such as `--unset 'sources[0]'` (`VALIDATION_FAILED`,
+      rule `managed`, `pyrite/services/kb_service.py:209-218`), so this rule's
+      whole-field half never reaches a source in Pyrite. The agent's path for
+      a source is item-level: `--append 'sources={...}'` adds one;
+      `--remove 'sources={"url": "<url>"}'` drops one by key, as above;
+      changing a source's citation is that remove, then the append of the
+      corrected item, in a second update (the corrected item's records
+      attach again only if its content is what they checked). The `managed`
+      refusal for `sources` names this path in its `suggestion`. A check
+      sub-key is written by the check's own command, never by a field
+      update.
     Items with no declared sub-keys, and fields with no declared sub-keys,
-    follow today's whole-field rules unchanged. The rule ships with #2568
-    (0.27.2), which first omits sub-keys from a read, and covers the file's
-    own sub-keys there; #2569 and #2570 extend it to records under
-    `.kb/meta/`.
+    follow today's whole-field and `remove` rules unchanged. The rule ships
+    with #2568 (0.27.2), which first omits sub-keys from a read, for the
+    file's own sub-keys; preserving changed check keys as a record makes
+    #2568 the first writer of a ledger line, so it carries the ledger
+    naming, the envelope and `value_hash` with their vectors, and needs the
+    ADR-0041 decision-5 amendment (recorded decision 9) accepted first.
+    #2569 and #2570 extend the rule to sub-keys held as records.
 
 **Fields the declaration does not settle by default**, classified so no
 reader has to guess (checked on `dev` at `4c0f57c3`):
@@ -815,7 +990,7 @@ own ticket, when Pyrite has a use for it.
      `.kb/meta/` deleted, and the content answers are equal**: decision 1's
      invariant as a test. **Declarations:** the runner checks each manifest
      entry marked `accepted` against the never-meta list and the split lists
-     (3a.2, 3a.3) and fails the suite if one breaks them, so a fixture cannot
+     (3a.2, 3a.3), read from `conformance/meta-lists.json`, and fails the suite if one breaks them, so a fixture cannot
      rely on a declaration the contract refuses. The adapter reports each
      declaration's answer, and the runner compares it with the manifest:
      the `kb-yaml` fixture's declarations marked `refused` pass when the tool
@@ -874,10 +1049,19 @@ own ticket, when Pyrite has a use for it.
    name, both forms, 180 and 181 bytes, `%` and `/`, non-ASCII, an id whose
    direct form ends in `--h` and 32 hex digits, a `%2f` name that is not
    read, a case-only pair), `parse/`
-   (ledger lines to records, blank and malformed lines skipped), `hash/`
-   (values to `value_hash`, dates and key order included), `rebuild/`
-   (records to field values, ordering, orphans, stale records, one URL cited
-   twice, the deletion boundary), `convert/` (frontmatter and
+   (ledger lines to records, blank and malformed lines skipped, a line
+   repeated by a merge read once), `hash/` (YAML values to their JCS bytes
+   and `value_hash`, and the values that cannot be hashed: `012`, `0o7`,
+   `0x1F`, `1e3`, `1.0`, `-0.0`, `yes`, `~`, a date, a datetime with an
+   offset, a quoted date-like string, a key order where UTF-16 and code
+   point order differ, escapes and a control character, an integer of
+   2^53, and refusals for `.inf`, `.nan`, a datetime without an offset and
+   `1:` and `true:` keys; an item hashed with and without its split-list
+   keys, and with and without a declaration, giving one hash; an entry's
+   content hash with `status` changed and with the body changed),
+   `rebuild/` (records to field values, ordering, orphans, stale records,
+   one URL cited twice, the deletion boundary, a merge that puts an old
+   check after the boundary, a hand delete), `convert/` (frontmatter and
    declarations to records, untouched keys byte-identical) and `inline/`
    (move-then-inline round trips). They are written once and shared; no tool
    keeps a private copy of the rules.
@@ -915,7 +1099,7 @@ Taken by the maintainer on 2026-12-17 and written into the decisions above:
 Recorded 2026-12-17, the maintainer answering "as recommended" on each
 conflict with an accepted ADR, a proposed ADR or merged behaviour, and revised
 the same day by his decisions on the cold read (16 to 19) and on the second
-cold read (20 to 22). Line numbers were
+cold read (20 to 22), and on the third (23 to 28). Line numbers were
 read on `dev` at `4c0f57c3`.
 
 8. **Review records are meta records** (kind `review`) under `.kb/meta/`, for
@@ -1047,13 +1231,13 @@ findings:
 
 20. **Closed split lists for never-meta fields** (X1). Each never-meta field
     has a closed list of check sub-keys that may be split out; nothing else
-    in that field may be. `sources[]`: `verified`, `verified_by`,
-    `archive_url`, `confidence`. `claims[]`: `outcome`, `checked`, `read`,
+    in that field may be. `sources[]`: `verified`, `verified_date`,
+    `verified_by`, `archive_url`, `confidence`. `claims[]`: `outcome`, `checked`, `read`,
     `found_by`, `verified_by`. Every other never-meta field (`links`, `tags`,
     `aliases`, `corrections` and the rest) has an empty list. An entry is
     added only where core or an extension schema shows a real check key, with
-    its reason; round 5 adds `sources[].verified_date` on that rule (3a.3),
-    for the maintainer to keep or strike. A declaration naming any other
+    its reason; `sources[].verified_date` was added on that rule (3a.3) and
+    is kept (decision 24). A declaration naming any other
     sub-key of a never-meta field is refused, and L0 checks every fixture's
     declarations against the lists. Decision 1's invariant holds because of
     the closed lists, not independently of the declaration.
@@ -1063,9 +1247,11 @@ findings:
     item). If an existing item that had meta sub-keys cannot be matched to an
     item of the update, the update is refused with `META_ITEM_UNMATCHED`; it
     never drops them silently (3a.12). This is in #2568's acceptance, which
-    stays in 0.27.2, with a test that reproduces the cold read's probe: an
-    update `claims=[{id: k1, type: number, value: "8"}]` loses neither
-    `outcome` nor `checked`.
+    stays in 0.27.2, with a test that reproduces the cold read's probe.
+    **Revised by decision 25:** the sub-keys are kept only on an item whose
+    `value_hash` is unchanged, so the probe's update (`value` 7 to 8) no
+    longer keeps `outcome` and `checked` beside `8`; they become a stale
+    record, and the update reports it.
 22. **Staleness** (X3). A record about a list item or a field carries
     `value_hash`, the hash of the value it checked (3.2). When the current
     value's hash differs, the record is stale: reported, and never presented
@@ -1074,6 +1260,56 @@ findings:
     of one URL are told apart by their hashes; two items equal in key and
     hash are duplicates and are reported (3a.4). Corrections are never-meta
     with an empty split list, so they need no record key.
+
+Taken by the maintainer on 2026-12-17 on the third cold read (Y1, Y2, S1 to
+S6) and on the three calls left open by round 5:
+
+23. **`value_hash` is fixed across tools** (S1, S2). It is `sha256:` over the
+    RFC 8785 (JCS) canonical JSON of the checked value, read under decision
+    2's YAML 1.2 core schema, with a stated mapping from YAML scalars to JSON
+    (non-finite numbers and datetimes without an offset cannot be hashed,
+    dates are strings) and conformance vectors for each case (3.2, 8.7). The
+    hash leaves out every key on the field's closed split list, not the
+    author's declaration, so editing `kb.yaml` never makes a record stale,
+    and a check that writes to both the file and a record has one order
+    (3a.6). Records that make up a whole meta field are history, `target:
+    entry`, with no hash (3.2).
+24. **The three round-5 calls.** `sources[].verified_date` stays on the
+    split list: it is the date of the `verified` verdict (3a.3). On a KB that
+    splits `claims[].found_by` but does not commit `.kb/meta/`, verdicts
+    judged against an unknown `found_by` are refused (ADR-0047's rule 5(a);
+    3.3; decision 12 unchanged). The KB author's `meta_fields` list replaces
+    the defaults; the author restates the ones they keep, and `orient`,
+    `kb_orient` and `index health` show any left out (3a.1).
+25. **Write-back meets staleness; the escape hatch works** (Y1, Y2, S3). A
+    whole-field update keeps an item's split sub-keys only when that item's
+    `value_hash` is unchanged. When the value changed, the old check keys
+    are removed from the item in the file, preserved as a meta record that
+    reads as stale (kept, reported, never presented as current), and the
+    update reports it. This makes decisions 21 and 22 agree. Item-level
+    `remove` on a field with declared sub-keys matches by record key, not by
+    whole-item equality, and a `remove` that finds nothing says so.
+    `META_ITEM_UNMATCHED` names the exact `remove` to run, with an example,
+    and tells "key not in the update" from "key ambiguous", whose way out is
+    distinct `id:`s through #2571's `pin-ids`. For `sources`, which a
+    whole-field set and `--unset 'sources[0]'` refuse as managed, the
+    agent's path is item-level append and remove by key (3a.12). #2568
+    stays in 0.27.2 and its acceptance gains an end-to-end test that
+    follows the error's own advice to a successful update.
+26. **Unknown is never false** (S4). A split sub-key with no value in the
+    file and no attached record reads as unknown or absent on every
+    surface; `Source`'s defaults (`verified: False`, `confidence:
+    "unverified"`) do not fill it in, and the index column is `NULL` (3a.4,
+    #2569).
+27. **`data.source_key`** (S5). The record key's field name keeps the
+    spelling already in use, `data.source_key`, in this ADR and in #2569 to
+    #2571; round 5's `data.field` is reverted.
+28. **The deletion boundary has an order** (S6). Line order in the ledger;
+    a merge can reorder lines, so what is presented as current rests on
+    `value_hash`, which `review`, `verification` and `challenge` records
+    about the whole entry now carry over the entry's content. A writer that
+    re-creates an id whose ledger has no closing boundary (a hand delete)
+    appends one first (3.2, 3a.4).
 
 Already consistent, no decision needed: the URL checker's results are in a
 cache file (`url_checker.py:270-300`); the software-kb `work_log` type
@@ -1149,16 +1385,25 @@ Written as the passage the docs will carry; its claims are the suite's levels.
    the rest of the file is byte-identical; a task checkpoint and a QA check
    leave the file byte-identical.
 7. `docs/kb-format.md` exists, and every example in it is a fixture.
-8. The adapter interface (`read`, `list`, `open`, `apply`, JSON on stdout) is
+8. The adapter interface (`read`, `list`, `declarations`, `open`, `apply`,
+   JSON on stdout) is
    specified in `conformance/ADAPTER.md`, and a stub adapter that answers
    from the manifests passes L0 when the runner is run from a copy of
    `conformance/` outside the repository, with only the stdlib: the suite
    needs nothing of Pyrite's to run.
-9. A whole-field update written back from a bounded read loses no declared
-   sub-key, and one that cannot match an item carrying them is refused with
-   `META_ITEM_UNMATCHED` (3a.12, #2568).
+9. A whole-field update written back from a bounded read keeps an item's
+   declared sub-keys when its `value_hash` is unchanged; when the value
+   changed, the file no longer carries them beside the new value, a stale
+   record holds them and the result names it under `stale_meta`; an update
+   that cannot match an item carrying them is refused with
+   `META_ITEM_UNMATCHED`, and following that error's own `suggestion` from a
+   bounded read ends in a successful update, not a loop (3a.12, #2568).
 10. A record whose `value_hash` no longer matches its item reads as stale and
-    is reported, never as current (3a.4, the `rebuild/` vectors).
+    is reported, never as current (3a.4, the `rebuild/` vectors), and two
+    tools hash every `hash/` vector to the same bytes.
+11. A declared split sub-key with no value in the file and no attached
+    record reads as unknown on every surface, never as `false` or
+    `unverified` (3a.4, #2569).
 
 ## Consequences
 
@@ -1188,9 +1433,12 @@ Written as the passage the docs will carry; its claims are the suite's levels.
   mirrored at its old place in 0.28, marked deprecated, and the mirror is
   removed in 0.29; QA assessments keep their entry shape in 0.28 with a
   warning and become records in 0.29 (3a.8).
-- **Some writes are refused that succeed today:** a whole-field update that
-  would drop an item carrying declared meta sub-keys (`META_ITEM_UNMATCHED`,
-  3a.12), a declaration off the split lists (3a.3), and a record about an
+- **Some writes are refused or answered differently than today:** a
+  whole-field update that would drop an item carrying declared meta sub-keys
+  (`META_ITEM_UNMATCHED`, 3a.12); on a field with declared sub-keys, a
+  `remove` that matches by key where it found nothing before, and that
+  answers `nothing` rather than `done` when it finds nothing; check keys
+  taken off an item whose value changed (kept as a stale record); a declaration off the split lists (3a.3), and a record about an
   entry whose id differs only in case from another's (3.2).
 - **Behaviour changes in Pyrite, each ticketed:** a `version:` Pyrite does not
   know is refused where it is ignored today (warning in 0.27.2, refusal in
@@ -1245,6 +1493,25 @@ Written as the passage the docs will carry; its claims are the suite's levels.
 - **Declare sub-keys under a separate per-field key** (`meta_subkeys:
   {sources: [verified]}`). Not taken: it is a second shape for one fact, and a
   second path reading beside the one writes use.
+- **Leave the declared keys out of `value_hash`** (round 5). Rejected
+  (recorded decision 23): the hash then changes when `kb.yaml` does, so a
+  declaration made or taken back makes records stale with nothing checked
+  changed. The closed split list is fixed by this contract.
+- **Hash a canonical JSON of the tool's own making** (sorted keys, the
+  serialiser's number form). Rejected (recorded decision 23): two
+  serialisers write `1000.0` and `1000`, and two YAML readers read `012` as
+  12 and 10, so two tools hash one file differently. JCS and the stated YAML
+  1.2 mapping fix the bytes.
+- **Refuse a write-back that changes a matched item's value** (the third
+  cold read's suggestion). Not taken (recorded decision 25): the maintainer
+  chose to take the old check keys off the item and keep them as a stale
+  record, so the agent's edit lands and no verdict is lost or shown as
+  current.
+- **Keep `remove` as whole-item equality and point the error at an
+  unbounded read.** Not taken (recorded decision 25): the agent's item from
+  a bounded read never equals the stored one, so the escape hatch would
+  depend on a second read the error has to explain; matching by the record
+  key is what the agent holds.
 - **Key item records by position.** Rejected: reordering a list would move
   every record to the wrong item. The position is kept only to order a
   rebuild.
