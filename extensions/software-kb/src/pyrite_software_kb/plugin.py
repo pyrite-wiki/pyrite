@@ -16,6 +16,7 @@ from .adr_listing import adr_relations, adr_sort_key
 from .entry_types import (
     ADR_SETTLED_STATUSES,
     BACKLOG_KINDS,
+    BACKLOG_REVIEW_OUTCOMES,
     BACKLOG_SETTLED_STATUSES,
     DESIGN_DOC_SETTLED_STATUSES,
     MILESTONE_SETTLED_STATUSES,
@@ -59,6 +60,88 @@ def _saved_filename(kb, entry) -> str:
     repo = KBRepository(kb)
     path = repo._resolve_file_path(entry, repo._infer_subdir(entry))
     return str(path.relative_to(kb.path))
+
+
+def _normalize_review_date(value: Any) -> str:
+    """Format a review date/timestamp (YAML string, date, or datetime) as text."""
+    if value is None:
+        return ""
+    if hasattr(value, "isoformat"):
+        return str(value.isoformat())
+    return str(value)
+
+
+def _review_record_from_file(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize one frontmatter review dict for `context-for-item` and `review-queue`."""
+    date_val = _normalize_review_date(raw.get("date") or raw.get("created_at"))
+    outcome = str(raw.get("outcome") or raw.get("result") or "")
+    feedback_raw = raw.get("feedback")
+    if feedback_raw is None:
+        feedback_raw = raw.get("details")
+    feedback = "" if feedback_raw is None else str(feedback_raw)
+    return {
+        "date": date_val,
+        "reviewer": str(raw.get("reviewer") or ""),
+        "outcome": outcome,
+        "feedback": feedback,
+        # Back-compat aliases for pre-0.27.1 consumers reading context-for-item.
+        "result": outcome,
+        "details": feedback or None,
+        "created_at": date_val,
+    }
+
+
+def _review_dedup_key(raw: dict[str, Any]) -> tuple[str, str, str, str]:
+    """Canonical identity tuple for idempotent legacy review export."""
+    rec = _review_record_from_file(raw)
+    return (rec["date"], rec["reviewer"], rec["outcome"], rec["feedback"])
+
+
+def _item_reviews(
+    db: Any,
+    item_id: str,
+    kb_name: str,
+    meta: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Return review history for a backlog item (#2362, ADR-0029 amendment).
+
+    File-backed frontmatter `reviews` (indexed into `entry.metadata`) are the
+    primary source of truth. Any legacy rows in the SQLite `review` table whose
+    dedup key is not yet in the file are merged in (labelled `source: "index"`)
+    until 0.29 so items with mixed pre- and post-upgrade history keep their
+    full trail and `rework_count` until `pyrite sw reviews export` runs. A
+    failed DB read propagates so a damaged index never masquerades as empty
+    history (#2293).
+    """
+    raw_file_reviews = meta.get("reviews")
+    file_items: list[dict[str, Any]] = (
+        [_review_record_from_file(r) for r in raw_file_reviews if isinstance(r, dict)]
+        if isinstance(raw_file_reviews, list)
+        else []
+    )
+    file_keys = {_review_dedup_key(r) for r in file_items}
+
+    legacy_rows = db.get_reviews(item_id, kb_name)
+    legacy_items: list[dict[str, Any]] = []
+    # `get_reviews` returns newest first; present chronological order to match file append order.
+    for r in reversed(legacy_rows):
+        date_val = _normalize_review_date(r.get("created_at"))
+        outcome = str(r.get("result") or "")
+        details = r.get("details")
+        feedback = "" if details is None else str(details)
+        rec = {
+            "date": date_val,
+            "reviewer": str(r.get("reviewer") or ""),
+            "outcome": outcome,
+            "feedback": feedback,
+            "result": outcome,
+            "details": details,
+            "created_at": date_val,
+            "source": "index",
+        }
+        if _review_dedup_key(rec) not in file_keys:
+            legacy_items.append(rec)
+    return legacy_items + file_items
 
 
 # Default page size for list-shaped sw_* surfaces (#233). These commands are
@@ -2036,11 +2119,12 @@ class SoftwareKBPlugin:
                 if status != "review":
                     continue
 
-                # Count prior changes_requested reviews for rework count.
-                # A failed review read raises: a damaged index must not
-                # answer as if the item had no rework (#2293).
-                prior_reviews = db.get_reviews(row["id"], kb_name or row["kb_name"])
-                rework_count = sum(1 for r in prior_reviews if r["result"] == "changes_requested")
+                # Count prior changes_requested reviews for rework count (#2362).
+                # Reads from the item's frontmatter `reviews` list first, falling
+                # back to legacy index rows until 0.29. A failed fallback read
+                # raises so a damaged index never answers 0 (#2293).
+                prior_reviews = _item_reviews(db, row["id"], kb_name or row["kb_name"], meta)
+                rework_count = sum(1 for r in prior_reviews if r["outcome"] == "changes_requested")
 
                 items.append(
                     {
@@ -2749,19 +2833,11 @@ class SoftwareKBPlugin:
                 "is_blocked": dep_status["is_blocked"],
             }
 
-            # Surface review history. A failed review read raises: a
-            # damaged index must not answer as if the item had no reviews
-            # (#2293).
-            review_records = db.get_reviews(item_id, kb_name)
-            reviews = [
-                {
-                    "reviewer": r["reviewer"],
-                    "result": r["result"],
-                    "details": r.get("details"),
-                    "created_at": r.get("created_at", ""),
-                }
-                for r in review_records
-            ]
+            # Surface review history from the item's frontmatter `reviews` list
+            # (#2362), falling back to legacy index rows (labelled `source: "index"`)
+            # until 0.29. A failed fallback read raises so a damaged index does
+            # not answer as if the item had no reviews (#2293).
+            reviews = _item_reviews(db, item_id, kb_name, meta)
 
             return {"item": item_info, "dependencies": dependencies, "reviews": reviews, **buckets}
         finally:
@@ -3207,6 +3283,16 @@ class SoftwareKBPlugin:
         outcome = args["outcome"]
         feedback = args.get("feedback")
 
+        if outcome not in BACKLOG_REVIEW_OUTCOMES:
+            allowed_outcomes = ", ".join(BACKLOG_REVIEW_OUTCOMES)
+            if should_close:
+                db.close()
+            return {
+                "reviewed": False,
+                "error": f"Invalid review outcome '{outcome}': expected one of {allowed_outcomes}",
+                "error_code": "VALIDATION_FAILED",
+            }
+
         try:
             # Get current entry
             query = (
@@ -3268,8 +3354,20 @@ class SoftwareKBPlugin:
                         "gate": gate_result,
                     }
 
-            # Use KBService CAS pattern — pass current assignee to preserve it
-            from pyrite.services.kb_service import KBService
+            # Use KBService CAS pattern — pass current assignee to preserve it,
+            # and append the review record to frontmatter in the same atomic write
+            # (ADR-0029 amendment, #2362).
+            from datetime import datetime
+
+            from pyrite.services.kb_service import KBService, append_op
+
+            review_item: dict[str, Any] = {
+                "date": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "reviewer": reviewer,
+                "outcome": outcome,
+            }
+            if feedback:
+                review_item["feedback"] = feedback
 
             config = self._get_config()
             svc = KBService(config, db)
@@ -3280,6 +3378,7 @@ class SoftwareKBPlugin:
                 current_assignee,
                 from_status="review",
                 to_status=target,
+                ops=[append_op("reviews", review_item)],
             )
 
             if not cas_result.get("claimed"):
@@ -3288,27 +3387,174 @@ class SoftwareKBPlugin:
                     "error": cas_result.get("error", "CAS transition failed"),
                 }
 
-            # Record review via DB-level create_review
-            review_record = db.create_review(
-                entry_id=item_id,
-                kb_name=kb_name,
-                content_hash="",
-                reviewer=reviewer,
-                reviewer_type="agent",
-                result=outcome,
-                details=feedback,
-            )
-
-            result = {
+            result: dict[str, Any] = {
                 "reviewed": True,
                 "id": item_id,
                 "outcome": outcome,
                 "new_status": target,
-                "review_id": review_record["id"],
+                "review": review_item,
+                # Deprecated: verdicts live in frontmatter so no DB row id exists.
+                # Kept as null until 0.28 (docs/json-contracts.md).
+                "review_id": None,
             }
             if gate_result:
                 result["gate"] = gate_result
             return result
+        finally:
+            if should_close:
+                db.close()
+
+    def _export_reviews(
+        self,
+        kb_name: str | None = None,
+        *,
+        dry_run: bool = False,
+        readable_kbs: frozenset[str] | None,
+    ) -> dict[str, Any]:
+        """Export legacy index-only backlog item reviews into item files (#2362).
+
+        Reads rows from the SQLite `review` table whose entry is a `backlog_item`,
+        deduplicates against any reviews already in the item's frontmatter, and
+        appends missing entries via `KBService.apply_operations`. Idempotent.
+        """
+        import json
+
+        from pyrite.services.kb_resolver import resolve_kb
+        from pyrite.services.kb_service import KBService, append_op
+
+        db, should_close = self._get_db()
+        try:
+            config = self._get_config()
+            if kb_name:
+                resolve_kb(config, kb_name, readable_kbs=readable_kbs, db=db)
+
+            sql = (
+                "SELECT r.id, r.entry_id, r.kb_name, r.reviewer, r.result, "
+                "r.details, r.created_at, e.metadata "
+                "FROM review r "
+                "JOIN entry e ON e.id = r.entry_id AND e.kb_name = r.kb_name "
+                "WHERE e.entry_type = 'backlog_item'"
+            )
+            params: dict[str, Any] = {}
+            if kb_name:
+                sql += " AND r.kb_name = :kb_name"
+                params["kb_name"] = kb_name
+            sql += " ORDER BY r.created_at ASC, r.id ASC"
+
+            rows = db.execute_sql(sql, params)
+            if readable_kbs is not None:
+                rows = [r for r in rows if r["kb_name"] in readable_kbs]
+            grouped: dict[tuple[str, str], tuple[dict[str, Any], list[dict[str, Any]]]] = {}
+            for row in rows:
+                key = (row["kb_name"], row["entry_id"])
+                if key not in grouped:
+                    meta: dict[str, Any] = {}
+                    raw_meta = row.get("metadata")
+                    if isinstance(raw_meta, dict):
+                        meta = raw_meta
+                    elif isinstance(raw_meta, str) and raw_meta:
+                        try:
+                            parsed = json.loads(raw_meta)
+                            if isinstance(parsed, dict):
+                                meta = parsed
+                        except (json.JSONDecodeError, TypeError):
+                            meta = {}
+                    grouped[key] = (meta, [])
+                legacy_item: dict[str, Any] = {
+                    "date": _normalize_review_date(row.get("created_at")),
+                    "reviewer": str(row.get("reviewer") or ""),
+                    "outcome": str(row.get("result") or ""),
+                }
+                details_val = row.get("details")
+                if details_val:
+                    legacy_item["feedback"] = str(details_val)
+                grouped[key][1].append(legacy_item)
+
+            svc = KBService(config, db)
+            exported_items = 0
+            exported_reviews = 0
+            skipped_items = 0
+            item_reports: list[dict[str, Any]] = []
+            failed: list[dict[str, Any]] = []
+
+            for (item_kb, item_id), (meta, legacy_items) in grouped.items():
+                existing_raw = meta.get("reviews")
+                existing_keys = (
+                    {_review_dedup_key(r) for r in existing_raw if isinstance(r, dict)}
+                    if isinstance(existing_raw, list)
+                    else set()
+                )
+                to_append: list[dict[str, Any]] = []
+                seen_keys = set(existing_keys)
+                for item in legacy_items:
+                    dedup_key = _review_dedup_key(item)
+                    if dedup_key in seen_keys:
+                        continue
+                    seen_keys.add(dedup_key)
+                    to_append.append(item)
+
+                if not to_append:
+                    skipped_items += 1
+                    item_reports.append(
+                        {
+                            "kb_name": item_kb,
+                            "id": item_id,
+                            "reviews_exported": 0,
+                            "status": "skipped",
+                        }
+                    )
+                    continue
+
+                if dry_run:
+                    exported_items += 1
+                    exported_reviews += len(to_append)
+                    item_reports.append(
+                        {
+                            "kb_name": item_kb,
+                            "id": item_id,
+                            "reviews_exported": len(to_append),
+                            "status": "would_export",
+                        }
+                    )
+                    continue
+
+                try:
+                    svc.apply_operations(
+                        item_id,
+                        item_kb,
+                        [append_op("reviews", item) for item in to_append],
+                    )
+                except PyriteError as exc:
+                    failed.append(
+                        {
+                            "kb_name": item_kb,
+                            "id": item_id,
+                            "error": _safe_error(exc),
+                            "error_code": exc.error_code,
+                        }
+                    )
+                    continue
+
+                exported_items += 1
+                exported_reviews += len(to_append)
+                item_reports.append(
+                    {
+                        "kb_name": item_kb,
+                        "id": item_id,
+                        "reviews_exported": len(to_append),
+                        "status": "exported",
+                    }
+                )
+
+            return {
+                "dry_run": dry_run,
+                "exported_items": exported_items,
+                "exported_reviews": exported_reviews,
+                "skipped_items": skipped_items,
+                "failed_items": len(failed),
+                "items": item_reports,
+                "failed": failed,
+            }
         finally:
             if should_close:
                 db.close()

@@ -38,6 +38,8 @@ if TYPE_CHECKING:
     from pyrite.storage.database import PyriteDB
 
 sw_app = typer.Typer(help="Software KB commands (ADRs, backlog, standards, components)")
+sw_reviews_app = typer.Typer(help="Manage backlog item review records")
+sw_app.add_typer(sw_reviews_app, name="reviews")
 console = cli_console()
 logger = logging.getLogger(__name__)
 
@@ -2051,14 +2053,104 @@ def sw_context_for_item(
     if reviews:
         console.print("\n[bold]Reviews:[/bold]")
         for r in reviews:
-            result_style = "green" if r.get("result") == "approved" else "yellow"
+            outcome = r.get("outcome") or r.get("result", "")
+            date_val = r.get("date") or r.get("created_at", "")
+            feedback_val = (
+                r.get("feedback") if r.get("feedback") not in (None, "") else r.get("details")
+            )
+            result_style = "green" if outcome == "approved" else "yellow"
+            if r.get("source") == "index":
+                console.print(
+                    markup_line(
+                        f"  [{result_style}]{{}}[/] by {{}} [dim]{{}}[/dim] [dim](from index)[/dim]",
+                        outcome,
+                        r.get("reviewer", ""),
+                        date_val,
+                    )
+                )
+            else:
+                console.print(
+                    markup_line(
+                        f"  [{result_style}]{{}}[/] by {{}} [dim]{{}}[/dim]",
+                        outcome,
+                        r.get("reviewer", ""),
+                        date_val,
+                    )
+                )
+            if feedback_val:
+                console.print(markup_line("    {}", feedback_val))
+
+
+@sw_reviews_app.command("export")
+def sw_reviews_export(
+    kb_name: str | None = typer.Option(None, "--kb", "-k", help="KB name (omit for all KBs)"),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Report legacy index-only reviews that would be exported without modifying files",
+    ),
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
+    """Export legacy index-only software-kb reviews into backlog item files."""
+    from pyrite.services.access_policy import UNSCOPED
+
+    from .plugin import SoftwareKBPlugin
+
+    plugin = SoftwareKBPlugin()
+    data = plugin._export_reviews(kb_name=kb_name, dry_run=dry_run, readable_kbs=UNSCOPED)
+
+    def rich(console: Console, payload: dict[str, Any]) -> None:
+        verb = "Would export" if payload["dry_run"] else "Exported"
+        if payload["exported_items"] == 0 and payload["failed_items"] == 0:
+            if payload["skipped_items"]:
+                console.print(
+                    markup_line(
+                        "[dim]All {} item(s) already have their reviews in frontmatter.[/dim]",
+                        payload["skipped_items"],
+                    )
+                )
+            else:
+                console.print("[dim]Nothing to export: 0 legacy index-only backlog reviews.[/dim]")
+            return
+        if payload["exported_items"]:
             console.print(
                 markup_line(
-                    f"  [{result_style}]{{}}[/] by {{}} [dim]{{}}[/dim]",
-                    r.get("result", ""),
-                    r.get("reviewer", ""),
-                    r.get("created_at", ""),
+                    "[green]{} {} review(s) across {} item(s).[/green]",
+                    verb,
+                    payload["exported_reviews"],
+                    payload["exported_items"],
                 )
             )
-            if r.get("details"):
-                console.print(markup_line("    {}", r["details"]))
+        if payload["skipped_items"]:
+            console.print(
+                markup_line(
+                    "[dim]Skipped {} item(s) already exported.[/dim]",
+                    payload["skipped_items"],
+                )
+            )
+        for item in payload["items"]:
+            if item["status"] in ("exported", "would_export"):
+                console.print(
+                    markup_line(
+                        "  [cyan]{}:{}[/cyan] ({} review(s))",
+                        item["kb_name"],
+                        item["id"],
+                        item["reviews_exported"],
+                    )
+                )
+        for err in payload["failed"]:
+            console.print(
+                markup_line(
+                    "  [red]{}:{}: {}[/red]",
+                    err["kb_name"],
+                    err["id"],
+                    err["error"],
+                )
+            )
+
+    return Outcome.from_counts(
+        done=data["exported_items"] + data["skipped_items"],
+        failed=data["failed_items"],
+        data=data,
+        rich=rich,
+    )

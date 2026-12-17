@@ -453,7 +453,7 @@ git add kb
 git commit -m "kb: seed project memory and complete fallback-signer-verification"
 ```
 
-**Why this works ([`kb/design.md`](../../kb/design.md), "What Pyrite is not" — *Not a replacement for git*):** Pyrite manages the files and their local index; changes are reviewed and shared as ordinary git commits and pull requests.
+**Why this works ([`kb/design.md`](../../kb/design.md), "What Pyrite is not" — *Not a replacement for git*):** `sw review` appends `{date, reviewer, outcome, feedback}` to the item's frontmatter `reviews` list in the same write as `status: done`, so the review verdict travels with git and survives any teammate clone or index rebuild. Pyrite manages the files and their local index; changes are reviewed and shared as ordinary git commits and pull requests.
 
 ---
 

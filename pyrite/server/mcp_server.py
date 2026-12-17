@@ -465,15 +465,14 @@ UNCHARGED_REQUEST_KINDS = frozenset(
 #: (#378); it still covers every other write tool -- task tools and any plugin
 #: tool registered into the write or admin tier -- by construction.
 
-#: Write tools that make a database-only record beside their file write (a
-#: review verdict). A change set's index is discarded when it merges, so the
-#: record would be lost; and the file write comes first, so refusing when the
-#: record is reached would leave half a write. They are refused up front on a
-#: change-set landing (decided 2026-10-20). The change-set index refuses the
-#: same records (`overlay_backend._RECORDS_REFUSED`) for any tool not listed.
-_CHANGE_SET_UNSUPPORTED_TOOLS: dict[str, str] = {
-    "sw_review": "records a review verdict in the database",
-}
+#: Write tools that make a database-only record beside their file write. A
+#: change set's index is discarded when it merges, so the record would be lost;
+#: and the file write comes first, so refusing when the record is reached would
+#: leave half a write. They are refused up front on a change-set landing
+#: (decided 2026-10-20). `sw_review` left this map in #2362 (ADR-0029
+#: amendment) once its verdicts moved into frontmatter. The change-set index
+#: still refuses database-only records (`overlay_backend._RECORDS_REFUSED`).
+_CHANGE_SET_UNSUPPORTED_TOOLS: dict[str, str] = {}
 _PIPELINE_WRITE_TOOLS = frozenset({"kb_create", "kb_update", "kb_bulk_create"})
 
 

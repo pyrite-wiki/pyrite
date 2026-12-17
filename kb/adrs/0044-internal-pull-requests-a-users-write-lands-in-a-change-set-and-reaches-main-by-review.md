@@ -269,7 +269,11 @@ set whose author has submitted it.
   naming what was refused and that it is available to the operator or after
   the merge. `sw_review`, whose file transition comes before its review
   record, is refused before it starts; `POST`/`DELETE /api/reviews` on a
-  `landing: review` KB are refused. Carrying such records through a merge is
+  `landing: review` KB are refused. *(Note 2026-12-15, #2362: `sw_review` now
+  appends to the backlog item's frontmatter in the same CAS write as its
+  status transition, so it lands in a change set as an ordinary file edit and
+  is no longer refused; core `POST`/`DELETE /api/reviews` remain index-only
+  until #2373.)* Carrying such records through a merge is
   a follow-up. Before
   this, a change-set update's `register_kb` repointed main's `kb` row at the
   user's worktree. Plugin side tables written through main's raw connection

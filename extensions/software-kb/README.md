@@ -279,9 +279,18 @@ Reviewed: add-login-rate-limit
   New status: in_progress
 ```
 
-Both outcomes are kept: `pyrite sw context-for-item <item>` lists them under
-`reviews` with the reviewer, result and feedback. After `changes_requested` the
-item is `in_progress` again: rework it, then `sw submit` it again.
+Both outcomes are kept in the backlog item's frontmatter under `reviews`
+(`{date, reviewer, outcome, feedback}`), written in the same atomic write as the
+status change so reviews travel with git and survive clones or index rebuilds.
+`pyrite sw context-for-item <item>` lists them under `reviews`, and
+`pyrite sw review-queue` derives `rework_count` from them. After
+`changes_requested` the item is `in_progress` again: rework it, then `sw submit`
+it again.
+
+If an existing local index still holds pre-0.27.1 index-only review rows,
+`context-for-item` reads them as a fallback (labelled `source: "index"`) until
+0.29; run `pyrite sw reviews export [-k <kb>] [--dry-run]` to write them into
+the backlog item files.
 
 `sw review` needs the item to be in `review`; on any other status it stops with
 `Error: Item is in 'accepted' status, not 'review'`. Only `-o approved` closes an

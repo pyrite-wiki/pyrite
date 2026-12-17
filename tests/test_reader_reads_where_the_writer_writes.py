@@ -169,6 +169,14 @@ SAMPLES: dict[str, Any] = {
     "kind": "bug",
     "effort": "M",
     "rank": 3,
+    "reviews": [
+        {
+            "date": "2026-01-01T00:00:00Z",
+            "reviewer": "me",
+            "outcome": "approved",
+            "feedback": "ok",
+        }
+    ],
     "adr_number": 7,
     "deciders": ["me"],
     "superseded_by": "adr-2",

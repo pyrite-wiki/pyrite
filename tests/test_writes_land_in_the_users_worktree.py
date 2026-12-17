@@ -579,7 +579,6 @@ MCP_CASES: dict[str, Case] = {
         WRITES,
         lambda s: {"kb_name": SW, "item_id": s[0], "outcome": "approved"},
         seeds=((SW, "backlog_item", "kind: feature\nstatus: review\nassignee: agent:x\n"),),
-        change_set_refused="it records a review verdict in the database",
     ),
     "sw_submit": Case(
         WRITES,
