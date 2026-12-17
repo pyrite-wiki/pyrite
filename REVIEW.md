@@ -25,7 +25,7 @@ The rules come from [CONTRIBUTING.md](CONTRIBUTING.md) and [kb/design.md](kb/des
 ## Whose merge it is
 
 The maintainer merges any PR that touches:
-- `pyrite/storage/`, `pyrite/server/`, `pyrite/schema/` or authentication and access control.;
+- `pyrite/storage/`, `pyrite/server/`, `pyrite/schema/` or authentication and access control;
 - a public interface: a diff that touches a golden or schema snapshot listed under `GOLDENS` in `tests/pins_surface.py`, or a removal or rename under item 4;
 - `.github/` or `scripts/release.py`;
 - more than 10 files.
