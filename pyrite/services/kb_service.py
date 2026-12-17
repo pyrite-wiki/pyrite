@@ -94,6 +94,7 @@ from ..utils.frontmatter import Frontmatter, NoFrontmatter, describe, split_fron
 from ..utils.kb_files import (
     KBFileOutsideRootError,
     KBFiles,
+    KBFilesUnreadableError,
     config_roots,
     entries_for_caller,
     entry_for_caller,
@@ -584,6 +585,7 @@ class ReconcileResult:
     #: ``(entry_id, why)`` for a misplaced file left where it is because an
     #: in-KB symbolic link names it: checked, not failed (#1262).
     kept: list[tuple[str, str]] = field(default_factory=list)
+    unreadable_folders: list[dict[str, str]] = field(default_factory=list)
     moved: int = 0
     read_only: bool = False
 
@@ -3637,7 +3639,7 @@ class KBService:
         # (verify-after-write-on-the-index-path).
         if not dry_run and result.get("renamed"):
             try:
-                self._index_mgr.sync_incremental(kb_name)
+                sync_result = self._index_mgr.sync_incremental(kb_name)
             except Exception as e:
                 # `e` itself is NOT interpolated into the message: it can be
                 # an OSError carrying a real filesystem path, or a driver's
@@ -3666,6 +3668,14 @@ class KBService:
                     f"`pyrite index sync` to recover."
                 )
             result["index_verified"] = True
+            seen_folders: dict[tuple[str, str], dict[str, str]] = {}
+            for row in (result.get("unreadable_folders") or []) + (
+                sync_result.get("unreadable_folders") or []
+            ):
+                seen_folders[(row["kb"], row["path"])] = row
+            result["unreadable_folders"] = sorted(
+                seen_folders.values(), key=lambda row: (row["kb"], row["path"])
+            )
 
         return result
 
@@ -5662,7 +5672,8 @@ class KBService:
         result = ReconcileResult()
 
         aliases: dict[Path, list[Path]] | None = None
-        for entry, current_path in repo.list_entries():
+        unreadable: list[str] = []
+        for entry, current_path in repo.list_entries(unreadable=unreadable):
             if current_path.name == "__collection.yaml":
                 continue
             try:
@@ -5694,6 +5705,10 @@ class KBService:
                 # should be reported without preventing other entries from running.
                 result.errors.append((entry.id, public_text(exc)))
 
+        result.unreadable_folders = [
+            {"kb": kb_name, "path": folder, "error": KBFilesUnreadableError.MESSAGE}
+            for folder in sorted(unreadable)
+        ]
         result.moves = [
             (entry.id, current_path, target_path) for entry, current_path, target_path in planned
         ]
@@ -5745,13 +5760,13 @@ class KBService:
         """True when nothing is indexed yet (the first search builds it)."""
         return self._index_mgr.is_empty()
 
-    def build_index(self) -> Any:
+    def build_index(self, *, reports: list[dict[str, Any]] | None = None) -> Any:
         """Index every configured KB from its files (``IndexManager.index_all``)."""
-        return self._index_mgr.index_all()
+        return self._index_mgr.index_all(reports=reports)
 
-    def index_kb(self, kb_name: str) -> int:
+    def index_kb(self, kb_name: str, *, report: dict[str, Any] | None = None) -> int:
         """Index one KB from its files; returns the entry count (``IndexManager.index_kb``)."""
-        return self._index_mgr.index_kb(kb_name)
+        return self._index_mgr.index_kb(kb_name, report=report)
 
     def check_index_health(self, kb_name: str | None = None) -> dict[str, Any]:
         """Compare the index with the files (``IndexManager.check_health``)."""

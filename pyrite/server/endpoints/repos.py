@@ -82,14 +82,21 @@ def _sanitize_sync_result(result: dict, svc: object) -> dict:
         return result
     token = _service_token(svc)
     cleaned = dict(result)
-    cleaned["repos"] = {
-        name: (
-            {**entry, "error": _sanitized_message(entry["error"], token, "SYNC_FAILED")}
-            if isinstance(entry, dict) and entry.get("error") is not None
-            else entry
-        )
-        for name, entry in repos.items()
-    }
+    from ...services.index_health import network_shape
+
+    roots = [k.path for k in svc.config.all_kbs()]
+    cleaned_repos = {}
+    for name, entry in repos.items():
+        if isinstance(entry, dict):
+            shaped = dict(entry)
+            if "unreadable_folders" in shaped:
+                shaped = network_shape(shaped, roots)
+            if shaped.get("error") is not None:
+                shaped["error"] = _sanitized_message(shaped["error"], token, "SYNC_FAILED")
+            cleaned_repos[name] = shaped
+        else:
+            cleaned_repos[name] = entry
+    cleaned["repos"] = cleaned_repos
     return cleaned
 
 
@@ -365,6 +372,10 @@ def subscribe_to_repo(
         )
     if "path" in result:
         result = {**result, "path": _relativize_path(svc, result["path"])}
+    if "unreadable_folders" in result:
+        from ...services.index_health import network_shape
+
+        result = network_shape(result, [k.path for k in svc.config.all_kbs()])
     return result
 
 
@@ -392,6 +403,10 @@ def fork_repo(
         )
     if "path" in result:
         result = {**result, "path": _relativize_path(svc, result["path"])}
+    if "unreadable_folders" in result:
+        from ...services.index_health import network_shape
+
+        result = network_shape(result, [k.path for k in svc.config.all_kbs()])
     return result
 
 

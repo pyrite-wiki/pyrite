@@ -311,6 +311,7 @@ class RepoService:
             # Re-index changed files per KB
             index_mgr = IndexManager(self.db, self.config)
             total_reindexed = 0
+            unreadable_folders: list[dict[str, str]] = []
 
             # Find KBs in this repo
             kb_rows = self.db.get_kbs_for_repo(repo["id"])
@@ -326,10 +327,12 @@ class RepoService:
                 kb_changed = [f for f in changed if f.startswith(subpath)] if subpath else changed
 
                 if kb_changed:
+                    report: dict = {}
                     count = index_mgr.index_with_attribution(
-                        kb_name, self.git, since_commit=old_head
+                        kb_name, self.git, since_commit=old_head, report=report
                     )
                     total_reindexed += count
+                    unreadable_folders.extend(report.get("unreadable_folders") or [])
 
             # Update synced state
             self.db.update_repo_synced(name, new_head)
@@ -343,6 +346,7 @@ class RepoService:
                 or f"Pulled new commits from the remote: {len(changed)} changed entry {files}",
                 "changes": len(changed),
                 "reindexed": total_reindexed,
+                "unreadable_folders": unreadable_folders,
             }
 
         return {"success": True, "repos": results}
@@ -912,6 +916,7 @@ class RepoService:
 
         index_mgr = IndexManager(self.db, self.config)
         registered: list[str] = []
+        unreadable_folders: list[dict[str, str]] = []
         for kb_config in discovered_kbs:
             kb_config.repo = full_name
             kb_config.repo_subpath = str(kb_config.path.relative_to(workspace_path))
@@ -937,7 +942,9 @@ class RepoService:
             log.record(f"KB {name} (index)", lambda name=name: self.db.unregister_kb(name))
             registered.append(name)
             self.db.link_kb_to_repo(kb_config.name, repo_row["id"], kb_config.repo_subpath)
-            index_mgr.index_with_attribution(kb_config.name, self.git)
+            report: dict = {}
+            index_mgr.index_with_attribution(kb_config.name, self.git, report=report)
+            unreadable_folders.extend(report.get("unreadable_folders") or [])
 
         self.db.add_workspace_repo(user["id"], repo_row["id"], workspace_role)
 
@@ -962,7 +969,7 @@ class RepoService:
                 }
 
         save_config(self.config)
-        return {"success": True, "kbs": registered}
+        return {"success": True, "kbs": registered, "unreadable_folders": unreadable_folders}
 
     # -- the undo steps of a clone's folders (recorded by _make_clone_folder) --
 

@@ -1700,13 +1700,17 @@ class IndexManager:
         return result["written"]
 
     def index_all(
-        self, progress_callback: Callable[[str, int, int], None] | None = None
+        self,
+        progress_callback: Callable[[str, int, int], None] | None = None,
+        *,
+        reports: list[dict[str, Any]] | None = None,
     ) -> dict[str, int]:
         """
         Index all configured KBs.
 
         Args:
             progress_callback: Optional callback(kb_name, current, total)
+            reports: Optional list receiving each KB's reconcile result dict.
 
         Returns:
             Dict of kb_name -> entries indexed
@@ -1725,8 +1729,9 @@ class IndexManager:
 
                 return kb_progress
 
+            report: dict[str, Any] = {}
             try:
-                count = self.index_kb(kb.name, make_kb_progress(kb.name))
+                count = self.index_kb(kb.name, make_kb_progress(kb.name), report=report)
             except KB_YAML_REFUSALS as e:
                 # One unreadable KB (#1542), or one whose kb.yaml does not load
                 # or leads outside the KB (#1547), does not stop the others; its
@@ -1734,6 +1739,8 @@ class IndexManager:
                 logger.warning("Skipping %s: %s", kb.name, public_text(e))
                 continue
             results[kb.name] = count
+            if reports is not None:
+                reports.append(report)
 
         return results
 

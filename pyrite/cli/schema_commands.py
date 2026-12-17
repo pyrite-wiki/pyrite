@@ -388,6 +388,7 @@ def schema_migrate(
         checked = result["checked"]
         migrated = result["migrated"]
         errors = len(result["errors"])
+        unreadable = result.get("unreadable_folders") or []
 
         label = Text.from_markup("[dim](dry run)[/dim] " if dry_run else "")
         console.print(markup_line("\n{}[bold]Migration results for '{}':[/bold]", label, kb_name))
@@ -395,12 +396,16 @@ def schema_migrate(
         console.print(markup_line("  Migrated: {}", migrated))
         if errors:
             console.print(markup_line("  [red]Errors: {}[/red] (files left as they were)", errors))
-        elif migrated == 0:
+        elif migrated == 0 and not unreadable:
             console.print("  [green]All entries are up to date.[/green]")
+        if unreadable:
+            from .index_commands import _print_unreadable_folders
+
+            _print_unreadable_folders(result, indent="  ", out=console)
         if migrated and not dry_run:
             # The files were written, not re-indexed (#978 review).
             console.print("[dim]Run `pyrite index sync` to update the index.[/dim]")
-        exit_unless_whole(errors, checked)
+        exit_unless_whole(errors + len(unreadable), checked)
 
 
 def _collect_md_files(paths: list[Path]) -> list[Path]:

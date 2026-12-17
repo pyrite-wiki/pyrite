@@ -224,15 +224,27 @@ def index_build(
 
     require_kb(config, kb_name, output_format="rich")
     with index_db_context(config) as db:
+        from .cli.index_commands import _could_not_reach, _print_unreadable_folders
+
         kb_svc = KBService(config, db)
+        reports: list[dict] = []
 
         if kb_name:
-            count = kb_svc.index_kb(kb_name)
+            report: dict = {}
+            count = kb_svc.index_kb(kb_name, report=report)
+            reports.append(report)
+            total = count
             console.print(f"[green]Indexed {count} entries from {kb_name}[/green]")
         else:
-            results = kb_svc.build_index()
+            results = kb_svc.build_index(reports=reports)
             total = sum(results.values())
             console.print(f"[green]Indexed {total} entries across {len(results)} KBs[/green]")
+
+        could_not_reach = 0
+        for report in reports:
+            _print_unreadable_folders(report, out=console)
+            could_not_reach += _could_not_reach(report)
+        exit_unless_whole(could_not_reach, total)
 
 
 @index_app.command("sync")

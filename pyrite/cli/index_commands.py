@@ -1281,8 +1281,13 @@ def index_reconcile(
             highlight=False,
         )
 
+    if result.unreadable_folders:
+        _print_unreadable_folders(
+            {"unreadable_folders": result.unreadable_folders}, indent="", out=console
+        )
+
     if not result.moves:
-        if not result.errors and not result.kept:
+        if not result.errors and not result.kept and not result.unreadable_folders:
             console.print("[green]All templated subdirectories match.[/green]")
         else:
             parts = []
@@ -1293,8 +1298,10 @@ def index_reconcile(
                 )
             if result.errors:
                 parts.append(f"{len(result.errors)} entry path(s) could not be checked")
+            if result.unreadable_folders:
+                parts.append(f"{len(result.unreadable_folders)} folder(s) could not be listed")
             console.print(markup_line("[yellow]No moves planned; {}.[/yellow]", "; ".join(parts)))
-        if result.errors or result.kept:
+        if result.errors or result.kept or result.unreadable_folders:
             # Not everything asked for was done: a file stays misplaced
             # (#1262), or a path could not be checked.
             raise typer.Exit(PARTIAL_EXIT)
@@ -1319,7 +1326,7 @@ def index_reconcile(
 
     if not apply:
         console.print("\n[yellow]Dry run. Use --apply to execute moves.[/yellow]")
-        if result.errors or result.kept:
+        if result.errors or result.kept or result.unreadable_folders:
             raise typer.Exit(PARTIAL_EXIT)
         return
 
@@ -1331,7 +1338,10 @@ def index_reconcile(
     console.print("The index was updated for successfully moved files.")
     # Moves that failed, and files kept in place for a link, were reported
     # above; some moved, some did not.
-    exit_unless_whole(len(result.errors) + len(result.kept), result.moved)
+    exit_unless_whole(
+        len(result.errors) + len(result.kept) + len(result.unreadable_folders),
+        result.moved,
+    )
 
 
 @index_app.command("jobs")

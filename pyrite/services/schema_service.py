@@ -7,6 +7,7 @@ from typing import Any
 from pyrite.config import KBConfig, PyriteConfig
 from pyrite.exceptions import KBNotFoundError, ValidationError, outside_text
 from pyrite.schema.reserved import RESERVED_FIELD_NAMES, reserved_field_error_message
+from pyrite.utils.kb_files import KBFilesUnreadableError
 from pyrite.utils.yaml import read_kb_yaml
 
 
@@ -236,10 +237,11 @@ class SchemaService:
         checked = 0
         migrated = 0
         errors: list[dict[str, str]] = []
+        unreadable_folders: list[str] = []
         load_plugin_migrations()
         registry = get_migration_registry()
 
-        for file_path in repo.list_files():
+        for file_path in repo.list_files(unreadable=unreadable_folders):
             try:
                 # Inside the KB (``_read_inside``): a link out of it, or a hard
                 # link, is an OUTSIDE_KB_ROOT error here, and nothing it holds
@@ -299,4 +301,8 @@ class SchemaService:
             "checked": checked,
             "migrated": migrated,
             "errors": errors,
+            "unreadable_folders": [
+                {"kb": kb_name, "path": folder, "error": KBFilesUnreadableError.MESSAGE}
+                for folder in sorted(unreadable_folders)
+            ],
         }

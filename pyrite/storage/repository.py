@@ -41,7 +41,12 @@ from ..schema import CORE_TYPES, expand_subdirectory_template
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT
 from ..utils.frontmatter import Frontmatter, describe, split_frontmatter
-from ..utils.kb_files import KBFileReadOutsideRootError, KBFiles, KBPresenceUnknownError
+from ..utils.kb_files import (
+    KBFileReadOutsideRootError,
+    KBFiles,
+    KBFilesUnreadableError,
+    KBPresenceUnknownError,
+)
 from ..utils.yaml import load_yaml
 from . import entry_paths
 from .entry_writer import (
@@ -1553,9 +1558,10 @@ class KBRepository:
         rewrites: list[tuple[Path, bytes, _Rewrite]] = []  # (path, bytes read, rewrite)
         skipped: dict[str, str] = {}  # relative path -> reason
         partial: dict[str, str] = {}
+        unreadable: list[str] = []
 
         if update_links:
-            for md_file in self.list_files():
+            for md_file in self.list_files(unreadable=unreadable):
                 # The source file itself gets its own write below; don't
                 # pre-count its body or double-write.
                 if md_file.resolve() == src.resolve():
@@ -1590,6 +1596,7 @@ class KBRepository:
                 links_rewritten=sum(r.count for _p, _raw, r in rewrites),
                 skipped=skipped,
                 partial=partial,
+                unreadable=unreadable,
                 dry_run=True,
             )
             plan["file_path"] = self._rel(src)
@@ -1649,11 +1656,12 @@ class KBRepository:
             links_rewritten=links_rewritten,
             skipped=skipped,
             partial=partial,
+            unreadable=unreadable,
             dry_run=False,
         )
 
-    @staticmethod
     def _rename_result(
+        self,
         old_id: str,
         new_id: str,
         *,
@@ -1661,6 +1669,7 @@ class KBRepository:
         links_rewritten: int,
         skipped: dict[str, str],
         partial: dict[str, str],
+        unreadable: list[str] | None = None,
         dry_run: bool,
     ) -> dict:
         return {
@@ -1671,6 +1680,10 @@ class KBRepository:
             "links_rewritten": links_rewritten,
             "files_skipped": [{"path": p, "reason": r} for p, r in skipped.items()],
             "files_partial": [{"path": p, "reason": r} for p, r in partial.items()],
+            "unreadable_folders": [
+                {"kb": self.name, "path": folder, "error": KBFilesUnreadableError.MESSAGE}
+                for folder in sorted(unreadable or ())
+            ],
             "dry_run": dry_run,
         }
 
@@ -1727,10 +1740,10 @@ class KBRepository:
             f"({_REWRITE_ATTEMPTS} attempts); nothing more was written to it",
         )
 
-    def list_files(self) -> Iterator[Path]:
+    def list_files(self, unreadable: list[str] | None = None) -> Iterator[Path]:
         """Iterate over all markdown entry files in the KB: not an alias
         (``alias_target``), so each real file is listed once."""
-        for md_file, target in self.walk_files():
+        for md_file, target in self.walk_files(unreadable=unreadable):
             if target is None:
                 yield md_file
 
@@ -1955,11 +1968,11 @@ class KBRepository:
         entry.file_path = file_path
         return entry
 
-    def list_entries(self) -> Iterator[tuple[Entry, Path]]:
+    def list_entries(self, unreadable: list[str] | None = None) -> Iterator[tuple[Entry, Path]]:
         """Iterate over all entries in the KB. What is not a regular file (a
         FIFO, whose open blocks for a writer that never comes; a directory
         named ``*.md``) is skipped, as the reconcile skips it (#972 round 1)."""
-        for file_path in self.list_files():
+        for file_path in self.list_files(unreadable=unreadable):
             if not _is_regular_file(file_path):
                 logger.warning("Skipping %s: not a regular file", file_path)
                 continue
@@ -1973,7 +1986,7 @@ class KBRepository:
                 continue
 
         # Discover __collection.yaml files
-        for yaml_file in self.list_collection_files():
+        for yaml_file in self.list_collection_files(unreadable=unreadable):
             try:
                 entry = self._load_collection(yaml_file)
                 entry.kb_name = self.name
