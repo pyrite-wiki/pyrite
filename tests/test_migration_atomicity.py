@@ -179,6 +179,60 @@ def test_rollback_commits_in_explicit_autocommit_modes(conn, monkeypatch, autoco
             assert other.execute("SELECT version FROM schema_version").fetchall() == []
 
 
+@pytest.mark.skipif(
+    not hasattr(sqlite3.Connection, "autocommit"), reason="autocommit modes require Python 3.12"
+)
+@pytest.mark.parametrize("autocommit", [True, False])
+def test_apply_migration_commits_and_rolls_back_in_explicit_autocommit_modes(
+    tmp_path, monkeypatch, autocommit
+):
+    first = Migration(
+        version=FAKE_VERSION,
+        description="first table",
+        up="CREATE TABLE fake_first (x INTEGER);",
+        down="DROP TABLE fake_first;",
+    )
+    second = Migration(
+        version=FAKE_VERSION + 1,
+        description="second table",
+        up="CREATE TABLE fake_second (y INTEGER);",
+        down="DROP TABLE fake_second;",
+    )
+    failing = Migration(
+        version=FAKE_VERSION + 2,
+        description="fails mid-migration",
+        up="CREATE TABLE fake_partial (z INTEGER); CREATE TABLE fake_partial (z INTEGER);",
+        down="",
+    )
+    monkeypatch.setattr(migrations, "MIGRATIONS", [first, second])
+    path = tmp_path / f"autocommit_{autocommit}.db"
+
+    with closing(sqlite3.connect(path, autocommit=autocommit)) as direct:  # py311-ok
+        manager = MigrationManager(direct)
+        applied = manager.migrate(target_version=FAKE_VERSION + 1)
+        assert [m.version for m in applied] == [FAKE_VERSION, FAKE_VERSION + 1]
+        assert direct.in_transaction is (not autocommit)
+
+        with closing(sqlite3.connect(path)) as other:
+            assert {"fake_first", "fake_second"} <= _tables(other)
+            versions = [
+                row[0]
+                for row in other.execute(
+                    "SELECT version FROM schema_version ORDER BY version"
+                ).fetchall()
+            ]
+            assert versions == [FAKE_VERSION, FAKE_VERSION + 1]
+
+        with pytest.raises(MigrationError) as excinfo:
+            manager._apply_migration(failing)
+        assert excinfo.value.version == FAKE_VERSION + 2
+        assert direct.in_transaction is (not autocommit)
+        assert "fake_partial" not in _tables(direct)
+
+        with closing(sqlite3.connect(path)) as other:
+            assert "fake_partial" not in _tables(other)
+
+
 def test_split_statements_keeps_trigger_bodies_and_drops_comment_only_tail():
     script = """
     CREATE TABLE t (x TEXT DEFAULT 'a;b');

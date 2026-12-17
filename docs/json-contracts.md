@@ -2208,6 +2208,14 @@ decision 8a). Pyrite reads such a file partially and writes it not at all.
   the top level and from `metadata`.
 - **A refusal no field explains** (a `title` that is a list, a key the loader
   requires) answers `ENTRY_UNREADABLE`, never "not found".
+- **Batch reads** (REST `POST /api/entries/batch`, MCP `kb_batch_read`, and CLI
+  `pyrite batch-read`) report any requested ID whose file exists on disk but
+  does not load as its declared type (`ENTRY_UNREADABLE`) or whose frontmatter
+  cannot be modelled (`VALIDATION_FAILED`) under `unreadable` instead of
+  `not_found`, as `{"entry_id", "kb_name", "code", "message"}` (#1854).
+  The `unreadable` key is present only when non-empty; a truly absent ID and an
+  ID in a KB the caller may not read both stay in `not_found`. CLI `batch-read`
+  counts unreadable IDs as failed (exit 3 on partial, exit 1 when none loaded).
 - Lists, search and counts have no row for the file; `pyrite index sync` and
   `pyrite index health` list it as malformed, with its path and the loader's
   message.
@@ -2558,6 +2566,12 @@ chunk; stop once `body_offset + body_chunk_size >= body_length`.
 The four keys survive a `fields` projection that kept `body`: a bounded
 body always arrives with the means to tell it was bounded (ADR-0034 rule
 2). A projection that excluded `body` carries none of them.
+
+A **preview row** is not a chunk. A row that carries `body_preview` instead of
+`body` (the related entries `sw context-for-item` returns) gains only
+`body_truncated` and `body_length` when the preview was shortened. The preview
+always starts at offset 0 and is not a place to continue from: read the whole
+body with `kb_get`, or `kb_read_body` from offset 0.
 
 ### `body_chunk_size: 0` in a multi-entry read
 
@@ -2912,8 +2926,10 @@ named rather than dropped:
   (1 when none did). A sync that runs in the foreground (REST
   `POST /api/index/sync` with `wait=true`, MCP `kb_index_sync` without
   `background`) names it the same way, in the result's `unreadable_kbs` list.
-  A background sync job keeps the rows too, and its job result does not yet
-  name the KB; `pyrite index health` does. A sync, rebuild or reindex of that
+  A background sync job keeps the rows too and names each skipped KB in its job
+  result's `unreadable_kbs` list (`{kb, error, error_code}`), as REST
+  `GET /api/index/jobs/{job_id}` and MCP `kb_index_job_status` return it (`[]`
+  when none were skipped). A sync, rebuild or reindex of that
   one KB answers `KB_UNREADABLE` and changes nothing. `pyrite index build`
   skips it, names it, and exits 3 or 1 the same way.
 - Every operation that needs its files answers `KB_UNREADABLE`.
@@ -3049,8 +3065,9 @@ not parse still loses its row, as before.
   walk lists nothing there), and the KB's root, which is "A KB whose files
   cannot be read".
 - **Limit:** only the outermost of nested folders it could not list can be
-  named. A background sync job keeps the rows but does not yet name the
-  folders in its job result (#1548); `pyrite index health` does.
+  named. A background sync job keeps the rows and reports `unreadable_folders`
+  and `unreadable_files` as integer counts in its job result (never server
+  paths); `pyrite index health` names each folder and file locally.
 
 ## `index sync --confirm`: is each named entry indexed and searchable?
 
