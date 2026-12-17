@@ -59,10 +59,11 @@ explicit, reversible conversion.
 Proposed 2026-12-17, for the maintainer's review, and revised the same day
 around the maintainer's correction (below). It changes no existing KB: every
 KB Pyrite reads today is a format-1 KB without edits. The decisions taken on
-the proposal are written into the text and listed in "Decisions recorded on
-the proposal". Where this ADR pulls against an accepted ADR or merged
-behaviour, "Decisions for the maintainer" lists the conflict, the options and
-a recommendation; nothing in that section is decided by this text.
+the proposal, including how each conflict with an accepted ADR or merged
+behaviour is resolved (answered "as recommended" on 2026-12-17), are written
+into the text and listed in "Decisions recorded on the proposal". Acceptance
+of the ADR as a whole is the maintainer's; the rollout is #2569 (read),
+#2570 (writers) and #2571 (conversion).
 
 ## Context
 
@@ -185,7 +186,7 @@ departures listed there); the spec page restates it and the suite pins it.
 | Title, summary, tags, aliases | `title`, `summary`, `tags`, `aliases` |
 | Typed links to other entries | `links:`, a list of `{target, relation, kb?, note?}`; and body wikilinks `[[id]]`, `[[kb:id]]`, `![[id]]` |
 | Sources the text cites | `sources:`, a list of mappings (keys in the spec page; unknown keys are kept) |
-| What the text asserts, and published corrections | `claims:` (each claim's assertion and its span) and `corrections:` (ADR-0047; the split of their check records is "Decisions for the maintainer", item 5) |
+| What the text asserts, and published corrections | `claims:` (each claim's assertion and its span) and `corrections:` (ADR-0047; their check records are metadata, recorded decision 12) |
 | The fields a person sets | `status` and the type's other declared fields that are not declared metadata |
 | Any key the author added | top-level keys, as written |
 
@@ -253,12 +254,12 @@ format version (decision 7) and is not proposed. Moving a declared
 ### 3a. Declaring metadata, and the rollout
 
 1. **Declaration.** Core declares the metadata fields its own automation
-   writes (the defaults; the list is the task protocol's bookkeeping, review
-   and QA records, claim-check results and timestamps, settled by "Decisions
-   for the maintainer"). A plugin declares its own through the same schema
+   writes (the defaults: the task protocol's bookkeeping, review and QA
+   records, claim-check results and timestamps, as recorded decisions 8 to 14
+   settle them). A plugin declares its own through the same schema
    merge as its fields (`get_field_schemas()`). `kb.yaml` declares per type,
-   under a key of its own (working name `metadata_fields`, chosen so it is not
-   confused with the `metadata:` spelling of ADR-0051), and may add a name or
+   under its own key, `metadata_fields` (not to be confused with the
+   `metadata:` spelling of ADR-0051; #2568's bounded reads use the same key), and may add a name or
    take a default back into the file (a KB whose site build reads `updated_at`
    as a page date keeps it there). A reader learns from `kb.yaml` and the
    defaults alone which fields are metadata.
@@ -277,23 +278,23 @@ format version (decision 7) and is not proposed. Moving a declared
    1. **Read support.** The spec and shared vectors for `.kb/` (naming,
       envelope, append-only rules). Pyrite reads `.kb/` metadata, returns it
       under its own key (3.6), rebuilds the index from it, and works with it
-      absent. No writer changes.
+      absent. No writer changes. #2569.
    2. **Pyrite's own writers.** New metadata from Pyrite's automation is
       written under `.kb/`, for every entry whose file does not already carry
       the key (3a.3). This needs the ADR-0041 decision-5 amendment
-      ("Decisions for the maintainer", item 2).
+      (recorded decision 9). #2570.
    3. **Conversion of existing data.** One command moves the declared
       metadata fields out of entry files into `.kb/`, per field, in its own
       commit, reporting per field what moved; a conversion with nothing
       declared changes no file. Its inverse writes them back. "Move, then
       inline" returns every file to an equal parsed value, and that round
-      trip is a conformance case. It is never run by an upgrade.
+      trip is a conformance case. It is never run by an upgrade. #2571.
 6. **Every conforming tool rebuilds the same value.** Two tools asked for the
    same entry's metadata return equal values; the vectors are the test.
 7. **`.kb/` has its own layout version**, separate from the format version,
    recorded inside `.kb/`. A tool that meets a layout version it does not know
-   reads content as usual, writes no metadata, and says so. Content is never
-   refused because of metadata ("Decisions for the maintainer", item 8).
+   reads content as usual, reads and writes no metadata, and says so. Content
+   is never refused because of metadata (recorded decision 15).
 
 ### 4. Ids are stable
 
@@ -492,131 +493,73 @@ Taken by the maintainer on 2026-12-17 and written into the decisions above:
 7. **The suite** lives in `conformance/` in this repository, with no Pyrite
    dependency (decision 8.6).
 
-Left open, for its own ticket: a bounded read may omit declared metadata
-unless asked (ADR-0034). Once metadata is under `.kb/` this is the default
-shape of a read (3.6), so the ticket shrinks to the legacy keys still in
-frontmatter.
-
-## Decisions for the maintainer
-
-Each item is an accepted ADR, a proposed ADR or merged behaviour that writes
-automation data into the entry file, or a rule that forbids the sidecar. Line
+Recorded 2026-12-17, the maintainer answering "as recommended" on each
+conflict with an accepted ADR, a proposed ADR or merged behaviour. Line
 numbers were read on `dev` at `4c0f57c3`.
 
-1. **Review records: ADR-0029's amendment of 2026-12-14, "reviews are in the
-   files", and #2373.** The amendment puts a software-kb review into the
-   reviewed item's frontmatter as a `reviews` list
-   (`kb/adrs/0029-libraries-kb-lifecycles-and-runtime-state.md:276-305`); the
-   build is open as #2474. #2373 (decided 2026-12-15) keeps core QA reviews
-   out of the reviewed entry, as one entry file per review, because a QA
-   review stores the reviewed file's blob hash and a review written into that
-   file would make itself stale. Today both live only as rows
-   (`pyrite/storage/errors.py:42-46`, `INDEX_ONLY_STATE`; software-kb
-   `plugin.py:2042`, `:2755`). Options:
-   - **(a) Review records are metadata beside the file**, under
-     `.kb/records/`, for both software-kb and core QA reviews. A team that
-     wants reviews versioned and shared commits `.kb/records/` (the typical
-     case); a team that does not, ignores it.
-   - **(b) A short review status stays in the file; the record goes beside
-     it.** For example `review: approved` in frontmatter, with reviewer,
-     feedback and hash under `.kb/records/`.
-   - **(c) Keep the amendment as it is**: `reviews` in frontmatter for
-     software-kb items; QA reviews as entries per #2373.
-
-   **Recommendation: (a).** The amendment's aim, that a review survives a
-   clone, holds under (a) whenever the sidecar is committed, and committing it
-   is the owner's one-line choice. The short status (b) asks for already
-   exists: a review verdict moves the item's own `status` field (`done`,
-   `in_progress`), which is content and stays in the file, so a second key
-   would duplicate it. (a) also removes #2373's hash problem, since writing a
-   review no longer changes the reviewed file, and keeps review records out of
-   entry lists and search without a type filter. Cost: #2474 is reworked to
-   write under `.kb/records/` (after phase 1); #2373's "one file per review"
-   moves from the entry tree to `.kb/records/`; and a verdict becomes two
-   files in one commit (the status change in the entry, judged by the
-   compare-and-set, and the record beside it), so the record is written only
-   after the compare-and-set is won. (c) keeps the bloat this ADR exists to
-   stop, on exactly the long-lived items that go through many review rounds.
-
-2. **ADR-0041 decision 5 and `kb/design.md` principle 5.** "Pyrite keeps no
-   record outside a file of what is in it or who wrote it. No sidecar"
-   (`kb/adrs/0041-a-kb-is-files-any-tool-can-use-pyrite-is-additive.md:103-105`;
-   `kb/design.md:47-50`). Phase 2 contradicts it. Options: amend both with a
-   dated note ("no record outside a file of *what is in it*; records *about*
-   it live under `.kb/`, never the only copy of content, and the index is
-   never the tiebreaker"); or keep them and stop at phase 1 (Pyrite reads
-   other tools' metadata but writes none). **Recommendation: amend**, in the
-   same pull request that accepts this ADR. The principle's purpose (no hidden
-   tiebreaker, nothing lost on a rebuild from the files) is kept by the
-   invariant of decision 1.
-
-3. **The task protocol's bookkeeping** (merged behaviour):
-   - `status_change_log`, appended on every transition
-     (`pyrite/services/task_service.py:317`, `:1776-1792`; model
-     `pyrite/models/task.py:576`, `:629-630`);
-   - `agent_context` and `evidence`, merged on every checkpoint
-     (`task_service.py:1495-1509`) and on `link_qa_assessment`
-     (`task_service.py:1566`);
-   - `assigned_at` (`pyrite/models/protocols.py:22-30`);
-   - a `## Checkpoint <timestamp>` section appended to the **body**
-     (`task_service.py:1486-1493`).
-
-   **Recommendation:** all are metadata in core's defaults and move in phase
-   2: `status_change_log`, `evidence` and checkpoint text to `.kb/records/`;
-   `agent_context` and `assigned_at` to `.kb/state/`. Existing tasks keep
-   theirs in the file until converted (3a.3).
-
-4. **Claims and leases: `assignee` and `status`.** `claim_entry`
-   (`pyrite/services/kb_service.py:5021`) writes `status` and `assignee` into
-   the file, and "the file decides": the compare-and-set is judged on the
-   file's bytes, which is how two clones see one claim through git. Options:
-   (i) `status` and `assignee` stay in the file (`status` is a field a person
-   sets and a reader filters on; `assignee` is the holder another tool must
-   honour), and only lease bookkeeping (`assigned_at`, any expiry) goes to
-   `.kb/state/`; (ii) the whole lease moves to `.kb/state/`, which needs its
-   own compare-and-set over a sidecar and does not travel when that directory
-   is ignored (ADR-0029's state registry, #1487). **Recommendation: (i)** now;
-   revisit with #1487.
-
-5. **Claim-check records: ADR-0047 (proposed).** Each claim carries `outcome`,
-   `checked` and `read`; each correction `found_by` and `verified_by`, in
-   frontmatter (`kb/adrs/0047-claims-are-content-pyrite-checks-them-deterministically-verifiers-are-callers.md:57-73`).
-   **Recommendation:** amend ADR-0047 before it is accepted: a claim's
-   assertion (`id`, `type`, `value`, `qualifier`, `span`, `url`) and a
-   correction's published text (`date`, `was`, `now`, `why`) are content;
-   `outcome`, `checked`, `read`, `found_by` and `verified_by` are metadata,
-   kept under `.kb/records/` keyed by entry and claim id. KBs that carry them
-   in frontmatter today keep them there until converted.
-
-6. **QA assessments are written as entries.** `assess_entry` creates a
-   `qa_assessment` entry per check (`pyrite/services/qa_service.py:758-826`;
-   `pyrite/models/core_types.py:328`), and renderers and exports filter them
-   back out (`pyrite/renderers/quartz.py:179`,
-   `pyrite/cli/export_commands.py:335`). They do not bloat the assessed file,
-   but they are machine records in the content tree. **Recommendation:** new
-   assessments go to `.kb/records/` in phase 2, read alongside existing
-   `qa_assessment` entries; existing ones move only by conversion.
-
-7. **Timestamps: `created_at`, `updated_at`** (`pyrite/models/base.py:77-88`;
-   stamped by `pyrite/storage/entry_writer.py:101`, `updated_at_stamp`;
-   ADR-0042 decision 7). Pyrite already stamps them only where the file
-   carries the key and never adds them. **Recommendation:** core declares
-   them metadata; where a file carries one it stays and is stamped there as
-   today (a site generator may read it as a page date), and where it does not,
-   Pyrite records nothing new and derives the time from git (principle 4).
-   ADR-0042 decision 7 needs no change.
-
-8. **The `.kb/` layout version and the declaration key's name.**
-   **Recommendation:** a layout version inside `.kb/`, separate from the
-   format version, with an unknown layout read as "content only, no metadata
-   writes" (3a.7), so that metadata never blocks a content read; and
-   `metadata_fields` as the working key name, which a reader cannot confuse
-   with ADR-0051's `metadata:`.
+8. **Review records are metadata under `.kb/records/`**, for software-kb and
+   core QA reviews alike. This supersedes the in-file `reviews` list of
+   ADR-0029's 2026-12-14 amendment
+   (`kb/adrs/0029-libraries-kb-lifecycles-and-runtime-state.md:276-305`), and
+   #2373's one entry file per review (decided 2026-12-15); ADR-0029 gets a
+   dated note. The amendment's aim, a review that survives a clone, holds
+   whenever `.kb/records/` is committed, which a team that wants reviews
+   versioned does. The in-file status a reader sees is the item's own
+   `status`, which a verdict moves and which stays content. Writing a review
+   no longer changes the reviewed file, which removes #2373's stale-hash
+   problem. A verdict is two files in one commit: the status change, judged
+   by the compare-and-set, then the record, written only after the
+   compare-and-set is won. #2474 is reworked against #2570. Rejected: a second
+   short review key in frontmatter (it duplicates `status`), and keeping the
+   amendment (the bloat this ADR exists to stop).
+9. **ADR-0041 decision 5 and `kb/design.md` principle 5 are amended** in the
+   pull request that accepts this ADR, with a dated note: Pyrite keeps no
+   record outside a file of *what is in it*; records *about* it live under
+   `.kb/`, never the only copy of content, and the index is never the
+   tiebreaker (`kb/adrs/0041-a-kb-is-files-any-tool-can-use-pyrite-is-additive.md:103-105`;
+   `kb/design.md:47-50`). Phase 2 waits for it.
+10. **The task protocol's bookkeeping is metadata and moves in phase 2**
+    (#2570): `status_change_log` (`pyrite/services/task_service.py:317`,
+    `:1776-1792`), `evidence` (`:1506-1509`, `:1566`) and checkpoint text,
+    today appended to the body (`:1486-1493`), to `.kb/records/`;
+    `agent_context` (`:1495-1505`) and `assigned_at`
+    (`pyrite/models/protocols.py:22-30`) to `.kb/state/`. Existing tasks keep
+    theirs in the file until converted (3a.3).
+11. **`status` and `assignee` stay in the file; only lease bookkeeping
+    moves.** `claim_entry` (`pyrite/services/kb_service.py:5021`) judges its
+    compare-and-set on the file's bytes, which is how two clones see one claim
+    through git. Lease bookkeeping (`assigned_at`, any expiry) goes to
+    `.kb/state/`. Moving the lease itself waits for ADR-0029's state registry
+    (#1487).
+12. **ADR-0047 is amended before its acceptance.** A claim's assertion (`id`,
+    `type`, `value`, `qualifier`, `span`, `url`) and a correction's published
+    text (`date`, `was`, `now`, `why`) are content. `outcome`, `checked`,
+    `read`, `found_by` and `verified_by` are metadata under `.kb/records/`,
+    keyed by entry and claim id
+    (`kb/adrs/0047-claims-are-content-pyrite-checks-them-deterministically-verifiers-are-callers.md:57-73`).
+    KBs that carry them in frontmatter keep them there until converted.
+13. **New QA assessments go to `.kb/records/`** in phase 2, not into new
+    `qa_assessment` entries (`pyrite/services/qa_service.py:758-826`;
+    `pyrite/models/core_types.py:328`). Existing `qa_assessment` entries are
+    still read, and move only by conversion.
+14. **Timestamps stay where present; nothing new is recorded.** Core declares
+    `created_at` and `updated_at` metadata. Where a file carries one, it stays
+    and is stamped there as today (`pyrite/storage/entry_writer.py:101`;
+    ADR-0042 decision 7, unchanged); where it does not, Pyrite records nothing
+    and derives the time from git (principle 4).
+15. **`.kb/` has its own layout version**, separate from the format version.
+    An unknown layout is read as content only, with no metadata read or
+    written (3a.7). The declaration key is `metadata_fields`.
 
 Already consistent, no decision needed: the URL checker's results are in a
 cache file (`url_checker.py:270-300`); the software-kb `work_log` type
 (`pyrite/cli/init_command.py:213`) is a session note a person writes, its own
 entry, and stays content.
+
+Bounded reads (ADR-0034) of declared metadata are #2568, which uses the same
+`metadata_fields` declaration. Once metadata is under `.kb/` an omitted
+metadata key is the default shape of a bounded read (3.6), so #2568 matters
+most for the legacy keys still in frontmatter.
 
 ## Acceptance
 
@@ -665,8 +608,12 @@ Written as the passage the docs will carry; its claims are the suite's levels.
 - **Versioning records is the owner's git choice**, and Pyrite must be correct
   for both answers. Every reader of metadata tolerates its absence.
 - **Pyrite becomes a writer of files beside entries.** That needs the
-  ADR-0041 decision-5 amendment and settles the review-records conflict
-  ("Decisions for the maintainer").
+  ADR-0041 decision-5 amendment, which travels with this ADR's acceptance
+  (recorded decision 9), and moves review records out of frontmatter
+  (recorded decision 8).
+- **Accepted and open work changes course:** ADR-0029's 2026-12-14 amendment
+  gets a dated note, #2474 is reworked against #2570, #2373's placement moves
+  to `.kb/records/`, and ADR-0047 is amended before its acceptance.
 - **One behaviour change in Pyrite now:** a top-level `version:` above 1 in
   `kb.yaml` is refused where it is ignored today. It warns in 0.27.2, naming
   0.28 as the release that refuses.
