@@ -2489,7 +2489,8 @@ when that text is the number's own `repr` (`7.50` and `0.10` stay text). Any
 other text (`"007"`, `"+7"`, `"-0"`, `"1e3"`, `high`) reads as that text. A task's `priority` is declared a number, and its column holds
 the task model's integer (`coerce_task_priority`: a word on the 1 to 10
 scale, any other non-integer the default 5), so every spelling of it reads
-as that integer and `task_list` and `kb_get` agree. A field declared a
+as that integer in index rows and `task_list` (which are derived), while
+`kb_get` and single-entry reads return the file's own value (#2376). A field declared a
 `checkbox` reads the stored `1`, `0`, `true` or `false` as a boolean. Every
 other field, and one the type does not declare, reads as text. Every backend
 stores a float in an indexed TEXT column as the text the current YAML loader
@@ -2508,29 +2509,12 @@ file's bytes unchanged (the write compares the same loader text, so echoing
 every declared `number`: the cases below still rewrite the file. A field the
 type does not declare is not covered by it.
 
-What a caller reads, sent back as that one field (MCP `kb_update`,
-`pyrite update -f`, REST PATCH), leaves the file as it was, except in
-these cases. REST PUT takes no column field, so it has none. A read never
-writes anything.
-
-- A quoted plain number in a field declared a number: `priority: "7"`
-  reads 7 (and `"-7"` reads -7), and writing that number back stores it
-  without the quotes (`priority: 7`). `qa validate` reports the text (`number_as_text`), saying what
-  Pyrite reads it as.
-- A task's `priority` spelled as anything but a plain whole number
-  (`high`, `P1`, `"007"`, `"+7"`, `"1e1"`): it reads as the model's integer
-  (7, 5, 7, 7, 10), and writing that back stores the integer in place of
-  the file's spelling. `qa validate` reports the file's value
-  (`task_priority`, or `number_as_text` for numeric text).
-- A quoted `"true"`, `"false"`, `"1"` or `"0"` in a field declared a
-  checkbox: it reads as a boolean, and writing that back stores `true` or
-  `false`.
-- An unquoted `1` or `0` in a field declared a checkbox: it reads as a
-  boolean, and writing that back stores `true` or `false` (on earlier
-  releases it was stored as the quoted text `"1"` or `"0"`).
-- A YAML boolean in a field declared a number: `priority: true` reads 1
-  (and `false` reads 0), and writing that back stores the number
-  (`priority: 1`; earlier releases stored the quoted text `"1"`).
+What a caller reads from a single-entry read (`kb_get`, `pyrite get`,
+`pyrite-read get`, REST `GET /api/entries/{id}`), sent back as that one
+field (MCP `kb_update`, `pyrite update -f`, REST PATCH), leaves the file as
+it was (#2376, #1696): for every key the file carries, the single read
+returns the file's parsed YAML value (JSON-safe). REST PUT takes no column
+field. A read never writes anything.
 
 The `events` list from `pyrite timeline --format json`, `pyrite-read timeline
 --format json`, `kb_timeline`, and `GET /api/timeline` contains dated entries

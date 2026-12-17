@@ -705,7 +705,22 @@ def test_on_a_fresh_index_the_file_read_equals_the_row(tmp_path):
             # key the read spells at its own name with the same value (a
             # declared field); the row, the storage dict, keeps the whole bag.
             read_bag, row_bag = got.pop("metadata"), dict(row["metadata"])
-            assert got == {k: v for k, v in row.items() if k != "metadata"}, entry_id
+            if entry_id in ("typed", "int-priority", "scalars", "unquoted"):
+                # #2376: single-entry read returns the file's parsed YAML values
+                # for keys the file carries, while the index row holds the
+                # column/model casts.
+                file_shaped = {
+                    "typed": {"status": True, "priority": 2.5, "end_date": False},
+                    "int-priority": {"assignee": 7},
+                    "scalars": {"importance": True},
+                    "unquoted": {"importance": 7.9},
+                }[entry_id]
+                for k, expected_val in file_shaped.items():
+                    assert got.pop(k) == expected_val and type(expected_val) is type(expected_val)
+                row_cmp = {k: v for k, v in row.items() if k != "metadata" and k not in file_shaped}
+                assert got == row_cmp, entry_id
+            else:
+                assert got == {k: v for k, v in row.items() if k != "metadata"}, entry_id
             for key, value in row_bag.items():
                 if key in read_bag:
                     assert read_bag[key] == value, (entry_id, key)

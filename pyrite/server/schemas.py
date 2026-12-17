@@ -267,7 +267,7 @@ class EntryResponse(BaseModel):
     body: str | None = None
     summary: str | None = None
     date: ColumnValue = None
-    importance: int | None = None
+    importance: ColumnValue = None
     status: ColumnValue = None
     # A list is a list: a column a file's type refused is left out of the reply
     # (ADR-0042 8a, ``get_entry``), never sent as null.
