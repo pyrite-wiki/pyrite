@@ -1494,7 +1494,11 @@ class KBService:
         files can hold an id; False stops at the names."""
         repo = KBRepository(kb_config)
         indexed = Path(row["file_path"]) if row else None
-        prefilter = not repo._migrations_apply()
+        # Set at the scan step, never before: ``_migrations_apply`` loads the
+        # KB's kb.yaml. The indexed and filename steps answer without it, so
+        # one KB's bad kb.yaml never stops a lookup that spans the KBs (they do
+        # not scan); a scan of that KB refuses it, as ``_files_holding`` does.
+        prefilter = True
 
         def candidates() -> Iterator[tuple[Path, bool]]:
             # Lazy: the indexed file is tried first, and the KB's directories
@@ -1513,6 +1517,8 @@ class KBService:
                     if c != indexed and repo._lexically_inside(c):
                         yield c, True
             if scan:
+                nonlocal prefilter
+                prefilter = not repo._migrations_apply()
                 missed = self._files_the_index_may_miss(repo)
                 for p in repo.list_files():
                     if p in missed and p not in tried:

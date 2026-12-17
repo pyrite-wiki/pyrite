@@ -586,3 +586,27 @@ def test_scoped_caller_conceals_unreadable_file_in_private_kb(make_world):
     res = world.mcp()._dispatch_tool("kb_get", {"entry_id": "bad-one"}, readable_kbs={"pub"})
     assert res.get("error_code") == "ENTRY_NOT_FOUND", res
     assert "bad-one.md" not in res.get("error", "")
+
+
+def test_one_kbs_bad_kb_yaml_does_not_stop_an_unqualified_get(make_world):
+    """The id lookup behind ``get`` reads a KB's ``kb.yaml`` only when it scans
+    that KB, never on the indexed-row and filename steps: an unqualified
+    ``get`` spans the KBs, and one KB's unloadable ``kb.yaml`` must not turn
+    its answer into ``KB_CONFIG_INVALID`` (the queue ejection of #2491;
+    ``tests/test_a_kb_yaml_answers_the_same_everywhere.py`` is the contract)."""
+    world = make_world(
+        {
+            "bad": {
+                "kb.yaml": b"name: bad\ndescription: caf\xe9\n",
+                "notes/b.md": GOOD_TEXT.replace("good-one", "in-bad"),
+            },
+            "good": {"notes/good-one.md": GOOD_TEXT},
+        }
+    )
+    exit_code, data, _stderr = _cli_json(world, "get", "good-one")
+    assert exit_code == 0, data
+    assert data["kb_name"] == "good", data
+
+    exit_code, data, _stderr = _cli_json(world, "get", "absent-everywhere")
+    assert exit_code == 1, data
+    assert data["error_code"] == "NOT_FOUND", data
