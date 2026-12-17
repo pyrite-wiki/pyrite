@@ -44,6 +44,31 @@ def _doc(tmp_path: Path, text: str) -> Path:
     return path
 
 
+class TestExpectText:
+    """`expect-text` asserts a phrase, not a bag of words (#2368)."""
+
+    def test_a_phrase_that_appears_together_passes(self, runner):
+        runner.assert_expect_text(
+            '"name": "itsdangerous"', "block", '{\n  "name": "itsdangerous"\n}'
+        )
+
+    def test_words_in_other_places_fail(self, runner):
+        output = '{"name": "click", "deps": ["itsdangerous"]}'
+        with pytest.raises(runner.TutorialError) as raised:
+            runner.assert_expect_text('"name": "itsdangerous"', "block", output)
+        assert '"name": "itsdangerous"' in str(raised.value)
+
+    def test_a_single_word_still_matches_anywhere(self, runner):
+        runner.assert_expect_text("itsdangerous", "block", "requires itsdangerous 2.2")
+
+    def test_the_error_names_the_block_and_the_output(self, runner):
+        with pytest.raises(runner.TutorialError) as raised:
+            runner.assert_expect_text("two words", "pyrite search zebra", "no such phrase")
+        message = str(raised.value)
+        assert "pyrite search zebra" in message
+        assert "no such phrase" in message
+
+
 class TestExtraction:
     def test_blocks_and_directives_come_back_in_document_order(self, runner, tmp_path):
         doc = _doc(
