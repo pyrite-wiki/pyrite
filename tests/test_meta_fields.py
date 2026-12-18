@@ -6,16 +6,9 @@ against it here, never against the ADR's Markdown. The `value_hash` vectors
 below carry hand-written canonical JSON, and the expected hash is `hashlib`
 over that text, so a case checks the code, not the other way round.
 
-These cases are this PR's unit tests of `value_hash` behaviour, not a second
-copy of the conformance vectors: #2597 owns `conformance/meta/hash/` (one
-file per vector). Each name starts `unit-` so it is never mistaken for, or
-"synced" with, the conformance vector of a similar name.
-
-TODO(#2604): once #2597 is on `dev`, run `value_hash` against
-`conformance/meta/hash/*.json`. Two of its vectors need more than this code
-has: `key-duplicate` expects `refuse: duplicate_key` (here the YAML loader
-refuses the file first, `test_a_duplicate_key_never_reaches_the_hash`), and
-the `entry-content*` vectors need an entry hash that does not exist yet.
+Every `conformance/meta/hash/*.json` vector is run against `value_hash` by
+`test_value_hash_agrees_with_every_conformance_vector` (#2604); the
+`unit-` cases below are what those vectors do not say.
 """
 
 from __future__ import annotations
@@ -61,106 +54,79 @@ def test_every_split_list_field_is_never_meta():
 
 # --- value_hash --------------------------------------------------------------
 
-#: ``(name, field, yaml, canonical JSON written by hand)``.
+HASH_VECTORS = ROOT / "conformance" / "meta" / "hash"
+#: Found by globbing, so a vector added later is run with no code change here.
+VECTOR_FILES = sorted(HASH_VECTORS.glob("*.json"))
+
+
+def _vector_answer(vector: dict) -> str:
+    """What Pyrite answers for one vector: a `sha256:` hash, or `refuse:<reason>`."""
+    inp = vector["input"]
+    try:
+        item = load_yaml(inp["yaml"])["value"]
+        return value_hash(inp.get("item_of", ""), item)
+    except UnhashableValueError as exc:
+        return f"refuse:{exc.reason}"
+    except Exception as exc:  # the YAML loader refuses a duplicate key before any value exists
+        if type(exc.__cause__).__name__ == "DuplicateKeyError":
+            return "refuse:duplicate_key"
+        raise
+
+
+def test_the_hash_vectors_are_found():
+    assert len(VECTOR_FILES) >= 40, "conformance/meta/hash/ is missing or emptied"
+
+
+@pytest.mark.parametrize("path", VECTOR_FILES, ids=[p.stem for p in VECTOR_FILES])
+def test_value_hash_agrees_with_every_conformance_vector(path):
+    """#2604: the shared vectors are the contract (ADR-0055 8.7); Pyrite's
+    `value_hash` must give each one's hash, or refuse for its reason class."""
+    vector = json.loads(path.read_text("utf-8"))
+    expected = vector["expected"]
+    if "entry" in vector["input"]:
+        pytest.skip("an entry's content hash is not built yet (ADR-0055 3.2 entry form)")
+    answer = _vector_answer(vector)
+    want = f"refuse:{expected['refuse']}" if "refuse" in expected else expected["value_hash"]
+    assert answer == want
+    # The write path's check names the same reason without raising.
+    reason = None if "refuse" not in expected else expected["refuse"]
+    if reason != "duplicate_key":  # the loader refused the file; there is no value to check
+        assert unhashable_reason(load_yaml(vector["input"]["yaml"])["value"]) == reason
+    for rel, equal in (("same_hash_as", True), ("differs_from", False)):
+        if rel in vector:
+            other = json.loads((HASH_VECTORS / f"{vector[rel]}.json").read_text("utf-8"))
+            if "entry" not in other["input"]:
+                assert (answer == _vector_answer(other)) is equal
+
+
+#: ``(name, field, yaml, canonical JSON written by hand)``: only what
+#: `conformance/meta/hash/` does not say. Every other former case here (ints,
+#: floats, booleans, dates, key order, escapes, split keys, the refusals) is a
+#: vector now and is dropped; the vectors run in
+#: `test_value_hash_agrees_with_every_conformance_vector`.
 HASHABLE = [
-    ("unit-int-leading-zero", "claims", "id: k1\nvalue: 012\n", '{"id":"k1","value":12}'),
-    ("unit-int-octal-hex", "claims", "id: k1\na: 0o7\nb: 0x1F\n", '{"a":7,"b":31,"id":"k1"}'),
-    ("unit-float-exponent", "claims", "id: k1\nvalue: 1e3\n", '{"id":"k1","value":1000}'),
-    ("unit-float-integral", "claims", "id: k1\nvalue: 1.0\n", '{"id":"k1","value":1}'),
-    ("unit-float-negative-zero", "claims", "id: k1\nvalue: -0.0\n", '{"id":"k1","value":0}'),
+    # No vector mixes 0.1 and 1.5e-7 (shortest round-trip, exponent spelling).
     (
         "unit-float-fraction",
         "claims",
         "id: k1\na: 0.1\nb: 1.5e-7\nc: 1e21\n",
         '{"a":0.1,"b":1.5e-7,"c":1e+21,"id":"k1"}',
     ),
-    ("unit-yes-is-a-string", "claims", "id: k1\nvalue: yes\n", '{"id":"k1","value":"yes"}'),
+    # `false` has no vector (bool-true only).
     (
         "unit-booleans-and-null",
         "claims",
         "id: k1\na: true\nb: false\nc: ~\nd:\n",
         '{"a":true,"b":false,"c":null,"d":null,"id":"k1"}',
     ),
-    ("unit-date", "claims", "id: k1\nwhen: 2026-12-01\n", '{"id":"k1","when":"2026-12-01"}'),
-    (
-        "unit-quoted-date-hashes-as-the-date",
-        "claims",
-        'id: k1\nwhen: "2026-12-01"\n',
-        '{"id":"k1","when":"2026-12-01"}',
-    ),
-    (
-        "unit-datetime-with-offset-is-utc",
-        "claims",
-        "id: k1\nat: 2026-12-01T10:00:00.500+02:00\n",
-        '{"at":"2026-12-01T08:00:00.5Z","id":"k1"}',
-    ),
-    (
-        "unit-utf16-key-order",
-        "claims",
-        'id: k1\n"\\uE000": a\n"\\U0001F600": b\n',
-        '{"id":"k1","😀":"b","\ue000":"a"}',
-    ),
-    (
-        "unit-string-escapes",
-        "claims",
-        'id: k1\nvalue: "a\\"b\\\\c\\nd\\u0001"\n',
-        '{"id":"k1","value":"a\\"b\\\\c\\nd\\u0001"}',
-    ),
+    # A mapping inside a list inside a mapping: no vector nests that deep.
     (
         "unit-nested",
         "claims",
         "id: k1\nvalue: {z: [1, two], a: null}\n",
         '{"id":"k1","value":{"a":null,"z":[1,"two"]}}',
     ),
-    (
-        "unit-claim-split-keys-left-out",
-        "claims",
-        'id: k1\ntype: number\nvalue: "7"\noutcome: verified\nchecked: "2026-12-01"\nread: true\nfound_by: a\nverified_by: b\n',
-        '{"id":"k1","type":"number","value":"7"}',
-    ),
-    (
-        "unit-claim-without-split-keys",
-        "claims",
-        'id: k1\ntype: number\nvalue: "7"\n',
-        '{"id":"k1","type":"number","value":"7"}',
-    ),
-    (
-        "unit-source-split-keys-left-out",
-        "sources",
-        "url: https://example.org/a\ntitle: A\nverified: true\nverified_date: 2026-12-01\nverified_by: b\narchive_url: https://archive.example/a\nconfidence: high\n",
-        '{"title":"A","url":"https://example.org/a"}',
-    ),
 ]
-
-#: ``(name, field, yaml, reason)``: no canonical JSON.
-REFUSED = [
-    ("unit-refused-inf", "claims", "id: k1\nvalue: .inf\n", "non_finite"),
-    ("unit-refused-nan", "claims", "id: k1\nvalue: .nan\n", "non_finite"),
-    ("unit-refused-big-int", "claims", "id: k1\nvalue: 9007199254740992\n", "integer_out_of_range"),
-    (
-        "unit-refused-naive-datetime",
-        "claims",
-        "id: k1\nat: 2026-12-01T10:00:00\n",
-        "datetime_without_offset",
-    ),
-    ("unit-refused-non-string-key", "claims", "id: k1\nvalue: {1: x}\n", "non_string_key"),
-]
-
-
-def test_cases_cover_the_issue_cases():
-    names = {c[0].removeprefix("unit-") for c in HASHABLE + REFUSED}
-    for needed in (
-        "int-leading-zero",
-        "float-exponent",
-        "float-integral",
-        "yes-is-a-string",
-        "date",
-        "utf16-key-order",
-        "refused-inf",
-        "claim-split-keys-left-out",
-        "claim-without-split-keys",
-    ):
-        assert needed in names
 
 
 @pytest.mark.parametrize(
@@ -171,16 +137,6 @@ def test_value_hash_is_sha256_of_the_hand_written_canonical_json(name, field, te
     want = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     assert value_hash(field, item) == want
     assert unhashable_reason(item) is None
-
-
-@pytest.mark.parametrize(("name", "field", "text", "reason"), REFUSED, ids=[c[0] for c in REFUSED])
-def test_value_hash_refuses_a_value_with_no_canonical_json(name, field, text, reason):
-    item = load_yaml(text)
-    with pytest.raises(UnhashableValueError) as info:
-        value_hash(field, item)
-    assert info.value.reason == reason
-    # The write path's check names the same reason without raising.
-    assert unhashable_reason(item) == reason
 
 
 def test_a_lone_surrogate_is_refused_not_raised():
@@ -250,18 +206,6 @@ def test_item_match_hash_leaves_out_the_declared_sub_keys_too():
     assert item_match_hash(review, spec.map_match_keys("review")) == _sha('{"score":3}')
     claim = {"id": "k1", "value": "7", "outcome": "verified", "checked": "2026-12-01"}
     assert item_match_hash(claim, spec.item_match_keys("claims")) == value_hash("claims", claim)
-
-
-def test_value_hash_leaves_out_only_the_closed_split_lists():
-    """ADR-0055 3.2 and recorded decision 23: the keys `value_hash` leaves
-    out are fixed by the contract, never by `kb.yaml` (maintainer decision on
-    #2601, 2026-12-18). A declared sub-key of a field with no split list is
-    part of its value_hash. (From the parallel round-3 push d2cbf43.)"""
-    assert value_hash("review", {"score": 3, "agent_note": "x"}) != value_hash(
-        "review", {"score": 3}
-    )
-    with pytest.raises(TypeError):
-        value_hash("claims", {"id": "k1"}, ("outcome",))  # type: ignore[call-arg]  # no override
 
 
 def test_the_write_back_match_has_its_own_name():
@@ -418,7 +362,17 @@ def test_schema_validate_reports_meta_fields_on_the_cli(tmp_path):
     assert "2 errors, 1 warnings" in out
 
 
-@pytest.mark.parametrize("path", ["metadata", "metadata[].x", " metadata "])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "metadata",
+        "metadata[].x",
+        " metadata ",
+        "metadata.metadata",
+        "metadata.metadata[].x",
+        "metadata.metadata.metadata",
+    ],
+)
 def test_the_custom_field_bag_is_not_a_declaration(path):
     """N3 (delta read of 66ba8cf9): `metadata` is the bag every custom field
     lives in, not a field; declaring it whole would strip every custom field

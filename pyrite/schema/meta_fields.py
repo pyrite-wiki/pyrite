@@ -365,13 +365,15 @@ def _parse(
     segs: list[Any] = [_EACH if isinstance(s, int) else s for s in parsed]
     if segs[0] == "metadata" and len(segs) > 1 and isinstance(segs[1], str):
         segs = segs[1:]
-    elif segs[0] == "metadata":
-        # N3 (#2601): declared whole, it would strip every custom field.
+    name = aliases.get(segs[0], segs[0])
+    if name == "metadata":
+        # N3, N1 (#2601): `metadata` is the bag of custom fields, not a field.
+        # Checked on the normalized name, so `metadata.metadata` (any number of
+        # prefixes) is refused too: declared, bounded reads would drop the bag.
         return None, (
             f"`{path}` cannot be declared meta: `metadata` is the bag of custom fields, "
             "not a field; declare the field inside it (`metadata.<field>` or `<field>`)"
         )
-    name = aliases.get(segs[0], segs[0])
     rest = segs[1:]
     shown = f"`{path}`"
     if not rest:
