@@ -538,11 +538,15 @@ def meta_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | Non
 
 
 def _plugin_names() -> tuple[str, ...]:
-    try:
-        from ..plugins import get_registry
+    """The registered plugins, for the cache key. Discovery (non-strict)
+    logs a plugin that fails to load and raises only ``PluginError``, which
+    ``type_fields`` survives too: then the key is the empty registry."""
+    from ..exceptions import PluginError
+    from ..plugins import get_registry
 
+    try:
         return tuple(get_registry().list_plugins())
-    except Exception:
+    except PluginError:
         return ()
 
 
