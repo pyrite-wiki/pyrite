@@ -87,6 +87,10 @@ WHOLE_MODULES = frozenset(
 )
 
 DECIDED_INSIDE: dict[Site, Entry] = {
+    ("pyrite/schema/meta_ledger.py", "read_ledger"): (
+        {"KBFiles.read_bytes": 1},
+        "a ledger's records reach a caller under kb_meta (#2569): KBFiles.read_bytes within .kb/meta, a link out or a second hard link refused",
+    ),
     ("pyrite/services/git_service.py", "GitService._kb_commit_candidates"): (
         {"KBFiles.resolved": 1, "path.is_symlink": 1, "os.path.lexists": 1},
         "a commit's caller paths, refused unless KBFiles.resolved lands inside; the kind (link, file, gone) of a name _kb_commit_reason already accepted, under the root",
@@ -361,6 +365,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
 }
 
 SAME_ANSWER: dict[Site, Entry] = {
+    ("pyrite/schema/meta_ledger.py", "ledger_names_in"): (
+        {"path.is_dir": 1, "os.listdir": 1},
+        "the names under .kb/meta/, resolved and kept only inside the root: each ledger is then read by read_ledger (KBFiles), whose answer, a link out refused, is the same either way",
+    ),
     ("pyrite/config.py", "KBConfig._kb_yaml_stamp"): (
         {"os.stat": 1},
         "the schema cache's key only (#1547): any change reads kb.yaml again through read_kb_yaml (KBFiles), whose answer, a link out refused, is the same either way",
@@ -780,8 +788,8 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 64,
-    "SAME_ANSWER": 22,
+    "DECIDED_INSIDE": 65,
+    "SAME_ANSWER": 23,
     "NOT_A_KB_FILE": 71,
     "LOCAL_ONLY": 7,
 }

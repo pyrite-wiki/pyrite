@@ -303,6 +303,31 @@ def test_a_ledger_dir_that_leaves_the_kb_is_not_read(tmp_path):
     assert read["kb_meta"]["fields"] == {}
 
 
+def test_a_ledger_file_that_links_out_of_the_kb_is_not_read(tmp_path):
+    """Principle 7: `.kb/meta/<name>.jsonl` a link to a file outside the KB.
+    Its records would reach a network caller under `kb_meta`; they are not
+    the KB's to give, on the read or in `index health`."""
+    vector = _vector("source-attaches-by-url-and-hash")
+    kb = _kb(tmp_path, vector, ledger=False)
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text(vector["input"]["ledger"])
+    (kb / ".kb" / "meta").mkdir(parents=True)
+    os.symlink(outside, kb / ".kb" / "meta" / "river-survey.jsonl")
+    world = _world(tmp_path, kb)
+    try:
+        read = json.loads(world.cli("get", "river-survey", "-k", "kb", "--format", "json").stdout)
+        health = world.cli("index", "health", "-k", "kb", "--format", "json").stdout
+    finally:
+        world.close()
+    assert read["kb_meta"]["ledger"] == {
+        "name": "river-survey.jsonl",
+        "read": False,
+        "reason": "unreadable",
+    }
+    assert read["kb_meta"]["fields"] == {}
+    assert '"r-1"' not in health
+
+
 def test_two_entries_whose_ledger_names_fold_equal_read_neither_ledger(tmp_path):
     """ADR-0055 3.2: ids that differ only in letter case share no ledger."""
     vector = _vector("source-attaches-by-url-and-hash")

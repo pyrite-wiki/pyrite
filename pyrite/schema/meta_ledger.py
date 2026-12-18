@@ -540,6 +540,26 @@ def ledger_dir(kb_root: Path) -> Path:
     return kb_root.joinpath(*META_DIR)
 
 
+def read_ledger(kb_root: Path, name: str) -> str | None:
+    """The text of the ledger ``name``, read through ``KBFiles`` (principle 7,
+    ADR-0052): only where it resolves inside ``.kb/meta/`` of this KB, never
+    through a link out or a file with another hard link, since its records
+    reach a network caller under ``kb_meta``. None when it is absent, cannot
+    be read that way, or is not UTF-8."""
+    from ..utils.kb_files import KBFileOutsideRootError, KBFiles
+
+    try:
+        data = KBFiles(kb_root).read_bytes(Path(*META_DIR, name), within="/".join(META_DIR))
+    except (OSError, KBFileOutsideRootError):
+        return None
+    if data is None:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
 def ledger_names_in(kb_root: Path) -> list[str] | None:
     """The file names directly under ``.kb/meta/``, or None when there is no
     such directory inside the KB (absent, not a directory, or a link that
@@ -642,9 +662,8 @@ def kb_meta_health(
         spec = meta_spec_for(kb_schema, entry.entry_type)
         if spec is None:
             continue
-        try:
-            text = (ledger_dir(kb_root) / name).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+        text = read_ledger(kb_root, name)
+        if text is None:
             rows.append({"kb": kb_name, "finding": "unreadable_ledger", "name": name})
             continue
         records, skipped = parse_ledger(text)
@@ -665,10 +684,10 @@ def kb_meta_health(
 
 
 def _last_record(kb_root: Path, name: str) -> dict[str, Any] | None:
-    try:
-        records, _ = parse_ledger((ledger_dir(kb_root) / name).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError):
+    text = read_ledger(kb_root, name)
+    if text is None:
         return None
+    records, _ = parse_ledger(text)
     return records[-1] if records else None
 
 
@@ -715,9 +734,8 @@ def read_kb_meta(
     )
     if sharing:
         return empty(reason="shared_by_case", **{"with": sharing})
-    try:
-        text = (ledger_dir(kb_root) / name).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    text = read_ledger(kb_root, name)
+    if text is None:
         return empty(reason="unreadable")
     records, skipped = parse_ledger(text)
     return rebuild(

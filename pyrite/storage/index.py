@@ -691,55 +691,47 @@ class IndexManager:
         kb = self.config.get_kb(kb_name)
         return kb.path if kb is not None else file_path.parent
 
-    def _split_verified_schema(self, entry: Entry, kb_name: str) -> Any:
-        """The KB's schema when it declares ``sources[].verified`` split for
+    @staticmethod
+    def _split_verified_schema(entry: Entry, kb: KBConfig | None) -> Any:
+        """``kb``'s schema when it declares ``sources[].verified`` split for
         ``entry``'s type, else None."""
-        kb = self.config.get_kb(kb_name)
         if kb is None:
             return None
         try:
             kb_schema = kb.kb_schema
-        except Exception:
+        except (KBConfigInvalidError, KBFileOutsideRootError):
             return None  # reported as a schema error elsewhere
         spec = meta_spec_for(kb_schema, entry.entry_type)
         if spec is None or "verified" not in spec.item_subkeys.get("sources", ()):
             return None
         return kb_schema
 
-    def _declares_split_verified(self, entry: Entry, kb_name: str) -> bool:
-        return self._split_verified_schema(entry, kb_name) is not None
-
     def _sources_with_split_verified(
-        self, entry: Entry, kb_name: str, *, rebuilt: bool = True
+        self, entry: Entry, kb_name: str, kb: KBConfig | None, *, rebuilt: bool = True
     ) -> list[dict[str, Any]]:
         """``entry``'s sources as stored, ``verified`` read from the rebuilt
-        meta where the KB declares ``sources[].verified`` (ADR-0055 3a.4,
+        meta where ``kb`` declares ``sources[].verified`` (ADR-0055 3a.4,
         #2569): the file's value if it has one, else (``rebuilt``) a current
         ledger record's, else None, which the ``verified`` column stores as
         NULL (unknown), never 0. A KB that does not declare it gets
         ``to_dict()`` as before."""
         out = [s.to_dict() for s in entry.sources]
-        kb_schema = self._split_verified_schema(entry, kb_name) if out else None
-        if kb_schema is None:
+        kb_schema = self._split_verified_schema(entry, kb) if out else None
+        if kb is None or kb_schema is None:
             return out
-        if not rebuilt:
-            for shaped, source in zip(out, entry.sources, strict=True):
-                shaped["verified"] = source.verified
-            return out
-        kb = self.config.get_kb(kb_name)
-        if kb is None:
-            return out
-        meta = read_kb_meta(
-            kb.path,
-            kb_schema,
-            entry,
-            live_entry=lambda other: self.db.get_entry(other, kb_name) is not None,
-        )
-        rebuilt = ((meta or {}).get("fields") or {}).get("sources") or []
+        attached: list[Any] = []
+        if rebuilt:
+            meta = read_kb_meta(
+                kb.path,
+                kb_schema,
+                entry,
+                live_entry=lambda other: self.db.get_entry(other, kb_name) is not None,
+            )
+            attached = ((meta or {}).get("fields") or {}).get("sources") or []
         for i, (shaped, source) in enumerate(zip(out, entry.sources, strict=True)):
             value = source.verified
-            if value is None and i < len(rebuilt) and isinstance(rebuilt[i], dict):
-                value = rebuilt[i].get("verified")
+            if value is None and i < len(attached) and isinstance(attached[i], dict):
+                value = attached[i].get("verified")
             shaped["verified"] = value
         return out
 
@@ -763,6 +755,8 @@ class IndexManager:
                 stat = file_path.stat()
             except OSError:
                 stat = None
+        # Resolved once here and passed down (kb/design.md principle 8).
+        kb_config = self.config.get_kb(kb_name)
         data: dict[str, Any] = {
             "id": id_text(entry.id),
             "kb_name": kb_name,
@@ -781,7 +775,7 @@ class IndexManager:
             # finds the entry (#951).
             "tags": [_one_text(t) for t in entry.tags],
             "aliases": entry.aliases,
-            "sources": self._sources_with_split_verified(entry, kb_name),
+            "sources": self._sources_with_split_verified(entry, kb_name, kb_config),
             "links": [self._frontmatter_link(l.to_dict(), kb_name) for l in entry.links],
             "lifecycle": getattr(entry, "lifecycle", "active"),
             "created_at": entry.created_at.isoformat() if entry.created_at else None,
@@ -1054,7 +1048,6 @@ class IndexManager:
         # Extract object-ref fields for entry_ref table
         refs = []
         try:
-            kb_config = self.config.get_kb(kb_name)
             if kb_config and kb_config.kb_yaml_present:
                 schema = kb_config.kb_schema
                 entry_type_name = entry.entry_type
@@ -1091,7 +1084,6 @@ class IndexManager:
         # Extract edge endpoints for edge_endpoint table
         edge_endpoints = []
         try:
-            kb_config = self.config.get_kb(kb_name)
             if kb_config and kb_config.kb_yaml_present:
                 schema = kb_config.kb_schema
                 entry_type_name = entry.entry_type
@@ -1232,9 +1224,10 @@ class IndexManager:
         # As _sync_tags stores them: falsy skipped, duplicates (by ==, so
         # ``1`` and ``true`` are one) dropped first-wins, names as TEXT.
         result["tags"] = [_one_text(t) for t in dict.fromkeys(t for t in data["tags"] if t)]
-        split_verified = self._declares_split_verified(entry, kb_name)
+        kb_config = self.config.get_kb(kb_name)
+        split_verified = self._split_verified_schema(entry, kb_config) is not None
         result["sources"] = _read_sources(
-            self._sources_with_split_verified(entry, kb_name, rebuilt=False)
+            self._sources_with_split_verified(entry, kb_name, kb_config, rebuilt=False)
             if split_verified
             else data["sources"],
             entry.id,
@@ -2389,7 +2382,7 @@ class IndexManager:
 
             try:
                 kb_schema = kb.kb_schema
-            except Exception:
+            except (KBConfigInvalidError, KBFileOutsideRootError):
                 kb_schema = None  # reported as a schema error elsewhere
             meta_rows = kb_meta_health(kb.name, kb.path, kb_schema, live_entries)
             if meta_rows:
