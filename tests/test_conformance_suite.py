@@ -1164,3 +1164,44 @@ def test_a_change_under_conformance_runs_the_backend_jobs():
     )
     backend = filters.split("backend:", 1)[1].split("web:", 1)[0]
     assert "'conformance/**'" in backend
+
+
+# --------------------------------------------------------------------------
+# meta/filename/, parse/, rebuild/ (#2569; ADR-0055 3.2, 8.7)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "vector", "edit", "says"),
+    [
+        ("filename", "slash", _set(["expected", "name"], "notes%2fintro.jsonl"), "ledger name is 'notes%2Fintro.jsonl'"),
+        ("filename", "id-181-bytes", _set(["expected", "name"], "a" * 181 + ".jsonl"), "ledger name is"),
+        ("filename", "decode-lowercase-escape-refused", _set(["expected"], {"id": "notes/intro"}), "reads as {'refuse'"),
+        ("filename", "case-only-pair", _set(["expected", "same_ledger"], False), "same_ledger is True"),
+        ("rebuild", "no-ledger", _set(["expected", "extra"], 1), "not a vector"),
+        ("parse", "blank-lines", _set(["input", "lines"], []), "not a vector"),
+    ],
+)  # fmt: skip
+def test_a_wrong_meta_vector_fails_its_own_case_and_no_gap_excuses_it(
+    tmp_path, kind, vector, edit, says
+):
+    copy = _suite_copy(tmp_path)
+    _edit_json(copy / "meta" / kind / f"{vector}.json", edit)
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text(f"{kind}/{vector}  #2569\n")
+    proc = _stub_run(copy, "--known-gaps", str(gaps))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _case_lines(proc.stdout, "FAIL") == {f"{kind}/{vector}"}, proc.stdout
+    assert says in proc.stdout
+
+
+@pytest.mark.parametrize("kind", ["filename", "parse", "rebuild"])
+def test_every_meta_vector_passes_the_runner(kind):
+    runner = _load_runner()
+    directory = SUITE / "meta" / kind
+    results = (
+        runner.check_filename_vectors(directory)
+        if kind == "filename"
+        else runner.check_tool_vectors(directory, kind)
+    )
+    assert results and all(problem is None for _, problem in results), results

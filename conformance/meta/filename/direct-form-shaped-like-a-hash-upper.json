@@ -1,0 +1,9 @@
+{
+  "description": "The hashed shape is matched without regard to the hex digits' case: upper-case hex after --h is hashed too.",
+  "input": {
+    "id": "report--h0123456789ABCDEF0123456789ABCDEF"
+  },
+  "expected": {
+    "name": "report--h0123456789ABCDEF0123456789ABCDEF--hfc189510cb56e49e198777a017a1b207.jsonl"
+  }
+}

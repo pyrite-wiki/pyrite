@@ -1,0 +1,12 @@
+{
+  "description": "Equality is after Unicode case folding, not lower-casing: STRASSE and straße fold equal.",
+  "input": {
+    "ids": [
+      "STRASSE",
+      "straße"
+    ]
+  },
+  "expected": {
+    "same_ledger": true
+  }
+}

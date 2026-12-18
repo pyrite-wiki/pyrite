@@ -1,0 +1,34 @@
+{
+  "description": "A file deleted by hand writes no boundary: the old entry's checks read as stale against the re-created content.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n  - url: https://example.org/report\n    title: Field report\n    quote: The gauge read 7.\n  - title: Notebook\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    value: 7\n  - id: c2\n    assertion: The bank held.\n---\nThe river rose.\n",
+    "declared": [
+      "sources[].verified",
+      "sources[].verified_date",
+      "claims[].outcome"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"sha256:29bb1c2620b6057aa10f4bc826316313d99cade4c04cb4cf2d079901d37fb5c3\",\"data\":{\"source_key\":\"claims\",\"item_id\":\"c1\",\"outcome\":\"supported\"}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"review\",\"target\":\"entry\",\"note\":\"\",\"value_hash\":\"sha256:d08f529bae4f6ae70a444154c93c2c93db3f52d2b6fce1301ca0c35f8920477a\",\"verdict\":\"approved\"}\n"
+  },
+  "expected": {
+    "fields": {},
+    "unknown": [
+      "sources[0].verified",
+      "sources[0].verified_date",
+      "sources[1].verified",
+      "sources[1].verified_date",
+      "sources[2].verified",
+      "sources[2].verified_date",
+      "claims[0].outcome",
+      "claims[1].outcome"
+    ],
+    "current": [],
+    "history": [],
+    "stale": [
+      "r-1",
+      "r-2"
+    ],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

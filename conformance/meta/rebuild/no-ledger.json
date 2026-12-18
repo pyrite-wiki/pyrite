@@ -1,0 +1,31 @@
+{
+  "description": "With no records, every declared split sub-key the file does not give is unknown, never false.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n  - url: https://example.org/report\n    title: Field report\n    quote: The gauge read 7.\n  - title: Notebook\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    value: 7\n  - id: c2\n    assertion: The bank held.\n---\nThe river rose.\n",
+    "declared": [
+      "sources[].verified",
+      "sources[].verified_date",
+      "claims[].outcome"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "fields": {},
+    "unknown": [
+      "sources[0].verified",
+      "sources[0].verified_date",
+      "sources[1].verified",
+      "sources[1].verified_date",
+      "sources[2].verified",
+      "sources[2].verified_date",
+      "claims[0].outcome",
+      "claims[1].outcome"
+    ],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "description": "A name of the hashed shape is a hashed name: it is resolved through the index, never decoded.",
+  "input": {
+    "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa--h716c5d654fd458763498430e1f8ee580.jsonl"
+  },
+  "expected": {
+    "hashed": true
+  }
+}

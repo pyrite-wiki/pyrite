@@ -1,0 +1,13 @@
+{
+  "description": "A line repeated with the same record id, as a merge can leave it, is read once.",
+  "input": {
+    "text": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"\"}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"\"}\n{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"\"}\n"
+  },
+  "expected": {
+    "records": [
+      "r-1",
+      "r-2"
+    ],
+    "skipped": []
+  }
+}

@@ -1,0 +1,511 @@
+"""Reading an entry's meta ledger under ``.kb/meta/`` (#2569, ADR-0055 3.2, 3a.4).
+
+Phase 1 of ADR-0055 3a.7 is read only: nothing here writes a file. The
+format's rules, as ``docs/kb-format.md`` ("Meta records: ``.kb/meta/``")
+states them and ``conformance/meta/filename/``, ``parse/`` and ``rebuild/``
+pin them byte for byte:
+
+- **The ledger's name** (:func:`ledger_name`): the id with ``%`` as ``%25``
+  and ``/`` as ``%2F``, then ``.jsonl``, when the id is at most 180 UTF-8
+  bytes and the name at most 240; otherwise ``<prefix>--h<32 hex>.jsonl``,
+  the hex the FNV-1a 128 of the id's UTF-8 bytes. An id whose direct form
+  would end in ``--h`` and 32 hex digits takes the hashed form, so every name
+  of that shape is hashed. :func:`read_ledger_name` reverses the direct form
+  and refuses any other ``%`` sequence (``%2f`` included).
+- **The lines** (:func:`parse_ledger`): one JSON object per line, read in
+  line order; a blank line is nothing, a line that is not a record is
+  skipped and reported, a record id seen before is read once.
+- **The deletion boundary** (:func:`after_boundary`): only records after the
+  last ``work_log`` record with ``verdict: "deleted"`` are the entry's.
+- **The rebuild** (:func:`rebuild`): what the records say about the entry
+  under the type's declaration, each record attached to the one item (or
+  field, or the entry) whose key and current ``value_hash`` equal its own;
+  stale, orphaned and duplicate records are reported, never presented as
+  current, and a declared split sub-key with no value anywhere is
+  ``unknown``, never false (3a.4, recorded decision 26).
+
+The result of :func:`rebuild` is the ``kb_meta`` key of a single-entry read
+(``docs/json-contracts.md``), the same object on every surface.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from .meta_fields import (
+    NEVER_META,
+    SPLIT_LISTS,
+    MetaSpec,
+    UnhashableValueError,
+    canonical_json,
+)
+
+#: The directory, relative to the KB root, that holds the ledgers.
+META_DIR = (".kb", "meta")
+LEDGER_SUFFIX = ".jsonl"
+#: ADR-0055 3.2: the direct form's limits, in UTF-8 bytes.
+MAX_DIRECT_ID_BYTES = 180
+MAX_NAME_BYTES = 240
+#: Characters of the id the hashed form's prefix starts from.
+HASHED_PREFIX_CHARS = 96
+
+_FNV_OFFSET = 0x6C62272E07BB014262B821756295C58D
+_FNV_PRIME = 0x0000000001000000000000000000013B
+_MASK = (1 << 128) - 1
+#: A hashed name's tail. Hex digits in either case: a direct name never
+#: looks like a hashed one, even folded (ADR-0055 3.2).
+_HASHED = re.compile(r"--h[0-9a-fA-F]{32}$")
+_PREFIX_KEEP = re.compile(r"[^A-Za-z0-9._-]")
+
+#: ADR-0055 3.2: the envelope's required keys.
+REQUIRED_KEYS = ("id", "ts", "author", "kind", "target", "note")
+#: Records about the whole entry that judge its content: they need a hash to
+#: be current (3.2); without one they are history.
+JUDGING_KINDS = frozenset({"review", "verification", "challenge"})
+#: 3.2: left out of the entry's content hash.
+NOT_IN_ENTRY_HASH = frozenset({"status", "assignee", "assigned_at", "lifecycle", "_schema_version"})
+#: Keys of ``data`` that locate a record, never a sub-key's value.
+_DATA_LOCATORS = frozenset({"source_key", "source_index", "claim_index", "item_id", "value"})
+
+
+# --- the ledger's name ------------------------------------------------------------
+
+
+def fnv1a_128(data: bytes) -> str:
+    """The 128-bit FNV-1a hash of ``data`` as 32 lowercase hex digits."""
+    h = _FNV_OFFSET
+    for byte in data:
+        h = ((h ^ byte) * _FNV_PRIME) & _MASK
+    return format(h, "032x")
+
+
+def _direct(entry_id: str) -> str:
+    return entry_id.replace("%", "%25").replace("/", "%2F")
+
+
+def ledger_name(entry_id: str) -> str:
+    """The file name of ``entry_id``'s ledger under ``.kb/meta/`` (ADR-0055 3.2)."""
+    direct = _direct(entry_id)
+    name = direct + LEDGER_SUFFIX
+    if (
+        len(entry_id.encode("utf-8")) <= MAX_DIRECT_ID_BYTES
+        and len(name.encode("utf-8")) <= MAX_NAME_BYTES
+        and not _HASHED.search(direct)
+    ):
+        return name
+    prefix = _PREFIX_KEEP.sub("", entry_id[:HASHED_PREFIX_CHARS].replace("/", "-"))
+    prefix = prefix.rstrip("-.") or "entry"
+    return f"{prefix}--h{fnv1a_128(entry_id.encode('utf-8'))}{LEDGER_SUFFIX}"
+
+
+@dataclass(frozen=True)
+class LedgerName:
+    """What a file name under ``.kb/meta/`` is: a direct name with its id, a
+    hashed name (resolved through the ids the KB has), or not a ledger."""
+
+    kind: str  # "direct" | "hashed" | "refused"
+    entry_id: str | None = None
+
+
+def read_ledger_name(name: str) -> LedgerName:
+    """``name`` as a ledger name. Only the escapes a writer spells, ``%25``
+    and ``%2F``, decode; a name with any other ``%`` sequence is not a ledger
+    name, and neither is one that does not end in ``.jsonl``."""
+    if not name.endswith(LEDGER_SUFFIX) or name == LEDGER_SUFFIX:
+        return LedgerName("refused")
+    stem = name[: -len(LEDGER_SUFFIX)]
+    if _HASHED.search(stem):
+        return LedgerName("hashed")
+    out: list[str] = []
+    i = 0
+    while i < len(stem):
+        ch = stem[i]
+        if ch == "%":
+            escape = stem[i : i + 3]
+            if escape == "%25":
+                out.append("%")
+            elif escape == "%2F":
+                out.append("/")
+            else:
+                return LedgerName("refused")
+            i += 3
+            continue
+        if ch == "/":
+            return LedgerName("refused")
+        out.append(ch)
+        i += 1
+    entry_id = "".join(out)
+    if ledger_name(entry_id) != name:
+        return LedgerName("refused")  # e.g. a direct name over the limits
+    return LedgerName("direct", entry_id)
+
+
+def ledger_key(entry_id: str) -> str:
+    """What two ids are compared by for a shared ledger: the ledger name after
+    Unicode case folding (ADR-0055 3.2, "Ids that differ only in letter case")."""
+    return ledger_name(entry_id).casefold()
+
+
+# --- the lines ----------------------------------------------------------------------
+
+
+def parse_ledger(text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``(records, skipped)``: the records in line order, and each line that
+    is not one, ``{"line": n, "reason": ...}`` (1-based). A record whose
+    ``id`` an earlier line had is read once: the earlier line stands, and a
+    repeat that differs from it is reported."""
+    records: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    seen: dict[str, str] = {}
+    for number, line in enumerate(text.split("\n"), 1):
+        line = line.removesuffix("\r")
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            skipped.append({"line": number, "reason": "not_json"})
+            continue
+        if not isinstance(record, dict):
+            skipped.append({"line": number, "reason": "not_an_object"})
+            continue
+        missing = [k for k in REQUIRED_KEYS if k not in record]
+        if missing:
+            skipped.append({"line": number, "reason": "missing " + ", ".join(missing)})
+            continue
+        if not all(isinstance(record[k], str) for k in REQUIRED_KEYS):
+            skipped.append({"line": number, "reason": "envelope key not a string"})
+            continue
+        if "data" in record and not isinstance(record["data"], dict):
+            skipped.append({"line": number, "reason": "data not an object"})
+            continue
+        same = json.dumps(record, sort_keys=True)
+        if record["id"] in seen:
+            if seen[record["id"]] != same:
+                skipped.append({"line": number, "reason": "repeated id " + record["id"]})
+            continue
+        seen[record["id"]] = same
+        records.append(record)
+    return records, skipped
+
+
+def is_boundary(record: Mapping[str, Any]) -> bool:
+    return record.get("kind") == "work_log" and record.get("verdict") == "deleted"
+
+
+def after_boundary(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The records after the last deletion boundary, in line order (3a.4)."""
+    last = max((i for i, r in enumerate(records) if is_boundary(r)), default=-1)
+    return records[last + 1 :]
+
+
+# --- hashes -------------------------------------------------------------------------
+
+
+def _hash_text(value: Any) -> str:
+    return "sha256:" + hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def _without(item: Any, keys: Iterable[str]) -> Any:
+    if isinstance(item, Mapping):
+        keys = set(keys)
+        return {k: v for k, v in item.items() if k not in keys}
+    return item
+
+
+def field_hash(name: str, value: Any) -> str:
+    """The ``value_hash`` of the whole field ``name`` (3.2): for a list with a
+    split list, each item with those keys left out."""
+    split = SPLIT_LISTS.get(name, ())
+    if isinstance(value, list) and split:
+        value = [_without(item, split) for item in value]
+    return _hash_text(value)
+
+
+def item_hash(name: str, item: Any) -> str:
+    """The ``value_hash`` of one item of the list field ``name`` (3.2)."""
+    return _hash_text(_without(item, SPLIT_LISTS.get(name, ())))
+
+
+def entry_content_hash(fields: Mapping[str, Any], body: str, never_meta: Iterable[str] = ()) -> str:
+    """The entry's content hash (3.2): ``{"body", "fields"}``, the fields the
+    never-meta keys (and a plugin's additions) less status, assignee,
+    assigned_at, lifecycle and _schema_version, split keys out of each item."""
+    keep = (set(NEVER_META) | set(never_meta)) - NOT_IN_ENTRY_HASH - {"body"}
+    kept: dict[str, Any] = {}
+    for key, value in fields.items():
+        if key in keep:
+            split = SPLIT_LISTS.get(key, ())
+            if split and isinstance(value, list):
+                value = [_without(item, split) for item in value]
+            kept[key] = value
+    return _hash_text({"body": body.strip(), "fields": kept})
+
+
+def _safe(fn: Any, *args: Any) -> str | None:
+    try:
+        return fn(*args)
+    except UnhashableValueError:
+        return None
+
+
+# --- the rebuild --------------------------------------------------------------------
+
+
+def item_key(field_name: str, item: Any) -> str | None:
+    """An item's record key (3a.4): a source's ``url``, else its ``title``;
+    any other item's ``id:``. None: the item has no key."""
+    if not isinstance(item, Mapping):
+        return None
+    names = ("url", "title") if field_name == "sources" else ("id",)
+    for name in names:
+        value = item.get(name)
+        if isinstance(value, str) and value:
+            return value
+        if value is not None and not isinstance(value, str | bool) and name == "id":
+            return str(value)
+    return None
+
+
+def record_key(field_name: str, record: Mapping[str, Any]) -> str | None:
+    """The item key a record names: ``source_ref`` for a source,
+    ``data.item_id`` for any other item."""
+    if field_name == "sources":
+        value = record.get("source_ref")
+    else:
+        value = (record.get("data") or {}).get("item_id")
+    if value is None or isinstance(value, bool):
+        return None
+    return str(value) if not isinstance(value, str) else (value or None)
+
+
+def _summary(record: Mapping[str, Any], status: str) -> dict[str, Any]:
+    out = {k: record[k] for k in ("id", "ts", "author", "kind", "target", "note")}
+    for key in ("verdict", "scope", "resolved", "supersedes"):
+        if key in record:
+            out[key] = record[key]
+    out["status"] = status
+    return out
+
+
+def _brief(record: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
+    out = {"id": record["id"], "kind": record["kind"], "target": record["target"]}
+    out.update(extra)
+    return out
+
+
+def empty_meta(ledger: Mapping[str, Any]) -> dict[str, Any]:
+    """The shape of ``kb_meta`` with nothing in it."""
+    return {
+        "ledger": dict(ledger),
+        "fields": {},
+        "unknown": [],
+        "records": [],
+        "stale": [],
+        "orphaned": [],
+        "duplicates": [],
+        "both": [],
+        "skipped": [],
+    }
+
+
+def unknown_paths(fields: Mapping[str, Any], spec: MetaSpec) -> list[str]:
+    """The declared split sub-keys the file gives no value (each a path)."""
+    out: list[str] = []
+    for name, subs in spec.item_subkeys.items():
+        value = fields.get(name)
+        if isinstance(value, list):
+            for i, item in enumerate(value):
+                if isinstance(item, Mapping):
+                    out += [f"{name}[{i}].{s}" for s in subs if s not in item]
+    for name, subs in spec.map_subkeys.items():
+        value = fields.get(name)
+        if isinstance(value, Mapping):
+            out += [f"{name}.{s}" for s in subs if s not in value]
+    return out
+
+
+def rebuild(
+    fields: Mapping[str, Any],
+    body: str,
+    spec: MetaSpec,
+    records: list[dict[str, Any]],
+    *,
+    ledger: Mapping[str, Any],
+    skipped: list[dict[str, Any]] | None = None,
+    never_meta: Iterable[str] = (),
+) -> dict[str, Any]:
+    """The entry's rebuilt meta: the ``kb_meta`` of its read.
+
+    ``fields`` is the file's frontmatter, every spelling folded to its
+    canonical key (``written_fields``); ``records`` the ledger's records, in
+    line order, all of them (the boundary is applied here). ``ledger`` says
+    which file was read, or why none was. The rules (ADR-0055 3.2, 3a.4, 3a.6):
+
+    - a record whose ``data.source_key`` names a field declared meta whole,
+      with no ``value_hash``, is history that rebuilds it: its ``data.value``
+      is the next item of the rebuilt list. Where the file carries the field,
+      the file's value is the field's, and the field is named under ``both``;
+    - a record whose ``data.source_key`` names a field with declared item
+      sub-keys, with ``value_hash`` and the item's key, attaches to the one
+      item with that key and that hash; its ``data`` gives that item's
+      declared sub-keys, a later line winning. Key matched but no hash:
+      ``stale``. No item with the key: ``orphaned``. Two items equal in key
+      and hash: ``duplicates``, attached to neither. A sub-key the file item
+      carries is the file's, and named under ``both``;
+    - a record about a declared mapping sub-key attaches when its
+      ``value_hash`` is the mapping's;
+    - a record whose ``data.source_key`` names a field this type does not
+      declare is ``history``: a declaration taken back reads none of its values;
+    - every other record after the boundary is about the entry or a field:
+      ``current`` when its ``value_hash`` is the content's (the entry's
+      content hash, or the field's hash), ``stale`` when it differs, and
+      ``history`` when it has none (never presented as a verdict).
+    """
+    out = empty_meta(ledger)
+    out["skipped"] = list(skipped or [])
+    rebuilt_items: dict[str, list[dict[str, Any]]] = {}
+    rebuilt_maps: dict[str, dict[str, Any]] = {}
+    whole_values: dict[str, list[Any]] = {}
+    both: list[str] = []
+
+    # Index the file's items once: field -> [(key, hash)].
+    item_index: dict[str, list[tuple[str | None, str | None]]] = {}
+    for name in spec.item_subkeys:
+        value = fields.get(name)
+        if isinstance(value, list):
+            item_index[name] = [
+                (item_key(name, item), _safe(item_hash, name, item)) for item in value
+            ]
+            rebuilt_items[name] = [{} for _ in value]
+    content_hash: str | None = None
+
+    for record in after_boundary(records):
+        data = record.get("data") if isinstance(record.get("data"), dict) else {}
+        source_key = data.get("source_key")
+        has_hash = isinstance(record.get("value_hash"), str)
+        if isinstance(source_key, str) and source_key in spec.whole and not has_hash:
+            if source_key in fields:
+                if source_key not in both:
+                    both.append(source_key)
+            elif "value" in data:
+                whole_values.setdefault(source_key, []).append(data["value"])
+            else:
+                out["records"].append(_summary(record, "history"))
+            continue
+        if isinstance(source_key, str) and source_key in spec.item_subkeys:
+            if not has_hash:
+                out["records"].append(_summary(record, "history"))
+                continue
+            key = record_key(source_key, record)
+            items = item_index.get(source_key, [])
+            if key is None:
+                out["skipped"].append({"record": record["id"], "reason": "no record key"})
+                continue
+            with_key = [i for i, (k, _) in enumerate(items) if k == key]
+            if not with_key:
+                out["orphaned"].append(_brief(record, field=source_key, key=key))
+                continue
+            hits = [i for i in with_key if items[i][1] == record["value_hash"]]
+            if not hits:
+                out["stale"].append(_brief(record, field=source_key, key=key))
+                continue
+            if len(hits) > 1:
+                dup = next(
+                    (d for d in out["duplicates"] if d["field"] == source_key and d["key"] == key),
+                    None,
+                )
+                if dup is None:
+                    out["duplicates"].append(
+                        {"field": source_key, "key": key, "records": [record["id"]]}
+                    )
+                else:
+                    dup["records"].append(record["id"])
+                continue
+            index = hits[0]
+            file_item = fields[source_key][index]
+            for sub in spec.item_subkeys[source_key]:
+                if sub not in data:
+                    continue
+                if isinstance(file_item, Mapping) and sub in file_item:
+                    path = f"{source_key}[{index}].{sub}"
+                    if path not in both:
+                        both.append(path)
+                    continue
+                rebuilt_items[source_key][index][sub] = data[sub]
+            continue
+        if isinstance(source_key, str) and source_key in spec.map_subkeys:
+            mapping = fields.get(source_key)
+            if not has_hash:
+                out["records"].append(_summary(record, "history"))
+                continue
+            if not isinstance(mapping, Mapping) or record["value_hash"] != _safe(
+                field_hash, source_key, mapping
+            ):
+                out["stale"].append(_brief(record, field=source_key))
+                continue
+            for sub in spec.map_subkeys[source_key]:
+                if sub not in data:
+                    continue
+                if sub in mapping:
+                    path = f"{source_key}.{sub}"
+                    if path not in both:
+                        both.append(path)
+                    continue
+                rebuilt_maps.setdefault(source_key, {})[sub] = data[sub]
+            continue
+        if isinstance(source_key, str):
+            # Names a field this type does not declare (a declaration taken
+            # back): its values are not read, and it is shown as history.
+            out["records"].append(_summary(record, "history"))
+            continue
+        # About the entry, or a field as a whole.
+        if not has_hash:
+            out["records"].append(_summary(record, "history"))
+            continue
+        target = record["target"]
+        if target.startswith("field:"):
+            name = target[len("field:") :]
+            current = name in fields and _safe(field_hash, name, fields[name])
+        else:
+            if content_hash is None:
+                content_hash = _safe(entry_content_hash, fields, body, never_meta) or ""
+            current = content_hash
+        if current and current == record["value_hash"]:
+            out["records"].append(_summary(record, "current"))
+        else:
+            out["stale"].append(_brief(record))
+
+    for name, values in whole_values.items():
+        out["fields"][name] = values
+    for name, items in rebuilt_items.items():
+        if any(items):
+            out["fields"][name] = items
+    for name, values in rebuilt_maps.items():
+        out["fields"][name] = values
+    out["both"] = both
+    out["unknown"] = [
+        path for path in unknown_paths(fields, spec) if not _rebuilt_at(out["fields"], path)
+    ]
+    return out
+
+
+_PATH = re.compile(r"^(?P<field>[^.\[]+)(?:\[(?P<index>\d+)\])?\.(?P<sub>.+)$")
+
+
+def _rebuilt_at(rebuilt: Mapping[str, Any], path: str) -> bool:
+    match = _PATH.match(path)
+    if match is None:
+        return False
+    value = rebuilt.get(match["field"])
+    if match["index"] is not None:
+        if not isinstance(value, list):
+            return False
+        index = int(match["index"])
+        return index < len(value) and match["sub"] in value[index]
+    return isinstance(value, Mapping) and match["sub"] in value

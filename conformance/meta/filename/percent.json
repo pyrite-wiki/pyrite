@@ -1,0 +1,9 @@
+{
+  "description": "A % in the id is written %25, so a decoded name has one id.",
+  "input": {
+    "id": "100%-done"
+  },
+  "expected": {
+    "name": "100%25-done.jsonl"
+  }
+}
