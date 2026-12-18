@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from unittest.mock import MagicMock
 
@@ -93,10 +94,24 @@ class _RecordingModel(FakeModel):
         return super().encode(text, **kwargs)
 
 
+def _require_vec(db) -> None:
+    """Skip a vector-leg test locally when sqlite-vec is missing, but fail it in CI.
+
+    Every CI job that runs these tests installs `.[all]`, which pulls sqlite-vec
+    through the `semantic` extra, so a missing extension there is a setup fault,
+    and a silent skip would hide the lost coverage.
+    """
+    if db.vec_available:
+        return
+    reason = "sqlite-vec unavailable; the vector leg cannot run"
+    if os.environ.get("CI"):
+        pytest.fail(f"{reason} (CI installs it through .[all], so this is a setup fault)")
+    pytest.skip(reason)
+
+
 def _seed_vector(db, entry_id="2025-01-10--test-event-0", kb="test-events", cosine=0.5, axis=1):
     """Store one real sqlite-vec embedding so `has_embeddings()` is True for real."""
-    if not db.vec_available:
-        pytest.skip("sqlite-vec unavailable; the vector leg cannot run")
+    _require_vec(db)
     assert db.backend.upsert_embedding(entry_id, kb, vector_at(cosine, axis))
 
 
@@ -582,8 +597,7 @@ def vector_leg(cli_env, monkeypatch):
     `EmbeddingService.search_similar`, the snippet path and sqlite-vec all run for real."""
     from pyrite.storage.repository import KBRepository, new_entry_text
 
-    if not cli_env.db.vec_available:
-        pytest.skip("sqlite-vec unavailable; the vector leg cannot run")
+    _require_vec(cli_env.db)
     repo = KBRepository(cli_env.config.get_kb("test-events"))
     entry = repo.load("2025-01-11--test-event-1")
     path = repo.find_file("2025-01-11--test-event-1")
