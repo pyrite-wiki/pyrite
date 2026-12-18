@@ -20,7 +20,7 @@ from ..api import (
     negotiate_response,
     requires_tier,
 )
-from ..authz import authorize
+from ..authz import authorize, folder_not_required
 from ..schemas import KBHealthResponse, KBInfo, KBListResponse
 
 logger = logging.getLogger(__name__)
@@ -97,6 +97,7 @@ def get_kb(
     dependencies=[Depends(authorize(Action.KB_READ, KB))],
 )
 @limiter.limit("100/minute")
+@folder_not_required  # the report a gone folder is for: path_exists false (#2403)
 def kb_health(
     kb_name: str,
     request: Request,

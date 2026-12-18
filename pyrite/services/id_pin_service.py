@@ -523,7 +523,9 @@ def find_kb_without_writes(kb_name: str) -> KBConfig | None:
     """The KB named ``kb_name``, found the way every command finds it
     (config.yaml, then the KBs ``pyrite kb add`` registered in the index),
     without creating or changing a file; ``KBNotFoundError`` from the one
-    resolver when it is not a KB (an unknown name, a shortname).
+    resolver when it is not a KB (an unknown name, a shortname), and
+    ``KBFolderMissingError`` (``KB_UNREADABLE``) when its folder is gone, as
+    the resolver answers (#2403).
 
     ``cli_context`` cannot be used for this: it creates the config directory,
     opens the index (creating ``index.db`` and its ``-wal``/``-shm`` files,
@@ -544,6 +546,7 @@ def find_kb_without_writes(kb_name: str) -> KBConfig | None:
     if kb is None:
         kb = _registered_kb(config, kb_name)
     if kb is not None:
+        kb.require_folder()  # a KB whose folder is gone is KB_UNREADABLE (#2403)
         return kb
     # Not a KB: the one refusal (#952), with the shortname rule and the hint.
     from .access_policy import UNSCOPED
