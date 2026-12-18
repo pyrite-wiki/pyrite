@@ -79,12 +79,12 @@ def shape(record: dict[str, Any], spec: MetaSpec, asked: Iterable[str] = ()) -> 
             out[key] = dict(out[key])
     containers = [box for box in _containers(out) if not (in_bag and box is out.get(_METADATA))]
     for name in sorted(spec.whole - asked):
-        hit = False
+        present = False
         for box in containers:
             if name in box:
                 del box[name]
-                hit = hit or box is not out.get(DERIVED_KEY)
-        if hit:
+                present = present or box is not out.get(DERIVED_KEY)
+        if present:
             omitted.append(name)
     for table, strip, spelled in (
         (spec.item_subkeys, _strip_items, "{}[].{}"),
@@ -133,7 +133,8 @@ def project_omitted(original: dict[str, Any], projected: dict[str, Any]) -> dict
     names = original.get(OMITTED_KEY)
     if not names or projected is original:
         return projected
-    bag = projected.get(_METADATA) if isinstance(projected.get(_METADATA), dict) else {}
+    raw_bag = projected.get(_METADATA)
+    bag: dict[str, Any] = raw_bag if isinstance(raw_bag, dict) else {}
     kept = [n for n in names if (root := n.split("[")[0].split(".")[0]) in projected or root in bag]
     if kept:
         projected[OMITTED_KEY] = kept

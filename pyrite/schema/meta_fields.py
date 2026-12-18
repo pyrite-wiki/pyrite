@@ -39,7 +39,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from .kb_schema import KBSchema
@@ -124,7 +124,8 @@ def _number(value: float) -> str:
     digits_t = Decimal(repr(abs(value))).normalize().as_tuple()
     digits = "".join(str(d) for d in digits_t.digits)
     k = len(digits)
-    n = digits_t.exponent + k  # value = 0.d1..dk x 10^n
+    # A finite float's exponent is an int; only NaN and infinities carry a letter.
+    n = cast(int, digits_t.exponent) + k  # value = 0.d1..dk x 10^n
     if k <= n <= 21:
         text = digits + "0" * (n - k)
     elif 0 < n <= 21:
@@ -288,10 +289,10 @@ def _parse(
         return None, (f"`{path}` names one item, not every item: declare it as `{spelled}`")
     marked = path.replace("[]", "[0]")
     try:
-        segs = list(parse_field_path(marked))
+        parsed = list(parse_field_path(marked))
     except ValueError:
         return None, f"cannot read the path `{path}`"
-    segs = [_EACH if isinstance(s, int) else s for s in segs]
+    segs: list[Any] = [_EACH if isinstance(s, int) else s for s in parsed]
     if segs[0] == "metadata" and len(segs) > 1 and isinstance(segs[1], str):
         segs = segs[1:]
     name = aliases.get(segs[0], segs[0])
