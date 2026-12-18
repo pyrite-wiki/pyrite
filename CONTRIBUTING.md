@@ -490,9 +490,10 @@ carries `Ratchet-raise: <list> <reason>`; the CI step
 `scripts/check_ratchets_only_shrink.py --range` refuses the pull request
 otherwise. The lists it guards are the `REGISTRY` in that script: every
 shrink-only allowlist, baseline and not-yet-migrated list in `tests/`, and the
-two text baselines (`tests/failure_shapes_baseline.txt` and
+text baselines (`tests/failure_shapes_baseline.txt` and
 `tests/production_wiring_baseline.txt`, where a line's count may fall but not
-rise, and a new line is a new row). Name a list in the trailer by its name
+rise, and a new line is a new row; and `conformance/known-gaps/pyrite.txt`,
+whose lines carry no count, so a new line is a new row). Name a list in the trailer by its name
 (`NOT_YET`), or as `<path>:<name>` when several files share it (`ALLOWLIST`,
 `BASELINE`); the failure message prints the exact line to use. A dict's rows are
 its keys, so keys must be literals, and values may be named reasons. A dict
@@ -765,6 +766,19 @@ A public-interface change touches more than the code. When you change an MCP arg
   row in "Running the tests" and the pyrite-dev skill's push step, which list its checks;
 - a `changelog.d/` fragment that names the new option, and names any error code exactly as the JSON emits it (`STORAGE_BUSY` is not a code because a class is called `StorageBusyError`). A fix round that widens a contract updates the fragment with the docs;
 - `docs/configuration.md`, "Fixed bounds on untrusted input", when the change adds a parser or a size bound on untrusted input: add a row there, and say so in the changelog fragment.
+
+The format conformance suite's manifests (`conformance/expected/`), its lists
+(`conformance/meta-lists.json`) and its vectors (`conformance/meta/hash/`) are
+goldens too, but nothing regenerates them: they are written by hand from
+ADR-0055, and a test may not compute them from the code it checks. A manifest
+changes only with a change to the format, what any tool reads or writes on
+disk, and then in the same pull request as that change (ADR-0055 8.8); a list
+changes only with an amendment to ADR-0055, in the pull request that makes it.
+When Pyrite stops failing a case, delete its line from
+`conformance/known-gaps/pyrite.txt` (the runner fails while it is there); never
+edit a manifest to match Pyrite. The `format-conformance` CI job runs
+`python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0`
+on every pull request; `conformance/ADAPTER.md` is the interface.
 
 Run the regenerate serially without `-n`. `golden_io.py` refuses regeneration under pytest-xdist because each worker records only the goldens its own tests observed (#712, fixed by #1225). The per-principal file lock does not make parallel regeneration supported. Review `git diff tests/characterization/goldens/` carefully before committing.
 
