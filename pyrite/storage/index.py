@@ -27,6 +27,7 @@ from ..exceptions import (
     EntryValueError,
     KBConfigInvalidError,
     KBNotInConfigError,
+    KBUnreadableError,
     StorageError,
     outside_text,
     public_text,
@@ -699,8 +700,11 @@ class IndexManager:
             return None
         try:
             kb_schema = kb.kb_schema
-        except (KBConfigInvalidError, KBFileOutsideRootError):
-            return None  # reported as a schema error elsewhere
+        except (KBUnreadableError, KBFileOutsideRootError):
+            # A kb.yaml that does not load (KBConfigInvalidError) or cannot be
+            # read at all (a socket, a denied file): no split declared, the
+            # sources stored as before; health names the kb.yaml.
+            return None
         spec = meta_spec_for(kb_schema, entry.entry_type)
         if spec is None or "verified" not in spec.item_subkeys.get("sources", ()):
             return None
@@ -2380,11 +2384,10 @@ class IndexManager:
             # `.kb/meta/` reports exactly as before (ADR-0055 decision 29).
             from ..schema.meta_ledger import kb_meta_health
 
-            try:
-                kb_schema = kb.kb_schema
-            except (KBConfigInvalidError, KBFileOutsideRootError):
-                kb_schema = None  # reported as a schema error elsewhere
-            meta_rows = kb_meta_health(kb.name, kb.path, kb_schema, live_entries)
+            # The one schema load above: None for a kb.yaml that does not
+            # load or cannot be read (a socket, a denied file), which is
+            # reported in schema_errors, never the end of the report.
+            meta_rows = kb_meta_health(kb.name, kb.path, schemas[kb.name][0], live_entries)
             if meta_rows:
                 health.setdefault("kb_meta", []).extend(meta_rows)
 

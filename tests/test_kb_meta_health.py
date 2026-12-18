@@ -8,6 +8,7 @@ is there; everything else about it is unchanged.
 from __future__ import annotations
 
 import json
+import socket
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,42 @@ def test_health_reports_each_record_that_is_not_current_once(tmp_path, vector, f
         assert [r["id"] for r in row["items"]] == ids
     else:
         assert row["items"] == given["both"]
+
+
+def test_a_kb_yaml_health_cannot_read_still_ends_in_a_report_with_the_other_kbs_meta(tmp_path):
+    """A kb.yaml that is a socket raises KBUnreadableError, not
+    KBConfigInvalidError. The kb_meta check reuses the schema health loaded
+    once, so the report still prints and the opted-in KB's rows are in it."""
+    given = _vector("orphaned-key")
+    opted = _kb(
+        tmp_path / "a",
+        _opted(given["declared"]),
+        {"river-survey.md": given["entry"]},
+        {"river-survey.jsonl": given["ledger"]},
+    )
+    other = tmp_path / "b"
+    other.mkdir()
+    (other / "note.md").write_text("---\ntitle: Note\n---\nbody\n")
+    if not hasattr(socket, "AF_UNIX"):
+        pytest.skip("this platform has no Unix sockets")
+    sock = socket.socket(socket.AF_UNIX)
+    try:
+        sock.bind(str(other / "kb.yaml"))
+    except OSError as e:  # a path longer than sun_path holds
+        pytest.skip(f"cannot bind a Unix socket at this path: {e}")
+    finally:
+        sock.close()
+    world = build_world(
+        tmp_path / "world",
+        kbs=[KBConfig(name="kb", path=opted), KBConfig(name="other", path=other)],
+    )
+    try:
+        world.cli("index", "sync", "-k", "kb", "--no-embed")
+        result = world.cli("index", "health", "--format", "json")
+    finally:
+        world.close()
+    report = json.loads(result.stdout)
+    assert [r["kb"] for r in _rows(report, "orphaned")] == ["kb"]
 
 
 def test_health_reports_names_that_are_not_ledgers_and_ledgers_with_no_entry(tmp_path):
