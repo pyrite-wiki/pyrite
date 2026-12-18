@@ -21,6 +21,7 @@ from .output import (
     emit,
     literal,
     markup_line,
+    output_format_choice,
     path_line,
     validate_output_format,
 )

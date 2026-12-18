@@ -799,6 +799,7 @@ def sw_standards(
     legacy_format: str | None = SW_LEGACY_FORMAT_SHORT,
 ):
     """List all standards (standard + programmatic_validation + development_convention). [deprecated, removed in 0.28.0: use validations/conventions]"""
+    fmt = _sw_effective_format(fmt, legacy_format)
     from pyrite.storage.database import PyriteDB
 
     from .plugin import DEFAULT_LIST_LIMIT
@@ -1675,10 +1676,11 @@ def sw_transition(
                 hint = f" (item is already in '{current_status}' status)"
             console.print(
                 markup_line(
-                    "[red]Error:[/red] Cannot transition from '{}' to '{}'. Allowed: {}",
+                    "[red]Error:[/red] Cannot transition from '{}' to '{}'. Allowed: {}{}",
                     current_status,
                     to_status,
                     ", ".join(targets) or "none",
+                    hint,
                 )
             )
             raise typer.Exit(1)
