@@ -89,7 +89,7 @@ def test_shortname_and_missing_yaml_diagnostics(cli_world):
     path.write_text("---\ntitle: [broken\n---\n", encoding="utf-8")
     result = world.cli("get", "hello", "-k", "test-kb")
     assert result.exit_code == 1
-    assert json.loads(result.stdout)["error_code"] == "NOT_FOUND"
+    assert json.loads(result.stdout)["error_code"] == "ENTRY_UNREADABLE"
     world.config.knowledge_bases[0].shortname = "short"
     from pyrite.config import save_config
 

@@ -255,6 +255,7 @@ jobs:
               - 'tests/test_verify_red_ci.py'
               - 'tests/test_test_affected*.py'
               - 'tests/test_check_ratchets_only_shrink.py'
+              - 'tests/test_check_import_cycles.py'
               - 'tests/test_ratchet_lists_are_registered.py'
               - 'tests/test_mypy_ratchet.py'
               - 'tests/test_shard_union.py'
@@ -424,6 +425,9 @@ jobs:
     needs: [changes, lint]
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -446,6 +450,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -565,6 +570,8 @@ jobs:
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
       # #2065: a test that loads the embedding model says so with the
       # `embeddings` marker, which lifts this; anything else fails fast in
       # conftest.py instead of holding the runner on a hub download.
@@ -648,11 +655,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # fetch-depth: 0 -- the fix-commit-has-tests step below walks
-          # base.sha..head over the PR's own commit range; the default shallow
-          # checkout doesn't have base.sha's history to diff against.
-          fetch-depth: 0
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -666,6 +668,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -693,6 +696,15 @@ jobs:
               uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
             fi
           done
+
+      # Create the pgvector extension once, serially, before pytest starts so
+      # xdist workers cannot race on `CREATE EXTENSION IF NOT EXISTS vector`
+      # (same guard as the `postgres` job, #2519).
+      - name: Create the pgvector extension
+        env:
+          PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
+        run: |
+          python -c "import os, psycopg2; conn = psycopg2.connect(os.environ['PYRITE_TEST_PG_URL']); conn.autocommit = True; cur = conn.cursor(); cur.execute('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public'); conn.close()"
 
       # Import-cycle, KB, and PR-hygiene checks run in the `pins` job (#2113).
       - name: Run tests
@@ -809,6 +821,8 @@ jobs:
     # The tests carry a 300 s budget each (#2236); this bounds the job.
     timeout-minutes: 20
     env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
       HF_HUB_OFFLINE: "1"
       # Never true on pull_request: the job does not run there, and the
       # expression says so a second time (tests/test_dev_process_config.py).
@@ -823,6 +837,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -872,6 +887,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 15
     strategy:
       matrix:
@@ -884,6 +902,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1006,7 +1025,8 @@ jobs:
       # Diff coverage (the 0.26 test-evidence item): are the lines this PR
       # changes run by some test? ADVISORY -- continue-on-error, so a low
       # number never fails this job or `gate`. The table goes to the step
-      # summary; the JSON goes to verify-red.
+      # summary; the JSON is kept as the `diff-cover` artifact (#2420 T1:
+      # verify-red no longer waits for it).
       - name: Diff coverage (pull_request, advisory)
         if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.test.result == 'success' }}
         continue-on-error: true
@@ -1018,7 +1038,7 @@ jobs:
           if [ "$status" -ne 0 ]; then
             echo "::warning title=diff coverage::below 80% of changed lines (advisory; see the summary)"
           fi
-      - name: Keep the diff coverage for verify-red
+      - name: Keep the diff coverage
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1026,7 +1046,8 @@ jobs:
           name: diff-cover
           path: diff-cover.json
           if-no-files-found: ignore
-          retention-days: 1
+          # As long as verify-red's test-evidence, which used to carry it.
+          retention-days: 90
 
   # ===========================================================================
   # mypy: advisory, in its own job so the `test` log opens with the failure,
@@ -1041,6 +1062,9 @@ jobs:
     needs: changes
     if: (needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main') && needs.changes.outputs.queue_passed != 'true'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 15
     continue-on-error: true
     steps:
@@ -1055,6 +1079,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1109,6 +1134,9 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
     # bounds each test; this bounds the job.
     timeout-minutes: 40
@@ -1120,6 +1148,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1186,6 +1215,9 @@ jobs:
     needs: changes
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 20
     # TEMPORARILY NON-BLOCKING (2026-09-16). The suite is non-deterministic:
     # it fails a different set of specs on every run, same code, same machine
@@ -1215,6 +1247,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             uv.lock
@@ -1287,6 +1320,9 @@ jobs:
       || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'pull_request' && needs.changes.outputs.smoke == 'true')
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1298,6 +1334,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1444,6 +1481,9 @@ jobs:
   hugo-oracle:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1488,8 +1528,9 @@ jobs:
   # out into a throwaway worktree, overlays the PR's test-side files, runs the
   # new tests, overlays the rest of the change and runs them again. The
   # summary line and a table of the tests that are not red go to the run
-  # summary; `test-evidence.json` (verdict counts plus the test job's diff
-  # coverage) is the measurement for the gating decision.
+  # summary; `test-evidence.json` (verdict counts) is the measurement for the
+  # gating decision. Diff coverage is shard-report's (its summary and the
+  # `diff-cover` artifact, kept as long as this evidence).
   #
   # ADVISORY (#1074): not in `gate`'s needs, and CI does not pass --enforce-fix
   # (a local flag), so its verdict never blocks a merge. Gating waits for #1104's
@@ -1497,13 +1538,18 @@ jobs:
   # base tip now, so PRs merged since this one was opened are not graded as its
   # own). The job goes red only for a control marker the PR adds at module or
   # class level, or when the check itself could not run (exit 2); neither blocks.
-  # It waits for `test` (for the diff coverage) but runs whatever `test` concluded.
+  # It needs only `changes` (#2420 T1): it used to wait for the shards and
+  # shard-report for the diff-coverage number alone, and so reported after
+  # `gate`. Its own work takes seconds, so its verdict now comes first.
   # It runs on pull_request only: it is skipped in the merge queue (merge_group).
   # ===========================================================================
   verify-red:
-    needs: [changes, test, shard-report]
+    needs: [changes]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     # Three subprocesses: a collect-only run of the base's test files (capped at
     # 60 s), then two pytest runs of at most --timeout each, plus setup.
     timeout-minutes: 22
@@ -1522,6 +1568,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1536,12 +1583,6 @@ jobs:
             if [ -f "$ext/pyproject.toml" ]; then uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"; fi
           done
 
-      - name: Fetch the diff coverage
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: diff-cover
-
       - name: Run the new tests with and without the change
         env:
           HF_HUB_OFFLINE: "1"
@@ -1553,7 +1594,6 @@ jobs:
           --title "$PR_TITLE"
           --pr "${{ github.event.pull_request.number }}"
           --head-sha "${{ github.event.pull_request.head.sha }}"
-          --diff-cover-json diff-cover.json
           --json test-evidence.json
 
       - name: Keep the evidence
@@ -1586,6 +1626,9 @@ jobs:
       || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
       || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 30
     # Reading the open experimental-broken issues tells a failure already
     # filed on dev (not news) from a new one; writing them is the next job's.
@@ -1619,6 +1662,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml
@@ -1630,6 +1674,15 @@ jobs:
           for ext in extensions/*/; do
             if [ -f "$ext/pyproject.toml" ]; then uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"; fi
           done
+
+      # Create the pgvector extension once, serially, before pytest starts so
+      # xdist workers cannot race on `CREATE EXTENSION IF NOT EXISTS vector`
+      # (same guard as the `postgres` job, #2519).
+      - name: Create the pgvector extension
+        env:
+          PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
+        run: |
+          python -c "import os, psycopg2; conn = psycopg2.connect(os.environ['PYRITE_TEST_PG_URL']); conn.autocommit = True; cur = conn.cursor(); cur.execute('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public'); conn.close()"
 
       # Never fails the job itself: the ratchet below reads the report and
       # pytest's exit status, and decides. xunit1 records each case's file,
@@ -1745,6 +1798,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
     timeout-minutes: 20
     # Same image as the `test` and `experimental` jobs: pgvector/pgvector
     # ships the server with the pgvector extension pre-installed, which
@@ -1772,6 +1828,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             extensions/*/pyproject.toml

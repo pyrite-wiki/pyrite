@@ -12,13 +12,27 @@ repeat.
 
 ## Upgrading from 0.27.0 to 0.27.1
 
+- **Unreadable and unparseable entry files report `ENTRY_UNREADABLE` (#777).**
+  Across CLI (`get`, `update`, `delete`, `rename`, `link`, `backlinks`),
+  `pyrite-read`, REST (HTTP 422), MCP, and batch reads:
+  - Scripts or clients that matched `NOT_FOUND` (CLI), `ENTRY_NOT_FOUND` (MCP),
+    or `404` (REST) for a file with broken YAML frontmatter, non-UTF-8 bytes,
+    unreadable permissions (`chmod 000`), or a broken `__collection.yaml` now
+    receive `ENTRY_UNREADABLE` with the KB-relative path (and `line`/`column`
+    where available).
+  - Scripts or clients that matched `VALIDATION_FAILED` for a duplicate
+    frontmatter key or a non-mapping frontmatter root now receive
+    `ENTRY_UNREADABLE` on every surface. Tagged and complex YAML keys remain
+    `VALIDATION_FAILED`.
 - **Batch reads report unloadable files under `unreadable` (#1854).** REST
   `POST /api/entries/batch`, MCP `kb_batch_read`, and CLI `pyrite batch-read`
-  now place requested IDs whose file on disk cannot load (`ENTRY_UNREADABLE`)
-  or cannot be modelled (`VALIDATION_FAILED`) in `unreadable` instead of
-  `not_found`. The `unreadable` key is omitted when empty, so existing
-  responses with no unreadable entries are unchanged; API clients that sum
-  `found + len(not_found)` should add `len(response.get("unreadable", []))`.
+  now place requested IDs whose file on disk cannot be read/parsed or loaded
+  (`ENTRY_UNREADABLE`, including duplicate keys and non-mapping roots) or whose
+  frontmatter cannot be modelled for another reason such as tagged/complex keys
+  (`VALIDATION_FAILED`) in `unreadable` instead of `not_found`. The `unreadable`
+  key is omitted when empty, so existing responses with no unreadable entries
+  are unchanged; API clients that sum `found + len(not_found)` should add
+  `len(response.get("unreadable", []))`.
 
 ## Upgrading from 0.26.x to 0.27
 

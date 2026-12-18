@@ -76,7 +76,10 @@ pip constraints on the spot, so two runs a day apart test the same code. Nothing
 derived is committed (it would go stale when Dependabot bumps `uv.lock`). The
 install verb is still `uv pip install -e`; `uv sync` is not used, so the
 extensions (separate packages with no dependencies of their own) and `--system`
-installs work as before. Without `uv` on your PATH, `setup-checkout.sh` puts a
+installs work as before. CI's Linux jobs (every workflow that installs `.[all]` except the deliberately unlocked canary) also set `UV_TORCH_BACKEND=cpu`
+(#2420): torch comes from the PyTorch CPU index at the version the lock pins,
+without the CUDA packages, since no runner has a GPU; `pyproject.toml`, the
+lock and your own installs are unchanged. Without `uv` on your PATH, `setup-checkout.sh` puts a
 private `uv` in the venv with pip and carries on. `pyproject.toml` keeps its
 ranges, they are the contract with people who `pip install pyrite`, and the
 published wheel does not read the lock.
@@ -730,7 +733,7 @@ add its path (or node-id pattern for a mixed file) to the right `PinKind` in
 
 ### Regenerating goldens
 
-Characterization goldens (`tests/characterization/goldens/`) pin the response contracts for REST, MCP, and error bodies across all principals. Gating tests compare against these files; they are never regenerated in CI.
+Characterization goldens (`tests/characterization/goldens/`) pin the response contracts for REST, MCP, and error bodies across all principals, and every CLI command's options and usage-error answer (`cli.json`, recorded by one walk in `tests/characterization/cli_calls.py`; `cli_scenarios.json` adds, for a first ten commands, the answer when it succeeds, the KB or entry is not found, or the KB directory is gone). Gating tests compare against these files; they are never regenerated in CI. A test of a property of every CLI command reads `cli.json` (`load_cli_golden()`) instead of walking the command tree again.
 
 A migration PR may not change a golden (ADR-0037). When an intentional behavior change updates responses:
 

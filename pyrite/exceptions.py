@@ -366,7 +366,13 @@ class AmbiguousEntryError(PyriteError):
 #: extra goes through it yet:
 #: ``UndeclaredTypeError.declared_types`` is still copied by MCP's ``_refusal``
 #: and REST's write-refusal path themselves, with their own suggestion text.
-REFUSAL_FIELDS: tuple[str, ...] = ("candidate_kbs", "did_you_mean", "errors", "skipped")
+REFUSAL_FIELDS: tuple[str, ...] = (
+    "candidate_kbs",
+    "did_you_mean",
+    "errors",
+    "skipped",
+    "candidates",
+)
 
 
 def refusal_fields(exc: BaseException) -> dict:
@@ -702,7 +708,42 @@ class FrontmatterError(ValidationError):
     error_code = "INVALID_FRONTMATTER"
 
 
-class EntryLoadError(FrontmatterError):
+class EntryUnreadableError(FrontmatterError):
+    """One or more files that may hold an entry id exist on disk but cannot
+    be read or parsed (#777, maintainer decisions 2026-10-14 and 2026-10-23).
+
+    ``ENTRY_UNREADABLE`` (HTTP 422) is the single public code for every case
+    where a file exists on disk but cannot be read: broken YAML, non-UTF-8
+    bytes, unreadable permissions, duplicate keys, non-mapping roots,
+    unparseable ``__collection.yaml``, and (via subclass ``EntryLoadError``)
+    files whose declared type's loader refuses them. Never subclasses
+    ``EntryNotFoundError``.
+
+    ``candidates`` carries one public dict per unreadable candidate file:
+    KB-relative ``path``, ``reason`` (in ``index health``'s vocabulary:
+    ``malformed_frontmatter``, ``unreadable_files``, or
+    ``unmodellable_frontmatter``), ``matched_by`` (``"id_line"`` or
+    ``"filename"``), and optional ``line`` / ``column`` integers. Every
+    transport copies ``candidates`` via ``REFUSAL_FIELDS`` when set.
+    """
+
+    error_code = "ENTRY_UNREADABLE"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        entry_id: str | None = None,
+        candidates: list[dict[str, object]] | None = None,
+    ):
+        super().__init__(message)
+        self.entry_id = entry_id
+        self.candidates: list[dict[str, object]] | None = (
+            list(candidates) if candidates is not None else None
+        )
+
+
+class EntryLoadError(EntryUnreadableError):
     """A file whose frontmatter parses to a mapping that the type it declares
     cannot load: its loader raised (a value it will not convert, a shape it
     will not hold, a plugin loader's own check). ADR-0042 decision 8a.
@@ -714,15 +755,15 @@ class EntryLoadError(FrontmatterError):
     lists the file under ``malformed`` and indexes no row for it, as for any
     other ``FrontmatterError``.
 
-    ``ENTRY_UNREADABLE`` (HTTP 422) is the code the maintainer chose for #777
-    on 2026-10-14; this is its first cause, and #777 adds the files that do
-    not parse. The message names the file by its path relative to the KB
-    (ADR-0037 section 3), the declared type, the refused fields when the
-    refusal is isolated to fields, and the loader's message. ``path`` is the
-    absolute path (for the server's own use, never a message), ``fields``
-    maps each refused file key (``rank``, ``metadata.rank``) to the loader's
-    message for it, empty when no field alone explains the refusal, and the
-    loader's exception is the ``__cause__``.
+    Shares ``ENTRY_UNREADABLE`` (HTTP 422) with :class:`EntryUnreadableError`
+    (#777, maintainer decision 2026-10-14). The message names the file by its
+    path relative to the KB (ADR-0037 section 3), the declared type, the
+    refused fields when the refusal is isolated to fields, and the loader's
+    message. ``path`` is the absolute path (for the server's own use, never a
+    message), ``fields`` maps each refused file key (``rank``,
+    ``metadata.rank``) to the loader's message for it, empty when no field
+    alone explains the refusal, and the loader's exception is the
+    ``__cause__``.
     """
 
     error_code = "ENTRY_UNREADABLE"
