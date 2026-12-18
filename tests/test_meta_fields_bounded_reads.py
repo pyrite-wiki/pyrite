@@ -93,6 +93,7 @@ def test_kb_get_leaves_out_declared_meta_and_names_it(world):
     assert _bytes(world) == before
 
 
+@pytest.mark.control(reason="dev returns the bag whole; this pins that naming it still does")
 def test_naming_a_field_returns_it_whole(world):
     # `claims` and `revision_log` are not declared fields of the type, so a
     # read spells them in the `metadata` bag: naming the bag returns them
@@ -153,6 +154,7 @@ def test_a_sources_sub_key_is_left_out_and_naming_sources_returns_it(tmp_path):
         world.close()
 
 
+@pytest.mark.control(reason="a projection that drops metadata reads the same on dev")
 def test_a_projection_without_the_fields_names_nothing(world):
     got = world.mcp()._dispatch_tool(
         "kb_get", {"kb_name": "claims", "entry_id": "c1", "fields": ["title"]}
@@ -176,7 +178,17 @@ def test_list_rows_leave_out_declared_meta(world, tool):
     assert "revision_log" in row["omitted"]
 
 
-@pytest.mark.parametrize("args", [{}, {"include_body": True}, {"fields": ["title", "body"]}])
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"include_body": True},
+        pytest.param(
+            {"fields": ["title", "body"]},
+            marks=pytest.mark.control(reason="this projection drops metadata on dev too"),
+        ),
+    ],
+)
 def test_search_rows_leave_out_declared_meta(world, args):
     rows = world.mcp()._dispatch_tool("kb_search", {"query": "Claim", "kb_name": "claims", **args})[
         "results"
@@ -200,6 +212,9 @@ def test_the_entries_resource_leaves_out_declared_meta(world):
     assert "revision_log" not in shown and "outcome" not in shown
 
 
+@pytest.mark.control(
+    reason="core defaults read the same on dev; pins that the omission leaves them"
+)
 @pytest.mark.parametrize("key", ["created_at", "updated_at", "agent_context"])
 def test_core_defaults_do_not_change_a_read(world, key):
     # The task type declares no meta_fields: core's defaults (a task's
@@ -209,6 +224,7 @@ def test_core_defaults_do_not_change_a_read(world, key):
     assert "omitted" not in entry
 
 
+@pytest.mark.control(reason="CLI get is the full read on dev and stays so")
 def test_cli_get_is_the_full_read(world):
     result = world.cli("get", "c1", "-k", "claims", "--format", "json")
     assert result.exit_code == 0, result.output
@@ -217,13 +233,26 @@ def test_cli_get_is_the_full_read(world):
     assert _claims(entry)[0]["outcome"] == "verified"
 
 
+@pytest.mark.control(reason="REST GET is the full read on dev and stays so")
 def test_rest_get_is_the_full_read(world):
     entry = world.client.get("/api/entries/c1?kb=claims").json()
     assert "omitted" not in entry
     assert _claims(entry)[0]["outcome"] == "verified"
 
 
-@pytest.mark.parametrize("surface", ["mcp", "rest"])
+@pytest.mark.parametrize(
+    "surface",
+    [
+        "mcp",
+        pytest.param(
+            "rest",
+            marks=pytest.mark.control(
+                reason="dev's read is whole, so the echo is a no-op there; the red case is "
+                "test_unchanged_item_keeps_its_sub_keys_byte_for_byte[rest]"
+            ),
+        ),
+    ],
+)
 def test_a_bounded_read_sent_back_writes_nothing(world, surface):
     """The echo rule (#569): an omitted field is absent from the request, and
     absence is not "unset"; `omitted` itself is set aside, never written."""

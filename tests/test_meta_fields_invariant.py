@@ -211,6 +211,7 @@ def _run(tmp_path: Path) -> dict[str, Any]:
     return _normal(out, str(tmp_path))
 
 
+@pytest.mark.control(reason="the opt-in invariant: its golden was made on dev")
 def test_a_kb_with_no_meta_fields_answers_as_dev(tmp_path):
     got = _run(tmp_path)
     if REGENERATE:

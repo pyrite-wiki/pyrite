@@ -430,8 +430,20 @@ def _sources_refusal(world, surface: str, how: str) -> dict:
     return _answer(raw)
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-@pytest.mark.parametrize("how", ["set", "unset"])
+@pytest.mark.parametrize(
+    ("how", "surface"),
+    [
+        pytest.param(
+            how,
+            surface,
+            marks=[pytest.mark.control(reason="MCP sets a managed sources aside on dev too")]
+            if (how, surface) == ("set", "mcp")
+            else [],
+        )
+        for how in ("set", "unset")
+        for surface in SURFACES
+    ],
+)
 def test_sources_stay_managed_and_the_refusal_names_the_item_path(make, surface, how):
     declared = make(SOURCED, SOURCES_KB, "sourced")
     plain = make(SOURCED, PLAIN_KB, "sourced")
