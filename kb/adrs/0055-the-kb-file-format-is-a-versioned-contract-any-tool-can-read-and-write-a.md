@@ -12,8 +12,8 @@ tags:
 - meta
 importance: 5
 adr_number: 55
-status: proposed
-date: "2026-12-17"
+status: accepted
+date: "2026-12-18"
 links:
 - target: adr-0041
   relation: related
@@ -87,15 +87,14 @@ reversible conversion.
 
 ## Status note
 
-Proposed 2026-12-17, for the maintainer's review, and revised the same day
-around the maintainer's correction and his decisions on three cold reads'
+Accepted by the maintainer, 2026-12-18. Proposed 2026-12-17 and revised the
+same day around the maintainer's correction and his decisions on three cold reads'
 blocking findings (all below). It changes no existing KB: every KB Pyrite
 reads today is a format-1 KB without edits, and every meta behaviour waits
 for the KB to opt in (recorded decision 29). The decisions taken on the
 proposal, including how each conflict with an accepted ADR or merged
 behaviour is resolved, are written into the text and listed in "Decisions
-recorded on the proposal". Acceptance of the ADR as a whole is the
-maintainer's. The rollout is #2569 (read), #2570 (writers) and #2571
+recorded on the proposal". The amendments that travel with acceptance (decision 9, and the 2026-12-14 amendment of ADR-0029) are made in the pull request that accepts it. The rollout is #2569 (read), #2570 (writers) and #2571
 (conversion); the other tickets are listed under "Tickets".
 
 ## Context
@@ -1229,8 +1228,8 @@ read on `dev` at `4c0f57c3`.
    software-kb and core QA reviews alike. This supersedes the in-file
    `reviews` list of ADR-0029's 2026-12-14 amendment
    (`kb/adrs/0029-libraries-kb-lifecycles-and-runtime-state.md:276-305`), and
-   #2373's one entry file per review (decided 2026-12-15); ADR-0029 gets a
-   dated note. The amendment's aim, a review that survives a clone, holds
+   #2373's one entry file per review (decided 2026-12-15); ADR-0029's amendment carries a
+   dated note of this supersession (made on acceptance, 2026-12-18). The amendment's aim, a review that survives a clone, holds
    whenever `.kb/meta/` is committed, which a team that wants reviews
    versioned does. The in-file status a reader sees is the item's own
    `status`, which a verdict moves and which stays content. Writing a review
@@ -1257,7 +1256,7 @@ read on `dev` at `4c0f57c3`.
    writer as its first slice, so #2362 closes early in 0.28, is the
    maintainer's call.
 9. **ADR-0041 decision 5 and `kb/design.md` principle 5 are amended** in the
-   pull request that accepts this ADR, with a dated note. The amended
+   pull request that accepted this ADR (2026-12-18), with a dated note. The amended
    principle keeps both halves: "Pyrite keeps no record outside the KB's files
    about what is in an entry or who wrote it. Records about an entry,
    including who did what to it (a review, a transition, a check), are meta
@@ -1271,7 +1270,7 @@ read on `dev` at `4c0f57c3`.
    `.kb/meta/` holds records about entries in the KB's own format, and Pyrite
    never consults one to decide what a file holds or who owns an entry in a
    host file. Principle 4 needs no amendment: derived values stay in the index
-   (decision 1). Phase 2 waits for the amendment.
+   (decision 1). The amendment is made; phase 2 may proceed.
 10. **The task protocol's bookkeeping is meta and moves in phase 2** (#2570):
     `status_change_log` (`pyrite/services/task_service.py:317`,
     `:1776-1792`), `evidence` (`:1506-1509`, `:1566`), checkpoint text, today
@@ -1662,11 +1661,11 @@ Written as the passage the docs will carry; its claims are the suite's levels.
   for both answers. Every reader of meta tolerates its absence, and treats
   absent meta as unknown.
 - **Pyrite becomes a writer of files beside entries.** That needs the
-  ADR-0041 decision-5 amendment, which travels with this ADR's acceptance
+  ADR-0041 decision-5 amendment, made with this ADR's acceptance
   (recorded decision 9), and moves review records out of frontmatter
   (recorded decision 8).
 - **Accepted and open work changes course:** ADR-0029's 2026-12-14 amendment
-  gets a dated note, #2474 and #2373 are reworked against #2570, #2362 closes
+  is superseded by decision 8 (dated note made), #2474 and #2373 are reworked against #2570, #2362 closes
   with #2570 rather than in 0.27.1, and ADR-0047 is amended before its
   acceptance.
 - **Read shapes change only on opt-in, with no warning release** (3a.8,
