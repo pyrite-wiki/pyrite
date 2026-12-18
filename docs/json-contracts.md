@@ -2801,7 +2801,7 @@ refusal is today's, word for word.
 ### Declared meta read from `.kb/meta/`: `kb_meta`
 
 Pyrite reads each opted-in entry's ledger, `.kb/meta/<ledger name>.jsonl`
-(the layout: [`docs/kb-format.md`](kb-format.md#kbmeta-meta-beside-the-content)),
+(the layout: [`docs/kb-format.md`](kb-format.md#the-kb-format-kbmeta)),
 and returns the meta rebuilt from it under **`kb_meta`**, beside `derived`
 and never merged into the fields (#2569, ADR-0055 3a.4, 3a.7). Every
 single-entry read carries it: `pyrite get --format json`, `pyrite-read get`,
@@ -2824,7 +2824,8 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   ledger, or `.kb/meta/` deleted or ignored), `unknown_meta_format_version`
   (with the value), `shared_by_case` (another live entry's ledger name is equal
   after case folding; `with` names it, and records attach to neither) or
-  `unreadable`.
+  `unreadable`. `shared_by_case` is decided from the live ids, so both entries
+  of the pair answer it on every disk, even where only one file exists.
 - `fields`: values read from records only, never the file's. A list field is
   a list in the file's item order, each item the sub-keys attached to it (`{}`
   where none did); a mapping field the sub-keys attached to it. A whole field
@@ -2832,17 +2833,30 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   in line order. One home per field per entry: a value the file carries wins,
   and the record is listed under `both`.
 - `unknown`: each declared split sub-key the entry has an item for and no
-  one has a value for, as a path (`sources[1].verified`). Unknown is never
+  one has a value for, as a path (`sources[1].verified`); a file value of
+  null is no value. Unknown is never
   false: the item in the read's `sources` leaves `verified` out, the rich
   read prints `verified: unknown`, and the index's source `verified` column is
   `NULL`. A KB that does not declare the sub-key keeps `0`.
 - `records`: the records about the entry or a field, each `status: current`
-  (its `value_hash` is the content's) or `history` (no hash, or a record that
-  makes up a whole field). `stale` (key matches, hash does not), `orphaned`
+  (its `value_hash` is the content's; about the entry, only a `review`,
+  `verification` or `challenge`) or `history` (no hash, a kind that does not
+  judge the content, or a record that makes up a whole field). A record that
+  attaches to an item is not listed here: its values are in `fields`, and the
+  read does not say which record gave which value. `stale` (key matches, hash does not), `orphaned`
   (no item has the key) and `duplicates` (equal key and hash: attached to
   neither) are each kept and listed, never presented as current; `skipped`
   lists lines that are not records (`{line, reason}`). Records before the
   last `work_log` with `verdict: "deleted"` are not read.
+
+**Batch reads carry no rebuilt `verified`.** `kb_batch_read`, REST
+`POST /api/entries/batch` and `pyrite batch-read` answer from the index, whose
+source `verified` column holds the rebuilt value (the ledger's where the file
+has none). On a type that declares `sources[].verified`, every source in a
+batch row leaves `verified` out, the file's own included, so the answer is the
+same with `.kb/meta/` present or deleted; a single-entry read gives the file's
+`verified` under `sources` and the ledger's under `kb_meta`. Every other type's
+batch rows are as before.
 
 Bounded reads leave `kb_meta.fields` out as they leave the file's declared
 meta out, naming what they left under `omitted`; a field named in `fields`

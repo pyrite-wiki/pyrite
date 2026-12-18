@@ -86,8 +86,10 @@ line, appended to and never rewritten.
   Then `.jsonl` is added.
 - That direct form is used when the id is at most 180 bytes of UTF-8 and the
   name at most 240 bytes. Otherwise, and always when the direct form would end
-  in `--h` and 32 hex digits, the name is `<prefix>--h<hash>.jsonl`: `<hash>`
-  is the 32 lowercase hex digits of the 128-bit FNV-1a hash of the id's UTF-8
+  in `--h` and 32 hex digits **in either case** (`report--h0123…ABCDEF` takes
+  the hashed form too: on a case-insensitive disk upper- and lower-case hex
+  are one name), the name is `<prefix>--h<hash>.jsonl`: `<hash>` is written
+  as 32 lowercase hex digits, the 128-bit FNV-1a hash of the id's UTF-8
   bytes (offset basis `0x6c62272e07bb014262b821756295c58d`, prime
   `0x0000000001000000000000000000013b`), and `<prefix>` is the id's first 96
   characters with `/` made `-`, every character outside `A-Z a-z 0-9 . _ -`
@@ -97,7 +99,9 @@ line, appended to and never rewritten.
   reported and not read.
 - **Ids that differ only in case.** Two live entries whose ledger names are
   equal after Unicode case folding share no ledger: on a case-insensitive
-  disk they would be one file. Records in such a ledger attach to neither,
+  disk they would be one file. This is decided from the **live ids**, never
+  from the names a directory listing shows (a case-insensitive disk lists one
+  name for the pair). Records in such a ledger attach to neither,
   `pyrite index health` reports the pair, and a writer refuses to record for
   either.
 
@@ -146,10 +150,16 @@ predecessor's records.
   **Orphaned:** no item has the key. **Duplicates:** two items with equal key
   and hash; the record attaches to neither. Each is kept, reported by
   `pyrite index health`, and never shown as current.
-- A record about the entry or a field is current when its hash is the
-  content's, stale when it is not, and history when it has none.
+- A record about a field (`target: field:<name>`) is current when its hash
+  is the field's, stale when it is not, and history when it has none.
+- A record about the entry is current or stale only when it judges the
+  content: `review`, `verification` or `challenge`. Any other kind
+  (`work_log`, `pass_log`, `comment`, `sweep`, `absorption`) records what
+  happened and is history, whatever hash it carries.
 - A declared split sub-key with no value anywhere is **unknown**: never
-  `false`, never `"unverified"`.
+  `false`, never `"unverified"`. A sub-key the file writes as null
+  (`verified: ~`) gives no value: it is unknown, and a record attached to that
+  item gives its value (it is not listed under `both`).
 
 The vectors are `conformance/meta/parse/` and `conformance/meta/rebuild/`.
 Pyrite returns the result under `kb_meta` on every single-entry read
