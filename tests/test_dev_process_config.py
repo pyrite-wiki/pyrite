@@ -639,17 +639,21 @@ class TestCIInstallsCpuOnlyTorch:
 
     @pytest.mark.control(reason="guards the parametrisation below against matching nothing")
     def test_the_list_is_not_vacuous(self):
-        # Counted by hand (2026-12-15): ci.yml has 10 --system jobs, e2e's .venv and
-        # hugo-oracle's "$constraints" = 12; ratchet-tighten.yml's `tighten` = 13.
+        # Counted by hand (2026-12-18): ci.yml has 10 --system jobs, e2e's .venv and
+        # hugo-oracle's "$constraints" = 12; ratchet-tighten.yml's `tighten` and
+        # state-machines-weekly.yml's `machine` = 14.
         # macos is not Linux; unlocked.yml is exempt on purpose.
         ci_jobs = {j.split(":", 1)[1] for j in self.JOBS if j.startswith("ci.yml:")}
         assert {"pins", "test", "collect", "verify-red", "e2e", "hugo-oracle"} <= ci_jobs
         assert "ratchet-tighten.yml:tighten" in self.JOBS, self.JOBS
-        assert len(ci_jobs) == 12 and len(self.JOBS) == 13, self.JOBS
+        assert "state-machines-weekly.yml:machine" in self.JOBS, self.JOBS
+        assert len(ci_jobs) == 12 and len(self.JOBS) == 14, self.JOBS
         assert "ci.yml:macos" not in self.JOBS
         assert not any(j.startswith("unlocked.yml:") for j in self.JOBS)
-        # hugo-oracle installs without a uv cache, so it has no key to change.
-        assert set(self.CACHED_JOBS) == set(self.JOBS) - {"ci.yml:hugo-oracle"}, self.CACHED_JOBS
+        # hugo-oracle and the weekly machine install without a uv cache, so they
+        # have no key to change.
+        uncached = {"ci.yml:hugo-oracle", "state-machines-weekly.yml:machine"}
+        assert set(self.CACHED_JOBS) == set(self.JOBS) - uncached, self.CACHED_JOBS
 
     @pytest.mark.parametrize("job_name", JOBS)
     def test_the_job_installs_cpu_torch(self, job_name):

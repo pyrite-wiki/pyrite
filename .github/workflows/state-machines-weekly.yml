@@ -37,6 +37,12 @@ jobs:
   machine:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      # CPU-only torch, as in ci.yml (#2420): the runner has no GPU, and the lock's
+      # CUDA torch is 19 packages. Only the torch family comes from the PyTorch
+      # index; every version is still the lock's. This job has no uv cache
+      # (no enable-cache), like hugo-oracle, so there is no cache key to suffix.
+      UV_TORCH_BACKEND: cpu
     permissions:
       contents: read
       issues: write
