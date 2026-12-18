@@ -781,7 +781,8 @@ When Pyrite stops failing a case, delete its line from
 `conformance/known-gaps/pyrite.txt` (the runner fails while it is there); never
 edit a manifest to match Pyrite. The `format-conformance` CI job runs
 `python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0`
-on every pull request; `conformance/ADAPTER.md` is the interface.
+on every pull request, and `gate` needs it, so a failing case blocks the merge;
+`conformance/ADAPTER.md` is the interface.
 
 Run the regenerate serially without `-n`. `golden_io.py` refuses regeneration under pytest-xdist because each worker records only the goldens its own tests observed (#712, fixed by #1225). The per-principal file lock does not make parallel regeneration supported. Review `git diff tests/characterization/goldens/` carefully before committing.
 

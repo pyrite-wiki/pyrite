@@ -421,9 +421,9 @@ jobs:
   # no site-packages) proves the suite needs nothing else, and the Pyrite run
   # drives the installed `pyrite` CLI through conformance/adapters/pyrite,
   # with conformance/known-gaps/pyrite.txt as its shrink-only list. Each run
-  # takes well under a minute once Pyrite is installed. Not yet in `gate`'s
-  # needs: that list is pinned by tests/test_dev_process_config.py, a
-  # protected test, so adding it is the maintainer's call (asked on #2597).
+  # takes well under a minute once Pyrite is installed. In `gate`'s needs, so
+  # a format regression blocks the merge queue (the maintainer's decision of
+  # 2026-12-18 on #2597; pinned by tests/test_dev_process_config.py).
   # ===========================================================================
   format-conformance:
     needs: changes
@@ -1951,7 +1951,7 @@ jobs:
   # is what the classifier means by it.
   # ===========================================================================
   gate:
-    needs: [changes, kb, lock, lint, pins, test, shard-report, frontend, real-kb-walk]
+    needs: [changes, kb, lock, lint, pins, test, shard-report, frontend, real-kb-walk, format-conformance]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
