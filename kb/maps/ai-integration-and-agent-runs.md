@@ -65,7 +65,7 @@ work?". Layer 2 under [[design]] (P8, P9).
 
 [[adr-0007]], [[adr-0009]], [[adr-0019]], [[adr-0034]], [[adr-0035]];
 [[adr-0030]] (deferred, 2026-10-03; read its Phase 0 and open questions); [[adr-0031]]
-(withdrawn, replaced by ADR-0043; run execution as a capability). History only: [[adr-0003]]'s note that
+(withdrawn, status `superseded` by ADR-0043; run execution as a capability). History only: [[adr-0003]]'s note that
 AI-generated content is content-tier.
 
 ## Where the code starts
@@ -88,7 +88,7 @@ Components [[llm-service]], [[query-expansion-service]],
   `/generate`, `/assist`, `/expand-query` were not built. Its skills tree is
   `.claude/skills/`, not `skills/`.
 - No `RunService` or ACP code exists; [[adr-0030]] is deferred (2026-10-03).
-- [[adr-0031]] is withdrawn; its capabilities idea (run execution as a grant)
+- [[adr-0031]] is withdrawn (status `superseded` by ADR-0043); its capabilities idea (run execution as a grant)
   conflicts with ADR-0043, which makes egress the operator's (accepted).
 - The alpha supported-surface entry (proposed) marks the AI endpoints and the
   Claude Code plugin experimental.

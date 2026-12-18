@@ -21,7 +21,24 @@ a queue until another command or the server drains it.
 `submit_sync()` and `submit_rebuild()` reuse an active job for the same
 operation and KB. For a new job they commit a pending row to SQLite's
 `index_job` table, start a daemon thread in the submitting process and return
-the job ID. `get_job()` reads the recorded status, progress and outcome.
+the job ID. `get_job()`, `get_active_jobs()`, and `get_recent_jobs()` read the
+recorded status, progress, and outcome through
+`IndexWorker._row_to_dict()` (`pyrite/services/index_worker.py:IndexWorker._row_to_dict`).
+
+`IndexWorker._ensure_table()` (`pyrite/services/index_worker.py:IndexWorker._ensure_table`)
+creates the `index_job` table if missing and migrates older databases in place
+(#1548) by checking `PRAGMA table_info(index_job)` and running
+`ALTER TABLE index_job ADD COLUMN` for any absent `unreadable_kbs`
+(`TEXT NOT NULL DEFAULT '[]'`), `unreadable_folders`
+(`INTEGER NOT NULL DEFAULT 0`), or `unreadable_files`
+(`INTEGER NOT NULL DEFAULT 0`) column. When `IndexWorker._run_sync()`
+(`pyrite/services/index_worker.py:IndexWorker._run_sync`) completes, it records
+`unreadable_kbs` as a JSON array of `{kb, error, error_code}` objects (from
+`IndexManager.sync_incremental`) and `unreadable_folders` and
+`unreadable_files` as integer counts alongside `added`, `updated`, `removed`,
+and `completed_at`. `IndexWorker._row_to_dict()` decodes `unreadable_kbs` back
+to a `list` of those objects (default `[]`) and normalizes `unreadable_folders`
+and `unreadable_files` to `int` counts (default `0`).
 
 In the REST app, `_app_get_index_worker()` in `pyrite/server/api.py` creates
 the worker on first use and keeps it on `application.state.pyrite_index_worker`.

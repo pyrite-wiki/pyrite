@@ -219,13 +219,13 @@ def test_rest_put_reports_a_respelled_number_unchanged_whichever_spelling(env, s
 
 
 def test_rest_put_keeps_the_files_own_wording_for_a_respelled_number(env):
-    """A file holding ``importance: high`` reads back as ``5`` (the
-    legacy reading of a refused value). Echoing that reading respelled
-    as ``5.0`` over REST PUT is the same value under the one
-    comparison: ``importance`` is listed under ``unchanged`` and the
-    file keeps its own word ``high`` byte for byte, instead of being
-    rewritten to ``importance: 5``."""
-    res = _send(env, "rest-put", "n3", {"importance": 5.0})
+    """A file holding ``importance: high`` reads back as ``high``, the
+    file's own value (#2376; the legacy reading ``5`` is under
+    ``derived``). Echoing what the read returns over REST PUT is the same
+    value under the one comparison: ``importance`` is listed under
+    ``unchanged`` and the file keeps its own word ``high`` byte for byte,
+    instead of being rewritten to ``importance: 5``."""
+    res = _send(env, "rest-put", "n3", {"importance": "high"})
     assert "importance" in res.get("unchanged", []), res
     assert res.get("changed") is False, res
     assert _file(env, "n3").read_text() == NOTE_HIGH
