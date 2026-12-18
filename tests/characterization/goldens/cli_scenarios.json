@@ -16,11 +16,12 @@
     "exit_code": 1,
     "stderr": false,
     "stdout": {
-      "error_code": "ENTRY_NOT_FOUND",
+      "error_code": "KB_UNREADABLE",
       "keys": [
         "error",
         "error_code",
-        "retryable"
+        "retryable",
+        "suggestion"
       ],
       "retryable": false
     }
@@ -62,11 +63,12 @@
     "exit_code": 1,
     "stderr": false,
     "stdout": {
-      "error_code": "NOT_FOUND",
+      "error_code": "KB_UNREADABLE",
       "keys": [
         "error",
         "error_code",
-        "retryable"
+        "retryable",
+        "suggestion"
       ],
       "retryable": false
     }
@@ -92,7 +94,7 @@
     "stdout": "json dict"
   },
   "pyrite kb health | kb_directory_gone": {
-    "exit_code": 0,
+    "exit_code": 1,
     "stderr": false,
     "stdout": "json dict"
   },
@@ -117,9 +119,18 @@
     "stdout": "json dict"
   },
   "pyrite kb schema show | kb_directory_gone": {
-    "exit_code": 0,
+    "exit_code": 1,
     "stderr": false,
-    "stdout": "json dict"
+    "stdout": {
+      "error_code": "KB_UNREADABLE",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
   },
   "pyrite kb schema show | kb_not_found": {
     "exit_code": 1,
@@ -142,9 +153,19 @@
     "stdout": "json dict"
   },
   "pyrite links orphans | kb_directory_gone": {
-    "exit_code": 0,
+    "exit_code": 1,
     "stderr": false,
-    "stdout": "json dict"
+    "stdout": {
+      "error_code": "KB_UNREADABLE",
+      "keys": [
+        "error",
+        "error_code",
+        "outcome",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
   },
   "pyrite links orphans | kb_not_found": {
     "exit_code": 1,
@@ -168,9 +189,18 @@
     "stdout": "json dict"
   },
   "pyrite qa status | kb_directory_gone": {
-    "exit_code": 0,
+    "exit_code": 1,
     "stderr": false,
-    "stdout": "json dict"
+    "stdout": {
+      "error_code": "KB_UNREADABLE",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
   },
   "pyrite qa status | kb_not_found": {
     "exit_code": 1,
@@ -193,9 +223,18 @@
     "stdout": "json dict"
   },
   "pyrite search | kb_directory_gone": {
-    "exit_code": 0,
+    "exit_code": 1,
     "stderr": false,
-    "stdout": "json dict"
+    "stdout": {
+      "error_code": "KB_UNREADABLE",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
   },
   "pyrite search | kb_not_found": {
     "exit_code": 1,
@@ -218,9 +257,18 @@
     "stdout": "json dict"
   },
   "pyrite sw adrs | kb_directory_gone": {
-    "exit_code": 0,
+    "exit_code": 1,
     "stderr": false,
-    "stdout": "json list"
+    "stdout": {
+      "error_code": "KB_UNREADABLE",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
   },
   "pyrite sw adrs | kb_not_found": {
     "exit_code": 1,
@@ -243,9 +291,18 @@
     "stdout": "json list"
   },
   "pyrite tags | kb_directory_gone": {
-    "exit_code": 0,
+    "exit_code": 1,
     "stderr": false,
-    "stdout": "json dict"
+    "stdout": {
+      "error_code": "KB_UNREADABLE",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
   },
   "pyrite tags | kb_not_found": {
     "exit_code": 1,
@@ -268,9 +325,19 @@
     "stdout": "json dict"
   },
   "pyrite task list | kb_directory_gone": {
-    "exit_code": 0,
+    "exit_code": 1,
     "stderr": false,
-    "stdout": "json dict"
+    "stdout": {
+      "error_code": "KB_UNREADABLE",
+      "keys": [
+        "error",
+        "error_code",
+        "outcome",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
   },
   "pyrite task list | kb_not_found": {
     "exit_code": 1,
