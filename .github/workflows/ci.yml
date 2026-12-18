@@ -648,11 +648,6 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # fetch-depth: 0 -- the fix-commit-has-tests step below walks
-          # base.sha..head over the PR's own commit range; the default shallow
-          # checkout doesn't have base.sha's history to diff against.
-          fetch-depth: 0
 
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -693,6 +688,15 @@ jobs:
               uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
             fi
           done
+
+      # Create the pgvector extension once, serially, before pytest starts so
+      # xdist workers cannot race on `CREATE EXTENSION IF NOT EXISTS vector`
+      # (same guard as the `postgres` job, #2519).
+      - name: Create the pgvector extension
+        env:
+          PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
+        run: |
+          python -c "import os, psycopg2; conn = psycopg2.connect(os.environ['PYRITE_TEST_PG_URL']); conn.autocommit = True; cur = conn.cursor(); cur.execute('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public'); conn.close()"
 
       # Import-cycle, KB, and PR-hygiene checks run in the `pins` job (#2113).
       - name: Run tests
@@ -1630,6 +1634,15 @@ jobs:
           for ext in extensions/*/; do
             if [ -f "$ext/pyproject.toml" ]; then uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"; fi
           done
+
+      # Create the pgvector extension once, serially, before pytest starts so
+      # xdist workers cannot race on `CREATE EXTENSION IF NOT EXISTS vector`
+      # (same guard as the `postgres` job, #2519).
+      - name: Create the pgvector extension
+        env:
+          PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
+        run: |
+          python -c "import os, psycopg2; conn = psycopg2.connect(os.environ['PYRITE_TEST_PG_URL']); conn.autocommit = True; cur = conn.cursor(); cur.execute('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public'); conn.close()"
 
       # Never fails the job itself: the ratchet below reads the report and
       # pytest's exit status, and decides. xunit1 records each case's file,

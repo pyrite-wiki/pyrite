@@ -2692,3 +2692,54 @@ class TestGitAttributes:
         assert path.exists(), ".gitattributes must exist at repo root"
         content = path.read_text(encoding="utf-8")
         assert "* text=auto eol=lf" in content
+
+
+class TestCIPgvectorAndMarkers:
+    """#2519: every Postgres-backed CI job pre-creates pgvector serially before
+    xdist starts, `test` shards don't carry a stale full-history checkout, and
+    `@pytest.mark.pg` is registered in pyproject.toml."""
+
+    def test_every_postgres_ci_job_creates_pgvector_extension_before_pytest(self, ci):
+        pg_jobs = [
+            name for name, job in ci["jobs"].items() if "postgres" in (job.get("services") or {})
+        ]
+        assert {"test", "experimental", "postgres"} <= set(pg_jobs), pg_jobs
+        for name in pg_jobs:
+            steps = ci["jobs"][name]["steps"]
+            ext_idx = next(
+                (
+                    i
+                    for i, s in enumerate(steps)
+                    if "CREATE EXTENSION IF NOT EXISTS vector" in str(s.get("run", ""))
+                ),
+                None,
+            )
+            pytest_idx = next(
+                (i for i, s in enumerate(steps) if "pytest " in str(s.get("run", ""))),
+                None,
+            )
+            assert ext_idx is not None, (
+                f"CI job `{name}` boots Postgres without a serial `CREATE EXTENSION IF NOT EXISTS vector` step"
+            )
+            assert pytest_idx is not None and ext_idx < pytest_idx, (
+                f"CI job `{name}` must create the pgvector extension before running pytest"
+            )
+
+    def test_test_job_does_not_carry_stale_full_history_checkout(self, ci):
+        checkout = next(
+            s
+            for s in ci["jobs"]["test"]["steps"]
+            if s.get("uses", "").startswith("actions/checkout")
+        )
+        assert checkout.get("with", {}).get("fetch-depth") != 0, (
+            "test shards no longer walk git history (check_fix_commit_has_tests moved to pins in #2113)"
+        )
+
+    def test_pg_marker_is_registered_in_pyproject(self):
+        import tomllib
+
+        markers = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["tool"][
+            "pytest"
+        ]["ini_options"]["markers"]
+        names = {m.split(":", 1)[0].split("(", 1)[0].strip() for m in markers}
+        assert "pg" in names, markers
