@@ -16,7 +16,7 @@ import functools
 import json
 import logging
 import threading
-from typing import Any
+from typing import Any, cast
 
 from pydantic import AnyUrl
 
@@ -118,7 +118,8 @@ def _own_arguments(tool: str) -> frozenset[str]:
     for entry_type, cls in ENTRY_TYPE_REGISTRY.items():
         entry_fields |= {f.name for f in dataclasses.fields(cls)}
         entry_fields |= set(class_field_aliases(cls, entry_type))
-    props = WRITE_TOOLS[tool]["inputSchema"]["properties"]
+    schema = cast(dict[str, Any], WRITE_TOOLS[tool]["inputSchema"])
+    props: dict[str, Any] = schema["properties"]
     return frozenset(p for p in props if p not in entry_fields)
 
 
