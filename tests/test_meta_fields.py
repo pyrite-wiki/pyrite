@@ -29,6 +29,7 @@ from pyrite.schema.meta_fields import (
     meta_fields_findings,
     meta_spec_for,
     unhashable_reason,
+    item_match_hash,
     value_hash,
 )
 from pyrite.utils.yaml import load_yaml
@@ -204,6 +205,29 @@ def test_a_value_change_changes_the_hash():
     )
 
 
+def test_value_hash_leaves_out_only_the_closed_split_lists():
+    """ADR-0055 3.2 and recorded decision 23: the keys `value_hash` leaves
+    out are fixed by the contract, never by `kb.yaml` (maintainer decision on
+    #2601, 2026-12-18). A declared sub-key of a field with no split list is
+    part of its value_hash."""
+    assert value_hash("review", {"score": 3, "agent_note": "x"}) != value_hash(
+        "review", {"score": 3}
+    )
+    with pytest.raises(TypeError):
+        value_hash("claims", {"id": "k1"}, ("outcome",))  # no override
+
+
+def test_the_write_back_match_has_its_own_name():
+    """The write-back comparison leaves the declared sub-keys out too: that
+    is `item_match_hash`, never published as `value_hash`."""
+    assert item_match_hash({"score": 3, "agent_note": "x"}, ("agent_note",)) == (
+        item_match_hash({"score": 3}, ("agent_note",))
+    )
+    assert item_match_hash({"id": "k1", "value": "7"}, ()) == value_hash(
+        "revision_log", {"id": "k1", "value": "7"}
+    )
+
+
 def test_canonical_json_keeps_non_split_keys():
     assert canonical_json({"b": 1, "a": [True, None]}) == '{"a":[true,null],"b":1}'
 
@@ -360,4 +384,4 @@ def test_a_nested_declaration_is_refused(path):
 def test_a_mapping_sub_key_is_read():
     spec = meta_spec_for(_schema(["review.agent_note"]), "claim_note")
     assert spec is not None and spec.map_subkeys == {"review": ("agent_note",)}
-    assert spec.map_split_keys("review") == ("agent_note",)
+    assert spec.map_match_keys("review") == ("agent_note",)

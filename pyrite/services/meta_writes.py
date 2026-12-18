@@ -12,7 +12,8 @@ Every write that replaces a value holding declared sub-keys is judged here:
 a whole-field set of the list (:func:`merge_whole_field`), a set of one item
 by path (``claims[0]={...}``, :func:`merge_one_item`), and a whole-field set
 of the mapping (:func:`merge_mapping`). "Unchanged" is an equal
-``value_hash``, or, where the JSON a caller sends cannot carry the YAML type
+``item_match_hash`` (the value with its split-list and declared sub-keys left
+out; not ``value_hash``, whose keys the contract fixes), or, where the JSON a caller sends cannot carry the YAML type
 the hash reads (an offset datetime comes back as its text), an equal value
 by ADR-0042 decision 3 (``values_equal``); an unchanged value keeps the
 file's own item, byte for byte, with the caller's split-list keys.
@@ -20,7 +21,7 @@ file's own item, byte for byte, with the caller's split-list keys.
 **A whole-field set** (:func:`merge_whole_field`) matches each existing item
 that carries a declared sub-key to an item of the update by record key
 (:func:`record_key`: a source's ``url``, else its ``title``; any other item's
-``id``) and then by ``value_hash`` (``schema.meta_fields.value_hash``):
+``id``) and then by ``item_match_hash`` (``schema.meta_fields``):
 
 - equal hash: the item keeps its declared sub-keys where they are (they are
   added back to the update's item; a sub-key the update names is the
@@ -51,7 +52,7 @@ import shlex
 from typing import Any, NoReturn
 
 from ..exceptions import MetaItemUnmatchedError, ValidationError, json_safe_value
-from ..schema.meta_fields import MetaSpec, unhashable_reason, value_hash
+from ..schema.meta_fields import MetaSpec, item_match_hash, unhashable_reason
 from ..storage.file_operations import values_equal
 
 KEY_NOT_IN_UPDATE = "key_not_in_update"
@@ -76,14 +77,14 @@ def _same_key(a: dict | None, b: dict | None) -> bool:
 
 
 def _hashed(item: Any, keys: tuple[str, ...]) -> Any:
-    """The part of ``item`` its ``value_hash`` reads: every split key left out."""
+    """The part of ``item`` write-back compares: every match key left out."""
     return {k: v for k, v in item.items() if k not in keys} if isinstance(item, dict) else item
 
 
 def _hash(
     field: str, item: Any, spec: MetaSpec, entry_id: str, index: int | None, mapping: bool = False
 ) -> str:
-    keys = spec.map_split_keys(field) if mapping else spec.split_keys(field)
+    keys = spec.map_match_keys(field) if mapping else spec.match_keys(field)
     checked = _hashed(item, keys)
     reason = unhashable_reason(checked)
     if reason is not None:
@@ -94,7 +95,7 @@ def _hash(
         what = "the value" if mapping else "the item"
         message = (
             f"Cannot update {field} on '{entry_id}': {what} {named} holds {why}, so it "
-            "has no value_hash and cannot carry declared meta sub-keys (ADR-0055 3.2). "
+            "has no canonical JSON and cannot carry declared meta sub-keys (ADR-0055 3.2). "
             "Nothing was written."
         )
         raise ValidationError(
@@ -110,11 +111,11 @@ def _hash(
                 }
             ],
         )
-    return value_hash(field, item, keys)
+    return item_match_hash(item, keys)
 
 
 def _unchanged(old: Any, new: Any, old_hash: str, new_hash: str, keys: tuple[str, ...]) -> bool:
-    """Whether ``new`` is ``old`` sent back: an equal ``value_hash``, or an
+    """Whether ``new`` is ``old`` sent back: an equal ``item_match_hash``, or an
     equal value by ADR-0042 decision 3. The second covers what JSON cannot
     carry: a YAML timestamp with an offset is read back as its text, which
     ADR-0055 3.2 hashes as a string, not as the instant (S7, #2601)."""
@@ -371,7 +372,7 @@ def merge_whole_field(
     subs = spec.item_subkeys.get(field, ())
     if not subs or not isinstance(new, list):
         return new
-    keys = spec.split_keys(field)
+    keys = spec.match_keys(field)
 
     olds = old if isinstance(old, list) else []
     carrying = [(i, o) for i, o in enumerate(olds) if _carried(o, subs)]
@@ -460,7 +461,7 @@ def merge_one_item(
         index += len(olds)
     if not subs or not (0 <= index < len(olds)) or not _carried(olds[index], subs):
         return _cleared(new, subs)
-    keys = spec.split_keys(field)
+    keys = spec.match_keys(field)
     o = olds[index]
     o_hash = _hash(field, o, spec, entry_id, index)
     if isinstance(new, dict):
@@ -508,7 +509,7 @@ def merge_mapping(
     subs = spec.map_subkeys.get(field, ())
     if not subs or not isinstance(old, dict) or not _carried(old, subs):
         return _cleared(new, subs)
-    keys = spec.map_split_keys(field)
+    keys = spec.map_match_keys(field)
     o_hash = _hash(field, old, spec, entry_id, None, mapping=True)
     if isinstance(new, dict):
         n_hash = _hash(field, new, spec, entry_id, None, mapping=True)
@@ -571,7 +572,7 @@ def resolve_remove(
                 sub_keys=_carried(olds[i], subs),
                 reason=KEY_AMBIGUOUS,
                 olds=olds,
-                split=spec.split_keys(field),
+                split=spec.match_keys(field),
             )
             for i in indexes
         ]

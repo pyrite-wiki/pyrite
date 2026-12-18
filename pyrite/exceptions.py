@@ -564,7 +564,7 @@ class MetaItemUnmatchedError(ValidationError):
 
     An existing item carries sub-keys the KB's ``meta_fields`` declares
     (``claims[].outcome``) and the update either has no item that matches it
-    by record key and ``value_hash``, or changes its value while leaving those
+    by record key and an equal value (``item_match_hash``), or changes its value while leaving those
     sub-keys beside the new one. Nothing is written. Each ``errors`` row names
     the ``field``, the item's ``key``, the ``sub_keys`` that would be lost, a
     ``reason`` (``key_not_in_update``, ``key_ambiguous``, ``value_changed``)

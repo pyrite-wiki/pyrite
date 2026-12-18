@@ -1,7 +1,7 @@
 """Writing back a bounded read never drops a declared sub-key (#2568, ADR-0055 3a.12).
 
 0.27.2's half (recorded decision 32): nothing is written under `.kb/meta/`.
-A whole-field update matches items by record key and `value_hash`:
+A whole-field update matches items by record key and `item_match_hash`:
 
 - an item sent back unchanged keeps its declared sub-keys where they are;
 - an item whose value changed while the file carries declared sub-keys on

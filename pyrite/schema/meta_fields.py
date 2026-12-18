@@ -101,14 +101,17 @@ class MetaSpec:
     #: ``{field: sub-keys}`` declared on a mapping (``provenance.agent_confidence``).
     map_subkeys: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
-    def split_keys(self, field_name: str) -> tuple[str, ...]:
-        """The keys :func:`value_hash` leaves out of an item of ``field_name``."""
+    def match_keys(self, field_name: str) -> tuple[str, ...]:
+        """The keys :func:`item_match_hash` leaves out of an item of
+        ``field_name`` when write-back compares it: the field's closed split
+        list, or, for a field with none, its declared sub-keys. Not
+        ``value_hash``'s keys, which the contract fixes (ADR-0055 3.2)."""
         return SPLIT_LISTS.get(field_name, self.item_subkeys.get(field_name, ()))
 
-    def map_split_keys(self, field_name: str) -> tuple[str, ...]:
-        """The keys :func:`value_hash` leaves out of the mapping ``field_name``:
-        its declared sub-keys (no never-meta field is a mapping with a split
-        list, ADR-0055 3a.3)."""
+    def map_match_keys(self, field_name: str) -> tuple[str, ...]:
+        """The keys :func:`item_match_hash` leaves out of the mapping
+        ``field_name``: its declared sub-keys (no never-meta field is a
+        mapping with a split list, ADR-0055 3a.3)."""
         return self.map_subkeys.get(field_name, ())
 
 
@@ -232,17 +235,27 @@ def canonical_json(value: Any) -> str:
     return _emit(_to_json(value))
 
 
-def value_hash(field_name: str, item: Any, split_keys: tuple[str, ...] | None = None) -> str:
-    """The ``value_hash`` of one item of ``field_name`` (ADR-0055 3.2).
-
-    ``split_keys`` defaults to the field's closed split list; a field with
-    none (a non-never-meta field split by its declaration) passes its declared
-    sub-keys."""
-    leave_out = SPLIT_LISTS.get(field_name, ()) if split_keys is None else split_keys
+def _sha256_without(item: Any, leave_out: tuple[str, ...]) -> str:
     if isinstance(item, Mapping):
         item = {k: v for k, v in item.items() if k not in leave_out}
     text = canonical_json(item)
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def value_hash(field_name: str, item: Any) -> str:
+    """The ``value_hash`` of one item of ``field_name`` (ADR-0055 3.2): the
+    keys left out are the field's closed split list (:data:`SPLIT_LISTS`),
+    fixed by the contract and never by ``kb.yaml`` (recorded decision 23)."""
+    return _sha256_without(item, SPLIT_LISTS.get(field_name, ()))
+
+
+def item_match_hash(item: Any, leave_out: tuple[str, ...]) -> str:
+    """The hash write-back compares (#2568, 3a.12): ``item`` with
+    ``leave_out`` left out, which for a mapping or a list that is not
+    never-meta includes its declared sub-keys (:meth:`MetaSpec.match_keys`).
+    Not a ``value_hash`` and never published as one (maintainer decision on
+    #2601, 2026-12-18): it only tells an echo from a change."""
+    return _sha256_without(item, leave_out)
 
 
 def unhashable_reason(value: Any) -> str | None:
