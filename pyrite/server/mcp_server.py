@@ -1562,18 +1562,12 @@ class PyriteMCPServer:
             ids = [(eid, kb) for eid, kb in ids if kb in readable_kbs]
         # The pairs' KBs are not under KB_ARGUMENT_NAMES, so the dispatcher
         # never resolved them: each KB the caller may read goes through the
-        # one resolver here. A KB whose folder is gone refuses the call with
-        # KB_UNREADABLE, as a gone KB under `kb_names` does (#2403); one
-        # that is not there, or that the caller may not read, stays a plain
-        # miss in not_found, as before.
-        for kb in dict.fromkeys(kb for _eid, kb in ids):
-            try:
-                self.svc.resolve_kb(kb, readable_kbs=readable_kbs)
-            except KBUnreadableError as e:
-                return _refusal(e)
-            except KBNotFoundError:
-                continue
-        unreadable: list[dict[str, str]] = []
+        # one resolver here. A pair in a KB whose folder is gone is answered
+        # per pair under `unreadable` (code KB_UNREADABLE) and the other pairs
+        # are still read (#2403, maintainer decision 4); a KB that is not
+        # there, or that the caller may not read, stays a plain miss in
+        # not_found, as before.
+        ids, unreadable = self.svc.split_gone_kb_pairs(ids, readable_kbs=readable_kbs)
         results = self.svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
         # The per-body ceiling does not bound a response: 50 entries at the

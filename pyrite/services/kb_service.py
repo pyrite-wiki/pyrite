@@ -36,6 +36,7 @@ from ..exceptions import (
     IndexSyncRecoveryHintError,
     KBNotFoundError,
     KBReadOnlyError,
+    KBUnreadableError,
     NotAGitRepoError,
     PyriteError,
     SchemaViolationError,
@@ -1292,6 +1293,47 @@ class KBService:
             db=self.db,
             require_folder=require_folder,
         )
+
+    def split_gone_kb_pairs(
+        self, ids: list[tuple[str, str]], *, readable_kbs: set[str] | None
+    ) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+        """Split batch-read pairs by whether their KB's folder can be read (#2403).
+
+        The pairs of a batch read name their KB inside a value, where neither
+        the MCP dispatcher nor the REST read guard resolves it, so each KB the
+        caller may read goes through the one resolver here. Returns the pairs
+        whose KB resolves (or is not there, or is not the caller's: those stay
+        plain misses for the index read to place in ``not_found``) and, for
+        each pair in a KB that is registered and readable but unreadable (a gone
+        folder), one ``unreadable`` row ``{"entry_id", "kb_name", "code":
+        "KB_UNREADABLE", "message"}`` in request order. The call is never
+        refused for it (maintainer decision 4 on PR #2408); the message names
+        the KB and never a path (ADR-0052 N3).
+        """
+        gone: dict[str, str] = {}
+        for kb in dict.fromkeys(kb for _eid, kb in ids):
+            try:
+                self.resolve_kb(kb, readable_kbs=readable_kbs)
+            except KBUnreadableError as exc:
+                gone[kb] = str(exc)
+            except KBNotFoundError:
+                continue
+        if not gone:
+            return ids, []
+        rows: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for pair in ids:
+            if pair[1] in gone and pair not in seen:
+                seen.add(pair)
+                rows.append(
+                    {
+                        "entry_id": pair[0],
+                        "kb_name": pair[1],
+                        "code": KBUnreadableError.error_code,
+                        "message": gone[pair[1]],
+                    }
+                )
+        return [pair for pair in ids if pair[1] not in gone], rows
 
     def get_kb_stats(self, name: str) -> dict[str, Any] | None:
         """Get stats for a specific KB; its root is the local process's to see."""

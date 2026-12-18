@@ -35,6 +35,11 @@ repeat.
   `not_found`. The `unreadable` key is omitted when empty, so existing
   responses with no unreadable entries are unchanged; API clients that sum
   `found + len(not_found)` should add `len(response.get("unreadable", []))`.
+- **A batch read answers a gone KB per pair (#2403).** MCP `kb_batch_read` and
+  REST `POST /api/entries/batch` list each requested pair in a registered KB
+  whose folder is gone under `unreadable`, with `code: "KB_UNREADABLE"`, and
+  still read the other pairs; the call is not refused. The `error_code` of the
+  whole-call refusal never shipped.
 
 ## Upgrading from 0.26.x to 0.27
 

@@ -43,7 +43,7 @@ ENTRY = "kept-entry"
 #: the one resolver for the folder ("resolves"), or opt out, and why.
 PRESENCE: dict[str, str] = {
     "kb_registry_reindex": "resolves: a reindex reads the KB's files",
-    "kb_batch_read": "resolves: each readable pair's KB, before any row is read",
+    "kb_batch_read": "resolves: each readable pair's KB; a gone KB's pairs answer under `unreadable`",
     "kb_registry_health": "opts out: the report a gone folder is for (path_exists false)",
     "kb_registry_remove": "opts out: a removal, which must work for a gone folder",
     "kb_registry_add": "opts out: `name` is a new KB, not a registered one",
@@ -84,6 +84,9 @@ def _rows(config) -> list[str]:
         db.close()
 
 
+@pytest.mark.control(
+    reason="a classification pin: it passes without the fix and fails when a tool is added unclassified"
+)
 def test_every_tool_naming_a_kb_outside_the_check_is_classified():
     named_outside = set(ADMIN_TOOLS_NAMING_KB_OUTSIDE_THE_CHECK) | set(
         NESTED_KB_PATHS_FILTERED_BY_THE_HANDLER
@@ -103,17 +106,68 @@ def test_kb_registry_reindex_answers_kb_unreadable_and_keeps_the_rows(world, sha
     assert _rows(config) == [ENTRY]
 
 
+DECISION_4 = (
+    'Maintainer decision 4 on PR #2408 (2026-12-17): "Batch reads answer per pair. '
+    "A gone KB's pairs go in the `unreadable` list from #2458, and the whole call "
+    'is not refused."'
+)
+
+
 @pytest.mark.parametrize("shape", GONE_SHAPES)
-def test_kb_batch_read_answers_kb_unreadable(world, shape):
+def test_kb_batch_read_answers_a_gone_kb_per_pair(world, shape):
+    """Round 2 asserted a whole-call refusal (error_code KB_UNREADABLE). That
+    changed on purpose: DECISION_4 -- the pair is listed under `unreadable`
+    with code KB_UNREADABLE, and the call is not refused."""
     server, config, folder = world
     _make_gone(folder, shape)
     out = server._dispatch_tool(
         "kb_batch_read", {"entries": [{"entry_id": ENTRY, "kb_name": KB}]}, client_kind="local"
     )
-    assert out.get("error_code") == "KB_UNREADABLE", out
-    assert out["retryable"] is False, out
+    assert "error_code" not in out, out
+    assert out["entries"] == [] and out["found"] == 0, out
+    assert out["not_found"] == [], out
+    assert [(u["entry_id"], u["kb_name"], u["code"]) for u in out["unreadable"]] == [
+        (ENTRY, KB, "KB_UNREADABLE")
+    ], out
     assert str(folder) not in str(out)
     assert _rows(config) == [ENTRY]
+
+
+def test_kb_batch_read_still_answers_the_other_pairs_when_one_kb_is_gone(world, tmp_path):
+    """DECISION_4: a gone KB's pair does not refuse the pairs in healthy KBs;
+    an unknown KB and a missing id stay in `not_found`, in request order."""
+    server, config, folder = world
+    other = tmp_path / "other"
+    other.mkdir()
+    other_kb = KBConfig(name="other", path=other, kb_type="generic")
+    KBRepository(other_kb).save(NoteEntry(id="fine", title="Fine", body="b"))
+    config.knowledge_bases.append(other_kb)
+    db = PyriteDB(config.settings.index_path)
+    IndexManager(db, config).sync_kb(other_kb)
+    db.close()
+    _make_gone(folder, "missing")
+    out = server._dispatch_tool(
+        "kb_batch_read",
+        {
+            "entries": [
+                {"entry_id": ENTRY, "kb_name": KB},
+                {"entry_id": "fine", "kb_name": "other"},
+                {"entry_id": "nope", "kb_name": "other"},
+                {"entry_id": ENTRY, "kb_name": "unknown-kb"},
+            ]
+        },
+        client_kind="local",
+    )
+    assert "error_code" not in out, out
+    assert [e["id"] for e in out["entries"]] == ["fine"], out
+    assert out["found"] == 1
+    assert out["not_found"] == [
+        {"entry_id": "nope", "kb_name": "other"},
+        {"entry_id": ENTRY, "kb_name": "unknown-kb"},
+    ], out
+    assert [(u["entry_id"], u["kb_name"], u["code"]) for u in out["unreadable"]] == [
+        (ENTRY, KB, "KB_UNREADABLE")
+    ], out
 
 
 @pytest.mark.control(reason="scope before presence: a pair the caller may not read stays a miss")
@@ -179,14 +233,54 @@ def _batch(config, kb_name: str):
 
 
 @pytest.mark.parametrize("shape", GONE_SHAPES)
-def test_rest_entries_batch_answers_kb_unreadable(world, shape):
+def test_rest_entries_batch_answers_a_gone_kb_per_pair(world, shape):
+    """Round 2 asserted a whole-call 500 KB_UNREADABLE. That changed on
+    purpose: DECISION_4 -- 200, with the pair under `unreadable`."""
     _server, config, folder = world
     _make_gone(folder, shape)
     response = _batch(config, KB)
-    assert response.status_code == 500, response.text
-    assert "KB_UNREADABLE" in response.text, response.text
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["entries"] == [] and body["found"] == 0 and body["not_found"] == [], body
+    assert [(u["entry_id"], u["kb_name"], u["code"]) for u in body["unreadable"]] == [
+        (ENTRY, KB, "KB_UNREADABLE")
+    ], body
     assert str(folder) not in response.text
     assert _rows(config) == [ENTRY]
+
+
+def test_rest_entries_batch_still_answers_the_other_pairs_when_one_kb_is_gone(world, tmp_path):
+    """DECISION_4: the healthy KB's pair is still served beside the gone one."""
+    pytest.importorskip("fastapi")
+    from starlette.testclient import TestClient
+
+    from pyrite.server.api import create_app
+
+    _server, config, folder = world
+    other = tmp_path / "other"
+    other.mkdir()
+    other_kb = KBConfig(name="other", path=other, kb_type="generic")
+    KBRepository(other_kb).save(NoteEntry(id="fine", title="Fine", body="b"))
+    config.knowledge_bases.append(other_kb)
+    db = PyriteDB(config.settings.index_path)
+    IndexManager(db, config).sync_kb(other_kb)
+    db.close()
+    _make_gone(folder, "missing")
+    pairs = [
+        {"entry_id": ENTRY, "kb_name": KB},
+        {"entry_id": "fine", "kb_name": "other"},
+        {"entry_id": "nope", "kb_name": "other"},
+        {"entry_id": ENTRY, "kb_name": "unknown-kb"},
+    ]
+    with TestClient(create_app(config=config)) as client:
+        response = client.post("/api/entries/batch", json={"entries": pairs})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [e["id"] for e in body["entries"]] == ["fine"] and body["found"] == 1, body
+    assert body["not_found"] == [pairs[2], pairs[3]], body
+    assert [(u["entry_id"], u["kb_name"], u["code"]) for u in body["unreadable"]] == [
+        (ENTRY, KB, "KB_UNREADABLE")
+    ], body
 
 
 @pytest.mark.control(reason="an unknown KB in a REST batch was a plain miss before, and still is")

@@ -1,0 +1,1 @@
+MCP `kb_batch_read` and REST `POST /api/entries/batch` answer a pair in a KB whose folder is gone under `unreadable` with `code: "KB_UNREADABLE"`, and still read the other pairs, instead of refusing the whole call (#2403).
