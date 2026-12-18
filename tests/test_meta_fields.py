@@ -8,8 +8,14 @@ over that text, so a case checks the code, not the other way round.
 
 These cases are this PR's unit tests of `value_hash` behaviour, not a second
 copy of the conformance vectors: #2597 owns `conformance/meta/hash/` (one
-file per vector). TODO(#2568): once #2597 is on `dev`, merge it and run
-`value_hash` against `conformance/meta/hash/*.json` too.
+file per vector). Each name starts `unit-` so it is never mistaken for, or
+"synced" with, the conformance vector of a similar name.
+
+TODO(#2604): once #2597 is on `dev`, run `value_hash` against
+`conformance/meta/hash/*.json`. Two of its vectors need more than this code
+has: `key-duplicate` expects `refuse: duplicate_key` (here the YAML loader
+refuses the file first, `test_a_duplicate_key_never_reaches_the_hash`), and
+the `entry-content*` vectors need an entry hash that does not exist yet.
 """
 
 from __future__ import annotations
@@ -57,69 +63,69 @@ def test_every_split_list_field_is_never_meta():
 
 #: ``(name, field, yaml, canonical JSON written by hand)``.
 HASHABLE = [
-    ("int-leading-zero", "claims", "id: k1\nvalue: 012\n", '{"id":"k1","value":12}'),
-    ("int-octal-hex", "claims", "id: k1\na: 0o7\nb: 0x1F\n", '{"a":7,"b":31,"id":"k1"}'),
-    ("float-exponent", "claims", "id: k1\nvalue: 1e3\n", '{"id":"k1","value":1000}'),
-    ("float-integral", "claims", "id: k1\nvalue: 1.0\n", '{"id":"k1","value":1}'),
-    ("float-negative-zero", "claims", "id: k1\nvalue: -0.0\n", '{"id":"k1","value":0}'),
+    ("unit-int-leading-zero", "claims", "id: k1\nvalue: 012\n", '{"id":"k1","value":12}'),
+    ("unit-int-octal-hex", "claims", "id: k1\na: 0o7\nb: 0x1F\n", '{"a":7,"b":31,"id":"k1"}'),
+    ("unit-float-exponent", "claims", "id: k1\nvalue: 1e3\n", '{"id":"k1","value":1000}'),
+    ("unit-float-integral", "claims", "id: k1\nvalue: 1.0\n", '{"id":"k1","value":1}'),
+    ("unit-float-negative-zero", "claims", "id: k1\nvalue: -0.0\n", '{"id":"k1","value":0}'),
     (
-        "float-fraction",
+        "unit-float-fraction",
         "claims",
         "id: k1\na: 0.1\nb: 1.5e-7\nc: 1e21\n",
         '{"a":0.1,"b":1.5e-7,"c":1e+21,"id":"k1"}',
     ),
-    ("yes-is-a-string", "claims", "id: k1\nvalue: yes\n", '{"id":"k1","value":"yes"}'),
+    ("unit-yes-is-a-string", "claims", "id: k1\nvalue: yes\n", '{"id":"k1","value":"yes"}'),
     (
-        "booleans-and-null",
+        "unit-booleans-and-null",
         "claims",
         "id: k1\na: true\nb: false\nc: ~\nd:\n",
         '{"a":true,"b":false,"c":null,"d":null,"id":"k1"}',
     ),
-    ("date", "claims", "id: k1\nwhen: 2026-12-01\n", '{"id":"k1","when":"2026-12-01"}'),
+    ("unit-date", "claims", "id: k1\nwhen: 2026-12-01\n", '{"id":"k1","when":"2026-12-01"}'),
     (
-        "quoted-date-hashes-as-the-date",
+        "unit-quoted-date-hashes-as-the-date",
         "claims",
         'id: k1\nwhen: "2026-12-01"\n',
         '{"id":"k1","when":"2026-12-01"}',
     ),
     (
-        "datetime-with-offset-is-utc",
+        "unit-datetime-with-offset-is-utc",
         "claims",
         "id: k1\nat: 2026-12-01T10:00:00.500+02:00\n",
         '{"at":"2026-12-01T08:00:00.5Z","id":"k1"}',
     ),
     (
-        "utf16-key-order",
+        "unit-utf16-key-order",
         "claims",
         'id: k1\n"\\uE000": a\n"\\U0001F600": b\n',
         '{"id":"k1","😀":"b","\ue000":"a"}',
     ),
     (
-        "string-escapes",
+        "unit-string-escapes",
         "claims",
         'id: k1\nvalue: "a\\"b\\\\c\\nd\\u0001"\n',
         '{"id":"k1","value":"a\\"b\\\\c\\nd\\u0001"}',
     ),
     (
-        "nested",
+        "unit-nested",
         "claims",
         "id: k1\nvalue: {z: [1, two], a: null}\n",
         '{"id":"k1","value":{"a":null,"z":[1,"two"]}}',
     ),
     (
-        "claim-split-keys-left-out",
+        "unit-claim-split-keys-left-out",
         "claims",
         'id: k1\ntype: number\nvalue: "7"\noutcome: verified\nchecked: "2026-12-01"\nread: true\nfound_by: a\nverified_by: b\n',
         '{"id":"k1","type":"number","value":"7"}',
     ),
     (
-        "claim-without-split-keys",
+        "unit-claim-without-split-keys",
         "claims",
         'id: k1\ntype: number\nvalue: "7"\n',
         '{"id":"k1","type":"number","value":"7"}',
     ),
     (
-        "source-split-keys-left-out",
+        "unit-source-split-keys-left-out",
         "sources",
         "url: https://example.org/a\ntitle: A\nverified: true\nverified_date: 2026-12-01\nverified_by: b\narchive_url: https://archive.example/a\nconfidence: high\n",
         '{"title":"A","url":"https://example.org/a"}',
@@ -128,21 +134,21 @@ HASHABLE = [
 
 #: ``(name, field, yaml, reason)``: no canonical JSON.
 REFUSED = [
-    ("refused-inf", "claims", "id: k1\nvalue: .inf\n", "non_finite"),
-    ("refused-nan", "claims", "id: k1\nvalue: .nan\n", "non_finite"),
-    ("refused-big-int", "claims", "id: k1\nvalue: 9007199254740992\n", "integer_out_of_range"),
+    ("unit-refused-inf", "claims", "id: k1\nvalue: .inf\n", "non_finite"),
+    ("unit-refused-nan", "claims", "id: k1\nvalue: .nan\n", "non_finite"),
+    ("unit-refused-big-int", "claims", "id: k1\nvalue: 9007199254740992\n", "integer_out_of_range"),
     (
-        "refused-naive-datetime",
+        "unit-refused-naive-datetime",
         "claims",
         "id: k1\nat: 2026-12-01T10:00:00\n",
         "datetime_without_offset",
     ),
-    ("refused-non-string-key", "claims", "id: k1\nvalue: {1: x}\n", "non_string_key"),
+    ("unit-refused-non-string-key", "claims", "id: k1\nvalue: {1: x}\n", "non_string_key"),
 ]
 
 
 def test_cases_cover_the_issue_cases():
-    names = {c[0] for c in HASHABLE + REFUSED}
+    names = {c[0].removeprefix("unit-") for c in HASHABLE + REFUSED}
     for needed in (
         "int-leading-zero",
         "float-exponent",

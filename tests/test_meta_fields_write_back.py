@@ -335,6 +335,8 @@ def test_remove_by_key_compares_the_keys_the_caller_sent(make, surface):
     # `value` sent and different: not this item.
     miss = _remove(world, surface, "claims", {"id": "k1", "value": "8"})
     assert miss["result"]["outcome"] == "nothing"
+    if surface == "cli":
+        assert miss["exit"] == 1
     assert _file(world) == before
     hit = _remove(world, surface, "claims", {"id": "k1", "value": "7"})
     assert hit["ok"] and hit["result"]["removed"][0]["key"] == {"id": "k1"}
@@ -889,6 +891,8 @@ def test_a_keyless_remove_that_matches_no_whole_item_says_nothing(make, surface)
     answer = _remove(world, surface, "claims", {"value": "7"})
     assert answer["result"]["outcome"] == "nothing"
     assert answer["result"]["not_found"] == [{"field": "claims", "key": None}]
+    if surface == "cli":
+        assert answer["exit"] == 1  # the contract: `nothing` exits 1 (N5)
     assert _file(world) == before
 
 
