@@ -349,6 +349,42 @@ def test_deleting_kb_meta_is_graded_as_its_own_case(tmp_path):
     assert _case_lines(proc.stdout, "FAIL") == {"typed/meta-deleted"}, proc.stdout
 
 
+def test_no_known_gaps_line_excuses_meta_deleted(tmp_path):
+    """Decision 1's invariant is never a known gap, like `<fixture>/manifest` (nit 4)."""
+    copy = _suite_copy(tmp_path)
+    shim = tmp_path / "meta_sensitive_adapter.py"
+    shim.write_text(
+        "import json, subprocess, sys\n"
+        "from pathlib import Path\n"
+        f"out = subprocess.run([sys.executable, '-I', '-S', {str(copy / 'adapters' / 'stub')!r}, *sys.argv[1:]],"
+        " capture_output=True, text=True, check=True).stdout\n"
+        "answer = json.loads(out)\n"
+        "if sys.argv[1] == 'read' and not (Path(sys.argv[2]) / '.kb' / 'meta').exists():\n"
+        "    answer['frontmatter'] = dict(answer['frontmatter'], meta_was_here=False)\n"
+        "print(json.dumps(answer))\n"
+    )
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("typed/meta-deleted  #2593\n")
+    proc = _run(
+        [sys.executable, "-I", "-S", str(copy / "run.py"), "--adapter", f"{sys.executable} -I -S {shim}",
+         "--level", "L0", "--known-gaps", str(gaps), "--fixture", "typed"],
+        cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")},
+    )  # fmt: skip
+    assert proc.returncode == 1, proc.stdout
+    assert _case_lines(proc.stdout, "FAIL") == {"typed/meta-deleted"}, proc.stdout
+    assert not _case_lines(proc.stdout, "GAP"), proc.stdout
+
+
+@pytest.mark.parametrize("name", [".DS_Store", ".notes.json", "._river.json"])
+def test_a_dotfile_in_hash_is_not_graded(tmp_path, name):
+    """Finder's `.DS_Store` and other dotfiles in `meta/hash/` are skipped (nit 5)."""
+    copy = _suite_copy(tmp_path)
+    (copy / "meta" / "hash" / name).write_bytes(b"\x00\x05Bud1 not a vector")
+    proc = _stub_run(copy, "--no-known-gaps")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not any(name in line for line in proc.stdout.splitlines()), proc.stdout
+
+
 def _meta_shim(tmp_path: Path, copy: Path, gap: str, leak: str) -> Path:
     """An adapter: the stub, with ``gap`` applied to one read always and ``leak`` while .kb/meta/ exists."""
     shim = tmp_path / "meta_leaking_adapter.py"
@@ -1047,6 +1083,57 @@ def test_the_pyrite_adapter_answers_a_declaration_from_pyrites_own_check(tmp_pat
     assert answers["provenance.agent_confidence"] == "accepted"  # a warning is not a refusal
     assert "not on the split list" in answers["sources[].url"]["refused"]
     assert "never meta" in answers["metadata.status"]["refused"]  # judged on the folded key
+
+
+def _declarations_from(tmp_path, declared, findings):
+    cli = tmp_path / "pyrite"
+    cli.write_text(_FAKE_PYRITE.format(python=sys.executable, declared=declared, findings=findings))
+    cli.chmod(0o755)
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    env = {
+        **_pyrite_env(),
+        "PYRITE_CONFORMANCE_CLI": str(cli),
+        "CONFORMANCE_SCRATCH": str(tmp_path),
+    }
+    proc = _run(
+        [sys.executable, str(SUITE / "adapters" / "pyrite"), "declarations", str(kb)], env=env
+    )
+    assert proc.returncode == 0, proc.stderr
+    return {d["declaration"]: d["answer"] for d in json.loads(proc.stdout)["declarations"]}
+
+
+def test_a_legal_declaration_named_in_another_ones_refusal_is_accepted(tmp_path):
+    """#2601's real refusal of `sources[].url` lists the split keys, `confidence` among them.
+
+    The text is #2601's (`pyrite/schema/meta_fields.py` `_parse` at 595a8211),
+    as `schema validate` prints it; a whole-field `confidence` beside it is legal.
+    """
+    declared = ["confidence", "sources[].url", "sources[].verified"]
+    findings = [
+        "x [schema_meta_fields] Type 'source_note': meta_fields: `sources[].url` cannot be "
+        "declared meta: `sources` is never meta, and only the keys on its split list may be: "
+        "`verified`, `verified_date`, `verified_by`, `archive_url`, `confidence`; ignored",
+    ]
+    answers = _declarations_from(tmp_path, declared, findings)
+    assert answers["confidence"] == "accepted"
+    assert answers["sources[].verified"] == "accepted"
+    assert "split list" in answers["sources[].url"]["refused"]
+
+
+@pytest.mark.control(
+    reason="the old match also answered this shape; pins it under the anchored one"
+)
+def test_an_unreadable_path_refuses_only_that_declaration(tmp_path):
+    """#2601's other refusal shape names the path after its opening words."""
+    declared = ["confidence", "claims[.outcome"]
+    findings = [
+        "x [schema_meta_fields] Type 'source_note': meta_fields: cannot read the path "
+        "`claims[.outcome`; ignored",
+    ]
+    answers = _declarations_from(tmp_path, declared, findings)
+    assert answers["confidence"] == "accepted"
+    assert "cannot read" in answers["claims[.outcome"]["refused"]
 
 
 # --------------------------------------------------------------------------

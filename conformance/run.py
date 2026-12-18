@@ -30,7 +30,8 @@ L0 (read), per fixture:
 And once per run, ``hash/<vector>``: each ``meta/hash/`` vector's JCS bytes are
 the canonical form of its JSON value and its ``value_hash`` is their SHA-256.
 A file there that is not a vector in README.md's format fails as its own
-``hash/`` case. Neither these nor ``<fixture>/manifest`` can be a known gap.
+``hash/`` case; a dotfile there (``.DS_Store``) is skipped. Neither these nor
+``<fixture>/manifest`` nor ``<fixture>/meta-deleted`` can be a known gap.
 
 A failing case named in the known-gaps file (``<case>  #<issue>``) is reported
 as GAP and does not fail the run; a listed case that passes, or that no longer
@@ -240,8 +241,8 @@ def vector_shape_problem(vector) -> str | None:
 def check_hash_vectors(directory: Path) -> list[tuple[str, str | None]]:
     """(case, failure-or-None) per file under ``meta/hash/``.
 
-    Every file there is a vector, ``<name>.json`` in README.md's format, and is
-    graded as ``hash/<name>``. A JSON file in another shape fails as
+    Every file there but a dotfile (``.DS_Store``, skipped) is a vector,
+    ``<name>.json`` in README.md's format, and is graded as ``hash/<name>``. A JSON file in another shape fails as
     ``hash/<name>``, any other file or a directory as ``hash/<file name>``: reported, never a
     crash, since a second copy of the vectors in another shape is a second
     copy of the rules (ADR-0055 8.7).
@@ -249,6 +250,8 @@ def check_hash_vectors(directory: Path) -> list[tuple[str, str | None]]:
     results: list[tuple[str, str | None]] = []
     vectors: dict[str, dict] = {}
     for path in sorted(directory.iterdir()) if directory.is_dir() else []:
+        if path.name.startswith("."):
+            continue  # `.DS_Store` and other dotfiles: an OS's or editor's, not a vector
         if path.suffix != ".json" or not path.is_file():
             results.append((f"hash/{path.name}", "not a vector: a vector is a `<name>.json` file"))
             continue
@@ -703,7 +706,9 @@ def main(argv: list[str] | None = None) -> int:
     seen = set()
     for case, problem in results:
         seen.add(case)
-        excusable = not case.endswith("/manifest") and not case.startswith("hash/")
+        excusable = not case.endswith(("/manifest", "/meta-deleted")) and not case.startswith(
+            "hash/"
+        )
         if problem is None and case in gaps:
             status, note = (
                 "FAIL",

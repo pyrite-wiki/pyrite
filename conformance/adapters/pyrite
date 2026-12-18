@@ -35,8 +35,10 @@ without embeddings, then translates:
   reports for each type, each answered by Pyrite's own check: ``pyrite schema
   validate -k <kb>``. A declaration is refused when that command prints an
   error from its ``schema_meta_fields`` check (#2568) for the declaration's
-  scope that names the declaration (``metadata.`` folded off); a scope-level
-  error that names none of them refuses them all. A warning is not a
+  scope that is about the declaration: the path that opens the error's text
+  (``REFUSED_PATH``; ``metadata.`` folded off), never a name quoted later in
+  it, such as the split list a refusal of ``sources[].url`` lists. An error
+  that opens with none of the scope's declarations refuses them all. A warning is not a
   refusal. A Pyrite without that check refuses none.
 
 ``PYRITE_CONFORMANCE_CLI`` names the ``pyrite`` executable (default: the one
@@ -69,6 +71,14 @@ ADDED_BY_THE_READ = ("id", "type", "created_at", "updated_at")
 # One finding line of `pyrite schema validate`: `x` an error, `!` a warning.
 FINDING = re.compile(r"^\s*(?P<icon>[x!]) \[(?P<check>[^\]]+)\] (?P<message>.*)$")
 TYPE_SCOPE = re.compile(r"^Type '(?P<type>[^']+)': meta_fields: ")
+# The declaration a `schema_meta_fields` refusal is about: the path that opens
+# its text after `meta_fields: ` (as in "`claims[0].x` names one item" or
+# "`sources[].url` cannot be declared meta"), or the one after
+# `cannot read the path ` (#2568's `_parse`, #2601). A name in backticks
+# anywhere else in the text (the split list a refusal quotes) is not it.
+# `schema validate` has no structured output naming the path (it prints
+# `x [check] message` lines only), so this anchors on how every refusal opens.
+REFUSED_PATH = re.compile(r"^(?:cannot read the path )?`(?P<path>[^`]*)`")
 # Pyrite's frontmatter reader, run in the CLI's interpreter: the file's keys.
 FILE_KEYS = (
     "import json, sys\n"
@@ -258,7 +268,9 @@ def declarations(kb_dir):
         message = found["message"]
         typed = TYPE_SCOPE.match(message)
         scope = f"types.{typed['type']}" if typed else "kb"
-        errors.setdefault(scope, []).append(message)
+        rest = message[typed.end() :] if typed else message.split("meta_fields: ", 1)[-1]
+        opened_by = REFUSED_PATH.match(rest)
+        errors.setdefault(scope, []).append((opened_by["path"] if opened_by else None, message))
     out = []
     for scope, block in [("kb", schema)] + [
         (f"types.{name}", spec) for name, spec in sorted((schema.get("types") or {}).items())
@@ -268,12 +280,12 @@ def declarations(kb_dir):
         messages = errors.get(scope, [])
         named = {}
         for item in items:
-            spellings = {f"`{item}`"}
-            if isinstance(item, str) and item.startswith("metadata."):
-                spellings.add(f"`{item[len('metadata.') :]}`")
-            hits = [m for m in messages if any(s in m for s in spellings)]
+            spellings = {str(item).strip()}
+            if isinstance(item, str) and item.strip().startswith("metadata."):
+                spellings.add(item.strip()[len("metadata.") :])
+            hits = [m for path, m in messages if path in spellings]
             named[str(item)] = hits
-        unnamed = [m for m in messages if not any(m in hits for hits in named.values())]
+        unnamed = [m for _, m in messages if not any(m in hits for hits in named.values())]
         for item in items:
             hits = named[str(item)] or unnamed
             answer = {"refused": "; ".join(hits)} if hits else "accepted"

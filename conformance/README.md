@@ -19,7 +19,7 @@ python3 conformance/run.py --adapter conformance/adapters/stub --level L0
 | `expected/<name>/declarations.json` | the `meta_fields` declarations the fixture's `kb.yaml` makes, each `accepted` or `{"refused": "<reason class>"}` |
 | `meta/hash/` | `value_hash` vectors, one file per vector (below): the one copy every tool's tests read (ADR-0055 8.7) |
 | `adapters/` | `pyrite` (Pyrite's CLI) and `stub` (answers from the manifests) |
-| `known-gaps/<adapter>.txt` | cases an adapter does not pass yet, each beside an open issue; shrink-only |
+| `known-gaps/<adapter>.txt` | cases an adapter does not pass yet, each beside an open issue; shrink-only. `<name>/manifest`, `<name>/meta-deleted` and `hash/` cases cannot be listed: a line for one excuses nothing |
 
 Fixtures: `hand-written` (no `kb.yaml`, made in an editor, one file with no
 `id:`, a README and a template that are not entries) and `typed` (declared
@@ -38,7 +38,8 @@ written once, shared, and read by every tool's own tests, Pyrite's included,
 rather than copied. It holds only vectors, one per file. `run.py` grades each
 as `hash/<name>`, and fails any other file here as its own case (a JSON file in
 another shape as `hash/<name>`, anything else as `hash/<file name>`): a second
-copy of the vectors in another shape would be a second copy of the rules.
+copy of the vectors in another shape would be a second copy of the rules. A
+dotfile (`.DS_Store`, an editor's swap file) is skipped, never graded.
 
 **Adding a vector.** Add `meta/hash/<name>.json`, `<name>` in lowercase words
 joined by `-`, holding one JSON object with exactly these keys:
