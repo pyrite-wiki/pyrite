@@ -818,7 +818,7 @@ def _is_declared_spelling(key: str, request: Mapping[str, Any], allowed: Abstrac
     try:
         segs = path_segments(key)
     except ValueError:
-        segs = [key]
+        segs = (key,)
     if len(segs) > 1 and (segs[0] in ("metadata", DERIVED_KEY) or segs[0] in allowed):
         return True
     envelope = request.get("metadata")
