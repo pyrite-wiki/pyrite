@@ -509,6 +509,7 @@ is reproduced by a command in "Reproduce the codes" below, which CI runs.
 | `UNDECLARED_TYPE` | the KB's `kb.yaml` declares types and this is not one of them. Core types (`note`, `person`, …) are **not** exempt. Only the type a create would store is checked (#1526). A declared mapping (`type_mappings` in `kb_schema`/`orient`, e.g. `event` → `investigation_event`) applies when the KB declares its target, or declares no types; the named type need not be declared. So in a KB made from the journalism-investigation preset, which declares `investigation_event` but not `event`, `create -t event` stores `investigation_event`. When no mapping applies, the named type is checked: a KB that declares neither `event` nor its target refuses `create -t event`. `allow_undeclared` never changes which mapping applies; it only lets an undeclared named type with no applicable mapping be stored as named. The write path also has a check that refuses, naming it, a mapped type the KB does not declare; no create reaches it today (the resolver never offers such a pair), and it guards a later `kb.yaml` `type_map:` override (#468). Override with `allow_undeclared` (MCP, REST body or import query) / `--allow-undeclared` (CLI). The error carries `declared_types` on MCP and REST. | Use a declared type (`pyrite kb schema show <kb>` prints the KB's `kb.yaml`; the types and the `type_mappings` a create applies are in `pyrite orient -k <kb> --format json` under `schema`), or pass the override. |
 | `ENTRY_EXISTS` | the id (given, or derived from the title) already exists. Create never replaces; use update. REST answers `409`. | `update` it, or choose another title or id. |
 | `SCHEMA_VIOLATION` | the KB schema or a plugin validator rejected a field: enum, required, range, format. A kb.yaml enum (`options:`/`values:`, list `items:`, rule `enum:`) is refused when `validation.enforce_enums` is on (the default); every other kb.yaml finding when `validation.enforce` is on. The message names the field, the value and the allowed list (`kind: 'chore' is not one of [...]`). An update that leaves an off-list value as it was is not refused (see **Warnings**). | Re-read the message: it names the field and the allowed values. |
+| `META_ITEM_UNMATCHED` | only on a type whose `kb.yaml` `meta_fields` declares item sub-keys (`claims[].outcome`; #2568, ADR-0055 3a.12): a whole-field update of that field would lose a declared sub-key the file carries on an item, so the whole update is refused and nothing is written. Each `errors` row is `{field, rule: "meta_item_unmatched", reason, key, index, sub_keys, message, suggestion}`; `reason` is `key_not_in_update` (no item of the update has that item's record key; the row also carries `remove`, the MCP/REST `remove` argument that drops it, and its `suggestion` is the CLI command), `key_ambiguous` (several items share the key and the update's `value_hash` singles out none) or `value_changed` (the key matches, the value changed, and the file carries the sub-keys on it, which were given on the old value). REST answers `400`. See [Declared meta](#declared-meta-omitted-and-writing-it-back). | Follow the row's `suggestion`: `remove` the item by key, then send the update again; for `value_changed`, send the sub-keys cleared (`"outcome": null`) or remove and append the edited item. |
 | `VALIDATION_FAILED` | anything else the entry model refuses (an event without a date, a missing title), a `managed_fields` key in an update, a field Pyrite or the type manages on a create at any spelling (`status_change_log`, `adr_number`, `file_path`, ...: top level, dotted `metadata.k`, under `metadata`, or an alias of the field; REST `POST` refuses only the `metadata` spelling, see above; #1010), an `entry` key holding a whole `kb_get` envelope sent to `kb_update` or REST `PUT` (send `result["entry"]`'s fields at the top level; the file is left untouched; #1024), the ADR-0034 truncated-body refusal below, and a create whose path, chosen by `kb.yaml` (a static `subdirectory`, a `file_pattern`) or by a field value (a templated `subdirectory`), is one the index walk does not list: a dot-prefixed folder or file, a folder named `_templates` in any letter case, a file named `README.md` in any case, or a name not ending in `.md` (#1552; a field value adds an `errors` row `{field, rule: "entry_path", got, message}`; nothing is written; a dry run, `validate_only` and bulk validate answer the same, counting the paths earlier items of the batch would take; the answer, not the path: no dry run reports the file name the write will use; batch taken paths are compared ignoring letter case and Unicode normalisation on every disk, so two such paths that differ only in case step the second to `-2` or refuse a colliding `file_pattern`; #1623), and an invalid `content_hash` precondition (`format`, non-echo `null`, or `managed` when updating literal `content_hash` frontmatter; see Update conflict guard below). Unchanged by ADR-0037 theme 2 (2026-09-25): REST, MCP and the CLI already agreed on this code, so no `legacy_error_code`. | Fix the named field. For a truncated body, reassemble it with `kb_read_body` and retry without the marker. |
 | `CONFLICT` | the file changed since the read whose `content_hash` the update carried (#1900), or the file kept changing between the update's read and its replace, five tries in a row; nothing was written. REST answers `409`; MCP and the CLI use the shape above. | Re-read the entry, then repeat the update. |
 | `STORAGE_ERROR` | a storage fault on the write (REST `500`). The message is fixed text; the cause is in the server log. One exception: an index Pyrite cannot bring to its schema when it opens it (a column that cannot be added in place, a migration that failed) is refused with a message naming only schema versions and `table.column`, plus a `suggestion` (#1260); a lock met while opening, upgrading or writing the index is the retryable one. | Read `retryable`: `true` only for a locked database, so wait and repeat; `false` needs an administrator. |
@@ -1294,6 +1295,15 @@ they are **not run** (a server would be needed).
 ```json
 {"updated": true, "entry_id": "hello", "file_path": "/abs/path/hello.md", "locked": false}
 ```
+
+An item `remove` from a field whose type declares meta item sub-keys
+(#2568) answers `removed: [{field, key, sub_keys}]` for each item it took (the
+declared sub-keys the file carried on it, which go with the item; nothing is
+kept under `.kb/meta/` in 0.27.2), or, when an item matched nothing,
+`"outcome": "nothing"`, `"updated": false`, `"changed": false` and
+`not_found: [{field, key}]`, with nothing written (CLI exit 1). Every other
+update answers as above, with none of these keys. See
+[Declared meta](#declared-meta-omitted-and-writing-it-back).
 
 `update -f key=value` (CLI) and MCP `kb_update` with an extra key write an
 undeclared field as a top-level key where the request names it (or under
@@ -2595,6 +2605,104 @@ A **preview row** is not a chunk. A row that carries `body_preview` instead of
 `body_truncated` and `body_length` when the preview was shortened. The preview
 always starts at offset 0 and is not a place to continue from: read the whole
 body with `kb_get`, or `kb_read_body` from offset 0.
+
+## Declared meta: `omitted` and writing it back
+
+A KB opts in by declaring, per type, which fields and sub-keys are meta in its
+own `kb.yaml` (#2568, ADR-0055 3a.1):
+
+```yaml
+types:
+  claim_note:
+    meta_fields:
+    - revision_log        # a whole field
+    - claims[].outcome    # a key of every item of a list
+    - claims[].checked
+```
+
+Write the list in block style: `[claims[].outcome]` in a flow list is not YAML.
+**A KB, or a type, with no `meta_fields` gets every read, write and result
+exactly as before** (ADR-0055 recorded decision 29); `[]` takes a type back
+out. `meta_fields: defaults` (top-level or per type) is defined from 0.28
+(#2569): 0.27.2 ignores it, opts in to nothing, and `pyrite schema validate`
+says so. A never-meta key (`id`, `type`, `title`, `body`, `links`, `tags`,
+`date`, `status`, `summary`, `sources`, `claims`, `corrections`, `aliases`,
+`assignee`, `assigned_at`, `lifecycle`, `_schema_version`) cannot be declared
+whole; a sub-key of one only if it is on that field's split list (`sources[]`:
+`verified`, `verified_date`, `verified_by`, `archive_url`, `confidence`;
+`claims[]`: `outcome`, `checked`, `read`, `found_by`, `verified_by`; every
+other never-meta field: none). An index (`sources[0].verified`) or a missing
+`[]` (`claims.outcome`) is refused with the `[]` spelling. Checks run on the
+canonical key (`metadata.status`, or an alias of `title`, is `status` or
+`title`). A refused declaration is an error in `pyrite schema validate`
+(`schema_meta_fields`) and is ignored everywhere else. The lists are
+`conformance/meta-lists.json`.
+
+**Bounded reads leave declared meta out and name it.** Every MCP read that
+bounds a body (`kb_get`, `kb_batch_read`, `kb_list_entries`, `kb_recent`,
+`kb_search` rows, `task_status`, the entry resources and prompts) leaves out
+the declared fields and sub-keys, wherever the read spells them (top level,
+the `metadata` bag, `derived`), and lists each one it left out, by path, under
+`omitted`, beside `derived` and the body markers:
+
+```json
+{"id": "c1", "metadata": {"claims": [{"id": "k1", "type": "number", "value": "7"}]},
+ "omitted": ["revision_log", "claims[].outcome", "claims[].checked"]}
+```
+
+`omitted` names only what the entry carries; with nothing left out the key is
+absent. A field named in `fields` is returned whole, sub-keys included
+(`fields: ["sources"]`); a field the type does not declare reads in the
+`metadata` bag, and `fields: ["metadata"]` returns the bag whole. Core and
+plugin defaults change no read: `created_at`, `updated_at` and a task's
+`agent_context` are where they were. `pyrite get`, `pyrite-read get` and REST
+`GET /api/entries/{id}` are not bounded (they return whole bodies) and stay the
+full read, with no `omitted`.
+
+**A bounded read sent back writes nothing for what it left out**: an omitted
+field is absent from the request, and absence is not "unset". On a type that
+declares `meta_fields`, MCP `kb_update` sets a top-level `omitted` aside and
+lists it in `ignored`; on any other type `omitted` is an ordinary custom field,
+as before.
+
+**A whole-field update of a field with declared item sub-keys** matches each
+existing item that carries one to an item of the update by its record key (a
+source's `url`, else its `title`; any other item's `id`) and its `value_hash`
+(`sha256:` over the RFC 8785 canonical JSON of the item as YAML 1.2 core values,
+every split-list key left out; vectors in `conformance/meta/hash/`):
+
+- equal hash: the item keeps its declared sub-keys where they are, byte for
+  byte; a sub-key the update names is the caller's write;
+- a changed value: refused, `META_ITEM_UNMATCHED` with `reason: value_changed`,
+  unless the update names each sub-key the file carries on that item. `null`
+  clears it (the key is not written); any other value is written; a value equal
+  to the stored one, beside a changed value, is an echo of the old check and
+  counts as not sent. 0.27.2 writes nothing under `.kb/meta/`; #2591 (0.28)
+  keeps the old check as a stale record instead of refusing;
+- no item of the update has the key (`key_not_in_update`) or several items
+  share it (`key_ambiguous`): refused.
+
+An item that holds `.inf`, `.nan`, an integer outside ±(2^53 − 1), a datetime
+without an offset or a non-string mapping key has no `value_hash`: such an
+update is refused `VALIDATION_FAILED` with the row `{field, rule:
+"value_unhashable", index, key, reason}`.
+
+**An item `remove` from such a field matches by record key.** The caller's
+item gives the key; every other key it sends must equal the stored item's,
+and keys it leaves out are not compared, so `{"id": "k1"}` from a bounded read
+removes `k1`. The result names it under `removed` with the sub-keys it carried.
+Several items equal in every key: the first goes. Several that differ:
+`META_ITEM_UNMATCHED`, `key_ambiguous`. None: nothing written, `"outcome":
+"nothing"`, `not_found` (CLI exit 1). An item with no key is matched whole, as
+before, and a miss is reported the same way. Fields with no declared sub-keys
+keep today's `remove`, which answers `changed: false` when nothing matched.
+
+**Sources** stay refused as a whole-field set and at any path below
+(`--unset 'sources[0]'`; `VALIDATION_FAILED`, rule `managed`). On a type that
+declares a `sources[]` sub-key the refusal's `suggestion` (REST `hint`) names
+the item path: `--append 'sources={...}'` to add, `--remove 'sources={"url":
+"<url>"}'` to drop by key, both to change a citation. On any other type the
+refusal is today's, word for word.
 
 ### `body_chunk_size: 0` in a multi-entry read
 

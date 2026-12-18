@@ -937,6 +937,30 @@
       "status": 409
     }
   },
+  "MetaItemUnmatchedError": {
+    "cli": {
+      "error": "characterization message for MetaItemUnmatchedError",
+      "error_code": "META_ITEM_UNMATCHED",
+      "outcome": "error",
+      "retryable": false
+    },
+    "mcp": {
+      "error": "characterization message for MetaItemUnmatchedError",
+      "error_code": "META_ITEM_UNMATCHED",
+      "legacy_error_code": "VALIDATION_FAILED",
+      "retryable": false
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "META_ITEM_UNMATCHED",
+          "message": "characterization message for MetaItemUnmatchedError",
+          "retryable": false
+        }
+      },
+      "status": 422
+    }
+  },
   "MissingOptionalDependencyError": {
     "cli": {
       "error": "characterization message for MissingOptionalDependencyError",

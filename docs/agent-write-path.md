@@ -320,6 +320,32 @@ warning in the result (`note`: "already on disk"), and the file's value is
 left as it was. Setting that field to another bad value, or a change that
 triggers a new finding, is still refused (ADR-0042 decision 8).
 
+## 6. Declared meta (`meta_fields`)
+
+A KB can declare which fields, and which keys of a list's items, are meta: a
+record of how the content was checked, not the content. A bounded MCP read
+(`kb_get`, `kb_batch_read`, `kb_list_entries`, `kb_recent`, `kb_search` and
+the entry resources) leaves them out and names each under `omitted`. Write
+the list as a block list; `[]` inside a flow list (`[claims[].outcome]`) is
+not valid YAML:
+
+```yaml
+types:
+  claim:
+    meta_fields:
+      - revision_log
+      - claims[].outcome
+      - claims[].checked
+```
+
+A KB with no `meta_fields` reads and writes exactly as before. Writing back
+what a bounded read gave you never drops a declared key: an item whose value
+is unchanged keeps its keys; a changed item, an item you left out, or a
+record key that matches twice is refused with `META_ITEM_UNMATCHED`, whose
+`suggestion` names the next command (`--remove 'claims="c1"'`, for one). The
+rule, the keys of `remove`'s result and the value hash are in
+[Declared meta](json-contracts.md#declared-meta-omitted-and-writing-it-back).
+
 ## Not covered here
 
 - Bulk writes (`kb_bulk_create`, `pyrite import`): per-item results are in

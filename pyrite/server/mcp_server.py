@@ -1176,10 +1176,13 @@ class PyriteMCPServer:
         return payload
 
     def _kb_schema_of(self, kb_name: str) -> Any:
-        # The record's KB was resolved by the read that returned it.
+        # The record's KB was resolved by the read that returned it. A KB whose
+        # kb.yaml is refused (KB_YAML_REFUSALS) declares no meta that can be
+        # read, so a read across KBs answers for its rows as it would without
+        # meta_fields: one KB's kb.yaml never stops a walk over many (#1547).
         try:
             return self.svc.require_kb(kb_name).kb_schema
-        except KBNotFoundError:
+        except (KBNotFoundError, *KB_YAML_REFUSALS):
             return None
 
     def _without_meta(self, records: list[dict], fields: list[str] | None = None) -> list[dict]:

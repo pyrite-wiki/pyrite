@@ -801,7 +801,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             None,
             "--remove",
             parser=_item_flag("--remove"),
-            help="Remove one item from a list field, as key=value (a JSON list removes each)",
+            help="Remove one item from a list field, as key=value (a JSON list removes each); on a list with declared meta keys, the value is the item's record key",
         ),
         unset: list[str] | None = typer.Option(
             None, "--unset", help="Remove a key with its own lines (null is a value, not a removal)"
