@@ -2596,6 +2596,14 @@
         ]
       },
       {
+        "flag": true,
+        "kind": "boolean",
+        "name": "agents_md",
+        "opts": [
+          "--agents-md"
+        ]
+      },
+      {
         "kind": "text",
         "name": "output_format",
         "opts": [
