@@ -2837,7 +2837,16 @@ class KBService:
                 # key (e.g. ADR-0042's stale-replace example) is no change; a
                 # changed or new undeclared key is still refused below (#1522).
                 unchanged.append(key)
-            elif declared is not None and key != "metadata" and key not in declared:
+            elif (
+                declared is not None
+                and key != "metadata"
+                and key not in declared
+                # `derived` and a path into it are set aside by `update` with
+                # the `derived_ignored` warning, never refused (#2402
+                # decision 1: a client that sends a whole read back writes
+                # nothing); #1522's refusal is for undeclared custom keys.
+                and not _names_derived(key)
+            ):
                 undeclared.append(key)
             else:
                 updates[key] = value

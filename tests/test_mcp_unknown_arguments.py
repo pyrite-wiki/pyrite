@@ -307,6 +307,13 @@ def test_kb_update_ignores_a_top_level_derived_and_does_not_refuse_it(server):
     # not under `metadata` either.
     assert "derived" not in after["entry"].get("metadata", {}), after
     assert after["entry"].get("derived") == before["entry"].get("derived"), (before, after)
+    # A path into `derived` is `derived` too (#2402): set aside, not refused.
+    pathed = _call(
+        server,
+        "kb_update",
+        {"kb_name": KB, "entry_id": made["entry_id"], "derived.importance": 9},
+    )
+    assert "error" not in pathed, pathed
     # An undeclared key beside it is still refused, naming only that key.
     both = _call(
         server,
