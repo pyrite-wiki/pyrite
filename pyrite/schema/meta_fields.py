@@ -530,11 +530,11 @@ def meta_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | Non
     # The cache lives on the schema object, so a re-read kb.yaml (a new
     # KBSchema) starts afresh; it is keyed on the registered plugins too,
     # since a plugin's field types decide whether `f.k` names a list (N6).
-    key = (entry_type, _plugin_names())
+    cache_key = (entry_type, _plugin_names())
     cache = kb_schema._meta_spec_cache
-    if key not in cache:
-        cache[key] = _resolve(kb_schema, entry_type, raw).spec
-    return cast("MetaSpec | None", cache[key])
+    if cache_key not in cache:
+        cache[cache_key] = _resolve(kb_schema, entry_type, raw).spec
+    return cast("MetaSpec | None", cache[cache_key])
 
 
 def _plugin_names() -> tuple[str, ...]:
