@@ -453,6 +453,11 @@ def merge_one_item(
     by position, since the path names it."""
     subs = spec.item_subkeys.get(field, ())
     olds = old if isinstance(old, list) else []
+    # The write resolves a negative index from the end (file_operations:
+    # `seg + len(...) if seg < 0`); the guard must judge that same item
+    # (delta cold read of 66ba8cf9, B1).
+    if index < 0:
+        index += len(olds)
     if not subs or not (0 <= index < len(olds)) or not _carried(olds[index], subs):
         return _cleared(new, subs)
     keys = spec.split_keys(field)

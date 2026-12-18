@@ -666,6 +666,25 @@ def test_an_item_set_by_path_with_a_changed_value_is_refused(make, surface):
     )
 
 
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("path", ["claims[-1]", "metadata.claims[-1]"])
+def test_an_item_set_by_a_negative_index_is_judged_like_any_other(make, surface, path):
+    """The write resolves `claims[-1]` to the last item, so the guard does too
+    (delta cold read of 66ba8cf9, B1): a changed value is refused and the file
+    is untouched; an unchanged one keeps its sub-keys."""
+    world = make(ONE_CLAIM)
+    before = _file(world)
+    (k1,) = _bounded_claims(world)
+    refused = _set(world, surface, path, {**k1, "value": "8"})
+    row = _row(refused, "value_changed")
+    assert row["index"] == 0 and row["key"] == {"id": "k1"}
+    assert sorted(row["sub_keys"]) == ["checked", "outcome"]
+    assert _file(world) == before
+    kept = _set(world, surface, path, k1)
+    assert kept["ok"], kept
+    assert _file(world) == before
+
+
 # S7: an item holding a datetime with an offset round-trips as unchanged.
 
 DATED = """\
