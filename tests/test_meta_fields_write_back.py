@@ -477,3 +477,240 @@ def test_a_source_is_removed_by_key_from_a_bounded_read(make, surface):
     ]  # fmt: skip
     text = _file(world, "sourced").decode()
     assert "example.org/a" not in text and "example.org/b" in text
+
+
+# --- a declared mapping sub-key (cold read B1) ---------------------------------
+
+MAP_KB = """\
+name: reviewed
+types:
+  note:
+    meta_fields:
+    - review.agent_note
+"""
+
+REVIEWED = """\
+---
+id: c1
+type: note
+title: Reviewed
+review:
+  score: 3
+  agent_note: x
+---
+Body.
+"""
+
+
+def _set_review(world, surface: str, review: Any) -> dict:
+    if surface == "cli":
+        raw = world.cli(
+            "update", "c1", "-k", "reviewed", "-f", "review=" + json.dumps(review),
+            "--format", "json",
+        )  # fmt: skip
+    elif surface == "mcp":
+        raw = world.mcp()._dispatch_tool(
+            "kb_update", {"kb_name": "reviewed", "entry_id": "c1", "review": review}
+        )
+    else:
+        raw = world.client.patch(
+            "/api/entries/c1",
+            json={"kb": "reviewed", "field": "review", "op": "set", "value": review},
+        )
+    return _answer(raw)
+
+
+def _bounded_review(world) -> dict:
+    entry = world.mcp()._dispatch_tool("kb_get", {"kb_name": "reviewed", "entry_id": "c1"})["entry"]
+    assert entry["omitted"] == ["review.agent_note"]
+    return entry
+
+
+@pytest.mark.parametrize("surface", ["mcp", "rest"])
+def test_a_bounded_read_with_a_map_sub_key_sent_back_writes_nothing(make, surface):
+    world = make(REVIEWED, MAP_KB, "reviewed")
+    before = _file(world, "reviewed")
+    entry = _bounded_review(world)
+    if surface == "mcp":
+        out = world.mcp()._dispatch_tool("kb_update", {**entry, "entry_id": "c1"})
+        assert "error_code" not in out, out
+    else:
+        body = {"kb": "reviewed", "title": entry["title"], "metadata": entry["metadata"]}
+        resp = world.client.put("/api/entries/c1", json=body)
+        assert resp.status_code == 200, resp.text
+    assert _file(world, "reviewed") == before
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_an_unchanged_mapping_keeps_its_declared_sub_key(make, surface):
+    world = make(REVIEWED, MAP_KB, "reviewed")
+    before = _file(world, "reviewed")
+    review = _bounded_review(world)["metadata"]["review"]
+    assert review == {"score": 3}
+    done = _set_review(world, surface, review)
+    assert done["ok"], done
+    assert _file(world, "reviewed") == before
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_changed_mapping_is_refused_then_clearing_succeeds(make, surface):
+    world = make(REVIEWED, MAP_KB, "reviewed")
+    before = _file(world, "reviewed")
+    refused = _set_review(world, surface, {"score": 4})
+    row = _row(refused, "value_changed")
+    assert row["field"] == "review" and row["sub_keys"] == ["agent_note"]
+    assert '"agent_note": null' in refused["suggestion"]
+    assert _file(world, "reviewed") == before
+    done = _set_review(world, surface, {"score": 4, "agent_note": None})
+    assert done["ok"], done
+    assert _file(world, "reviewed") == before.replace(
+        b"  score: 3\n  agent_note: x\n", b"  score: 4\n"
+    )
+    _no_ledger(world, "reviewed")
+
+
+# --- a key two items share (cold read S1, N6) ----------------------------------
+
+SHARED = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+claims:
+- id: k1
+  value: "7"
+  outcome: verified
+- id: k1
+  value: "9"
+  outcome: verified
+---
+Body.
+"""
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_shared_key_left_out_is_ambiguous_and_its_remove_works(make, surface):
+    """Old [k1 v7, k1 v9], both checked; the update keeps only v7. The v9
+    item is `key_ambiguous` (3a.12), not `key_not_in_update`, and its
+    suggested remove names the keys that match it alone."""
+    world = make(SHARED)
+    before = _file(world)
+    update = [{"id": "k1", "value": "7"}]
+    refused = _set_claims(world, surface, update)
+    row = _row(refused, "key_ambiguous")
+    assert row["index"] == 1
+    assert row["remove"] == {"claims": {"id": "k1", "value": "9"}}
+    assert "--unset 'claims[1]'" in row["suggestion"]
+    assert _file(world) == before
+
+    ((field, item),) = row["remove"].items()
+    removed = _remove(world, surface, field, item)
+    assert removed["ok"], removed
+    assert removed["result"]["removed"][0]["key"] == {"id": "k1"}
+    again = _set_claims(world, surface, update)
+    assert again["ok"], again
+    text = _file(world).decode()
+    assert 'value: "9"' not in text and "outcome: verified" in text
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_remove_by_a_shared_key_is_ambiguous_with_a_row_per_item(make, surface):
+    world = make(SHARED)
+    before = _file(world)
+    refused = _remove(world, surface, "claims", {"id": "k1"})
+    assert refused["code"] == "META_ITEM_UNMATCHED", refused
+    rows = [r for r in refused["errors"] if r.get("reason") == "key_ambiguous"]
+    assert [r["index"] for r in rows] == [0, 1]
+    assert [r["remove"] for r in rows] == [
+        {"claims": {"id": "k1", "value": "7"}},
+        {"claims": {"id": "k1", "value": "9"}},
+    ]
+    assert _file(world) == before
+
+
+TWINS = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+claims:
+- id: k1
+  value: "7"
+  outcome: verified
+- id: k1
+  value: "7"
+  outcome: verified
+---
+Body.
+"""
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_equal_duplicates_the_first_goes(make, surface):
+    world = make(TWINS)
+    done = _remove(world, surface, "claims", {"id": "k1"})
+    assert done["ok"], done
+    assert _file(world).decode().count("id: k1") == 1
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_keyless_remove_that_matches_nothing_says_so(make, surface):
+    world = make(TWO_CLAIMS)
+    before = _file(world)
+    answer = _remove(world, surface, "claims", {"value": "nowhere"})
+    assert answer["result"]["outcome"] == "nothing"
+    assert answer["result"]["not_found"] == [{"field": "claims", "key": None}]
+    assert _file(world) == before
+
+
+# --- an item with no key (cold read S5) ----------------------------------------
+
+KEYLESS = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+claims:
+- value: "7"
+  outcome: verified
+---
+Body.
+"""
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_keyless_changed_item_suggests_removing_it_by_index(make, surface):
+    world = make(KEYLESS)
+    before = _file(world)
+    refused = _set_claims(world, surface, [{"value": "8"}])
+    row = _row(refused, "value_changed")
+    assert "--unset 'claims[0]'" in row["suggestion"]
+    assert "claims={}" not in row["suggestion"] and "null}" not in row["suggestion"]
+    assert _file(world) == before
+
+
+# --- a datetime with an offset, sent back as read (cold read S7) ---------------
+
+DATED = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+claims:
+- id: k1
+  at: 2026-12-01T10:00:00.5+02:00
+  value: "7"
+  outcome: verified
+---
+Body.
+"""
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_an_item_holding_a_datetime_sent_back_as_read_is_unchanged(make, surface):
+    world = make(DATED)
+    claims = _bounded_claims(world)
+    assert isinstance(claims[0]["at"], str)
+    done = _set_claims(world, surface, claims)
+    assert done["ok"], done
+    assert "outcome: verified" in _file(world).decode()

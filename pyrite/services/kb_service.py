@@ -2844,11 +2844,12 @@ class KBService:
             # surface can reach `apply()` another way.
             all_ops: list[Any] = []
             placed: dict[Any, Any] = {}
-            # A type whose meta_fields declares item sub-keys (#2568): its
-            # whole-field sets and item removes are matched by record key.
-            # None on every other type: today's path, untouched.
+            # A type whose meta_fields declares sub-keys (#2568): its
+            # whole-field sets of those lists and mappings keep the declared
+            # sub-keys, and its item removes are matched by record key. None
+            # on every other type: today's path, untouched.
             meta = self._meta_spec(kb_config, entry.entry_type) if restrict else None
-            if meta is not None and not meta.item_subkeys:
+            if meta is not None and not (meta.item_subkeys or meta.map_subkeys):
                 meta = None
             removed: list[dict[str, Any]] = []
             not_found: list[dict[str, Any]] = []
@@ -6298,7 +6299,9 @@ def _meta_write_back(
 ) -> Any:
     """One resolved operation under the write-back rule (#2568, ADR-0055
     3a.12): a whole-field ``Set`` of a field with declared item sub-keys is
-    merged or refused (``meta_writes.merge_whole_field``), and a whole-item
+    merged or refused (``meta_writes.merge_whole_field``), a whole-field
+    ``Set`` of a mapping with declared sub-keys likewise
+    (``merge_map_field``), and a whole-item
     ``Remove`` from one is matched by record key (``resolve_remove``),
     ``None`` when it matched nothing. Every other operation is returned as
     it came."""
@@ -6311,7 +6314,17 @@ def _meta_write_back(
         field, rest = field_at(type(entry), entry.entry_type, op.path)
     except ValueError:
         return op
-    if rest or field not in spec.item_subkeys:
+    if rest:
+        return op
+    if field in spec.map_subkeys:
+        if not isinstance(op, Set):
+            return op
+        old = _value_at(file_values, op.path)
+        merged = meta_writes.merge_map_field(
+            entry_id=entry_id, kb_name=kb_name, field=field, old=old, new=op.value, spec=spec
+        )
+        return op if merged is op.value else Set(op.path, merged)
+    if field not in spec.item_subkeys:
         return op
     old = _value_at(file_values, op.path)
     if isinstance(op, Set):

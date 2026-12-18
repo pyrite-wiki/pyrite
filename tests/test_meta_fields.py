@@ -180,7 +180,13 @@ def test_a_sub_key_off_the_split_list_is_refused(path):
 
 @pytest.mark.parametrize(
     ("path", "spelling"),
-    [("sources[0].verified", "sources[].verified"), ("claims.outcome", "claims[].outcome")],
+    [
+        ("sources[0].verified", "sources[].verified"),
+        ("claims.outcome", "claims[].outcome"),
+        # Any index the path parser reads is one item (cold read S2).
+        ("claims[-1].outcome", "claims[].outcome"),
+        ("claims[ 0 ].outcome", "claims[].outcome"),
+    ],
 )
 def test_an_index_or_a_missing_brackets_is_refused_with_the_bracket_spelling(path, spelling):
     schema = _schema([path])
@@ -200,3 +206,37 @@ def test_a_declaration_that_is_not_a_list_is_reported():
     schema = _schema("revision_log")
     assert meta_spec_for(schema, "claim_note") is None
     assert any(f["severity"] == "error" for f in meta_fields_findings(schema))
+
+
+def test_a_lone_surrogate_is_refused_not_raised():
+    """Cold read N4: a string with no UTF-8 form has no canonical JSON."""
+    assert unhashable_reason({"value": "\ud800"}) == "unsupported_value"
+    assert unhashable_reason({"\ud800": 1}) == "unsupported_value"
+    with pytest.raises(UnhashableValueError) as caught:
+        value_hash("claims", {"value": "\ud800"})
+    assert caught.value.reason == "unsupported_value"
+
+
+def test_schema_validate_reports_declarations_through_the_cli(tmp_path):
+    """Cold read S8: `pyrite schema validate` (check `schema_meta_fields`)
+    reports a refused declaration as an error and `defaults` as a warning."""
+    from pyrite.config import KBConfig
+    from tests._world import build_world
+
+    kb = tmp_path / "decl"
+    kb.mkdir()
+    (kb / "kb.yaml").write_text(
+        "name: decl\nmeta_fields: defaults\ntypes:\n  note:\n    meta_fields:\n"
+        "    - title\n    - claims[].outcome\n"
+    )
+    (kb / "n1.md").write_text("---\nid: n1\ntype: note\ntitle: N\n---\nB.\n")
+    world = build_world(tmp_path, kbs=[KBConfig(name="decl", path=kb)])
+    try:
+        result = world.cli("schema", "validate", str(kb))
+    finally:
+        world.close()
+    out = " ".join(result.output.split())
+    assert result.exit_code == 1, result.output
+    assert "x [schema_meta_fields]" in out and "`title` cannot be declared meta" in out
+    assert "! [schema_meta_fields]" in out and "`defaults` is defined from 0.28" in out
+    assert "1 errors, 1 warnings" in out

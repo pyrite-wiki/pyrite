@@ -4,7 +4,12 @@ A KB opts in by declaring them in its own ``kb.yaml``::
 
     types:
       claim_note:
-        meta_fields: [revision_log, claims[].outcome, claims[].checked]
+        meta_fields:
+        - revision_log
+        - claims[].outcome
+        - claims[].checked
+
+(A block list: ``[]`` inside a flow list is not valid YAML.)
 
 **A KB that declares no ``meta_fields`` behaves exactly as today** (ADR-0055
 recorded decision 29): :func:`meta_spec_for` answers ``None`` and every caller
@@ -80,7 +85,7 @@ SPLIT_LISTS: dict[str, tuple[str, ...]] = {
 DEFAULTS = "defaults"
 
 _EACH = object()  # a `[]` segment: every item of a list
-_INDEX = re.compile(r"\[\d+\]")
+_INDEX = re.compile(r"\[[^\]]+\]")
 
 
 @dataclass(frozen=True)
@@ -139,8 +144,20 @@ def _number(value: float) -> str:
     return sign + text
 
 
+def _is_text(value: str) -> bool:
+    """Whether ``value`` is Unicode text JCS can write: a lone surrogate
+    (``"\\ud800"``) has no UTF-8 form (cold read N4)."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _to_json(value: Any) -> Any:
     """``value`` (as the YAML 1.2 core loader read it) as plain JSON data."""
+    if isinstance(value, str) and not _is_text(value):
+        raise UnhashableValueError("unsupported_value", "a string holds a lone surrogate")
     if value is None or isinstance(value, bool | str):
         return str(value) if isinstance(value, str) else value
     if isinstance(value, int):
@@ -172,6 +189,8 @@ def _to_json(value: Any) -> Any:
                 raise UnhashableValueError(
                     "non_string_key", f"the mapping key {key!r} does not read as a string"
                 )
+            if not _is_text(key):
+                raise UnhashableValueError("unsupported_value", "a key holds a lone surrogate")
             out[str(key)] = _to_json(item)
         return out
     if isinstance(value, list | tuple):
@@ -220,7 +239,9 @@ def unhashable_reason(value: Any) -> str | None:
     """Why ``value`` has no canonical JSON (an :class:`UnhashableValueError`
     reason), or ``None`` when it has one. A check, never a raise: the write
     path asks it before it hashes."""
-    if value is None or isinstance(value, bool | str):
+    if isinstance(value, str):
+        return None if _is_text(value) else "unsupported_value"
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int):
         return "integer_out_of_range" if abs(value) > _MAX_SAFE else None
@@ -235,6 +256,8 @@ def unhashable_reason(value: Any) -> str | None:
         for key, item in value.items():
             if not isinstance(key, str):
                 return "non_string_key"
+            if not _is_text(key):
+                return "unsupported_value"
             reason = unhashable_reason(item)
             if reason:
                 return reason
@@ -284,14 +307,17 @@ def _parse(
     if not isinstance(raw, str) or not raw.strip():
         return None, f"`{raw!r}` is not a field path"
     path = raw.strip()
-    if _INDEX.search(path):
-        spelled = _INDEX.sub("[]", path)
-        return None, (f"`{path}` names one item, not every item: declare it as `{spelled}`")
-    marked = path.replace("[]", "[0]")
     try:
-        parsed = list(parse_field_path(marked))
+        parsed = list(parse_field_path(path.replace("[]", "[0]")))
+        other = list(parse_field_path(path.replace("[]", "[1]")))
     except ValueError:
         return None, f"cannot read the path `{path}`"
+    # `[]` reads as 0 in one parse and 1 in the other; an int both parses
+    # agree on was written as an index, in whatever spelling the parser
+    # takes (`[0]`, `[-1]`, `[ 0 ]`): one item, refused (3a.3, cold read S2).
+    if any(isinstance(a, int) and a == b for a, b in zip(parsed, other, strict=False)):
+        spelled = _INDEX.sub("[]", path)
+        return None, (f"`{path}` names one item, not every item: declare it as `{spelled}`")
     segs: list[Any] = [_EACH if isinstance(s, int) else s for s in parsed]
     if segs[0] == "metadata" and len(segs) > 1 and isinstance(segs[1], str):
         segs = segs[1:]

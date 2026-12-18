@@ -200,6 +200,9 @@ _NEW_IN_THIS_THEME = frozenset(
         "KBUnreadableError",
         # ADR-0044 §1 (2026-10-20): a refusal no surface raised before.
         "LandingRefusedError",
+        # #2568: before meta_fields such a write went through (and dropped
+        # the sub-keys), so there is no old refusal code to carry.
+        "MetaItemUnmatchedError",
     }
 )
 
@@ -1185,11 +1188,24 @@ class PyriteMCPServer:
         except (KBNotFoundError, *KB_YAML_REFUSALS):
             return None
 
-    def _without_meta(self, records: list[dict], fields: list[str] | None = None) -> list[dict]:
+    def _without_meta(
+        self,
+        records: list[dict],
+        fields: list[str] | None = None,
+        entry_type: str | None = None,
+    ) -> list[dict]:
         """Every bounded read's records without the meta their KB declares
         (#2568, ADR-0055 3a.8), each omission named under ``omitted``. A KB
         that declares no ``meta_fields`` gets its records back unchanged."""
-        return [omit_declared_meta(r, self._kb_schema_of, fields) for r in records]
+        # One schema read per KB per call, not per row (cold read N7).
+        schemas: dict[str, Any] = {}
+
+        def schema_for(kb_name: str) -> Any:
+            if kb_name not in schemas:
+                schemas[kb_name] = self._kb_schema_of(kb_name)
+            return schemas[kb_name]
+
+        return [omit_declared_meta(r, schema_for, fields, entry_type) for r in records]
 
     def _kb_get(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
@@ -2321,7 +2337,10 @@ class PyriteMCPServer:
             return _error("NOT_FOUND", f"Task '{task_id}' not found")
 
         return self.body_bounds.chunk_body(
-            self._without_meta([result])[0], offset=body_offset, limit=body_limit
+            # get_task_detail reads `entry_type = 'task'` rows only.
+            self._without_meta([result], entry_type="task")[0],
+            offset=body_offset,
+            limit=body_limit,
         )
 
     def _kb_batch_suggest(
