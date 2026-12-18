@@ -88,6 +88,42 @@
    "entries": [
     {
      "aliases": [],
+     "assigned_at": "",
+     "assignee": "",
+     "body": "Task body.",
+     "coordinates": null,
+     "created_at": "<now>",
+     "created_by": null,
+     "date": "",
+     "due_date": "",
+     "end_date": "",
+     "entry_type": "task",
+     "evidence": [
+      "checked once"
+     ],
+     "file_path": "<root>/plain/t1.md",
+     "id": "t1",
+     "importance": 5,
+     "indexed_at": "<now>",
+     "kb_name": "plain",
+     "lifecycle": "active",
+     "location": null,
+     "metadata": {
+      "evidence": [
+       "checked once"
+      ]
+     },
+     "modified_by": null,
+     "priority": 5,
+     "start_date": "",
+     "status": "open",
+     "summary": "",
+     "tags": [],
+     "title": "A task",
+     "updated_at": "<now>"
+    },
+    {
+     "aliases": [],
      "assigned_at": null,
      "assignee": null,
      "body": "Body text.",
@@ -138,7 +174,7 @@
    "has_more": false,
    "limit": 50,
    "offset": 0,
-   "total": 1
+   "total": 2
   }
  },
  "cli remove by key": {
@@ -177,7 +213,59 @@
   },
   "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
  },
+ "cli search": {
+  "exit": 0,
+  "out": {
+   "count": 1,
+   "has_more": false,
+   "keyword_match": "all_terms",
+   "legs_run": [
+    "keyword"
+   ],
+   "match": "strong",
+   "match_basis": "keyword: every term matched",
+   "query": "Claim",
+   "results": [
+    {
+     "entry_type": "claim_note",
+     "id": "c1",
+     "kb_name": "plain",
+     "rank": -1.3496932515337425e-06,
+     "snippet": "Body text.",
+     "title": "Claim note"
+    }
+   ],
+   "searched": [
+    "id",
+    "kb_name",
+    "entry_type",
+    "title",
+    "body",
+    "summary",
+    "location"
+   ]
+  }
+ },
  "cli set sources": {
+  "answer": {
+   "exit": 1,
+   "out": {
+    "error": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+    "error_code": "VALIDATION_FAILED",
+    "errors": [
+     {
+      "field": "sources",
+      "message": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+      "rule": "managed"
+     }
+    ],
+    "outcome": "error",
+    "retryable": false
+   }
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "cli unset a source": {
   "answer": {
    "exit": 1,
    "out": {
@@ -260,6 +348,33 @@
    "updated": true
   },
   "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "mcp entries resource": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "[{\"id\":\"t1\",\"kb_name\":\"plain\",\"entry_type\":\"task\",\"title\":\"A task\",\"body\":\"Task body.\",\"summary\":\"\",\"file_path\":\"t1.md\",\"date\":\"\",\"importance\":5,\"status\":\"open\",\"location\":null,\"lifecycle\":\"active\",\"assignee\":\"\",\"assigned_at\":\"\",\"priority\":5,\"due_date\":\"\",\"start_date\":\"\",\"end_date\":\"\",\"coordinates\":null,\"metadata\":{\"evidence\":[\"checked once\"]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"evidence\":[\"checked once\"],\"tags\":[]},{\"id\":\"c1\",\"kb_name\":\"plain\",\"entry_type\":\"claim_note\",\"title\":\"Claim note\",\"body\":\"Body text.\",\"summary\":\"\",\"file_path\":\"c1.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"claims\":[{\"id\":\"k1\",\"type\":\"number\",\"value\":\"7\",\"outcome\":\"verified\",\"checked\":\"2026-12-01\"},{\"id\":\"k2\",\"value\":\"3\"}],\"revision_log\":[\"pass 1\"]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"alpha\"]}]",
+    "uri": "pyrite://kbs/plain/entries"
+   }
+  ]
+ },
+ "mcp entry resource": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "{\"id\":\"c1\",\"kb_name\":\"plain\",\"entry_type\":\"claim_note\",\"title\":\"Claim note\",\"body\":\"Body text.\",\"summary\":\"\",\"file_path\":\"c1.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"claims\":[{\"id\":\"k1\",\"type\":\"number\",\"value\":\"7\",\"outcome\":\"verified\",\"checked\":\"2026-12-01\"},{\"id\":\"k2\",\"value\":\"3\"}],\"revision_log\":[\"pass 1\"]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"alpha\"],\"sources\":[{\"id\":1,\"entry_id\":\"c1\",\"kb_name\":\"plain\",\"title\":\"A\",\"url\":\"https://example.org/a\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}],\"links\":[],\"content_hash\":\"f8fd565f2ff63e0d2860632182bb32f8686b0cfc32f7ecd7ec8c6be2a558dc51\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"sources\":[{\"id\":1,\"entry_id\":\"c1\",\"kb_name\":\"plain\",\"title\":\"A\",\"url\":\"https://example.org/a\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}]},\"outlinks\":[],\"backlinks\":[]}",
+    "uri": "pyrite://kbs/plain/entries/c1"
+   }
+  ]
+ },
+ "mcp entry resource short": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "{\"id\":\"c1\",\"kb_name\":\"plain\",\"entry_type\":\"claim_note\",\"title\":\"Claim note\",\"body\":\"Body text.\",\"summary\":\"\",\"file_path\":\"c1.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"claims\":[{\"id\":\"k1\",\"type\":\"number\",\"value\":\"7\",\"outcome\":\"verified\",\"checked\":\"2026-12-01\"},{\"id\":\"k2\",\"value\":\"3\"}],\"revision_log\":[\"pass 1\"]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"alpha\"],\"sources\":[{\"id\":1,\"entry_id\":\"c1\",\"kb_name\":\"plain\",\"title\":\"A\",\"url\":\"https://example.org/a\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}],\"links\":[],\"content_hash\":\"f8fd565f2ff63e0d2860632182bb32f8686b0cfc32f7ecd7ec8c6be2a558dc51\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"sources\":[{\"id\":1,\"entry_id\":\"c1\",\"kb_name\":\"plain\",\"title\":\"A\",\"url\":\"https://example.org/a\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}]},\"outlinks\":[],\"backlinks\":[]}",
+    "uri": "pyrite://entries/c1"
+   }
+  ]
  },
  "mcp kb_batch_read": {
   "entries": [
@@ -464,6 +579,42 @@
   "entries": [
    {
     "aliases": [],
+    "assigned_at": "",
+    "assignee": "",
+    "body": "Task body.",
+    "coordinates": null,
+    "created_at": "<now>",
+    "created_by": null,
+    "date": "",
+    "due_date": "",
+    "end_date": "",
+    "entry_type": "task",
+    "evidence": [
+     "checked once"
+    ],
+    "file_path": "t1.md",
+    "id": "t1",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "plain",
+    "lifecycle": "active",
+    "location": null,
+    "metadata": {
+     "evidence": [
+      "checked once"
+     ]
+    },
+    "modified_by": null,
+    "priority": 5,
+    "start_date": "",
+    "status": "open",
+    "summary": "",
+    "tags": [],
+    "title": "A task",
+    "updated_at": "<now>"
+   },
+   {
+    "aliases": [],
     "assigned_at": null,
     "assignee": null,
     "body": "Body text.",
@@ -514,7 +665,261 @@
   "has_more": false,
   "limit": 50,
   "offset": 0,
-  "total": 1
+  "total": 2
+ },
+ "mcp kb_recent": {
+  "count": 2,
+  "entries": [
+   {
+    "aliases": [],
+    "assigned_at": "",
+    "assignee": "",
+    "body": "Task body.",
+    "coordinates": null,
+    "created_at": "<now>",
+    "created_by": null,
+    "date": "",
+    "due_date": "",
+    "end_date": "",
+    "entry_type": "task",
+    "evidence": [
+     "checked once"
+    ],
+    "file_path": "t1.md",
+    "id": "t1",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "plain",
+    "lifecycle": "active",
+    "location": null,
+    "metadata": {
+     "evidence": [
+      "checked once"
+     ]
+    },
+    "modified_by": null,
+    "priority": 5,
+    "start_date": "",
+    "status": "open",
+    "summary": "",
+    "tags": [],
+    "title": "A task",
+    "updated_at": "<now>"
+   },
+   {
+    "aliases": [],
+    "assigned_at": null,
+    "assignee": null,
+    "body": "Body text.",
+    "coordinates": null,
+    "created_at": "<now>",
+    "created_by": null,
+    "date": null,
+    "due_date": null,
+    "end_date": null,
+    "entry_type": "claim_note",
+    "file_path": "c1.md",
+    "id": "c1",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "plain",
+    "lifecycle": "active",
+    "location": null,
+    "metadata": {
+     "claims": [
+      {
+       "checked": "2026-12-01",
+       "id": "k1",
+       "outcome": "verified",
+       "type": "number",
+       "value": "7"
+      },
+      {
+       "id": "k2",
+       "value": "3"
+      }
+     ],
+     "revision_log": [
+      "pass 1"
+     ]
+    },
+    "modified_by": null,
+    "priority": null,
+    "start_date": null,
+    "status": null,
+    "summary": "",
+    "tags": [
+     "alpha"
+    ],
+    "title": "Claim note",
+    "updated_at": "<now>"
+   }
+  ],
+  "has_more": false,
+  "limit": 20,
+  "offset": 0,
+  "total": 2
+ },
+ "mcp kb_search": {
+  "count": 1,
+  "has_more": false,
+  "keyword_match": "all_terms",
+  "legs_run": [
+   "keyword"
+  ],
+  "match": "strong",
+  "match_basis": "keyword: every term matched; semantic: the leg did not run: nothing in the KBs searched is embedded yet",
+  "query": "Claim",
+  "results": [
+   {
+    "created_at": "<now>",
+    "created_by": null,
+    "date": null,
+    "entry_type": "claim_note",
+    "file_path": "c1.md",
+    "id": "c1",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "plain",
+    "legs": [
+     "keyword"
+    ],
+    "lifecycle": "active",
+    "location": null,
+    "metadata": {
+     "claims": [
+      {
+       "checked": "2026-12-01",
+       "id": "k1",
+       "outcome": "verified",
+       "type": "number",
+       "value": "7"
+      },
+      {
+       "id": "k2",
+       "value": "3"
+      }
+     ],
+     "revision_log": [
+      "pass 1"
+     ]
+    },
+    "modified_by": null,
+    "rank": -1.3496932515337425e-06,
+    "snippet": "Body text.",
+    "status": null,
+    "summary": "",
+    "tags": [
+     "alpha"
+    ],
+    "title": "Claim note",
+    "updated_at": "<now>"
+   }
+  ],
+  "searched": [
+   "id",
+   "kb_name",
+   "entry_type",
+   "title",
+   "body",
+   "summary",
+   "location"
+  ],
+  "warnings": [
+   "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+  ]
+ },
+ "mcp kb_search body": {
+  "count": 1,
+  "has_more": false,
+  "keyword_match": "all_terms",
+  "legs_run": [
+   "keyword"
+  ],
+  "match": "strong",
+  "match_basis": "keyword: every term matched; semantic: the leg did not run: nothing in the KBs searched is embedded yet",
+  "query": "Claim",
+  "results": [
+   {
+    "body": "Body text.",
+    "created_at": "<now>",
+    "created_by": null,
+    "date": null,
+    "entry_type": "claim_note",
+    "file_path": "c1.md",
+    "id": "c1",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "plain",
+    "legs": [
+     "keyword"
+    ],
+    "lifecycle": "active",
+    "location": null,
+    "metadata": {
+     "claims": [
+      {
+       "checked": "2026-12-01",
+       "id": "k1",
+       "outcome": "verified",
+       "type": "number",
+       "value": "7"
+      },
+      {
+       "id": "k2",
+       "value": "3"
+      }
+     ],
+     "revision_log": [
+      "pass 1"
+     ]
+    },
+    "modified_by": null,
+    "rank": -1.3496932515337425e-06,
+    "snippet": "Body text.",
+    "status": null,
+    "summary": "",
+    "tags": [
+     "alpha"
+    ],
+    "title": "Claim note",
+    "updated_at": "<now>"
+   }
+  ],
+  "searched": [
+   "id",
+   "kb_name",
+   "entry_type",
+   "title",
+   "body",
+   "summary",
+   "location"
+  ],
+  "warnings": [
+   "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+  ]
+ },
+ "mcp prompt find_connections": {
+  "messages": [
+   {
+    "content": {
+     "text": "Analyze the connections between these two entries. Identify shared themes, people, organizations, events, or other relationships.\n\n## Entry A\n{\"id\":\"c1\",\"kb_name\":\"plain\",\"entry_type\":\"claim_note\",\"title\":\"Claim note\",\"body\":\"Body text.\",\"summary\":\"\",\"file_path\":\"c1.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"claims\":[{\"id\":\"k1\",\"type\":\"number\",\"value\":\"7\",\"outcome\":\"verified\",\"checked\":\"2026-12-01\"},{\"id\":\"k2\",\"value\":\"3\"}],\"revision_log\":[\"pass 1\"]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"alpha\"],\"sources\":[{\"id\":1,\"entry_id\":\"c1\",\"kb_name\":\"plain\",\"title\":\"A\",\"url\":\"https://example.org/a\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}],\"links\":[],\"content_hash\":\"f8fd565f2ff63e0d2860632182bb32f8686b0cfc32f7ecd7ec8c6be2a558dc51\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"sources\":[{\"id\":1,\"entry_id\":\"c1\",\"kb_name\":\"plain\",\"title\":\"A\",\"url\":\"https://example.org/a\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}]},\"outlinks\":[],\"backlinks\":[]}\n\n## Entry B\n{\"id\":\"t1\",\"kb_name\":\"plain\",\"entry_type\":\"task\",\"title\":\"A task\",\"body\":\"Task body.\",\"summary\":\"\",\"file_path\":\"t1.md\",\"date\":\"\",\"importance\":5,\"status\":\"open\",\"location\":null,\"lifecycle\":\"active\",\"assignee\":\"\",\"assigned_at\":\"\",\"priority\":5,\"due_date\":\"\",\"start_date\":\"\",\"end_date\":\"\",\"coordinates\":null,\"metadata\":{},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"evidence\":[\"checked once\"],\"tags\":[],\"sources\":[],\"links\":[],\"content_hash\":\"b149cb838691bb04ca274da35f1b03bd6273581546826d8d4a8763fa059c84b7\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"priority\":5},\"outlinks\":[],\"backlinks\":[]}",
+     "type": "text"
+    },
+    "role": "user"
+   }
+  ]
+ },
+ "mcp prompt summarize_entry": {
+  "messages": [
+   {
+    "content": {
+     "text": "Summarize the following entry concisely. Highlight the key facts, connections to other entries, and significance.\n\n{\"id\":\"c1\",\"kb_name\":\"plain\",\"entry_type\":\"claim_note\",\"title\":\"Claim note\",\"body\":\"Body text.\",\"summary\":\"\",\"file_path\":\"c1.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"claims\":[{\"id\":\"k1\",\"type\":\"number\",\"value\":\"7\",\"outcome\":\"verified\",\"checked\":\"2026-12-01\"},{\"id\":\"k2\",\"value\":\"3\"}],\"revision_log\":[\"pass 1\"]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"alpha\"],\"sources\":[{\"id\":1,\"entry_id\":\"c1\",\"kb_name\":\"plain\",\"title\":\"A\",\"url\":\"https://example.org/a\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}],\"links\":[],\"content_hash\":\"f8fd565f2ff63e0d2860632182bb32f8686b0cfc32f7ecd7ec8c6be2a558dc51\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"sources\":[{\"id\":1,\"entry_id\":\"c1\",\"kb_name\":\"plain\",\"title\":\"A\",\"url\":\"https://example.org/a\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}]},\"outlinks\":[],\"backlinks\":[]}",
+     "type": "text"
+    },
+    "role": "user"
+   }
+  ]
  },
  "mcp remove by key": {
   "answer": {
@@ -522,6 +927,60 @@
    "entry_id": "c1",
    "file_path": "c1.md",
    "updated": true
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "mcp set sources": {
+  "answer": {
+   "changed": false,
+   "entry_id": "c1",
+   "file_path": "c1.md",
+   "ignored": [
+    "sources"
+   ],
+   "updated": true
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "mcp task_status": {
+  "agent_context": {},
+  "assignee": "",
+  "body": "Task body.",
+  "children": [],
+  "dependencies": [],
+  "derived": {
+   "completion": {
+    "basis": "status",
+    "children": 0,
+    "children_complete": 0,
+    "complete": false
+   },
+   "effective_status": "open",
+   "parent_missing": false
+  },
+  "due_date": "",
+  "evidence": [
+   "checked once"
+  ],
+  "id": "t1",
+  "kb_name": "plain",
+  "parent": "",
+  "priority": 5,
+  "status": "open",
+  "title": "A task"
+ },
+ "mcp unset a source": {
+  "answer": {
+   "error": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+   "error_code": "VALIDATION_FAILED",
+   "errors": [
+    {
+     "field": "sources",
+     "message": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+     "rule": "managed"
+    }
+   ],
+   "retryable": false
   },
   "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
  },
@@ -623,6 +1082,47 @@
    "entries": [
     {
      "aliases": [],
+     "assigned_at": "",
+     "assignee": "",
+     "backlinks": [],
+     "body": "Task body.",
+     "content_hash": null,
+     "coordinates": null,
+     "created_at": "<now>",
+     "created_by": null,
+     "date": "",
+     "due_date": "",
+     "end_date": "",
+     "entry_type": "task",
+     "evidence": [
+      "checked once"
+     ],
+     "file_path": "t1.md",
+     "id": "t1",
+     "importance": 5,
+     "indexed_at": "<now>",
+     "kb_name": "plain",
+     "lifecycle": "active",
+     "location": null,
+     "metadata": {
+      "evidence": [
+       "checked once"
+      ]
+     },
+     "modified_by": null,
+     "outlinks": [],
+     "participants": [],
+     "priority": 5,
+     "sources": [],
+     "start_date": "",
+     "status": "open",
+     "summary": "",
+     "tags": [],
+     "title": "A task",
+     "updated_at": "<now>"
+    },
+    {
+     "aliases": [],
      "assigned_at": null,
      "assignee": null,
      "backlinks": [],
@@ -677,7 +1177,7 @@
    ],
    "limit": 50,
    "offset": 0,
-   "total": 1
+   "total": 2
   },
   "status": 200
  },
@@ -694,6 +1194,82 @@
     "warnings": []
    },
    "status": 200
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "rest search": {
+  "body": {
+   "count": 1,
+   "has_more": false,
+   "keyword_match": "all_terms",
+   "legs_run": [
+    "keyword"
+   ],
+   "match": "strong",
+   "match_basis": "keyword: every term matched",
+   "query": "Claim",
+   "results": [
+    {
+     "entry_type": "claim_note",
+     "id": "c1",
+     "importance": 5,
+     "kb_name": "plain",
+     "snippet": "Body text.",
+     "tags": [
+      "alpha"
+     ],
+     "title": "Claim note"
+    }
+   ],
+   "searched": [
+    "id",
+    "kb_name",
+    "entry_type",
+    "title",
+    "body",
+    "summary",
+    "location"
+   ]
+  },
+  "status": 200
+ },
+ "rest set sources": {
+  "answer": {
+   "body": {
+    "detail": {
+     "code": "VALIDATION_FAILED",
+     "errors": [
+      {
+       "field": "sources",
+       "message": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+       "rule": "managed"
+      }
+     ],
+     "message": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+     "retryable": false
+    }
+   },
+   "status": 400
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "rest unset a source": {
+  "answer": {
+   "body": {
+    "detail": {
+     "code": "VALIDATION_FAILED",
+     "errors": [
+      {
+       "field": "sources",
+       "message": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+       "rule": "managed"
+      }
+     ],
+     "message": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+     "retryable": false
+    }
+   },
+   "status": 400
   },
   "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
  },
