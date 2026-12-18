@@ -499,6 +499,10 @@ def test_cli_and_rest_custom_fields_unchanged(tmp_path: Path):
 # tests/test_importance_range_on_every_type.py; these pin the #1522 side) --------
 
 
+@pytest.mark.control(
+    reason="dev has no #1522 refusal, so this passes there; it pins that the refusal does not "
+    "pre-empt it, and failed against this PR's previous head (a9ea973 + dev)"
+)
 @pytest.mark.parametrize("tool", ["kb_create", "kb_update"])
 def test_a_dotted_metadata_path_is_a_declared_spelling(tmp_path: Path, tool: str):
     """`metadata.k` at the top level is the envelope's dotted spelling: the
@@ -528,6 +532,10 @@ def test_a_dotted_metadata_path_is_a_declared_spelling(tmp_path: Path, tool: str
         world.close()
 
 
+@pytest.mark.control(
+    reason="dev has no #1522 refusal, so this passes there; it pins that the refusal does not "
+    "pre-empt it, and failed against this PR's previous head (a9ea973 + dev)"
+)
 @pytest.mark.parametrize("tool", ["kb_create", "kb_update"])
 def test_a_top_level_key_also_named_under_metadata_is_one_custom_field(tmp_path: Path, tool: str):
     """`k` beside `metadata: {k: v}` with the same value names one custom
@@ -586,6 +594,10 @@ def test_a_dotted_path_under_an_undeclared_root_is_still_refused(tmp_path: Path,
         world.close()
 
 
+@pytest.mark.control(
+    reason="dev has no #1522 refusal, so this passes there; it pins that the refusal does not "
+    "pre-empt it, and failed against this PR's previous head (a9ea973 + dev)"
+)
 def test_kb_update_answers_a_double_spelling_before_an_unknown_argument(tmp_path: Path):
     """A file spelling `rank` twice refuses an update of `rank` as the double
     spelling (dev's answer), not as an unknown argument; a genuinely unknown
