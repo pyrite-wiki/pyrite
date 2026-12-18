@@ -126,6 +126,9 @@ def test_a_refused_field_is_absent_from_every_read_and_named(
     field = key.split(".", 1)[1] if key.startswith("metadata.") else key
     # Absent, or REST's null for a fixed column; never a default or placeholder.
     assert data.get(field) is None, f"{field} presented as {data[field]!r}"
+    # Nor as Pyrite's reading: the model's default for a refused field is not
+    # a reading of the file (#2402 slice 1).
+    assert field not in (data.get("derived") or {}), data["derived"]
     if field != "metadata":
         assert field not in (data.get("metadata") or {})
     assert [p["field"] for p in data["load_problems"]] == [key]

@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from pyrite.formats.importers.csv_importer import import_csv
 from pyrite.formats.importers.json_importer import import_json
 from pyrite.formats.importers.markdown_importer import import_markdown
@@ -56,6 +58,61 @@ class TestJsonImporter:
         assert entries[0]["date"] == "2024-01-01"
         assert entries[0]["importance"] == 5
         assert entries[0]["entry_type"] == "event"
+
+    @pytest.mark.parametrize("raw", ["null", '{"entries": null}'])
+    def test_import_null_inputs_return_empty(self, raw):
+        assert import_json(raw) == []
+
+    @pytest.mark.parametrize(
+        "raw",
+        [
+            b"5",
+            "42",
+            "3.14",
+            "true",
+            "false",
+            '{"entries": 42}',
+            '{"entries": 3.14}',
+            '{"entries": true}',
+            '{"entries": false}',
+        ],
+    )
+    def test_import_non_null_non_string_scalars_raise_value_error(self, raw):
+        from pyrite.exceptions import OUTSIDE_TEXT_WITHHELD, outside_text
+
+        with pytest.raises(ValueError, match="JSON import expects") as exc_info:
+            import_json(raw)
+        assert outside_text(exc_info.value, already_logged=True, local=False) == (
+            OUTSIDE_TEXT_WITHHELD
+        )
+
+    @pytest.mark.control(
+        reason="string scalars already returned [] before #2539; verify they stay unchanged"
+    )
+    @pytest.mark.parametrize("raw", ['"hello"', '{"entries": "hello"}'])
+    def test_import_string_scalars_return_empty(self, raw):
+        assert import_json(raw) == []
+
+    def test_import_wrapped_single_object(self):
+        data = json.dumps(
+            {
+                "entries": {
+                    "id": "wrapped-solo",
+                    "title": "Wrapped Solo",
+                    "body": "Body",
+                    "type": "event",
+                    "tags": ["a"],
+                }
+            }
+        )
+        entries = import_json(data)
+        assert len(entries) == 1
+        assert entries[0]["id"] == "wrapped-solo"
+        assert entries[0]["title"] == "Wrapped Solo"
+        assert entries[0]["body"] == "Body"
+        assert entries[0]["entry_type"] == "event"
+        assert entries[0]["tags"] == ["a"]
+        assert "type" not in entries[0]
 
 
 class TestCsvImporter:

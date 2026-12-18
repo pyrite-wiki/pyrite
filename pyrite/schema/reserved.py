@@ -42,6 +42,9 @@ RESERVED_FIELD_NAMES: frozenset[str] = frozenset(
         "type",
         # Answer key added to get and search results
         "entry_warnings",
+        # A single read's map of Pyrite's reading (#2402, decision 1): a
+        # declared field of this name would collide with it.
+        "derived",
     }
 )
 
