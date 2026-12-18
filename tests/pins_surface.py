@@ -151,6 +151,7 @@ GOLDENS = PinKind(
     ),
     paths=(
         "tests/characterization/test_access_deciding_routes.py",
+        "tests/characterization/test_cli_matrix.py",
         "tests/characterization/test_error_bodies.py",
         "tests/characterization/test_global_access.py",
         "tests/characterization/test_mcp_matrix.py",
@@ -193,6 +194,7 @@ SOURCE_READING = PinKind(
         "tests/test_dev_skill_names_live_symbols.py",
         "tests/test_doc_agentic_development_tutorial.py",
         "tests/test_doc_contributor_claims.py",
+        "tests/test_doc_white_labeling.py",
         "tests/test_doc_wiki_in_20_minutes_tutorial.py",
         "tests/test_docs_index.py",
         "tests/test_frontmatter_splitter.py",

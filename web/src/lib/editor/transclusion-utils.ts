@@ -36,8 +36,59 @@ export function markTransclusionActive(target: string): () => void {
 /** Message shown when a circular transclusion is detected. */
 export const CIRCULAR_REF_MESSAGE = '\u26A0 Circular reference detected';
 
+/** Message shown when nested transclusion depth exceeds MAX_TRANSCLUSION_DEPTH. */
+export const MAX_DEPTH_MESSAGE = '\u26A0 Maximum transclusion depth exceeded';
+
 /** Maximum depth for nested transclusions. */
 export const MAX_TRANSCLUSION_DEPTH = 3;
+
+/** Build a stable key for a transclusion target, preserving optional KB scope. */
+export function transclusionKey(target: string, kb?: string | null): string {
+	return kb ? `${kb}:${target}` : target;
+}
+
+/**
+ * Find the KB scope inherited from the nearest enclosing transclusion ancestor.
+ * Prefers the ancestor's resolved KB name over its raw link prefix.
+ */
+export function getInheritedTransclusionKb(el: HTMLElement): string | undefined {
+	const parent = el.parentElement?.closest<HTMLElement>('[data-transclusion]') ?? null;
+	if (!parent) return undefined;
+	return parent.dataset.transclusionResolvedKb || parent.dataset.transclusionKb || undefined;
+}
+
+/**
+ * Collect the transclusion keys of enclosing ancestor embeds for `el`
+ * (excluding `el` itself). Walking DOM ancestors tracks true nesting depth
+ * and ancestor cycles per chain so concurrent sibling embeds do not collide.
+ */
+export function getAncestorTransclusionChain(el: HTMLElement): string[] {
+	const chain: string[] = [];
+	let parent = el.parentElement?.closest<HTMLElement>('[data-transclusion]') ?? null;
+	while (parent) {
+		const parentTarget = parent.dataset.transclusionResolvedId || parent.dataset.transclusion;
+		if (parentTarget) {
+			const parentKb = parent.dataset.transclusionResolvedKb || parent.dataset.transclusionKb;
+			chain.push(transclusionKey(parentTarget, parentKb));
+		}
+		parent = parent.parentElement?.closest<HTMLElement>('[data-transclusion]') ?? null;
+	}
+	return chain;
+}
+
+/** Check if loading `target` (optionally scoped to `kb`) creates a cycle in `chain`. */
+export function isCircularInChain(
+	chain: readonly string[],
+	target: string,
+	kb?: string | null
+): boolean {
+	return chain.includes(transclusionKey(target, kb));
+}
+
+/** Check if `chain` has reached or exceeded MAX_TRANSCLUSION_DEPTH. */
+export function isChainDepthExceeded(chain: readonly string[]): boolean {
+	return chain.length >= MAX_TRANSCLUSION_DEPTH;
+}
 
 /** Track current transclusion depth. */
 let currentDepth = 0;

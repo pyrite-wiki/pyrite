@@ -267,7 +267,9 @@ class EntryResponse(BaseModel):
     body: str | None = None
     summary: str | None = None
     date: ColumnValue = None
-    importance: int | None = None
+    # The file's value (#2376): `importance: high` reads "high", and its
+    # reading, 5, is under `derived`.
+    importance: ColumnValue = None
     status: ColumnValue = None
     # A list is a list: a column a file's type refused is left out of the reply
     # (ADR-0042 8a, ``get_entry``), never sent as null.
@@ -285,6 +287,10 @@ class EntryResponse(BaseModel):
     # SHA-256 of the file bytes the read parsed (ADR-0042 decision 9); None
     # for an entry with no file.
     content_hash: str | None = None
+    #: Pyrite's reading of each key the file lacks or spells differently
+    #: (#2402; the maintainer's decision 1a on #2379), a flat map beside the
+    #: fields. Absent for a row with no file (#92). An update ignores it.
+    derived: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class SingleEntryResponse(EntryResponse):
@@ -607,6 +613,9 @@ class UpdateEntryRequest(BaseModel):
     tags: list[str] | None = None
     metadata: dict[str, Any] | None = None
     content_hash: Any = Field(None, json_schema_extra={"type": "string"})
+    #: A GET's `derived`, sent back: accepted and never written, named in the
+    #: response's `ignored` (the maintainer's decision 1 on #2402).
+    derived: Any = Field(None, json_schema_extra={"type": "object"})
 
 
 class PatchEntryRequest(BaseModel):
