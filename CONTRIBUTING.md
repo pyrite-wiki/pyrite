@@ -76,7 +76,10 @@ pip constraints on the spot, so two runs a day apart test the same code. Nothing
 derived is committed (it would go stale when Dependabot bumps `uv.lock`). The
 install verb is still `uv pip install -e`; `uv sync` is not used, so the
 extensions (separate packages with no dependencies of their own) and `--system`
-installs work as before. Without `uv` on your PATH, `setup-checkout.sh` puts a
+installs work as before. CI's Linux jobs (every workflow that installs `.[all]` except the deliberately unlocked canary) also set `UV_TORCH_BACKEND=cpu`
+(#2420): torch comes from the PyTorch CPU index at the version the lock pins,
+without the CUDA packages, since no runner has a GPU; `pyproject.toml`, the
+lock and your own installs are unchanged. Without `uv` on your PATH, `setup-checkout.sh` puts a
 private `uv` in the venv with pip and carries on. `pyproject.toml` keeps its
 ranges, they are the contract with people who `pip install pyrite`, and the
 published wheel does not read the lock.

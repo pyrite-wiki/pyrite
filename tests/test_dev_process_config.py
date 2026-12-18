@@ -579,6 +579,104 @@ class TestCIInstall:
         assert any("setup-uv" in str(s.get("uses", "")) for s in job["steps"])
 
 
+# unlocked.yml is the canary that installs `.[all]` with no lock constraints on
+# purpose, to see what the newest releases do; it is a different question from
+# the PR gate's cost, so it keeps whatever torch wheels uv picks (#2420 T1).
+_UNLOCKED_ON_PURPOSE = {"unlocked.yml"}
+
+
+def _workflow(file: str) -> dict:
+    return yaml.safe_load((REPO / ".github" / "workflows" / file).read_text())
+
+
+def _linux_jobs_installing_all(*, cached: bool = False) -> list[str]:
+    """Every Linux job, in every workflow file, whose install pulls `.[all...]`.
+
+    Named `<file>:<job>`. `cached=True` keeps those that also restore a uv cache
+    through setup-uv.
+    """
+    found = []
+    for path in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+        if path.name in _UNLOCKED_ON_PURPOSE:
+            continue
+        for name, job in _workflow(path.name).get("jobs", {}).items():
+            steps = job.get("steps", [])
+            runs = "\n".join(str(s.get("run", "")) for s in steps)
+            if not re.search(r'uv pip install[^\n]*-e "?\.\[all', runs):
+                continue
+            if "ubuntu" not in str(job.get("runs-on", "")):
+                continue
+            uses_cache = any(
+                "setup-uv" in str(s.get("uses", "")) and s.get("with", {}).get("enable-cache")
+                for s in steps
+            )
+            if uses_cache or not cached:
+                found.append(f"{path.name}:{name}")
+    return found
+
+
+def _job_of(qualified: str) -> dict:
+    file, name = qualified.split(":", 1)
+    return _workflow(file)["jobs"][name]
+
+
+class TestCIInstallsCpuOnlyTorch:
+    """#2420 T1, decision 3: CI installs CPU-only torch; pyproject.toml does not change.
+
+    `uv.lock` resolves CUDA torch on Linux: 19 nvidia/cuda/triton packages, a
+    2.78 GB uv cache restored by every test leg, on runners with no GPU.
+    `UV_TORCH_BACKEND=cpu` makes uv fetch torch (only the torch family) from the
+    PyTorch CPU index, still at the version the lock pins. setup-uv keys its
+    cache on pyproject.toml and uv.lock alone, so the CPU cache also needs a
+    suffix of its own, or a job keeps restoring the CUDA one.
+
+    The list reads every workflow file, not only ci.yml: ratchet-tighten.yml
+    installs `.[all]` too (round 2 of #2451).
+    """
+
+    JOBS = _linux_jobs_installing_all()
+    CACHED_JOBS = _linux_jobs_installing_all(cached=True)
+
+    @pytest.mark.control(reason="guards the parametrisation below against matching nothing")
+    def test_the_list_is_not_vacuous(self):
+        # Counted by hand (2026-12-18): ci.yml has 10 --system jobs, e2e's .venv and
+        # hugo-oracle's "$constraints" = 12; ratchet-tighten.yml's `tighten` and
+        # state-machines-weekly.yml's `machine` = 14.
+        # macos is not Linux; unlocked.yml is exempt on purpose.
+        ci_jobs = {j.split(":", 1)[1] for j in self.JOBS if j.startswith("ci.yml:")}
+        assert {"pins", "test", "collect", "verify-red", "e2e", "hugo-oracle"} <= ci_jobs
+        assert "ratchet-tighten.yml:tighten" in self.JOBS, self.JOBS
+        assert "state-machines-weekly.yml:machine" in self.JOBS, self.JOBS
+        assert len(ci_jobs) == 12 and len(self.JOBS) == 14, self.JOBS
+        assert "ci.yml:macos" not in self.JOBS
+        assert not any(j.startswith("unlocked.yml:") for j in self.JOBS)
+        # hugo-oracle and the weekly machine install without a uv cache, so they
+        # have no key to change.
+        uncached = {"ci.yml:hugo-oracle", "state-machines-weekly.yml:machine"}
+        assert set(self.CACHED_JOBS) == set(self.JOBS) - uncached, self.CACHED_JOBS
+
+    @pytest.mark.parametrize("job_name", JOBS)
+    def test_the_job_installs_cpu_torch(self, job_name):
+        assert _job_of(job_name).get("env", {}).get("UV_TORCH_BACKEND") == "cpu", job_name
+
+    @pytest.mark.parametrize("job_name", CACHED_JOBS)
+    def test_its_uv_cache_is_not_the_cuda_one(self, job_name):
+        cached = [
+            s
+            for s in _job_of(job_name)["steps"]
+            if "setup-uv" in str(s.get("uses", "")) and s.get("with", {}).get("enable-cache")
+        ]
+        assert cached, job_name
+        for step in cached:
+            assert "cpu-torch" in str(step["with"].get("cache-suffix", "")), (job_name, step)
+
+    @pytest.mark.control(reason="decision 3: pyproject.toml must stay as it was")
+    def test_contributors_installs_are_unchanged(self):
+        # Decision 3: no [tool.uv.sources] / extra index in pyproject.toml.
+        assert "download.pytorch.org" not in (REPO / "pyproject.toml").read_text()
+        assert "torch-backend" not in (REPO / "pyproject.toml").read_text()
+
+
 class TestPinnedTestRunner:
     """One pytest and xdist version for every venv and every CI leg (#128).
 
