@@ -31,8 +31,8 @@ from rich.text import Text
 from ..exceptions import (
     AmbiguousEntryError,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     KBUnreadableError,
     PyriteError,
@@ -994,10 +994,10 @@ def register_entry_commands(app: typer.Typer) -> None:
                 cli_error(str(e), output_format, error_code="NOT_FOUND")
             except KBNotFoundError as e:
                 cli_error(str(e), output_format, error_code="KB_NOT_FOUND")
-            except EntryLoadError as e:
-                # Nothing deleted: a file its type cannot load is written not
-                # at all (ADR-0042 8a).
-                cli_error(str(e), output_format, error_code=e.error_code)
+            except EntryUnreadableError as e:
+                # Nothing deleted: an unreadable file is written not at all
+                # (ADR-0042 8a, #777).
+                cli_error_from(e, output_format)
             except KBUnreadableError as e:
                 cli_error_from(e, output_format)  # KB_UNREADABLE: nothing deleted (#1542)
             except (ConflictError, StorageError) as e:

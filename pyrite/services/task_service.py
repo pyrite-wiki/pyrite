@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any
 from ..config import PyriteConfig
 from ..exceptions import (
     AmbiguousEntryError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     PyriteError,
     ValidationError,
@@ -976,7 +976,7 @@ class TaskService:
             return self._UNCONFIGURED_KB
         try:
             return KBRepository(kb).load(task["id"])
-        except EntryLoadError:  # the claim's load refuses this file's type: leave it out
+        except EntryUnreadableError:  # the claim's load refuses this file: leave it out
             return None
 
     def _file_present(self, task: dict[str, Any], row: dict[str, Any]) -> bool | None:

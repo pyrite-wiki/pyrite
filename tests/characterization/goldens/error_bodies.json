@@ -393,6 +393,30 @@
       "status": 422
     }
   },
+  "EntryUnreadableError": {
+    "cli": {
+      "error": "characterization message for EntryUnreadableError",
+      "error_code": "ENTRY_UNREADABLE",
+      "outcome": "error",
+      "retryable": false
+    },
+    "mcp": {
+      "error": "characterization message for EntryUnreadableError",
+      "error_code": "ENTRY_UNREADABLE",
+      "legacy_error_code": "VALIDATION_FAILED",
+      "retryable": false
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "ENTRY_UNREADABLE",
+          "message": "characterization message for EntryUnreadableError",
+          "retryable": false
+        }
+      },
+      "status": 422
+    }
+  },
   "EntryValueError": {
     "cli": {
       "error": "characterization message for EntryValueError",

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import PyriteConfig
-from ..exceptions import EntryNotFoundError
+from ..exceptions import EntryNotFoundError, EntryUnreadableError
 from ..storage.database import PyriteDB
 from ..storage.repository import KBRepository
 from ..utils.kb_files import KBFileOutsideRootError, KBFiles
@@ -105,7 +105,10 @@ class ReviewService:
             return {"current": False, "review": review}
 
         repo = KBRepository(kb_config)
-        file_path = repo.find_file(entry_id)
+        try:
+            file_path = repo.find_file(entry_id)
+        except EntryUnreadableError:
+            return {"current": False, "review": review}
         if not file_path:
             return {"current": False, "review": review}
 
