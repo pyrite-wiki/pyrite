@@ -2672,8 +2672,14 @@ These three kinds are all a declaration can be; a deeper path
 (`review.agent.note`, `claims[].a.b`) is refused. **A KB, or a type, with no
 `meta_fields` gets every read, write and result exactly as before** (ADR-0055
 recorded decision 29); `[]` takes a type back out. `meta_fields: defaults`
-(top-level or per type) is defined from 0.28 (#2569): 0.27.2 ignores it, opts
-in to nothing, and `pyrite schema validate` says so. A never-meta key (`id`,
+(top-level or per type, #2569) opts in to the merged defaults: the core
+model's (`created_at`, `updated_at`, `reviews`, `qa_assessments`; a task adds
+`status_change_log`, `agent_context`, `evidence`, `checkpoints`) and each
+plugin's `get_meta_field_defaults()` for that type. A type's own list replaces
+them; `orient`, `kb_orient` and `index health` show, per type, the list in
+effect and the defaults it left out. A writer name (`checkpoints`, `reviews`,
+`qa_assessments`) the type also declares as a field of its own is refused as
+ambiguous. A never-meta key (`id`,
 `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`,
 `sources`, `claims`, `corrections`, `aliases`, `assignee`, `assigned_at`,
 `lifecycle`, `_schema_version`) cannot be declared whole; a sub-key of one only
@@ -2791,6 +2797,63 @@ declares a `sources[]` sub-key the refusal's `suggestion` (REST `hint`) names
 the item path: `--append 'sources={...}'` to add, `--remove 'sources={"url":
 "<url>"}'` to drop by key, both to change a citation. On any other type the
 refusal is today's, word for word.
+
+### Declared meta read from `.kb/meta/`: `kb_meta`
+
+Pyrite reads each opted-in entry's ledger, `.kb/meta/<ledger name>.jsonl`
+(the layout: [`docs/kb-format.md`](kb-format.md#kbmeta-meta-beside-the-content)),
+and returns the meta rebuilt from it under **`kb_meta`**, beside `derived`
+and never merged into the fields (#2569, ADR-0055 3a.4, 3a.7). Every
+single-entry read carries it: `pyrite get --format json`, `pyrite-read get`,
+MCP `kb_get` and REST `GET /api/entries/{id}`. An entry whose type has not
+opted in has no `kb_meta`, and its read is byte for byte what it was.
+
+```json
+"kb_meta": {
+  "ledger": {"name": "river-survey.jsonl", "read": true},
+  "fields": {"sources": [{"verified": true, "verified_date": "2026-02-01"}, {}, {}]},
+  "unknown": ["sources[1].verified", "sources[1].verified_date", "claims[0].outcome"],
+  "records": [{"id": "r-0001", "ts": "...", "author": "...", "kind": "work_log",
+               "target": "entry", "note": "...", "status": "history"}],
+  "stale": [], "orphaned": [], "duplicates": [], "both": [], "skipped": []
+}
+```
+
+- `ledger`: the file's name and whether it was read. When it was not,
+  `reason` says why, and the rest is an empty rebuild: `absent` (normal: no
+  ledger, or `.kb/meta/` deleted or ignored), `unknown_meta_format_version`
+  (with the value), `shared_by_case` (another live entry's ledger name is equal
+  after case folding; `with` names it, and records attach to neither) or
+  `unreadable`.
+- `fields`: values read from records only, never the file's. A list field is
+  a list in the file's item order, each item the sub-keys attached to it (`{}`
+  where none did); a mapping field the sub-keys attached to it. A whole field
+  made of records (a task's `status_change_log`) is its records' `data.value`
+  in line order. One home per field per entry: a value the file carries wins,
+  and the record is listed under `both`.
+- `unknown`: each declared split sub-key the entry has an item for and no
+  one has a value for, as a path (`sources[1].verified`). Unknown is never
+  false: the item in the read's `sources` leaves `verified` out, the rich
+  read prints `verified: unknown`, and the index's source `verified` column is
+  `NULL`. A KB that does not declare the sub-key keeps `0`.
+- `records`: the records about the entry or a field, each `status: current`
+  (its `value_hash` is the content's) or `history` (no hash, or a record that
+  makes up a whole field). `stale` (key matches, hash does not), `orphaned`
+  (no item has the key) and `duplicates` (equal key and hash: attached to
+  neither) are each kept and listed, never presented as current; `skipped`
+  lists lines that are not records (`{line, reason}`). Records before the
+  last `work_log` with `verdict: "deleted"` are not read.
+
+Bounded reads leave `kb_meta.fields` out as they leave the file's declared
+meta out, naming what they left under `omitted`; a field named in `fields`
+keeps its rebuilt value. `kb_update` sets an echoed `kb_meta` aside (listed in
+`ignored`): Pyrite writes nothing under `.kb/meta/` in this release (#2570).
+`index health` reports, per opted-in KB, under `checks.kb_meta`: the lists in
+effect, an unknown `meta_format_version`, ids that share a ledger by case,
+names that are not ledger names, ledgers with no entry, and stale, orphaned,
+duplicate and doubled records; a KB that has not opted in gets one
+`not_opted_in` row only when `.kb/meta/` exists. None of these rows changes the
+health status or the exit code.
 
 ### `body_chunk_size: 0` in a multi-entry read
 

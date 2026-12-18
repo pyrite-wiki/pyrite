@@ -425,7 +425,12 @@ def register_entry_commands(app: typer.Typer) -> None:
             help="Output format: json, rich, markdown, csv, yaml",
         ),
     ):
-        """Get a specific entry by ID."""
+        """Get a specific entry by ID.
+
+        For a type whose `kb.yaml` declares `meta_fields`, the JSON read also
+        carries `kb_meta`: the meta rebuilt from the entry's ledger under
+        `.kb/meta/`, never merged into the fields.
+        """
         # Not on the outcome contract yet: `--format markdown` and `csv` are taught for
         # this command and the shared option offers json, yaml and rich only. It moves
         # with `pyrite-read get` (ADR-0046, slice 3).
