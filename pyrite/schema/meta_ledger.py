@@ -325,6 +325,12 @@ def empty_meta(ledger: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def gives(mapping: Mapping[str, Any], sub: str) -> bool:
+    """Whether the file gives ``sub`` a value: present and not null. A null
+    is no value, so it reads as unknown and a record may supply it (3a.4)."""
+    return mapping.get(sub) is not None
+
+
 def unknown_paths(fields: Mapping[str, Any], spec: MetaSpec) -> list[str]:
     """The declared split sub-keys the file gives no value (each a path)."""
     out: list[str] = []
@@ -333,11 +339,11 @@ def unknown_paths(fields: Mapping[str, Any], spec: MetaSpec) -> list[str]:
         if isinstance(value, list):
             for i, item in enumerate(value):
                 if isinstance(item, Mapping):
-                    out += [f"{name}[{i}].{s}" for s in subs if s not in item]
+                    out += [f"{name}[{i}].{s}" for s in subs if not gives(item, s)]
     for name, subs in spec.map_subkeys.items():
         value = fields.get(name)
         if isinstance(value, Mapping):
-            out += [f"{name}.{s}" for s in subs if s not in value]
+            out += [f"{name}.{s}" for s in subs if not gives(value, s)]
     return out
 
 
@@ -444,7 +450,7 @@ def rebuild(
             for sub in spec.item_subkeys[source_key]:
                 if sub not in data:
                     continue
-                if isinstance(file_item, Mapping) and sub in file_item:
+                if isinstance(file_item, Mapping) and gives(file_item, sub):
                     path = f"{source_key}[{index}].{sub}"
                     if path not in both:
                         both.append(path)
@@ -464,7 +470,7 @@ def rebuild(
             for sub in spec.map_subkeys[source_key]:
                 if sub not in data:
                     continue
-                if sub in mapping:
+                if gives(mapping, sub):
                     path = f"{source_key}.{sub}"
                     if path not in both:
                         both.append(path)
@@ -477,10 +483,14 @@ def rebuild(
             out["records"].append(_summary(record, "history"))
             continue
         # About the entry, or a field as a whole.
-        if not has_hash:
+        target = record["target"]
+        judges = target.startswith("field:") or record["kind"] in JUDGING_KINDS
+        if not has_hash or not judges:
+            # A record without a hash is history; so is an entry-level
+            # work_log, comment or sweep, hash or not: it records what
+            # happened, never a current verdict (3a.4, "Entry-level records").
             out["records"].append(_summary(record, "history"))
             continue
-        target = record["target"]
         if target.startswith("field:"):
             name = target[len("field:") :]
             current = name in fields and _safe(field_hash, name, fields[name])

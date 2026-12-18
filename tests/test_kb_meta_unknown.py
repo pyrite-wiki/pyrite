@@ -101,6 +101,34 @@ def test_the_json_read_shows_no_ledger_value_in_the_sources(tmp_path, surface):
     assert "sources[1].verified" in got["kb_meta"]["unknown"]
 
 
+def test_a_null_verified_in_the_file_is_no_value(tmp_path):
+    """`verified: ~` gives no value (ADR-0055 3a.4; vector
+    `rebuild/file-null-is-no-value`): the ledger's record attaches and is not
+    reported under `both`, and a null with no record is unknown, never false."""
+    world, kb = _world(tmp_path, DECLARING)
+    text = (
+        VECTOR["entry"]
+        .replace("    quote: The river rose.\n", "    quote: The river rose.\n    verified: ~\n")
+        .replace(
+            "    quote: The gauge read 7.\n", "    quote: The gauge read 7.\n    verified: null\n"
+        )
+    )
+    assert text.count("verified") == 2
+    (kb / "river-survey.md").write_text(text)
+    try:
+        world.cli("index", "sync", "-k", "kb", "--no-embed")
+        got = json.loads(world.cli("get", "river-survey", "-k", "kb", "--format", "json").stdout)
+        column = _column(world)
+    finally:
+        world.close()
+    assert column == [1, None, None]
+    assert [s.get("verified", "absent") for s in got["sources"]] == ["absent"] * 3
+    assert got["kb_meta"]["fields"]["sources"][0]["verified"] is True
+    assert got["kb_meta"]["both"] == []
+    assert "sources[1].verified" in got["kb_meta"]["unknown"]
+    assert "sources[0].verified" not in got["kb_meta"]["unknown"]
+
+
 def test_the_rich_read_prints_unknown_for_an_unknown_verified(tmp_path):
     world, _ = _world(tmp_path, DECLARING)
     try:
