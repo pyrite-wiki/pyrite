@@ -10,7 +10,7 @@ importance: 5
 metadata:
   milestone: 0.27.2
 kind: feature
-status: proposed
+status: superseded
 priority: high
 effort: M
 rank: 0
@@ -18,6 +18,7 @@ links:
 - target: adr-0055
   relation: related
   kb: pyrite
+github_issue: 2593
 ---
 
 - **Milestone:** 0.27.2, slips first to 0.28. It adds no public surface, so it can ride any train.
@@ -55,3 +56,5 @@ First two fixtures in this item: `hand-written` (no `kb.yaml`) and `typed` (decl
 ## Non-goals
 
 Levels L1 (#2580, with the other six fixtures), L2 (#2581) and L3 (#2582), and the outside-reader check (#2583). No change to Pyrite's behaviour: a mismatch found here is filed as its own issue and listed as a known gap.
+
+Tracked as #2593 on GitHub (2026-12-18).
