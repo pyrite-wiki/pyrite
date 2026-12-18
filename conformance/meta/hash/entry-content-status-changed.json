@@ -1,0 +1,34 @@
+{
+  "description": "status changed: the entry's content hash is unchanged (a verdict moves it).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: published\ntags: [river]\nrating: 3\nsources:\n  - url: https://example.org/report\n    title: Field report\n    verified: true\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    outcome: supported\n---\nThe river rose in March.\n"
+  },
+  "expected": {
+    "json": {
+      "body": "The river rose in March.",
+      "fields": {
+        "claims": [
+          {
+            "assertion": "The gauge read 7.",
+            "id": "c1"
+          }
+        ],
+        "id": "river-survey",
+        "sources": [
+          {
+            "title": "Field report",
+            "url": "https://example.org/report"
+          }
+        ],
+        "tags": [
+          "river"
+        ],
+        "title": "River survey",
+        "type": "source_note"
+      }
+    },
+    "jcs": "{\"body\":\"The river rose in March.\",\"fields\":{\"claims\":[{\"assertion\":\"The gauge read 7.\",\"id\":\"c1\"}],\"id\":\"river-survey\",\"sources\":[{\"title\":\"Field report\",\"url\":\"https://example.org/report\"}],\"tags\":[\"river\"],\"title\":\"River survey\",\"type\":\"source_note\"}}",
+    "value_hash": "sha256:54cbf1371e57ffa68258ed0dcd03dd0a323606a3e3a56066db68e2846ff16c22"
+  },
+  "same_hash_as": "entry-content"
+}
