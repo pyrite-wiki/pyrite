@@ -1356,3 +1356,30 @@ file unchanged) if the file on disk changed since that read. Callers that omit
 `content_hash` on field-level updates keep decision 10's existing lock-and-merge
 behavior, and non-echo `null` or malformed `content_hash` values are refused
 with `VALIDATION_FAILED`.
+
+## Amendment (the maintainer's decision, 2026-12-14, #2402)
+
+Recorded at the maintainer's direction on #2402 (decision 1), with #2379's
+decisions of the same day. Applies decision 9 to the single-entry read and
+makes one narrow exception to decision 4.
+
+- **Decision 9, as built.** A single-entry read's fields are the file's
+  values for every key the file writes (#2376). Pyrite's reading of each key
+  the file lacks or spells differently is one flat map under the key
+  `derived`, beside the fields (#2379, decision 1a). A timestamp the file
+  lacks has no reading: the index time is never presented as the entry's
+  time (#2379, decision 3). In 0.27.1 the fields still carry the keys the
+  file lacks; 0.27.2 removes them (#2379, decision 2a, announced in
+  `docs/json-contracts.md`, "Deprecated, still accepted").
+- **Decision 4, narrowed for `derived` alone.** An update that carries a
+  top-level `derived` is not refused. `derived` is set aside on every update
+  surface, as the read-only keys are (`_INDEX_ONLY_KEYS`), and named
+  (`ignored` on MCP `kb_update` and REST `PUT`; the warning
+  `derived_ignored` on REST `PATCH` and `pyrite update`). The reason: a
+  client that sends a whole read back must write nothing, which a refusal
+  would turn into a failure. A path whose first segment is `derived`
+  (`derived.importance`) is set aside the same way, for every operation
+  (#2490 round 2). `derived` is a reserved field name, so a
+  `kb.yaml` cannot declare it; a file's own `derived:` key is the `metadata`
+  bag's, read and written as `metadata.derived`. Every other derived key
+  keeps decision 4's refusal.

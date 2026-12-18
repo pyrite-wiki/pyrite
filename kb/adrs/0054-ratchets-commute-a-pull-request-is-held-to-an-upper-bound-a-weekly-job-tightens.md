@@ -19,7 +19,12 @@ date: "2026-12-03"
 Proposed 2026-12-03 from the loop retro of that date (process change P2). It
 amends the decision recorded on issue #1608 ("a ratchet's pin never makes two
 honest pull requests conflict"), carried out by #1614 and #2002 and extended by
-#2087. Acceptance is the maintainer's: it changes what protected guards assert.
+#2087.
+
+Accepted by the maintainer, 2026-12-17 (#2122), and built: the workflow
+`.github/workflows/ratchet-tighten.yml`, the scripts
+`scripts/tighten_ratchets.py` and `scripts/check_ratchets_only_shrink.py`, and the
+`ratchet_slack` marker in `pyproject.toml` are on dev.
 
 ## Context
 
