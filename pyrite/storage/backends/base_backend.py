@@ -754,7 +754,7 @@ class BaseBackend(ABC):
             non_ascii = func.octet_length(Entry.id) != func.char_length(Entry.id)
         else:
             non_ascii = func.length(cast(Entry.id, LargeBinary)) != func.length(Entry.id)
-        rows = (
+        rows: list[tuple[str]] = (
             self._session.query(Entry.id)
             .filter(
                 Entry.kb_name == kb_name,

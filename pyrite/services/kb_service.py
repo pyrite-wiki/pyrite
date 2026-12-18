@@ -1638,7 +1638,7 @@ class KBService:
                 kb_config.path,
                 kb_config.kb_schema,
                 entry,
-                ids_folding_like=lambda i: self.db.entry_ids_folding_like(i, kb_name),
+                ids_folding_like=lambda i: self.db.backend.entry_ids_folding_like(i, kb_name),
             )
             if kb_meta is not None:
                 result[KB_META_KEY] = kb_meta
