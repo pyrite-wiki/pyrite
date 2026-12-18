@@ -6,9 +6,9 @@ out of the item, ``Source.from_dict`` fills neither ``verified: False`` nor
 ``confidence: "unverified"``, and the rich read prints ``unknown``. A KB that
 does not declare the sub-key keeps today's meaning (0, ``False``).
 
-The expected values come from the vector
-``conformance/meta/rebuild/source-attaches-by-url-and-hash.json``: its ledger
-verifies the first source only.
+The input is the vector
+``conformance/meta/rebuild/source-attaches-by-url-and-hash.json`` (its copy in
+``tests/_kb_meta_inputs.py``): its ledger verifies the first source only.
 """
 
 from __future__ import annotations
@@ -20,17 +20,10 @@ import pytest
 
 from pyrite.config import KBConfig
 from pyrite.schema.provenance import Source
+from tests._kb_meta_inputs import INPUTS
 from tests._world import build_world
 
-VECTOR = json.loads(
-    (
-        Path(__file__).resolve().parent.parent
-        / "conformance"
-        / "meta"
-        / "rebuild"
-        / "source-attaches-by-url-and-hash.json"
-    ).read_text(encoding="utf-8")
-)["input"]
+VECTOR = INPUTS["source-attaches-by-url-and-hash"]
 
 DECLARING = (
     "name: kb\ntypes:\n  source_note:\n    meta_fields:\n"
@@ -152,6 +145,7 @@ def test_source_from_dict_keeps_written_values():
     assert source.confidence == "unverified"
 
 
+@pytest.mark.control(reason="notebooklm already badges only a set confidence; pinned for None")
 def test_a_renderer_shows_no_badge_for_an_unknown_confidence():
     from pyrite.renderers.notebooklm import SourceMode, _render_sources
 

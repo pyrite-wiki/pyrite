@@ -146,6 +146,9 @@ def _run(tmp_path: Path) -> dict[str, Any]:
     return _normal(out, str(tmp_path))
 
 
+@pytest.mark.control(
+    reason="checks this file's own fixture helper, which runs the same without #2569"
+)
 def test_strip_meta_fields_removes_the_declaration_only():
     text = (FIXTURES / "typed" / "kb.yaml").read_text()
     stripped = strip_meta_fields(text)

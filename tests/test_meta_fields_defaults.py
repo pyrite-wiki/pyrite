@@ -13,13 +13,11 @@ from pyrite.models.base import Entry
 from pyrite.models.core_types import get_entry_class
 from pyrite.models.task import TaskEntry
 from pyrite.schema.kb_schema import KBSchema
-from pyrite.schema.meta_fields import (
-    WRITER_NAMES,
-    defaults_left_out,
-    merged_defaults,
-    meta_fields_findings,
-    meta_spec_for,
-)
+
+# Only names dev already has at module level: the rest are imported in the
+# tests that use them, so the behaviour tests collect without #2569 and fail
+# on behaviour (verify-red).
+from pyrite.schema.meta_fields import meta_fields_findings, meta_spec_for
 
 #: ADR-0055 3a.1 (recorded decisions 8 to 14), by hand.
 TASK_DEFAULTS = {
@@ -40,12 +38,16 @@ def _schema(data: dict) -> KBSchema:
 
 
 def test_the_writer_names_are_adr_0055s_three():
+    from pyrite.schema.meta_fields import WRITER_NAMES
+
     assert set(WRITER_NAMES) == {"checkpoints", "reviews", "qa_assessments"}
 
 
 @pytest.mark.parametrize("cls", [Entry, TaskEntry])
 def test_every_core_default_is_a_key_pyrites_automation_writes(cls):
     """3a.11: a managed field, a timestamp, or one of the three writer names."""
+    from pyrite.schema.meta_fields import WRITER_NAMES
+
     automation = set(cls.managed_fields) | {"created_at", "updated_at"} | set(WRITER_NAMES)
     assert cls.meta_field_defaults <= automation
     # Managed and meta are two facts: assigned_at is managed and stays in the file.
@@ -74,6 +76,8 @@ def test_a_types_own_defaults_opts_only_that_type_in():
 
 
 def test_a_types_list_replaces_the_defaults_and_an_empty_list_takes_it_out():
+    from pyrite.schema.meta_fields import defaults_left_out
+
     schema = _schema(
         {
             "meta_fields": "defaults",
@@ -93,12 +97,16 @@ def test_a_types_list_replaces_the_defaults_and_an_empty_list_takes_it_out():
 
 
 def test_no_meta_fields_anywhere_means_the_defaults_move_nothing():
+    from pyrite.schema.meta_fields import defaults_left_out
+
     schema = _schema({"types": {"task": {}}})
     assert meta_spec_for(schema, "task") is None
     assert defaults_left_out(schema, "task") == []
 
 
 def test_software_kb_declares_reviews_on_backlog_item():
+    from pyrite.schema.meta_fields import merged_defaults
+
     from pyrite.plugins import get_registry
 
     declared = get_registry().get_all_meta_field_defaults()

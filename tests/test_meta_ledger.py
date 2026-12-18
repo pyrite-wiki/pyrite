@@ -143,3 +143,13 @@ def test_the_rebuild_vectors_cover_every_case_adr_0055_names():
         "no-ledger",
     ):
         assert needed in names
+
+
+def test_the_surface_tests_copies_of_the_rebuild_vectors_are_the_vectors():
+    """``tests/_kb_meta_inputs.py`` holds literal copies so the surface tests
+    collect without this change (verify-red); they must stay the vectors."""
+    from tests._kb_meta_inputs import INPUTS
+
+    for name, copy in INPUTS.items():
+        vector = _load("rebuild", name)
+        assert copy == {**vector["input"], "both": vector["expected"]["both"]}, name

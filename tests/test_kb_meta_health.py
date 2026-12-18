@@ -13,13 +13,13 @@ from pathlib import Path
 import pytest
 
 from pyrite.config import KBConfig
+from tests._kb_meta_inputs import INPUTS
 from tests._world import build_world
-
-REBUILD = Path(__file__).resolve().parent.parent / "conformance" / "meta" / "rebuild"
 
 
 def _vector(name: str) -> dict:
-    return json.loads((REBUILD / f"{name}.json").read_text(encoding="utf-8"))
+    """A rebuild vector's input, from its copy in ``tests/_kb_meta_inputs.py``."""
+    return INPUTS[name]
 
 
 def _kb(tmp_path: Path, kb_yaml: str, files: dict[str, str], ledgers: dict[str, str] | None):
@@ -49,7 +49,7 @@ def _rows(report: dict, finding: str) -> list[dict]:
     return [r for r in report["checks"].get("kb_meta", []) if r["finding"] == finding]
 
 
-SOURCE = _vector("source-attaches-by-url-and-hash")["input"]
+SOURCE = _vector("source-attaches-by-url-and-hash")
 
 
 @pytest.mark.control(reason="a KB with neither meta_fields nor .kb/meta/ reports as before")
@@ -84,7 +84,7 @@ def _opted(declared: list[str], extra: str = "") -> str:
     ],
 )
 def test_health_reports_each_record_that_is_not_current_once(tmp_path, vector, finding, ids):
-    given = _vector(vector)["input"]
+    given = _vector(vector)
     kb = _kb(
         tmp_path,
         _opted(given["declared"]),
@@ -97,7 +97,7 @@ def test_health_reports_each_record_that_is_not_current_once(tmp_path, vector, f
     if ids is not None:
         assert [r["id"] for r in row["items"]] == ids
     else:
-        assert row["items"] == _vector(vector)["expected"]["both"]
+        assert row["items"] == given["both"]
 
 
 def test_health_reports_names_that_are_not_ledgers_and_ledgers_with_no_entry(tmp_path):
