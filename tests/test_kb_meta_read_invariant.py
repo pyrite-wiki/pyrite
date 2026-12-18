@@ -78,6 +78,7 @@ def _git(kb: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
+        timeout=60,
     ).stdout
 
 
