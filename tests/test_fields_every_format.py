@@ -3,16 +3,15 @@
 import csv
 import io
 import json
-from unittest.mock import patch
 
 import pytest
 import yaml
-from typer.testing import CliRunner
 
-from pyrite.cli import app
+from pyrite.config import KBConfig
 from pyrite.formats import format_response
 from pyrite.services.read_shaping import project_fields
-from tests.search_verdict_seed import cli_world, make_cli_world, seed_entry_world
+from tests._world import build_world
+from tests.search_verdict_seed import seed_entry_world
 
 FIELDS = ["status", "title", "missing"]
 COLUMNS = ["id", "kb_name", *FIELDS]
@@ -121,9 +120,10 @@ def test_default_markdown_list_is_unchanged():
     assert ROW["snippet"] in content
 
 
-def _projection_case(command, fmt, console_width, tmp_path, title):
+def _projection_case(command, fmt, console_width, cli_world, tmp_path, title):
     """Run one read command over a real seeded KB and check the projection."""
-    config = make_cli_world(tmp_path, title=title)
+    world = cli_world(kbs=[KBConfig(name="kb", path=tmp_path / "kb", kb_type="generic")])
+    seed_entry_world(world.config, world.db, title=title)
     args = [command]
     if command == "search":
         args.append("excluded")
@@ -131,8 +131,7 @@ def _projection_case(command, fmt, console_width, tmp_path, title):
         args.append("kb:entry-1")
     args += ["--fields", ",".join(FIELDS), "--format", fmt]
     console_width(180)
-    with cli_world(config):
-        result = CliRunner().invoke(app, args)
+    result = world.cli(*args)
     assert result.exit_code == 0, result.exception or result.output
     assert_projected(result.stdout, fmt, title)
 
@@ -152,8 +151,8 @@ def _projection_case(command, fmt, console_width, tmp_path, title):
         "rich",
     ],
 )
-def test_cli_projection_in_every_format(command, fmt, console_width, tmp_path):
-    _projection_case(command, fmt, console_width, tmp_path, ROW["title"])
+def test_cli_projection_in_every_format(command, fmt, console_width, cli_world, tmp_path):
+    _projection_case(command, fmt, console_width, cli_world, tmp_path, ROW["title"])
 
 
 def test_rest_csv_uses_requested_projection(make_client):
@@ -169,24 +168,32 @@ def test_rest_csv_uses_requested_projection(make_client):
 
 
 @pytest.mark.parametrize("command", ["search", "recent", "list-entries", "batch-read"])
-def test_projected_rich_cells_are_literal(command, console_width, tmp_path):
-    _projection_case(command, "rich", console_width, tmp_path, "[bold]Requested title[/bold]")
+def test_projected_rich_cells_are_literal(command, console_width, cli_world, tmp_path):
+    _projection_case(
+        command, "rich", console_width, cli_world, tmp_path, "[bold]Requested title[/bold]"
+    )
 
 
 @pytest.fixture
-def indexed_projection(make_client):
+def indexed_projection(tmp_path):
     from pyrite.models import EventEntry
-    from pyrite.storage.index import IndexManager
     from pyrite.storage.repository import KBRepository
 
-    client, config, db = make_client(kb_name="kb")
-    entry = EventEntry.create(
-        title="Projection needle", date="2025-01-01", body="A body containing needle."
+    root = tmp_path / "projection"
+    world = build_world(
+        root,
+        kbs=[KBConfig(name="kb", path=root / "kb", kb_type="generic")],
     )
-    entry.tags = ["needle", "second"]
-    KBRepository(config.get_kb("kb")).save(entry)
-    IndexManager(db, config).index_all()
-    return client, config, entry.id
+    try:
+        entry = EventEntry.create(
+            title="Projection needle", date="2025-01-01", body="A body containing needle."
+        )
+        entry.tags = ["needle", "second"]
+        KBRepository(world.config.get_kb("kb")).save(entry)
+        world.index()
+        yield world, entry.id
+    finally:
+        world.close()
 
 
 @pytest.mark.parametrize("command", ["search", "recent", "list-entries", "batch-read"])
@@ -194,19 +201,15 @@ def indexed_projection(make_client):
 def test_real_index_projection_reaches_all_cli_encoders(
     indexed_projection, command, fmt, console_width
 ):
-    _, config, entry_id = indexed_projection
+    world, entry_id = indexed_projection
     args = [command]
     if command == "search":
         args.append("needle")
     elif command == "batch-read":
         args.append(f"kb:{entry_id}")
     args += ["--fields", "tags,entry_type", "--format", fmt]
-    with (
-        patch("pyrite.cli.context.load_config", return_value=config),
-        patch("pyrite.cli.search_commands.load_config", return_value=config),
-    ):
-        console_width(180)
-        result = CliRunner().invoke(app, args)
+    console_width(180)
+    result = world.cli(*args)
     assert result.exit_code == 0, result.exception or result.output
     if fmt == "csv":
         rows = list(csv.DictReader(io.StringIO(result.stdout)))
@@ -220,8 +223,8 @@ def test_real_index_projection_reaches_all_cli_encoders(
 
 
 def test_real_rest_search_projection(indexed_projection):
-    client, _, _ = indexed_projection
-    response = client.get(
+    world, _ = indexed_projection
+    response = world.client.get(
         "/api/search",
         params={"q": "needle", "fields": "tags,entry_type"},
         headers={"Accept": "text/csv"},
@@ -234,19 +237,15 @@ def test_real_rest_search_projection(indexed_projection):
 
 @pytest.mark.parametrize("command", ["search", "recent", "list-entries"])
 def test_empty_cli_csv_retains_projection(indexed_projection, command, console_width):
-    _, config, _ = indexed_projection
+    world, _ = indexed_projection
     args = [command]
     if command == "search":
         args.append("nomatchxyz")
     else:
         args += ["--type", "person"]
     args += ["--fields", "status,title", "--format", "csv"]
-    with (
-        patch("pyrite.cli.context.load_config", return_value=config),
-        patch("pyrite.cli.search_commands.load_config", return_value=config),
-    ):
-        console_width(180)
-        result = CliRunner().invoke(app, args)
+    console_width(180)
+    result = world.cli(*args)
     assert result.exit_code == 0, result.exception or result.output
     reader = csv.DictReader(io.StringIO(result.stdout))
     assert reader.fieldnames == ["id", "kb_name", "status", "title"]

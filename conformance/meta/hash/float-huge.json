@@ -1,0 +1,11 @@
+{
+  "description": "1.0e+21 is written 1e+21 (exponent form from 1e21 up).",
+  "input": {
+    "yaml": "value: 1.0e+21\n"
+  },
+  "expected": {
+    "json": 1e+21,
+    "jcs": "1e+21",
+    "value_hash": "sha256:241c4643fa70b1dcde1205b71be4e3bebb17e9f880c8e1a33d0ead6c27271d3c"
+  }
+}

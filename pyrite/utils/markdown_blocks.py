@@ -11,6 +11,8 @@ import re
 
 # Matches explicit block ID markers like ^block-id at end of a block
 _BLOCK_ID_RE = re.compile(r"\s*\^([a-zA-Z0-9_-]+)\s*$")
+# Matches an inline ^block-id marker preceded by content and whitespace
+_INLINE_BLOCK_ID_RE = re.compile(r"(?<=\S)\s+\^([a-zA-Z0-9_-]+)\s*$")
 
 
 def _make_block_id(content: str) -> str:
@@ -25,20 +27,17 @@ def _extract_explicit_id(text: str) -> tuple[str, str | None]:
     """
     lines = text.rstrip().split("\n")
     if lines:
-        match = _BLOCK_ID_RE.match(lines[-1])
+        last_line = lines[-1]
+        match = _BLOCK_ID_RE.match(last_line)
         if match:
-            block_id = match.group(1)
             cleaned = "\n".join(lines[:-1]).rstrip()
-            if not cleaned:
-                # The marker was the only content after the block content
-                # Check if there's content before the marker on the same line
-                cleaned = text.rstrip()
-                # Try inline: "some text ^block-id"
-                inline_match = re.match(r"^(.*?)\s+\^([a-zA-Z0-9_-]+)\s*$", cleaned)
-                if inline_match:
-                    return inline_match.group(1), inline_match.group(2)
-                return cleaned, None
-            return cleaned, block_id
+            if cleaned:
+                return cleaned, match.group(1)
+            return text, None
+        inline_match = _INLINE_BLOCK_ID_RE.search(last_line)
+        if inline_match:
+            lines[-1] = last_line[: inline_match.start()]
+            return "\n".join(lines), inline_match.group(1)
     return text, None
 
 

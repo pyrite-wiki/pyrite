@@ -1,0 +1,11 @@
+{
+  "description": "A datetime in UTC with no fraction keeps no fraction.",
+  "input": {
+    "yaml": "value: 2026-03-04T10:20:30Z\n"
+  },
+  "expected": {
+    "json": "2026-03-04T10:20:30Z",
+    "jcs": "\"2026-03-04T10:20:30Z\"",
+    "value_hash": "sha256:daa99dc88c0dc485f5eedffa8ba46481a9ce35e0b3a6061946cbfbf7577fcbd7"
+  }
+}

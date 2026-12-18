@@ -7,6 +7,8 @@ and by entity identity using entry IDs and normalized title matches.
 from collections import defaultdict
 from typing import Any
 
+from .utils import importance_of
+
 
 def cross_kb_search(
     db: Any,
@@ -92,13 +94,13 @@ def correlate_results(
     def make_group(entries: list[dict[str, Any]], correlated_by: str) -> dict[str, Any]:
         title = entries[0].get("title") or ""
         kb_names = {entry.get("kb_name", "") for entry in entries}
-        max_importance = max(int(entry.get("importance", 5)) for entry in entries)
+        max_importance = max(importance_of(entry) for entry in entries)
         appearances = [
             {
                 "id": entry.get("id", ""),
                 "kb_name": entry.get("kb_name", ""),
                 "entry_type": entry.get("entry_type", ""),
-                "importance": int(entry.get("importance", 5)),
+                "importance": importance_of(entry),
             }
             for entry in entries
         ]

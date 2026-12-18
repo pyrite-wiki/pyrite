@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from pyrite.config import KBConfig
 from tests._world import build_world
@@ -853,10 +854,6 @@ SPELLINGS = {
     '"-0"': "-0",
 }
 
-#: The quoted spellings the stated exception covers: each reads as its
-#: number, and writing that number back stores it without the quotes.
-UNQUOTED_ON_WRITE_BACK = {'"7"': "7", '"-7"': "-7", '"-1.5"': "-1.5"}
-
 
 def _spelling_params() -> list[Any]:
     """A spelling that stays text read as text on `dev` too: a control, red
@@ -882,14 +879,19 @@ def _chore(spelling: str) -> str:
 
 @pytest.mark.parametrize("spelling", _spelling_params())
 def test_a_declared_numbers_file_spelling_reads_by_the_strict_rule(rt_world, spelling):
-    """A read never rewrites the file, whatever it returns."""
+    """A read never rewrites the file, whatever it returns. The list row and
+    a single read's `derived` hold the rule's reading; the single read's
+    field is the file's own value (#2376, #2402), YAML's parse of it."""
     w, emp = rt_world
     path = emp / "chores/c-spelt.md"
     path.write_text(_chore(spelling))
     w.index(KB)
     want = SPELLINGS[spelling]
+    entry = _mcp(w, "kb_get", {"kb_name": KB, "entry_id": "c-spelt"})["entry"]
+    files = yaml.safe_load(f"v: {spelling}")["v"]
+    assert entry["priority"] == files and type(entry["priority"]) is type(files), entry
     for got in (
-        _mcp(w, "kb_get", {"kb_name": KB, "entry_id": "c-spelt"})["entry"]["priority"],
+        entry["derived"].get("priority", entry["priority"]),
         {r["id"]: r["priority"] for r in _mcp(w, "kb_list_entries", {"kb_name": KB})["entries"]}[
             "c-spelt"
         ],
@@ -905,18 +907,18 @@ def test_a_declared_numbers_file_spelling_reads_by_the_strict_rule(rt_world, spe
 def test_a_declared_number_read_and_written_back_leaves_what_the_rule_says(
     rt_world, surface, spelling
 ):
-    """What a caller reads, sent back as one field, leaves the file as it was,
-    with one stated exception (the decisions on #1628): a quoted plain number
-    (`"7"`, `"-7"`, `"-1.5"`) reads as that number, and the write of it stores
-    it unquoted."""
+    """What a caller reads, sent back as one field, leaves the file as it
+    was. The stated exception of the decisions on #1628 (a quoted plain
+    number read as that number, and written back unquoted) is gone: a single
+    read returns the file's own value (#2376), and the number is under
+    `derived`."""
     w, emp = rt_world
     path = emp / "chores/c-spelt.md"
     path.write_text(_chore(spelling))
     w.index(KB)
     value = _read_priority(w, surface, "c-spelt")
     _write_priority(w, surface, "c-spelt", value)
-    want = _chore(UNQUOTED_ON_WRITE_BACK.get(spelling, spelling))
-    assert path.read_text() == want, (spelling, value)
+    assert path.read_text() == _chore(spelling), (spelling, value)
 
 
 @pytest.mark.control(
@@ -1480,16 +1482,20 @@ def test_a_rest_get_put_back_whole_leaves_the_file_byte_identical(rt_world, entr
 def test_qa_says_what_the_reader_returns_for_text_in_a_declared_number(
     rt_world, entry_type, spelling, reads
 ):
-    """Round 2 of the cold read: `qa validate`'s message is what `kb_get`
-    returns for that type and field, not a parallel description of the rule."""
+    """Round 2 of the cold read: `qa validate`'s message is what Pyrite reads
+    for that type and field, taken from the reader (a single read's
+    `derived` since #2402; its field is the file's own text, #2376), not a
+    parallel description of the rule."""
     w, emp = rt_world
     folder = "tasks" if entry_type == "task" else "chores"
     (emp / f"{folder}/q-one.md").write_text(
         f"---\nid: q-one\ntype: {entry_type}\ntitle: Q\nstatus: open\npriority: {spelling}\n---\nq\n"
     )
     w.index(KB)
-    read = _mcp(w, "kb_get", {"kb_name": KB, "entry_id": "q-one"})["entry"]["priority"]
+    entry = _mcp(w, "kb_get", {"kb_name": KB, "entry_id": "q-one"})["entry"]
+    read = entry["derived"].get("priority", entry["priority"])
     assert read == reads, (entry_type, spelling, read)
+    assert entry["priority"] == yaml.safe_load(f"v: {spelling}")["v"], entry
     issues = [
         i
         for i in _cli_json(w, "qa", "validate", KB)["issues"]
@@ -1500,31 +1506,28 @@ def test_qa_says_what_the_reader_returns_for_text_in_a_declared_number(
     if isinstance(reads, str):
         assert "reads it as that text" in message, message
     else:
-        assert f"reads it as the number {reads}," in message, message
-        assert f"writes {reads} " in message, message
+        assert f"reads it as the number {reads} (" in message, message
+        assert "under `derived`" in message, message
 
 
-#: The write-back cases docs/json-contracts.md states beside the quoted "7"
-#: (delta cold read, round 2): (type, field, file spelling, what the field's
-#: line holds after a read written back). Measured on this branch; the
-#: priority ones are no worse than `dev` (which wrote "7" for each).
+#: The write-back cases docs/json-contracts.md stated beside the quoted "7"
+#: until #2376 (delta cold read, round 2): (type, field, file spelling, what
+#: the field's line holds after a read written back). A single read now
+#: returns the file's own value, so each writes back as the file had it; the
+#: type's reading (a task's integer, a checkbox's bool) is under `derived`.
 STATED_WRITE_BACKS = [
-    # A task's priority is the model's integer (`coerce_task_priority`).
-    ("task", "priority", "high", "priority: 7"),
-    ("task", "priority", "P1", "priority: 5"),
-    ("task", "priority", '"007"', "priority: 7"),
-    # A declared checkbox reads its quoted text as a bool and stores the bool.
-    ("flag", "status", '"true"', "status: true"),
-    ("flag", "status", '"false"', "status: false"),
-    ("flag", "status", '"1"', "status: true"),
-    ("flag", "status", '"0"', "status: false"),
+    # A task's priority reads as the model's integer in lists and `derived`.
+    ("task", "priority", "high", "priority: high"),
+    ("task", "priority", "P1", "priority: P1"),
+    ("task", "priority", '"007"', 'priority: "007"'),
+    # A declared checkbox reads its quoted text as a bool in lists and `derived`.
+    ("flag", "status", '"true"', 'status: "true"'),
+    ("flag", "status", '"false"', 'status: "false"'),
+    ("flag", "status", '"1"', 'status: "1"'),
+    ("flag", "status", '"0"', 'status: "0"'),
 ]
 
 
-@pytest.mark.control(
-    reason="each case is a stated limit, no worse than dev or a decision pending with "
-    "the maintainer; pinned so the docs' sentence about it stays true"
-)
 @pytest.mark.parametrize("surface", SURFACES)
 @pytest.mark.parametrize(("entry_type", "field", "spelling", "after"), STATED_WRITE_BACKS)
 def test_each_stated_write_back_exception_is_what_the_file_holds(

@@ -209,7 +209,9 @@ A create stores the type named by the caller; nothing is mapped by subclassing. 
 
 ## A new CLI option: the tests that walk every command
 
-When adding or modifying a CLI command or option, several tests walk every registered command and option across Pyrite and all installed extensions. The tests that import `tests/outcome_walk.py` or walk the command registry include:
+When adding or modifying a CLI command or option, regenerate the CLI characterization golden and read its diff: `PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/characterization/test_cli_matrix.py` (serial), then `git diff tests/characterization/goldens/cli.json`. It records every command's options, ranges and usage-error answer in one walk; `tests/test_cli_usage_error_plain.py` reads it instead of walking.
+
+Several tests still walk every registered command and option across Pyrite and all installed extensions themselves, until each migrates to the golden. The tests that import `tests/outcome_walk.py` or walk the command registry include:
 - `tests/test_a_kb_yaml_answers_the_same_everywhere.py`
 - `tests/test_a_kb_yaml_that_does_not_load.py`
 - `tests/test_cli_format_refuses_unknown.py`

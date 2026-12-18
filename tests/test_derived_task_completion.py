@@ -707,3 +707,115 @@ def test_open_to_done_shortcut_follows_the_same_rule(tmp_path, shape, allowed):
         assert out["error_code"] == "VALIDATION_FAILED", out
         assert "Allowed next: claimed, cancelled" in out["error"]
         assert path.read_bytes() == before
+
+
+# -- #2538: parent cycles containing a terminal task are order-independent ---
+
+
+@pytest.mark.parametrize(
+    (
+        "terminal_status",
+        "want_a_complete",
+        "want_a_children_complete",
+        "want_b_complete",
+        "want_b_effective",
+        "want_b_children_complete",
+    ),
+    [
+        ("done", True, 1, True, "done", 1),
+        pytest.param(
+            "cancelled",
+            True,
+            0,
+            False,
+            "open",
+            1,
+            marks=pytest.mark.control(
+                reason="a single cancelled child never completes a parent (#1683); "
+                "must stay order-independent and incomplete"
+            ),
+        ),
+        pytest.param(
+            "failed",
+            False,
+            0,
+            False,
+            "open",
+            0,
+            marks=pytest.mark.control(
+                reason="a failed terminal task is incomplete; must stay order-independent"
+            ),
+        ),
+    ],
+)
+def test_parent_cycle_with_terminal_task_is_order_independent(
+    terminal_status,
+    want_a_complete,
+    want_a_children_complete,
+    want_b_complete,
+    want_b_effective,
+    want_b_children_complete,
+):
+    """A parent cycle containing a terminal task must derive the same result
+    regardless of input row order (#2538)."""
+    a = {"id": "a", "status": terminal_status, "parent": "b"}
+    b = {"id": "b", "status": "open", "parent": "a"}
+
+    ab = task_service.derive_completion([a, b])
+    ba = task_service.derive_completion([b, a])
+    assert ab == ba
+
+    for got in (ab, ba):
+        assert got["a"]["effective_status"] == terminal_status
+        assert got["a"]["completion"] == {
+            "complete": want_a_complete,
+            "basis": "status",
+            "children": 1,
+            "children_complete": want_a_children_complete,
+        }
+        assert got["b"]["effective_status"] == want_b_effective
+        assert got["b"]["completion"] == {
+            "complete": want_b_complete,
+            "basis": "children",
+            "children": 1,
+            "children_complete": want_b_children_complete,
+        }
+
+
+def test_parent_cycle_with_cancelled_task_and_done_sibling_is_order_independent():
+    """A cancelled task in a cycle beside a done sibling completes the non-terminal
+    parent regardless of row order (#2538)."""
+    a = {"id": "a", "status": "cancelled", "parent": "b"}
+    b = {"id": "b", "status": "open", "parent": "a"}
+    c = {"id": "c", "status": "done", "parent": "b"}
+
+    abc = task_service.derive_completion([a, b, c])
+    bac = task_service.derive_completion([b, a, c])
+    cab = task_service.derive_completion([c, a, b])
+    assert abc == bac == cab
+    assert abc["b"]["effective_status"] == "done"
+    assert abc["b"]["completion"] == {
+        "complete": True,
+        "basis": "children",
+        "children": 2,
+        "children_complete": 2,
+    }
+
+
+@pytest.mark.control(reason="pure non-terminal parent cycles still derive complete=False")
+def test_pure_non_terminal_parent_cycle_derives_incomplete():
+    """A parent cycle with no terminal tasks remains incomplete in every row order (#2538)."""
+    a = {"id": "a", "status": "open", "parent": "b"}
+    b = {"id": "b", "status": "open", "parent": "a"}
+
+    ab = task_service.derive_completion([a, b])
+    ba = task_service.derive_completion([b, a])
+    assert ab == ba
+    for tid in ("a", "b"):
+        assert ab[tid]["effective_status"] == "open"
+        assert ab[tid]["completion"] == {
+            "complete": False,
+            "basis": "children",
+            "children": 1,
+            "children_complete": 0,
+        }

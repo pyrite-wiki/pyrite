@@ -3,7 +3,6 @@ from pathlib import Path
 import pytest
 
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-from pyrite.exceptions import FrontmatterError
 from pyrite.models import core_types
 from pyrite.models.core_types import explicit_entry_id
 from pyrite.services.qa_fix_service import QAFixService
@@ -40,7 +39,7 @@ def test_explicit_entry_id_does_not_swallow_unexpected_errors(monkeypatch):
 
 
 @pytest.mark.parametrize("index", range(len(BAD_ID_FRONTMATTER) + 1))
-def test_file_value_returns_none_for_frontmatter_parse_failures(tmp_path: Path, index: int):
+def test_file_value_returns_none_for_frontmatter_parse_failures(tmp_path: Path, index: int, monkeypatch):
     kb_path = tmp_path / "kb"
     kb_path.mkdir()
     config = PyriteConfig(
@@ -49,10 +48,15 @@ def test_file_value_returns_none_for_frontmatter_parse_failures(tmp_path: Path, 
     )
     entry_path = kb_path / "malformed.md"
     if index == len(BAD_ID_FRONTMATTER):
-        entry_path.write_bytes(b"---\ntags: [broken\n---\n\xff")
+        entry_path.write_bytes(b"---\ntags: [one]\n---\n\xff")
     else:
         entry_path.write_text(BAD_ID_FRONTMATTER[index], encoding="utf-8")
 
+    monkeypatch.setattr(
+        KBRepository,
+        "read_for_write",
+        lambda _repo, _entry_id: (entry_path, entry_path.read_bytes()),
+    )
     service = QAFixService(config, db=None)
     assert service._file_value("malformed", "test-kb", "tags") is None
 

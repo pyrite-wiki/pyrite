@@ -9,6 +9,11 @@ date: "2025-09-01"
 tags: [architecture, storage, database]
 ---
 
+> **Amended 2026-11-19 (#718); read the last Consequence before the
+> Decision.** Alembic is the upgrade path for Postgres only; SQLite keeps
+> `MigrationManager`. The Decision's "add Alembic for schema migrations" holds
+> for Postgres alone.
+
 ## Context
 
 The storage layer was using raw SQLite with hand-written SQL. As the schema grew (FTS5, links, tags, plugin tables), migration management became error-prone.

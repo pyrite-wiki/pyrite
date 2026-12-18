@@ -13,7 +13,7 @@ from pyrite.schema import generate_entry_id
 from .queries import (
     ENTITY_TYPE_ALIASES,
 )
-from .utils import parse_meta, persist_entry
+from .utils import importance_of, parse_meta, persist_entry
 
 
 def create_investigation(
@@ -221,7 +221,7 @@ def build_investigation_status(
                 {
                     "id": r.get("id", ""),
                     "title": r.get("title", ""),
-                    "importance": int(r.get("importance", 5)),
+                    "importance": importance_of(r),
                 }
             )
 
