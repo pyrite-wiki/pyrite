@@ -1,0 +1,11 @@
+{
+  "description": "A datetime with an offset is that instant in UTC, RFC 3339, trailing fraction zeros dropped.",
+  "input": {
+    "yaml": "value: 2026-03-04T10:20:30.500+02:00\n"
+  },
+  "expected": {
+    "json": "2026-03-04T08:20:30.5Z",
+    "jcs": "\"2026-03-04T08:20:30.5Z\"",
+    "value_hash": "sha256:3b78ca8d83780cb18cf48b0435690b90edb7b113fd7e1845d2d9152f47b67077"
+  }
+}

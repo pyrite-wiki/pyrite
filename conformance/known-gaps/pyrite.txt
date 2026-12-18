@@ -1,0 +1,18 @@
+# Pyrite's known gaps against the format conformance suite (ADR-0055 decision 8.5).
+# One case per line: `<case>  #<issue>`, the issue open until the case passes.
+# Shrink-only: scripts/check_ratchets_only_shrink.py fails a pull request that
+# adds a line without a `Ratchet-raise: pyrite.txt <reason>` trailer, and
+# conformance/run.py fails when a listed case passes (remove its line).
+
+# A read's fields are the file's values (#2402 slice 2, carrying #2379): Pyrite's
+# read adds created_at/updated_at at index time, a default `type: note`, and
+# reads `sources` from the index under `derived`.
+hand-written/notes/field-notes.md:frontmatter  #2402
+hand-written/notes/untitled-idea.md:frontmatter  #2402
+hand-written/welcome.md:frontmatter  #2402
+typed/notes/river-survey.md:frontmatter  #2402
+typed/notes/second-survey.md:frontmatter  #2402
+typed/people/ada-example.md:frontmatter  #2402
+
+# An id-less file's id is its path, not its title slug (ADR-0055 4.4, #2579).
+hand-written/notes/untitled-idea.md:id  #2579

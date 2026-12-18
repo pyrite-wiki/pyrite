@@ -1,0 +1,643 @@
+#!/usr/bin/env python3
+"""Run the KB format conformance suite against one tool's adapter (ADR-0055 decision 8).
+
+    python3 conformance/run.py --adapter <executable> --level L0 [--fixture NAME]
+                               [--known-gaps FILE] [--verbose]
+
+Stdlib only. It imports nothing from Pyrite and parses no YAML: it compares the
+JSON an adapter prints with the JSON manifests under ``expected/``.
+``ADAPTER.md`` specifies the adapter protocol and ``README.md`` the layout.
+
+L0 (read), per fixture:
+
+* ``<fixture>/manifest``: every declaration the manifest marks ``accepted``
+  keeps to ``meta-lists.json`` (the never-meta list, ADR-0055 3a.2, and the
+  closed split lists, 3a.3). A known-gaps line cannot excuse this case: a
+  fixture may not rely on a declaration the contract refuses.
+* ``<fixture>/list``: the entry files the tool lists are the manifest's.
+* ``<fixture>/<path>:id|type|frontmatter|body|links`` (or ``:refuse``): the
+  tool's read of each entry file against the manifest.
+* ``<fixture>/meta-deleted``: the same reads with ``.kb/meta/`` deleted are
+  equal to the reads with it present (ADR-0055 decision 1's invariant).
+* ``<fixture>/declarations`` and ``<fixture>/declarations:<scope>:<path>``:
+  the tool reports the declarations the manifest lists, and answers each as
+  the manifest expects.
+
+And once per run, ``hash/<vector>``: each ``meta/hash/`` vector's JCS bytes are
+the canonical form of its JSON value and its ``value_hash`` is their SHA-256.
+
+A failing case named in the known-gaps file (``<case>  #<issue>``) is reported
+as GAP and does not fail the run; a listed case that passes, or that no longer
+exists, fails it, so the list only shrinks.
+
+Exit status: 0 when no case fails, 1 when one does, 2 on a usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LEVELS_HERE = ("L0",)
+LEVELS_LATER = {"L1": "#2580", "L2": "#2581", "L3": "#2582"}
+ADAPTER_TIMEOUT = 120  # seconds, per adapter call
+READ_ASPECTS = ("id", "type", "frontmatter", "body", "links")
+GAP_LINE = re.compile(r"(?P<case>\S+)\s+(?P<issue>#\d+)(?:\s.*)?")
+_SEGMENT = re.compile(r"(?P<name>[A-Za-z_][A-Za-z0-9_-]*)(?P<brackets>\[(?P<index>\d*)\])?")
+
+
+class AdapterError(Exception):
+    """The adapter failed: a non-zero exit, no JSON, or a timeout."""
+
+
+# --------------------------------------------------------------------------
+# meta-lists.json and the declaration check (ADR-0055 3a.2, 3a.3, 3a.5)
+# --------------------------------------------------------------------------
+
+
+def load_meta_lists(path: Path) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    never = data["never_meta"]
+    splits = data["split_lists"]
+    if not isinstance(never, list) or not all(isinstance(k, str) for k in never):
+        raise ValueError(f"{path}: never_meta must be a list of strings")
+    if not isinstance(splits, dict):
+        raise ValueError(f"{path}: split_lists must be an object")
+    for field, keys in splits.items():
+        if field not in never:
+            raise ValueError(f"{path}: split list for {field!r}, which is not a never-meta key")
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            raise ValueError(f"{path}: split_lists.{field} must be a list of strings")
+    return frozenset(never), {f: frozenset(k) for f, k in splits.items()}
+
+
+def declaration_refusal(
+    declaration: str, never_meta: frozenset[str], split_lists: dict[str, frozenset[str]]
+) -> str | None:
+    """The reason class the contract refuses ``declaration`` for, or None if it allows it.
+
+    Judged on the canonical key: a leading ``metadata.`` names the field it
+    spells (3a.5). Field aliases are declared in kb.yaml, which the runner does
+    not read; a fixture that declares through an alias records the folded key.
+    """
+    path = declaration
+    if path.startswith("metadata."):
+        path = path[len("metadata.") :]
+    segments = []
+    for part in path.split("."):
+        match = _SEGMENT.fullmatch(part)
+        if match is None:
+            return "unparsable"
+        segments.append(match)
+    if any(m.group("index") for m in segments):
+        return "indexed_path"  # sources[0].verified names one item, not every item
+    head = segments[0]
+    if head.group("name") not in never_meta:
+        return None  # not a never-meta field: the author's declaration is trusted
+    if len(segments) == 1:
+        return "never_meta"  # a never-meta key whole (with or without [])
+    split = split_lists.get(head.group("name"), frozenset())
+    if not split:
+        return "not_on_split_list"
+    if not head.group("brackets"):
+        return "needs_brackets"  # claims.outcome: a key of a list read as a mapping
+    if len(segments) != 2 or segments[1].group("brackets"):
+        return "not_on_split_list"
+    if segments[1].group("name") not in split:
+        return "not_on_split_list"
+    return None
+
+
+# --------------------------------------------------------------------------
+# JCS (RFC 8785) for the hash/ vectors
+# --------------------------------------------------------------------------
+
+MAX_SAFE = 2**53 - 1
+
+
+def _jcs_number(value: int | float) -> str:
+    if isinstance(value, bool):
+        raise TypeError("bool is not a number")
+    if isinstance(value, int):
+        if abs(value) > MAX_SAFE:
+            raise ValueError("integer outside +-(2^53 - 1)")
+        return str(value)
+    if not math.isfinite(value):
+        raise ValueError("non-finite number")
+    if value == 0:
+        return "0"
+    # ECMAScript Number::toString over the shortest round-trip digits.
+    sign = "-" if value < 0 else ""
+    mantissa, _, exp = repr(abs(value)).partition("e")
+    whole, _, frac = mantissa.partition(".")
+    digits = (whole + frac).lstrip("0")
+    point = len(whole) + (int(exp) if exp else 0)  # decimal point after this many digits
+    point -= len(whole + frac) - len((whole + frac).lstrip("0"))
+    digits = digits.rstrip("0") or "0"
+    k, n = len(digits), point
+    if k <= n <= 21:
+        text = digits + "0" * (n - k)
+    elif 0 < n <= 21:
+        text = digits[:n] + "." + digits[n:]
+    elif -6 < n <= 0:
+        text = "0." + "0" * (-n) + digits
+    else:
+        e = n - 1
+        text = (
+            digits[0]
+            + ("." + digits[1:] if k > 1 else "")
+            + "e"
+            + ("+" if e >= 0 else "-")
+            + str(abs(e))
+        )
+    return sign + text
+
+
+def jcs(value) -> str:
+    """RFC 8785 canonical JSON of a JSON value (as the json module reads it)."""
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, (int, float)):
+        return _jcs_number(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ",".join(jcs(v) for v in value) + "]"
+    if isinstance(value, dict):
+        keys = sorted(value, key=lambda k: k.encode("utf-16-be"))
+        return (
+            "{"
+            + ",".join(json.dumps(k, ensure_ascii=False) + ":" + jcs(value[k]) for k in keys)
+            + "}"
+        )
+    raise TypeError(f"not a JSON value: {type(value).__name__}")
+
+
+def check_hash_vectors(directory: Path) -> list[tuple[str, str | None]]:
+    """(case, failure-or-None) per vector under ``meta/hash/``."""
+    results: list[tuple[str, str | None]] = []
+    vectors = {
+        p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.json"))
+    }
+    for name, vector in vectors.items():
+        expected = vector.get("expected", {})
+        problem = None
+        if "refuse" in expected:
+            if not isinstance(expected["refuse"], str):
+                problem = "expected.refuse must name a reason class"
+        else:
+            try:
+                got = jcs(expected["json"])
+            except (TypeError, ValueError) as exc:
+                problem = f"expected.json has no canonical form: {exc}"
+            else:
+                want_hash = "sha256:" + hashlib.sha256(got.encode("utf-8")).hexdigest()
+                if got != expected.get("jcs"):
+                    problem = (
+                        f"JCS of expected.json is {got!r}, the vector says {expected.get('jcs')!r}"
+                    )
+                elif want_hash != expected.get("value_hash"):
+                    problem = f"value_hash is {expected.get('value_hash')}, the JCS bytes hash to {want_hash}"
+            for rel, equal in (("same_hash_as", True), ("differs_from", False)):
+                other = vector.get(rel)
+                if problem or other is None:
+                    continue
+                if other not in vectors:
+                    problem = f"{rel} names {other!r}, which is not a vector"
+                elif (
+                    vectors[other]["expected"].get("value_hash") == expected.get("value_hash")
+                ) != equal:
+                    problem = f"value_hash {'differs from' if equal else 'equals'} {other}'s"
+        results.append((f"hash/{name}", problem))
+    return results
+
+
+# --------------------------------------------------------------------------
+# The adapter
+# --------------------------------------------------------------------------
+
+
+def call_adapter(adapter: list[str], args: list[str], env: dict[str, str]) -> dict:
+    try:
+        proc = subprocess.run(
+            [*adapter, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+            timeout=ADAPTER_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AdapterError(f"`{' '.join(args[:1])}` timed out after {ADAPTER_TIMEOUT}s") from exc
+    except OSError as exc:
+        raise AdapterError(f"could not run the adapter: {exc}") from exc
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout).strip().splitlines()[-5:]
+        raise AdapterError(f"`{args[0]}` exited {proc.returncode}: " + " | ".join(tail))
+    try:
+        answer = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise AdapterError(f"`{args[0]}` printed no JSON document: {exc}") from exc
+    if not isinstance(answer, dict):
+        raise AdapterError(f"`{args[0]}` printed {type(answer).__name__}, not a JSON object")
+    return answer
+
+
+def _canonical(value) -> str:
+    """One string per JSON value: 1, 1.0 and true stay three readings."""
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def _links_key(links) -> list[str]:
+    """Links compare as a set: order and repeats are not part of the reading."""
+    if not isinstance(links, list):
+        return [_canonical(links)]
+    out = []
+    for link in links:
+        if isinstance(link, dict):
+            link = {
+                "via": link.get("via"),
+                "target": link.get("target"),
+                "kb": link.get("kb"),
+                "relation": link.get("relation"),
+            }
+        out.append(_canonical(link))
+    return sorted(set(out))
+
+
+def compare_read(expected: dict, answer: dict) -> dict[str, str | None]:
+    """aspect -> failure-or-None for one entry file."""
+    if "refuse" in expected:
+        if "refuse" in answer:
+            return {"refuse": None}
+        return {
+            "refuse": f"the tool read the file; the manifest expects a refusal ({expected['refuse']})"
+        }
+    if "refuse" in answer:
+        if expected.get("may_refuse"):
+            return {"refuse": None}
+        return dict.fromkeys(READ_ASPECTS, f"the tool refused the file: {answer['refuse']!r}")
+    results: dict[str, str | None] = {}
+    for aspect in ("id", "type"):
+        got, want = answer.get(aspect), expected[aspect]
+        results[aspect] = None if got == want else f"got {got!r}, expected {want!r}"
+    got_fm, want_fm = answer.get("frontmatter"), expected["frontmatter"]
+    if _canonical(got_fm) == _canonical(want_fm):
+        results["frontmatter"] = None
+    elif not isinstance(got_fm, dict):
+        results["frontmatter"] = f"got {type(got_fm).__name__}, expected a mapping"
+    else:
+        diffs = []
+        for key in sorted(set(got_fm) | set(want_fm)):
+            if key not in got_fm:
+                diffs.append(f"{key}: missing")
+            elif key not in want_fm:
+                diffs.append(f"{key}: not in the file ({_canonical(got_fm[key])})")
+            elif _canonical(got_fm[key]) != _canonical(want_fm[key]):
+                diffs.append(
+                    f"{key}: got {_canonical(got_fm[key])}, expected {_canonical(want_fm[key])}"
+                )
+        results["frontmatter"] = "; ".join(diffs)
+    body = answer.get("body")
+    want_sha = expected["body_sha256"]
+    if body is None and isinstance(answer.get("body_sha256"), str):
+        got_sha = answer["body_sha256"]  # an adapter may answer the hash instead of the text
+        results["body"] = (
+            None if got_sha == want_sha else f"body sha256 {got_sha}, expected {want_sha}"
+        )
+    elif not isinstance(body, str):
+        results["body"] = f"got {type(body).__name__}, expected a string"
+    else:
+        got_sha = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        results["body"] = (
+            None if got_sha == want_sha else f"body sha256 {got_sha}, expected {want_sha}"
+        )
+    got_links, want_links = _links_key(answer.get("links")), _links_key(expected["links"])
+    results["links"] = (
+        None if got_links == want_links else f"got {got_links}, expected {want_links}"
+    )
+    return results
+
+
+# --------------------------------------------------------------------------
+# A fixture
+# --------------------------------------------------------------------------
+
+
+def _copy_fixture(src: Path, dest: Path, *, without_meta: bool) -> None:
+    shutil.copytree(src, dest, symlinks=True)
+    if without_meta:
+        shutil.rmtree(dest / ".kb" / "meta", ignore_errors=True)
+    git = [
+        "git",
+        "-c",
+        "user.name=conformance",
+        "-c",
+        "user.email=conformance@invalid",
+        "-c",
+        "commit.gpgsign=false",
+    ]
+    for argv in (
+        [*git, "init", "--quiet"],
+        [*git, "add", "--all"],
+        [*git, "commit", "--quiet", "--allow-empty", "-m", "fixture"],
+    ):
+        subprocess.run(argv, cwd=dest, check=True, capture_output=True, timeout=60)
+
+
+def _read_all(adapter, kb_dir: Path, paths: list[str], env) -> tuple[dict, dict[str, dict]]:
+    listing = call_adapter(adapter, ["list", str(kb_dir)], env)
+    reads = {}
+    for rel in paths:
+        try:
+            reads[rel] = call_adapter(adapter, ["read", str(kb_dir), rel], env)
+        except AdapterError as exc:
+            reads[rel] = {"_adapter_error": str(exc)}
+    return listing, reads
+
+
+def run_fixture(
+    name: str, root: Path, adapter: list[str], lists, scratch: Path, env_base
+) -> list[tuple[str, str | None]]:
+    results: list[tuple[str, str | None]] = []
+    manifest = json.loads((root / "expected" / name / "read.json").read_text(encoding="utf-8"))
+    decl_manifest = json.loads(
+        (root / "expected" / name / "declarations.json").read_text(encoding="utf-8")
+    )
+    never_meta, split_lists = lists
+
+    # Declarations the manifest accepts must keep to the contract's lists.
+    bad = []
+    for decl in decl_manifest["declarations"]:
+        if decl["expected"] == "accepted":
+            reason = declaration_refusal(decl["declaration"], never_meta, split_lists)
+            if reason:
+                bad.append(
+                    f"{decl['scope']}: {decl['declaration']} is marked accepted, the contract refuses it ({reason})"
+                )
+    results.append((f"{name}/manifest", "; ".join(bad) or None))
+
+    entries = {e["path"]: e for e in manifest["entries"]}
+    paths = sorted(entries)
+    env = dict(env_base, CONFORMANCE_FIXTURE=name)
+    passes = {}
+    for label, without_meta in (("given", False), ("meta-deleted", True)):
+        kb_dir = scratch / name / label / "kb"
+        kb_dir.parent.mkdir(parents=True)
+        _copy_fixture(root / "fixtures" / name, kb_dir, without_meta=without_meta)
+        pass_env = dict(env, CONFORMANCE_SCRATCH=str(kb_dir.parent))
+        try:
+            passes[label] = _read_all(adapter, kb_dir, paths, pass_env)
+        except AdapterError as exc:
+            passes[label] = ({"_adapter_error": str(exc)}, {})
+        if label == "given":
+            try:
+                passes["declarations"] = call_adapter(
+                    adapter, ["declarations", str(kb_dir)], pass_env
+                )
+            except AdapterError as exc:
+                passes["declarations"] = {"_adapter_error": str(exc)}
+
+    listing, reads = passes["given"]
+    if "_adapter_error" in listing:
+        results.append((f"{name}/list", listing["_adapter_error"]))
+    else:
+        got = listing.get("paths")
+        if not isinstance(got, list):
+            results.append((f"{name}/list", "the answer has no `paths` list"))
+        else:
+            missing, extra = sorted(set(paths) - set(got)), sorted(set(got) - set(paths))
+            problem = "; ".join(
+                part
+                for part in (
+                    f"not listed: {missing}" if missing else "",
+                    f"not entries: {extra}" if extra else "",
+                )
+                if part
+            )
+            results.append((f"{name}/list", problem or None))
+    for rel in paths:
+        answer = reads.get(rel, {"_adapter_error": "not read"})
+        if "_adapter_error" in answer:
+            aspects = ("refuse",) if "refuse" in entries[rel] else READ_ASPECTS
+            results.extend((f"{name}/{rel}:{a}", answer["_adapter_error"]) for a in aspects)
+            continue
+        for aspect, problem in compare_read(entries[rel], answer).items():
+            results.append((f"{name}/{rel}:{aspect}", problem))
+
+    # Decision 1's invariant: deleting .kb/meta/ changes no content answer.
+    deleted_listing, deleted_reads = passes["meta-deleted"]
+    differ = []
+    if _canonical(sorted(listing.get("paths") or [])) != _canonical(
+        sorted(deleted_listing.get("paths") or [])
+    ):
+        differ.append("list")
+    if "_adapter_error" in deleted_listing:
+        differ.append(f"list: {deleted_listing['_adapter_error']}")
+    # Graded aspect by aspect against the manifest, not by raw answer: a tool's
+    # answer may carry what is not content (an index time), and that is the
+    # known gap's business, not .kb/meta/'s. Every aspect that passes with
+    # .kb/meta/ present must pass with it deleted, and the reverse.
+    for rel in paths:
+        given, deleted = reads.get(rel, {}), deleted_reads.get(rel, {})
+        if "_adapter_error" in given or "_adapter_error" in deleted:
+            if _canonical(given) != _canonical(deleted):
+                differ.append(
+                    f"{rel}: {deleted.get('_adapter_error') or given.get('_adapter_error')}"
+                )
+            continue
+        before = compare_read(entries[rel], given)
+        after = compare_read(entries[rel], deleted)
+        changed = sorted(
+            a for a in set(before) | set(after) if (before.get(a) is None) != (after.get(a) is None)
+        )
+        differ.extend(f"{rel}:{a}" for a in changed)
+    results.append(
+        (
+            f"{name}/meta-deleted",
+            f"answers differ with .kb/meta/ deleted: {differ}" if differ else None,
+        )
+    )
+
+    # Declarations: the tool reports the manifest's, and answers each as expected.
+    answer = passes["declarations"]
+    if "_adapter_error" in answer:
+        results.append((f"{name}/declarations", answer["_adapter_error"]))
+        return results
+    got_decls = answer.get("declarations")
+    if not isinstance(got_decls, list):
+        results.append((f"{name}/declarations", "the answer has no `declarations` list"))
+        return results
+    by_key = {(d.get("scope"), d.get("declaration")): d for d in got_decls if isinstance(d, dict)}
+    want_keys = [(d["scope"], d["declaration"]) for d in decl_manifest["declarations"]]
+    missing = [k for k in want_keys if k not in by_key]
+    extra = [k for k in by_key if k not in want_keys]
+    problem = "; ".join(
+        part
+        for part in (
+            f"the tool does not report {missing}" if missing else "",
+            f"the manifest does not list {extra}" if extra else "",
+        )
+        if part
+    )
+    results.append((f"{name}/declarations", problem or None))
+    for decl in decl_manifest["declarations"]:
+        case = f"{name}/declarations:{decl['scope']}:{decl['declaration']}"
+        got = by_key.get((decl["scope"], decl["declaration"]))
+        if got is None:
+            results.append((case, "not reported by the tool"))
+            continue
+        got_answer = got.get("answer")
+        refused = isinstance(got_answer, dict) and "refused" in got_answer
+        if decl["expected"] == "accepted":
+            ok = got_answer == "accepted"
+        else:
+            ok = refused
+        results.append(
+            (
+                case,
+                None
+                if ok
+                else f"the tool answered {_canonical(got_answer)}, expected {_canonical(decl['expected'])}",
+            )
+        )
+    return results
+
+
+# --------------------------------------------------------------------------
+# Known gaps, reporting, main
+# --------------------------------------------------------------------------
+
+
+def read_known_gaps(path: Path | None) -> dict[str, str]:
+    if path is None or not path.exists():
+        return {}
+    gaps: dict[str, str] = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        match = GAP_LINE.fullmatch(line.rstrip())
+        if match is None:
+            raise ValueError(f"{path}:{number}: not `<case>  #<issue>`: {line!r}")
+        gaps[match.group("case")] = match.group("issue")
+    return gaps
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="KB format conformance runner (ADR-0055 decision 8)."
+    )
+    parser.add_argument(
+        "--adapter", required=True, help="the adapter executable, with any arguments (shell-split)"
+    )
+    parser.add_argument("--level", required=True, help="the level to run: L0")
+    parser.add_argument("--fixture", action="append", help="run only this fixture (repeatable)")
+    parser.add_argument(
+        "--known-gaps",
+        help="the adapter's known-gaps file (default: known-gaps/<adapter file name>.txt beside this script, if it exists)",
+    )
+    parser.add_argument(
+        "--no-known-gaps", action="store_true", help="report every failing case as FAIL"
+    )
+    parser.add_argument("--verbose", "-v", action="store_true", help="print passing cases too")
+    args = parser.parse_args(argv)
+
+    if args.level in LEVELS_LATER:
+        print(
+            f"level {args.level} is not in this suite yet ({LEVELS_LATER[args.level]})",
+            file=sys.stderr,
+        )
+        return 2
+    if args.level not in LEVELS_HERE:
+        print(
+            f"unknown level {args.level!r}; this suite runs {', '.join(LEVELS_HERE)}",
+            file=sys.stderr,
+        )
+        return 2
+    adapter = shlex.split(args.adapter)
+    if not adapter:
+        print("--adapter is empty", file=sys.stderr)
+        return 2
+
+    root = HERE
+    fixtures = sorted(p.name for p in (root / "fixtures").iterdir() if p.is_dir())
+    if args.fixture:
+        unknown = sorted(set(args.fixture) - set(fixtures))
+        if unknown:
+            print(
+                f"no such fixture: {', '.join(unknown)} (have: {', '.join(fixtures)})",
+                file=sys.stderr,
+            )
+            return 2
+        fixtures = [f for f in fixtures if f in args.fixture]
+
+    if args.no_known_gaps:
+        gaps_path = None
+    elif args.known_gaps:
+        gaps_path = Path(args.known_gaps)
+    else:
+        gaps_path = root / "known-gaps" / (Path(adapter[-1]).name + ".txt")
+    try:
+        gaps = read_known_gaps(gaps_path)
+        lists = load_meta_lists(root / "meta-lists.json")
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"cannot start: {exc}", file=sys.stderr)
+        return 2
+
+    env_base = {k: v for k, v in os.environ.items() if not k.startswith("CONFORMANCE_")}
+    results = check_hash_vectors(root / "meta" / "hash")
+    with tempfile.TemporaryDirectory(prefix="kb-conformance-") as tmp:
+        for name in fixtures:
+            results.extend(run_fixture(name, root, adapter, lists, Path(tmp), env_base))
+
+    counts = {"PASS": 0, "FAIL": 0, "GAP": 0}
+    seen = set()
+    for case, problem in results:
+        seen.add(case)
+        excusable = not case.endswith("/manifest") and not case.startswith("hash/")
+        if problem is None and case in gaps:
+            status, note = (
+                "FAIL",
+                f"passes but is on the known-gaps list ({gaps[case]}): remove the line",
+            )
+        elif problem is None:
+            status, note = "PASS", ""
+        elif case in gaps and excusable:
+            status, note = "GAP", f"{gaps[case]}: {problem}"
+        else:
+            status, note = "FAIL", problem
+        counts[status] += 1
+        if status != "PASS" or args.verbose:
+            print(f"{status:4} {case}" + (f"  -- {note}" if note else ""))
+    selected = tuple(f"{f}/" for f in fixtures)
+    for case in sorted(gaps):
+        in_scope = case.startswith(selected) or (args.fixture is None and case.startswith("hash/"))
+        if case not in seen and in_scope:
+            counts["FAIL"] += 1
+            print(
+                f"FAIL {case}  -- on the known-gaps list ({gaps[case]}) but no such case: remove the line"
+            )
+    print(
+        f"{args.level}: {counts['PASS']} passed, {counts['GAP']} known gaps, {counts['FAIL']} failed "
+        f"({len(fixtures)} fixtures; adapter {' '.join(adapter)})"
+    )
+    return 1 if counts["FAIL"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

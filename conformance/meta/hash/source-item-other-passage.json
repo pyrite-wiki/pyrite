@@ -1,0 +1,17 @@
+{
+  "description": "The same url citing another passage hashes differently (one URL cited twice).",
+  "input": {
+    "yaml": "value:\n  url: https://example.org/report\n  title: Field report\n  quote: The river fell.\n",
+    "item_of": "sources"
+  },
+  "expected": {
+    "json": {
+      "quote": "The river fell.",
+      "title": "Field report",
+      "url": "https://example.org/report"
+    },
+    "jcs": "{\"quote\":\"The river fell.\",\"title\":\"Field report\",\"url\":\"https://example.org/report\"}",
+    "value_hash": "sha256:68f6fa5ed5caa56dc2237ff23f30fa49fb8b72eb746e4f9db375c915bab104e9"
+  },
+  "differs_from": "source-item-bare"
+}
