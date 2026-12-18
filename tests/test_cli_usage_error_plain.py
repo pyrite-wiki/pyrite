@@ -12,17 +12,22 @@ Routes a click error or ``Abort`` can take out of ``PyriteCLIGroup.main``
 ==========================  =====================================  ==========
 route                       outcome                                test
 ==========================  =====================================  ==========
-rich on                     document, exit 2                       walk, smoke
+rich on                     document, exit 2                       golden, smoke
 ``TYPER_USE_RICH=0``        same                                   smoke
-rich not installed          same                                   no_rich
+rich not installed          same                                   golden
 non-standalone              the exception, as before               non_standalone
 ``Abort`` / EOF at prompt   ``Aborted!`` on stderr, exit 1         abort
 non-usage ClickException    document ``ERROR``, its exit code      non_usage
 ==========================  =====================================  ==========
 
-Every command is walked in-process (``CliRunner`` through the root's ``main``,
-as the console script does); one subprocess per root enters the real entry
-point with stderr piped, and one pty puts a terminal on stderr.
+Every command's answer to an unknown option, on the rich and the no-rich
+route, is read from the CLI characterization golden
+(``tests/characterization/goldens/cli.json``), recorded in-process by one walk
+(``CliRunner`` through the root's ``main``, as the console script does).
+``tests/characterization/test_cli_matrix.py`` is what makes the golden the live
+tree; the per-command tests here assert the property over its rows and invoke
+nothing. One subprocess per root enters the real entry point with stderr piped,
+and one pty puts a terminal on stderr.
 """
 
 from __future__ import annotations
@@ -40,7 +45,8 @@ import typer
 from typer.testing import CliRunner
 
 from pyrite.utils.errors import PyriteCLIGroup, _click_exception, _format_in
-from tests.outcome_walk import ROOTS, leaves, root_app
+from tests.characterization.cli_calls import ACCEPTS_EXTRA, load_cli_golden
+from tests.outcome_walk import ROOTS, root_app
 
 #: Box-drawing characters Rich uses for its panels, and any ANSI escape.
 BOX = re.compile("[─-╿]")
@@ -49,21 +55,14 @@ ANSI = "\x1b"
 BAD_OPTION = "--no-such-option-zz"
 
 
-def _every_command() -> list[tuple[str, tuple[str, ...]]]:
-    # A command that takes any arguments (a removed command's stub, say) has no
-    # unknown option to reject.
-    return [
-        (root, path)
-        for root in ROOTS
-        for path, cmd in leaves(typer.main.get_command(root_app(root)))
-        if not (
-            cmd.context_settings.get("ignore_unknown_options")
-            or cmd.context_settings.get("allow_extra_args")
-        )
-    ]
-
-
-COMMANDS = _every_command()
+#: Every command's recorded answer to ``BAD_OPTION``, by route, from the golden.
+#: A command that accepts extra arguments (a removed command's stub, say) has no
+#: unknown option to reject.
+UNKNOWN_OPTION = {
+    key: row["unknown_option"]
+    for key, row in load_cli_golden().items()
+    if row["unknown_option"] != ACCEPTS_EXTRA
+}
 
 
 def _assert_refusal(stdout: str, stderr: str, code: int, *, names: str | None = None) -> dict:
@@ -86,27 +85,46 @@ def _invoke(root: str, args: list[str], **kwargs):
     return result.stdout, result.stderr, result.exit_code
 
 
-@pytest.mark.control(reason="guards the walk itself: it passes with or without the fix")
-def test_the_walk_finds_the_commands():
-    """A walk that finds nothing would make the parametrised test vacuous."""
-    assert len(COMMANDS) > 100
-    assert {root for root, _ in COMMANDS} == set(ROOTS)
+@pytest.mark.control(reason="guards the table itself: it passes with or without the fix")
+def test_the_golden_holds_the_commands():
+    """A near-empty table would make the property below vacuous."""
+    assert len(UNKNOWN_OPTION) > 100
+    assert {key.split(" ", 1)[0] for key in UNKNOWN_OPTION} == set(ROOTS)
 
 
-@pytest.mark.parametrize(
-    ("root", "path"), COMMANDS, ids=[f"{r}:{' '.join(p)}" for r, p in COMMANDS]
-)
-def test_unknown_option_is_a_json_refusal_on_every_command(root, path):
-    _assert_refusal(*_invoke(root, [*path, BAD_OPTION]), names=BAD_OPTION)
+def _refusal_failures(key: str, route: str, answer: dict) -> list[str]:
+    """What is wrong with one recorded answer, spelled out from the property
+    (``_assert_refusal``, for a row of the golden)."""
+    doc, stderr = answer["stdout"], answer["stderr"]
+    wrong = []
+    if answer["exit_code"] != 2:
+        wrong.append(f"exit {answer['exit_code']}, not 2")
+    if not isinstance(doc, dict):
+        wrong.append(f"stdout is {doc!r}, not one JSON document")
+    else:
+        if doc["outcome"] != "error" or doc["error_code"] != "USAGE_ERROR":
+            wrong.append(f"outcome {doc['outcome']!r}, error_code {doc['error_code']!r}")
+        if doc["retryable"] is not False:
+            wrong.append(f"retryable {doc['retryable']!r}")
+        if "error" not in doc["keys"] or not doc["error_names_the_option"]:
+            wrong.append(f"the error does not name {BAD_OPTION}")
+        if not doc["suggestion_names_help"]:
+            wrong.append("the suggestion does not name --help")
+    if stderr["box"] or stderr["ansi"]:
+        wrong.append(f"stderr has a Rich box or an ANSI escape: {stderr}")
+    return [f"{key} ({route}): {w}" for w in wrong]
 
 
-@pytest.mark.parametrize(
-    ("root", "path"), COMMANDS, ids=[f"{r}:{' '.join(p)}" for r, p in COMMANDS]
-)
-def test_unknown_option_is_a_json_refusal_without_rich(root, path, monkeypatch):
-    """Rich not installed: Typer takes click's own ``e.show()`` route."""
-    monkeypatch.setattr("typer.core.HAS_RICH", False)
-    _assert_refusal(*_invoke(root, [*path, BAD_OPTION]), names=BAD_OPTION)
+@pytest.mark.parametrize("route", ["rich", "no_rich"])
+def test_unknown_option_is_a_json_refusal_on_every_command(route):
+    """``no_rich``: rich not installed, Typer takes click's own ``e.show()``
+    route. One case per route, every command a row of the golden."""
+    failures = [
+        line
+        for key, answer in sorted(UNKNOWN_OPTION.items())
+        for line in _refusal_failures(key, route, answer[route])
+    ]
+    assert not failures, "\n".join(failures)
 
 
 @pytest.mark.parametrize("root", list(ROOTS))

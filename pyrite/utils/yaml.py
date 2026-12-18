@@ -388,6 +388,28 @@ def safe_load_bounded(text: str) -> Any:
     return yaml.safe_load(text)
 
 
+def yaml_error_position(text: str) -> tuple[int, int] | None:
+    """1-based ``(line, column)`` where ruamel stops parsing ``text``, or None.
+
+    Read directly from the YAML reader's integer counters (never from an
+    exception's text or attributes), so the coordinates are Pyrite's own
+    integers safe to show to every caller (ADR-0052 N3, #777).
+    """
+    y = _get_yaml()
+    try:
+        _ctor, parser = y.get_constructor_parser(text)
+        while parser.check_event():
+            parser.get_event()
+    except YAMLError:
+        line = getattr(y.reader, "line", None)
+        col = getattr(y.reader, "column", None)
+        if isinstance(line, int) and isinstance(col, int):
+            return (line + 1, col + 1)
+    except (RecursionError, ValueError, AssertionError):
+        return None
+    return None
+
+
 def load_yaml_document(text: str, *, origin: TextOrigin = None) -> Any:
     """Parse a YAML document, including bulk-import sequences and empty input.
 

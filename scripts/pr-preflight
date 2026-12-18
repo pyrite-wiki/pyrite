@@ -10,6 +10,12 @@ with ``origin/dev`` (committed, staged, unstaged and untracked):
 
   ruff       ``ruff check`` and ``ruff format --check`` on changed .py files
              under pyrite/, tests/ and extensions/ (CI's scope).
+  cycles     ``scripts/check_import_cycles.py`` when ``pyrite/`` changed
+             (mirrors CI's ``pins`` job, #2519).
+  fix-tests  ``scripts/check_fix_commit_has_tests.py --range <base> HEAD``
+             (mirrors CI's ``pins`` job, #2519).
+  ratchets   ``scripts/check_ratchets_only_shrink.py --range <base> HEAD``
+             (mirrors CI's ``pins`` job, #2519).
   changelog  the ``changelog.d/`` fragment check CI runs when pyrite/ or
              extensions/ changed (``scripts/check_changelog_fragment.py``;
              CI only warns, so this warns), and that each added fragment is
@@ -45,7 +51,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+SCRIPT_DIR = Path(__file__).resolve().parent
+ROOT = SCRIPT_DIR.parent
 LINT_ROOTS = ("pyrite/", "tests/", "extensions/", "scripts/")
 LINT_FILES = ("conftest.py",)
 
@@ -273,6 +280,79 @@ def check_goldens(paths: list[str], run: bool = True) -> list[Result]:
     return out
 
 
+# --------------------------------------------------------------- fast pins checks
+
+
+def check_import_cycles(files: list[str], cwd: Path | None = None) -> list[Result]:
+    cwd = cwd or ROOT
+    if not any(f.startswith("pyrite/") and f.endswith(".py") for f in files):
+        return [Result("import cycles", "skip", "no changed Python files under pyrite/")]
+    script = cwd / "scripts" / "check_import_cycles.py"
+    if not script.exists():
+        return [Result("import cycles", "skip", "scripts/check_import_cycles.py not present")]
+    proc = subprocess.run([sys.executable, str(script)], cwd=cwd, capture_output=True, text=True)
+    if proc.returncode == 0:
+        return [Result("import cycles", "pass")]
+    detail = (proc.stdout + proc.stderr).strip()
+    return [Result("import cycles", "fail", detail, "python scripts/check_import_cycles.py")]
+
+
+def check_fix_commits(base: str, cwd: Path | None = None) -> list[Result]:
+    cwd = cwd or ROOT
+    script = cwd / "scripts" / "check_fix_commit_has_tests.py"
+    if not script.exists():
+        script = SCRIPT_DIR / "check_fix_commit_has_tests.py"
+    if not script.exists():
+        return [Result("fix commits have tests", "skip", "check script not present")]
+    mb = _git("merge-base", base, "HEAD", cwd=cwd).strip()
+    proc = subprocess.run(
+        [sys.executable, str(script), "--range", mb, "HEAD"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode == 0:
+        return [Result("fix commits have tests", "pass")]
+    detail = (proc.stdout + proc.stderr).strip()
+    return [
+        Result(
+            "fix commits have tests",
+            "fail",
+            detail,
+            f"python scripts/check_fix_commit_has_tests.py --range {base} HEAD",
+        )
+    ]
+
+
+def check_ratchets(base: str, cwd: Path | None = None) -> list[Result]:
+    cwd = cwd or ROOT
+    script = cwd / "scripts" / "check_ratchets_only_shrink.py"
+    if not script.exists():
+        return [
+            Result(
+                "ratchets only shrink", "skip", "scripts/check_ratchets_only_shrink.py not present"
+            )
+        ]
+    mb = _git("merge-base", base, "HEAD", cwd=cwd).strip()
+    proc = subprocess.run(
+        [sys.executable, str(script), "--range", mb, "HEAD"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode == 0:
+        return [Result("ratchets only shrink", "pass")]
+    detail = (proc.stdout + proc.stderr).strip()
+    return [
+        Result(
+            "ratchets only shrink",
+            "fail",
+            detail,
+            f"python scripts/check_ratchets_only_shrink.py --range {base} HEAD",
+        )
+    ]
+
+
 # ----------------------------------------------------------------------------- pins
 
 
@@ -457,6 +537,9 @@ def run_all(base: str, run_slow: bool = True, body: str = "") -> list[Result]:
     paths = sorted(set(paths) | set(files))
     results: list[Result] = []
     results += check_ruff(files)
+    results += check_import_cycles(files)
+    results += check_fix_commits(base)
+    results += check_ratchets(base)
     results += check_changelog(paths, body)
     results += check_goldens(paths, run=run_slow)
     results += check_pins(paths, run=run_slow)

@@ -1,0 +1,25 @@
+{
+  "fixture": "typed",
+  "declarations": [
+    {
+      "scope": "types.source_note",
+      "declaration": "sources[].verified",
+      "expected": "accepted"
+    },
+    {
+      "scope": "types.source_note",
+      "declaration": "sources[].verified_date",
+      "expected": "accepted"
+    },
+    {
+      "scope": "types.source_note",
+      "declaration": "claims[].outcome",
+      "expected": "accepted"
+    },
+    {
+      "scope": "types.source_note",
+      "declaration": "provenance.agent_confidence",
+      "expected": "accepted"
+    }
+  ]
+}

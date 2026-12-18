@@ -191,18 +191,22 @@ These are not fixed; weigh the line with them in mind.
 
 ## Diff coverage
 
-On a pull request, the 3.12 leg of the `test` job runs the suite under
-`pytest --cov`, with 3.12's low-overhead `sysmon` tracer. Then
-`diff-cover coverage.xml --compare-branch=<base> --fail-under=80` writes the
-changed lines that no test runs to that job's step summary. A result below 80%
-produces a warning annotation, never a failure. When the PR changes no measured
-line, diff-cover reports 100%; the evidence file records that as `null`, and
-the summary prints `n/a`.
+On a pull request, the `test` shards measure coverage (the 3.12 leg under
+`pytest --cov`, with 3.12's low-overhead `sysmon` tracer) and upload it. The
+`shard-report` job then runs
+`diff-cover coverage/coverage-*/coverage-*.xml --compare-branch=HEAD^1 --fail-under=80`
+and writes the changed lines that no test runs to its step summary. A result
+below 80% produces a warning annotation, never a failure. When the PR changes
+no measured line, diff-cover reports 100%. The JSON is kept 90 days as the
+`diff-cover` artifact. It is not in the evidence file in CI: `verify-red` no
+longer waits for it (#2420), so `test-evidence.json` has `diff_coverage: null`
+there (see below).
 
 ## The evidence file
 
-The `verify-red` job waits for `test`, whatever its result, and writes
-`test-evidence.json` (artifact `test-evidence`, kept 90 days):
+The `verify-red` job needs only `changes`, so it starts with the shards and
+reports before `gate` (#2420). It writes `test-evidence.json` (artifact
+`test-evidence`, kept 90 days):
 
 ```json
 {
@@ -213,7 +217,7 @@ The `verify-red` job waits for `test`, whatever its result, and writes
   "fix_commits": 1,
   "verify_red": {"red": 3, "import-only": 1, "unexpected pass": 0, "n/a": 0,
                  "control": 0, "inherited": 0, "pre-existing": 12},
-  "diff_coverage": {"percent": 87.5, "lines": 40, "uncovered": 5}
+  "diff_coverage": {"percent": 87.5, "lines": 40, "uncovered": 5}  // null in CI
 }
 ```
 
@@ -221,7 +225,10 @@ The `verify-red` job waits for `test`, whatever its result, and writes
 PR changes only test-side or inert files, has an empty diff, or has code but
 no new or edited test. The summary names the kind of change and the file counts.
 `diff_coverage` is `null`
-when the test job produced no report. To collect the file:
+when no report was passed in with `--diff-cover-json`; CI no longer passes one,
+because waiting for the shards' coverage made the evidence arrive after `gate`.
+In CI, diff coverage is in `shard-report`'s step summary and its `diff-cover`
+artifact (`diff-cover.json`, kept 90 days). To collect the file:
 `gh run download <run-id> -n test-evidence`.
 
 ## Process-tooling tests on a pull request (#2066)

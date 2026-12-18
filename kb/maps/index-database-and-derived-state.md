@@ -45,8 +45,8 @@ Answers "what can I delete and rebuild?", "where does this row come from?",
    registry of state tables says which they are. **accepted, not built**
    [[adr-0029]] section 4; **decided** ADR-0039 decision 7 and S1 (a generated
    docs list of what a rebuild loses).
-   *Amendment accepted 2026-12-14 (#2362), to be superseded when ADR-0055 is
-   accepted:* software-kb review verdicts leave this list. Proposed ADR-0055
+   *Amendment accepted 2026-12-14 (#2362), superseded 2026-12-18 by ADR-0055
+   (accepted):* software-kb review verdicts leave this list. ADR-0055
    (#2565) decision 8 keeps review records in `.kb/meta/` beside the file
    rather than in the item's frontmatter, and decision 11 confirms leases do
    not become files; the build moves to #2570. See [[adr-0029]], "Re-checked
