@@ -12,15 +12,18 @@ Every write that replaces a value holding declared sub-keys is judged here:
 a whole-field set of the list (:func:`merge_whole_field`), a set of one item
 by path (``claims[0]={...}``, :func:`merge_one_item`), and a whole-field set
 of the mapping (:func:`merge_mapping`). "Unchanged" is an equal
-``value_hash``, or, where the JSON a caller sends cannot carry the YAML type
-the hash reads (an offset datetime comes back as its text), an equal value
+``item_match_hash`` (``schema.meta_fields.item_match_hash``: ADR-0055 3.2's
+canonical JSON with the split-list keys and the declared sub-keys left out;
+it is not ``value_hash``, which never reads ``kb.yaml``), or, where the
+JSON a caller sends cannot carry the YAML type the hash reads (an offset
+datetime comes back as its text), an equal value
 by ADR-0042 decision 3 (``values_equal``); an unchanged value keeps the
-file's own item, byte for byte, with the caller's split-list keys.
+file's own item, byte for byte, with the caller's left-out keys.
 
 **A whole-field set** (:func:`merge_whole_field`) matches each existing item
 that carries a declared sub-key to an item of the update by record key
 (:func:`record_key`: a source's ``url``, else its ``title``; any other item's
-``id``) and then by ``value_hash`` (``schema.meta_fields.value_hash``):
+``id``) and then by ``item_match_hash``:
 
 - equal hash: the item keeps its declared sub-keys where they are (they are
   added back to the update's item; a sub-key the update names is the
@@ -51,7 +54,7 @@ import shlex
 from typing import Any, NoReturn
 
 from ..exceptions import MetaItemUnmatchedError, ValidationError, json_safe_value
-from ..schema.meta_fields import MetaSpec, unhashable_reason, value_hash
+from ..schema.meta_fields import MetaSpec, item_match_hash, unhashable_reason
 from ..storage.file_operations import values_equal
 
 KEY_NOT_IN_UPDATE = "key_not_in_update"
@@ -76,14 +79,14 @@ def _same_key(a: dict | None, b: dict | None) -> bool:
 
 
 def _hashed(item: Any, keys: tuple[str, ...]) -> Any:
-    """The part of ``item`` its ``value_hash`` reads: every split key left out."""
+    """The part of ``item`` its ``item_match_hash`` reads: ``keys`` left out."""
     return {k: v for k, v in item.items() if k not in keys} if isinstance(item, dict) else item
 
 
 def _hash(
     field: str, item: Any, spec: MetaSpec, entry_id: str, index: int | None, mapping: bool = False
 ) -> str:
-    keys = spec.map_split_keys(field) if mapping else spec.split_keys(field)
+    keys = spec.map_match_keys(field) if mapping else spec.item_match_keys(field)
     checked = _hashed(item, keys)
     reason = unhashable_reason(checked)
     if reason is not None:
@@ -94,7 +97,7 @@ def _hash(
         what = "the value" if mapping else "the item"
         message = (
             f"Cannot update {field} on '{entry_id}': {what} {named} holds {why}, so it "
-            "has no value_hash and cannot carry declared meta sub-keys (ADR-0055 3.2). "
+            "has no canonical JSON and cannot carry declared meta sub-keys (ADR-0055 3.2). "
             "Nothing was written."
         )
         raise ValidationError(
@@ -110,11 +113,11 @@ def _hash(
                 }
             ],
         )
-    return value_hash(field, item, keys)
+    return item_match_hash(item, keys)
 
 
 def _unchanged(old: Any, new: Any, old_hash: str, new_hash: str, keys: tuple[str, ...]) -> bool:
-    """Whether ``new`` is ``old`` sent back: an equal ``value_hash``, or an
+    """Whether ``new`` is ``old`` sent back: an equal ``item_match_hash``, or an
     equal value by ADR-0042 decision 3. The second covers what JSON cannot
     carry: a YAML timestamp with an offset is read back as its text, which
     ADR-0055 3.2 hashes as a string, not as the instant (S7, #2601)."""
@@ -125,7 +128,7 @@ def _unchanged(old: Any, new: Any, old_hash: str, new_hash: str, keys: tuple[str
 
 def _kept(old: dict, new: dict, subs: tuple[str, ...], keys: tuple[str, ...]) -> dict:
     """The value to write for an unchanged item or mapping: the file's own
-    keys and values (so its bytes stay), the caller's split keys where it
+    keys and values (so its bytes stay), the caller's left-out keys where it
     sent them (a declared one sent as ``null`` is cleared), and the declared
     sub-keys it did not send kept from the file."""
     out: dict = {}
@@ -199,7 +202,7 @@ def _singles_out(field: str, olds: list, candidate: dict, item: Any) -> bool:
     return any(h is item for h in hits) and all(values_equal(h, item) for h in hits)
 
 
-def _way_out(field: str, index: int, olds: list, split: tuple[str, ...]) -> dict[str, Any]:
+def _way_out(field: str, index: int, olds: list, left_out: tuple[str, ...]) -> dict[str, Any]:
     """How to take ``olds[index]`` out of ``field`` with one command that
     works (S1, S5 of #2601): ``{"remove": {field: item}}`` with the keys that
     tell it from the items sharing its key, or ``{"unset": "field[i]"}``
@@ -220,14 +223,14 @@ def _way_out(field: str, index: int, olds: list, split: tuple[str, ...]) -> dict
                 if j != index and isinstance(o, dict) and _same_key(record_key(field, o), key)
             ]
             # The keys that tell it from the others: content keys first; the
-            # split-list keys only if those leave it among items that differ.
+            # keys the match leaves out only if those leave it among items that differ.
             differ = [
                 k
                 for k in item
                 if k not in key
                 and any(k not in o or not values_equal(o[k], item[k]) for o in group)
             ]
-            for allowed in ([k for k in differ if k not in split], differ):
+            for allowed in ([k for k in differ if k not in left_out], differ):
                 candidate = {**key, **{k: item[k] for k in allowed}}
                 if _singles_out(field, olds, candidate, item):
                     break
@@ -257,7 +260,7 @@ def _row(
     sub_keys: list[str],
     reason: str,
     olds: list | None = None,
-    split: tuple[str, ...] = (),
+    left_out: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """One refusal row. ``index`` is ``None`` for a mapping (``review``)."""
     shown = field if index is None else f"{field}[{index}] ({_key_text(key)})"
@@ -270,7 +273,9 @@ def _row(
         "index": index,
         "sub_keys": sub_keys,
     }
-    way: dict[str, Any] = _way_out(field, index, olds, split) if index is not None and olds else {}
+    way: dict[str, Any] = (
+        _way_out(field, index, olds, left_out) if index is not None and olds else {}
+    )
     row.update(way)
     command = _way_out_text(entry_id, kb_name, way)
     unset_too = (
@@ -371,7 +376,7 @@ def merge_whole_field(
     subs = spec.item_subkeys.get(field, ())
     if not subs or not isinstance(new, list):
         return new
-    keys = spec.split_keys(field)
+    keys = spec.item_match_keys(field)
 
     olds = old if isinstance(old, list) else []
     carrying = [(i, o) for i, o in enumerate(olds) if _carried(o, subs)]
@@ -430,7 +435,7 @@ def merge_whole_field(
                 sub_keys=carried,
                 reason=reason,
                 olds=olds,
-                split=keys,
+                left_out=keys,
             )
         )
     if rows:
@@ -460,7 +465,7 @@ def merge_one_item(
         index += len(olds)
     if not subs or not (0 <= index < len(olds)) or not _carried(olds[index], subs):
         return _cleared(new, subs)
-    keys = spec.split_keys(field)
+    keys = spec.item_match_keys(field)
     o = olds[index]
     o_hash = _hash(field, o, spec, entry_id, index)
     if isinstance(new, dict):
@@ -482,7 +487,7 @@ def merge_one_item(
                 sub_keys=unsent,
                 reason=VALUE_CHANGED,
                 olds=olds,
-                split=keys,
+                left_out=keys,
             )
         ],
     )
@@ -508,7 +513,7 @@ def merge_mapping(
     subs = spec.map_subkeys.get(field, ())
     if not subs or not isinstance(old, dict) or not _carried(old, subs):
         return _cleared(new, subs)
-    keys = spec.map_split_keys(field)
+    keys = spec.map_match_keys(field)
     o_hash = _hash(field, old, spec, entry_id, None, mapping=True)
     if isinstance(new, dict):
         n_hash = _hash(field, new, spec, entry_id, None, mapping=True)
@@ -571,7 +576,7 @@ def resolve_remove(
                 sub_keys=_carried(olds[i], subs),
                 reason=KEY_AMBIGUOUS,
                 olds=olds,
-                split=spec.split_keys(field),
+                left_out=spec.item_match_keys(field),
             )
             for i in indexes
         ]

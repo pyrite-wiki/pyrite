@@ -26,6 +26,7 @@ from pyrite.schema.meta_fields import (
     SPLIT_LISTS,
     UnhashableValueError,
     canonical_json,
+    item_match_hash,
     meta_fields_findings,
     meta_spec_for,
     unhashable_reason,
@@ -204,6 +205,47 @@ def test_a_value_change_changes_the_hash():
     )
 
 
+def _sha(canonical: str) -> str:
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def test_value_hash_ignores_kb_yaml_declarations():
+    """ADR-0055 3.2 and recorded decision 23: `value_hash` leaves out only the
+    closed split-list keys, fixed by the contract, never by `kb.yaml`. It
+    takes no list of keys to leave out (round 3, S2: the maintainer's
+    decision to rename the write-back comparison instead)."""
+    import inspect
+
+    assert list(inspect.signature(value_hash).parameters) == ["field_name", "item"]
+    finding = {"id": "f1", "text": "x", "note": "n"}
+    assert value_hash("findings", finding) == _sha('{"id":"f1","note":"n","text":"x"}')
+    review = {"score": 3, "agent_note": "ok"}
+    assert value_hash("review", review) == _sha('{"agent_note":"ok","score":3}')
+
+
+def test_item_match_hash_leaves_out_the_declared_sub_keys_too():
+    """The write-back comparison (`item_match_hash`) leaves out the closed
+    split list and the type's declared sub-keys: on a field with no split
+    list it differs from `value_hash`, on `claims` it is the same."""
+    spec = meta_spec_for(
+        _schema(
+            ["findings[].note", "review.agent_note", "claims[].outcome"],
+            fields={"findings": {"type": "list"}},
+        ),
+        "claim_note",
+    )
+    assert spec is not None
+    assert spec.item_match_keys("findings") == ("note",)
+    finding = {"id": "f1", "text": "x", "note": "n"}
+    assert item_match_hash(finding, spec.item_match_keys("findings")) == _sha(
+        '{"id":"f1","text":"x"}'
+    )
+    review = {"score": 3, "agent_note": "ok"}
+    assert item_match_hash(review, spec.map_match_keys("review")) == _sha('{"score":3}')
+    claim = {"id": "k1", "value": "7", "outcome": "verified", "checked": "2026-12-01"}
+    assert item_match_hash(claim, spec.item_match_keys("claims")) == value_hash("claims", claim)
+
+
 def test_canonical_json_keeps_non_split_keys():
     assert canonical_json({"b": 1, "a": [True, None]}) == '{"a":[true,null],"b":1}'
 
@@ -360,4 +402,4 @@ def test_a_nested_declaration_is_refused(path):
 def test_a_mapping_sub_key_is_read():
     spec = meta_spec_for(_schema(["review.agent_note"]), "claim_note")
     assert spec is not None and spec.map_subkeys == {"review": ("agent_note",)}
-    assert spec.map_split_keys("review") == ("agent_note",)
+    assert spec.map_match_keys("review") == ("agent_note",)

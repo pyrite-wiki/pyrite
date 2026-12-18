@@ -347,8 +347,9 @@ a record key that matches twice is refused with `META_ITEM_UNMATCHED`, whose
 `suggestion` names the next command (`--remove 'claims={"id": "k1"}'`, for
 one). Setting one key by path (`-f 'claims[0].value=8'`, `-f 'review.score=4'`)
 and `--unset` are not judged: the first keeps the declared keys, the second is
-your explicit removal. The rule, the keys of `remove`'s result and the value
-hash are in
+your explicit removal. The rule, the keys of `remove`'s result and the hash
+an item is matched by (`item_match_hash`, which also leaves out the declared
+keys; it is not ADR-0055's `value_hash`) are in
 [Declared meta](json-contracts.md#declared-meta-omitted-and-writing-it-back).
 
 ## Not covered here
