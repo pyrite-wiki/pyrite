@@ -21,9 +21,11 @@ event reached it first.
 """
 
 import logging
+import socket
 import tempfile
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -32,10 +34,9 @@ from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
 from pyrite.server.api import create_app
 from pyrite.server.websocket import manager, origin_allowed
 from pyrite.services.auth_service import AuthService
-from pyrite.services.clipper import ClipperService, ClipResult
 from pyrite.storage.database import PyriteDB
-from tests.ws_helpers import receive_json
 from tests.auth_seed import seed_and_sign_in
+from tests.ws_helpers import receive_json
 
 PUBLIC, PRIVATE = "public-kb", "private-kb"
 MARKER = {"type": "kb_synced", "entry_id": "", "kb_name": ""}
@@ -62,14 +63,29 @@ def _cookie(token):
     return {"cookie": f"pyrite_session={token}"}
 
 
+def _close_app_db(app) -> None:
+    state_db = getattr(app.state, "pyrite_db", None)
+    if state_db is not None:
+        state_db.close()
+
+
 @pytest.fixture
 def stub_clip(monkeypatch):
-    """Stub only the network fetch; the clip route itself runs for real."""
+    """Stub only DNS and HTTP transport at the process edge; ClipperService runs for real."""
 
-    async def fake_clip(self, url, title=None):
-        return ClipResult(title=title or "Clipped", body="clipped body", source_url=url)
+    def page(request):
+        return httpx.Response(200, html="<html><title>Clipped</title><p>clipped body</p></html>")
 
-    monkeypatch.setattr(ClipperService, "clip_url", fake_clip)
+    class _StubAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(page)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "pyrite.utils.public_destination.socket.getaddrinfo",
+        lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
+    monkeypatch.setattr("pyrite.services.clipper.httpx.AsyncClient", _StubAsyncClient)
 
 
 @pytest.fixture
@@ -97,7 +113,10 @@ def secured(stub_clip):
             auth.grant_kb_permission(users["granted"], PRIVATE, "read", admin_user["id"])
         finally:
             db.close()
-        yield {"app": app, "tokens": tokens}
+        try:
+            yield {"app": app, "tokens": tokens}
+        finally:
+            _close_app_db(app)
 
 
 def _broadcast_marker(client):
@@ -223,45 +242,54 @@ class TestOtherIdentities:
         # receives everything, private KB included.
         with tempfile.TemporaryDirectory() as d:
             app = create_app(config=_config(Path(d), auth=False))
-            with TestClient(app) as c, c.websocket_connect("/ws") as ws:
-                entry_id = _clip(c, PRIVATE)
-                assert receive_json(ws) == {
-                    "type": "entry_created",
-                    "entry_id": entry_id,
-                    "kb_name": PRIVATE,
-                }
+            try:
+                with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+                    entry_id = _clip(c, PRIVATE)
+                    assert receive_json(ws) == {
+                        "type": "entry_created",
+                        "entry_id": entry_id,
+                        "kb_name": PRIVATE,
+                    }
+            finally:
+                _close_app_db(app)
 
     def test_operator_key_as_query_param_is_unscoped(self, stub_clip):
         with tempfile.TemporaryDirectory() as d:
             app = create_app(config=_config(Path(d), auth=False, api_key=OPERATOR_KEY))
-            key = {"X-API-Key": OPERATOR_KEY}
-            with TestClient(app) as c:
-                with pytest.raises(WebSocketDisconnect):
-                    with c.websocket_connect("/ws"):
-                        pass
-                with pytest.raises(WebSocketDisconnect):
-                    with c.websocket_connect("/ws?api_key=wrong"):
-                        pass
-                with c.websocket_connect(f"/ws?api_key={OPERATOR_KEY}") as ws:
-                    entry_id = _clip(c, PRIVATE, headers=key)
-                    assert receive_json(ws)["entry_id"] == entry_id
+            try:
+                key = {"X-API-Key": OPERATOR_KEY}
+                with TestClient(app) as c:
+                    with pytest.raises(WebSocketDisconnect):
+                        with c.websocket_connect("/ws"):
+                            pass
+                    with pytest.raises(WebSocketDisconnect):
+                        with c.websocket_connect("/ws?api_key=wrong"):
+                            pass
+                    with c.websocket_connect(f"/ws?api_key={OPERATOR_KEY}") as ws:
+                        entry_id = _clip(c, PRIVATE, headers=key)
+                        assert receive_json(ws)["entry_id"] == entry_id
+            finally:
+                _close_app_db(app)
 
     def test_anonymous_tier_admits_visitor_scoped_to_public(self, stub_clip):
         with tempfile.TemporaryDirectory() as d:
             app = create_app(config=_config(Path(d), auth=True, anonymous_tier="read"))
-            admin_client = TestClient(app)
-            seed_and_sign_in(admin_client, "admin-user", "password123", role="admin")
-            admin_token = admin_client.cookies["pyrite_session"]
-            with TestClient(app) as c, c.websocket_connect("/ws") as anon:
-                _clip(c, PRIVATE, headers=_cookie(admin_token))
-                public_id = _clip(c, PUBLIC, headers=_cookie(admin_token))
-                # The first thing the anonymous socket sees is the public
-                # clip; the private one, created first, never arrived.
-                assert receive_json(anon) == {
-                    "type": "entry_created",
-                    "entry_id": public_id,
-                    "kb_name": PUBLIC,
-                }
+            try:
+                admin_client = TestClient(app)
+                seed_and_sign_in(admin_client, "admin-user", "password123", role="admin")
+                admin_token = admin_client.cookies["pyrite_session"]
+                with TestClient(app) as c, c.websocket_connect("/ws") as anon:
+                    _clip(c, PRIVATE, headers=_cookie(admin_token))
+                    public_id = _clip(c, PUBLIC, headers=_cookie(admin_token))
+                    # The first thing the anonymous socket sees is the public
+                    # clip; the private one, created first, never arrived.
+                    assert receive_json(anon) == {
+                        "type": "entry_created",
+                        "entry_id": public_id,
+                        "kb_name": PUBLIC,
+                    }
+            finally:
+                _close_app_db(app)
 
 
 class TestEventsWithoutAKb:

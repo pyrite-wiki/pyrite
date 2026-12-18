@@ -55,7 +55,7 @@ pyrite kb list   # the `pyrite` KB path must be this checkout's kb/
 .venv/bin/python scripts/check_checkout_imports.py
 
 # Verify installation
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 4 -q
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/*/tests/ -n 2 -q
 ```
 
 Pytest prints the current collected and passed test counts in its summary;
@@ -76,7 +76,10 @@ pip constraints on the spot, so two runs a day apart test the same code. Nothing
 derived is committed (it would go stale when Dependabot bumps `uv.lock`). The
 install verb is still `uv pip install -e`; `uv sync` is not used, so the
 extensions (separate packages with no dependencies of their own) and `--system`
-installs work as before. Without `uv` on your PATH, `setup-checkout.sh` puts a
+installs work as before. CI's Linux jobs (every workflow that installs `.[all]` except the deliberately unlocked canary) also set `UV_TORCH_BACKEND=cpu`
+(#2420): torch comes from the PyTorch CPU index at the version the lock pins,
+without the CUDA packages, since no runner has a GPU; `pyproject.toml`, the
+lock and your own installs are unchanged. Without `uv` on your PATH, `setup-checkout.sh` puts a
 private `uv` in the venv with pip and carries on. `pyproject.toml` keeps its
 ranges, they are the contract with people who `pip install pyrite`, and the
 published wheel does not read the lock.
@@ -142,7 +145,7 @@ checkout's `kb/`, syncs the index, installs the git hooks, puts `.venv/bin` on
   tests that need it skip. For them, set `PYRITE_SETUP_EXTRAS=all,postgres`
   and add `huggingface.co` to the environment's allowed domains.
 - **The VM has 4 vCPUs and 16 GB RAM:** run one test suite at a time, with
-  `-n 4` (the pre-push hook already does).
+  `-n 2` (the pre-push hook already does).
 - **Frontend:** run `npm ci` in `web/` when your change touches it.
 - **Branches:** the session's own branch is fine for a PR to `dev`; name it
   `fix/*` or `feature/*` if you create one yourself. One session is one
@@ -262,9 +265,10 @@ wrong.
 |---|---|---|---|
 | Small | one process, no I/O | pure logic with a large input space (parsers, schema validation, query sanitizing, selection rules), where medium is too slow to cover it | editing, pre-push, PR CI |
 | **Medium** (default) | one machine, the real wiring: SQLite, temp dirs, `TestClient`, the CLI via Typer, MCP dispatch, git in temp repos, subprocesses | new behaviour, fixes, guards | editing, pre-push, PR CI |
-| Large | several processes or a browser | the release gate, standing in for the production monitoring a hosted service would have: live server + MCP smoke, the tutorial, Playwright, install from the tag, upgrade on a real KB | `dev` after merge, manual, release |
+| Large | several processes or a browser | the release gate, standing in for the production monitoring a hosted service would have: live server + MCP smoke, the tutorial, Playwright, install from the tag, upgrade on a real KB | matching PRs (advisory `smoke`), `dev` after merge, manual, release |
 
-`scripts/test-affected` picks tests by what a change can reach, not by size.
+`scripts/test-affected` runs a bounded set by default (core, pins, and changed
+tests; `--affected` selects by import reach), not by size.
 Tests carry no size marker yet. File-operation, path, and case-sensitivity
 tests carry `@pytest.mark.filesystem` and run on `macos-latest` in CI's
 advisory `macos` job on pushes to `dev` (`#2073`).
@@ -288,9 +292,9 @@ ids at `3e350972`; its earlier 16,583-id gate recorded 1,240 seconds of
 suite changes.
 
 ```bash
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4   # backend
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2   # backend
 cd web && npm ci && npm run check && npm run test:unit && npm run build   # frontend
-HF_HUB_OFFLINE=1 .venv/bin/pytest tests/e2e -m e2e -n 4 --dist loadfile   # large: real server and MCP processes
+HF_HUB_OFFLINE=1 .venv/bin/pytest tests/e2e -m e2e -n 2 --dist loadfile   # large: real server and MCP processes
 PATH="$PWD/.venv/bin:$PATH" bash scripts/run_tutorial.sh                  # large: docs/getting-started.md as a test
 PATH="$PWD/.venv/bin:$PATH" bash scripts/run_tutorial.sh docs/tutorials/pyrite-in-20-minutes.md   # large: the 20-minute tutorial as a test (clones the demo KBs)
 cd web && npx playwright install chromium && cd .. && scripts/e2e.sh      # large: browser; manual-only in CI while non-deterministic
@@ -312,7 +316,7 @@ has built up by that point (which directory the shell is in, which KBs and
 names already exist); otherwise say that the section starts fresh and have it
 do the `cd` or use a new name itself.
 
-Six things to know about an executable page:
+Nine things to know about an executable page:
 
 1. The runner does not compare a page's shown output with what the command
    prints. It checks only what the markers name (the words in `expect-text`,
@@ -320,9 +324,11 @@ Six things to know about an executable page:
    command never prints still passes. Run each command before showing its
    output, paste its real output, and list in `expect-text` the words a reader
    relies on.
-2. CI runs both pages in the `smoke` job of `.github/workflows/ci.yml`, which
-   runs on the push to `dev` after a merge (and on a manual run), not on the
-   pull request. Run the page locally before you push.
+2. CI runs the executable pages in the `smoke` job of `.github/workflows/ci.yml`,
+   which runs on the push to `dev`, on manual dispatch, and (advisory, out of
+   `gate`) on matching PRs whose changed files match `changes.outputs.smoke` in
+   `.github/workflows/ci.yml` (#2214). Unrelated PRs skip `smoke`. Run the page
+   locally before you push.
 3. The whole page shares one temp `HOME` and one Pyrite configuration, so a
    "second machine" or "teammate" step that clones a repository and registers
    a KB under a name already registered is skipped by `kb discover --add`
@@ -338,10 +344,24 @@ Six things to know about an executable page:
    checks output asserts text only the real output carries.
 6. Example or fixture records (ADRs, decisions) cite only rationale that is
    actually recorded; anything else goes under "Open questions".
+7. An output block with no `expect-text` is still checked by the reviewer: derive its
+   counts and lines from the page's state at that step (the fixtures and the
+   steps above it), never write them by hand.
+8. A PR that changes how the runner matches (`scripts/run_tutorial.py`) runs every
+   executable page and fixes the mismatches a stricter matcher reveals; `smoke` is
+   advisory on PRs, so a green `gate` does not show them.
+9. A command that spends money (an agent loop) passes an explicit budget. A cron
+   example sets `PATH` and uses a lock that exists on macOS (the `flock` command does
+   not ship there).
 
-Use `-n 4`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
+Use `-n 2`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
 each with its own databases and temp trees, and several worktrees doing that
 at once ran a 16 GB machine out of memory (#168) and filled its disk (#356).
+Two is the local default (#2106): `scripts/test-affected --run` and the
+pre-push hook use it, and `PYRITE_PUSH_WORKERS` (or `-n N`) raises it on a
+machine with memory to spare. CI keeps `-n auto` on its dedicated runners.
+pytest keeps the temporary directories of failed tests only
+(`tmp_path_retention_policy = "failed"`), so passing runs leave no trees on disk.
 
 **One heavy run at a time per machine.** `scripts/test-affected --run` (and
 so the pre-push hook), `scripts/verify-red.sh` and `scripts/e2e.sh` (and so
@@ -374,27 +394,31 @@ holder ends. Anything else heavy goes through the same lock with
 **A subset**
 
 ```bash
-.venv/bin/pytest tests/test_storage.py -n 4                         # one file
+.venv/bin/pytest tests/test_storage.py -n 2                         # one file
 .venv/bin/pytest tests/test_storage.py -k search                    # matching tests
 .venv/bin/pytest "tests/test_rest_api.py::TestKBEndpoints::test_list_kbs"   # one test
-.venv/bin/pytest extensions/software-kb -n 4                        # one extension
-.venv/bin/pytest tests/ extensions/ -m core -n 4                    # the core smoke set
-scripts/test-affected --list          # what your branch affects, against origin/dev's merge base
+.venv/bin/pytest extensions/software-kb -n 2                        # one extension
+.venv/bin/pytest tests/ extensions/ -m core -n 2                    # the core smoke set
+.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 2  # the pins layer (guards, ratchets, goldens, source-reading contracts)
+scripts/test-affected --list          # bounded local selection (core + pins + changed tests)
 scripts/test-affected --explain       # ... and why each test was chosen
-scripts/test-affected --run           # run it: core + affected, -n 4 (-n N or -n auto)
+scripts/test-affected --run           # run it: core + pins + changed tests, -n 2 (-n N or -n auto)
+scripts/test-affected --run --affected  # opt-in: every import-affected test file too
 ```
 
 `test-affected` diffs your working tree, uncommitted and untracked files
 included, against the merge base with `--base` (default `origin/dev`;
-`--committed` ignores uncommitted work). It selects every test that imports,
-through any chain, a module you changed or uses a conftest fixture that does,
-plus the tests that load plugins when an extension changes, plus the `core`
-set; and it switches to the full suite when you touch `conftest.py`,
-`pyproject.toml`, pytest or hook configuration, CI workflows or
-`tests/**/fixtures/`. Its known limit is import-time reach: importing
-`pkg.x` runs `pkg/__init__.py`, which it does not follow, so a change to
-`pyrite/services/kb_service.py` selects 167 of the 281 test files that
-execute it on import. CI catches the rest.
+`--committed` ignores uncommitted work). By default (#2112, #2113) it runs a
+bounded set: the `core` set, the `pins` layer (`tests/pins_surface.py`: guards,
+ratchet tables, goldens, and source-reading structural contracts), and the test
+files your branch changed (plus direct importers of a small changed test
+helper), printing one line naming how many import-affected tests it left to CI
+(`--affected` runs that import-affected set locally). A change to
+`.github/workflows/` or `.pre-commit-config.yaml` selects the process-tooling
+tests; a change to `conftest.py`, `pyproject.toml`, pytest configuration,
+`tests/**/fixtures/` or a widely imported test helper runs the reduced set
+(collection of every test module plus core, pins and selection; #2166). CI on
+the pull request runs the rest and is the gate.
 
 **CLI output is rendered the same everywhere.** `tests/conftest.py` pins the
 rendering environment before any CLI module is imported: ambient `FORCE_COLOR`,
@@ -427,7 +451,7 @@ read-only, redaction, credentials, escaping, tiers) fails
 
 ```bash
 scripts/test-affected --run --full             # the core, as CI's gating job runs it (-m "not slow and not e2e and not experimental")
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4 -m "experimental and not slow and not e2e"   # the experimental set
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2 -m "experimental and not slow and not e2e"   # the experimental set
 scripts/test-affected --run --experimental      # the pre-push selection, experimental tests included
 ```
 
@@ -565,13 +589,15 @@ and stamps it.
 |---|---|
 | While editing | the test file you are changing; `scripts/test-affected --run` |
 | Before a commit | nothing extra: the commit hooks run ruff and the fast checks in seconds |
-| Before a push | run `scripts/pr-preflight` (about a minute: ruff on your changed files, the changelog fragment check, the golden checks when their inputs changed, and a Python 3.11 compatibility scan; it prints the fix for each failure); the pre-push hook runs `scripts/test-affected --run` on `PYRITE_PUSH_WORKERS` (default 4) workers, unless your own `--run` already passed on the tree being pushed (see *Each tree is tested once* above) or the commit being pushed is already verified by CI (see *A verified commit is not tested again at the push*). It already runs everything for conftest, fixtures, pyproject and config changes; set `PYRITE_PUSH_FULL=1` yourself for storage or migration changes and cross-cutting refactors |
-| On the pull request | nothing: CI runs the `lint` job first (ruff check and ruff format --check on `pyrite/ tests/ extensions/`, ruff only, at the version `uv.lock` pins; the shards wait for it, so a lint failure is the first red thing and nothing else starts), then the backend suite on one interpreter (Python 3.12) (a failure is the first thing in its log; the 25 slowest tests go to the step summary and a junit artifact is kept 30 days; mypy is its own advisory job: it fails only when a file has more type errors than the change's base commit (a PR's merge-ref parent, a push's previous tip; `.mypy-baseline.json` is the fallback when there is none), and after you fix errors you lower the baseline with `mypy pyrite/ --ignore-missing-imports > mypy.out; python scripts/mypy_ratchet.py mypy.out --update`); the backend suite runs as 3 parallel shards per interpreter balanced by `.test_durations.gz`, and `shard-report` proves they ran every test once (on pull requests, `shard-report`'s step summary also reports the PR's added test cost: ids and seconds added, net seconds, and any added or grown test function over 200 ids)) (all three Pythons (3.11, 3.12, 3.13) when test infrastructure changes), KB validation, the frontend job when `web/` changes, the advisory `verify-red` job (your new tests, without and with your change, graded against the merge commit's first parent; it is not in `gate` and never blocks a merge, and CI does not pass it `--enforce-fix`; its claim rule handles module-level tables on the test function itself, grades the whole function for an inline `parametrize` list, and selects nothing for class-level, fixture-params, generate-hook and imported tables; a `control` counts only when written on the test or one of its parameters, and one added another way (class or module `pytestmark`, a hook, a fixture, the test body) turns the job red; it runs on pull requests, not in the merge queue, and CI's environment, which has no Postgres, is the one it reports in; gating waits for #1104's model; see `docs/testing.md`) and diff coverage; the merge queue runs the backend suite on Python 3.13 on the exact commit about to land (#400); the push to `dev` after a verified queue run covers Python 3.11 and 3.12 on that same commit, plus the e2e smoke and the tutorial (a push without a verified queue run covers Python 3.11, 3.12 and 3.13); the frontend runs again only if the queue did not already pass that SHA. See [A verified commit is not tested again at the push](#running-the-tests) for the verification details |
+| Before a push | run `scripts/pr-preflight` (ruff on your changed files, the changelog fragment check, the golden checks when their inputs changed, the `@pytest.mark.pins` layer on backend/test/tooling branches, and a Python 3.11 compatibility scan; it prints the fix for each failure; pass `--no-run` to print the slow commands instead); the pre-push hook runs `scripts/test-affected --run` (the bounded set: core, pins, and changed test files, #2112; printing how many import-affected tests are left to CI) on `PYRITE_PUSH_WORKERS` (default 2) workers, unless your own `--run` already passed on the tree being pushed (see *Each tree is tested once* above) or the commit being pushed is already verified by CI (see *A verified commit is not tested again at the push*). Workflow/hook edits select the process-tooling tests; conftest, fixtures and pytest config run collection plus core, pins and selection. CI on the pull request (minus untouched `@pytest.mark.wide` files, #2114) and the merge queue (the full suite) are the gate, including for public-surface, storage and migration changes; pass `--affected` for import-affected tests or `PYRITE_PUSH_FULL=1` for the full suite locally |
+| On the pull request | nothing: CI runs the `lint` job first (ruff check and ruff format --check on `pyrite/ tests/ extensions/`, ruff only, at the version `uv.lock` pins; `pins` and the `test` shards wait for it, so a lint failure is the first red thing and nothing else starts), then in parallel: the fast `pins` job (`@pytest.mark.pins` from `tests/pins_surface.py` plus circular-import, KB-schema, fix-commit, ratchet-shrink, and changelog checks, #2113) and the backend suite (`not pins`, minus untouched `@pytest.mark.wide` surface-walk files from `tests/wide_surface.py` on non-infra PRs — any wide file the PR touches directly or through a changed test helper still runs, #2114) on one interpreter (Python 3.12) (a failure is the first thing in its log; the 25 slowest tests go to the step summary and a junit artifact is kept 30 days; mypy is its own advisory job: it fails only when a file has more type errors than the change's base commit (a PR's merge-ref parent, a push's previous tip; `.mypy-baseline.json` is the fallback when there is none), and after you fix errors you lower the baseline with `mypy pyrite/ --ignore-missing-imports > mypy.out; python scripts/mypy_ratchet.py mypy.out --update`); the backend suite runs as 3 parallel shards per interpreter balanced by `.test_durations.gz`, and `shard-report` proves `pins` plus the shards ran every test once (on pull requests, `shard-report`'s step summary also reports the PR's added test cost: ids and seconds added, net seconds, and any added or grown test function over 200 ids)) (all three Pythons (3.11, 3.12, 3.13) when test infrastructure changes), KB validation, the frontend job when `web/` changes, the advisory `verify-red` job (your new tests, without and with your change, graded against the merge commit's first parent; it is not in `gate` and never blocks a merge, and CI does not pass it `--enforce-fix`; its claim rule handles module-level tables on the test function itself, grades the whole function for an inline `parametrize` list, and selects nothing for class-level, fixture-params, generate-hook and imported tables; a `control` counts only when written on the test or one of its parameters, and one added another way (class or module `pytestmark`, a hook, a fixture, the test body) turns the job red; it runs on pull requests, not in the merge queue, and CI's environment, which has no Postgres, is the one it reports in; gating waits for #1104's model; see `docs/testing.md`), the advisory `smoke` job on matching PRs that touch the paths `smoke` exercises (`changes.outputs.smoke` in `ci.yml`, #2214; unrelated PRs skip it, and it is not in `gate`), and diff coverage; the merge queue runs the backend suite on Python 3.13 on the exact commit about to land (including every `@pytest.mark.wide` file, #400, #2114); the push to `dev` after a verified queue run covers Python 3.11 and 3.12 on that same commit (also including wide tests), plus the e2e smoke and the tutorial (a push without a verified queue run covers Python 3.11, 3.12 and 3.13); the frontend runs again only if the queue did not already pass that SHA. See [A verified commit is not tested again at the push](#running-the-tests) for the verification details |
 | A frontend change | `cd web && npm run check && npm run test:unit && npm run build` |
 | A release | first the rehearsal: `scripts/release.py <version>` (a dry run) runs every check and names each one that would stop `--execute` on this machine -- files that must move together with the version (`pyproject.toml`, the README install tag and `extensions/software-kb/README.md`'s, `pyrite-mcp/pyproject.toml`'s version and its `pyrite @ git+...@v<tag>` dependency, the tags in `pyrite-mcp/README.md`; bump all of them on `dev` before the dry run), untracked files, the changelog section's date, the branch, whether the commit is verified and `smoke` is green on it (wait for the push to `dev` to finish, or give `--wait-ci` enough minutes), whether the private fixes repository (the `security` remote; `--private-remote`, or `--no-private-remote` for a project that keeps none) holds a change `dev` lacks, and what the pre-push hook will do for the pushes. Then the large tests: `scripts/release.py` installs the release commit into a fresh venv and runs the tutorial against it; Playwright and the smoke layer per the release runbook |
 
 **What CI guarantees:** no pull request merges until the full backend suite
-has passed on top of current `dev`. Run the full suite locally to reproduce a
+has passed on top of current `dev` (through the merge queue, which runs every
+`@pytest.mark.wide` file). A merge that bypasses the queue lands the wide tests
+untested until the push to `dev`. Run the full suite locally to reproduce a
 CI failure, not out of habit.
 
 The suite does not load the embedding model unless a test is marked
@@ -580,6 +606,30 @@ that passes alone but fails under `-n auto` is a bug in that test (shared
 state, a fixed wall-clock timeout, an unclosed database), not a reason to run
 serially — `tests/test_task_claim_concurrency.py` shows the pattern for
 process-spawning tests.
+
+**Two state machines walk the surfaces for you.** `tests/test_storage_invariants.py`
+(entries: create, update, rename, delete, index runs, hand edits) and
+`tests/test_task_claim_machine.py` (claim, start, finish, park, reset by
+several holders) are Hypothesis `RuleBasedStateMachine`s: each rule performs
+its operation through the service, the CLI, REST or MCP *where that surface has
+a route* (the adapter is `tests/_machine_surfaces.py`), and the invariants (the
+file decides, the index row matches the file, one holder at a time) are checked
+after every step. The gaps: rename and the index runs (sync, build, reindex)
+are service or CLI only; park and unpark have no REST route; reset has neither
+a REST route nor an MCP tool. A new write path is a rule with its own
+per-surface call tuple; a new surface is a new branch in the adapter.
+
+PRs run a pinned seed and a few examples (15 storage, 10 claims). The claims
+machine does **not gate PRs**: `tests/test_task_*.py` is mapped to the
+experimental tasks surface (`tests/experimental_surface.py`), so it runs in the
+`experimental` job, not the gating shards; the weekly run covers it either way.
+The weekly `.github/workflows/state-machines-weekly.yml` runs about 5,000 on a
+fresh seed and opens an issue with the shrunk sequence. Replay one with the
+weekly run's example count, or the replay will not reach the sequence:
+`PYRITE_INVARIANT_EXAMPLES=2500` (storage) or `PYRITE_CLAIM_MACHINE_EXAMPLES=2500`
+(claims), then `PYRITE_MACHINE_SEED=<seed> PYRITE_INVARIANT_SHRINK=1 pytest <test> -p no:randomly --timeout=5000`
+(the default 120 s timeout kills a deep run). A known violation is pinned as a
+strict xfail tied to its issue.
 
 **The runner itself is pinned.** `pytest`, `pytest-cov` and `pytest-xdist`
 are exact `==` pins in the `dev` extra (#128) — not a floor like the rest of
@@ -631,15 +681,29 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
 - Use pytest fixtures for common setup (`tmp_kb`, isolated plugin registry);
   close any `PyriteDB` you open
 - Use `in` not `len` for registry assertions (see [testing standards](kb/standards/testing-standards.md))
+- Assert the exact shape a read returns. A test that accepts either of two shapes
+  (`a or b`) passes when the code drifts to the other one.
+- A pinned test that fails after your change: first ask whether the change widened
+  behaviour. Special-casing the test so it passes is rewriting it.
+- A `test:` change whose new tests pass on `dev` (the bug was in a test, or they
+  guard behaviour that already holds) says so in the PR body and says what each
+  guards; don't call them reproductions.
+- A new guard test that passes on `dev` is a control to `verify-red`, which cannot
+  show it red. Do a hand mutation check: remove the guard, show the test fail, and
+  paste that output in the PR body.
+- A timing claim in a code comment or PR body cites the CI run id it came from.
+- If you isolate a test (a subprocess, a fresh registry, a reset) to get past state another
+  test leaked, file an issue for the leak and name it in the PR body. The isolation hides the
+  leak from everyone else; the issue is how it gets fixed.
 
 ### Guards
 
 A guard is a test that reads the *test sources* and fails on a pattern. It is
 marked `@pytest.mark.guard` (on the function, not the module), and
-`scripts/test-affected` selects it whenever a changed path is under `tests/` or
-`extensions/*/tests/`, a deleted test file included, so the pre-push run tells
-you before CI does. A source-only change selects none of them. See why with
-`scripts/test-affected --explain`.
+`scripts/test-affected` always runs it as part of the pins layer (and also
+attributes it under `guard` whenever a changed path is under `tests/` or
+`extensions/*/tests/`, a deleted test file included), so the pre-push run tells
+you before CI does. See why with `scripts/test-affected --explain`.
 
 | Guard | Fails when a test | What to change |
 |---|---|---|
@@ -650,12 +714,26 @@ you before CI does. A source-only change selects none of them. See why with
 | `TestNoTestReadsAFragmentByName` (`tests/test_changelog_fragments.py`) | reads a `changelog.d/` fragment by name | fragments are deleted at release; build the text in the test |
 | `test_no_file_adds_a_site` and `test_the_baseline_only_comes_down_from_the_merge_base` (`tests/test_production_wiring_guard.py`) | overrides `get_db` in `dependency_overrides` or patches `load_config` more than `tests/production_wiring_baseline.txt` allows for that file; or a baseline line is added or raised against the merge base with `origin/dev` | use the world (`make_client`, `rest_api_env`, `cli_world`, `tests/_world.py`); never raise a line. A file that dropped below its line passes; the weekly tighten job lowers it (ADR-0054) |
 
-Adding a guard: mark each scanning function `@pytest.mark.guard`, add its row
-here, and keep it cheap (these run on every push that touches a test).
+Adding a guard: mark each scanning function `@pytest.mark.guard`, add it to
+`tests/pins_surface.py` and the table above, and keep it cheap (these run on
+every push that touches a test).
+
+`tests/pins_surface.py` is the single list of protected tests and baseline files
+across all four kinds — guards, ratchet tables (and their shrink-only
+baselines), goldens and schema snapshots, and source-reading contract tests —
+along with the edit each kind allows (#2120, #2113). Root `conftest.py` applies
+`@pytest.mark.pins` to every collected test in that list (never write
+`@pytest.mark.pins` by hand). Run the layer locally with
+`.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 2`
+(or via `scripts/pr-preflight` and `scripts/test-affected --run`); in CI, the dedicated
+`pins` job runs it alongside the PR-hygiene checks and `shard-report` proves
+`pins` plus the 3 `test` shards cover the full collection once. Adding a pin:
+add its path (or node-id pattern for a mixed file) to the right `PinKind` in
+`tests/pins_surface.py`.
 
 ### Regenerating goldens
 
-Characterization goldens (`tests/characterization/goldens/`) pin the response contracts for REST, MCP, and error bodies across all principals. Gating tests compare against these files; they are never regenerated in CI.
+Characterization goldens (`tests/characterization/goldens/`) pin the response contracts for REST, MCP, and error bodies across all principals, and every CLI command's options and usage-error answer (`cli.json`, recorded by one walk in `tests/characterization/cli_calls.py`; `cli_scenarios.json` adds, for a first ten commands, the answer when it succeeds, the KB or entry is not found, or the KB directory is gone). Gating tests compare against these files; they are never regenerated in CI. A test of a property of every CLI command reads `cli.json` (`load_cli_golden()`) instead of walking the command tree again.
 
 A migration PR may not change a golden (ADR-0037). When an intentional behavior change updates responses:
 
@@ -674,9 +752,21 @@ A public-interface change touches more than the code. When you change an MCP arg
 - the tool's description and input schema in `pyrite/server/tool_schemas.py`, so an agent reading the tool list sees the new argument;
 - the same option on the other surfaces (CLI, REST, MCP), or say in the PR why one surface differs;
 - a range, choice set, format, length or item count on the argument: declare it once as an `Arg` in `pyrite/arguments.py` (a per-surface value goes in the same entry, with `why`) and splat its adapter on each surface; `tests/test_argument_bounds_have_one_source.py` refuses a bound written on a surface (see `kb/maps/surfaces-and-output-contracts.md`, "Bounded arguments");
-- `docs/json-contracts.md`, when the change adds an error code or changes a response shape;
+- `docs/json-contracts.md`, when the change adds an error code or changes a response shape (a code cell holds the code only; prose goes in the description column);
+- the prose that describes a REST route, when its status code or who may call it changes:
+  `docs/json-contracts.md` and `docs/web-ui.md`, not only the goldens;
+- the pins of a guard that lists reachable routes: tightening access on a route removes its
+  pin from `OUT_OF_GRANT_REACHED` (`tests/test_no_kb_text_without_a_read_grant.py`) in the
+  same PR. A stale pin there can fail only in the merge queue's interpreter, after PR CI
+  was green;
+- every other place the step is described, including the "MCP equivalent" lines in the
+  skills (`.claude/skills/`, `extensions/*/skills/`): when a CLI step changes shape, its
+  MCP line changes with it. When a claim on a page changes, grep that page and `docs/` for
+  the old wording, and fix the second place a review finding quotes as well as the first;
 - the goldens above, then read `git diff tests/characterization/goldens/`;
-- a `changelog.d/` fragment that names the new option;
+- for a check added to or changed in `scripts/pr-preflight`: its docstring, the "Before a push"
+  row in "Running the tests" and the pyrite-dev skill's push step, which list its checks;
+- a `changelog.d/` fragment that names the new option, and names any error code exactly as the JSON emits it (`STORAGE_BUSY` is not a code because a class is called `StorageBusyError`). A fix round that widens a contract updates the fragment with the docs;
 - `docs/configuration.md`, "Fixed bounds on untrusted input", when the change adds a parser or a size bound on untrusted input: add a row there, and say so in the changelog fragment.
 
 Run the regenerate serially without `-n`. `golden_io.py` refuses regeneration under pytest-xdist because each worker records only the goldens its own tests observed (#712, fixed by #1225). The per-principal file lock does not make parallel regeneration supported. Review `git diff tests/characterization/goldens/` carefully before committing.
@@ -689,7 +779,7 @@ A CLI flag, MCP argument, REST field, error code or command that users and agent
 2. **The release that removes.** Only a release after one that shipped the warning may remove the option. Remove it everywhere at once: the code, the docs row, every test that pins it, and any instruction that names it (`AGENTS.md`, the skills). Grep the whole repo for the old name, then run the full suite.
 3. **Before you push either release's change,** grep the whole repo (`docs/`, `kb/`, `README*`, `AGENTS.md`, `extensions/*/README*`, and the skills under `.claude/`) for the old command or option name and for the release number the deprecation named, and update or date every mention.
 
-Whether to remove a public option at all is the maintainer's decision. An issue that lists removals asks you to carry out decisions already made; if one has no recorded decision, ask on the issue first.
+Whether to remove a public option at all is the maintainer's decision. An issue that lists removals asks you to carry out decisions already made; if one has no recorded decision, ask on the issue first. The removal release is the one the decision names; never take it from a nearby deprecation window.
 
 ## Branches, hooks and pull requests
 
@@ -721,7 +811,7 @@ Whether to remove a public option at all is the maintainer's decision. An issue 
 |---|---|---|
 | commit | ruff, formatting, file hygiene, import-cycle check, KB schema validation | seconds |
 | commit-msg | a `fix:` commit must touch `tests/` | — |
-| pre-push | `scripts/test-affected --run`: core + affected tests on `PYRITE_PUSH_WORKERS` (default 4) workers, only when the push touches code, tests, scripts or test config (a docs- or KB-only push skips it); skipped when the pushed tree already passed here or the pushed tip is verified by CI; `PYRITE_PUSH_FULL=1` runs the full suite | Seconds to minutes, depending on what changed |
+| pre-push | `scripts/test-affected --run`: core + pins + changed tests (#2112; tooling tests for workflow/hook edits) on `PYRITE_PUSH_WORKERS` (default 4) workers, only when the push touches code, tests, scripts or test config (a docs- or KB-only push skips it); prints how many import-affected tests are left to CI (`--affected` runs them locally); skipped when the pushed tree already passed here or the pushed tip is verified by CI; `PYRITE_PUSH_FULL=1` runs the full suite | Bounded (~1–2 min) |
 
 If `pre-commit install` refuses with "Cowardly refusing to install hooks with
 `core.hooksPath` set", run `git config --unset-all core.hooksPath` first; some
@@ -737,20 +827,21 @@ killed mid-hook, unstaged edits may exist only in the newest patch file:
 `git apply --check ~/.cache/pre-commit/patch<newest>`, then `git apply` it.
 
 The hook trigger uses a three-dot diff; `scripts/test-affected` selects from
-the two-dot pushed range. A history-only force-push can trigger a core-only
+the two-dot pushed range. A history-only force-push can trigger a core-plus-pins
 run. pre-commit checks the first non-deletion ref of a multi-ref push only;
 push one branch at a time when relying on the local hook. CI remains the gate.
 
 
 CI runs the same checks plus the full Python matrix, Postgres, the frontend
 build (Playwright runs only by hand, via workflow_dispatch; run `scripts/e2e.sh` locally for a `web/` change), so the pre-push run does not have to be perfect.
-The local check finishes in less time than CI, or it hands off to CI: when a
-change touches `conftest.py`, pytest or hook config, CI workflows or shared
-fixtures, it runs collection of every test module, the core set and the
-selection (never the full suite) and prints one line saying what it left to
-CI; a merge of `dev` is judged by the branch's own change; Postgres tests skip
-when no server answers at `PYRITE_TEST_PG_URL`. `PYRITE_PUSH_FULL=1` still
-runs everything.
+The local check finishes in less time than CI, or it hands off to CI: workflow
+and `.pre-commit-config.yaml` edits select the process-tooling tests (plus core
+and pins); when a change touches `conftest.py`, pytest config (`pyproject.toml`,
+`pytest.ini`), shared fixtures, or a widely imported test helper, it runs
+collection of every test module, the core set, pins, and the selection (never
+the full suite) and prints one line saying what it left to CI; a merge of `dev`
+is judged by the branch's own change; Postgres tests skip when no server answers
+at `PYRITE_TEST_PG_URL`. `PYRITE_PUSH_FULL=1` still runs everything.
 
 Never push with `--no-verify`. If the hook fails in a test your change does not
 touch, re-run that test alone (`scripts/test-affected --run -- --lf`) and push
@@ -758,6 +849,8 @@ again once it passes, naming the test in the PR; if CI fails it too, it is a
 real failure your change caused, even in a test you did not touch. A failure in
 a test your change touches is a real failure: fix it. File an issue for a flaky
 test only if it fails that way again.
+
+**Before you open a PR**, check it against [REVIEW.md](REVIEW.md): the rules every review applies. `/code-review` in Claude Code reads it, so you can run the same review on your branch first.
 
 **Claiming an issue:** before you spend more than an hour on an issue, say so
 on the issue: two or three lines on how you'll fix it and what test proves
@@ -770,13 +863,21 @@ test per command").
 An issue assigned to a maintainer is not open for contributors; pick one
 labelled `help wanted` or `good first issue`.
 
+An issue you file yourself and start coding minutes later has no groom, so
+nobody has written what done means. Before you code, write it in the issue:
+the property the fix guarantees and the test that proves it. That is the bar
+the review measures against.
+
+**Three open PRs until your first merge.** Until you have a merged PR here, please keep at most three pull requests open at a time. Get one through review first, then open more; each review teaches you what the next one needs. A fourth gets a pointer back here instead of a review until one of the others lands or closes.
+
 A claim with no PR after 5 days lapses. Two people on one issue is fine — the
 first PR that meets the acceptance criteria merges, and we credit the other
 in the changelog entry for the change.
 
-Before you start on an issue, search its open pull requests
-(`gh pr list --state open --search "<issue number>"`); if one exists, review
-it, extend it or comment there instead of opening another.
+Before you claim an issue, and again before you open a PR, search its open
+pull requests (`gh pr list --state open --search "<issue number>"`); if one
+exists, review it, extend it or comment there instead of opening another. A
+claim posted after a PR already exists makes a duplicate.
 
 A placeholder commit or file is not a claim, and we don't merge placeholders.
 
@@ -791,16 +892,25 @@ and "it's in a local commit" has cost a round trip more than once.
    when several sessions or agents work in one clone at once; a single
    session on a plain clone is fine.
 2. Write the failing test, then the fix. Commit each passing step.
-3. Push; the pre-push hook runs the affected tests (CI runs the full suite)
+3. Push; the pre-push hook runs the bounded set — core, pins, and changed tests (PR CI runs the suite minus untouched wide walks, and the merge queue runs the full suite; `--affected` runs import-affected tests locally)
 4. Open the PR against `dev` and fill in the template (`Fixes #N` for bugs).
    Open it as a **draft** right after your first push so CI starts; mark it
-   ready when you think it is done. From a fork, name the upstream:
+   ready when you think it is done. In the body, name any open PR that edits
+   the same files, so the reviewer can order the two. For a bug that is a pattern
+   (a null default, a parse), grep for the pattern and list the other sites in the
+   body, each fixed or out of scope. From a fork, name the upstream:
    `gh pr create --repo pyrite-wiki/pyrite --base dev --draft`. Review and
    merge are the maintainer's; you do not arm auto-merge. See "From a fork"
    below.
-5. Expect a first response **within 72 hours**. If you have heard nothing
+5. A PR open for days falls behind `dev`: merge `dev` into it before you ask
+   for another review. A guard added on `dev` after your base fails only once
+   the two are merged, so a green branch can still go red in the queue.
+6. Expect a first response **within 72 hours**. If you have heard nothing
    after that, comment on the PR — it is a lapse, not a verdict, and saying
    so is doing us a favour.
+7. Answer every review note, a non-blocking one too ("deferred, filed #N" is an
+   answer). When you point at other work, give its number and say whether it has
+   merged.
 
 **From a fork:** `scripts/new-worktree.sh`, `scripts/test-affected` and
 `scripts/verify-red.sh` all read `origin/dev`, so `origin` must be the upstream
@@ -908,7 +1018,8 @@ the ones that arrived on 2026-09-18 from four first-time contributors all did:
   `diff-cover` lists the lines you changed that no test runs (target 80%).
   Like `verify-red` it is advisory for now; see [docs/testing.md](docs/testing.md).
 - The affected tests green locally (`scripts/test-affected --run`), plus
-  `ruff check` and `ruff format --check`. CI runs the full suite on the PR.
+  `ruff check` and `ruff format --check`. PR CI runs the suite minus untouched
+  `@pytest.mark.wide` files, and the merge queue runs the full suite.
 - A changelog fragment: a **new file** `changelog.d/<slug>.<section>.md`
   containing the bullet as it should read in the release notes. Do **not** edit
   `CHANGELOG.md` — it is the one file every pull request used to conflict on,
@@ -999,3 +1110,35 @@ Review and include the resulting `.mypy-baseline.json` in the release PR.
 A crash or any per-file rise refuses the update: fix those errors instead of
 using `--allow-increase`. Normal PR/push runs still compare with their actual
 base commit, so refreshing this fallback never hides a regression in a PR.
+
+### Hallway check of the flagship tutorial before each release
+
+`scripts/release.py` runs the deterministic blocks of
+`docs/tutorials/a-wiki-in-20-minutes.md`, but cannot exercise the agent prompts.
+Run the manual hallway check:
+
+- **When:** before each minor release, and on weekly patch trains (such as
+  `0.27.1`, `0.27.2`) whenever `docs/tutorials/a-wiki-in-20-minutes.md` or the
+  research skills under `.claude/skills/kb-research-worker/` and
+  `.claude/skills/kb-research-conductor/` changed since the last record.
+- **Starting state:** a fresh working folder (`wiki-tutorial/`), a fresh Python
+  3.11+ virtual environment installed with the page's own `pip install` line,
+  and an isolated `HOME` (plus `PYRITE_CONFIG_DIR` and `PYRITE_DATA_DIR`),
+  following the page literally from top to bottom.
+- **Agent prompts:** name the coding agent and model used, and paste the page's
+  own `text` prompt blocks in order without hand-tuning them.
+- **Record:** copy `feedback/TEMPLATE-hallway-flagship-tutorial.md` to
+  `feedback/YYYY-MM-DD-hallway-flagship-tutorial-<version>.md`, fill in wall
+  time, attention time, matched/differed, agent tokens/cost, permission prompts,
+  entries written, bounded-loop stats, a redacted transcript summary, and
+  one-line candidate issues for each friction. Commit the record in its own
+  commit (per `feedback/README.md`).
+- **Update the page:** update the **How long it takes** paragraph on
+  `docs/tutorials/a-wiki-in-20-minutes.md` with the measured wall times and cite
+  the new record by date (keep the tutorial page agent-neutral; leave model and
+  token details in the `feedback/` record).
+
+`scripts/release.py --dry-run` checks whether the latest commit touching the
+page or research skills is an ancestor of (or the same commit as) the latest
+dated `feedback/YYYY-MM-DD-hallway-flagship-tutorial*.md` record, and prints a
+reminder (never a gate) when the record is missing, unknown, or stale.

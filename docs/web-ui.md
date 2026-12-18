@@ -1,5 +1,7 @@
 # Use the web UI
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 How to sign in and which features need an AI provider. To build and start the UI, see
 [Launch the Web UI](getting-started.md#launch-the-web-ui).
 

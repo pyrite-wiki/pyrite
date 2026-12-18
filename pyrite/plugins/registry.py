@@ -644,8 +644,21 @@ class PluginRegistry:
         """Get all CLI commands from all plugins."""
         return self._aggregate_list("get_cli_commands")
 
+    def plugin_mcp_tools_by_tier(
+        self, plugin_name: str, tier: str, *, reserved: frozenset[str] | set[str] | None = None
+    ) -> dict[str, tuple[dict, str]]:
+        """The tools of `mcp_tools_by_tier` that plugin ``plugin_name`` owns.
+
+        A name the plugin offers but another plugin (or the core) owns is not listed.
+        """
+        return self.mcp_tools_by_tier(tier, reserved=reserved, owner=plugin_name)
+
     def mcp_tools_by_tier(
-        self, tier: str, *, reserved: frozenset[str] | set[str] | None = None
+        self,
+        tier: str,
+        *,
+        reserved: frozenset[str] | set[str] | None = None,
+        owner: str | None = None,
     ) -> dict[str, tuple[dict, str]]:
         """The plugin tools served at ``tier``: ``{name: (tool, label_tier)}``.
 
@@ -660,6 +673,9 @@ class PluginRegistry:
         below ``tier``, with the owner's handler, under the lowest tier the
         owner registered it at -- the tier the per-KB write check and the
         rate limiter key on. Each refusal is logged with the plugin.
+
+        With ``owner`` set, only the tools that plugin owns are returned; ownership
+        is still decided across all plugins first.
         """
         self.discover()
         if reserved is None:
@@ -706,6 +722,8 @@ class PluginRegistry:
         at_tier: dict[str, dict] = {}  # plugin name -> its tools at `tier`
         for name, plugin, lowest in owners.values():
             if MCP_TIERS.index(lowest) > level:
+                continue
+            if owner is not None and plugin.name != owner:
                 continue
             if plugin.name not in at_tier:
                 try:

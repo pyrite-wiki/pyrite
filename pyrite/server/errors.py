@@ -122,6 +122,12 @@ _STATUS_BY_CODE: dict[str, int] = {
     "UNAUTHENTICATED": 401,
     "FORBIDDEN": 403,
     "KB_PATH_NOT_ALLOWED": 403,
+    # A file where a KB preset makes a folder: the request conflicts with
+    # what is in the folder, and nothing was written.
+    "PATH_EXISTS": 409,
+    # A subscribe or fork whose unwind did not finish: /repos answers it in
+    # its 400 body (as every refused subscribe or fork); the same status here.
+    "REGISTRATION_INCOMPLETE": 400,
 }
 
 

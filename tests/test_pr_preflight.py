@@ -173,3 +173,104 @@ def test_unreachable_base_exits_two_with_a_fix(repo, capsys):
 def test_lintable_includes_scripts_and_root_conftest():
     got = pf.lintable(["scripts/helper.py", "conftest.py", "pyrite/a.py", "docs/readme.md"])
     assert got == ["scripts/helper.py", "conftest.py", "pyrite/a.py"]
+
+
+def test_check_pins_selects_backend_and_skips_docs_only():
+    from tests import pins_surface
+
+    assert pf.PINS_MARKER_EXPR == pins_surface.PINS_MARKER_EXPR
+    res = pf.check_pins(["pyrite/cli/init_command.py"], run=False)
+    assert len(res) == 1
+    assert res[0].name == "pins"
+    assert res[0].status == "todo"
+    assert f'-m "{pins_surface.PINS_MARKER_EXPR}"' in res[0].detail
+    assert "heavy_lock.py" in res[0].detail
+
+    skipped = pf.check_pins(["docs/getting-started.md", "web/src/app.ts"], run=False)
+    assert [r.status for r in skipped] == ["skip"]
+
+
+def test_check_pins_runs_and_reports_pass_and_fail(tmp_path):
+    (tmp_path / "pytest.ini").write_text(
+        "[pytest]\nmarkers =\n    pins: x\n    experimental: x\n    slow: x\n    e2e: x\n"
+    )
+    (tmp_path / "test_pin_demo.py").write_text(
+        "import pytest\n@pytest.mark.pins\ndef test_ok():\n    assert True\n"
+    )
+    ok = pf.check_pins(["pyrite/x.py"], run=True, cwd=tmp_path)
+    assert [r.status for r in ok] == ["pass"], ok[0].detail
+
+    (tmp_path / "test_pin_demo.py").write_text(
+        "import pytest\n@pytest.mark.pins\ndef test_boom():\n    assert False\n"
+    )
+    bad = pf.check_pins(["pyrite/x.py"], run=True, cwd=tmp_path)
+    assert [r.status for r in bad] == ["fail"]
+    assert pf.PINS_MARKER_EXPR in bad[0].fix
+
+
+def test_check_import_cycles_passes_and_catches_cycle(repo):
+    import shutil
+
+    (repo / "scripts").mkdir()
+    shutil.copy2(ROOT / "scripts" / "check_import_cycles.py", repo / "scripts")
+    (repo / "pyrite" / "__init__.py").write_text("")
+    (repo / "pyrite" / "a.py").write_text("from pyrite import ok\n")
+    ok = pf.check_import_cycles(["pyrite/a.py"], cwd=repo)
+    assert [r.status for r in ok] == ["pass"], ok[0].detail
+
+    (repo / "pyrite" / "a.py").write_text("import pyrite.b\n")
+    (repo / "pyrite" / "b.py").write_text("import pyrite.a\n")
+    bad = pf.check_import_cycles(["pyrite/a.py", "pyrite/b.py"], cwd=repo)
+    assert [r.status for r in bad] == ["fail"]
+    assert "check_import_cycles.py" in bad[0].fix
+
+
+def test_check_fix_commits_passes_and_catches_fix_without_tests(repo):
+    (repo / "pyrite" / "bug.py").write_text("X = 2\n")
+    _git(repo, "add", "pyrite/bug.py")
+    _git(repo, "commit", "-q", "-m", "fix: patch bug without test")
+
+    bad = pf.check_fix_commits("origin/dev", cwd=repo)
+    assert [r.status for r in bad] == ["fail"]
+    assert "check_fix_commit_has_tests.py" in bad[0].fix
+
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_bug.py").write_text("def test_bug():\n    assert True\n")
+    _git(repo, "add", "tests/test_bug.py")
+    _git(repo, "commit", "-q", "-m", "test: cover bug fix")
+
+    ok = pf.check_fix_commits("origin/dev", cwd=repo)
+    assert [r.status for r in ok] == ["pass"], ok[0].detail
+
+
+def test_check_ratchets_passes_and_catches_unjustified_row_add(repo):
+    import re
+
+    (repo / "scripts").mkdir()
+    src = (ROOT / "scripts" / "check_ratchets_only_shrink.py").read_text(encoding="utf-8")
+    narrowed = re.sub(
+        r"REGISTRY: list\[tuple\[str, str\]\] = \[.*?\]",
+        'REGISTRY: list[tuple[str, str]] = [("tests/test_argument_bounds_have_one_source.py", "ALLOWLIST")]',
+        src,
+        count=1,
+        flags=re.DOTALL,
+    )
+    (repo / "scripts" / "check_ratchets_only_shrink.py").write_text(narrowed, encoding="utf-8")
+
+    (repo / "tests").mkdir()
+    target = repo / "tests" / "test_argument_bounds_have_one_source.py"
+    target.write_text('ALLOWLIST = {\n    "a",\n}\n')
+    _git(repo, "add", "tests/test_argument_bounds_have_one_source.py")
+    _git(repo, "commit", "-q", "-m", "seed ratchet")
+    _git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
+
+    ok = pf.check_ratchets("origin/dev", cwd=repo)
+    assert [r.status for r in ok] == ["pass"], ok[0].detail
+
+    target.write_text('ALLOWLIST = {\n    "a",\n    "b",\n}\n')
+    _git(repo, "add", "tests/test_argument_bounds_have_one_source.py")
+    _git(repo, "commit", "-q", "-m", "chore: grow ratchet")
+
+    bad = pf.check_ratchets("origin/dev", cwd=repo)
+    assert [r.status for r in bad] == ["fail"]
+    assert "check_ratchets_only_shrink.py" in bad[0].fix

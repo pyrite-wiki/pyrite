@@ -1,0 +1,1 @@
+- `pyrite ci` (default `--format text`), `pyrite import`, and `pyrite ids pin --format text` now print human-readable `ERROR [CODE]: ...` lines on refusal instead of raw JSON error blobs (#2483).

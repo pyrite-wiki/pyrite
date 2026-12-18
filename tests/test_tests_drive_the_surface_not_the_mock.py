@@ -158,10 +158,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         2,
         "behind CliRunner: storage.repository.KBRepository._get_file_path",
     ),
-    "tests/test_anonymous_and_missing_kb_writes.py": (
-        1,
-        "behind TestClient: clipper.ClipperService.clip_url",
-    ),
     "tests/test_auth_bootstrap.py": (
         3,
         "behind CliRunner, TestClient: auth_service.AuthService._verify_password, auth_service.AuthService.login",
@@ -183,7 +179,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         6,
         "behind CliRunner: search_service.SearchService.search, storage.database.PyriteDB.close ...",
     ),
-    "tests/test_cli_outcome_write_path.py": (2, "behind CliRunner: kb_service.KBService.add_link"),
     "tests/test_default_output_is_the_result.py": (
         13,
         "behind CliRunner, PyriteMCPServer, TestClient, _dispatch_tool: embedding_service.EmbeddingService._get_model, embedding_service.EmbeddingService.embed_all ...",
@@ -206,7 +201,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         1,
         "behind TestClient: ephemeral_service.save_config, repo_service.save_config ...",
     ),
-    "tests/test_kb_scoped_writes.py": (1, "behind TestClient: clipper.ClipperService.clip_url"),
     "tests/test_mcp_server.py": (
         1,
         "behind PyriteMCPServer: build_sdk_server",
@@ -244,18 +238,13 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "behind TestClient: embedding_worker.EmbeddingWorker._get_embedding_svc",
     ),
     "tests/test_untrusted_local_config.py": (
-        3,
-        "behind CliRunner, TestClient: embedding_service.EmbeddingService.__init__",
-    ),
-    "tests/test_websocket_credential_lifetime.py": (
         1,
-        "behind TestClient: clipper.ClipperService.clip_url",
+        "behind CliRunner, TestClient: embedding_service.EmbeddingService.__init__",
     ),
     "tests/test_websocket_kb_policy_lifetime.py": (
         1,
         "behind TestClient: repo_service.save_config",
     ),
-    "tests/test_websocket_scoping.py": (1, "behind TestClient: clipper.ClipperService.clip_url"),
     "tests/test_write_pipeline.py": (
         9,
         "behind CliRunner, PyriteMCPServer, TestClient, _dispatch_tool: clipper.ClipperService.clip_url, kb_service.KBService._prepare_and_save",
@@ -263,16 +252,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
     "tests/conftest.py": (
         2,
         "the console_width fixture sets Rich's terminal width on the CLI consoles (a terminal edge, unresolved by the walk)",
-    ),
-    "tests/test_doc_write_as_patch.py": (
-        3,
-        "patches a class held in a variable (cls.emit); unresolved",
-    ),
-    "tests/test_create_writes_through_apply.py": (
-        2,
-        "through tests/test_doc_write_as_patch.py::_watch_emitter: the yaml library's emitter "
-        "classes it watches are held in loop variables (cls.emit, dumper.__init__), so "
-        "unresolved; library classes, not services. Measured once helpers were counted",
     ),
     "tests/test_ephemeral_kb_name_is_not_a_path.py": (
         2,
@@ -288,11 +267,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
     "tests/test_plugin_integration.py": (
         2,
         "patches get_hooks_for_kb on a local registry; unresolved",
-    ),
-    "tests/test_repo_error_disclosure.py": (
-        10,
-        "unit tests of GitService's error text patch GitService in a file whose other classes drive REST via make_client; split the file (Q8) or migrate. "
-        "2 answer the host rule's own git lookups (_remote_plan, _pull_remote; _effective_url is an EDGE) so the stubbed failure is the clone's",
     ),
     "tests/test_shipped_schemas_accept_workflows.py": (
         1,
@@ -317,11 +291,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "no world state makes the writer refuse",
     ),
 }
-# 52, not 51: tests/test_create_writes_through_apply.py was already in
-# violation at its import of tests/test_doc_write_as_patch.py::_watch_emitter
-# (unresolved yaml emitter patches) and became visible when patches made
-# through a test-tree helper began to count (T1a). It is debt that existed,
-# not a new patch; it comes off with that helper's migration.
 # 53: tests/test_network_calls_borrow_nothing.py (T0's canary walk, re-landed on
 # dev after this count was set) requests the shared fault-injection fixture,
 # whose loop patch is already listed in its own file above. Not a new patch.

@@ -1495,14 +1495,14 @@
             "type": "string"
           },
           "fields": {
-            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -1518,7 +1518,7 @@
         "additionalProperties": false,
         "properties": {
           "job_id": {
-            "description": "Job ID to check (optional - lists active jobs if not provided)",
+            "description": "Job ID to check (optional; omit to list active jobs. Scoped callers see only jobs for KBs they can read; whole-index and unreadable-KB jobs are withheld and return NOT_FOUND).",
             "type": "string"
           }
         },
@@ -1956,7 +1956,7 @@
             "type": "string"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -2230,7 +2230,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {
@@ -5235,14 +5236,14 @@
             "type": "string"
           },
           "fields": {
-            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -5258,7 +5259,7 @@
         "additionalProperties": false,
         "properties": {
           "job_id": {
-            "description": "Job ID to check (optional - lists active jobs if not provided)",
+            "description": "Job ID to check (optional; omit to list active jobs. Scoped callers see only jobs for KBs they can read; whole-index and unreadable-KB jobs are withheld and return NOT_FOUND).",
             "type": "string"
           }
         },
@@ -5439,7 +5440,7 @@
             "type": "string"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -5563,7 +5564,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {
@@ -7880,14 +7882,14 @@
             "type": "string"
           },
           "fields": {
-            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -7903,7 +7905,7 @@
         "additionalProperties": false,
         "properties": {
           "job_id": {
-            "description": "Job ID to check (optional - lists active jobs if not provided)",
+            "description": "Job ID to check (optional; omit to list active jobs. Scoped callers see only jobs for KBs they can read; whole-index and unreadable-KB jobs are withheld and return NOT_FOUND).",
             "type": "string"
           }
         },
@@ -8199,7 +8201,7 @@
             "type": "string"
           },
           "kb_name": {
-            "description": "KB name (optional - searches all KBs if not provided)",
+            "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
             "type": "string"
           }
         },
@@ -8323,7 +8325,8 @@
             "type": "string"
           },
           "offset": {
-            "description": "Pagination offset (default 0)",
+            "description": "Pagination offset (default 0). The response's \"has_more\" says whether the page was full, so another may follow.",
+            "minimum": 0,
             "type": "integer"
           },
           "query": {

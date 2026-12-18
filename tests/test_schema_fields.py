@@ -626,3 +626,245 @@ class TestAllowOther:
         assert len(warnings) == 1
         # The warning should mention the unknown values
         assert set(warnings[0]["got"]) == {"d", "e"}
+
+
+class TestSchemaValidationEdgeCases:
+    """Regression tests for #2530: required falsy values, number/date/datetime
+    type holes, validation rules (range/ISO8601), and explicit YAML null blocks."""
+
+    def test_required_number_zero_and_checkbox_false_pass(self):
+        schema = KBSchema.from_dict(
+            {
+                "types": {
+                    "item": {
+                        "required": ["title", "score", "verified"],
+                        "fields": {
+                            "score": {"type": "number", "required": True, "min": 0, "max": 10},
+                            "verified": {"type": "checkbox", "required": True},
+                        },
+                    }
+                },
+                "validation": {"enforce": True},
+            }
+        )
+        ok = schema.validate_entry("item", {"title": "Zero", "score": 0, "verified": False})
+        assert ok["valid"], ok
+        assert ok["errors"] == []
+
+        # Empty values still fail required.
+        for empty in (None, "", []):
+            bad = schema.validate_entry(
+                "item", {"title": "Missing", "score": empty, "verified": False}
+            )
+            assert not bad["valid"], (empty, bad)
+            assert any(e["field"] == "score" and e["rule"] == "required" for e in bad["errors"])
+
+    @pytest.mark.parametrize(
+        "bad_num", [True, False, float("nan"), float("inf"), float("-inf"), "nan", "inf"]
+    )
+    def test_number_field_rejects_bool_and_nonfinite(self, bad_num):
+        schema = KBSchema.from_dict(
+            {
+                "types": {
+                    "metric": {
+                        "fields": {
+                            "score": {"type": "number", "min": 0, "max": 100},
+                        }
+                    }
+                },
+                "validation": {"enforce": True},
+            }
+        )
+        result = schema.validate_entry("metric", {"title": "Bad", "score": bad_num})
+        assert not result["valid"], (bad_num, result)
+        assert any(e["field"] == "score" and e["rule"] == "field_number" for e in result["errors"])
+
+    @pytest.mark.parametrize("bad_date", [12345, True, ["2026-01-15"], {"year": 2026}])
+    def test_date_field_rejects_non_string_non_date(self, bad_date):
+        from datetime import date, datetime
+
+        schema = KBSchema.from_dict(
+            {
+                "types": {"note": {"fields": {"published": {"type": "date"}}}},
+                "validation": {"enforce": True},
+            }
+        )
+        assert schema.validate_entry("note", {"title": "Ok", "published": "2026-01-15"})["valid"]
+        assert schema.validate_entry("note", {"title": "Ok", "published": date(2026, 1, 15)})[
+            "valid"
+        ]
+
+        res_dt = schema.validate_entry(
+            "note", {"title": "Dt", "published": datetime(2026, 1, 15, 9, 0)}
+        )
+        assert not res_dt["valid"]
+        assert any(
+            e["field"] == "published" and e["rule"] == "field_date" for e in res_dt["errors"]
+        )
+
+        res = schema.validate_entry("note", {"title": "Bad", "published": bad_date})
+        assert not res["valid"], (bad_date, res)
+        assert any(e["field"] == "published" and e["rule"] == "field_date" for e in res["errors"])
+
+    @pytest.mark.parametrize("bad_dt", [12345, True, ["2026-01-15T09:00:00Z"], {"ts": 1}])
+    def test_datetime_field_rejects_non_string_non_datetime(self, bad_dt):
+        from datetime import date, datetime
+
+        schema = KBSchema.from_dict(
+            {
+                "types": {"note": {"fields": {"created": {"type": "datetime"}}}},
+                "validation": {"enforce": True},
+            }
+        )
+        assert schema.validate_entry("note", {"title": "Ok", "created": "2026-01-15T09:00:00Z"})[
+            "valid"
+        ]
+        assert schema.validate_entry(
+            "note", {"title": "Ok", "created": datetime(2026, 1, 15, 9, 0)}
+        )["valid"]
+
+        # Maintainer decision (#2530, 2026-12-17): a native date passes, as its
+        # quoted spelling does.
+        assert schema.validate_entry("note", {"title": "Date", "created": date(2026, 1, 15)})[
+            "valid"
+        ]
+
+        res = schema.validate_entry("note", {"title": "Bad", "created": bad_dt})
+        assert not res["valid"], (bad_dt, res)
+        assert any(e["field"] == "created" and e["rule"] == "field_datetime" for e in res["errors"])
+
+    @pytest.mark.parametrize("bad_val", [True, False, float("nan"), float("inf"), "abc", 5.9])
+    def test_validation_range_rule_rejects_bool_nonfinite_nonnumeric_and_out_of_range_float(
+        self, bad_val
+    ):
+        schema = KBSchema.from_dict(
+            {
+                "types": {"note": {}},
+                "validation": {
+                    "enforce": True,
+                    "rules": [{"field": "importance", "range": [0, 5]}],
+                },
+            }
+        )
+        res = schema.validate_entry("note", {"title": "T", "importance": bad_val})
+        assert not res["valid"], (bad_val, res)
+        assert any(e["field"] == "importance" and e["rule"] == "range" for e in res["errors"])
+
+    @pytest.mark.parametrize("bad_val", [12345, True, ["2026-01-15"]])
+    def test_validation_iso8601_rule_rejects_non_string_non_date(self, bad_val):
+        from datetime import date
+
+        schema = KBSchema.from_dict(
+            {
+                "types": {"note": {}},
+                "validation": {
+                    "enforce": True,
+                    "rules": [{"field": "when", "format": "ISO8601"}],
+                },
+            }
+        )
+        assert schema.validate_entry("note", {"title": "Ok", "when": date(2026, 1, 15)})["valid"]
+        res = schema.validate_entry("note", {"title": "Bad", "when": bad_val})
+        assert not res["valid"], (bad_val, res)
+        assert any(e["field"] == "when" and e["rule"] == "format" for e in res["errors"])
+
+    def test_from_dict_tolerates_explicit_yaml_null_sections(self):
+        schema = KBSchema.from_dict(
+            {
+                "name": "nullish",
+                "validation": None,
+                "policies": None,
+                "evaluation_rubric": None,
+                "guidelines": None,
+                "goals": None,
+                "types": {
+                    "note": {
+                        "required": None,
+                        "optional": None,
+                        "protocols": None,
+                        "field_descriptions": None,
+                        "display": None,
+                        "evaluation_rubric": None,
+                    }
+                },
+            }
+        )
+        res = schema.validate_entry("note", {"title": "Fine"})
+        assert res["valid"], res
+        # Explicit invalid rubric_action values stay untouched for config_error reporting.
+        assert KBSchema.from_dict({"rubric_action": None}).rubric_action is None
+        assert KBSchema.from_dict({"rubric_action": 0}).rubric_action == 0
+
+
+class TestDatetimeQuotedAndUnquotedAgree:
+    """#2530 decision (Option A): `created: 2026-01-15` (YAML loads a date) and
+    `created: "2026-01-15"` (a str) get the same verdict, for every value."""
+
+    SCHEMA = {
+        "types": {"note": {"fields": {"created": {"type": "datetime"}}}},
+        "validation": {"enforce": True},
+    }
+
+    @staticmethod
+    def _load(text: str) -> dict:
+        import yaml
+
+        return yaml.safe_load(f"title: T\ncreated: {text}\n")
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "2026-01-15",
+            "2026-01-15T09:00:00Z",
+            "2026-01-15 09:00:00",
+            "2026-01-15T09:00:00+02:00",
+        ],
+    )
+    def test_both_spellings_pass(self, text):
+        schema = KBSchema.from_dict(self.SCHEMA)
+        for spelling in (text, f'"{text}"'):
+            fm = self._load(spelling)
+            res = schema.validate_entry("note", fm)
+            assert res["valid"], (spelling, type(fm["created"]), res)
+
+    @pytest.mark.parametrize("text", ["not-a-date", "2026-01-15T25:00"])
+    def test_both_spellings_fail_the_same(self, text):
+        schema = KBSchema.from_dict(self.SCHEMA)
+        verdicts = []
+        for spelling in (text, f'"{text}"'):
+            res = schema.validate_entry("note", self._load(spelling))
+            verdicts.append((res["valid"], [e["rule"] for e in res["errors"]]))
+        assert verdicts[0] == verdicts[1] == (False, ["field_datetime"]), verdicts
+
+    def test_native_date_passes_in_validate_entry_result(self):
+        from datetime import date
+
+        schema = KBSchema.from_dict(self.SCHEMA)
+        assert schema.validate_entry("note", {"title": "T", "created": date(2026, 1, 15)})["valid"]
+
+    def test_schema_validate_cli_gives_one_verdict_for_both_spellings(self, tmp_path):
+        """`pyrite schema validate` hands raw frontmatter to the CLI's own
+        `validate_entry`, which does not run field-type checks, so it has
+        never flagged either spelling. Pinned so the two cannot diverge."""
+        from pyrite.cli.schema_commands import _parse_frontmatter, validate_entry
+
+        schema = KBSchema.from_dict(self.SCHEMA)
+        verdicts = []
+        for spelling in ("2026-01-15", '"2026-01-15"'):
+            f = tmp_path / "n.md"
+            f.write_text(f"---\ntype: note\ntitle: T\ncreated: {spelling}\n---\nbody\n")
+            fm, _body, perrs = _parse_frontmatter(f)
+            assert not perrs
+            verdicts.append(validate_entry(f, fm, schema))
+        assert verdicts[0] == verdicts[1] == []
+
+    def test_range_got_is_plain_text_for_non_finite(self):
+        schema = KBSchema.from_dict(
+            {
+                "types": {"note": {"fields": {"score": {"type": "text"}}}},
+                "validation": {"rules": [{"field": "score", "range": [0, 5]}]},
+            }
+        )
+        res = schema.validate_entry("note", {"title": "T", "score": float("inf")})
+        row = [w for w in res["warnings"] if w["rule"] == "range"][0]
+        assert row["got"] == "inf"

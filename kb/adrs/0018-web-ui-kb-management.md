@@ -3,7 +3,7 @@ id: adr-0018
 type: adr
 title: "Web UI KB Management via Git Forks"
 adr_number: 18
-status: accepted
+status: superseded
 deciders: ["markr"]
 date: "2026-03-05"
 tags: [architecture, web-ui, git, multi-user, storage]
@@ -17,6 +17,7 @@ links:
   - target: "adr-0024"
     relation: "superseded_by"
     note: "In part: the per-user fork/clone/PR mechanics are replaced for the single-instance case (see ADR-0024 'What this supersedes from ADR-0018')"
+superseded_by: adr-0024
 ---
 
 > **Superseded in part by [[adr-0024]] (the per-user fork, shallow-clone,
@@ -24,10 +25,14 @@ links:
 > multi-user case).** ADR-0024 says this design "remains valid as a future
 > evolution for federated/cross-instance collaboration"; that part stands.
 
-> **Status.** The status stays `accepted` and not `superseded`: [[adr-0024]]
-> supersedes only the single-instance mechanics, and this design stands for
-> cross-instance collaboration. [[adr-0024]] is itself being superseded by
-> [[adr-0044]] (proposed).
+> **Status: `superseded` (proposed 2026-12-03, ADR status cleanup; was
+> `accepted`).** The earlier note kept `accepted` because this design "stands
+> for cross-instance collaboration". That part is a possible future, not a
+> decision anything implements: none of the four implementation phases below
+> was built, and the fork and subscribe services under "Existing
+> Infrastructure" predate this ADR. Everything it decided for one instance is
+> replaced by [[adr-0024]], which is itself being superseded by [[adr-0044]]
+> (proposed). A cross-instance design would need its own ADR.
 
 # ADR-0018: Web UI KB Management via Git Forks
 

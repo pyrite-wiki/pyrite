@@ -1,5 +1,7 @@
 # Upgrade Pyrite
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 A how-to for someone who runs Pyrite today (scripts, an MCP config, maybe a
 server) and is moving to a newer release. One section per release, newest
 first. Each says what stops working, what to run and in what order, and how
@@ -8,8 +10,47 @@ to tell you are done. The reasons and the full detail are in the
 [JSON contracts](json-contracts.md), which this page links and does not
 repeat.
 
+## Upgrading from 0.27.0 to 0.27.1
+
+- **Unreadable and unparseable entry files report `ENTRY_UNREADABLE` (#777).**
+  Across CLI (`get`, `update`, `delete`, `rename`, `link`, `backlinks`),
+  `pyrite-read`, REST (HTTP 422), MCP, and batch reads:
+  - Scripts or clients that matched `NOT_FOUND` (CLI), `ENTRY_NOT_FOUND` (MCP),
+    or `404` (REST) for a file with broken YAML frontmatter, non-UTF-8 bytes,
+    unreadable permissions (`chmod 000`), or a broken `__collection.yaml` now
+    receive `ENTRY_UNREADABLE` with the KB-relative path (and `line`/`column`
+    where available).
+  - Scripts or clients that matched `VALIDATION_FAILED` for a duplicate
+    frontmatter key or a non-mapping frontmatter root now receive
+    `ENTRY_UNREADABLE` on every surface. Tagged and complex YAML keys remain
+    `VALIDATION_FAILED`.
+- **Batch reads report unloadable files under `unreadable` (#1854).** REST
+  `POST /api/entries/batch`, MCP `kb_batch_read`, and CLI `pyrite batch-read`
+  now place requested IDs whose file on disk cannot be read/parsed or loaded
+  (`ENTRY_UNREADABLE`, including duplicate keys and non-mapping roots) or whose
+  frontmatter cannot be modelled for another reason such as tagged/complex keys
+  (`VALIDATION_FAILED`) in `unreadable` instead of `not_found`. The `unreadable`
+  key is omitted when empty, so existing responses with no unreadable entries
+  are unchanged; API clients that sum `found + len(not_found)` should add
+  `len(response.get("unreadable", []))`.
+
 ## Upgrading from 0.26.x to 0.27
 
+- **Pyrite reads no `.env` file.** Operator settings (`PYRITE_*` variables)
+  come only from the operator's environment, the trusted config directory or
+  explicit flags. If you kept `PYRITE_*` or AI provider variables in a `.env`,
+  export them from whatever starts Pyrite instead: a shell profile, systemd
+  `EnvironmentFile=`, or Compose `env_file:`. See
+  [Configuration](configuration.md).
+- **More requests are rate limited.** MCP `prompts/get` and `resources/read`
+  are charged to the client's limit, as tool calls are, and the `/api/repos`
+  and GitHub auth routes have per-principal limits. A client may see
+  `RATE_LIMITED` (MCP) or 429 with `Retry-After` (REST): wait and retry.
+- **`repo subscribe` and `repo fork` refusals carry their own code.**
+  `pyrite repo subscribe|fork` and `pyrite-admin repo subscribe|fork` answer
+  with the same code as REST (`REPO_NAME_CONFLICT`, `CLONE_FAILED`,
+  `REGISTRATION_INCOMPLETE` and the rest); `SUBSCRIBE_FAILED` and
+  `FORK_FAILED` remain only where no specific code applies.
 - **`pyrite kb commit` defaults to JSON (#1983).** Scripts that parse the
   former human-readable output should pass `--format text` (or `--format rich`).
   The JSON answer and exit codes are documented under
@@ -552,7 +593,7 @@ pyrite search x -k my-kb --mode zzz
 - **`kb_read_body` and `kb_delete` answer a typed code.** A missing entry is
   `ENTRY_NOT_FOUND` and a missing KB is `KB_NOT_FOUND`, as `kb_get` and
   `kb_update` already did. The code the tool used to send stays in
-  `legacy_error_code` until 0.27. An agent that matched `NOT_FOUND`
+  `legacy_error_code` until 0.28. An agent that matched `NOT_FOUND`
   should match `error_code`; see [MCP code transitions](json-contracts.md#mcp-code-transitions).
 - **A single-entry read puts a declared field at its own key.** `pyrite get`,
   `kb_get` and REST `GET /api/entries/{id}` used to leave some declared fields
@@ -612,18 +653,19 @@ has it.
 ### 8. Still deprecated
 
 These interfaces remain supported in 0.26 and are scheduled for removal in
-0.27, except four that leave in 0.28 (`db.conn`, `FRONTMATTER_ALIASES`,
-`pyrite sw standards` and the global git identity, re-dated by #1901). CLI
+0.28 (the 0.27 removals were re-dated to 0.28 for the 0.27 cut; `db.conn`,
+`FRONTMATTER_ALIASES`, `pyrite sw standards` and the global git identity were
+re-dated earlier by #1901). CLI
 aliases warn on stderr; response fields remain in responses until removal. `db.conn` emits a `DeprecationWarning`, and `FRONTMATTER_ALIASES` logs
 a warning once per class.
 
-- **`-f` as `--format`** on the `task` commands leaves in 0.27. Use
+- **`-f` as `--format`** on the `task` commands leaves in 0.28. Use
   `--format`, or set `PYRITE_FORMAT`.
-- **`pyrite export --format` (and `-f`)** leaves in 0.27. Use `--target`;
+- **`pyrite export --format` (and `-f`)** leaves in 0.28. Use `--target`;
   the only target today is `notebooklm`.
-- **MCP `legacy_error_code`** leaves in 0.27. Match `error_code` instead.
-- **Search `distance`** leaves in 0.27. Read `similarity` instead.
-- **`task status`** leaves in 0.27. Use `task get` instead.
+- **MCP `legacy_error_code`** leaves in 0.28. Match `error_code` instead.
+- **Search `distance`** leaves in 0.28. Read `similarity` instead.
+- **`task status`** leaves in 0.28. Use `task get` instead.
 - **`db.conn`** leaves in 0.28 (re-dated from 0.27). Use `db.session` for writes or
   `db.execute_sql()` for read-only queries.
 - **`FRONTMATTER_ALIASES`** leaves in 0.28 (re-dated from 0.27). Declare `field_aliases` in the
@@ -638,7 +680,7 @@ a warning once per class.
 - **orient's `schema.guidelines`**, `schema.goals`, `schema.evaluation_rubric`,
   the per-type `ai_instructions`, `guidelines`, `goals` and
   `evaluation_rubric` under `schema.types`, and the top-level `guidelines`
-  (always `{}`) leave orient in 0.27. Read `kb_authored` (the KB's own text,
+  (always `{}`) leave orient in 0.28. Read `kb_authored` (the KB's own text,
   as written) and `pyrite_guidance` (Pyrite's defaults) instead; added in
   0.26.4 (#1369).
 

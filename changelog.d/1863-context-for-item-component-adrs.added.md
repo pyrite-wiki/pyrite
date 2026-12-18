@@ -1,0 +1,1 @@
+`sw context-for-item` and `sw pull-next` now include ADRs linked to an item's components (one hop, labelled with `via: <component>` and scoped to readable KBs), return structured `work_log` fields (`date`, `decisions`, `rejected`, `open_questions`) whole, and include ADR-0034 `body_truncated` and `body_length` markers when previews are shortened (#1863).

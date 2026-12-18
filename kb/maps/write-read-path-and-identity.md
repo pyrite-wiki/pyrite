@@ -94,7 +94,9 @@ Marks: **decided** = accepted ADR; **proposed** = ADR-0044 only (all of ADR-0038
 
 ## ADRs in reading order
 
-1. [[adr-0001]] why files. 2. ADR-0041 the principle (accepted). 3.
+1. [[adr-0001]] why files. 2. ADR-0041 the principle (accepted; decision 5 amended 2026-12-18 by
+[[adr-0055]], the file-format contract: records about an entry live under
+`.kb/meta/`). 3.
 ADR-0042 the write path (accepted; spike 2 ran it on 52 real KBs and found
 it holds, with amendments; concurrency and hand-made shapes remain). 4. [[adr-0038]] identity and I1 to I10 (accepted; read with
 ADR-0042's amendment). 5. [[adr-0035]] and [[adr-0034]] for embedding and

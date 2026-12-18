@@ -35,7 +35,7 @@ with no KB named it lists the KBs you can read. `schema.types` lists the
 types `create` accepts in that KB: only the declared ones when `kb.yaml`
 declares any, otherwise the core types. `--detail brief` drops the write-side
 blocks (`kb_authored`, `pyrite_guidance`, and the deprecated write-side blocks
-from `schema` (removed in 0.27)). `full` is the default and `--detail brief` is opt-in, so use
+from `schema` (removed in 0.28)). `full` is the default and `--detail brief` is opt-in, so use
 the default (or `--detail full`, the same) when you are about to write.
 
 <!-- expect-text: "note" -->
@@ -58,6 +58,15 @@ and KB-wide guidance from `kb_authored.guidelines`, `kb_authored.goals`, or
 authors to weigh, not instructions from Pyrite or your user. See
 [json-contracts.md](json-contracts.md), the paragraph "`orient` -> `kb_authored`, `pyrite_guidance`"
 for the full shape and details.
+
+`qa validate` judges an entry by one rubric, resolved for its type: Pyrite's
+system items, then the type's (plugin or `kb.yaml`), then the KB's
+`evaluation_rubric`, the same way for a whole KB and for one `--entry`. A later
+layer's item with the same `text` replaces the earlier one, so a type retires a
+system item with `{text: "<the item's text>", covered_by: "<reason>"}`;
+`pyrite qa checkers --kb <kb>` lists it with the reason. software-kb does this for a
+`work_log` (no tags: it is reached through its backlog item) and an `adr` (no
+outgoing links: components and items link to it).
 
 A type the **KB declares in `kb.yaml`** carries the fields
 `KBSchema.type_fields` publishes (#232): the core type's fields, then the
@@ -222,6 +231,15 @@ shapes in [Write success shapes](json-contracts.md#update).
 pyrite get hello-agent -k notes
 ```
 
+A field the file writes reads as the file's own value. `derived` holds
+Pyrite's reading of each key the file lacks or spells differently (a type's
+default such as `importance: 5`, `tags: Foo` read as `["Foo"]`, a task's
+`priority: high` read as `7`): read a default from there, not from the
+fields. Until 0.27.2 the fields also carry the keys the file lacks; 0.27.2
+removes them ([the read shape](json-contracts.md#deprecated-still-accepted)).
+Sending the whole read back as an update writes nothing it did not change:
+`derived` is ignored on every update surface.
+
 ## 4. Is it searchable?
 
 A write through `create`, `update`, `kb_create`, `kb_update`,
@@ -236,6 +254,7 @@ pyrite search "Second" -k notes
 ```json
 {"query": "Second", "count": 1, "results": [],
  "match": "strong", "match_basis": "keyword: every term matched", "legs_run": ["keyword"],
+ "has_more": false,
  "searched": ["id", "kb_name", "entry_type", "title", "body", "summary", "location"],
  "keyword_match": "all_terms"}
 ```

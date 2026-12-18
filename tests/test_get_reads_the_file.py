@@ -24,6 +24,7 @@ import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -458,10 +459,13 @@ def test_a_row_with_no_file_path_is_returned_as_before(env, svc):
     ids=["bad_yaml", "unterminated", "not_utf8"],
 )
 def test_an_unparseable_file_is_not_found_never_a_traceback(env, svc, raw):
-    """NOT_FOUND until #777 gives it its own error (``_unreadable_entry_file``)."""
+    """ENTRY_UNREADABLE since #777 (never a traceback, never NOT_FOUND)."""
+    from pyrite.exceptions import EntryUnreadableError
+
     env["path"].write_bytes(raw)
-    assert svc.get_entry(ENTRY, KB, readable_kbs=None) is None
-    assert cli_get_status(env) == (1, "NOT_FOUND")
+    with pytest.raises(EntryUnreadableError):
+        svc.get_entry(ENTRY, KB, readable_kbs=None)
+    assert cli_get_status(env) == (1, "ENTRY_UNREADABLE")
 
 
 def cli_get_status(env):
@@ -658,15 +662,27 @@ PIN_FILES = {
 }
 
 
-@pytest.mark.control(
-    reason="the pin held on dev, where the two projections were equal key for key; it is "
-    "loosened on the one key they now differ on by decision (#1025, option B), so it "
-    "passes without the fix and pins that nothing else drifts"
-)
+#: The pin fixtures whose file spells a column as the row does not hold it:
+#: their single read returns the file's value (#2376).
+FILE_SPELLED: dict[str, dict[str, Any]] = {
+    "typed": {"status": True, "priority": 2.5, "end_date": False},
+    "int-priority": {"assignee": 7},
+    "scalars": {"importance": True},
+    "unquoted": {"importance": 7.9},
+}
+
+
 def test_on_a_fresh_index_the_file_read_equals_the_row(tmp_path):
     """``IndexManager.read_fields`` mirrors the backend's row shape; this is
     the test that fails when one changes without the other (a finding for
-    #730 P5: the row's shape has no projection both can share)."""
+    #730 P5: the row's shape has no projection both can share).
+
+    Since #2376 and #2402 a read's field is the file's value and Pyrite's
+    reading of it, where it differs, is under ``derived``: the read with
+    ``derived`` laid over its fields is the row, key for key. Each ``derived``
+    key is one the file lacks or spells differently (``typed``,
+    ``int-priority``, ``scalars`` and ``unquoted`` spell a column the way the
+    row does not hold it)."""
     kb_path = tmp_path / "pin"
     for rel, text in PIN_FILES.items():
         (kb_path / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -699,6 +715,16 @@ def test_on_a_fresh_index_the_file_read_equals_the_row(tmp_path):
             # no other file here does, a missing key included.
             flagged = got.pop("entry_warnings", None)
             assert bool(flagged) == (entry_id in ("unquoted", "scalars")), (entry_id, flagged)
+            # Pyrite's reading, named beside the fields (#2402): laid over the
+            # fields, it gives back the row's values.
+            derived = got.pop("derived")
+            assert set(derived) <= set(row), (entry_id, derived)
+            # By hand, the file's own values where the row holds a cast (from
+            # PR #2394, sumitkhond111-del): the read's field is the file's.
+            for key, value in FILE_SPELLED.get(entry_id, {}).items():
+                assert got[key] == value and type(got[key]) is type(value), (entry_id, key)
+                assert key in derived, (entry_id, key, derived)
+            got.update(derived)
             assert list(got) == list(row), entry_id
             # The one key the two projections differ on, by decision (#1025,
             # option B): the read's `metadata` holds the row's bag less every

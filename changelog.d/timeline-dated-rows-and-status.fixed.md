@@ -1,1 +1,0 @@
-- Timeline results omit entries with empty dates and expose the entry type and effective status in CLI, MCP, and REST output. Both Rich CLI tables show the type and status. (#1505)

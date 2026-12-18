@@ -1,0 +1,1 @@
+Enforce per-KB write permission on `POST /api/worktree/submit` and `POST /api/worktree/reset` instead of checking only the caller's global role, so users downgraded to read-only on a KB can no longer submit or reset worktrees on it and read-tier users with an explicit per-KB write grant can submit and reset their worktrees.

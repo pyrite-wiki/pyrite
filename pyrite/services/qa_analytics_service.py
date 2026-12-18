@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..config import PyriteConfig
+from ..exceptions import KBNotFoundError
 from ..storage.database import PyriteDB
 from .qa_records import QA_RECORD_TYPES, content_only
 
@@ -185,10 +186,14 @@ class QAAnalyticsService:
         - Distribution: entries per type, per tag (top 20), per importance band
 
         Returns a dict suitable for JSON serialisation or rich display.
+
+        Raises:
+            KBNotFoundError: the KB is not in the config (``KB_NOT_FOUND``),
+                the same refusal the other services raise.
         """
         kb_config = self.config.get_kb(kb_name)
         if not kb_config:
-            return {"error": f"KB '{kb_name}' not found"}
+            raise KBNotFoundError(f"KB '{kb_name}' not found")
 
         kb_schema = kb_config.kb_schema
 

@@ -15,6 +15,7 @@ from ..config import PyriteConfig, load_config
 from ..exceptions import PyriteError, StorageError
 
 if TYPE_CHECKING:
+    from rich.text import Text
     from sqlalchemy.exc import SQLAlchemyError
 
     from ..services.kb_registry_service import KBRegistryService
@@ -185,10 +186,10 @@ def cli_registry_context(
     """Provide config, db, service, and registry for CLI commands that need KB management."""
     _ensure_lazy("IndexManager", "KBRegistryService")
     config, db, svc = _init_base(kbs, output_format)
-    index_mgr = IndexManager(db, config)
-    registry = KBRegistryService(config, db, index_mgr)
-    registry.seed_from_config()
     try:
+        index_mgr = IndexManager(db, config)
+        registry = KBRegistryService(config, db, index_mgr)
+        registry.seed_from_config()
         yield config, db, svc, registry
     finally:
         db.close()
@@ -222,12 +223,16 @@ def stale_kb_names(config: PyriteConfig, db: PyriteDB, kb_names: list[str] | Non
     return KBService(config, db).stale_kbs(kb_names=kb_names)
 
 
-def stale_index_message(kb_names: list[str]) -> str:
-    """The stderr warning for KBs whose index is behind their files."""
-    return (
-        f"[yellow]Warning:[/yellow] index may be stale for: {', '.join(kb_names)} "
-        f"(a file on disk is newer than the index). Results could be out "
-        f"of date — run [cyan]pyrite index sync[/cyan] to refresh."
+def stale_index_message(kb_names: list[str]) -> Text:
+    """The stderr warning for KBs whose index is behind their files. The KB
+    names fill a hole of our markup (``markup_line``), so they print inert."""
+    from .output import markup_line
+
+    return markup_line(
+        "[yellow]Warning:[/yellow] index may be stale for: {} "
+        "(a file on disk is newer than the index). Results could be out "
+        "of date — run [cyan]pyrite index sync[/cyan] to refresh.",
+        ", ".join(kb_names),
     )
 
 
@@ -363,16 +368,17 @@ def open_index_for_validation(
 
 
 def get_config_with_registered_kbs(
-    config: PyriteConfig | None = None, *, name: str
+    config: PyriteConfig | None = None, *, name: str | None = None
 ) -> PyriteConfig:
-    """Resolve a KB from YAML first, then the database registry if necessary.
+    """Resolve KBs from YAML first, then the database registry if necessary.
 
-    Avoid opening the index database when the requested KB is already in
-    config.yaml. If registry lookup fails, keep the YAML config usable and let
-    the caller report that the requested KB was not found.
+    When ``name`` is given and already present in ``config.yaml``, avoid
+    opening the index database. When ``name`` is ``None`` (commands that
+    discover KBs from file paths or git changes), merge all DB-registered
+    KBs. If registry lookup fails, keep the YAML config usable.
     """
     config = config or load_config()
-    if config.get_kb(name) is not None:
+    if name is not None and config.get_kb(name) is not None:
         return config
 
     _ensure_lazy("PyriteDB", "SQLAlchemyError")
@@ -387,7 +393,7 @@ def get_config_with_registered_kbs(
             "Could not read KB registry from index database %s while resolving %r; "
             "using YAML config: %s",
             config.settings.index_path,
-            name,
+            name or "*",
             exc,
         )
     return config

@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any
 from ..config import PyriteConfig
 from ..exceptions import (
     AmbiguousEntryError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     PyriteError,
     ValidationError,
@@ -218,16 +218,20 @@ class TaskService:
 
         linked: list[dict[str, Any]] = []
         failed_links: list[dict[str, Any]] = []
+        link_warnings: list[dict[str, Any]] = []
         for l in parsed_links:
             target = l["target"]
             relation = l["relation"]
             try:
-                self.kb_svc.add_link(
+                link_result = self.kb_svc.add_link(
                     entry.id,
                     kb_name,
                     target,
                     relation=relation,
                 )
+                # A relation nobody declared is reported, not refused (#1274):
+                # it joins the write's own warnings below.
+                link_warnings.extend(link_result.get("warnings", []))
                 linked.append({"target": target, "relation": relation})
             except (PyriteError, ValueError) as e:
                 failed_links.append(
@@ -235,6 +239,8 @@ class TaskService:
                         "target": target,
                         "relation": relation,
                         "error": public_text(e),
+                        # #2286: a caller tells failures apart by code, not by English.
+                        "error_code": getattr(e, "error_code", None) or "VALIDATION_FAILED",
                     }
                 )
 
@@ -253,8 +259,8 @@ class TaskService:
         if links is not None:
             result["linked"] = linked
             result["failed_links"] = failed_links
-        if written.warnings:
-            result["warnings"] = written.warnings
+        if written.warnings or link_warnings:
+            result["warnings"] = list(written.warnings) + link_warnings
         return result
 
     def update_task(
@@ -873,6 +879,7 @@ class TaskService:
             row = extra.get(_key(task), {})
             deps = parse_metadata(row.get("metadata")).get("dependencies")
             open_now = task["derived"]["effective_status"] == "open"
+            presence = self._file_present(task, row) if open_now else True
             inputs.append(
                 {
                     **task,
@@ -882,7 +889,10 @@ class TaskService:
                     "index_status": row.get("status"),
                     "created_at": row.get("created_at") or "",
                     "dependencies": deps,
-                    "file_present": not open_now or self._file_present(task, row),
+                    "file_present": presence is not False,
+                    # The OS would not say whether the file is there: the task
+                    # is not offered as claimable (#1741).
+                    "presence_unknown": presence is None,
                 }
             )
             for dep in dependency_ids(deps):
@@ -959,14 +969,16 @@ class TaskService:
             return self._UNCONFIGURED_KB
         try:
             return KBRepository(kb).load(task["id"])
-        except EntryLoadError:  # the claim's load refuses this file's type: leave it out
+        except EntryUnreadableError:  # the claim's load refuses this file: leave it out
             return None
 
-    def _file_present(self, task: dict[str, Any], row: dict[str, Any]) -> bool:
+    def _file_present(self, task: dict[str, Any], row: dict[str, Any]) -> bool | None:
         """Whether the task's file is still there, as its KB answers it
-        (``KBFiles.present``). A row that records no path, a KB no longer
-        configured, or a folder the OS will not answer for cannot be checked,
-        and such a task is not called orphaned: a listing never fails on it."""
+        (``KBFiles.present``). ``None`` when the OS will not say (a folder it
+        cannot search, an I/O error): the listing does not call that task
+        orphaned, and does not offer it either (#1741). A row that records no
+        path, or a KB no longer configured, cannot be checked and is not
+        judged here: ``True``, so a listing never fails on it."""
         from ..utils.kb_files import KBFiles, KBPresenceUnknownError
 
         file_path = row.get("file_path")
@@ -976,7 +988,7 @@ class TaskService:
         try:
             return KBFiles(kb.path).present(file_path)
         except KBPresenceUnknownError:
-            return True
+            return None
 
     # -- Protocol finders (ADR-0017) -------------------------------------
     # Cross-type queries over the protocol columns. The MCP `kb_find_*`

@@ -22,8 +22,9 @@ from pyrite.services.schema_service import SchemaService
 KB = "sw"
 
 
-def _entry(entry_type: str, entry_id: str, extra: str = "") -> str:
-    return f"---\ntype: {entry_type}\nid: {entry_id}\ntitle: T {entry_id}\nstatus: open\n{extra}---\n\nBody\n"
+def _entry(entry_type: str, entry_id: str, *, title: str | None = None) -> str:
+    title = f"T {entry_id}" if title is None else title
+    return f"---\ntype: {entry_type}\nid: {entry_id}\ntitle: {title}\nstatus: open\n---\n\nBody\n"
 
 
 def _kb_yaml(entry_type: str) -> str:
@@ -83,8 +84,8 @@ def _only_for_x(refuse):
     return step
 
 
-def _set_metadata_list(data: dict) -> None:
-    data["metadata"] = ["not", "a", "mapping"]
+def _set_title_list(data: dict) -> None:
+    data["title"] = ["not", "a", "string"]
 
 
 def _set_infinite_rank(data: dict) -> None:
@@ -96,7 +97,7 @@ def _stamp_only(data: dict) -> dict:
 
 
 CASES = {
-    "core-task-metadata-list": ("task", _set_metadata_list, "refused: metadata"),
+    "core-task-title-list": ("task", _set_title_list, "title must be a string, got a list"),
     "plugin-backlog-item-rank": ("backlog_item", _set_infinite_rank, "refused: metadata.rank"),
 }
 
@@ -145,7 +146,7 @@ def test_a_chain_whose_second_step_refuses_leaves_the_file_as_it_was(tmp_path, m
     def first(data: dict) -> dict:
         return {**data, "step_one": True}
 
-    migrations("task", (0, 1, first), (1, 2, _only_for_x(_set_metadata_list)))
+    migrations("task", (0, 1, first), (1, 2, _only_for_x(_set_title_list)))
     config, kb_path = _world(tmp_path, "task", {"items/bad.md": _entry("task", "bad")})
     before = _snapshot(kb_path)
 
@@ -153,16 +154,65 @@ def test_a_chain_whose_second_step_refuses_leaves_the_file_as_it_was(tmp_path, m
 
     assert _snapshot(kb_path) == before
     assert [e["path"] for e in out["errors"]] == ["items/bad.md"], out
-    assert "refused: metadata" in out["errors"][0]["error"], out
+    assert "title must be a string, got a list" in out["errors"][0]["error"], out
     assert out["migrated"] == 0, out
 
 
 def test_a_file_that_did_not_load_before_the_migration_is_refused_not_stamped(tmp_path, migrations):
     migrations("task", (0, 2, _stamp_only))
-    broken = _entry("task", "broken", "metadata: abc\n")
+    broken = _entry("task", "broken", title="[not, a, string]")
     config, kb_path = _world(tmp_path, "task", {"items/broken.md": broken})
 
     out = SchemaService(config).migrate_entries(KB)
 
-    assert (kb_path / "items/broken.md").read_text(encoding="utf-8") == broken
-    assert out["migrated"] == 0 and len(out["errors"]) == 1, out
+    assert (kb_path / "items/broken.md").read_bytes() == broken.encode("utf-8")
+    assert out["migrated"] == 0, out
+    assert [e["path"] for e in out["errors"]] == ["items/broken.md"], out
+    assert "title must be a string, got a list" in out["errors"][0]["error"], out
+
+
+def test_migrate_entries_refuses_downgrade_and_invalid_schema_version(tmp_path, migrations):
+    """#2530: entries newer than the target schema version or with a boolean /
+    non-integer `_schema_version` are reported in `errors` and never overwritten."""
+    migrations("task", (0, 2, _stamp_only))
+    newer = (
+        "---\nid: newer\ntype: task\ntitle: newer\nstatus: open\n_schema_version: 3\n---\n\nbody\n"
+    )
+    bool_sv = (
+        "---\n"
+        "id: bool-sv\n"
+        "type: task\n"
+        "title: bool-sv\n"
+        "status: open\n"
+        "_schema_version: true\n"
+        "---\n\nbody\n"
+    )
+    config, kb_path = _world(
+        tmp_path,
+        "task",
+        {"items/newer.md": newer, "items/bool-sv.md": bool_sv},
+    )
+    before = _snapshot(kb_path)
+
+    out = SchemaService(config).migrate_entries(KB)
+
+    assert _snapshot(kb_path) == before
+    assert out["migrated"] == 0, out
+    assert sorted(e["path"] for e in out["errors"]) == ["items/bool-sv.md", "items/newer.md"], out
+
+
+@pytest.mark.parametrize("raw", ['"2"', "2.0", "1.5", '"abc"', "[1]"], ids=str)
+def test_migrate_entries_reports_non_integer_schema_version_untouched(tmp_path, migrations, raw):
+    """#2530: a quoted, float or list `_schema_version` is a per-file error, never coerced."""
+    migrations("task", (0, 2, _stamp_only))
+    text = (
+        f"---\nid: odd\ntype: task\ntitle: odd\nstatus: open\n_schema_version: {raw}\n---\n\nbody\n"
+    )
+    config, kb_path = _world(tmp_path, "task", {"items/odd.md": text})
+    before = _snapshot(kb_path)
+
+    out = SchemaService(config).migrate_entries(KB)
+
+    assert _snapshot(kb_path) == before
+    assert out["migrated"] == 0, out
+    assert [e["path"] for e in out["errors"]] == ["items/odd.md"], out

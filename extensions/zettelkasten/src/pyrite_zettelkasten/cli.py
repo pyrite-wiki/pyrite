@@ -10,7 +10,7 @@ import typer
 from rich.table import Table
 
 from pyrite.cli.context import require_kb
-from pyrite.cli.output import cli_console, path_line
+from pyrite.cli.output import cli_console, literal, markup_line, path_line
 from pyrite.config import load_config
 
 if TYPE_CHECKING:
@@ -153,10 +153,10 @@ def zettel_inbox(
 
         for z in fleeting:
             table.add_row(
-                z.get("id", ""),
-                z.get("title", ""),
-                z.get("processing_stage", "capture"),
-                z.get("kb_name", ""),
+                literal(z.get("id", "")),
+                literal(z.get("title", "")),
+                literal(z.get("processing_stage", "capture")),
+                literal(z.get("kb_name", "")),
             )
 
         console.print(table)
@@ -191,14 +191,14 @@ def zettel_orphans(
 
         for o in orphans:
             table.add_row(
-                o.get("id", ""),
-                o.get("title", ""),
-                o.get("entry_type", ""),
-                o.get("kb_name", ""),
+                literal(o.get("id", "")),
+                literal(o.get("title", "")),
+                literal(o.get("entry_type", "")),
+                literal(o.get("kb_name", "")),
             )
 
         console.print(table)
-        console.print(f"\n[dim]{len(orphans)} orphan(s) found[/dim]")
+        console.print(markup_line("\n[dim]{} orphan(s) found[/dim]", len(orphans)))
     finally:
         db.close()
 
@@ -243,9 +243,11 @@ def zettel_maturity(
         for level in ("seed", "sapling", "evergreen"):
             count = counts.get(level, 0)
             pct = (count / total * 100) if total > 0 else 0
-            table.add_row(level, str(count), f"{pct:.0f}%")
+            table.add_row(
+                literal(level), literal(str(count)), markup_line("{}%", format(pct, ".0f"))
+            )
 
         console.print(table)
-        console.print(f"\n[dim]Total zettels: {total}[/dim]")
+        console.print(markup_line("\n[dim]Total zettels: {}[/dim]", total))
     finally:
         db.close()

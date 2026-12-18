@@ -13,6 +13,20 @@ links:
 - bhag-self-configuring-knowledge-infrastructure
 ---
 
+> **Amended by ADR-0045 (accepted 2026-10-03); governs over [[adr-0017]]
+> (note proposed 2026-12-03).** Where this ADR and [[adr-0017]] differ, this
+> one governs: ADR-0045 decision 5 and question 1 (maintainer, 2026-10-02) make
+> protocol satisfaction structural and checked against the type's schema, with
+> inheriting a mixin an in-Python convenience that is never required. ADR-0045
+> also amends two cells here (see its "What changes in ADR-0014"): `rollup` is
+> a derived value computed through the index and writes nothing, and no
+> protocol operation writes a file as a side effect of another write. The
+> protocol names are the code's (`statusable`, `assignable`, ...), with this
+> ADR's bundle names as bundles of them. Phases 1 and 2 below are unbuilt (no
+> `protocol` entry type, no `requires_protocols`). The code has not yet
+> followed decision 5: `check_protocol_satisfaction`
+> (`pyrite/models/protocols.py`) still tries the nominal tier first.
+
 # ADR-0014: Structural Protocols for Extension Type Interoperability
 
 ## Context

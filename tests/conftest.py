@@ -137,6 +137,7 @@ _NO_NETWORK_CLONE_FILES = frozenset(
         "test_repo_service.py",
         "test_repo_endpoints.py",
         "test_repo_error_disclosure.py",
+        "test_git_error_disclosure.py",
         "test_git_service.py",
         "test_export_to_repo.py",
         "test_repository_rename.py",

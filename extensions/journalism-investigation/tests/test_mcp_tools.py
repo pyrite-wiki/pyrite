@@ -102,7 +102,7 @@ class TestMCPToolRegistration:
                 assert len(tool["description"]) > 10, f"{name} description too short"
 
     def test_every_registered_tool_starts_with_experimental_notice(self):
-        notice = "EXPERIMENTAL: Unsupported until the 0.28 alpha plugin/API contract."
+        notice = "EXPERIMENTAL: Unsupported until the 0.29 alpha plugin/API contract."
         plugin = JournalismInvestigationPlugin()
         names = set()
 

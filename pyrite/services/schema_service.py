@@ -258,8 +258,15 @@ class SchemaService:
 
                 type_schema = kb.kb_schema.get_type_schema(type_name)
                 target = type_schema.version if type_schema else 0
-                entry_sv = int(values.get("_schema_version", 0))
-                needs_save = target > 0 and entry_sv != target
+                raw_sv = values.get("_schema_version", 0)
+                if isinstance(raw_sv, bool) or not isinstance(raw_sv, int):
+                    raise ValidationError(f"invalid _schema_version: {raw_sv!r}")
+                entry_sv = raw_sv
+                if target > 0 and entry_sv > target:
+                    raise ValidationError(
+                        f"entry _schema_version ({entry_sv}) is newer than schema version ({target})"
+                    )
+                needs_save = target > 0 and entry_sv < target
 
                 if needs_save:
                     # The registry's chain runs on a deep copy, so a

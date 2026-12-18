@@ -1,1 +1,0 @@
-- **`content_hash` stale-write guard is now documented for REST and MCP integrators (#1985).** `docs/rest-api.md` and `docs/agent-write-path.md` say to carry the `content_hash` from a read with an update, `kb_get` names it as the value for `kb_update`, and `docs/json-contracts.md` gains the `Update conflict guard` section the `VALIDATION_FAILED` row already referenced.

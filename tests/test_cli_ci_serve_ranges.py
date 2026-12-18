@@ -58,7 +58,8 @@ def test_ci_accepts_tier_1(ci_world):
 
 @pytest.mark.cli
 def test_ci_tier_2_without_model_is_refused_with_ai_not_configured(ci_world):
-    result = ci_world.cli("ci", "--tier", "2")
+    # `pyrite ci` defaults to `--format text` (#2483); request JSON explicitly to parse the envelope.
+    result = ci_world.cli("ci", "--tier", "2", "--format", "json")
     assert result.exit_code == 1, result.output
     error = json.loads(result.stdout)
     assert error["error_code"] == "AI_NOT_CONFIGURED"

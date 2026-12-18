@@ -14,8 +14,19 @@
 	let inputEl = $state<HTMLInputElement | null>(null);
 
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let searchRequestId = 0;
+
+	function cancelPendingSearch() {
+		if (debounceTimer) {
+			clearTimeout(debounceTimer);
+			debounceTimer = null;
+		}
+		searchRequestId += 1;
+		loading = false;
+	}
 
 	function show() {
+		cancelPendingSearch();
 		open = true;
 		query = '';
 		results = [];
@@ -24,27 +35,37 @@
 	}
 
 	function hide() {
+		cancelPendingSearch();
 		open = false;
 		query = '';
 		results = [];
+		selectedIndex = 0;
 	}
 
 	function doSearch(q: string) {
-		if (debounceTimer) clearTimeout(debounceTimer);
+		cancelPendingSearch();
+		results = [];
+		selectedIndex = 0;
 		if (!q.trim()) {
-			results = [];
 			return;
 		}
+		loading = true;
+		const requestId = searchRequestId;
 		debounceTimer = setTimeout(async () => {
-			loading = true;
+			debounceTimer = null;
 			try {
 				const res = await api.search(q, { limit: 20 });
+				if (requestId !== searchRequestId) return;
 				results = res.results;
 				selectedIndex = 0;
 			} catch {
+				if (requestId !== searchRequestId) return;
 				results = [];
+				selectedIndex = 0;
 			} finally {
-				loading = false;
+				if (requestId === searchRequestId) {
+					loading = false;
+				}
 			}
 		}, 300);
 	}
@@ -63,7 +84,7 @@
 	function onKeydown(e: KeyboardEvent) {
 		if (e.key === 'ArrowDown') {
 			e.preventDefault();
-			selectedIndex = Math.min(selectedIndex + 1, results.length - 1);
+			selectedIndex = results.length > 0 ? Math.min(selectedIndex + 1, results.length - 1) : 0;
 		} else if (e.key === 'ArrowUp') {
 			e.preventDefault();
 			selectedIndex = Math.max(selectedIndex - 1, 0);
@@ -90,7 +111,10 @@
 				show();
 			}
 		});
-		return unsub;
+		return () => {
+			cancelPendingSearch();
+			unsub();
+		};
 	});
 </script>
 
@@ -121,6 +145,7 @@
 					placeholder="Search entries..."
 					class="w-full bg-transparent py-4 text-lg text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-100"
 					data-testid="quick-switcher-input"
+					data-selected-index={selectedIndex}
 					role="combobox"
 					aria-expanded="true"
 					aria-controls="qs-listbox"

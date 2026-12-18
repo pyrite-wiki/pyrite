@@ -32,6 +32,10 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.RATCHET_TIGHTEN_TOKEN || github.token }}
       GH_REPO: ${{ github.repository }}
+      # CPU-only torch, as in ci.yml (#2420): the runner has no GPU, and the lock's
+      # CUDA torch is 19 packages and a 2.78 GB cache. Only the torch family comes
+      # from the PyTorch index; every version is still the lock's.
+      UV_TORCH_BACKEND: cpu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,9 +44,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
           cache-dependency-glob: |
             pyproject.toml
             uv.lock
