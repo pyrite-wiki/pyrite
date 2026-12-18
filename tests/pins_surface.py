@@ -24,8 +24,10 @@ Classification criterion across the four kinds:
   `test_reader_reads_where_the_writer_writes.py`), only the ratchet/structural
   node ids are listed so the behavioral and Postgres tests stay in `test`.
 - `goldens`: every characterization golden test under `tests/characterization/`,
-  `tests/test_characterization_regenerate_refusal.py`, and
-  `tests/test_mcp_schema_snapshots.py`.
+  `tests/test_characterization_regenerate_refusal.py`,
+  `tests/test_mcp_schema_snapshots.py`, and the format conformance suite's
+  manifests, lists and vectors under `conformance/` with the tests that run
+  them (ADR-0055 8.8).
 - `source_reading`: static source-, workflow-, hook-, packaging-, and
   doc-contract tests that inspect repository files rather than driving full
   runtime suites or testing `scripts/` utilities (which belong to `tooling`).
@@ -139,6 +141,7 @@ RATCHET_TABLES = PinKind(
         "tests/experimental_known_failures.txt",
         "tests/failure_shapes_baseline.txt",
         "tests/production_wiring_baseline.txt",
+        "conformance/known-gaps/pyrite.txt",
     ),
 )
 
@@ -161,10 +164,19 @@ GOLDENS = PinKind(
         "tests/characterization/test_unscoped_calls.py",
         "tests/test_characterization_regenerate_refusal.py",
         "tests/test_mcp_schema_snapshots.py",
+        # Mixed file: the runs of the format conformance suite against its
+        # manifests, and the lists' snapshot; the red cases stay in `test`.
+        "tests/test_conformance_suite.py::test_pyrite_passes_l0_on_both_fixtures_with_every_failure_a_known_gap",
+        "tests/test_conformance_suite.py::test_the_stub_passes_l0_from_a_copy_outside_the_repository_with_only_the_stdlib",
+        "tests/test_conformance_suite.py::test_meta_lists_json_is_adr_0055s_lists",
     ),
     data_paths=(
         "tests/characterization/goldens",
         "tests/characterization/mcp-input-schemas.md",
+        # A manifest changes only with a format change, in the same PR (ADR-0055 8.8).
+        "conformance/expected",
+        "conformance/meta-lists.json",
+        "conformance/meta/hash",
     ),
 )
 

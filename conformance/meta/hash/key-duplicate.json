@@ -1,0 +1,9 @@
+{
+  "description": "A mapping that names one key twice has no canonical JSON: a YAML 1.2 reader refuses it, and neither value is the value.",
+  "input": {
+    "yaml": "value:\n  title: one\n  title: two\n"
+  },
+  "expected": {
+    "refuse": "duplicate_key"
+  }
+}
