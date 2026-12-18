@@ -667,7 +667,9 @@ def test_an_item_set_by_path_with_a_changed_value_is_refused(make, surface):
 
 
 @pytest.mark.parametrize("surface", SURFACES)
-@pytest.mark.parametrize("path", ["claims[-1]", "metadata.claims[-1]"])
+@pytest.mark.parametrize(
+    "path", ["claims[-1]", "claims[ -1 ]", "metadata.claims[-1]", "metadata.claims[\t-1]"]
+)
 def test_an_item_set_by_a_negative_index_is_judged_like_any_other(make, surface, path):
     """The write resolves `claims[-1]` to the last item, so the guard does too
     (delta cold read of 66ba8cf9, B1): a changed value is refused and the file
@@ -682,6 +684,57 @@ def test_an_item_set_by_a_negative_index_is_judged_like_any_other(make, surface,
     assert _file(world) == before
     kept = _set(world, surface, path, k1)
     assert kept["ok"], kept
+    assert _file(world) == before
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_negative_index_judges_the_item_the_write_replaces(make, surface):
+    """`claims[-2]` of two items is the first item, the one that carries the
+    sub-keys: the guard judges it, not "no such item" (round 3, B1)."""
+    world = make(TWO_CLAIMS)
+    before = _file(world)
+    k1, k2 = _bounded_claims(world)
+    refused = _set(world, surface, "claims[-2]", {**k1, "value": "8"})
+    row = _row(refused, "value_changed")
+    assert row["index"] == 0 and row["key"] == {"id": "k1"}
+    assert _file(world) == before
+    # `claims[-1]` is k2, which carries no sub-key: the write goes through,
+    # and k1's sub-keys stay where they are.
+    done = _set(world, surface, "claims[-1]", {**k2, "value": "4"})
+    assert done["ok"], done
+    after = _file(world).decode()
+    assert 'value: "4"' in after or "value: '4'" in after
+    assert "outcome: verified" in after and "checked:" in after
+
+
+@pytest.mark.control(reason="these spellings parse to 0, which dev's guard already judged")
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize(
+    "path", ["claims[+0]", "claims[-0]", "claims[ 0 ]", "claims[0_0]", "claims[\u0660]"]
+)
+def test_every_spelling_of_an_index_the_parser_accepts_is_judged(make, surface, path):
+    """`parse_field_path` reads an index with `int()`, which also takes a sign,
+    padding, `_` and non-ASCII digits; the guard sees the same int the write
+    does, so each spelling of item 0 is judged."""
+    world = make(ONE_CLAIM)
+    before = _file(world)
+    (k1,) = _bounded_claims(world)
+    row = _row(_set(world, surface, path, {**k1, "value": "8"}), "value_changed")
+    assert row["index"] == 0
+    assert _file(world) == before
+
+
+@pytest.mark.control(reason="the write refuses an index past either end on dev too")
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("path", ["claims[1]", "claims[-2]", "claims[99]", "claims[-99]"])
+def test_an_index_past_either_end_is_refused_by_the_write(make, surface, path):
+    """An index outside the list names no item: the guard leaves it to the
+    write, which refuses it, so nothing is replaced and nothing dropped."""
+    world = make(ONE_CLAIM)
+    before = _file(world)
+    (k1,) = _bounded_claims(world)
+    refused = _set(world, surface, path, {**k1, "value": "8"})
+    assert refused["code"] == "VALIDATION_FAILED", refused
     assert _file(world) == before
 
 
