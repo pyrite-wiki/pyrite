@@ -316,7 +316,12 @@ def _as_column(key: str, value: Any) -> Any:
 
 
 def _read_sources(
-    sources: list[dict[str, Any]], entry_id: str, kb_name: str, row: dict[str, Any]
+    sources: list[dict[str, Any]],
+    entry_id: str,
+    kb_name: str,
+    row: dict[str, Any],
+    *,
+    split_verified: bool = False,
 ) -> list[dict[str, Any]]:
     """The file's sources in the shape a row returns them (``_get_entry_sources``).
 
@@ -327,6 +332,12 @@ def _read_sources(
     ``isoformat()`` for a timestamp whatever the file's spelling, #987), as
     the row's TEXT column holds it, so the comparison with the row holds for
     a space-spelled date too.
+
+    ``split_verified``: the KB declares ``sources[].verified`` split (#2569).
+    ``sources`` then carry the file's own ``verified`` only, the read leaves
+    the key out where the file has none (unknown, 3a.4; a ledger's value is
+    read under ``kb_meta``, never merged here), and the comparison with the
+    row, whose column holds the rebuilt value, leaves ``verified`` out.
     """
     indexed = row.get("sources") or []
     out = []
@@ -343,7 +354,10 @@ def _read_sources(
         }
         if shaped["verified"] is None:
             del shaped["verified"]  # unknown: left out of the item (3a.4)
-        if i < len(indexed) and {**indexed[i], "id": None} == shaped:
+        drop = {"id", "verified"} if split_verified else {"id"}
+        if i < len(indexed) and {k: v for k, v in indexed[i].items() if k not in drop} == {
+            k: v for k, v in shaped.items() if k not in drop
+        }:
             shaped["id"] = indexed[i].get("id")
         out.append(shaped)
     return out
@@ -677,22 +691,43 @@ class IndexManager:
         kb = self.config.get_kb(kb_name)
         return kb.path if kb is not None else file_path.parent
 
-    def _sources_with_split_verified(self, entry: Entry, kb_name: str) -> list[dict[str, Any]]:
-        """``entry``'s sources as stored, ``verified`` read from the rebuilt
-        meta where the KB declares ``sources[].verified`` (ADR-0055 3a.4,
-        #2569): the file's value if it has one, else a current ledger record's,
-        else None, which the ``verified`` column stores as NULL (unknown),
-        never 0. A KB that does not declare it gets ``to_dict()`` as before."""
-        out = [s.to_dict() for s in entry.sources]
+    def _split_verified_schema(self, entry: Entry, kb_name: str) -> Any:
+        """The KB's schema when it declares ``sources[].verified`` split for
+        ``entry``'s type, else None."""
         kb = self.config.get_kb(kb_name)
-        if kb is None or not out:
-            return out
+        if kb is None:
+            return None
         try:
             kb_schema = kb.kb_schema
         except Exception:
-            return out  # reported as a schema error elsewhere
+            return None  # reported as a schema error elsewhere
         spec = meta_spec_for(kb_schema, entry.entry_type)
         if spec is None or "verified" not in spec.item_subkeys.get("sources", ()):
+            return None
+        return kb_schema
+
+    def _declares_split_verified(self, entry: Entry, kb_name: str) -> bool:
+        return self._split_verified_schema(entry, kb_name) is not None
+
+    def _sources_with_split_verified(
+        self, entry: Entry, kb_name: str, *, rebuilt: bool = True
+    ) -> list[dict[str, Any]]:
+        """``entry``'s sources as stored, ``verified`` read from the rebuilt
+        meta where the KB declares ``sources[].verified`` (ADR-0055 3a.4,
+        #2569): the file's value if it has one, else (``rebuilt``) a current
+        ledger record's, else None, which the ``verified`` column stores as
+        NULL (unknown), never 0. A KB that does not declare it gets
+        ``to_dict()`` as before."""
+        out = [s.to_dict() for s in entry.sources]
+        kb_schema = self._split_verified_schema(entry, kb_name) if out else None
+        if kb_schema is None:
+            return out
+        if not rebuilt:
+            for shaped, source in zip(out, entry.sources, strict=True):
+                shaped["verified"] = source.verified
+            return out
+        kb = self.config.get_kb(kb_name)
+        if kb is None:
             return out
         meta = read_kb_meta(
             kb.path,
@@ -1197,7 +1232,16 @@ class IndexManager:
         # As _sync_tags stores them: falsy skipped, duplicates (by ==, so
         # ``1`` and ``true`` are one) dropped first-wins, names as TEXT.
         result["tags"] = [_one_text(t) for t in dict.fromkeys(t for t in data["tags"] if t)]
-        result["sources"] = _read_sources(data["sources"], entry.id, kb_name, row)
+        split_verified = self._declares_split_verified(entry, kb_name)
+        result["sources"] = _read_sources(
+            self._sources_with_split_verified(entry, kb_name, rebuilt=False)
+            if split_verified
+            else data["sources"],
+            entry.id,
+            kb_name,
+            row,
+            split_verified=split_verified,
+        )
         result["links"] = row.get("links", [])
         result["content_hash"] = content_hash
         for key in refused:

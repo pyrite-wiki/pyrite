@@ -81,7 +81,7 @@ def test_deleting_the_index_and_rebuilding_returns_the_same_meta(tmp_path):
 
 
 @pytest.mark.parametrize("surface", ["cli", "mcp", "rest"])
-def test_the_json_read_leaves_an_unknown_verified_out_of_the_item(tmp_path, surface):
+def test_the_json_read_shows_no_ledger_value_in_the_sources(tmp_path, surface):
     world, _ = _world(tmp_path, DECLARING)
     try:
         if surface == "cli":
@@ -96,7 +96,15 @@ def test_the_json_read_leaves_an_unknown_verified_out_of_the_item(tmp_path, surf
             got = world.client.get("/api/entries/river-survey", params={"kb": "kb"}).json()
     finally:
         world.close()
-    assert [s.get("verified", "absent") for s in got["sources"]] == [1, "absent", "absent"]
+    # The file says nothing of `verified`: the read's sources say nothing
+    # either. The ledger's value is meta, under `kb_meta`, never merged into
+    # the fields (#2569 "Reads"); the row id of an unchanged source is kept.
+    assert [s.get("verified", "absent") for s in got["sources"]] == ["absent"] * 3
+    assert all(s["id"] is not None for s in got["sources"])
+    assert got["kb_meta"]["fields"]["sources"][0] == {
+        "verified": True,
+        "verified_date": "2026-02-01",
+    }
     assert "sources[1].verified" in got["kb_meta"]["unknown"]
 
 
