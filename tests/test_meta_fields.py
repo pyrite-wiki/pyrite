@@ -389,6 +389,59 @@ def test_schema_validate_reports_meta_fields_on_the_cli(tmp_path):
     assert "2 errors, 1 warnings" in out
 
 
+@pytest.mark.parametrize("path", ["metadata", "metadata[].x", " metadata "])
+def test_the_custom_field_bag_is_not_a_declaration(path):
+    """N3 (delta read of 66ba8cf9): `metadata` is the bag every custom field
+    lives in, not a field; declaring it whole would strip every custom field
+    from every bounded read. A field in it is declared by name."""
+    schema = _schema([path])
+    assert meta_spec_for(schema, "claim_note") is None
+    (error,) = [f for f in meta_fields_findings(schema) if f["severity"] == "error"]
+    assert "`metadata` is the bag of custom fields" in error["message"]
+    assert meta_spec_for(_schema(["metadata.review.agent_note"]), "claim_note") is not None
+
+
+@pytest.mark.parametrize("path", ["claims[abc].outcome", "claims[1.5].outcome", "claims[x]"])
+def test_a_bracket_that_is_not_an_index_cannot_be_read(path):
+    """N4: `[abc]` is not an index, so the path is unreadable, not "one item"."""
+    (error,) = [f for f in meta_fields_findings(_schema([path])) if f["severity"] == "error"]
+    assert f"cannot read the path `{path}`" in error["message"]
+
+
+@pytest.mark.parametrize(
+    "path", ["claims[0].outcome", "claims[ -1 ].outcome", "claims[+0].outcome"]
+)
+def test_an_index_in_any_spelling_names_one_item(path):
+    (error,) = [f for f in meta_fields_findings(_schema([path])) if f["severity"] == "error"]
+    assert "names one item, not every item" in error["message"]
+
+
+class _LateRegistry:
+    def __init__(self) -> None:
+        self.fields: dict = {}
+        self.names: list[str] = []
+
+    def get_all_field_schemas(self) -> dict:
+        return self.fields
+
+    def list_plugins(self) -> list[str]:
+        return list(self.names)
+
+
+def test_a_plugin_registered_after_the_first_read_is_seen(monkeypatch):
+    """N6: the cached declaration is keyed on the registered plugins, so a
+    plugin that makes `findings` a list after the first read turns
+    `findings.note` into the refusal it is for a list."""
+    reg = _LateRegistry()
+    monkeypatch.setattr("pyrite.plugins.get_registry", lambda: reg)
+    schema = _schema(["findings.note"])
+    first = meta_spec_for(schema, "claim_note")
+    assert first is not None and first.map_subkeys == {"findings": ("note",)}
+    reg.fields = {"claim_note": {"findings": {"type": "list"}}}
+    reg.names = ["late"]
+    assert meta_spec_for(schema, "claim_note") is None
+
+
 @pytest.mark.parametrize("path", ["review.agent.note", "claims[].a.b", "review[].x[].y"])
 def test_a_nested_declaration_is_refused(path):
     """The enumeration (#2601): a declaration is a whole field, `list[].key` or

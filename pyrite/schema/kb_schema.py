@@ -101,6 +101,11 @@ class KBSchema:
     #: Top-level ``meta_fields`` as written (#2568): only ``defaults`` means
     #: anything, and it is defined from 0.28 (#2569). ``None`` when absent.
     meta_fields: Any = None
+    #: ``meta_fields.meta_spec_for``'s answers, keyed by type and the
+    #: registered plugins (#2568): runtime state, not kb.yaml.
+    _meta_spec_cache: dict[Any, Any] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @classmethod
     def from_yaml(cls, path: Path) -> "KBSchema":

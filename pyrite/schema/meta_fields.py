@@ -346,7 +346,15 @@ def _parse(
     if not isinstance(raw, str) or not raw.strip():
         return None, f"`{raw!r}` is not a field path"
     path = raw.strip()
-    if _INDEX.search(path):
+    indexes = _INDEX.findall(path)
+    if indexes:
+        try:
+            # The write's own reading of an index (``int()``): `[ -1 ]` and
+            # `[+0]` are indexes, `[abc]` is not and the path cannot be read.
+            for bracket in indexes:
+                int(bracket[1:-1])
+        except ValueError:
+            return None, f"cannot read the path `{path}`"
         spelled = _INDEX.sub("[]", path)
         return None, (f"`{path}` names one item, not every item: declare it as `{spelled}`")
     marked = path.replace("[]", "[0]")
@@ -357,6 +365,12 @@ def _parse(
     segs: list[Any] = [_EACH if isinstance(s, int) else s for s in parsed]
     if segs[0] == "metadata" and len(segs) > 1 and isinstance(segs[1], str):
         segs = segs[1:]
+    elif segs[0] == "metadata":
+        # N3 (#2601): declared whole, it would strip every custom field.
+        return None, (
+            f"`{path}` cannot be declared meta: `metadata` is the bag of custom fields, "
+            "not a field; declare the field inside it (`metadata.<field>` or `<field>`)"
+        )
     name = aliases.get(segs[0], segs[0])
     rest = segs[1:]
     shown = f"`{path}`"
@@ -514,11 +528,22 @@ def meta_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | Non
         return None
     # N7 (#2601): a read across many rows asks once per type, not per row.
     # The cache lives on the schema object, so a re-read kb.yaml (a new
-    # KBSchema) starts afresh.
-    cache = kb_schema.__dict__.setdefault("_meta_spec_cache", {})
-    if entry_type not in cache:
-        cache[entry_type] = _resolve(kb_schema, entry_type, raw).spec
-    return cast("MetaSpec | None", cache[entry_type])
+    # KBSchema) starts afresh; it is keyed on the registered plugins too,
+    # since a plugin's field types decide whether `f.k` names a list (N6).
+    key = (entry_type, _plugin_names())
+    cache = kb_schema._meta_spec_cache
+    if key not in cache:
+        cache[key] = _resolve(kb_schema, entry_type, raw).spec
+    return cast("MetaSpec | None", cache[key])
+
+
+def _plugin_names() -> tuple[str, ...]:
+    try:
+        from ..plugins import get_registry
+
+        return tuple(get_registry().list_plugins())
+    except Exception:
+        return ()
 
 
 def meta_fields_findings(kb_schema: KBSchema) -> list[dict[str, str]]:

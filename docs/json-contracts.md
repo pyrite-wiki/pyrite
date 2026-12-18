@@ -2673,7 +2673,10 @@ if it is on that field's split list (`sources[]`: `verified`, `verified_date`,
 `verified_by`, `archive_url`, `confidence`; `claims[]`: `outcome`, `checked`,
 `read`, `found_by`, `verified_by`; every other never-meta field: none). An
 index (`sources[0].verified`, `claims[-1].outcome`, `claims[ 0 ].outcome`) or a
-missing `[]` (`claims.outcome`) is refused with the `[]` spelling. Checks run on
+missing `[]` (`claims.outcome`) is refused with the `[]` spelling; a bracket
+that is not an index (`claims[abc].outcome`) cannot be read. `metadata` itself
+(whole, or `metadata[].x`) is refused: it is the bag of custom fields, so
+declare the field inside it (`metadata.review` or `review`). Checks run on
 the canonical key (`metadata.status`, or an alias of `title`, is `status` or
 `title`). A refused declaration is an error in `pyrite schema validate`
 (`schema_meta_fields`) and is ignored everywhere else. `x.y` on a field the
