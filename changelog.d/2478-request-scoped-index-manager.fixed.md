@@ -1,0 +1,1 @@
+Bind FastAPI's `get_index_mgr` dependency to the per-request `PyriteDB` handle and wrap server startup database calls (`merge_registered_kbs`, `seed_from_config`, `_drain_embed_queue_on_startup`, `_scrub_workspace_remotes`) in `request_handle()`, stopping pooled SQLAlchemy connection leaks on `GET /api/stats`, `POST /api/index/sync`, and app startup (#2478).
