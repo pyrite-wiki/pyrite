@@ -740,6 +740,34 @@ class BaseBackend(ABC):
         result["links"] = self._get_entry_links(entry_id, kb_name)
         return result
 
+    def entry_ids_folding_like(self, entry_id: str, kb_name: str) -> list[str]:
+        """The live ids of ``kb_name`` equal to ``entry_id`` after Unicode case
+        folding, ``entry_id`` itself included when live (ADR-0055 3.2, #2569).
+
+        SQL narrows the rows to ASCII ids whose ASCII ``lower()`` is the id's
+        lower or casefold form, plus every id with a non-ASCII character (the
+        databases' ``lower()`` cannot fold those); Python's ``casefold``
+        decides. So "kelvin" finds "\u212aelvin" and "strasse" finds "STRAßE"."""
+        from sqlalchemy import LargeBinary, cast, func, or_
+
+        if self._session.get_bind().dialect.name == "postgresql":
+            non_ascii = func.octet_length(Entry.id) != func.char_length(Entry.id)
+        else:
+            non_ascii = func.length(cast(Entry.id, LargeBinary)) != func.length(Entry.id)
+        rows = (
+            self._session.query(Entry.id)
+            .filter(
+                Entry.kb_name == kb_name,
+                or_(
+                    func.lower(Entry.id).in_({entry_id.lower(), entry_id.casefold()}),
+                    non_ascii,
+                ),
+            )
+            .all()
+        )
+        folded = entry_id.casefold()
+        return sorted(row_id for (row_id,) in rows if row_id.casefold() == folded)
+
     def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
         """Batch-get multiple entries by (entry_id, kb_name) pairs."""
         if not ids:

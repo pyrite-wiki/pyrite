@@ -698,14 +698,19 @@ def read_kb_meta(
     kb_schema: Any,
     entry: Any,
     *,
-    live_entry: Callable[[str], bool],
+    ids_folding_like: Callable[[str], Iterable[str]],
 ) -> dict[str, Any] | None:
     """``kb_meta`` for ``entry``: its ledger read and rebuilt under its type's
     declaration, or None when the type has not opted in (decision 29: the
     read is today's). Never writes. Never refuses: an absent ledger, an
     unknown layout version, a ledger shared by case or one that cannot be
     read gives an empty rebuild whose ``ledger`` says why, and every declared
-    split sub-key the file lacks reads as ``unknown`` (3a.4)."""
+    split sub-key the file lacks reads as ``unknown`` (3a.4).
+
+    ``ids_folding_like(id)`` gives the live ids equal to ``id`` after case
+    folding (the index's answer). "Shared by case" is decided from those live
+    ids, never from the names on disk: on a case-insensitive disk two such
+    ids can only ever have one ledger file (3.2)."""
     spec = meta_spec_for(kb_schema, entry.entry_type)
     if spec is None:
         return None
@@ -721,21 +726,19 @@ def read_kb_meta(
             reason="unknown_meta_format_version",
             meta_format_version=kb_schema.meta_format_version,
         )
-    names = ledger_names_in(kb_root)
-    if names is None or name not in names:
-        return empty(reason="absent")
-    folded = name.casefold()
+    key = ledger_key(entry.id)
     sharing = sorted(
-        decoded.entry_id
-        for other in names
-        if other != name
-        and other.casefold() == folded
-        and (decoded := read_ledger_name(other)).kind == "direct"
-        and decoded.entry_id is not None
-        and live_entry(decoded.entry_id)
+        other
+        for other in ids_folding_like(entry.id)
+        if other != entry.id and ledger_key(other) == key
     )
     if sharing:
         return empty(reason="shared_by_case", **{"with": sharing})
+    # The exact name, from the listing: a case-insensitive open would read a
+    # file named in another case as this entry's on one disk and not another.
+    names = ledger_names_in(kb_root)
+    if names is None or name not in names:
+        return empty(reason="absent")
     text = read_ledger(kb_root, name)
     if text is None:
         return empty(reason="unreadable")

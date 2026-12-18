@@ -135,6 +135,10 @@ class CRUDMixin:
         """Get a single entry with all metadata."""
         return self._backend.get_entry(entry_id, kb_name)
 
+    def entry_ids_folding_like(self, entry_id: str, kb_name: str) -> list[str]:
+        """Live ids of ``kb_name`` that equal ``entry_id`` after case folding."""
+        return self._backend.entry_ids_folding_like(entry_id, kb_name)
+
     def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
         """Batch-get multiple entries by (entry_id, kb_name) pairs."""
         return self._backend.get_entries(ids)

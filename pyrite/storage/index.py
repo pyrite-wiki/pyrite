@@ -729,7 +729,7 @@ class IndexManager:
                 kb.path,
                 kb_schema,
                 entry,
-                live_entry=lambda other: self.db.get_entry(other, kb_name) is not None,
+                ids_folding_like=lambda i: self.db.entry_ids_folding_like(i, kb_name),
             )
             attached = ((meta or {}).get("fields") or {}).get("sources") or []
         for i, (shaped, source) in enumerate(zip(out, entry.sources, strict=True)):
