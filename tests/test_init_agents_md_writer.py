@@ -445,3 +445,20 @@ def test_init_agents_md_refused_for_non_software_template_or_schema_file(
 def test_docs_agent_instructions_documents_agents_md_flag():
     text = HOWTO.read_text(encoding="utf-8")
     assert "--agents-md" in text
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ({"kb_type": "software"}, True),
+        ({"types": {"adr": {}, "backlog_item": {}, "component": {}, "extra": {}}}, True),
+        ({"types": {"adr": {}, "backlog_item": {}}}, False),
+        ({"types": ["adr", "backlog_item", "component"]}, False),
+        ({"kb_type": "generic"}, False),
+        ({}, False),
+    ],
+)
+def test_is_software_kb_yaml_recognises_kb_type_and_the_types_fallback(data, expected):
+    from pyrite.cli.init_command import _is_software_kb_yaml
+
+    assert _is_software_kb_yaml(data) is expected
