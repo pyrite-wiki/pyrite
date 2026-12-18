@@ -252,6 +252,29 @@ def test_item_match_hash_leaves_out_the_declared_sub_keys_too():
     assert item_match_hash(claim, spec.item_match_keys("claims")) == value_hash("claims", claim)
 
 
+def test_value_hash_leaves_out_only_the_closed_split_lists():
+    """ADR-0055 3.2 and recorded decision 23: the keys `value_hash` leaves
+    out are fixed by the contract, never by `kb.yaml` (maintainer decision on
+    #2601, 2026-12-18). A declared sub-key of a field with no split list is
+    part of its value_hash. (From the parallel round-3 push d2cbf43.)"""
+    assert value_hash("review", {"score": 3, "agent_note": "x"}) != value_hash(
+        "review", {"score": 3}
+    )
+    with pytest.raises(TypeError):
+        value_hash("claims", {"id": "k1"}, ("outcome",))  # type: ignore[call-arg]  # no override
+
+
+def test_the_write_back_match_has_its_own_name():
+    """The write-back comparison leaves the declared sub-keys out too: that
+    is `item_match_hash`, never published as `value_hash`."""
+    assert item_match_hash({"score": 3, "agent_note": "x"}, ("agent_note",)) == (
+        item_match_hash({"score": 3}, ("agent_note",))
+    )
+    assert item_match_hash({"id": "k1", "value": "7"}, ()) == value_hash(
+        "revision_log", {"id": "k1", "value": "7"}
+    )
+
+
 def test_canonical_json_keeps_non_split_keys():
     assert canonical_json({"b": 1, "a": [True, None]}) == '{"a":[true,null],"b":1}'
 
