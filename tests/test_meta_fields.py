@@ -3,9 +3,13 @@
 The never-meta and split lists come from `conformance/meta-lists.json`, the
 one machine-readable copy (ADR-0055 3a.3); the code's lists are pinned
 against it here, never against the ADR's Markdown. The `value_hash` vectors
-under `conformance/meta/hash/` carry hand-written canonical JSON; their
-hashes are `hashlib` over that text, so a vector checks the code, not the
-other way round.
+below carry hand-written canonical JSON, and the expected hash is `hashlib`
+over that text, so a case checks the code, not the other way round.
+
+These cases are this PR's unit tests of `value_hash` behaviour, not a second
+copy of the conformance vectors: #2597 owns `conformance/meta/hash/` (one
+file per vector). TODO(#2568): once #2597 is on `dev`, merge it and run
+`value_hash` against `conformance/meta/hash/*.json` too.
 """
 
 from __future__ import annotations
@@ -31,7 +35,6 @@ from pyrite.utils.yaml import load_yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 LISTS = json.loads((ROOT / "conformance" / "meta-lists.json").read_text("utf-8"))
-VECTORS = json.loads((ROOT / "conformance" / "meta" / "hash" / "vectors.json").read_text("utf-8"))
 
 
 # --- the lists ---------------------------------------------------------------
@@ -51,12 +54,94 @@ def test_every_split_list_field_is_never_meta():
 
 # --- value_hash --------------------------------------------------------------
 
-HASHABLE = [c for c in VECTORS["cases"] if "error" not in c]
-REFUSED = [c for c in VECTORS["cases"] if "error" in c]
+#: ``(name, field, yaml, canonical JSON written by hand)``.
+HASHABLE = [
+    ("int-leading-zero", "claims", "id: k1\nvalue: 012\n", '{"id":"k1","value":12}'),
+    ("int-octal-hex", "claims", "id: k1\na: 0o7\nb: 0x1F\n", '{"a":7,"b":31,"id":"k1"}'),
+    ("float-exponent", "claims", "id: k1\nvalue: 1e3\n", '{"id":"k1","value":1000}'),
+    ("float-integral", "claims", "id: k1\nvalue: 1.0\n", '{"id":"k1","value":1}'),
+    ("float-negative-zero", "claims", "id: k1\nvalue: -0.0\n", '{"id":"k1","value":0}'),
+    (
+        "float-fraction",
+        "claims",
+        "id: k1\na: 0.1\nb: 1.5e-7\nc: 1e21\n",
+        '{"a":0.1,"b":1.5e-7,"c":1e+21,"id":"k1"}',
+    ),
+    ("yes-is-a-string", "claims", "id: k1\nvalue: yes\n", '{"id":"k1","value":"yes"}'),
+    (
+        "booleans-and-null",
+        "claims",
+        "id: k1\na: true\nb: false\nc: ~\nd:\n",
+        '{"a":true,"b":false,"c":null,"d":null,"id":"k1"}',
+    ),
+    ("date", "claims", "id: k1\nwhen: 2026-12-01\n", '{"id":"k1","when":"2026-12-01"}'),
+    (
+        "quoted-date-hashes-as-the-date",
+        "claims",
+        'id: k1\nwhen: "2026-12-01"\n',
+        '{"id":"k1","when":"2026-12-01"}',
+    ),
+    (
+        "datetime-with-offset-is-utc",
+        "claims",
+        "id: k1\nat: 2026-12-01T10:00:00.500+02:00\n",
+        '{"at":"2026-12-01T08:00:00.5Z","id":"k1"}',
+    ),
+    (
+        "utf16-key-order",
+        "claims",
+        'id: k1\n"\\uE000": a\n"\\U0001F600": b\n',
+        '{"id":"k1","😀":"b","\ue000":"a"}',
+    ),
+    (
+        "string-escapes",
+        "claims",
+        'id: k1\nvalue: "a\\"b\\\\c\\nd\\u0001"\n',
+        '{"id":"k1","value":"a\\"b\\\\c\\nd\\u0001"}',
+    ),
+    (
+        "nested",
+        "claims",
+        "id: k1\nvalue: {z: [1, two], a: null}\n",
+        '{"id":"k1","value":{"a":null,"z":[1,"two"]}}',
+    ),
+    (
+        "claim-split-keys-left-out",
+        "claims",
+        'id: k1\ntype: number\nvalue: "7"\noutcome: verified\nchecked: "2026-12-01"\nread: true\nfound_by: a\nverified_by: b\n',
+        '{"id":"k1","type":"number","value":"7"}',
+    ),
+    (
+        "claim-without-split-keys",
+        "claims",
+        'id: k1\ntype: number\nvalue: "7"\n',
+        '{"id":"k1","type":"number","value":"7"}',
+    ),
+    (
+        "source-split-keys-left-out",
+        "sources",
+        "url: https://example.org/a\ntitle: A\nverified: true\nverified_date: 2026-12-01\nverified_by: b\narchive_url: https://archive.example/a\nconfidence: high\n",
+        '{"title":"A","url":"https://example.org/a"}',
+    ),
+]
+
+#: ``(name, field, yaml, reason)``: no canonical JSON.
+REFUSED = [
+    ("refused-inf", "claims", "id: k1\nvalue: .inf\n", "non_finite"),
+    ("refused-nan", "claims", "id: k1\nvalue: .nan\n", "non_finite"),
+    ("refused-big-int", "claims", "id: k1\nvalue: 9007199254740992\n", "integer_out_of_range"),
+    (
+        "refused-naive-datetime",
+        "claims",
+        "id: k1\nat: 2026-12-01T10:00:00\n",
+        "datetime_without_offset",
+    ),
+    ("refused-non-string-key", "claims", "id: k1\nvalue: {1: x}\n", "non_string_key"),
+]
 
 
-def test_vectors_cover_the_issue_cases():
-    names = {c["name"] for c in VECTORS["cases"]}
+def test_cases_cover_the_issue_cases():
+    names = {c[0] for c in HASHABLE + REFUSED}
     for needed in (
         "int-leading-zero",
         "float-exponent",
@@ -71,30 +156,40 @@ def test_vectors_cover_the_issue_cases():
         assert needed in names
 
 
-@pytest.mark.parametrize("case", HASHABLE, ids=[c["name"] for c in HASHABLE])
-def test_vector_hash(case):
-    item = load_yaml(case["yaml"])
-    # The file's own hash is hashlib over its hand-written canonical text.
-    assert (
-        case["value_hash"]
-        == "sha256:" + hashlib.sha256(case["canonical"].encode("utf-8")).hexdigest()
-    )
-    assert value_hash(case["field"], item) == case["value_hash"]
+@pytest.mark.parametrize(
+    ("name", "field", "text", "canonical"), HASHABLE, ids=[c[0] for c in HASHABLE]
+)
+def test_value_hash_is_sha256_of_the_hand_written_canonical_json(name, field, text, canonical):
+    item = load_yaml(text)
+    want = "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    assert value_hash(field, item) == want
+    assert unhashable_reason(item) is None
 
 
-@pytest.mark.parametrize("case", REFUSED, ids=[c["name"] for c in REFUSED])
-def test_vector_refused(case):
-    item = load_yaml(case["yaml"])
+@pytest.mark.parametrize(("name", "field", "text", "reason"), REFUSED, ids=[c[0] for c in REFUSED])
+def test_value_hash_refuses_a_value_with_no_canonical_json(name, field, text, reason):
+    item = load_yaml(text)
     with pytest.raises(UnhashableValueError) as info:
-        value_hash(case["field"], item)
-    assert info.value.reason == case["error"]
+        value_hash(field, item)
+    assert info.value.reason == reason
     # The write path's check names the same reason without raising.
-    assert unhashable_reason(item) == case["error"]
+    assert unhashable_reason(item) == reason
 
 
-@pytest.mark.parametrize("case", HASHABLE, ids=[c["name"] for c in HASHABLE])
-def test_hashable_vectors_have_no_reason(case):
-    assert unhashable_reason(load_yaml(case["yaml"])) is None
+def test_a_lone_surrogate_is_refused_not_raised():
+    """N4: JCS writes UTF-8; a lone surrogate has none, so it is a refusal."""
+    for item in ({"id": "k1", "value": "\ud800"}, {"id": "k1", "\ud800": "x"}):
+        with pytest.raises(UnhashableValueError) as info:
+            value_hash("claims", item)
+        assert info.value.reason == "invalid_string"
+        assert unhashable_reason(item) == "invalid_string"
+
+
+def test_a_duplicate_key_never_reaches_the_hash():
+    """ADR-0055 3.2 refuses a duplicate key: the YAML loader refuses the whole
+    file first, so no value with one is ever read, hashed or written back."""
+    with pytest.raises(Exception, match="Invalid YAML"):
+        load_yaml("id: k1\nid: k2\n")
 
 
 def test_split_keys_do_not_change_the_hash():
@@ -180,7 +275,12 @@ def test_a_sub_key_off_the_split_list_is_refused(path):
 
 @pytest.mark.parametrize(
     ("path", "spelling"),
-    [("sources[0].verified", "sources[].verified"), ("claims.outcome", "claims[].outcome")],
+    [
+        ("sources[0].verified", "sources[].verified"),
+        ("claims.outcome", "claims[].outcome"),
+        ("claims[-1].outcome", "claims[].outcome"),
+        ("claims[ 0 ].outcome", "claims[].outcome"),
+    ],
 )
 def test_an_index_or_a_missing_brackets_is_refused_with_the_bracket_spelling(path, spelling):
     schema = _schema([path])
@@ -200,3 +300,64 @@ def test_a_declaration_that_is_not_a_list_is_reported():
     schema = _schema("revision_log")
     assert meta_spec_for(schema, "claim_note") is None
     assert any(f["severity"] == "error" for f in meta_fields_findings(schema))
+
+
+def test_a_mapping_sub_key_on_an_undeclared_field_is_reported():
+    """N5: `checks.score` on a field the type does not declare is read per entry."""
+    schema = _schema(["checks.score"])
+    spec = meta_spec_for(schema, "claim_note")
+    assert spec is not None and spec.map_subkeys == {"checks": ("score",)}
+    (warning,) = [f for f in meta_fields_findings(schema) if f["severity"] == "warning"]
+    assert "`checks.score`" in warning["message"] and "`checks[].score`" in warning["message"]
+    declared = _schema(["checks.score"], fields={"checks": {"type": "object"}})
+    assert not meta_fields_findings(declared)
+
+
+# --- `pyrite schema validate`, through its own surface (S8) ----------------------
+
+
+def test_schema_validate_reports_meta_fields_on_the_cli(tmp_path):
+    from pyrite.config import KBConfig
+    from tests._world import build_world
+
+    kb = tmp_path / "claims"
+    kb.mkdir()
+    (kb / "kb.yaml").write_text(
+        "name: claims\n"
+        "meta_fields: defaults\n"
+        "types:\n"
+        "  claim_note:\n"
+        "    meta_fields:\n"
+        "    - title\n"
+        "    - claims[0].outcome\n"
+        "    - claims[].outcome\n"
+    )
+    (kb / "c1.md").write_text("---\nid: c1\ntype: claim_note\ntitle: C\n---\nBody.\n")
+    world = build_world(tmp_path, kbs=[KBConfig(name="claims", path=kb)])
+    try:
+        result = world.cli("schema", "validate", "-k", "claims")
+    finally:
+        world.close()
+    out = " ".join(result.output.split())
+    assert result.exit_code == 1, result.output
+    assert "[schema_meta_fields]" in out
+    assert "`title` cannot be declared meta" in out
+    assert "declare it as `claims[].outcome`" in out
+    assert "`defaults` is defined from 0.28" in out
+    assert "2 errors, 1 warnings" in out
+
+
+@pytest.mark.parametrize("path", ["review.agent.note", "claims[].a.b", "review[].x[].y"])
+def test_a_nested_declaration_is_refused(path):
+    """The enumeration (#2601): a declaration is a whole field, `list[].key` or
+    `mapping.key`; anything deeper is refused, so nothing deeper is stripped."""
+    schema = _schema([path])
+    assert meta_spec_for(schema, "claim_note") is None
+    (error,) = [f for f in meta_fields_findings(schema) if f["severity"] == "error"]
+    assert path in error["message"]
+
+
+def test_a_mapping_sub_key_is_read():
+    spec = meta_spec_for(_schema(["review.agent_note"]), "claim_note")
+    assert spec is not None and spec.map_subkeys == {"review": ("agent_note",)}
+    assert spec.map_split_keys("review") == ("agent_note",)

@@ -947,7 +947,6 @@
     "mcp": {
       "error": "characterization message for MetaItemUnmatchedError",
       "error_code": "META_ITEM_UNMATCHED",
-      "legacy_error_code": "VALIDATION_FAILED",
       "retryable": false
     },
     "rest": {

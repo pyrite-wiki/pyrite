@@ -322,12 +322,12 @@ triggers a new finding, is still refused (ADR-0042 decision 8).
 
 ## 6. Declared meta (`meta_fields`)
 
-A KB can declare which fields, and which keys of a list's items, are meta: a
-record of how the content was checked, not the content. A bounded MCP read
-(`kb_get`, `kb_batch_read`, `kb_list_entries`, `kb_recent`, `kb_search` and
-the entry resources) leaves them out and names each under `omitted`. Write
-the list as a block list; `[]` inside a flow list (`[claims[].outcome]`) is
-not valid YAML:
+A KB can declare which fields, which keys of a list's items, and which keys of
+a mapping are meta: a record of how the content was checked, not the content.
+A bounded MCP read (`kb_get`, `kb_batch_read`, `kb_list_entries`, `kb_recent`,
+`kb_search` and the entry resources) leaves them out and names each under
+`omitted`. Write the list as a block list; `[]` inside a flow list
+(`[claims[].outcome]`) is not valid YAML:
 
 ```yaml
 types:
@@ -336,14 +336,19 @@ types:
       - revision_log
       - claims[].outcome
       - claims[].checked
+      - review.agent_note
 ```
 
 A KB with no `meta_fields` reads and writes exactly as before. Writing back
-what a bounded read gave you never drops a declared key: an item whose value
-is unchanged keeps its keys; a changed item, an item you left out, or a
-record key that matches twice is refused with `META_ITEM_UNMATCHED`, whose
-`suggestion` names the next command (`--remove 'claims="c1"'`, for one). The
-rule, the keys of `remove`'s result and the value hash are in
+what a bounded read gave you never drops a declared key. Sending a list, one
+item by path (`-f 'claims[0]={...}'`) or a mapping (`-f 'review={...}'`) back
+unchanged keeps its keys. A changed item or mapping, an item you left out, or
+a record key that matches twice is refused with `META_ITEM_UNMATCHED`, whose
+`suggestion` names the next command (`--remove 'claims={"id": "k1"}'`, for
+one). Setting one key by path (`-f 'claims[0].value=8'`, `-f 'review.score=4'`)
+and `--unset` are not judged: the first keeps the declared keys, the second is
+your explicit removal. The rule, the keys of `remove`'s result and the value
+hash are in
 [Declared meta](json-contracts.md#declared-meta-omitted-and-writing-it-back).
 
 ## Not covered here

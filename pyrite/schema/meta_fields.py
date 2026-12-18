@@ -249,7 +249,9 @@ def unhashable_reason(value: Any) -> str | None:
     """Why ``value`` has no canonical JSON (an :class:`UnhashableValueError`
     reason), or ``None`` when it has one. A check, never a raise: the write
     path asks it before it hashes."""
-    if value is None or isinstance(value, bool | str):
+    if isinstance(value, str):
+        return None if _valid_text(value) else "invalid_string"
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int):
         return "integer_out_of_range" if abs(value) > _MAX_SAFE else None
@@ -292,6 +294,17 @@ def _list_fields(kb_schema: KBSchema, entry_type: str) -> set[str]:
     # type_fields guards its own plugin-registry call.
     declared = kb_schema.type_fields(entry_type)
     return {name for name, fs in declared.items() if fs.field_type in LIST_FIELD_TYPES}
+
+
+def _known_fields(kb_schema: KBSchema, entry_type: str) -> set[str]:
+    """Every field the type names: its model's own and its declared ones."""
+    import dataclasses
+
+    from ..models.core_types import get_entry_class
+
+    cls = get_entry_class(entry_type)
+    own = {f.name for f in dataclasses.fields(cls)} if dataclasses.is_dataclass(cls) else set()
+    return own | set(kb_schema.type_fields(entry_type))
 
 
 def _split_list_text(field_name: str) -> str:
@@ -398,6 +411,7 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
         return _Resolved(None, findings)
     aliases = _aliases(kb_schema, type_name)
     lists = _list_fields(kb_schema, type_name)
+    known: set[str] | None = None
     whole: list[str] = []
     items: dict[str, list[str]] = {}
     maps: dict[str, list[str]] = {}
@@ -419,6 +433,18 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
             maps.setdefault(name, [])
             if kind not in maps[name]:
                 maps[name].append(kind)
+            if known is None:
+                known = _known_fields(kb_schema, type_name)
+            if name not in known:
+                # N5 (#2601): nothing says whether `name` is a mapping, so it
+                # is read per entry; where it holds a list, nothing is left out.
+                add(
+                    f"`{declaration}`: `{name}` is not a field this type declares, so "
+                    "whether it is a mapping is read per entry: where it holds a list, "
+                    f"nothing is left out (declare a list's key as `{name}[].{kind}`, or "
+                    f"declare `{name}` in `fields`)",
+                    "warning",
+                )
     for name in whole:
         items.pop(name, None)
         maps.pop(name, None)
@@ -466,7 +492,13 @@ def meta_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | Non
                 entry_type,
             )
         return None
-    return _resolve(kb_schema, entry_type, raw).spec
+    # N7 (#2601): a read across many rows asks once per type, not per row.
+    # The cache lives on the schema object, so a re-read kb.yaml (a new
+    # KBSchema) starts afresh.
+    cache = kb_schema.__dict__.setdefault("_meta_spec_cache", {})
+    if entry_type not in cache:
+        cache[entry_type] = _resolve(kb_schema, entry_type, raw).spec
+    return cast("MetaSpec | None", cache[entry_type])
 
 
 def meta_fields_findings(kb_schema: KBSchema) -> list[dict[str, str]]:

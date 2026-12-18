@@ -109,7 +109,7 @@ from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
 from .hook_runner import HookRunner
 from .importance_reading import attach_importance_warnings, refused_importance_message
-from .meta_reads import OMITTED_KEY
+from .meta_reads import OMITTED_KEY, is_omitted_echo
 from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
 
@@ -2565,11 +2565,13 @@ class KBService:
         kb_config = self.config.get_kb(kb_name) if entry_type else None
         managed = self._field_sets(entry_type, kb_config)[2] if entry_type else _MANAGED_FIELDS
         not_written = managed | _TIMESTAMP_FIELDS | _INDEX_ONLY_KEYS
-        if entry_type and self._meta_spec(kb_config, entry_type) is not None:
+        spec = self._meta_spec(kb_config, entry_type) if entry_type else None
+        if spec is not None and is_omitted_echo(fields.get(OMITTED_KEY), spec):
             # A bounded read's `omitted` (#2568) is read transport: on a type
-            # that declares meta_fields it is set aside like `derived`. On
-            # every other type the key is what it was, a custom field
-            # (ADR-0055 recorded decision 29).
+            # that declares meta_fields, a value only a read could have
+            # written (names of its declarations) is set aside like `derived`.
+            # Any other value, and the key on every other type, is what it
+            # was, a custom field (ADR-0055 recorded decision 29; N3, #2601).
             not_written = not_written | {OMITTED_KEY}
         reading = row if row and not _READ_RESULT_MARKERS.isdisjoint(fields) else {}
         updates: dict[str, Any] = {}

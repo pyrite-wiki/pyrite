@@ -200,6 +200,8 @@ _NEW_IN_THIS_THEME = frozenset(
         "KBUnreadableError",
         # ADR-0044 §1 (2026-10-20): a refusal no surface raised before.
         "LandingRefusedError",
+        # #2568 (ADR-0055 3a.12): META_ITEM_UNMATCHED has no pre-ADR-0037 code.
+        "MetaItemUnmatchedError",
     }
 )
 
@@ -1189,7 +1191,15 @@ class PyriteMCPServer:
         """Every bounded read's records without the meta their KB declares
         (#2568, ADR-0055 3a.8), each omission named under ``omitted``. A KB
         that declares no ``meta_fields`` gets its records back unchanged."""
-        return [omit_declared_meta(r, self._kb_schema_of, fields) for r in records]
+        # One schema read per KB per call, not per row (N7, #2601).
+        schemas: dict[str, Any] = {}
+
+        def schema_of(kb_name: str) -> Any:
+            if kb_name not in schemas:
+                schemas[kb_name] = self._kb_schema_of(kb_name)
+            return schemas[kb_name]
+
+        return [omit_declared_meta(r, schema_of, fields) for r in records]
 
     def _kb_get(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None

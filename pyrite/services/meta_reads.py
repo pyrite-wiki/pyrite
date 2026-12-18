@@ -106,6 +106,19 @@ def shape(record: dict[str, Any], spec: MetaSpec, asked: Iterable[str] = ()) -> 
     return out
 
 
+def is_omitted_echo(value: Any, spec: MetaSpec) -> bool:
+    """Whether ``value`` is an ``omitted`` a bounded read of a type with
+    ``spec`` could have written: a non-empty list of the names :func:`shape`
+    gives. Only such a value is read transport; any other is the caller's
+    content for a field of that name (N3, #2601)."""
+    if not isinstance(value, list) or not value:
+        return False
+    names = set(spec.whole)
+    names |= {f"{f}[].{s}" for f, subs in spec.item_subkeys.items() for s in subs}
+    names |= {f"{f}.{s}" for f, subs in spec.map_subkeys.items() for s in subs}
+    return all(isinstance(v, str) and v in names for v in value)
+
+
 def omit_declared_meta(
     record: dict[str, Any],
     schema_for: Callable[[str], Any],

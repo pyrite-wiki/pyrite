@@ -267,3 +267,15 @@ def test_a_bounded_read_sent_back_writes_nothing(world, surface):
         resp = world.client.put("/api/entries/c1", json=body)
         assert resp.status_code == 200, resp.text
     assert _bytes(world) == before
+
+
+def test_an_omitted_value_no_read_could_write_is_the_callers_content(world):
+    """N3 (#2601): on an opted-in type, only an `omitted` that names the type's
+    own declarations is read transport; any other value is a field the caller
+    writes, as on every other type."""
+    out = world.mcp()._dispatch_tool(
+        "kb_update", {"kb_name": "claims", "entry_id": "c1", "omitted": ["the appendix"]}
+    )
+    assert out.get("updated"), out
+    assert "omitted" not in out.get("ignored", [])
+    assert "omitted:\n- the appendix" in _bytes(world).decode()
