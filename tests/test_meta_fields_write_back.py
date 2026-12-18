@@ -853,3 +853,14 @@ def test_value_changed_second_way_remove_then_append_ends_in_success(make, surfa
     text = _file(world).decode()
     assert 'value: "8"' in text and "outcome" not in text and "k2" in text
     _no_ledger(world)
+
+
+def test_a_bounded_read_with_a_mapping_sub_key_put_back_on_rest_writes_nothing(make):
+    """B1 on REST's whole-entry PUT: the read's `metadata` sent back unchanged."""
+    world = make(REVIEWED, MAP_KB)
+    before = _file(world)
+    entry = world.mcp()._dispatch_tool("kb_get", {"kb_name": "claims", "entry_id": "c1"})["entry"]
+    body = {"kb": "claims", "title": entry["title"], "metadata": entry["metadata"]}
+    resp = world.client.put("/api/entries/c1", json=body)
+    assert resp.status_code == 200, resp.text
+    assert _file(world) == before

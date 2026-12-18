@@ -123,14 +123,16 @@ def omit_declared_meta(
     record: dict[str, Any],
     schema_for: Callable[[str], Any],
     fields: Iterable[str] | None = None,
+    entry_type: str | None = None,
 ) -> dict[str, Any]:
     """One bounded read's record with the KB's declared meta left out.
 
     ``schema_for(kb_name)`` gives the KB's ``KBSchema`` (or ``None``).
     ``fields`` is the caller's projection: a field named there is returned
-    whole."""
+    whole. ``entry_type`` names the type of a record that does not carry
+    it (``task_status``'s projection is always a ``task``)."""
     kb_name = record.get("kb_name")
-    entry_type = record.get("entry_type") or record.get("type")
+    entry_type = entry_type or record.get("entry_type") or record.get("type")
     if not kb_name or not entry_type:
         return record
     spec = meta_spec_for(schema_for(kb_name), entry_type)

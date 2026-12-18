@@ -58,13 +58,27 @@ Task body.
 """
 
 
+TASK_LOGGED = """\
+---
+id: t2
+type: task
+title: A logged task
+status: open
+evidence:
+- reviewed once
+---
+Task body.
+"""
+
+
 @pytest.fixture
 def world(tmp_path: Path):
     kb = tmp_path / "claims"
     kb.mkdir()
-    (kb / "kb.yaml").write_text(KB_YAML)
+    (kb / "kb.yaml").write_text(KB_YAML + "  task:\n    meta_fields:\n    - evidence\n")
     (kb / "c1.md").write_text(ENTRY)
     (kb / "t1.md").write_text(TASK)
+    (kb / "t2.md").write_text(TASK_LOGGED)
     w = build_world(tmp_path, kbs=[KBConfig(name="claims", path=kb)])
     yield w
     w.close()
@@ -279,3 +293,31 @@ def test_an_omitted_value_no_read_could_write_is_the_callers_content(world):
     assert out.get("updated"), out
     assert "omitted" not in out.get("ignored", [])
     assert "omitted:\n- the appendix" in _bytes(world).decode()
+
+
+def _prompt_text(world, name: str, args: dict) -> str:
+    out = world.mcp()._get_prompt(name, args)
+    return " ".join(m["content"]["text"] for m in out["messages"])
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("summarize_entry", {"entry_id": "c1", "kb_name": "claims"}),
+        (
+            "find_connections",
+            {"entry_a": "c1", "entry_b": "t1", "kb_a": "claims", "kb_b": "claims"},
+        ),
+    ],
+)
+def test_the_prompts_leave_out_declared_meta(world, name, args):
+    text = _prompt_text(world, name, args)
+    assert '"omitted":["revision_log","claims[].outcome","claims[].checked"]' in text
+    assert "pass 1" not in text and "verified" not in text
+
+
+def test_task_status_leaves_out_declared_meta(world):
+    out = world.mcp()._dispatch_tool("task_status", {"task_id": "t2", "kb_name": "claims"})
+    assert "error_code" not in out, out
+    assert out["omitted"] == ["evidence"]
+    assert "reviewed once" not in json.dumps({k: v for k, v in out.items() if k != "omitted"})
