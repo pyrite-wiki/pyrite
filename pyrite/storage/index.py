@@ -42,12 +42,14 @@ from ..models.protocols import (
     Temporal,
 )
 from ..schema.field_aliases import (
+    DERIVED_KEY,
     NotAFieldError,
     class_field_aliases,
     field_at,
     lift_declared_fields,
     read_metadata,
     read_view,
+    split_derived,
 )
 from ..utils.kb_files import (
     KB_YAML_REFUSALS,
@@ -1077,8 +1079,9 @@ class IndexManager:
         read: the field it denotes, at every spelling, and the whole
         ``metadata`` when that key itself was refused.
 
-        The same keys, in the same order, with the same values a row indexed
-        from this parse would return (``PyriteDB.get_entry``): the entry is
+        Pyrite's reading first: the same keys, in the same order, with the
+        same values a row indexed from this parse would return
+        (``PyriteDB.get_entry``): the entry is
         projected by ``_entry_to_dict`` -- the index's own projection -- and
         then shaped as the backend shapes a row. Every file-held value comes
         from this one parse, so a read never pairs a new body with an old title.
@@ -1086,9 +1089,14 @@ class IndexManager:
         ``created_by``, ``modified_by``, the derived ``links``, and a
         timestamp the file does not carry (whose value is the time of
         indexing, #670). ``content_hash`` names the bytes the entry was parsed
-        from. ``tests/test_get_reads_the_file.py`` pins that on a fresh index
-        this equals the row, key for key; the backend's shaping is mirrored,
-        not shared, because it reads an ORM row (a finding for #730 P5).
+        from. That reading is mirrored from the backend's shaping, not shared,
+        because it reads an ORM row (a finding for #730 P5).
+
+        The reading is then split by ``split_derived`` (#2402): a key the file
+        writes reads as the file's value (#2376), and the reading of each key
+        the file lacks or spells differently is named under ``derived``.
+        ``tests/test_get_reads_the_file.py`` pins that on a fresh index the
+        read, with ``derived`` laid over it, equals the row, key for key.
         """
         from ..utils.json_utils import SafeEncoder
 
@@ -1159,6 +1167,15 @@ class IndexManager:
         result["content_hash"] = content_hash
         for key in refused:
             _leave_out(result, type(entry), entry.entry_type, key)
+        # Built so far: Pyrite's reading, the row a fresh index would hold.
+        # The file's fields and the reading are split by the one rule
+        # (`split_derived`, #2402). 0.27.1 still shows the reading of a key
+        # the file does not write among the fields; 0.27.2 leaves it out
+        # (the maintainer's decision 2a on #2379, announced in
+        # docs/json-contracts.md).
+        fields, derived = split_derived(result, source, type(entry), entry.entry_type)
+        result = {key: fields.get(key, value) for key, value in result.items()}
+        result[DERIVED_KEY] = derived
         return result
 
     # -----------------------------------------------------------------

@@ -186,10 +186,10 @@ def cli_registry_context(
     """Provide config, db, service, and registry for CLI commands that need KB management."""
     _ensure_lazy("IndexManager", "KBRegistryService")
     config, db, svc = _init_base(kbs, output_format)
-    index_mgr = IndexManager(db, config)
-    registry = KBRegistryService(config, db, index_mgr)
-    registry.seed_from_config()
     try:
+        index_mgr = IndexManager(db, config)
+        registry = KBRegistryService(config, db, index_mgr)
+        registry.seed_from_config()
         yield config, db, svc, registry
     finally:
         db.close()

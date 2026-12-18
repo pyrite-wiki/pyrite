@@ -138,32 +138,3 @@ def seed_entry_world(
         tags=["a"],
         metadata={"status": "waiting", **metadata},
     )
-
-
-def make_cli_world(tmp_path, kb="kb", entries=1, entry_id=None, **entry):
-    """A `PyriteConfig` over a real index holding ``entry-1`` (and ``entry-2`` ...)."""
-    from pyrite.config import KBConfig, PyriteConfig, Settings
-
-    (tmp_path / kb).mkdir()
-    config = PyriteConfig(
-        knowledge_bases=[KBConfig(name=kb, path=tmp_path / kb, kb_type="generic")],
-        settings=Settings(index_path=tmp_path / "index.db", auto_embed=False),
-    )
-    db = PyriteDB(tmp_path / "index.db")
-    try:
-        for n in range(1, entries + 1):
-            seed_entry_world(config, db, entry_id or f"entry-{n}", kb, **entry)
-    finally:
-        db.close()
-    return config
-
-
-def cli_world(config):
-    """Point the CLI at ``config``: the one patch a CLI test needs (config is its world)."""
-    from contextlib import ExitStack
-    from unittest.mock import patch
-
-    stack = ExitStack()
-    stack.enter_context(patch("pyrite.cli.context.load_config", return_value=config))
-    stack.enter_context(patch("pyrite.cli.search_commands.load_config", return_value=config))
-    return stack

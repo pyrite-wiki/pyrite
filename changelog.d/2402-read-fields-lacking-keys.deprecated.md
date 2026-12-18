@@ -1,0 +1,1 @@
+A single read's fields include keys the file does not carry (type defaults, index times, a scalar read as a list). Read `derived` instead: 0.27.2 removes those keys from the fields, so `entry["importance"]` on a file with no `importance:` line raises `KeyError` there, and a timestamp the file lacks has no reading at all. (#2379)

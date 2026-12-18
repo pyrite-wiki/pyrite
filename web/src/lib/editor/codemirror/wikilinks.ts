@@ -21,8 +21,8 @@ import { api } from '$lib/api/client';
 import type { EntryTitle } from '$lib/api/types';
 import { wsClient } from '$lib/api/websocket';
 import {
-	isCircularTransclusion,
-	markTransclusionActive,
+	getAncestorTransclusionChain,
+	isCircularInChain,
 	CIRCULAR_REF_MESSAGE
 } from '$lib/editor/transclusion-utils';
 import { kbStore } from '$lib/stores/kbs.svelte';
@@ -311,6 +311,8 @@ const wikilinkDecorations = ViewPlugin.fromClass(
 /** Widget that renders a transclusion as a read-only embedded card. */
 class TransclusionWidget extends WidgetType {
 	private unsubscribeWs: (() => void) | null = null;
+	private loadGeneration = 0;
+	private destroyed = false;
 
 	constructor(
 		readonly target: string,
@@ -324,8 +326,11 @@ class TransclusionWidget extends WidgetType {
 	}
 
 	toDOM(): HTMLElement {
+		this.destroyed = false;
 		const wrapper = document.createElement('div');
 		wrapper.className = 'transclusion-card';
+		wrapper.dataset.transclusion = this.target;
+		if (this.kb) wrapper.dataset.transclusionKb = this.kb;
 		wrapper.style.cssText =
 			'border: 1px solid #374151; border-left: 3px solid #3b82f6; padding: 0.75rem; margin: 0.5rem 0; border-radius: 4px; background: rgba(59,130,246,0.05); cursor: default;';
 		wrapper.contentEditable = 'false';
@@ -373,6 +378,8 @@ class TransclusionWidget extends WidgetType {
 	}
 
 	destroy(): void {
+		this.destroyed = true;
+		this.loadGeneration += 1;
 		if (this.unsubscribeWs) {
 			this.unsubscribeWs();
 			this.unsubscribeWs = null;
@@ -380,19 +387,31 @@ class TransclusionWidget extends WidgetType {
 	}
 
 	private async _loadContent(contentEl: HTMLElement): Promise<void> {
-		// Cycle detection: check if this target is already being transcluded
-		if (isCircularTransclusion(this.target)) {
+		const generation = ++this.loadGeneration;
+		const isStale = () => this.destroyed || generation !== this.loadGeneration;
+
+		const wrapper = contentEl.parentElement;
+		const chain = wrapper ? getAncestorTransclusionChain(wrapper) : [];
+		// Cycle detection against enclosing transclusion ancestors
+		if (isCircularInChain(chain, this.target, this.kb)) {
 			contentEl.textContent = CIRCULAR_REF_MESSAGE;
 			return;
 		}
 
-		const cleanup = markTransclusionActive(this.target);
 		try {
 			const res = await api.resolveEntry(this.target, kbStore.resolveName(this.kb));
+			if (isStale()) return;
 			if (res.resolved && res.entry) {
 				// Collection transclusion: render compact entry list
 				if (res.entry.entry_type === 'collection') {
-					this._renderCollection(contentEl, res.entry.id, res.entry.kb_name, res.entry.title, this.options);
+					await this._renderCollection(
+						contentEl,
+						res.entry.id,
+						res.entry.kb_name,
+						res.entry.title,
+						this.options,
+						generation
+					);
 					return;
 				}
 
@@ -403,6 +422,7 @@ class TransclusionWidget extends WidgetType {
 					const blocksRes = await api.getEntryBlocks(res.entry.id, res.entry.kb_name, {
 						block_id: this.blockId
 					});
+					if (isStale()) return;
 					const matchingBlock = blocksRes.blocks?.find(
 						(b) => b.block_id === this.blockId
 					);
@@ -411,10 +431,12 @@ class TransclusionWidget extends WidgetType {
 					} else {
 						// Fallback to full body if block not found
 						const entryRes = await api.getEntry(res.entry.id, { kb: res.entry.kb_name });
+						if (isStale()) return;
 						body = entryRes.body || '';
 					}
 				} else {
 					const entryRes = await api.getEntry(res.entry.id, { kb: res.entry.kb_name });
+					if (isStale()) return;
 					body = entryRes.body || '';
 
 					if (this.heading) {
@@ -433,14 +455,14 @@ class TransclusionWidget extends WidgetType {
 						}
 					}
 				}
+				if (isStale()) return;
 				contentEl.textContent = body.slice(0, 500) + (body.length > 500 ? '...' : '');
 			} else {
 				contentEl.textContent = '\u26A0 Entry not found';
 			}
 		} catch {
+			if (isStale()) return;
 			contentEl.textContent = '\u26A0 Failed to load';
-		} finally {
-			cleanup();
 		}
 	}
 
@@ -449,8 +471,11 @@ class TransclusionWidget extends WidgetType {
 		collectionId: string,
 		kb: string,
 		title: string,
-		options?: Record<string, string | number | boolean>
+		options?: Record<string, string | number | boolean>,
+		generation?: number
 	): Promise<void> {
+		const isStale = () =>
+			this.destroyed || (generation !== undefined && generation !== this.loadGeneration);
 		const limit = typeof options?.limit === 'number' ? options.limit : 10;
 		const view = typeof options?.view === 'string' ? options.view : 'list';
 
@@ -465,14 +490,11 @@ class TransclusionWidget extends WidgetType {
 		if (cite) {
 			cite.href = `/collections/${encodeURIComponent(collectionId)}?kb=${encodeURIComponent(kb)}`;
 			cite.textContent = title;
-			cite.addEventListener('click', (e) => {
-				e.preventDefault();
-				window.location.href = cite.href;
-			});
 		}
 
 		try {
 			const collRes = await api.getCollectionEntries(collectionId, kb, { limit });
+			if (isStale()) return;
 			contentEl.textContent = '';
 
 			if (collRes.entries.length === 0) {
@@ -677,6 +699,7 @@ class TransclusionWidget extends WidgetType {
 			}
 			contentEl.appendChild(footer);
 		} catch {
+			if (isStale()) return;
 			contentEl.textContent = '\u26A0 Failed to load collection entries';
 		}
 	}

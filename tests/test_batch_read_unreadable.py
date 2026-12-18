@@ -255,9 +255,9 @@ def test_cli_batch_read_rich_prints_unreadable_note_and_exits_partial(make_world
 def test_batch_read_lists_unmodellable_file_under_unreadable_without_failing_batch(
     make_world, shape, surface
 ):
-    """A #760 unmodellable file (`VALIDATION_FAILED` on `get`) never fails the whole
-    batch: good entries still come back and the bad file is reported under `unreadable`
-    with `code: 'VALIDATION_FAILED'` and its reason."""
+    """A #760 unparseable file (`ENTRY_UNREADABLE` since #777 / 2026-10-23 decision)
+    never fails the whole batch: good entries still come back and the bad file is
+    reported under `unreadable` with `code: 'ENTRY_UNREADABLE'` and its reason."""
     bad_text, _line, reason_words = UNMODELLABLE_SHAPES[shape]
     world = make_world(
         {"sw": {"items/good.md": GOOD_TEXT, f"items/{UNMODELLABLE_ID}.md": bad_text}}
@@ -276,7 +276,7 @@ def test_batch_read_lists_unmodellable_file_under_unreadable_without_failing_bat
     item = data["unreadable"][0]
     assert item["entry_id"] == UNMODELLABLE_ID
     assert item["kb_name"] == "sw"
-    assert item["code"] == "VALIDATION_FAILED"
+    assert item["code"] == "ENTRY_UNREADABLE"
     assert reason_words in item["message"].lower()
     assert str(world.kb_path("sw")) not in item["message"]
     if surface == "cli":

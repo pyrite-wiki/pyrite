@@ -270,6 +270,52 @@ def test_kb_update_refuses_undeclared_top_level_key_and_stores_under_metadata(se
     assert got["entry"]["metadata"]["shoe_size"] == "42", got
 
 
+def test_kb_update_ignores_a_top_level_derived_and_does_not_refuse_it(server):
+    """A top-level `derived` in a `kb_update` is IGNORED, never refused (#2402).
+
+    The maintainer's decision on #2402 (recorded by the conductor, 2026-12-14):
+    "**Decision 1: a top-level `derived` in an update is ignored.** It is set
+    aside on every update surface, as read-only keys already are via
+    `_INDEX_ONLY_KEYS`, and `derived` is added to `RESERVED_FIELD_NAMES`. It is
+    not refused, so a client that sends a whole read back writes nothing, as
+    #2379's acceptance requires."
+
+    #1522 refuses an undeclared top-level key; `derived` is not one of them.
+    Expected values are written by hand from that decision.
+    """
+    made = _call(
+        server, "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Derived 2402"}
+    )
+    assert made.get("created") is True, made
+    before = _call(server, "kb_get", {"kb_name": KB, "entry_id": made["entry_id"]})
+    upd = _call(
+        server,
+        "kb_update",
+        {
+            "kb_name": KB,
+            "entry_id": made["entry_id"],
+            "derived": {"importance": 9},
+            "title": "Derived 2402 renamed",
+        },
+    )
+    assert "error" not in upd, upd
+    assert upd.get("error_code") != "VALIDATION_FAILED", upd
+    assert "derived" in upd.get("ignored", []), upd
+    after = _call(server, "kb_get", {"kb_name": KB, "entry_id": made["entry_id"]})
+    assert after["entry"]["title"] == "Derived 2402 renamed", after
+    # Nothing was written for `derived`: not at the top level of the file, and
+    # not under `metadata` either.
+    assert "derived" not in after["entry"].get("metadata", {}), after
+    assert after["entry"].get("derived") == before["entry"].get("derived"), (before, after)
+    # An undeclared key beside it is still refused, naming only that key.
+    both = _call(
+        server,
+        "kb_update",
+        {"kb_name": KB, "entry_id": made["entry_id"], "derived": {"x": 1}, "shoe_size": "42"},
+    )
+    _assert_refused_naming(both, "shoe_size")
+
+
 @pytest.mark.control(reason="nested keys were never checked; must stay so")
 def test_nested_free_form_keys_are_not_checked(server):
     """kb_create's `metadata` map takes any key; only top-level keys are checked."""
