@@ -74,6 +74,7 @@ from ..services.body_bounds import (
 from ..services.export_service import ExportService
 from ..services.graph_service import GraphService
 from ..services.kb_service import KBService, check_link_spec
+from ..services.meta_reads import omit_declared_meta, project_omitted
 from ..services.qa_cache import cached_report
 from ..services.read_shaping import project_fields
 from ..services.write_target import binding, current_target, session_for_call
@@ -132,7 +133,9 @@ def _project_fields(entry: dict, fields: list[str] | None) -> dict:
         for key in MARKER_KEYS:
             if key in entry:
                 out[key] = entry[key]
-    return out
+    # `omitted` (#2568) is kept for the fields the projection kept, as the
+    # truncation markers are kept with the body they mark.
+    return project_omitted(entry, out)
 
 
 # ADR-0037 theme 2 (maintainer decision, 2026-09-25): "one code per
@@ -198,6 +201,8 @@ _NEW_IN_THIS_THEME = frozenset(
         "KBUnreadableError",
         # ADR-0044 §1 (2026-10-20): a refusal no surface raised before.
         "LandingRefusedError",
+        # #2568 (ADR-0055 3a.12): META_ITEM_UNMATCHED has no pre-ADR-0037 code.
+        "MetaItemUnmatchedError",
     }
 )
 
@@ -1174,6 +1179,9 @@ class PyriteMCPServer:
                 retryable=False,
             )
         results = response.pop("results")
+        # Every row a search returns is a bounded read (#2568): the KB's
+        # declared meta is left out, with or without `fields`.
+        results = self._without_meta(results, fields)
 
         if fields or include_body:
             # kb_search takes no body_limit, so every body it returns is
@@ -1196,6 +1204,35 @@ class PyriteMCPServer:
             **response,  # `has_more` among them: decided once, in the assembler (#1986)
         }
         return payload
+
+    def _kb_schema_of(self, kb_name: str) -> Any:
+        # The record's KB was resolved by the read that returned it. A KB whose
+        # kb.yaml is refused (KB_YAML_REFUSALS) declares no meta that can be
+        # read, so a read across KBs answers for its rows as it would without
+        # meta_fields: one KB's kb.yaml never stops a walk over many (#1547).
+        try:
+            return self.svc.require_kb(kb_name).kb_schema
+        except (KBNotFoundError, *KB_YAML_REFUSALS):
+            return None
+
+    def _without_meta(
+        self,
+        records: list[dict],
+        fields: list[str] | None = None,
+        entry_type: str | None = None,
+    ) -> list[dict]:
+        """Every bounded read's records without the meta their KB declares
+        (#2568, ADR-0055 3a.8), each omission named under ``omitted``. A KB
+        that declares no ``meta_fields`` gets its records back unchanged."""
+        # One schema read per KB per call, not per row (N7, #2601).
+        schemas: dict[str, Any] = {}
+
+        def schema_of(kb_name: str) -> Any:
+            if kb_name not in schemas:
+                schemas[kb_name] = self._kb_schema_of(kb_name)
+            return schemas[kb_name]
+
+        return [omit_declared_meta(r, schema_of, fields, entry_type) for r in records]
 
     def _kb_get(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
@@ -1232,6 +1269,9 @@ class PyriteMCPServer:
         # token-reduction parameter and must never raise the body bound. #58
         # was this pair the other way round, where `fields=[...,"body"]`
         # skipped chunking and returned 28x the caller's explicit body_limit.
+        # A bounded read leaves out the meta the KB declares (#2568); a field
+        # named in `fields` is returned whole.
+        result = self._without_meta([result], fields)[0]
         result = self.body_bounds.chunk_body(result, offset=body_offset, limit=body_limit)
         result = _project_fields(result, fields)
 
@@ -1575,7 +1615,9 @@ class PyriteMCPServer:
         # in request order, so later entries come back truncated (possibly to
         # zero) WITH the marker rather than the response growing without limit
         # (ADR-0034 rule 4). Projection runs after, and keeps the marker.
-        results = self.body_bounds.fill_budget(results, offset=body_offset, limit=body_limit)
+        results = self.body_bounds.fill_budget(
+            self._without_meta(results, fields), offset=body_offset, limit=body_limit
+        )
         if fields:
             results = [_project_fields(r, fields) for r in results]
 
@@ -1637,7 +1679,7 @@ class PyriteMCPServer:
 
         # list_entries returns whole bodies from the index; up to 200 of them
         # was an unbounded response on a browse tool (ADR-0034 rule 3).
-        entries = self.body_bounds.fill_budget(entries)
+        entries = self.body_bounds.fill_budget(self._without_meta(entries, fields))
         if fields:
             entries = [_project_fields(e, fields) for e in entries]
 
@@ -1714,7 +1756,7 @@ class PyriteMCPServer:
         )
 
         # Same unbounded-browse shape as kb_list_entries (ADR-0034 rule 3).
-        entries = self.body_bounds.fill_budget(entries)
+        entries = self.body_bounds.fill_budget(self._without_meta(entries, fields))
         if fields:
             entries = [_project_fields(e, fields) for e in entries]
 
@@ -2104,6 +2146,14 @@ class PyriteMCPServer:
             result["unchanged"] = unchanged
         if written.warnings:
             result["warnings"] = written.warnings
+        # A remove from a field with declared meta sub-keys (#2568): what it
+        # removed, or `outcome: "nothing"` and `not_found` (nothing written).
+        if written.removed:
+            result["removed"] = written.removed
+        if written.not_found:
+            result["updated"] = False
+            result["outcome"] = "nothing"
+            result["not_found"] = written.not_found
         qa_issues = self._maybe_validate(entry.id, kb_name, args, readable_kbs=readable_kbs)
         if qa_issues:
             result["qa_issues"] = qa_issues
@@ -2330,7 +2380,12 @@ class PyriteMCPServer:
         if not result:
             return _error("NOT_FOUND", f"Task '{task_id}' not found")
 
-        return self.body_bounds.chunk_body(result, offset=body_offset, limit=body_limit)
+        return self.body_bounds.chunk_body(
+            # get_task_detail reads `entry_type = 'task'` rows only.
+            self._without_meta([result], entry_type="task")[0],
+            offset=body_offset,
+            limit=body_limit,
+        )
 
     def _kb_batch_suggest(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
@@ -3080,7 +3135,7 @@ class PyriteMCPServer:
 
         # The body is chunked as kb_get chunks it (ADR-0034 rule 3); the
         # marker says there is more, for kb_read_body.
-        entry = self.body_bounds.chunk_body(entry)
+        entry = self.body_bounds.chunk_body(self._without_meta([entry])[0])
         entry_text = json.dumps(entry, separators=(",", ":"), default=str)
         return {
             "messages": [
@@ -3119,7 +3174,7 @@ class PyriteMCPServer:
         # Two bodies in one response: one response budget, filled in order,
         # as kb_batch_read fills it (ADR-0034 rule 4).
         found = [e for e in (entry_a, entry_b) if e]
-        bounded = iter(self.body_bounds.fill_budget(found))
+        bounded = iter(self.body_bounds.fill_budget(self._without_meta(found)))
         entry_a = next(bounded) if entry_a else entry_a
         entry_b = next(bounded) if entry_b else entry_b
 
@@ -3326,7 +3381,7 @@ class PyriteMCPServer:
             )
             # Up to 200 whole bodies: the response budget, as kb_list_entries
             # spends it (ADR-0034 rule 3).
-            entries = self.body_bounds.fill_budget(entries)
+            entries = self.body_bounds.fill_budget(self._without_meta(entries))
             return {
                 "contents": [
                     {
@@ -3363,8 +3418,9 @@ class PyriteMCPServer:
                 return _refusal(e)
             if not entry:
                 return _error("NOT_FOUND", f"Entry '{entry_id}' not found")
-            # Chunked as kb_get chunks it (ADR-0034 rule 3).
-            entry = self.body_bounds.chunk_body(entry)
+            # Chunked as kb_get chunks it (ADR-0034 rule 3), the KB's
+            # declared meta left out as kb_get leaves it out (#2568).
+            entry = self.body_bounds.chunk_body(self._without_meta([entry])[0])
             return {
                 "contents": [
                     {

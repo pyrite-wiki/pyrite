@@ -107,11 +107,6 @@ class World:
         return self._own_db
 
     def _index_mgr(self):
-        if self.app is not None:
-            from pyrite.server.api import get_index_mgr
-
-            # create_app's own accessor, the one the index endpoints use.
-            return self.app.dependency_overrides[get_index_mgr]()
         from pyrite.storage.index import IndexManager
 
         return IndexManager(self.db, self.config)

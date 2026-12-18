@@ -62,6 +62,7 @@ from ..plugins.context import PluginContext
 from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.field_aliases import DERIVED_KEY
+from ..schema.meta_fields import MetaSpec, meta_spec_for
 from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..schema.validators import metadata_shape_warning
@@ -111,6 +112,7 @@ from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
 from .hook_runner import HookRunner
 from .importance_reading import attach_importance_warnings, refused_importance_message
+from .meta_reads import OMITTED_KEY, is_omitted_echo
 from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
 
@@ -618,6 +620,12 @@ class WriteResult:
     #: Why an update of a templated-folder field did not move the file
     #: (ADR-0042 decision 5: "not moved: no id pin"), else None.
     not_moved: str | None = None
+    #: Items an item-level ``remove`` took out of a field with declared meta
+    #: sub-keys, each ``{field, key, sub_keys}`` (#2568); ``None`` otherwise.
+    removed: list[dict[str, Any]] | None = None
+    #: Such removes that matched no item, each ``{field, key}``: nothing was
+    #: written, and every surface answers ``outcome: "nothing"`` (#2568).
+    not_found: list[dict[str, Any]] | None = None
 
 
 @dataclass
@@ -2874,6 +2882,12 @@ class KBService:
             return frozenset()
         return self._field_sets(entry_type, kb_config)[0]
 
+    @staticmethod
+    def _meta_spec(kb_config: KBConfig | None, entry_type: str) -> MetaSpec | None:
+        """The type's effective ``meta_fields`` (#2568), or ``None``: not
+        opted in, today's behaviour on every path (ADR-0055 decision 29)."""
+        return meta_spec_for(kb_config.kb_schema if kb_config else None, entry_type)
+
     def split_echoed_update(
         self,
         entry_id: str,
@@ -2929,9 +2943,17 @@ class KBService:
         # spelling (#753).
         row = self._read_entry(entry_id, kb_name)
         entry_type = row.get("entry_type") if row else None
-        kb_config = self.config.get_kb(kb_name)
+        kb_config = self.config.get_kb(kb_name) if entry_type else None
         managed = self._field_sets(entry_type, kb_config)[2] if entry_type else _MANAGED_FIELDS
         not_written = managed | _TIMESTAMP_FIELDS | _INDEX_ONLY_KEYS
+        spec = self._meta_spec(kb_config, entry_type) if entry_type else None
+        if spec is not None and is_omitted_echo(fields.get(OMITTED_KEY), spec):
+            # A bounded read's `omitted` (#2568) is read transport: on a type
+            # that declares meta_fields, a value only a read could have
+            # written (names of its declarations) is set aside like `derived`.
+            # Any other value, and the key on every other type, is what it
+            # was, a custom field (ADR-0055 recorded decision 29; N3, #2601).
+            not_written = not_written | {OMITTED_KEY}
         is_echo = not _READ_RESULT_MARKERS.isdisjoint(fields)
         reading = row if row and is_echo else {}
         updates: dict[str, Any] = {}
@@ -3230,6 +3252,15 @@ class KBService:
             # surface can reach `apply()` another way.
             all_ops: list[Any] = []
             placed: dict[Any, Any] = {}
+            # A type whose meta_fields declares sub-keys (#2568): its
+            # whole-field sets, item sets and item removes of a list, and its
+            # whole-field sets of a mapping, are judged by meta_writes.
+            # None on every other type: today's path, untouched.
+            meta = self._meta_spec(kb_config, entry.entry_type) if restrict else None
+            if meta is not None and not (meta.item_subkeys or meta.map_subkeys):
+                meta = None
+            removed: list[dict[str, Any]] = []
+            not_found: list[dict[str, Any]] = []
             # Whether the request names `updated_at` (#2132), decided on the
             # field each resolved path denotes and before no-op operations are
             # dropped: naming the instant the file holds is still naming it.
@@ -3238,6 +3269,12 @@ class KBService:
                 resolved = self._resolve_operation(
                     entry, entry_id, kb_config, file_values, op, restrict, merge_spellings
                 )
+                if meta is not None:
+                    resolved = _meta_write_back(
+                        entry, entry_id, kb_name, file_values, resolved, meta, removed, not_found
+                    )
+                    if resolved is None:
+                        continue
                 if not names_updated_at and _op_names_field(
                     entry, getattr(resolved, "path", None), "updated_at"
                 ):
@@ -3249,6 +3286,19 @@ class KBService:
                         continue  # the same field named twice with one value
                     placed[resolved.path] = resolved.value
                 all_ops.append(resolved)
+            if not_found:
+                # A remove that found nothing writes nothing, for the whole
+                # request, and says so: never `done` (#2568).
+                warnings = self._validate_write(
+                    entry,
+                    kb_name,
+                    kb_config,
+                    before=copy.deepcopy(self._validated_fields(entry)),
+                    existing_entry=entry,
+                )
+                return WriteResult(
+                    entry=entry, warnings=warnings, changed=False, not_found=not_found
+                )
             if drop_emptied_metadata:
                 all_ops = _drop_emptied_metadata(file_values, all_ops)
             self._refuse_conflicting_spellings(entry, updates)
@@ -3384,7 +3434,12 @@ class KBService:
         self._auto_embed(new_entry.id, kb_name)
         self._run_hooks("after_save", new_entry, hook_ctx)
         return WriteResult(
-            entry=new_entry, warnings=warnings, changed=True, locked=locked, not_moved=not_moved
+            entry=new_entry,
+            warnings=warnings,
+            changed=True,
+            locked=locked,
+            not_moved=not_moved,
+            removed=removed or None,
         )
 
     @staticmethod
@@ -3790,8 +3845,18 @@ class KBService:
                     "own under that name, rename it in the file (for example "
                     f"`{entry.entry_type}_{field}`) and update the new name."
                 )
+                # On a type that declares a `sources[]` sub-key meta (#2568,
+                # ADR-0055 3a.12) the refusal names the item-level path; on
+                # every other type it is today's, word for word (decision 29).
+                suggestion = None
+                if field == "sources":
+                    spec = self._meta_spec(kb_config, entry.entry_type)
+                    if spec is not None and "sources" in spec.item_subkeys:
+                        suggestion = _sources_item_path(entry_id, kb_config.name)
                 raise ValidationError(
-                    message, errors=[{"field": field, "rule": "managed", "message": message}]
+                    message,
+                    errors=[{"field": field, "rule": "managed", "message": message}],
+                    suggestion=suggestion,
                 )
         try:
             head = spelling_in(file_values, type(entry), entry.entry_type, field)
@@ -6624,6 +6689,98 @@ def _refuse_blank_field_names(fields: dict[str, Any]) -> None:
             for name in mapping:
                 if isinstance(name, str):
                     _require_nonblank_field_name(name)
+
+
+def _sources_item_path(entry_id: str, kb_name: str) -> str:
+    """How an agent changes a source on a KB that declares ``sources[]`` meta
+    sub-keys: item by item, by key (ADR-0055 3a.12, "Sources")."""
+    head = f"pyrite update {shlex.quote(entry_id)} -k {shlex.quote(kb_name)}"
+    return (
+        "A source is changed item by item: add one with "
+        f'`{head} --append \'sources={{"url": "<url>", "title": "<title>"}}\'`; '
+        f'drop one by key with `{head} --remove \'sources={{"url": "<url>"}}\'`; '
+        "change a citation with that remove, then the append of the corrected item in a "
+        'second update. MCP and REST: `append`/`remove` `{"sources": {"url": "<url>"}}`.'
+    )
+
+
+def _meta_write_back(
+    entry: Entry,
+    entry_id: str,
+    kb_name: str,
+    file_values: dict[str, Any],
+    op: Any,
+    spec: MetaSpec,
+    removed: list[dict[str, Any]],
+    not_found: list[dict[str, Any]],
+) -> Any:
+    """One resolved operation under the write-back rule (#2568, ADR-0055
+    3a.12). Every operation that replaces a value a declared sub-key lives in
+    is judged, so no write drops one unasked (B1, S6 of #2601):
+
+    - a whole-field ``Set`` of a list with declared item sub-keys
+      (``meta_writes.merge_whole_field``);
+    - a ``Set`` of one item of it by path, ``claims[0]``
+      (``meta_writes.merge_one_item``);
+    - a whole-field ``Set`` of a mapping with declared sub-keys
+      (``meta_writes.merge_mapping``);
+    - a whole-item ``Remove`` from such a list, matched by record key
+      (``resolve_remove``), ``None`` when it matched nothing.
+
+    Every other operation is returned as it came: an ``Unset`` (of the field,
+    an item or a key) is the caller's explicit removal, and a ``Set`` deeper
+    than one item (``claims[0].value``, ``review.score``) replaces no value
+    a declared sub-key lives in."""
+    from ..schema.field_aliases import field_at
+    from . import meta_writes
+
+    if not isinstance(op, Set | Remove):
+        return op
+    try:
+        field, rest = field_at(type(entry), entry.entry_type, op.path)
+    except ValueError:
+        return op
+    rest = tuple(rest or ())
+    on_items = field in spec.item_subkeys
+    on_map = field in spec.map_subkeys
+    if not (on_items or on_map):
+        return op
+    if isinstance(op, Set) and len(rest) == 1 and isinstance(rest[0], int) and on_items:
+        # `claims[0]={...}`: the item at that index is judged.
+        item_path = tuple(op.path)[: len(tuple(op.path)) - 1]
+        merged = meta_writes.merge_one_item(
+            entry_id=entry_id,
+            kb_name=kb_name,
+            field=field,
+            index=rest[0],
+            old=_value_at(file_values, item_path),
+            new=op.value,
+            spec=spec,
+        )
+        return op if merged is op.value else Set(op.path, merged)
+    if rest:
+        return op
+    old = _value_at(file_values, op.path)
+    if isinstance(op, Set):
+        if on_map and (isinstance(old, dict) or not on_items):
+            merged = meta_writes.merge_mapping(
+                entry_id=entry_id, kb_name=kb_name, field=field, old=old, new=op.value, spec=spec
+            )
+        else:
+            merged = meta_writes.merge_whole_field(
+                entry_id=entry_id, kb_name=kb_name, field=field, old=old, new=op.value, spec=spec
+            )
+        return op if merged is op.value else Set(op.path, merged)
+    if not on_items:
+        return op
+    hit, report = meta_writes.resolve_remove(
+        entry_id=entry_id, kb_name=kb_name, field=field, old=old, item=op.value, spec=spec
+    )
+    if hit is None:
+        not_found.append(report)
+        return None
+    removed.append(report)
+    return Remove(op.path, hit)
 
 
 def _request_operations(updates: dict[str, Any]) -> list[Any]:
