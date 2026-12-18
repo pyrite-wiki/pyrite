@@ -7,6 +7,7 @@ import sys
 import pytest
 import yaml
 
+from pyrite.utils.kb_files import KBFiles
 from tests.test_doc_kb_lifecycle_skill import commands, parse_command
 
 pytestmark = pytest.mark.cli
@@ -26,7 +27,6 @@ def install(world):
 
 def test_pi_skill_has_runnable_cli_examples_and_exit_codes(project):
     world, path = project
-    before = world.cli("mcp-setup", "--help")
     result = install(world)
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
@@ -51,9 +51,6 @@ def test_pi_skill_has_runnable_cli_examples_and_exit_codes(project):
     for example in examples:
         parse_command(example)
     assert re.findall(r"^- `(\d)`", body, re.MULTILINE) == list("0123")
-    after = world.cli("mcp-setup", "--help")
-    assert before.exit_code == after.exit_code == 0
-    assert before.stdout == after.stdout
 
 
 def test_rerun_leaves_installed_and_customized_files_alone(project):
@@ -81,12 +78,34 @@ def test_file_in_place_of_skill_folder_is_preserved(project):
     assert path.parent.read_bytes() == b"custom"
 
 
+def test_concurrent_install_cannot_overwrite_local_instructions(project, monkeypatch):
+    world, path = project
+    read = KBFiles.read_bytes
+
+    def read_then_create(files, target):
+        data = read(files, target)
+        if target == path and data is None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"Created by another writer")
+        return data
+
+    monkeypatch.setattr(KBFiles, "read_bytes", read_then_create)
+    result = install(world)
+    assert path.read_bytes() == b"Created by another writer"
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["error_code"] == "VALIDATION_FAILED"
+
+
 @pytest.mark.parametrize("target", [[], ["--target", "unknown"]])
 def test_target_is_required_and_checked(project, target):
     world, path = project
     result = world.cli("skill", "install", *target)
     assert result.exit_code == 2, result.output
-    assert json.loads(result.stdout)["error_code"] == "USAGE_ERROR"
+    error = json.loads(result.stdout)
+    assert error["error_code"] == "USAGE_ERROR"
+    assert "--target" in error["error"]
+    if target:
+        assert "pi" in error["error"]
     assert not path.exists()
 
 

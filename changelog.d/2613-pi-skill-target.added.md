@@ -1,1 +1,1 @@
-- `pyrite skill install --target pi` adds a project skill for using the Pyrite CLI from Pi. It preserves existing custom instructions (#2613).
+- The new `pyrite skill` group installs project instructions with `pyrite skill install --target pi`. It refuses to overwrite local edits (`VALIDATION_FAILED`) or follow a symlink (`UNSAFE_DESTINATION`) (#2613).

@@ -1,8 +1,8 @@
-"""Canonical `AGENTS.md` project-memory block printed by `pyrite init -t software` (#1867).
+"""Project instructions for coding agents.
 
-Single source of truth shared by ``pyrite init -t software`` and
+The canonical `AGENTS.md` block (#1867) is shared by ``pyrite init -t software`` and
 ``docs/agent-instructions.md`` (pinned equal by
-``tests/test_init_agents_block.py``).
+``tests/test_init_agents_block.py``). ``skill_app`` installs the project-local Pi skill.
 """
 
 from __future__ import annotations
@@ -100,6 +100,7 @@ def _install_pi_skill(root: Path) -> tuple[Path, str]:
     data = PI_SKILL.encode("utf-8")
     files = KBFiles(root)
     try:
+        # Give a specific diagnostic here. KBFiles enforces the write boundary.
         current = root
         for part in path.relative_to(root).parts:
             current = current / part
