@@ -259,9 +259,10 @@ def entry_content_hash(fields: Mapping[str, Any], body: str, never_meta: Iterabl
 
 def _safe(fn: Any, *args: Any) -> str | None:
     try:
-        return fn(*args)
+        value: str = fn(*args)
     except UnhashableValueError:
         return None
+    return value
 
 
 # --- the rebuild --------------------------------------------------------------------
@@ -396,7 +397,8 @@ def rebuild(
     content_hash: str | None = None
 
     for record in after_boundary(records):
-        data = record.get("data") if isinstance(record.get("data"), dict) else {}
+        raw_data = record.get("data")
+        data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
         source_key = data.get("source_key")
         has_hash = isinstance(record.get("value_hash"), str)
         if isinstance(source_key, str) and source_key in spec.whole and not has_hash:
@@ -491,13 +493,13 @@ def rebuild(
         else:
             out["stale"].append(_brief(record))
 
-    for name, values in whole_values.items():
-        out["fields"][name] = values
-    for name, items in rebuilt_items.items():
-        if any(items):
-            out["fields"][name] = items
-    for name, values in rebuilt_maps.items():
-        out["fields"][name] = values
+    for name, history in whole_values.items():
+        out["fields"][name] = history
+    for name, attached in rebuilt_items.items():
+        if any(attached):
+            out["fields"][name] = attached
+    for name, mapped in rebuilt_maps.items():
+        out["fields"][name] = mapped
     out["both"] = both
     out["unknown"] = [
         path for path in unknown_paths(fields, spec) if not _rebuilt_at(out["fields"], path)
@@ -650,15 +652,15 @@ def kb_meta_health(
         if read.kind == "refused":
             rows.append({"kb": kb_name, "finding": "not_a_ledger_name", "name": name})
             continue
-        entry_id = by_name.get(name)
-        if entry_id is None:
+        owner = by_name.get(name)
+        if owner is None:
             last = _last_record(kb_root, name)
             if last is None or not is_boundary(last):
                 rows.append({"kb": kb_name, "finding": "ledger_without_entry", "name": name})
             continue
         if name.casefold() in shared_keys:
             continue
-        entry = entries[entry_id]
+        entry = entries[owner]
         spec = meta_spec_for(kb_schema, entry.entry_type)
         if spec is None:
             continue
@@ -678,7 +680,7 @@ def kb_meta_health(
         for finding in ("stale", "orphaned", "duplicates", "both", "skipped"):
             if rebuilt[finding]:
                 rows.append(
-                    {"kb": kb_name, "finding": finding, "id": entry_id, "items": rebuilt[finding]}
+                    {"kb": kb_name, "finding": finding, "id": owner, "items": rebuilt[finding]}
                 )
     return rows
 
