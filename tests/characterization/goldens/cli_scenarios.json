@@ -1,0 +1,296 @@
+{
+  "pyrite backlinks | entry_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "ENTRY_NOT_FOUND",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite backlinks | kb_directory_gone": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "ENTRY_NOT_FOUND",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite backlinks | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite backlinks | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite get | entry_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "NOT_FOUND",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite get | kb_directory_gone": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "NOT_FOUND",
+      "keys": [
+        "error",
+        "error_code",
+        "retryable"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite get | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite get | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite kb health | kb_directory_gone": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite kb health | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite kb health | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite kb schema show | kb_directory_gone": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite kb schema show | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite kb schema show | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite links orphans | kb_directory_gone": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite links orphans | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "outcome",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite links orphans | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite qa status | kb_directory_gone": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite qa status | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite qa status | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite search | kb_directory_gone": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite search | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite search | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite sw adrs | kb_directory_gone": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json list"
+  },
+  "pyrite sw adrs | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite sw adrs | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json list"
+  },
+  "pyrite tags | kb_directory_gone": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite tags | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite tags | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite task list | kb_directory_gone": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  },
+  "pyrite task list | kb_not_found": {
+    "exit_code": 1,
+    "stderr": false,
+    "stdout": {
+      "error_code": "KB_NOT_FOUND",
+      "keys": [
+        "did_you_mean",
+        "error",
+        "error_code",
+        "outcome",
+        "retryable",
+        "suggestion"
+      ],
+      "retryable": false
+    }
+  },
+  "pyrite task list | succeeds": {
+    "exit_code": 0,
+    "stderr": false,
+    "stdout": "json dict"
+  }
+}
