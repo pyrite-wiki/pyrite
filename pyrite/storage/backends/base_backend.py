@@ -22,8 +22,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import null
 from sqlalchemy.orm import Session
 
+from ...schema.meta_ledger import verified_column
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
@@ -558,6 +560,7 @@ class BaseBackend(ABC):
     def _sync_sources(self, entry_id: str, kb_name: str, sources: list[dict[str, Any]]) -> None:
         self._session.query(Source).filter_by(entry_id=entry_id, kb_name=kb_name).delete()
         for src in sources:
+            column = verified_column(src)
             self._session.add(
                 Source(
                     entry_id=entry_id,
@@ -566,7 +569,9 @@ class BaseBackend(ABC):
                     url=src.get("url", ""),
                     outlet=src.get("outlet", ""),
                     date=src.get("date", ""),
-                    verified=1 if src.get("verified") else 0,
+                    # NULL is unknown (#2569); a bare None would take the
+                    # column's default, 0, at insert.
+                    verified=null() if column is None else column,
                 )
             )
 
@@ -862,7 +867,7 @@ class BaseBackend(ABC):
                 "url": s.url,
                 "outlet": s.outlet,
                 "date": s.date,
-                "verified": s.verified,
+                **({} if s.verified is None else {"verified": s.verified}),
             }
             for s in sources
         ]

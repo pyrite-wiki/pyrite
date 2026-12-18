@@ -51,6 +51,8 @@ from ..schema.field_aliases import (
     read_view,
     split_derived,
 )
+from ..schema.meta_fields import meta_spec_for
+from ..schema.meta_ledger import read_kb_meta, verified_column
 from ..utils.kb_files import (
     KB_YAML_REFUSALS,
     OUTSIDE_KB_REASON,
@@ -337,8 +339,10 @@ def _read_sources(
             "url": src.get("url", ""),
             "outlet": src.get("outlet", ""),
             "date": _one_text(src.get("date", "")),
-            "verified": 1 if src.get("verified") else 0,
+            "verified": verified_column(src),
         }
+        if shaped["verified"] is None:
+            del shaped["verified"]  # unknown: left out of the item (3a.4)
         if i < len(indexed) and {**indexed[i], "id": None} == shaped:
             shaped["id"] = indexed[i].get("id")
         out.append(shaped)
@@ -673,6 +677,37 @@ class IndexManager:
         kb = self.config.get_kb(kb_name)
         return kb.path if kb is not None else file_path.parent
 
+    def _sources_with_split_verified(self, entry: Entry, kb_name: str) -> list[dict[str, Any]]:
+        """``entry``'s sources as stored, ``verified`` read from the rebuilt
+        meta where the KB declares ``sources[].verified`` (ADR-0055 3a.4,
+        #2569): the file's value if it has one, else a current ledger record's,
+        else None, which the ``verified`` column stores as NULL (unknown),
+        never 0. A KB that does not declare it gets ``to_dict()`` as before."""
+        out = [s.to_dict() for s in entry.sources]
+        kb = self.config.get_kb(kb_name)
+        if kb is None or not out:
+            return out
+        try:
+            kb_schema = kb.kb_schema
+        except Exception:
+            return out  # reported as a schema error elsewhere
+        spec = meta_spec_for(kb_schema, entry.entry_type)
+        if spec is None or "verified" not in spec.item_subkeys.get("sources", ()):
+            return out
+        meta = read_kb_meta(
+            kb.path,
+            kb_schema,
+            entry,
+            live_entry=lambda other: self.db.get_entry(other, kb_name) is not None,
+        )
+        rebuilt = ((meta or {}).get("fields") or {}).get("sources") or []
+        for i, (shaped, source) in enumerate(zip(out, entry.sources, strict=True)):
+            value = source.verified
+            if value is None and i < len(rebuilt) and isinstance(rebuilt[i], dict):
+                value = rebuilt[i].get("verified")
+            shaped["verified"] = value
+        return out
+
     def _entry_to_dict(
         self,
         entry: Entry,
@@ -711,7 +746,7 @@ class IndexManager:
             # finds the entry (#951).
             "tags": [_one_text(t) for t in entry.tags],
             "aliases": entry.aliases,
-            "sources": [s.to_dict() for s in entry.sources],
+            "sources": self._sources_with_split_verified(entry, kb_name),
             "links": [self._frontmatter_link(l.to_dict(), kb_name) for l in entry.links],
             "lifecycle": getattr(entry, "lifecycle", "active"),
             "created_at": entry.created_at.isoformat() if entry.created_at else None,

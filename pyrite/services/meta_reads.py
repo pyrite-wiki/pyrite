@@ -22,18 +22,11 @@ it back writes nothing for it (``KBService.split_echoed_update``).
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from pathlib import Path
 from typing import Any
 
 from ..schema.field_aliases import DERIVED_KEY
 from ..schema.meta_fields import MetaSpec, meta_spec_for
-from ..schema.meta_ledger import (
-    KB_META_KEY,
-    file_meta_fields,
-    ledger_dir,
-    ledger_names_in,
-    meta_format_known,
-)
+from ..schema.meta_ledger import KB_META_KEY
 
 #: The key a bounded read names the meta it left out under.
 OMITTED_KEY = "omitted"
@@ -185,61 +178,6 @@ def project_omitted(original: dict[str, Any], projected: dict[str, Any]) -> dict
 
 
 # --- Reading `.kb/meta/` (#2569, ADR-0055 3a.7 phase 1) ----------------------
-
-
-def read_kb_meta(
-    kb_root: Path,
-    kb_schema: Any,
-    entry: Any,
-    *,
-    live_entry: Callable[[str], bool],
-) -> dict[str, Any] | None:
-    """``kb_meta`` for ``entry``: its ledger read and rebuilt under its type's
-    declaration, or None when the type has not opted in (decision 29: the
-    read is today's). Never writes. Never refuses: an absent ledger, an
-    unknown layout version, a ledger shared by case or one that cannot be
-    read gives an empty rebuild whose ``ledger`` says why, and every declared
-    split sub-key the file lacks reads as ``unknown`` (3a.4)."""
-    from ..schema.meta_ledger import ledger_name, parse_ledger, read_ledger_name, rebuild
-
-    spec = meta_spec_for(kb_schema, entry.entry_type)
-    if spec is None:
-        return None
-    fields = file_meta_fields(entry)
-    body = entry.body or ""
-    name = ledger_name(entry.id)
-
-    def empty(**why: Any) -> dict[str, Any]:
-        return rebuild(fields, body, spec, [], ledger={"name": name, "read": False, **why})
-
-    if not meta_format_known(kb_schema):
-        return empty(
-            reason="unknown_meta_format_version",
-            meta_format_version=kb_schema.meta_format_version,
-        )
-    names = ledger_names_in(kb_root)
-    if names is None or name not in names:
-        return empty(reason="absent")
-    folded = name.casefold()
-    sharing = sorted(
-        decoded.entry_id
-        for other in names
-        if other != name
-        and other.casefold() == folded
-        and (decoded := read_ledger_name(other)).kind == "direct"
-        and decoded.entry_id is not None
-        and live_entry(decoded.entry_id)
-    )
-    if sharing:
-        return empty(reason="shared_by_case", **{"with": sharing})
-    try:
-        text = (ledger_dir(kb_root) / name).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return empty(reason="unreadable")
-    records, skipped = parse_ledger(text)
-    return rebuild(
-        fields, body, spec, records, ledger={"name": name, "read": True}, skipped=skipped
-    )
 
 
 def is_kb_meta_echo(value: Any) -> bool:

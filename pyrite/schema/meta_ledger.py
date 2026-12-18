@@ -34,7 +34,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -670,3 +670,66 @@ def _last_record(kb_root: Path, name: str) -> dict[str, Any] | None:
     except (OSError, UnicodeDecodeError):
         return None
     return records[-1] if records else None
+
+
+def read_kb_meta(
+    kb_root: Path,
+    kb_schema: Any,
+    entry: Any,
+    *,
+    live_entry: Callable[[str], bool],
+) -> dict[str, Any] | None:
+    """``kb_meta`` for ``entry``: its ledger read and rebuilt under its type's
+    declaration, or None when the type has not opted in (decision 29: the
+    read is today's). Never writes. Never refuses: an absent ledger, an
+    unknown layout version, a ledger shared by case or one that cannot be
+    read gives an empty rebuild whose ``ledger`` says why, and every declared
+    split sub-key the file lacks reads as ``unknown`` (3a.4)."""
+    spec = meta_spec_for(kb_schema, entry.entry_type)
+    if spec is None:
+        return None
+    fields = file_meta_fields(entry)
+    body = entry.body or ""
+    name = ledger_name(entry.id)
+
+    def empty(**why: Any) -> dict[str, Any]:
+        return rebuild(fields, body, spec, [], ledger={"name": name, "read": False, **why})
+
+    if not meta_format_known(kb_schema):
+        return empty(
+            reason="unknown_meta_format_version",
+            meta_format_version=kb_schema.meta_format_version,
+        )
+    names = ledger_names_in(kb_root)
+    if names is None or name not in names:
+        return empty(reason="absent")
+    folded = name.casefold()
+    sharing = sorted(
+        decoded.entry_id
+        for other in names
+        if other != name
+        and other.casefold() == folded
+        and (decoded := read_ledger_name(other)).kind == "direct"
+        and decoded.entry_id is not None
+        and live_entry(decoded.entry_id)
+    )
+    if sharing:
+        return empty(reason="shared_by_case", **{"with": sharing})
+    try:
+        text = (ledger_dir(kb_root) / name).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return empty(reason="unreadable")
+    records, skipped = parse_ledger(text)
+    return rebuild(
+        fields, body, spec, records, ledger={"name": name, "read": True}, skipped=skipped
+    )
+
+
+def verified_column(source: Mapping[str, Any]) -> int | None:
+    """The index's source ``verified`` column for one stored source: NULL
+    (unknown) when the source carries ``verified: None`` -- a KB that declares
+    ``sources[].verified`` split and has no value for it (3a.4, #2569) --
+    else 1 or 0 as before."""
+    if "verified" in source and source["verified"] is None:
+        return None
+    return 1 if source.get("verified") else 0

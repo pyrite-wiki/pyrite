@@ -131,6 +131,16 @@ def _without_kb_meta(read: dict) -> dict:
     return json.loads(json.dumps(out, sort_keys=True).replace('"indexed_at"', '"_"'))
 
 
+def _content(read: dict) -> dict:
+    """``read`` less the meta this KB declares on its sources (the vector
+    declares ``sources[].verified``): the index reads it from the ledger."""
+    out = dict(read)
+    out["sources"] = [
+        {k: v for k, v in s.items() if k != "verified"} for s in read.get("sources") or []
+    ]
+    return out
+
+
 def test_with_kb_meta_absent_every_read_succeeds_and_the_content_is_equal(tmp_path, caplog):
     """ADR-0055 3.3 and the invariant: absent is normal, not lost. Absent meta
     reads as unknown, never as false."""
@@ -160,8 +170,10 @@ def test_with_kb_meta_absent_every_read_succeeds_and_the_content_is_equal(tmp_pa
         assert without["kb_meta"]["fields"] == {}
         drop = ("kb_meta", "indexed_at", "created_at", "updated_at", "file_path", "derived",
                 "backlinks", "outlinks")  # fmt: skip
-        assert {k: v for k, v in with_it.items() if k not in drop} == {
-            k: v for k, v in without.items() if k not in drop
+        # Unknown, never false: with no ledger, no source says `verified`.
+        assert [s.get("verified", "absent") for s in without["sources"]] == ["absent"] * 3
+        assert {k: v for k, v in _content(with_it).items() if k not in drop} == {
+            k: v for k, v in _content(without).items() if k not in drop
         }, surface
     said = [
         r.getMessage()

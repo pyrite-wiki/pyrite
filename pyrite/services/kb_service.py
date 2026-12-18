@@ -62,6 +62,7 @@ from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.field_aliases import DERIVED_KEY
 from ..schema.meta_fields import MetaSpec, meta_spec_for
+from ..schema.meta_ledger import read_kb_meta
 from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..schema.validators import metadata_shape_warning
@@ -116,7 +117,6 @@ from .meta_reads import (
     OMITTED_KEY,
     is_kb_meta_echo,
     is_omitted_echo,
-    read_kb_meta,
 )
 from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
