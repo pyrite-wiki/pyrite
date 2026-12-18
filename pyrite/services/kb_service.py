@@ -111,7 +111,13 @@ from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
 from .hook_runner import HookRunner
 from .importance_reading import attach_importance_warnings, refused_importance_message
-from .meta_reads import OMITTED_KEY, is_omitted_echo
+from .meta_reads import (
+    KB_META_KEY,
+    OMITTED_KEY,
+    is_kb_meta_echo,
+    is_omitted_echo,
+    read_kb_meta,
+)
 from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
 
@@ -1625,6 +1631,17 @@ class KBService:
                 # (left out above): the read names them rather than presenting
                 # a default or answering "not found" (ADR-0042 decision 8a).
                 result["load_problems"] = problems
+            # ADR-0055 3.6 (#2569): on a type the KB opted in, the meta rebuilt
+            # from `.kb/meta/` under a key of its own, never in the fields.
+            # Absent, not empty, on every other type (decision 29).
+            kb_meta = read_kb_meta(
+                kb_config.path,
+                kb_config.kb_schema,
+                entry,
+                live_entry=lambda other: self.db.get_entry(other, kb_name) is not None,
+            )
+            if kb_meta is not None:
+                result[KB_META_KEY] = kb_meta
             # A refused importance keeps its legacy reading above; say so (#1761).
             if (said := refused_importance_message(entry._importance_given)) is not None:
                 result[ENTRY_WARNINGS_KEY] = [said]
@@ -2735,6 +2752,10 @@ class KBService:
             # Any other value, and the key on every other type, is what it
             # was, a custom field (ADR-0055 recorded decision 29; N3, #2601).
             not_written = not_written | {OMITTED_KEY}
+        if spec is not None and is_kb_meta_echo(fields.get(KB_META_KEY)):
+            # The read's rebuilt meta (#2569) is read transport too: it lives
+            # under `.kb/meta/`, and an update never writes it into the file.
+            not_written = not_written | {KB_META_KEY}
         reading = row if row and not _READ_RESULT_MARKERS.isdisjoint(fields) else {}
         updates: dict[str, Any] = {}
         ignored: list[str] = []
@@ -5053,6 +5074,15 @@ class KBService:
             "schema": schema_info,
             "operational_contracts": self._operational_contracts(),
         }
+
+        # ADR-0055 3a.1 (#2569): on a KB that opted in to meta, the list in
+        # effect per type and the defaults each list leaves out, so taking one
+        # back is never silent. Absent on a KB that has not opted in.
+        from ..schema.meta_fields import meta_fields_summary
+
+        meta_summary = meta_fields_summary(kb_config.kb_schema, distinct_types)
+        if meta_summary is not None:
+            result["meta_fields"] = meta_summary
 
         # A KB type that belonged to an extension Pyrite has deleted (#953):
         # said here, the first call an agent makes in a KB, and nowhere else

@@ -177,6 +177,7 @@ _METHOD_CAPABILITIES: dict[str, Capability] = {
     "get_type_metadata": Capability.SCHEMA,
     "get_collection_types": Capability.SCHEMA,
     "get_field_schemas": Capability.SCHEMA,
+    "get_meta_field_defaults": Capability.SCHEMA,
     "get_protocols": Capability.SCHEMA,
     "get_type_mappings": Capability.SCHEMA,
     # STORAGE — DB and lifecycle
@@ -916,6 +917,31 @@ class PluginRegistry:
                     if isinstance(field_name, str) and isinstance(spec, dict):
                         bucket[field_name] = spec
         return schemas
+
+    def get_all_meta_field_defaults(self) -> dict[str, frozenset[str]]:
+        """Every plugin's ``get_meta_field_defaults()``, per type name, as one
+        union (ADR-0055 3a.1, #2569): the names a KB's ``meta_fields:
+        defaults`` takes for that type beside core's. A menu, never a
+        behaviour on its own. Gated on the ``schema`` capability like
+        ``get_field_schemas``; a plugin that fails is logged and skipped."""
+        self.discover()
+        out: dict[str, set[str]] = {}
+        for plugin in self._plugins.values():
+            if not hasattr(plugin, "get_meta_field_defaults"):
+                continue
+            if not _plugin_declares(plugin, "get_meta_field_defaults"):
+                continue
+            try:
+                declared = plugin.get_meta_field_defaults()
+            except Exception as e:
+                logger.warning("Plugin %s get_meta_field_defaults failed: %s", plugin.name, e)
+                continue
+            if not isinstance(declared, dict):
+                continue
+            for type_name, names in declared.items():
+                if isinstance(type_name, str) and isinstance(names, list | tuple | set | frozenset):
+                    out.setdefault(type_name, set()).update(n for n in names if isinstance(n, str))
+        return {name: frozenset(names) for name, names in out.items()}
 
     def get_all_rubric_checkers(self) -> dict[str, Any]:
         """Collect named rubric checkers from core + all plugins."""

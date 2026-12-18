@@ -314,6 +314,23 @@ class PyritePlugin(Protocol):
         """
         ...
 
+    def get_meta_field_defaults(self) -> dict[str, list[str]]:
+        """
+        Return, per type name, the keys this plugin's automation writes that a
+        KB's ``meta_fields: defaults`` takes as meta (ADR-0055 3a.1, #2569).
+
+        The same merge as ``get_field_schemas()``: by type name, beside core's
+        defaults (``Entry.meta_field_defaults``), the union of every plugin's.
+        A menu, not a behaviour: nothing moves until a KB opts in with
+        ``defaults``, and a KB's own list replaces the merged one. Never a
+        never-meta key (ADR-0055 3a.2): such a name is refused like any
+        declaration of it.
+
+        Returns:
+            Dict mapping type name to the names, e.g. ``{"backlog_item": ["reviews"]}``.
+        """
+        ...
+
     def get_type_metadata(self) -> dict[str, dict]:
         """
         Return type metadata for plugin-provided types.

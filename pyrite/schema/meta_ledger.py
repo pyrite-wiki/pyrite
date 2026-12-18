@@ -45,6 +45,11 @@ from .meta_fields import (
     canonical_json,
 )
 
+#: The key a single-entry read carries the rebuilt meta under, beside the
+#: file's fields and ``derived`` (ADR-0055 3.6, #2569). Absent, not empty, on
+#: a type the KB has not opted in.
+KB_META_KEY = "kb_meta"
+
 #: The directory, relative to the KB root, that holds the ledgers.
 META_DIR = (".kb", "meta")
 LEDGER_SUFFIX = ".jsonl"

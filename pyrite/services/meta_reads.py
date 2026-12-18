@@ -21,11 +21,14 @@ it back writes nothing for it (``KBService.split_echoed_update``).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import os
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
 from ..schema.field_aliases import DERIVED_KEY
 from ..schema.meta_fields import MetaSpec, meta_spec_for
+from ..schema.meta_ledger import KB_META_KEY
 
 #: The key a bounded read names the meta it left out under.
 OMITTED_KEY = "omitted"
@@ -100,6 +103,26 @@ def shape(record: dict[str, Any], spec: MetaSpec, asked: Iterable[str] = ()) -> 
                     if box is not out.get(DERIVED_KEY):
                         found |= hit
             omitted += [spelled.format(name, s) for s in subs if s in found]
+    rebuilt = out.get(KB_META_KEY)
+    if isinstance(rebuilt, dict) and isinstance(rebuilt.get("fields"), dict):
+        # Rebuilt meta is declared meta too (#2569): left out unless named.
+        kept: dict[str, Any] = {}
+        for name, value in rebuilt["fields"].items():
+            if name in asked:
+                kept[name] = value
+                continue
+            if name in spec.whole:
+                names = [name]
+            elif name in spec.item_subkeys and isinstance(value, list):
+                found = {k for item in value if isinstance(item, dict) for k in item}
+                names = [f"{name}[].{s}" for s in spec.item_subkeys[name] if s in found]
+            elif isinstance(value, dict):
+                names = [f"{name}.{s}" for s in spec.map_subkeys.get(name, ()) if s in value]
+            else:
+                names = [name]
+            omitted += [n for n in names if n not in omitted]
+        if kept != rebuilt["fields"]:
+            out[KB_META_KEY] = {**rebuilt, "fields": kept}
     if not omitted:
         return record
     out[OMITTED_KEY] = omitted
@@ -154,3 +177,118 @@ def project_omitted(original: dict[str, Any], projected: dict[str, Any]) -> dict
     if kept:
         projected[OMITTED_KEY] = kept
     return projected
+
+
+# --- Reading `.kb/meta/` (#2569, ADR-0055 3a.7 phase 1) ----------------------
+
+
+#: The ``meta_format_version`` values this Pyrite reads (ADR-0055 3a.10).
+#: Absent means 1. Any other value, ``"1"``, ``1.0`` and ``true`` included, is
+#: unknown: content is read as usual, meta is not.
+META_FORMAT_VERSIONS: tuple[int, ...] = (1,)
+
+
+def meta_format_known(kb_schema: Any) -> bool:
+    value = getattr(kb_schema, "meta_format_version", None)
+    if value is None:
+        return True
+    return isinstance(value, int) and not isinstance(value, bool) and value in META_FORMAT_VERSIONS
+
+
+def ledger_dir(kb_root: Path) -> Path:
+    from ..schema.meta_ledger import META_DIR
+
+    return kb_root.joinpath(*META_DIR)
+
+
+def ledger_names_in(kb_root: Path) -> list[str] | None:
+    """The file names directly under ``.kb/meta/``, or None when there is no
+    such directory inside the KB (absent, not a directory, or a link that
+    leaves the KB root: principle 7, nothing outside the KB is read)."""
+    directory = ledger_dir(kb_root)
+    try:
+        resolved = directory.resolve(strict=True)
+        root = kb_root.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if not resolved.is_relative_to(root) or not resolved.is_dir():
+        return None
+    try:
+        return sorted(os.listdir(resolved))
+    except OSError:
+        return None
+
+
+def file_meta_fields(entry: Any) -> dict[str, Any]:
+    """The entry file's frontmatter as the rebuild reads it: every key as
+    written, then each field at its canonical name, whatever spelling the
+    file uses (``metadata.k``, an alias: ADR-0055 3a.5)."""
+    from ..schema.field_aliases import written_fields
+
+    source = getattr(entry, "_source_frontmatter", None)
+    raw = dict(source) if isinstance(source, Mapping) else {}
+    raw.update(written_fields(raw, type(entry), entry.entry_type))
+    return raw
+
+
+def read_kb_meta(
+    kb_root: Path,
+    kb_schema: Any,
+    entry: Any,
+    *,
+    live_entry: Callable[[str], bool],
+) -> dict[str, Any] | None:
+    """``kb_meta`` for ``entry``: its ledger read and rebuilt under its type's
+    declaration, or None when the type has not opted in (decision 29: the
+    read is today's). Never writes. Never refuses: an absent ledger, an
+    unknown layout version, a ledger shared by case or one that cannot be
+    read gives an empty rebuild whose ``ledger`` says why, and every declared
+    split sub-key the file lacks reads as ``unknown`` (3a.4)."""
+    from ..schema.meta_ledger import ledger_name, parse_ledger, read_ledger_name, rebuild
+
+    spec = meta_spec_for(kb_schema, entry.entry_type)
+    if spec is None:
+        return None
+    fields = file_meta_fields(entry)
+    body = entry.body or ""
+    name = ledger_name(entry.id)
+
+    def empty(**why: Any) -> dict[str, Any]:
+        return rebuild(fields, body, spec, [], ledger={"name": name, "read": False, **why})
+
+    if not meta_format_known(kb_schema):
+        return empty(
+            reason="unknown_meta_format_version",
+            meta_format_version=kb_schema.meta_format_version,
+        )
+    names = ledger_names_in(kb_root)
+    if names is None or name not in names:
+        return empty(reason="absent")
+    folded = name.casefold()
+    sharing = sorted(
+        decoded.entry_id
+        for other in names
+        if other != name
+        and other.casefold() == folded
+        and (decoded := read_ledger_name(other)).kind == "direct"
+        and decoded.entry_id is not None
+        and live_entry(decoded.entry_id)
+    )
+    if sharing:
+        return empty(reason="shared_by_case", **{"with": sharing})
+    try:
+        text = (ledger_dir(kb_root) / name).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return empty(reason="unreadable")
+    records, skipped = parse_ledger(text)
+    return rebuild(
+        fields, body, spec, records, ledger={"name": name, "read": True}, skipped=skipped
+    )
+
+
+def is_kb_meta_echo(value: Any) -> bool:
+    """Whether ``value`` is a ``kb_meta`` a read could have written (the
+    shape :func:`read_kb_meta` gives): read transport, set aside on update."""
+    from ..schema.meta_ledger import empty_meta
+
+    return isinstance(value, dict) and "ledger" in value and set(value) <= set(empty_meta({}))

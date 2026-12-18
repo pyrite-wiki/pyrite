@@ -99,8 +99,13 @@ class KBSchema:
     rubric_action: str = "fail"
     ignored_declarations: list[dict[str, Any]] = field(default_factory=list)
     #: Top-level ``meta_fields`` as written (#2568): only ``defaults`` means
-    #: anything, and it is defined from 0.28 (#2569). ``None`` when absent.
+    #: anything, every type's merged defaults (#2569). ``None`` when absent.
     meta_fields: Any = None
+    #: Top-level ``meta_format_version`` as written (ADR-0055 3a.10, #2569):
+    #: the ``.kb/meta/`` layout's version, separate from the format's
+    #: ``version:``. ``None`` when absent, which means 1. Read only on a KB
+    #: that opted in; an unknown one skips meta and never refuses content.
+    meta_format_version: Any = None
     #: ``meta_fields.meta_spec_for``'s answers, keyed by type and the
     #: registered plugins (#2568): runtime state, not kb.yaml.
     _meta_spec_cache: dict[Any, Any] = field(
@@ -210,6 +215,7 @@ class KBSchema:
             rubric_action=rubric_action,
             ignored_declarations=ignored_declarations,
             meta_fields=data.get("meta_fields"),
+            meta_format_version=data.get("meta_format_version"),
         )
 
     def get_type_schema(self, entry_type: str) -> TypeSchema | None:
