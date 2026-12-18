@@ -42,6 +42,31 @@ pyrite link bid-opening person-a -k test-kb
 pyrite backlinks person-a -k test-kb
 ```
 
+## Embed an asset
+
+An embed with a file extension other than `.md`, such as `![[diagram.png]]`
+or `![[assets/diagram.png]]`, refers to an asset. It creates no entry link
+and never counts toward `broken_links`. Entry transclusions such as
+`![[some-entry]]` and `![[some-entry#heading]]` still work as before.
+
+`pyrite qa validate` looks for the file in the entry's folder first, then
+at the KB root. For example, in `notes/intro.md`, `![[diagram.png]]` searches
+`notes/diagram.png` and then `diagram.png`. To use a file in the root's
+`assets` folder, write `![[assets/diagram.png]]`.
+
+If neither location has the file, the `missing_asset` warning lists the paths
+searched. An absolute path, a `..` component, or a symbolic link leading
+outside the KB stops the search with an `asset_outside_kb` warning. On Windows,
+QA also rejects reparse points, including junctions, anywhere in the asset path.
+
+Without directory descriptors (including on Windows), QA rechecks that the
+resolved path is inside the KB and tests that path directly. If another process
+replaces a directory during resolution or between the check and the test, QA
+can still probe a file outside the KB.
+
+If you indexed the entries with an older version, run
+`pyrite index build --force -k test-kb` once to remove old asset link rows.
+
 ## Markdown links to entry files
 
 An ordinary Markdown link to another entry's file is a link too, so a KB
