@@ -611,6 +611,9 @@ def test_a_changed_mapping_with_declared_sub_keys_is_refused_then_clearing_succe
     )
 
 
+@pytest.mark.control(
+    reason="a caller's own sub-key value is written on dev too; pins that the guard does not refuse it"
+)
 @pytest.mark.parametrize("surface", SURFACES)
 def test_a_changed_mapping_that_sends_a_new_sub_key_value_is_written(make, surface):
     world = make(REVIEWED, MAP_KB)
@@ -690,6 +693,9 @@ def test_an_unchanged_item_with_an_offset_datetime_is_not_refused(make, surface)
     assert _file(world) == before
 
 
+@pytest.mark.control(
+    reason="dev's read is whole, so the echo is a no-op there; red against 6ebf76f (S7)"
+)
 def test_the_whole_kb_get_result_with_an_offset_datetime_round_trips(make):
     world = make(DATED)
     before = _file(world)
@@ -855,6 +861,9 @@ def test_value_changed_second_way_remove_then_append_ends_in_success(make, surfa
     _no_ledger(world)
 
 
+@pytest.mark.control(
+    reason="dev's read is whole, so the echo is a no-op there; red against 6ebf76f (B1)"
+)
 def test_a_bounded_read_with_a_mapping_sub_key_put_back_on_rest_writes_nothing(make):
     """B1 on REST's whole-entry PUT: the read's `metadata` sent back unchanged."""
     world = make(REVIEWED, MAP_KB)

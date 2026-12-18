@@ -283,6 +283,9 @@ def test_a_bounded_read_sent_back_writes_nothing(world, surface):
     assert _bytes(world) == before
 
 
+@pytest.mark.control(
+    reason="dev writes omitted as a custom field on every type; red against 6ebf76f (N3)"
+)
 def test_an_omitted_value_no_read_could_write_is_the_callers_content(world):
     """N3 (#2601): on an opted-in type, only an `omitted` that names the type's
     own declarations is read transport; any other value is a field the caller
