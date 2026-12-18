@@ -1597,6 +1597,66 @@
    }
   ]
  },
+ "hand-written mcp kb_search": {
+  "count": 0,
+  "has_more": false,
+  "keyword_match": "none",
+  "legs_run": [
+   "keyword"
+  ],
+  "match": "weak",
+  "match_basis": "keyword: nothing matched; semantic: the leg did not run: nothing in the KBs searched is embedded yet",
+  "query": "survey",
+  "results": [],
+  "searched": [
+   "id",
+   "kb_name",
+   "entry_type",
+   "title",
+   "body",
+   "summary",
+   "location"
+  ],
+  "warnings": [
+   "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+  ]
+ },
+ "hand-written mcp resource an-untitled-idea": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "{\"id\":\"an-untitled-idea\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"An untitled idea\",\"body\":\"A file with no id: its id is its path, notes/untitled-idea.\",\"summary\":\"\",\"file_path\":\"notes/untitled-idea.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[],\"sources\":[],\"links\":[],\"content_hash\":\"eb17c059175dd2645a6ccb956b6b102e9925831fcbed18bf0b3fbcd2ac787c6f\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\"},\"outlinks\":[],\"backlinks\":[]}",
+    "uri": "pyrite://kbs/hand-written/entries/an-untitled-idea"
+   }
+  ]
+ },
+ "hand-written mcp resource entries": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "[{\"id\":\"welcome\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"Welcome to the field notebook\",\"body\":\"This notebook was written by hand in a text editor.\\n\\nStart with [[field-notes]].\",\"summary\":\"\",\"file_path\":\"welcome.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"intro\",\"notebook\"]},{\"id\":\"an-untitled-idea\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"An untitled idea\",\"body\":\"A file with no id: its id is its path, notes/untitled-idea.\",\"summary\":\"\",\"file_path\":\"notes/untitled-idea.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[]},{\"id\":\"field-notes\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"Field notes from the lower meadow\",\"body\":\"Three herons stood in the shallows.\\nSee also [[welcome]] and [[atlas:meadow-map]].\",\"summary\":\"\",\"file_path\":\"notes/field-notes.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"date\":\"2026-03-04\",\"status\":\"draft\",\"mood\":\"calm\",\"count\":12,\"reviewed\":\"no\"},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[]}]",
+    "uri": "pyrite://kbs/hand-written/entries"
+   }
+  ]
+ },
+ "hand-written mcp resource field-notes": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "{\"id\":\"field-notes\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"Field notes from the lower meadow\",\"body\":\"Three herons stood in the shallows.\\nSee also [[welcome]] and [[atlas:meadow-map]].\",\"summary\":\"\",\"file_path\":\"notes/field-notes.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"date\":\"2026-03-04\",\"status\":\"draft\",\"mood\":\"calm\",\"count\":12,\"reviewed\":\"no\"},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[],\"sources\":[],\"links\":[{\"target_id\":\"welcome\",\"target_kb\":\"hand-written\",\"relation\":\"wikilink\",\"note\":\"\"},{\"target_id\":\"meadow-map\",\"target_kb\":\"atlas\",\"relation\":\"wikilink\",\"note\":\"\"}],\"content_hash\":\"408b640e66de5ae72d6501c4fba0e6273a9128d1ecfba141ff0757c98d07fa08\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\"},\"outlinks\":[{\"id\":\"welcome\",\"kb_name\":\"hand-written\",\"title\":\"Welcome to the field notebook\",\"entry_type\":\"note\",\"relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"resolved\":true},{\"id\":\"meadow-map\",\"kb_name\":\"atlas\",\"title\":null,\"entry_type\":null,\"relation\":\"wikilink\",\"prefix\":\"atlas\",\"note\":\"\",\"resolved\":false,\"resolved_in_kbs\":[]}],\"backlinks\":[{\"id\":\"welcome\",\"kb_name\":\"hand-written\",\"title\":\"Welcome to the field notebook\",\"entry_type\":\"note\",\"relation\":\"wikilinked_by\",\"forward_relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"inverse_relation\":\"wikilinked_by\",\"resolved\":true}]}",
+    "uri": "pyrite://kbs/hand-written/entries/field-notes"
+   }
+  ]
+ },
+ "hand-written mcp resource welcome": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "{\"id\":\"welcome\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"Welcome to the field notebook\",\"body\":\"This notebook was written by hand in a text editor.\\n\\nStart with [[field-notes]].\",\"summary\":\"\",\"file_path\":\"welcome.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"intro\",\"notebook\"],\"sources\":[],\"links\":[{\"target_id\":\"field-notes\",\"target_kb\":\"hand-written\",\"relation\":\"wikilink\",\"note\":\"\"}],\"content_hash\":\"546eccbee6700977196efa54dc473fdd8002b47eee4e3bc9e7cdead76f0ae3bf\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\"},\"outlinks\":[{\"id\":\"field-notes\",\"kb_name\":\"hand-written\",\"title\":\"Field notes from the lower meadow\",\"entry_type\":\"note\",\"relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"resolved\":true}],\"backlinks\":[{\"id\":\"field-notes\",\"kb_name\":\"hand-written\",\"title\":\"Field notes from the lower meadow\",\"entry_type\":\"note\",\"relation\":\"wikilinked_by\",\"forward_relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"inverse_relation\":\"wikilinked_by\",\"resolved\":true}]}",
+    "uri": "pyrite://kbs/hand-written/entries/welcome"
+   }
+  ]
+ },
  "hand-written rest get an-untitled-idea": {
   "body": {
    "aliases": [],
@@ -1928,6 +1988,27 @@
   "limit": 50,
   "offset": 0,
   "total": 3
+ },
+ "hand-written rest search": {
+  "count": 0,
+  "has_more": false,
+  "keyword_match": "none",
+  "legs_run": [
+   "keyword"
+  ],
+  "match": "none",
+  "match_basis": "keyword: nothing matched",
+  "query": "survey",
+  "results": [],
+  "searched": [
+   "id",
+   "kb_name",
+   "entry_type",
+   "title",
+   "body",
+   "summary",
+   "location"
+  ]
  },
  "typed cli get ada-example": {
   "exit": 0,
@@ -3511,6 +3592,133 @@
    }
   ]
  },
+ "typed mcp kb_search": {
+  "count": 2,
+  "has_more": false,
+  "keyword_match": "all_terms",
+  "legs_run": [
+   "keyword"
+  ],
+  "match": "strong",
+  "match_basis": "keyword: every term matched; semantic: the leg did not run: nothing in the KBs searched is embedded yet",
+  "query": "survey",
+  "results": [
+   {
+    "created_at": "<now>",
+    "created_by": null,
+    "date": "2026-04-10",
+    "entry_type": "source_note",
+    "file_path": "notes/second-survey.md",
+    "id": "second-survey",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "typed",
+    "legs": [
+     "keyword"
+    ],
+    "lifecycle": "active",
+    "location": null,
+    "metadata": {
+     "date": "2026-04-10"
+    },
+    "modified_by": null,
+    "rank": -0.9850718345312521,
+    "snippet": "A second visit; compare [[river-<mark>survey</mark>]].",
+    "status": null,
+    "summary": "",
+    "tags": [],
+    "title": "Second survey",
+    "updated_at": "<now>"
+   },
+   {
+    "created_at": "<now>",
+    "created_by": null,
+    "date": null,
+    "entry_type": "source_note",
+    "file_path": "notes/river-survey.md",
+    "id": "river-survey",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "typed",
+    "legs": [
+     "keyword"
+    ],
+    "lifecycle": "active",
+    "location": null,
+    "metadata": {
+     "claims": [
+      {
+       "assertion": "The gauge read 7.",
+       "id": "c1",
+       "outcome": "supported",
+       "value": 7
+      }
+     ],
+     "rating": 3,
+     "status": "draft"
+    },
+    "modified_by": null,
+    "rank": -0.8382108008621852,
+    "snippet": "The river rose in March, as [[ada-example]] recorded.",
+    "status": "draft",
+    "summary": "",
+    "tags": [
+     "river",
+     "survey"
+    ],
+    "title": "River survey",
+    "updated_at": "<now>"
+   }
+  ],
+  "searched": [
+   "id",
+   "kb_name",
+   "entry_type",
+   "title",
+   "body",
+   "summary",
+   "location"
+  ],
+  "warnings": [
+   "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+  ]
+ },
+ "typed mcp resource ada-example": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "{\"id\":\"ada-example\",\"kb_name\":\"typed\",\"entry_type\":\"person\",\"title\":\"Ada Example\",\"body\":\"Ada Example is a synthetic surveyor.\",\"summary\":\"\",\"file_path\":\"people/ada-example.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":\"\",\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":\"\",\"metadata\":{},\"aliases\":[\"A. Example\"],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"research_status\":\"stub\",\"role\":\"surveyor\",\"tags\":[],\"sources\":[],\"links\":[],\"content_hash\":\"8065e56ac52cc95de3fc4f411ceaee0f475d698c659b58286c5e77b0ebd33e8d\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"research_status\":\"stub\"},\"outlinks\":[],\"backlinks\":[{\"id\":\"river-survey\",\"kb_name\":\"typed\",\"title\":\"River survey\",\"entry_type\":\"source_note\",\"relation\":\"authored\",\"forward_relation\":\"authored_by\",\"prefix\":null,\"note\":\"\",\"inverse_relation\":\"authored\",\"resolved\":true},{\"id\":\"river-survey\",\"kb_name\":\"typed\",\"title\":\"River survey\",\"entry_type\":\"source_note\",\"relation\":\"wikilinked_by\",\"forward_relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"inverse_relation\":\"wikilinked_by\",\"resolved\":true}]}",
+    "uri": "pyrite://kbs/typed/entries/ada-example"
+   }
+  ]
+ },
+ "typed mcp resource entries": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "[{\"id\":\"ada-example\",\"kb_name\":\"typed\",\"entry_type\":\"person\",\"title\":\"Ada Example\",\"body\":\"Ada Example is a synthetic surveyor.\",\"summary\":\"\",\"file_path\":\"people/ada-example.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":\"\",\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":\"\",\"metadata\":{\"role\":\"surveyor\",\"research_status\":\"stub\"},\"aliases\":[\"A. Example\"],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"research_status\":\"stub\",\"role\":\"surveyor\",\"tags\":[]},{\"id\":\"second-survey\",\"kb_name\":\"typed\",\"entry_type\":\"source_note\",\"title\":\"Second survey\",\"body\":\"A second visit; compare [[river-survey]].\",\"summary\":\"\",\"file_path\":\"notes/second-survey.md\",\"date\":\"2026-04-10\",\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"date\":\"2026-04-10\"},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[]},{\"id\":\"river-survey\",\"kb_name\":\"typed\",\"entry_type\":\"source_note\",\"title\":\"River survey\",\"body\":\"The river rose in March, as [[ada-example]] recorded.\",\"summary\":\"\",\"file_path\":\"notes/river-survey.md\",\"date\":null,\"importance\":5,\"status\":\"draft\",\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"status\":\"draft\",\"rating\":3,\"claims\":[{\"id\":\"c1\",\"assertion\":\"The gauge read 7.\",\"value\":7,\"outcome\":\"supported\"}]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"river\",\"survey\"]}]",
+    "uri": "pyrite://kbs/typed/entries"
+   }
+  ]
+ },
+ "typed mcp resource river-survey": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "{\"id\":\"river-survey\",\"kb_name\":\"typed\",\"entry_type\":\"source_note\",\"title\":\"River survey\",\"body\":\"The river rose in March, as [[ada-example]] recorded.\",\"summary\":\"\",\"file_path\":\"notes/river-survey.md\",\"date\":null,\"importance\":5,\"status\":\"draft\",\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"status\":\"draft\",\"rating\":3,\"claims\":[{\"id\":\"c1\",\"assertion\":\"The gauge read 7.\",\"value\":7,\"outcome\":\"supported\"}]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"river\",\"survey\"],\"sources\":[{\"id\":1,\"entry_id\":\"river-survey\",\"kb_name\":\"typed\",\"title\":\"Field report\",\"url\":\"https://example.org/report\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}],\"links\":[{\"target_id\":\"ada-example\",\"target_kb\":\"typed\",\"relation\":\"authored_by\",\"note\":\"\"},{\"target_id\":\"ada-example\",\"target_kb\":\"typed\",\"relation\":\"wikilink\",\"note\":\"\"}],\"content_hash\":\"a43eed3bf6b83f5881523f936a3b417bfd1cb4e3c4de70e4d8a4d7e846f6e3b2\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"sources\":[{\"id\":1,\"entry_id\":\"river-survey\",\"kb_name\":\"typed\",\"title\":\"Field report\",\"url\":\"https://example.org/report\",\"outlet\":\"\",\"date\":\"\",\"verified\":1}]},\"outlinks\":[{\"id\":\"ada-example\",\"kb_name\":\"typed\",\"title\":\"Ada Example\",\"entry_type\":\"person\",\"relation\":\"authored_by\",\"prefix\":null,\"note\":\"\",\"resolved\":true},{\"id\":\"ada-example\",\"kb_name\":\"typed\",\"title\":\"Ada Example\",\"entry_type\":\"person\",\"relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"resolved\":true}],\"backlinks\":[{\"id\":\"second-survey\",\"kb_name\":\"typed\",\"title\":\"Second survey\",\"entry_type\":\"source_note\",\"relation\":\"wikilinked_by\",\"forward_relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"inverse_relation\":\"wikilinked_by\",\"resolved\":true}]}",
+    "uri": "pyrite://kbs/typed/entries/river-survey"
+   }
+  ]
+ },
+ "typed mcp resource second-survey": {
+  "contents": [
+   {
+    "mimeType": "application/json",
+    "text": "{\"id\":\"second-survey\",\"kb_name\":\"typed\",\"entry_type\":\"source_note\",\"title\":\"Second survey\",\"body\":\"A second visit; compare [[river-survey]].\",\"summary\":\"\",\"file_path\":\"notes/second-survey.md\",\"date\":\"2026-04-10\",\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"date\":\"2026-04-10\"},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[],\"sources\":[{\"id\":2,\"entry_id\":\"second-survey\",\"kb_name\":\"typed\",\"title\":\"Field report\",\"url\":\"https://example.org/report\",\"outlet\":\"\",\"date\":\"\",\"verified\":0},{\"id\":3,\"entry_id\":\"second-survey\",\"kb_name\":\"typed\",\"title\":\"An untitled leaflet\",\"url\":\"\",\"outlet\":\"\",\"date\":\"\",\"verified\":0}],\"links\":[{\"target_id\":\"river-survey\",\"target_kb\":\"typed\",\"relation\":\"wikilink\",\"note\":\"\"}],\"content_hash\":\"7c6f5f0d180a76cbe55a7d7c1f0a3c36fb89295a4d60cfcbb80d1f10055f8cd4\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"sources\":[{\"id\":2,\"entry_id\":\"second-survey\",\"kb_name\":\"typed\",\"title\":\"Field report\",\"url\":\"https://example.org/report\",\"outlet\":\"\",\"date\":\"\",\"verified\":0},{\"id\":3,\"entry_id\":\"second-survey\",\"kb_name\":\"typed\",\"title\":\"An untitled leaflet\",\"url\":\"\",\"outlet\":\"\",\"date\":\"\",\"verified\":0}]},\"outlinks\":[{\"id\":\"river-survey\",\"kb_name\":\"typed\",\"title\":\"River survey\",\"entry_type\":\"source_note\",\"relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"resolved\":true}],\"backlinks\":[]}",
+    "uri": "pyrite://kbs/typed/entries/second-survey"
+   }
+  ]
+ },
  "typed rest get ada-example": {
   "body": {
    "aliases": [
@@ -3945,5 +4153,49 @@
   "limit": 50,
   "offset": 0,
   "total": 3
+ },
+ "typed rest search": {
+  "count": 2,
+  "has_more": false,
+  "keyword_match": "all_terms",
+  "legs_run": [
+   "keyword"
+  ],
+  "match": "strong",
+  "match_basis": "keyword: every term matched",
+  "query": "survey",
+  "results": [
+   {
+    "date": "2026-04-10",
+    "entry_type": "source_note",
+    "id": "second-survey",
+    "importance": 5,
+    "kb_name": "typed",
+    "snippet": "A second visit; compare [[river-<mark>survey</mark>]].",
+    "tags": [],
+    "title": "Second survey"
+   },
+   {
+    "entry_type": "source_note",
+    "id": "river-survey",
+    "importance": 5,
+    "kb_name": "typed",
+    "snippet": "The river rose in March, as [[ada-example]] recorded.",
+    "tags": [
+     "river",
+     "survey"
+    ],
+    "title": "River survey"
+   }
+  ],
+  "searched": [
+   "id",
+   "kb_name",
+   "entry_type",
+   "title",
+   "body",
+   "summary",
+   "location"
+  ]
  }
 }
