@@ -347,12 +347,20 @@ def test_deleting_kb_meta_is_graded_as_its_own_case(tmp_path):
     assert _case_lines(proc.stdout, "FAIL") == {"typed/meta-deleted"}, proc.stdout
 
 
-@pytest.mark.parametrize("level", ["L1", "L4", "l0"])
-def test_a_level_the_suite_does_not_run_is_a_usage_error(level):
+@pytest.mark.parametrize(
+    ("level", "message"),
+    [
+        ("L1", "is not in this suite yet (#2580)"),
+        ("L4", "unknown level 'L4'"),
+        ("l0", "unknown level 'l0'"),
+    ],
+)
+def test_a_level_the_suite_does_not_run_is_a_usage_error(level, message):
     proc = _run(
         [sys.executable, str(RUN), "--adapter", "true", "--level", level], env=dict(os.environ)
     )
     assert proc.returncode == 2
+    assert message in proc.stderr
 
 
 # --------------------------------------------------------------------------
@@ -410,8 +418,60 @@ def test_every_fixture_has_both_manifests_and_every_manifest_a_fixture():
 # --------------------------------------------------------------------------
 
 HASH_DIR = SUITE / "meta" / "hash"
-_SPLIT_LISTS = json.loads((SUITE / "meta-lists.json").read_text())["split_lists"]
-_NEVER_META = json.loads((SUITE / "meta-lists.json").read_text())["never_meta"]
+# ADR-0055 3a.2 and 3a.3, by hand (test_meta_lists_json_is_adr_0055s_lists pins the file to them).
+_SPLIT_LISTS = {
+    "sources": ["verified", "verified_date", "verified_by", "archive_url", "confidence"],
+    "claims": ["outcome", "checked", "read", "found_by", "verified_by"],
+}
+_NEVER_META = [
+    "id", "type", "title", "body", "links", "tags", "date", "status", "summary", "sources",
+    "claims", "corrections", "aliases", "assignee", "assigned_at", "lifecycle", "_schema_version",
+]  # fmt: skip
+# Every vector, by name, so a missing file fails its own test rather than vanishing.
+VECTORS = (
+    "anchors-expanded",
+    "bool-on-is-a-string",
+    "bool-true",
+    "bool-yes-is-a-string",
+    "claim-item-bare",
+    "claim-item-value-edited",
+    "claim-item-with-split-keys",
+    "date",
+    "date-quoted",
+    "datetime-offset",
+    "datetime-utc-no-fraction",
+    "datetime-without-offset",
+    "entry-content",
+    "entry-content-body-changed",
+    "entry-content-check-recorded",
+    "entry-content-status-changed",
+    "float-exponent",
+    "float-fraction",
+    "float-huge",
+    "float-inf",
+    "float-large-integral",
+    "float-nan",
+    "float-negative-inf",
+    "float-negative-zero",
+    "float-one",
+    "float-small",
+    "float-tiny",
+    "int-2-pow-53",
+    "int-hex",
+    "int-leading-zero",
+    "int-max-safe",
+    "int-octal",
+    "key-boolean",
+    "key-integer",
+    "key-order-utf16",
+    "null-empty",
+    "null-tilde",
+    "source-item-bare",
+    "source-item-declared",
+    "source-item-other-passage",
+    "source-item-with-split-keys",
+    "string-escapes",
+)
 _NOT_IN_ENTRY_HASH = {"status", "assignee", "assigned_at", "lifecycle", "_schema_version"}
 
 
@@ -481,9 +541,9 @@ def _same_json(a, b) -> bool:
     return type(a) is type(b) and a == b
 
 
-@pytest.mark.parametrize("path", sorted(HASH_DIR.glob("*.json")), ids=lambda p: p.stem)
-def test_each_hash_vector_reads_from_yaml_1_2_as_its_json_says(path):
-    vector = json.loads(path.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("name", VECTORS)
+def test_each_hash_vector_reads_from_yaml_1_2_as_its_json_says(name):
+    vector = json.loads((HASH_DIR / f"{name}.json").read_text(encoding="utf-8"))
     expected = vector["expected"]
     if "refuse" in expected:
         with pytest.raises(UnhashableError) as raised:
@@ -495,6 +555,7 @@ def test_each_hash_vector_reads_from_yaml_1_2_as_its_json_says(path):
 
 def test_the_hash_vectors_cover_every_case_adr_0055_names():
     names = {p.stem for p in HASH_DIR.glob("*.json")}
+    assert names == set(VECTORS), "a vector file was added or removed: list it in VECTORS"
     assert {
         "int-leading-zero", "int-octal", "int-hex", "float-exponent", "float-one", "float-negative-zero",
         "bool-yes-is-a-string", "null-tilde", "date", "datetime-offset", "date-quoted", "key-order-utf16",
