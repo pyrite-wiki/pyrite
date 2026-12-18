@@ -101,7 +101,7 @@ Components [[qa-service]], [[rubric-checkers]], [[llm-rubric-evaluator]],
   `tests/wide_surface.py` (`tests/test_wide_surface.py`),
   `tests/tooling_surface.py` (`tests/test_tooling_surface.py`), and
   `tests/experimental_surface.py` (`tests/test_experimental_surface.py`).
-- Doc-as-test and skill/doc contract suite (`tests/test_doc_*.py`, 10 modules):
+- Doc-as-test and skill/doc contract suite (`tests/test_doc_*.py`, 11 modules):
   `tests/test_doc_agent_contracts.py`,
   `tests/test_doc_agentic_development_tutorial.py`,
   `tests/test_doc_agentic_teammate_clone.py`,
@@ -110,6 +110,7 @@ Components [[qa-service]], [[rubric-checkers]], [[llm-rubric-evaluator]],
   `tests/test_doc_kb_lifecycle_skill.py`,
   `tests/test_doc_pinning_entry_ids.py`,
   `tests/test_doc_research_skills.py`,
+  `tests/test_doc_white_labeling.py`,
   `tests/test_doc_wiki_in_20_minutes_tutorial.py`, and
   `tests/test_doc_write_as_patch.py` (ADR-0042; shared by [[adr-0041]]).
 - Executable tutorials in CI's `smoke` job (`.github/workflows/ci.yml`, via
@@ -120,7 +121,7 @@ Components [[qa-service]], [[rubric-checkers]], [[llm-rubric-evaluator]],
 
 ## Known gaps
 
-- Doc-as-test coverage is partial across the architecture ADRs: ten
+- Doc-as-test coverage is partial across the architecture ADRs: eleven
   `tests/test_doc_*.py` contract modules exist and `scripts/run_tutorial.sh`
   runs four tutorials in the `smoke` job (`docs/getting-started.md`,
   `docs/tutorials/pyrite-in-20-minutes.md`,
