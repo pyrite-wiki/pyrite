@@ -63,6 +63,9 @@ LEVELS_HERE = ("L0",)
 LEVELS_LATER = {"L1": "#2580", "L2": "#2581", "L3": "#2582"}
 ADAPTER_TIMEOUT = 120  # seconds, per adapter call
 READ_ASPECTS = ("id", "type", "frontmatter", "body", "links")
+#: A read's optional ``meta`` answer (ADAPTER.md): graded where the manifest
+#: has ``meta`` (and, for the ``meta-deleted`` pass, ``meta_deleted``).
+META_KEYS = ("fields", "unknown", "current", "history", "stale", "orphaned", "duplicates", "both")
 #: The vector classes under ``meta/``: graded once per run, never a known gap.
 VECTOR_CLASSES = ("hash/", "filename/", "parse/", "rebuild/")
 GAP_LINE = re.compile(r"(?P<case>\S+)\s+(?P<issue>#\d+)(?:\s.*)?")
@@ -493,7 +496,8 @@ def compare_read(expected: dict, answer: dict) -> dict[str, str | None]:
     if "refuse" in answer:
         if expected.get("may_refuse"):
             return {"refuse": None}
-        return dict.fromkeys(READ_ASPECTS, f"the tool refused the file: {answer['refuse']!r}")
+        aspects = READ_ASPECTS + (("meta",) if "meta" in expected else ())
+        return dict.fromkeys(aspects, f"the tool refused the file: {answer['refuse']!r}")
     results: dict[str, str | None] = {}
     for aspect in ("id", "type"):
         got, want = answer.get(aspect), expected[aspect]
@@ -533,7 +537,29 @@ def compare_read(expected: dict, answer: dict) -> dict[str, str | None]:
     results["links"] = (
         None if got_links == want_links else f"got {got_links}, expected {want_links}"
     )
+    if "meta" in expected:
+        results["meta"] = compare_meta(expected["meta"], answer.get("meta"))
     return results
+
+
+def compare_meta(want: dict, got) -> str | None:
+    """``got``, a read's ``meta`` answer, against the manifest's ``want``.
+    ``fields`` compare exactly (an item's position is its identity); every
+    other key is a list of record ids or paths that compares as a set."""
+    if not isinstance(got, dict):
+        return f"got {_canonical(got)}, expected a `meta` mapping"
+    diffs = []
+    for key in META_KEYS:
+        have, need = got.get(key), want.get(key, {} if key == "fields" else [])
+        if key == "fields":
+            same = _canonical(have) == _canonical(need)
+        else:
+            same = isinstance(have, list) and sorted(map(_canonical, have)) == sorted(
+                map(_canonical, need)
+            )
+        if not same:
+            diffs.append(f"{key}: got {_canonical(have)}, expected {_canonical(need)}")
+    return "; ".join(diffs) or None
 
 
 def answer_aspects(answer: dict) -> dict[str, str]:
@@ -665,6 +691,7 @@ def run_fixture(
         answer = reads.get(rel, {"_adapter_error": "not read"})
         if "_adapter_error" in answer:
             aspects = ("refuse",) if "refuse" in entries[rel] else READ_ASPECTS
+            aspects += ("meta",) if "meta" in entries[rel] else ()
             results.extend((f"{name}/{rel}:{a}", answer["_adapter_error"]) for a in aspects)
             continue
         for aspect, problem in compare_read(entries[rel], answer).items():
@@ -702,6 +729,20 @@ def run_fixture(
             f"answers differ with .kb/meta/ deleted: {differ}" if differ else None,
         )
     )
+    # The one aspect that may differ between the passes: declared meta read
+    # from `.kb/meta/`, graded in each pass against the manifest (#2569).
+    # Without the ledgers it reads as unknown, never as false.
+    for rel in paths:
+        if "meta_deleted" not in entries[rel]:
+            continue
+        deleted = deleted_reads.get(rel, {"_adapter_error": "not read"})
+        results.append(
+            (
+                f"{name}/meta-deleted/{rel}:meta",
+                deleted.get("_adapter_error")
+                or compare_meta(entries[rel]["meta_deleted"], deleted.get("meta")),
+            )
+        )
 
     # Declarations: the tool reports the manifest's, and answers each as expected.
     answer = passes["declarations"]

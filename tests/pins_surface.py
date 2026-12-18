@@ -179,6 +179,9 @@ GOLDENS = PinKind(
         "conformance/expected",
         "conformance/meta-lists.json",
         "conformance/meta/hash",
+        "conformance/meta/filename",
+        "conformance/meta/parse",
+        "conformance/meta/rebuild",
     ),
 )
 
