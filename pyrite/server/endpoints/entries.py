@@ -12,8 +12,8 @@ from ...config import PyriteConfig
 from ...exceptions import (
     AccessDenied,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBReadOnlyError,
     KBUnreadableError,
     PyriteError,
@@ -971,6 +971,9 @@ def update_entry(
         fields["tags"] = req.tags
     if req.metadata is not None:
         fields["metadata"] = req.metadata
+    if "derived" in req.model_fields_set:
+        # A GET's reading, sent back: set aside and named in `ignored` (#2402).
+        fields["derived"] = req.derived
 
     updates, ignored, unchanged = svc.split_echoed_update(entry_id, req.kb, fields)
     # `id` is never something the client sent (see the comment above) -- a
@@ -1116,8 +1119,8 @@ def delete_entry(
         # (a blank name is a ValidationError, below) carries the class code
         # through the central handler (#610).
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(e)})
-    except EntryLoadError as e:
-        raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a)
+    except EntryUnreadableError as e:
+        raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a, #777)
     except KBUnreadableError:
         raise  # KB_UNREADABLE from the central handler, as on every verb (#1542)
     except (AccessDenied, ConflictError, StorageError, KBReadOnlyError):

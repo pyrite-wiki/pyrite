@@ -9,11 +9,10 @@ import io
 
 import pytest
 from rich.console import Console
-from typer.testing import CliRunner
 
-from pyrite.cli import app
+from pyrite.config import KBConfig
 from pyrite.formats.tabular import projected_rich_table
-from tests.search_verdict_seed import cli_world, make_cli_world
+from tests.search_verdict_seed import seed_entry_world
 
 ENTRY_ID = "entry-one-long-identifier"
 ROWS = [
@@ -59,15 +58,20 @@ def test_nothing_is_cut_with_an_ellipsis_when_narrower(width):
 
 
 @pytest.mark.parametrize("columns", [80, 30])
-def test_search_prints_whole_id_at_the_console_width(columns, console_width, tmp_path):
+def test_search_prints_whole_id_at_the_console_width(columns, console_width, cli_world, tmp_path):
     row = ROWS[0]
-    config = make_cli_world(
-        tmp_path, entry_id=ENTRY_ID, title=row["title"], body=row["body"], status=row["status"]
+    world = cli_world(kbs=[KBConfig(name="kb", path=tmp_path / "kb", kb_type="generic")])
+    seed_entry_world(
+        world.config,
+        world.db,
+        entry_id=ENTRY_ID,
+        title=row["title"],
+        body=row["body"],
+        status=row["status"],
     )
     args = ["search", "wrapped", "--fields", ",".join(FIELDS), "--format", "rich"]
     console_width(columns)
-    with cli_world(config):
-        result = CliRunner().invoke(app, args)
+    result = world.cli(*args)
     assert result.exit_code == 0, result.exception or result.output
     assert ENTRY_ID in result.stdout
     assert "…" not in result.stdout

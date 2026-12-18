@@ -110,8 +110,12 @@ def _env(tmp_path: Path) -> dict[str, str]:
 # --- MCP: the handler's real result, for `mcp-output` blocks ------------------
 
 
-@pytest.fixture
-def mcp_results(tmp_path):
+def _mcp_results(tmp_path: Path) -> dict:
+    """Run the MCP calls the `mcp-output` blocks document and return their results.
+
+    Opens a ``PyriteMCPServer`` (which owns a ``PyriteDB``) and closes it before
+    returning. Called only by a page that has an `mcp-output` directive.
+    """
     from pyrite.config import KBConfig, PyriteConfig, Settings
     from pyrite.server.mcp_server import PyriteMCPServer
 
@@ -123,38 +127,42 @@ def mcp_results(tmp_path):
         settings=Settings(index_path=tmp_path / "mcp-index.db"),
     )
     server = PyriteMCPServer(config=config, tier="write")
+    try:
 
-    def call(tool, args):
-        return server._dispatch_tool(tool, args)
+        def call(tool, args):
+            return server._dispatch_tool(tool, args)
 
-    # Order matters: create, then update it, then a bulk that collides with it.
-    return {
-        "kb_create": call(
-            "kb_create",
-            {"kb_name": "notes", "entry_type": "note", "title": "Hello", "body": "b"},
-        ),
-        "kb_update": call("kb_update", {"kb_name": "notes", "entry_id": "hello", "body": "c"}),
-        "kb_bulk_create": call(
-            "kb_bulk_create",
-            {
-                "kb_name": "notes",
-                "entries": [
-                    {"entry_type": "note", "title": "Hello"},
-                    {"entry_type": "note", "title": "Two"},
-                ],
-            },
-        ),
-    }
+        # Order matters: create, then update it, then a bulk that collides with it.
+        return {
+            "kb_create": call(
+                "kb_create",
+                {"kb_name": "notes", "entry_type": "note", "title": "Hello", "body": "b"},
+            ),
+            "kb_update": call("kb_update", {"kb_name": "notes", "entry_id": "hello", "body": "c"}),
+            "kb_bulk_create": call(
+                "kb_bulk_create",
+                {
+                    "kb_name": "notes",
+                    "entries": [
+                        {"entry_type": "note", "title": "Hello"},
+                        {"entry_type": "note", "title": "Two"},
+                    ],
+                },
+            ),
+        }
+    finally:
+        server.close()
 
 
 @pytest.mark.parametrize("page", PAGES)
-def test_the_page_runs(page, tmp_path, mcp_results):
+def test_the_page_runs(page, tmp_path):
     env = _env(tmp_path)
     expect_exit = 0
     expect_text: list[str] = []
     last_output = ""
     ran = 0
     pending: tuple[str, str] | None = None  # (kind, arg) of the next json block
+    mcp_results: dict | None = None  # computed on the first `mcp-output` block
 
     for kind, a, b, line in items(page):
         where = f"docs/{page}:{line}"
@@ -193,6 +201,8 @@ def test_the_page_runs(page, tmp_path, mcp_results):
             if directive == "output-keys":
                 real = _last_json(last_output)
             elif directive == "mcp-output":
+                if mcp_results is None:
+                    mcp_results = _mcp_results(tmp_path)
                 assert arg in mcp_results, f"{where}: no MCP call named {arg!r}"
                 real = mcp_results[arg]
             else:
@@ -202,7 +212,7 @@ def test_the_page_runs(page, tmp_path, mcp_results):
     assert ran >= 1, f"docs/{page} has no bash blocks"
 
 
-def test_operational_contracts_equal_what_orient_returns(tmp_path):
+def test_operational_contracts_equal_what_orient_returns():
     from pyrite.services.kb_service import KBService
 
     page = "json-contracts.md"

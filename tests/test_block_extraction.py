@@ -149,6 +149,47 @@ class TestMarkdownBlockExtraction:
         assert blocks[0]["block_type"] == "paragraph"
         assert "Line one\nLine two\nLine three" == blocks[0]["content"]
 
+    def test_inline_block_id_on_single_line_paragraph(self):
+        """Inline ^block-id on a single-line paragraph is extracted (#2525)."""
+        blocks = extract_blocks("Hello world ^my-id")
+        assert len(blocks) == 1
+        assert blocks[0]["block_type"] == "paragraph"
+        assert blocks[0]["block_id"] == "my-id"
+        assert blocks[0]["content"] == "Hello world"
+
+    def test_inline_block_id_on_multiline_paragraph(self):
+        """Inline ^block-id on the last line of a multi-line paragraph is extracted (#2525)."""
+        blocks = extract_blocks("Line 1\nLine 2 ^my-id")
+        assert len(blocks) == 1
+        assert blocks[0]["block_type"] == "paragraph"
+        assert blocks[0]["block_id"] == "my-id"
+        assert blocks[0]["content"] == "Line 1\nLine 2"
+
+    def test_inline_block_id_on_list(self):
+        """Inline ^block-id on the last item of a list is extracted (#2525)."""
+        blocks = extract_blocks("- item 1\n- item 2 ^list-id")
+        assert len(blocks) == 1
+        assert blocks[0]["block_type"] == "list"
+        assert blocks[0]["block_id"] == "list-id"
+        assert blocks[0]["content"] == "- item 1\n- item 2"
+
+    def test_indented_orphan_block_id_does_not_produce_empty_content(self):
+        """Standalone indented ^orphan-id must not produce an empty-content block (#2525)."""
+        blocks = extract_blocks("  ^orphan-id")
+        assert len(blocks) == 1
+        assert blocks[0]["content"] == "  ^orphan-id"
+        assert blocks[0]["block_id"] != "orphan-id"
+        assert len(blocks[0]["block_id"]) == 8
+        int(blocks[0]["block_id"], 16)
+
+    @pytest.mark.control(reason="caret without preceding whitespace is text, not a block ID")
+    def test_caret_without_preceding_whitespace_is_not_block_id(self):
+        """Expressions like 2^3 without whitespace before ^ are kept as content (#2525)."""
+        blocks = extract_blocks("Value is 2^3")
+        assert len(blocks) == 1
+        assert blocks[0]["content"] == "Value is 2^3"
+        assert blocks[0]["block_id"] != "3"
+
 
 # =========================================================================
 # Migration Tests
