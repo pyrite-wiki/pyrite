@@ -26,10 +26,11 @@ from ..exceptions import (
     BrandingInvalidError,
     ConfigError,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     InvalidGitRefError,
     InvalidParameterError,
+    KBFolderMissingError,
     KBNotFoundError,
     KBPathNotAllowedError,
     KBProtectedError,
@@ -541,6 +542,13 @@ def _writes_no_kb_file(tool: str, arguments: dict[str, Any]) -> bool:
     return actions is None or arguments.get("action") in actions
 
 
+#: `kb_manage`'s schema actions that answered a gone folder KB_NOT_FOUND with
+#: legacy OPERATION_FAILED in 0.27.0 (#2227): each asked
+#: `SchemaService._require_kb_directory` before writing. `show_schema` and
+#: `validate` never did, so they carry no legacy code.
+_KB_MANAGE_SCHEMA_WRITES = frozenset({"add_type", "remove_type", "set_schema"})
+
+
 # The keyword by which `_dispatch_tool` hands the readable set to a handler
 # that spans KBs. A handler opts in by declaring it; handlers that do not --
 # including every plugin handler -- are called exactly as before, so no
@@ -744,6 +752,15 @@ def _only_readable(rows: list[dict], readable_kbs: set[str] | None) -> list[dict
     return [r for r in rows if r.get("kb_name") in readable_kbs]
 
 
+def _entry_not_found(exc: EntryNotFoundError) -> dict:
+    """`kb_get`'s and `kb_read_body`'s refusal for an id that is not there:
+    the class's envelope (`ENTRY_NOT_FOUND`, legacy `NOT_FOUND`) with the way
+    forward. From `KBService.read_entry`'s raise (#2403)."""
+    refusal = _refusal(exc)
+    refusal["suggestion"] = "Use kb_list_entries or kb_search to find entries"
+    return refusal
+
+
 def _kb_refusal(svc: KBService, kb_name: object, readable_kbs: set[str] | None) -> dict | None:
     """The refusal for a KB name the resolver refuses, or None when it is a
     KB the caller may read (or names no KB).
@@ -761,10 +778,21 @@ def _kb_refusal(svc: KBService, kb_name: object, readable_kbs: set[str] | None) 
     theme 2). A handler's own not-found answer is only ever reached for a
     name the caller may read.
     """
+    refused = _kb_refused(svc, kb_name, readable_kbs)
+    return _refusal(refused) if refused is not None else None
+
+
+def _kb_refused(
+    svc: KBService, kb_name: object, readable_kbs: set[str] | None
+) -> KBNotFoundError | KBUnreadableError | None:
+    """The resolver's refusal of ``kb_name`` as its class, or None; for a
+    caller that must tell the forms apart (`_kb_refusal` maps it)."""
     try:
         svc.resolve_kb(kb_name, readable_kbs=readable_kbs)
-    except KBNotFoundError as e:
-        return _refusal(e)
+    except (KBNotFoundError, KBUnreadableError) as e:
+        # KB_UNREADABLE for a KB the caller may read whose folder is gone
+        # (#2403); the scope is asked first, so never for one it may not.
+        return e
     return None
 
 
@@ -1195,12 +1223,10 @@ class PyriteMCPServer:
         # Scoped lookup: without `kb_name` it walks only readable KBs, so a
         # private entry neither answers nor shadows a readable twin (P-R5),
         # and the entry's links cover readable KBs only (P-R4).
-        result = self.svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=readable_kbs)
-
-        if not result:
-            refusal = _refusal(EntryNotFoundError(f"Entry '{entry_id}' not found"))
-            refusal["suggestion"] = "Use kb_list_entries or kb_search to find entries"
-            return refusal
+        try:
+            result = self.svc.read_entry(entry_id, kb_name=kb_name, readable_kbs=readable_kbs)
+        except EntryNotFoundError as e:
+            return _entry_not_found(e)
 
         # Chunk first, project second (ADR-0034 rules 1 and 3): `fields` is a
         # token-reduction parameter and must never raise the body bound. #58
@@ -1227,14 +1253,13 @@ class PyriteMCPServer:
         offset = max(0, int(args.get("body_offset", 0)))
         limit = self.body_bounds.effective_limit(args.get("body_limit"))
 
-        result = self.svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=readable_kbs)
-        if not result:
+        try:
+            result = self.svc.read_entry(entry_id, kb_name=kb_name, readable_kbs=readable_kbs)
+        except EntryNotFoundError as e:
             # An entry that is not there is `ENTRY_NOT_FOUND`, the same answer
             # kb_get gives and the same shape (#981, #984): the KB itself was
             # resolved by the dispatcher before this ran.
-            refusal = _refusal(EntryNotFoundError(f"Entry '{entry_id}' not found"))
-            refusal["suggestion"] = "Use kb_list_entries or kb_search to find entries"
-            return refusal
+            return _entry_not_found(e)
 
         body = result.get("body") or ""
         body_len = len(body)
@@ -1535,7 +1560,14 @@ class PyriteMCPServer:
         if readable_kbs is not None:
             # Items in KBs the caller may not read are reported as not found.
             ids = [(eid, kb) for eid, kb in ids if kb in readable_kbs]
-        unreadable: list[dict[str, str]] = []
+        # The pairs' KBs are not under KB_ARGUMENT_NAMES, so the dispatcher
+        # never resolved them: each KB the caller may read goes through the
+        # one resolver here. A pair in a KB whose folder is gone is answered
+        # per pair under `unreadable` (code KB_UNREADABLE) and the other pairs
+        # are still read (#2403, maintainer decision 4); a KB that is not
+        # there, or that the caller may not read, stays a plain miss in
+        # not_found, as before.
+        ids, unreadable = self.svc.split_gone_kb_pairs(ids, readable_kbs=readable_kbs)
         results = self.svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
         # The per-body ceiling does not bound a response: 50 entries at the
@@ -2073,8 +2105,8 @@ class PyriteMCPServer:
 
         try:
             deleted = self.svc.delete_entry(entry_id, kb_name, readable_kbs=readable_kbs)
-        except EntryLoadError as e:
-            return _refusal(e)  # ENTRY_UNREADABLE: nothing deleted (ADR-0042 8a)
+        except EntryUnreadableError as e:
+            return _refusal(e)  # ENTRY_UNREADABLE: nothing deleted (ADR-0042 8a, #777)
         except KBUnreadableError as e:
             return _refusal(e)  # KB_UNREADABLE, never retryable: nothing deleted (#1542)
         except AccessDenied as e:
@@ -2132,8 +2164,8 @@ class PyriteMCPServer:
                 note=note,
                 allow_dangling=allow_dangling,
             )
-        except EntryLoadError as e:
-            return _refusal(e)  # ENTRY_UNREADABLE: the source is not written (ADR-0042 8a)
+        except EntryUnreadableError as e:
+            return _refusal(e)  # ENTRY_UNREADABLE: the source is not written (ADR-0042 8a, #777)
         except (EntryNotFoundError, KBNotFoundError) as e:
             # Both are deterministic: a missing entry or an unregistered KB does
             # not appear on retry. _DOMAIN_ERROR_CODES maps both to NOT_FOUND
@@ -2487,8 +2519,8 @@ class PyriteMCPServer:
                 confidence=args.get("confidence"),
                 partial_evidence=args.get("partial_evidence"),
             )
-        except EntryLoadError as e:
-            return _refusal(e)  # ENTRY_UNREADABLE (ADR-0042 8a)
+        except EntryUnreadableError as e:
+            return _refusal(e)  # ENTRY_UNREADABLE (ADR-0042 8a, #777)
         except (PyriteError, ValueError) as e:
             return _error("OPERATION_FAILED", _safe_message(e))
 
@@ -2795,6 +2827,17 @@ class PyriteMCPServer:
         name = args.get("name")
         if not name:
             return _error("MISSING_PARAM", "'name' is required")
+        # `name` is not in KB_ARGUMENT_NAMES, so the dispatcher never resolved
+        # it: ask the one resolver here. A KB whose folder is gone is
+        # KB_UNREADABLE, as CLI `kb reindex` and REST POST /kbs/{name}/reindex
+        # answer, and its rows are kept (#2403, #1542). An unknown name falls
+        # through to the registry's own NOT_FOUND, unchanged.
+        try:
+            self.svc.resolve_kb(name, readable_kbs=None)
+        except KBUnreadableError as e:
+            return _refusal(e)
+        except KBNotFoundError:
+            pass
         try:
             result = self.registry.reindex_kb(name)
             from ..services.index_health import network_shape
@@ -3953,6 +3996,10 @@ class PyriteMCPServer:
         # must buy nothing.
         named_kbs = _kbs_named_in(arguments)
         for kb_name in named_kbs:
+            # Through `_kb_refusal`, the chokepoint every check here passes
+            # (tests/test_plugin_mcp_tools_locate_ids.py records the KBs it is
+            # asked about; tests/test_mcp_internal_error_shows_no_exception_text.py
+            # faults it): no call site goes round it.
             refusal = _kb_refusal(self.svc, kb_name, readable_kbs)
             if refusal is not None:
                 # The one refusal, with the code the old algorithm gave this
@@ -3964,6 +4011,22 @@ class PyriteMCPServer:
                 # the resolver's, not the handler's DELETE_FAILED.
                 if name == "kb_update" and readable_kbs is None:
                     refusal["legacy_error_code"] = "UPDATE_FAILED"
+                # kb_manage's schema writes answered a gone folder KB_NOT_FOUND
+                # in 0.27.0, which promised (#2227) that a caller who used to
+                # see OPERATION_FAILED keeps it in legacy_error_code until 0.28.
+                # The resolver now answers first (#2403); the promise stands.
+                # Only a gone folder, not an unlistable one (both are
+                # KB_UNREADABLE in the envelope), so the class is read from the
+                # resolver, on this refusal path only.
+                if (
+                    name == "kb_manage"
+                    and arguments.get("action") in _KB_MANAGE_SCHEMA_WRITES
+                    and refusal.get("error_code") == KBFolderMissingError.error_code
+                    and isinstance(
+                        _kb_refused(self.svc, kb_name, readable_kbs), KBFolderMissingError
+                    )
+                ):
+                    refusal["legacy_error_code"] = "OPERATION_FAILED"
                 return refusal
 
         takes_readable = readable_kbs is not None and self._handler_takes_readable_kbs(name)

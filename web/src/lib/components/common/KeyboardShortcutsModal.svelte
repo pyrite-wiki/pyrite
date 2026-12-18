@@ -19,6 +19,7 @@
 	});
 
 	function handleKeydown(e: KeyboardEvent) {
+		if (!open) return;
 		if (e.key === 'Escape') {
 			e.preventDefault();
 			onclose();
@@ -98,7 +99,6 @@
 			role="dialog"
 			aria-modal="true"
 			aria-label="Keyboard shortcuts"
-			onkeydown={handleKeydown}
 		>
 			<!-- Header -->
 			<div class="flex items-center justify-between border-b border-zinc-700 px-6 py-4">

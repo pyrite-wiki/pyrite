@@ -1,12 +1,11 @@
 """Tests for the readme CLI command and generate_readme service method."""
 
 import tempfile
+import textwrap
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
-from pyrite.cli import app
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.models.factory import build_entry
 from pyrite.schema import generate_entry_id
@@ -15,7 +14,21 @@ from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
-runner = CliRunner()
+
+def _seed_notes(kb_config):
+    """Write three `note` entries into the KB, as files."""
+    repo = KBRepository(kb_config)
+    for i in range(3):
+        title = f"Test Note {i}"
+        entry = build_entry(
+            "note",
+            entry_id=generate_entry_id(title),
+            title=title,
+            body=f"Body for note {i}.",
+            importance=5 + i,
+            tags=["test"],
+        )
+        repo.save(entry)
 
 
 @pytest.fixture
@@ -41,38 +54,32 @@ def readme_env():
         )
 
         # Create some entries
-        repo = KBRepository(kb_config)
-        for i in range(3):
-            title = f"Test Note {i}"
-            entry = build_entry(
-                "note",
-                entry_id=generate_entry_id(title),
-                title=title,
-                body=f"Body for note {i}.",
-                importance=5 + i,
-                tags=["test"],
-            )
-            repo.save(entry)
+        _seed_notes(kb_config)
 
-        db = PyriteDB(db_path)
-        IndexManager(db, config).index_all()
+        with PyriteDB(db_path) as db:
+            IndexManager(db, config).index_all()
 
-        yield {"config": config, "db": db, "tmpdir": tmpdir, "kb_path": kb_path}
-
-        db.close()
+            yield {"config": config, "db": db, "tmpdir": tmpdir, "kb_path": kb_path}
 
 
-def _patch_config(env):
-    import contextlib
-    from unittest.mock import patch
+@pytest.fixture
+def readme_cli(cli_world, tmp_path):
+    """A `tests._world` world for the `readme` command (#1077).
 
-    @contextlib.contextmanager
-    def _multi_patch():
-        with patch("pyrite.cli.load_config", return_value=env["config"]):
-            with patch("pyrite.cli.context.load_config", return_value=env["config"]):
-                yield
-
-    return _multi_patch()
+    The command reads the world's ``config.yaml`` through the real
+    ``load_config``; nothing patches it. The KB's three notes are files the
+    world's indexer read.
+    """
+    kb_path = tmp_path / "readme-kb"
+    kb_path.mkdir()
+    kb_config = KBConfig(
+        name="test-kb",
+        path=kb_path,
+        kb_type=KBType.GENERIC,
+        description="A test knowledge base",
+    )
+    _seed_notes(kb_config)
+    return cli_world(kbs=[kb_config])
 
 
 class TestGenerateReadme:
@@ -91,7 +98,7 @@ class TestGenerateReadme:
         svc = KBService(readme_env["config"], readme_env["db"])
         readme = svc.generate_readme("test-kb")
 
-        assert "| note |" in readme or "| Note |" in readme.lower()
+        assert "| note | 3 |" in readme
 
     def test_readme_empty_kb(self, readme_env):
         with tempfile.TemporaryDirectory() as tmpdir2:
@@ -122,37 +129,31 @@ class TestGenerateReadme:
 
 @pytest.mark.cli
 class TestReadmeCommand:
-    def test_readme_stdout(self, readme_env):
-        with _patch_config(readme_env):
-            result = runner.invoke(app, ["readme", "--kb", "test-kb"])
-            assert result.exit_code == 0
-            assert "# test-kb" in result.output
+    def test_readme_stdout(self, readme_cli):
+        result = readme_cli.cli("readme", "--kb", "test-kb")
+        assert result.exit_code == 0
+        assert "# test-kb" in result.output
 
-    def test_readme_write_flag(self, readme_env):
-        with _patch_config(readme_env):
-            result = runner.invoke(app, ["readme", "--kb", "test-kb", "--write"])
-            assert result.exit_code == 0
-            readme_path = readme_env["kb_path"] / "README.md"
-            assert readme_path.exists()
-            content = readme_path.read_text()
-            assert "# test-kb" in content
+    def test_readme_write_flag(self, readme_cli):
+        result = readme_cli.cli("readme", "--kb", "test-kb", "--write")
+        assert result.exit_code == 0
+        readme_path = readme_cli.kb_path("test-kb") / "README.md"
+        assert readme_path.exists()
+        content = readme_path.read_text()
+        assert "# test-kb" in content
 
-    def test_readme_output_file(self, readme_env):
-        output_path = readme_env["tmpdir"] / "custom-readme.md"
-        with _patch_config(readme_env):
-            result = runner.invoke(app, ["readme", "--kb", "test-kb", "--output", str(output_path)])
-            assert result.exit_code == 0
-            assert output_path.exists()
-            content = output_path.read_text()
-            assert "# test-kb" in content
+    def test_readme_output_file(self, readme_cli, tmp_path):
+        output_path = tmp_path / "custom-readme.md"
+        result = readme_cli.cli("readme", "--kb", "test-kb", "--output", str(output_path))
+        assert result.exit_code == 0
+        assert output_path.exists()
+        content = output_path.read_text()
+        assert "# test-kb" in content
 
 
 # ---------------------------------------------------------------------------
 # White-label branding in the generated README footer
 # ---------------------------------------------------------------------------
-
-
-import textwrap
 
 
 class TestReadmeFooterBranding:

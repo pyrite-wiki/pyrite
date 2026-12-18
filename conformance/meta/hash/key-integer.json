@@ -1,0 +1,9 @@
+{
+  "description": "A mapping key that does not read as a string (1:) has no canonical JSON.",
+  "input": {
+    "yaml": "value:\n  1: one\n"
+  },
+  "expected": {
+    "refuse": "non_string_key"
+  }
+}

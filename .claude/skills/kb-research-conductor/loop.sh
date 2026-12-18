@@ -133,7 +133,11 @@ if [ -n "$kb_path" ] && [ -n "$queue_path" ] && command -v git >/dev/null; then
     commit_note="Repository: $kb_top. Write the commit message to $msg_file, then run exactly: $add_cmd ; then: $commit_cmd"
   fi
 fi
-ALLOWED_TOOLS=${USER_TOOLS:-$BASE_TOOLS${git_rules:+,$git_rules}}
+stop_rule=
+if rule_safe "$STOP_FILE"; then
+  stop_rule="Bash(touch $STOP_FILE)"
+fi
+ALLOWED_TOOLS=${USER_TOOLS:-$BASE_TOOLS${stop_rule:+,$stop_rule}${git_rules:+,$git_rules}}
 
 read -r -a agent <<<"$AGENT_CMD"
 IFS=, read -r -a tools <<<"$ALLOWED_TOOLS"
@@ -150,7 +154,7 @@ while :; do
   before=$(done_count) || fail "could not read a count from pyrite task list -k $QUEUE --status done"
   tick=$((tick + 1))
   echo "loop.sh: tick $tick of $TICKS ($open dispatchable, up to $WORKERS workers)"
-  prompt="Use the kb-research-conductor skill to run one tick on queue $QUEUE for KB $KB with at most $WORKERS workers. This is tick $tick of $TICKS. $commit_note Never push."
+  prompt="Use the kb-research-conductor skill to run one tick on queue $QUEUE for KB $KB with at most $WORKERS workers. This is tick $tick of $TICKS. $commit_note Stop file: $STOP_FILE. Never push."
   status=0
   "${agent[@]}" "$prompt" --max-budget-usd "$BUDGET" --allowedTools "${tools[@]}" || status=$?
   [ "$status" -eq 0 ] || { echo "loop.sh: the agent exited $status; stopping." >&2; exit "$status"; }

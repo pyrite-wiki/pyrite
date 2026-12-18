@@ -31,8 +31,8 @@ from rich.text import Text
 from ..exceptions import (
     AmbiguousEntryError,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     KBUnreadableError,
     PyriteError,
@@ -49,7 +49,7 @@ from ..services.read_shaping import (
     project_fields,
     unmatched_fields,
 )
-from ..utils.errors import cli_error, cli_error_from
+from ..utils.errors import cli_error, cli_error_code, cli_error_from
 from ..utils.frontmatter import (
     Frontmatter,
     Malformed,
@@ -431,13 +431,14 @@ def register_entry_commands(app: typer.Typer) -> None:
         # with `pyrite-read get` (ADR-0046, slice 3).
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             try:
-                result = svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=UNSCOPED)
+                result = svc.read_entry(entry_id, kb_name=kb_name, readable_kbs=UNSCOPED)
             except (AmbiguousEntryError, ValidationError, KBUnreadableError) as exc:
                 # KBUnreadableError: KB_UNREADABLE, as on every surface (#1542).
                 cli_error_from(exc, output_format)
-
-            if not result:
-                cli_error(f"Entry '{entry_id}' not found", output_format, error_code="NOT_FOUND")
+            except EntryNotFoundError as exc:
+                # The one raising read (#2403); the CLI's spelling, NOT_FOUND,
+                # through the one override table (#610 flips it).
+                cli_error_from(exc, output_format, error_code=cli_error_code(exc))
 
             # Apply field projection. One rule for every read surface (#193):
             # `--fields` keeps the identity pair, like the REST routes and MCP.
@@ -993,10 +994,10 @@ def register_entry_commands(app: typer.Typer) -> None:
                 cli_error(str(e), output_format, error_code="NOT_FOUND")
             except KBNotFoundError as e:
                 cli_error(str(e), output_format, error_code="KB_NOT_FOUND")
-            except EntryLoadError as e:
-                # Nothing deleted: a file its type cannot load is written not
-                # at all (ADR-0042 8a).
-                cli_error(str(e), output_format, error_code=e.error_code)
+            except EntryUnreadableError as e:
+                # Nothing deleted: an unreadable file is written not at all
+                # (ADR-0042 8a, #777).
+                cli_error_from(e, output_format)
             except KBUnreadableError as e:
                 cli_error_from(e, output_format)  # KB_UNREADABLE: nothing deleted (#1542)
             except (ConflictError, StorageError) as e:

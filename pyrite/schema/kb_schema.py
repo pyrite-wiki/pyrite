@@ -15,6 +15,7 @@ from .field_schema import (
     EndpointSpec,
     FieldSchema,
     TypeSchema,
+    _plain_scalar,
     _validate_field_value,
 )
 from .provenance import get_all_relationship_types
@@ -154,23 +155,26 @@ class KBSchema:
                             accepts=ep_data.get("accepts", []),
                         )
 
+                # An explicit `required: null` means no required fields; a
+                # missing key keeps the default ["title"].
+                raw_required = type_data.get("required", ["title"])
                 types[type_name] = TypeSchema(
                     name=type_name,
-                    description=type_data.get("description", ""),
-                    required=type_data.get("required", ["title"]),
-                    optional=type_data.get("optional", []),
+                    description=type_data.get("description") or "",
+                    required=[] if raw_required is None else raw_required,
+                    optional=type_data.get("optional") or [],
                     subdirectory=type_data.get("subdirectory"),
-                    file_pattern=type_data.get("file_pattern", ""),
+                    file_pattern=type_data.get("file_pattern") or "",
                     fields=fields,
-                    protocols=type_data.get("protocols", []),
-                    layout=type_data.get("layout", ""),
-                    ai_instructions=type_data.get("ai_instructions", ""),
-                    field_descriptions=type_data.get("field_descriptions", {}),
-                    display=type_data.get("display", {}),
-                    version=type_data.get("version", 0),
-                    guidelines=type_data.get("guidelines", ""),
-                    goals=type_data.get("goals", ""),
-                    evaluation_rubric=type_data.get("evaluation_rubric", []),
+                    protocols=type_data.get("protocols") or [],
+                    layout=type_data.get("layout") or "",
+                    ai_instructions=type_data.get("ai_instructions") or "",
+                    field_descriptions=type_data.get("field_descriptions") or {},
+                    display=type_data.get("display") or {},
+                    version=type_data.get("version") or 0,
+                    guidelines=type_data.get("guidelines") or "",
+                    goals=type_data.get("goals") or "",
+                    evaluation_rubric=type_data.get("evaluation_rubric") or [],
                     settled_statuses=type_data.get("settled_statuses"),
                     edge_type=type_data.get("edge_type", False),
                     endpoints=endpoints,
@@ -180,20 +184,20 @@ class KBSchema:
             else:
                 types[type_name] = TypeSchema(name=type_name)
 
-        validation = data.get("validation", {})
+        validation = data.get("validation") or {}
         rubric_action = data.get("rubric_action", "fail")
 
         return cls(
-            name=data.get("name", ""),
-            description=data.get("description", ""),
-            kb_type=data.get("kb_type", ""),
+            name=data.get("name") or "",
+            description=data.get("description") or "",
+            kb_type=data.get("kb_type") or "",
             types=types,
-            policies=data.get("policies", {}),
+            policies=data.get("policies") or {},
             validation=validation,
-            schema_version=data.get("schema_version", 0),
-            guidelines=data.get("guidelines", {}),
-            goals=data.get("goals", {}),
-            evaluation_rubric=data.get("evaluation_rubric", []),
+            schema_version=data.get("schema_version") or 0,
+            guidelines=data.get("guidelines") or {},
+            goals=data.get("goals") or {},
+            evaluation_rubric=data.get("evaluation_rubric") or [],
             rubric_action=rubric_action,
             ignored_declarations=ignored_declarations,
         )
@@ -549,7 +553,7 @@ class KBSchema:
         required = dict.fromkeys(listed)
         required.update(dict.fromkeys(name for name, spec in merged.items() if spec.required))
         for name in required:
-            if fields.get(name):
+            if name in fields and not is_empty(fields[name]):
                 continue
             finding: dict[str, Any] = {
                 "field": name,
@@ -584,7 +588,9 @@ class KBSchema:
             # Validate typed fields from FieldSchema definitions
             enforce = self.validation.get("enforce", False)
             for field_name, field_schema in type_schema.fields.items():
-                if field_name in required and not fields.get(field_name):
+                if field_name in required and (
+                    field_name not in fields or is_empty(fields[field_name])
+                ):
                     continue
                 # Skip validation if field not present (optional). An empty
                 # value (None, "", []) is no value, as the enum check reads it
@@ -656,24 +662,32 @@ class KBSchema:
 
             if "range" in rule:
                 low, high = rule["range"]
-                try:
-                    if not (low <= int(value) <= high):
-                        item = {
-                            "field": field_name,
-                            "rule": "range",
-                            "expected": rule["range"],
-                            "got": value,
-                        }
-                        if self.validation.get("enforce", False):
-                            errors.append(item)
-                        else:
-                            item["severity"] = "warning"
-                            warnings.append(item)
-                except (ValueError, TypeError):
-                    pass
+                in_range = False
+                if not isinstance(value, bool):
+                    try:
+                        num = int(value) if isinstance(value, int) else float(value)
+                    except (ValueError, TypeError):
+                        num = None
+                    if num is not None and math.isfinite(num):
+                        in_range = low <= num <= high
+                if not in_range:
+                    item = {
+                        "field": field_name,
+                        "rule": "range",
+                        "expected": rule["range"],
+                        "got": _plain_scalar(value),
+                    }
+                    if self.validation.get("enforce", False):
+                        errors.append(item)
+                    else:
+                        item["severity"] = "warning"
+                        warnings.append(item)
 
             if "format" in rule and rule["format"] == "ISO8601":
-                if isinstance(value, str) and not validate_date(value):
+                valid_iso = (
+                    isinstance(value, datetime.date) and not isinstance(value, datetime.datetime)
+                ) or (isinstance(value, str) and validate_date(value))
+                if not valid_iso:
                     item = {
                         "field": field_name,
                         "rule": "format",

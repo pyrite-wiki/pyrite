@@ -1,0 +1,9 @@
+{
+  "description": "2^53 is outside +-(2^53 - 1): no canonical JSON, refused.",
+  "input": {
+    "yaml": "value: 9007199254740992\n"
+  },
+  "expected": {
+    "refuse": "integer_out_of_range"
+  }
+}

@@ -12,8 +12,8 @@ from ...config import PyriteConfig
 from ...exceptions import (
     AccessDenied,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBReadOnlyError,
     KBUnreadableError,
     PyriteError,
@@ -426,7 +426,13 @@ def batch_read_entries(
     if not scope.unscoped:
         # Items in KBs the caller may not read are reported as not found.
         ids = [(eid, kb) for eid, kb in ids if scope.permits(kb)]
-    unreadable: list[dict[str, str]] = []
+    # The pairs' KBs are nested in the body, where the read guard does not look
+    # (`_resolve_kb_names` reads top-level keys), so each KB the caller may
+    # read goes through the one resolver here. A pair in a KB whose folder is
+    # gone is answered per pair under `unreadable` (code KB_UNREADABLE) and the
+    # other pairs are still read (#2403, maintainer decision 4); one that is
+    # not there stays a plain miss in not_found, as before.
+    ids, unreadable = svc.split_gone_kb_pairs(ids, readable_kbs=scope.as_set())
     results = svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
     # `[]` is no projection. A non-empty list that cleans to nothing (`[""]`,
@@ -971,6 +977,9 @@ def update_entry(
         fields["tags"] = req.tags
     if req.metadata is not None:
         fields["metadata"] = req.metadata
+    if "derived" in req.model_fields_set:
+        # A GET's reading, sent back: set aside and named in `ignored` (#2402).
+        fields["derived"] = req.derived
 
     updates, ignored, unchanged = svc.split_echoed_update(entry_id, req.kb, fields)
     # `id` is never something the client sent (see the comment above) -- a
@@ -1116,8 +1125,8 @@ def delete_entry(
         # (a blank name is a ValidationError, below) carries the class code
         # through the central handler (#610).
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(e)})
-    except EntryLoadError as e:
-        raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a)
+    except EntryUnreadableError as e:
+        raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a, #777)
     except KBUnreadableError:
         raise  # KB_UNREADABLE from the central handler, as on every verb (#1542)
     except (AccessDenied, ConflictError, StorageError, KBReadOnlyError):

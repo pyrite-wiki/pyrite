@@ -161,7 +161,11 @@ class World:
         return pointed(self.config_dir)
 
     def cli(self, *args: str, input: str | None = None, app: Any = None):
-        """Run a `pyrite` command in-process against this world's config dir."""
+        """Run a `pyrite` command in-process against this world's config dir.
+
+        ``CliRunner`` invokes ``app``, not ``pyrite.cli:main``, so the entry
+        point's log handler is not installed: assert on log lines with
+        ``caplog``, not on this result's output."""
         from typer.testing import CliRunner
 
         if app is None:

@@ -1,0 +1,11 @@
+{
+  "description": "1.0e-7 is written 1e-7 (ECMAScript switches to exponent form below 1e-6).",
+  "input": {
+    "yaml": "value: 1.0e-7\n"
+  },
+  "expected": {
+    "json": 1e-07,
+    "jcs": "1e-7",
+    "value_hash": "sha256:5b33e02f2c5103a05d32f6ba9cb058294452bfbf393967f68bb30c1bdcbbab22"
+  }
+}

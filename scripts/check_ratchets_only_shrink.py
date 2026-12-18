@@ -59,10 +59,12 @@ REGISTRY: list[tuple[str, str]] = [
     ("tests/test_extension_storage_imports.py", "ALLOWLIST"),
     ("tests/test_git_argv_values_follow_end_of_options.py", "ALLOWLIST"),
     ("tests/test_index_rows_have_one_shape.py", "STRUCTURAL_ALLOWLIST"),
+    ("tests/test_kb_folder_is_asked_once.py", "OWED"),
     ("tests/test_kb_names_resolve_once.py", "BASELINE"),
     ("tests/test_layer_boundaries.py", "ALLOWLIST"),
     ("tests/test_network_calls_borrow_nothing.py", "KNOWN_LEAKS"),
     ("tests/test_network_calls_borrow_nothing.py", "KNOWN_LIMITS"),
+    ("tests/test_no_surface_reads_none_for_an_entry.py", "OWED"),
     ("tests/test_program_output_is_logged_not_returned.py", "NOT_CONVERTED"),
     ("tests/test_reader_reads_where_the_writer_writes.py", "UNREAD"),
     ("tests/test_read_scoping_is_structural.py", "ALLOWLIST"),
@@ -73,6 +75,7 @@ REGISTRY: list[tuple[str, str]] = [
     ("tests/test_undo_is_one_rule.py", "NOT_YET"),
     ("tests/failure_shapes_baseline.txt", "failure_shapes_baseline.txt"),
     ("tests/production_wiring_baseline.txt", "production_wiring_baseline.txt"),
+    ("conformance/known-gaps/pyrite.txt", "pyrite.txt"),
 ]
 
 # Text baselines: path -> patterns, one per line shape. Named groups form the
@@ -90,6 +93,9 @@ TEXT_BASELINES: dict[str, tuple[re.Pattern, ...]] = {
     "tests/production_wiring_baseline.txt": (
         re.compile(r"(?P<kind>get_db|load_config) (?P<count>\d+) (?P<path>\S+)"),
     ),
+    # A conformance case Pyrite does not pass yet, and the issue that closes it
+    # (ADR-0055 8.5). No count: a row is the case, so the list shrinks by lines.
+    "conformance/known-gaps/pyrite.txt": (re.compile(r"(?P<case>\S+)\s+(?P<reason>#\d+.*)"),),
 }
 
 TRAILER_KEY = "Ratchet-raise"
@@ -127,7 +133,7 @@ def read_text_rows(source: str, patterns) -> dict[tuple, int]:
             if match:
                 groups = match.groupdict()
                 key = tuple(v for k, v in groups.items() if k not in ("count", "reason"))
-                rows[key] = int(groups["count"])
+                rows[key] = int(groups.get("count") or 0)  # a list with no counts
                 break
         else:
             raise RatchetReadError(f"line {number} is in no shape the format reads: {line!r}")

@@ -1933,16 +1933,16 @@ class QAService:
     ) -> None:
         """Report a field the type declares a number whose file value is text.
 
-        The message says what a read returns for it, taken from the reader
+        The message says what Pyrite reads it as, taken from the reader
         itself (`IndexManager.read_fields`, the single read every surface
         uses), never from a description of the rule: a kb.yaml number's
         ``"7"`` reads 7 and ``"007"`` reads as text, but a task's ``"007"``
         reads 7, because a task's priority is the model's integer
-        (`coerce_task_priority`). A write of a number read stores that number:
-        the file's text goes (the maintainer's decisions on #1628,
-        2026-11-17). Text that is no number at all (``high``) is the schema
-        pass's ``field_number`` and the task-priority check's, not reported
-        twice here.
+        (`coerce_task_priority`). A read's field is the file's own value
+        (#2376), so the reading is taken from its `derived` (#2402), the
+        value lists, search and sorting use. Text that is no number at all
+        (``high``) is the schema pass's ``field_number`` and the
+        task-priority check's, not reported twice here.
         """
         from ..exceptions import KBConfigInvalidError
 
@@ -1963,16 +1963,20 @@ class QAService:
             texts[name] = value
         if not texts:
             return
+        from ..schema.field_aliases import DERIVED_KEY
         from ..storage.index import IndexManager
 
         read = IndexManager(self.db, self.config).read_fields(
             entry, kb_name, file_path, content_hash="", row=None
         )
+        derived = read.get(DERIVED_KEY) or {}
         for name, value in texts.items():
-            got = read.get(name)
+            # A reading that differs from the file's value is under `derived`;
+            # a key with none there reads as the file's value.
+            got = derived.get(name, read.get(name))
             reading = (
-                f"Pyrite reads it as the number {got}, and an update of the value read "
-                f"writes {got} without the quotes"
+                f"Pyrite reads it as the number {got} (a read shows it under `derived`), "
+                f"and lists, search and sorting use {got}"
                 if isinstance(got, int | float) and not isinstance(got, bool)
                 else "Pyrite reads it as that text"
             )

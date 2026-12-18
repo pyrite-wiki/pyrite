@@ -1,0 +1,11 @@
+{
+  "description": "0x1F is the integer 31.",
+  "input": {
+    "yaml": "value: 0x1F\n"
+  },
+  "expected": {
+    "json": 31,
+    "jcs": "31",
+    "value_hash": "sha256:eb1e33e8a81b697b75855af6bfcdbcbf7cbbde9f94962ceaec1ed8af21f5a50f"
+  }
+}

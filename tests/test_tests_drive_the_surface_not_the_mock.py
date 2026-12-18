@@ -253,16 +253,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         2,
         "the console_width fixture sets Rich's terminal width on the CLI consoles (a terminal edge, unresolved by the walk)",
     ),
-    "tests/test_doc_write_as_patch.py": (
-        3,
-        "patches a class held in a variable (cls.emit); unresolved",
-    ),
-    "tests/test_create_writes_through_apply.py": (
-        2,
-        "through tests/test_doc_write_as_patch.py::_watch_emitter: the yaml library's emitter "
-        "classes it watches are held in loop variables (cls.emit, dumper.__init__), so "
-        "unresolved; library classes, not services. Measured once helpers were counted",
-    ),
     "tests/test_ephemeral_kb_name_is_not_a_path.py": (
         2,
         "patches execute_sql on a local service db; unresolved",
@@ -301,11 +291,6 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "no world state makes the writer refuse",
     ),
 }
-# 52, not 51: tests/test_create_writes_through_apply.py was already in
-# violation at its import of tests/test_doc_write_as_patch.py::_watch_emitter
-# (unresolved yaml emitter patches) and became visible when patches made
-# through a test-tree helper began to count (T1a). It is debt that existed,
-# not a new patch; it comes off with that helper's migration.
 # 53: tests/test_network_calls_borrow_nothing.py (T0's canary walk, re-landed on
 # dev after this count was set) requests the shared fault-injection fixture,
 # whose loop patch is already listed in its own file above. Not a new patch.

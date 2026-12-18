@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any
 from ..config import PyriteConfig
 from ..exceptions import (
     AmbiguousEntryError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     PyriteError,
     ValidationError,
@@ -810,7 +810,10 @@ class TaskService:
         from .kb_resolver import readable_kb_with_shortname, resolve_kb
 
         try:
-            kb = resolve_kb(self.config, prefix, readable_kbs=readable_kbs, db=self.db)
+            # A link prefix names a KB; it does not read it (#2403).
+            kb = resolve_kb(
+                self.config, prefix, readable_kbs=readable_kbs, db=self.db, require_folder=False
+            )
         except KBNotFoundError:
             kb = readable_kb_with_shortname(self.config, prefix, readable_kbs)
         return kb.name if kb is not None else None
@@ -944,7 +947,11 @@ class TaskService:
         from .kb_resolver import resolve_kb
 
         try:
-            return resolve_kb(self.config, kb_name, readable_kbs=None)
+            # A walk over index rows, not a caller's request: a KB whose
+            # folder is gone keeps its rows in the listing. Reads with no -k
+            # across every KB are outside #2403's core slice (its groom, "Out
+            # of scope"), which closes #2123.
+            return resolve_kb(self.config, kb_name, readable_kbs=None, require_folder=False)
         except KBNotFoundError:
             return None
 
@@ -969,7 +976,7 @@ class TaskService:
             return self._UNCONFIGURED_KB
         try:
             return KBRepository(kb).load(task["id"])
-        except EntryLoadError:  # the claim's load refuses this file's type: leave it out
+        except EntryUnreadableError:  # the claim's load refuses this file: leave it out
             return None
 
     def _file_present(self, task: dict[str, Any], row: dict[str, Any]) -> bool | None:

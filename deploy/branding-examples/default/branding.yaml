@@ -7,17 +7,17 @@
 #   PYRITE_BRANDING_DIR=/path/to/your/branding
 
 name: "Pyrite"
-tagline: ""
+tagline: ""                                # returned by /config/branding; not yet rendered in the web UI
 primary_color: "#d4a017"                   # hex; drives the --brand-primary CSS custom property
 site_url: ""                               # canonical URL for og/meta tags
-support_url: ""                            # shown in the UI when set
+support_url: ""                            # http(s) or mailto:; returned by /config/branding, not yet rendered in the web UI
 footer_credit_url: "https://pyrite.wiki"   # where "Powered by Pyrite" links
 
 # Assets (relative to this folder). Omit if not shipping.
-# logo: "logo.png"           # square icon (sidebar, favicon source)
-# wordmark: "wordmark.png"   # horizontal wordmark (login, register, home)
-# favicon: "favicon.ico"
-# apple_touch_icon: "apple-touch-icon.png"
+# logo: "logo.png"           # square icon (sidebar and home page)
+# wordmark: "wordmark.png"   # horizontal wordmark (login and register)
+# favicon: "favicon.ico"     # returned by /config/branding as favicon_url when set (no fallback from logo); not yet wired in the web UI
+# apple_touch_icon: "apple-touch-icon.png"  # reserved (parsed-only; omitted from /config/branding and not wired in the web UI)
 
 # Set true to apply CSS filter: invert(1) on dark theme, so one
 # black-on-transparent asset renders correctly under both themes.
@@ -28,7 +28,7 @@ meta:
   # og_image_path: "og-image.png"
 
 mcp:
-  # Brand name injected into MCP research-topic system prompts.
-  # Defaults to `name` if unset. The MCP protocol handshake itself
-  # still announces Pyrite.
+  # Brand name injected into the MCP `research_topic` prompt's `user` message.
+  # Defaults to `name` if unset. The MCP protocol handshake server name
+  # stays `pyrite-{tier}`.
   agent_prompt_brand: ""
