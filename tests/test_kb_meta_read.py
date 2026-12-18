@@ -182,7 +182,7 @@ def test_an_unknown_meta_format_version_reads_content_and_skips_meta(tmp_path):
     finally:
         world.close()
     for surface, read in reads.items():
-        assert read["title"] == "River survey", surface
+        assert read["id"] == "river-survey" and read["sources"], surface
         ledger = read["kb_meta"]["ledger"]
         assert ledger["read"] is False and ledger["reason"] == "unknown_meta_format_version"
         assert read["kb_meta"]["fields"] == {}

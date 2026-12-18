@@ -21,14 +21,19 @@ it back writes nothing for it (``KBService.split_echoed_update``).
 
 from __future__ import annotations
 
-import os
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
 from ..schema.field_aliases import DERIVED_KEY
 from ..schema.meta_fields import MetaSpec, meta_spec_for
-from ..schema.meta_ledger import KB_META_KEY
+from ..schema.meta_ledger import (
+    KB_META_KEY,
+    file_meta_fields,
+    ledger_dir,
+    ledger_names_in,
+    meta_format_known,
+)
 
 #: The key a bounded read names the meta it left out under.
 OMITTED_KEY = "omitted"
@@ -180,55 +185,6 @@ def project_omitted(original: dict[str, Any], projected: dict[str, Any]) -> dict
 
 
 # --- Reading `.kb/meta/` (#2569, ADR-0055 3a.7 phase 1) ----------------------
-
-
-#: The ``meta_format_version`` values this Pyrite reads (ADR-0055 3a.10).
-#: Absent means 1. Any other value, ``"1"``, ``1.0`` and ``true`` included, is
-#: unknown: content is read as usual, meta is not.
-META_FORMAT_VERSIONS: tuple[int, ...] = (1,)
-
-
-def meta_format_known(kb_schema: Any) -> bool:
-    value = getattr(kb_schema, "meta_format_version", None)
-    if value is None:
-        return True
-    return isinstance(value, int) and not isinstance(value, bool) and value in META_FORMAT_VERSIONS
-
-
-def ledger_dir(kb_root: Path) -> Path:
-    from ..schema.meta_ledger import META_DIR
-
-    return kb_root.joinpath(*META_DIR)
-
-
-def ledger_names_in(kb_root: Path) -> list[str] | None:
-    """The file names directly under ``.kb/meta/``, or None when there is no
-    such directory inside the KB (absent, not a directory, or a link that
-    leaves the KB root: principle 7, nothing outside the KB is read)."""
-    directory = ledger_dir(kb_root)
-    try:
-        resolved = directory.resolve(strict=True)
-        root = kb_root.resolve(strict=True)
-    except (OSError, RuntimeError):
-        return None
-    if not resolved.is_relative_to(root) or not resolved.is_dir():
-        return None
-    try:
-        return sorted(os.listdir(resolved))
-    except OSError:
-        return None
-
-
-def file_meta_fields(entry: Any) -> dict[str, Any]:
-    """The entry file's frontmatter as the rebuild reads it: every key as
-    written, then each field at its canonical name, whatever spelling the
-    file uses (``metadata.k``, an alias: ADR-0055 3a.5)."""
-    from ..schema.field_aliases import written_fields
-
-    source = getattr(entry, "_source_frontmatter", None)
-    raw = dict(source) if isinstance(source, Mapping) else {}
-    raw.update(written_fields(raw, type(entry), entry.entry_type))
-    return raw
 
 
 def read_kb_meta(

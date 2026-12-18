@@ -32,9 +32,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .meta_fields import (
@@ -42,7 +44,10 @@ from .meta_fields import (
     SPLIT_LISTS,
     MetaSpec,
     UnhashableValueError,
+    _opted_in_at_all,
     canonical_json,
+    meta_fields_summary,
+    meta_spec_for,
 )
 
 #: The key a single-entry read carries the rebuilt meta under, beside the
@@ -514,3 +519,154 @@ def _rebuilt_at(rebuilt: Mapping[str, Any], path: str) -> bool:
         index = int(match["index"])
         return index < len(value) and match["sub"] in value[index]
     return isinstance(value, Mapping) and match["sub"] in value
+
+
+# --- `.kb/meta/` on disk (read only) -------------------------------------------------
+
+#: The ``meta_format_version`` values this Pyrite reads (ADR-0055 3a.10).
+#: Absent means 1. Any other value, ``"1"``, ``1.0`` and ``true`` included, is
+#: unknown: content is read as usual, meta is not.
+META_FORMAT_VERSIONS: tuple[int, ...] = (1,)
+
+
+def meta_format_known(kb_schema: Any) -> bool:
+    value = getattr(kb_schema, "meta_format_version", None)
+    if value is None:
+        return True
+    return isinstance(value, int) and not isinstance(value, bool) and value in META_FORMAT_VERSIONS
+
+
+def ledger_dir(kb_root: Path) -> Path:
+    return kb_root.joinpath(*META_DIR)
+
+
+def ledger_names_in(kb_root: Path) -> list[str] | None:
+    """The file names directly under ``.kb/meta/``, or None when there is no
+    such directory inside the KB (absent, not a directory, or a link that
+    leaves the KB root: principle 7, nothing outside the KB is read)."""
+    directory = ledger_dir(kb_root)
+    try:
+        resolved = directory.resolve(strict=True)
+        root = kb_root.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if not resolved.is_relative_to(root) or not resolved.is_dir():
+        return None
+    try:
+        return sorted(os.listdir(resolved))
+    except OSError:
+        return None
+
+
+def file_meta_fields(entry: Any) -> dict[str, Any]:
+    """The entry file's frontmatter as the rebuild reads it: every key as
+    written, then each field at its canonical name, whatever spelling the
+    file uses (``metadata.k``, an alias: ADR-0055 3a.5)."""
+    from .field_aliases import written_fields
+
+    source = getattr(entry, "_source_frontmatter", None)
+    raw = dict(source) if isinstance(source, Mapping) else {}
+    raw.update(written_fields(raw, type(entry), entry.entry_type))
+    return raw
+
+
+def kb_meta_health(
+    kb_name: str, kb_root: Path, kb_schema: Any, entries: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """What ``index health`` says about ``.kb/meta/`` for one KB (#2569): a
+    list of rows, each ``{"kb", "finding", ...}``, empty when there is
+    nothing to say. A pure report: no row changes the health status or the
+    exit code. ``entries`` is ``{id: loaded entry}``, the live entries.
+
+    On a KB that has not opted in, the one thing said is that a
+    ``.kb/meta/`` is there, unread (ADR-0055 3a.7). On one that has: the list
+    in effect per type and the defaults it leaves out; an unknown
+    ``meta_format_version``; names under ``.kb/meta/`` that are not ledger
+    names; live ids whose ledger names fold equal; ledgers with no entry;
+    and per entry, the records that are stale, orphaned, duplicated, or
+    beside a value the file also carries, and lines skipped."""
+    names = ledger_names_in(kb_root)
+    present = [n for n in names or () if not n.startswith(".")]
+    rows: list[dict[str, Any]] = []
+    if not _opted_in_at_all(kb_schema):
+        if names is not None:
+            rows.append(
+                {
+                    "kb": kb_name,
+                    "finding": "not_opted_in",
+                    "files": len(present),
+                    "message": ".kb/meta/ is present, but this KB declares no meta_fields, so "
+                    "Pyrite does not read it (add `meta_fields: defaults` to kb.yaml to opt in)",
+                }
+            )
+        return rows
+    types = sorted({getattr(e, "entry_type", "") for e in entries.values()} - {""})
+    summary = meta_fields_summary(kb_schema, types)
+    if summary:
+        rows.append({"kb": kb_name, "finding": "meta_fields", "types": summary})
+    if not meta_format_known(kb_schema):
+        rows.append(
+            {
+                "kb": kb_name,
+                "finding": "unknown_meta_format_version",
+                "meta_format_version": kb_schema.meta_format_version,
+                "message": "meta_format_version is not one this Pyrite reads (it reads 1): "
+                "content is read as usual, and no meta is read or written",
+            }
+        )
+        return rows
+    by_key: dict[str, list[str]] = {}
+    for entry_id in entries:
+        by_key.setdefault(ledger_key(entry_id), []).append(entry_id)
+    shared = {k: sorted(ids) for k, ids in by_key.items() if len(ids) > 1}
+    for ids in sorted(shared.values()):
+        rows.append({"kb": kb_name, "finding": "ids_share_a_ledger_by_case", "ids": ids})
+    if names is None:
+        return rows
+    by_name = {ledger_name(entry_id): entry_id for entry_id in entries}
+    shared_keys = set(shared)
+    for name in present:
+        read = read_ledger_name(name)
+        if read.kind == "refused":
+            rows.append({"kb": kb_name, "finding": "not_a_ledger_name", "name": name})
+            continue
+        entry_id = by_name.get(name)
+        if entry_id is None:
+            last = _last_record(kb_root, name)
+            if last is None or not is_boundary(last):
+                rows.append({"kb": kb_name, "finding": "ledger_without_entry", "name": name})
+            continue
+        if name.casefold() in shared_keys:
+            continue
+        entry = entries[entry_id]
+        spec = meta_spec_for(kb_schema, entry.entry_type)
+        if spec is None:
+            continue
+        try:
+            text = (ledger_dir(kb_root) / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            rows.append({"kb": kb_name, "finding": "unreadable_ledger", "name": name})
+            continue
+        records, skipped = parse_ledger(text)
+        rebuilt = rebuild(
+            file_meta_fields(entry),
+            entry.body or "",
+            spec,
+            records,
+            ledger={"name": name, "read": True},
+            skipped=skipped,
+        )
+        for finding in ("stale", "orphaned", "duplicates", "both", "skipped"):
+            if rebuilt[finding]:
+                rows.append(
+                    {"kb": kb_name, "finding": finding, "id": entry_id, "items": rebuilt[finding]}
+                )
+    return rows
+
+
+def _last_record(kb_root: Path, name: str) -> dict[str, Any] | None:
+    try:
+        records, _ = parse_ledger((ledger_dir(kb_root) / name).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    return records[-1] if records else None

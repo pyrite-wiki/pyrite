@@ -2029,6 +2029,9 @@ class IndexManager:
           ``KB_UNREADABLE`` text: the rows under them are kept, so unhealthy
           (#1546). Not a folder the walk never lists (under a hidden or
           ``_templates`` part).
+        - kb_meta: present only when a KB opted in to meta or has a
+          ``.kb/meta/`` (#2569): ``schema.meta_ledger.kb_meta_health``'s rows,
+          a pure report that changes no status.
         """
         health: dict[str, Any] = {
             "missing_files": [],
@@ -2207,6 +2210,7 @@ class IndexManager:
 
             from ..schema.field_aliases import double_spellings
 
+            live_entries: dict[str, Any] = {}
             for entry_id, claim in sorted(plan.winners.items()):
                 if claim.unreached:
                     # Its row kept as it is; the path is reported below (the
@@ -2216,6 +2220,8 @@ class IndexManager:
                 assert claim.stat is not None
                 file_path = claim.path
                 entry = claim.entry
+                if entry is not None:
+                    live_entries[entry_id] = entry
                 source = getattr(entry, "_source_frontmatter", None) or {}
                 if entry is not None and isinstance(source, dict):
                     for field_name, paths in double_spellings(
@@ -2296,6 +2302,19 @@ class IndexManager:
                     if replacement_id and replacement_id != entry_id:
                         orphan["replacement_id"] = replacement_id
                     health["orphaned_entries"].append(orphan)
+
+            # `.kb/meta/` (#2569): a pure report, added only when there is
+            # something to say, so a KB with neither `meta_fields` nor a
+            # `.kb/meta/` reports exactly as before (ADR-0055 decision 29).
+            from ..schema.meta_ledger import kb_meta_health
+
+            try:
+                kb_schema = kb.kb_schema
+            except Exception:
+                kb_schema = None  # reported as a schema error elsewhere
+            meta_rows = kb_meta_health(kb.name, kb.path, kb_schema, live_entries)
+            if meta_rows:
+                health.setdefault("kb_meta", []).extend(meta_rows)
 
         # Count broken links (targets that don't resolve to entries)
         broken_sql = """
