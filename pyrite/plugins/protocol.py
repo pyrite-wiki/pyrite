@@ -118,6 +118,12 @@ class PyritePlugin(Protocol):
         """
         Return MCP tools for the given tier.
 
+        Declare a tool at its lowest permitted tier by returning it from
+        get_mcp_tools(tier) there. The server derives readOnlyHint from that
+        tier. For writes, the definition may include an "annotations" dict
+        with destructiveHint=False for additive operations or
+        idempotentHint=True when repeating the call has no additional effect.
+
         Args:
             tier: "read", "write", or "admin"
 

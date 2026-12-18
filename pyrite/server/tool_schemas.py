@@ -817,6 +817,7 @@ READ_TOOLS = {
 
 WRITE_TOOLS = {
     "kb_create": {
+        "annotations": {"destructiveHint": False},
         "description": "Create a new entry in a knowledge base. Validates against kb.yaml schema and returns warnings for unknown vocabulary values. Use kb_schema first to discover valid types and fields. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
@@ -878,6 +879,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_bulk_create": {
+        "annotations": {"destructiveHint": False},
         "description": "Create multiple entries in one batch. One call instead of many kb_create calls; each entry is indexed as it is saved, and embedding is batched after the loop. Each entry goes through the same checks as kb_create (declared type, existing id, kb.yaml schema and plugin validators). After parameter validation, entries succeed or fail independently: a refused entry (a missing or empty title, an undeclared type, an existing id, a schema violation) is reported per entry, with the same error_code kb_create gives, without rejecting valid siblings. The results list preserves input order. Invalid parameter types, an unavailable KB, or an invalid batch size still reject the call. Max 50 entries per call. Refuses any entry whose body is carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
@@ -1000,6 +1002,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_link": {
+        "annotations": {"destructiveHint": False, "idempotentHint": True},
         "description": "Create a link between two entries. Adds a typed relationship from source to target. Idempotent \u2014 linking the same pair twice has no effect.",
         "inputSchema": {
             "type": "object",
@@ -1039,6 +1042,7 @@ WRITE_TOOLS = {
         },
     },
     "task_create": {
+        "annotations": {"destructiveHint": False},
         "description": "Create a new task with optional parent, priority, and assignee.",
         "inputSchema": {
             "type": "object",
@@ -1509,6 +1513,7 @@ ADMIN_TOOLS = {
         },
     },
     "kb_registry_health": {
+        "annotations": {"destructiveHint": False, "idempotentHint": True},
         "description": "Check KB health: path exists, file count vs index count, staleness.",
         "inputSchema": {
             "type": "object",
