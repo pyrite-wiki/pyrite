@@ -255,6 +255,7 @@ jobs:
               - 'tests/test_verify_red_ci.py'
               - 'tests/test_test_affected*.py'
               - 'tests/test_check_ratchets_only_shrink.py'
+              - 'tests/test_check_import_cycles.py'
               - 'tests/test_ratchet_lists_are_registered.py'
               - 'tests/test_mypy_ratchet.py'
               - 'tests/test_shard_union.py'
