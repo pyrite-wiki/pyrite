@@ -98,6 +98,14 @@ class KBSchema:
     evaluation_rubric: list[str | dict[str, Any]] = field(default_factory=list)
     rubric_action: str = "fail"
     ignored_declarations: list[dict[str, Any]] = field(default_factory=list)
+    #: Top-level ``meta_fields`` as written (#2568): only ``defaults`` means
+    #: anything, and it is defined from 0.28 (#2569). ``None`` when absent.
+    meta_fields: Any = None
+    #: ``meta_fields.meta_spec_for``'s answers, keyed by type and the
+    #: registered plugins (#2568): runtime state, not kb.yaml.
+    _meta_spec_cache: dict[Any, Any] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @classmethod
     def from_yaml(cls, path: Path) -> "KBSchema":
@@ -180,6 +188,7 @@ class KBSchema:
                     endpoints=endpoints,
                     state_machine=type_data.get("state_machine"),
                     field_aliases=type_data.get("field_aliases") or {},
+                    meta_fields=type_data.get("meta_fields"),
                 )
             else:
                 types[type_name] = TypeSchema(name=type_name)
@@ -200,6 +209,7 @@ class KBSchema:
             evaluation_rubric=data.get("evaluation_rubric") or [],
             rubric_action=rubric_action,
             ignored_declarations=ignored_declarations,
+            meta_fields=data.get("meta_fields"),
         )
 
     def get_type_schema(self, entry_type: str) -> TypeSchema | None:

@@ -802,7 +802,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             None,
             "--remove",
             parser=_item_flag("--remove"),
-            help="Remove one item from a list field, as key=value (a JSON list removes each)",
+            help="Remove one item from a list field, as key=value (a JSON list removes each); on a list with declared meta keys, the value is the item's record key",
         ),
         unset: list[str] | None = typer.Option(
             None, "--unset", help="Remove a key with its own lines (null is a value, not a removal)"
@@ -928,6 +928,25 @@ def register_entry_commands(app: typer.Typer) -> None:
             data["not_moved"] = written.not_moved
         if written.warnings:
             data["warnings"] = written.warnings
+        # A remove from a field with declared meta sub-keys (#2568): what it
+        # removed, or that it found nothing (nothing written, exit 1).
+        if written.removed:
+            data["removed"] = written.removed
+        if written.not_found:
+            data["updated"] = False
+            data["not_found"] = written.not_found
+
+            def none_found(console: Console, data: dict) -> None:
+                for miss in data["not_found"]:
+                    console.print(
+                        markup_line(
+                            "[yellow]Not found:[/yellow] no item of {} has {}; nothing was written",
+                            miss["field"],
+                            _json.dumps(miss["key"]),
+                        )
+                    )
+
+            return Outcome.nothing(data, rich=none_found)
 
         def rich(console: Console, data: dict) -> None:
 

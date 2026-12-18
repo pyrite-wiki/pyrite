@@ -594,6 +594,22 @@ def schema_validate(
                 }
             )
 
+    # Schema-level: `meta_fields` declarations (#2568, ADR-0055 3a): a refused
+    # one (never-meta key, off a split list, an index) is an error, ignored
+    # everywhere else; `defaults` is a warning (defined from 0.28).
+    if schema:
+        from ..schema.meta_fields import meta_fields_findings
+
+        for w in meta_fields_findings(schema):
+            all_errors.append(
+                {
+                    "file": w["where"],
+                    "check": "schema_meta_fields",
+                    "message": w["message"],
+                    "severity": w["severity"],
+                }
+            )
+
     # Phase 3: Protocol satisfaction checking
     if schema:
         from ..models.core_types import get_entry_class
