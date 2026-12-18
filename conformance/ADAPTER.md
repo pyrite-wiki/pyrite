@@ -17,7 +17,9 @@ works. The runner needs Python 3.11+ and its standard library only.
 For each fixture the runner copies `fixtures/<name>/` to a temporary directory,
 runs `git init` there and commits the files, and calls the adapter with that
 directory as `<kb-dir>`. It does this twice: as given, and with `.kb/meta/`
-deleted. Each call is
+deleted. The second pass's answers must equal the first's, answer against
+answer (`<fixture>/meta-deleted`): a known gap in an aspect excuses that aspect
+against the manifest, never a difference between the passes. Each call is
 
 | Call | Prints |
 |---|---|
@@ -57,10 +59,18 @@ deleted. Each call is
   a plain scalar in date form is the string `YYYY-MM-DD`, `012` is `12`, `yes`
   is the string `"yes"`. Only what the file says: no defaults, no index times.
   `1`, `1.0` and `true` are three different answers.
-- `body`: the text after the closing `---` line, with leading and trailing
-  whitespace removed (the rule of `pyrite/utils/frontmatter.py`, which the
-  spec page restates). An adapter may answer `"body_sha256"` (lowercase hex
-  SHA-256 of the body's UTF-8 bytes) instead.
+  Leave out only keys your tool fills in when the file has none (a default
+  `type`, an id, an index time); keep any other key your read has, wherever
+  it came from, so the `meta-deleted` pass below can see it.
+- `body`: the text after the newline that ends the closing `---` line, with
+  every whitespace character removed from its start and its end and none
+  from inside it. Whitespace here is a fixed set, wider than ASCII's: U+0009
+  to U+000D (tab, line feed, vertical tab, form feed, carriage return),
+  U+001C to U+001F, U+0020 (space), U+0085, U+00A0 (no-break space), U+1680,
+  U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. A zero-width
+  space (U+200B) and a byte order mark (U+FEFF) are not whitespace and stay.
+  An adapter may answer `"body_sha256"` (lowercase hex SHA-256 of the body's
+  UTF-8 bytes) instead.
 - `links`: every link the entry makes. `via: "links"` is an item of the
   `links:` key (`relation` as written, `kb` when it names one); `via: "body"`
   is a body wikilink `[[id]]` or `[[kb:id]]` (`relation` null). `kb` is null
@@ -84,10 +94,12 @@ tool's answer to it:
 
 - `scope`: `kb` for the top-level `meta_fields`, `types.<type>` for a type's.
 - `declaration`: the path as written (`defaults` for the keyword).
-- `answer`: `"accepted"`, or `{"refused": "<reason class>"}`. The runner
-  compares accepted against refused; the reason class is reported, not
-  graded. Classes the runner itself uses: `never_meta`, `not_on_split_list`,
-  `indexed_path`, `needs_brackets`, `unparsable`.
+- `answer`: your tool's own answer: `"accepted"`, or `{"refused": "<reason
+  class>"}`. Ask the tool's check; do not answer for it. The runner compares
+  accepted against refused; the reason class is reported, not graded. Classes
+  the runner itself uses: `never_meta`, `not_on_split_list`, `indexed_path`,
+  `needs_brackets`, `unparsable`. Pyrite's adapter answers from `pyrite schema
+  validate` and reports Pyrite's message as the class.
 
 The adapter reports every declaration the file makes, so a manifest whose JSON
 copy has drifted from its `kb.yaml` fails `<fixture>/declarations`.
@@ -100,7 +112,9 @@ copy has drifted from its `kb.yaml` fails `<fixture>/declarations`.
 - `hash/<vector>`: each `meta/hash/` vector's `jcs` is the RFC 8785 form of
   its `json`, and its `value_hash` is `sha256:` over those bytes. The YAML side
   of a vector (`input.yaml` to `json`) is for a tool's own tests: the runner
-  parses no YAML.
+  parses no YAML. A file there that is not a vector fails as its own case;
+  `README.md` gives the vector format. No known-gaps line excuses a `hash/`
+  case.
 
 ## Known gaps
 

@@ -1,2 +1,2 @@
 {"id":"r-0001","ts":"2026-02-01T09:00:00Z","author":"checker","kind":"work_log","target":"entry","note":"survey filed"}
-{"id":"r-0002","ts":"2026-02-01T09:05:00Z","author":"checker","kind":"verification","target":"field:sources","note":"the report URL resolved","value_hash":"sha256:fc6781d571bd2b080175b5af2ce3199b0b44824e061e513f48f0a297f74b574f","source_ref":"https://example.org/report","verdict":"resolves","data":{"source_key":"sources","source_index":0}}
+{"id":"r-0002","ts":"2026-02-01T09:05:00Z","author":"checker","kind":"verification","target":"field:sources","note":"every source URL resolved","value_hash":"sha256:9d0a1d1546befeae17d02e3cadfaafb1767ecb97f9e28b9310b9b5011d95a908","verdict":"resolves"}

@@ -16,15 +16,26 @@ without embeddings, then translates:
   ``id``, ``type`` (``entry_type``) and ``body`` are the read's own. ``links``
   are its ``links``: ``relation: wikilink`` is a body link, anything else a
   ``links:`` item; a ``target_kb`` naming this KB is no KB. ``frontmatter`` is
-  what the read says the file holds: ``metadata``, then the read's other
-  non-empty keys, less what it lists under ``derived`` (Pyrite's reading, not
-  the file's) and the read's own bookkeeping (``kb_name``, ``file_path``,
-  ``indexed_at``, ``content_hash``, ``outlinks``, ``backlinks``). Where this
-  differs from the file as written, that is the gap #2402 slice 2 / #2379
-  closes, listed in ``known-gaps/pyrite.txt``; the adapter does not repair it.
+  what the file says, in the read's values: ``metadata``, then the read's
+  other non-empty keys, less what it lists under ``derived`` (Pyrite's
+  reading, not the file's), the read's own bookkeeping (``kb_name``,
+  ``file_path``, ``indexed_at``, ``content_hash``, ``outlinks``,
+  ``backlinks``), and the keys the read fills in when the file has none
+  (``ADDED_BY_THE_READ``: the default ``type``, the slug ``id``, the index
+  times). Which keys the file holds is Pyrite's own frontmatter reader's
+  answer (``pyrite.utils.frontmatter.load_frontmatter``, run in the CLI's
+  interpreter); only those four keys are dropped on it, so any other key the
+  read has and the file does not (one read from ``.kb/meta/``) stays in the
+  answer, where ``<fixture>/meta-deleted`` sees it. A value the read holds
+  differently from the file is the gap #2402 slice 2 / #2379 closes, listed
+  in ``known-gaps/pyrite.txt``; the adapter does not repair it.
 * ``declarations``: the ``meta_fields`` lists ``pyrite kb schema show``
-  reports for each type. This Pyrite has no ``meta_fields`` check yet (#2568),
-  so it opens the KB and refuses none of them: each is answered ``accepted``.
+  reports for each type, each answered by Pyrite's own check: ``pyrite schema
+  validate -k <kb>``. A declaration is refused when that command prints an
+  error from its ``schema_meta_fields`` check (#2568) for the declaration's
+  scope that names the declaration (``metadata.`` folded off); a scope-level
+  error that names none of them refuses them all. A warning is not a
+  refusal. A Pyrite without that check refuses none.
 
 ``PYRITE_CONFORMANCE_CLI`` names the ``pyrite`` executable (default: the one
 beside this interpreter, else the first on ``PATH``).
@@ -33,6 +44,7 @@ beside this interpreter, else the first on ``PATH``).
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -50,6 +62,23 @@ BOOKKEEPING = {
     "derived",
 }
 NOT_FIELDS = {"id", "entry_type", "body", "metadata", "links"}
+# Keys Pyrite's read fills in when the file does not hold them (#2402, #2579).
+ADDED_BY_THE_READ = ("id", "type", "created_at", "updated_at")
+# One finding line of `pyrite schema validate`: `x` an error, `!` a warning.
+FINDING = re.compile(r"^\s*(?P<icon>[x!]) \[(?P<check>[^\]]+)\] (?P<message>.*)$")
+TYPE_SCOPE = re.compile(r"^Type '(?P<type>[^']+)': meta_fields: ")
+# Pyrite's frontmatter reader, run in the CLI's interpreter: the file's keys.
+FILE_KEYS = (
+    "import json, sys\n"
+    "from pathlib import Path\n"
+    "from pyrite.utils.frontmatter import load_frontmatter\n"
+    "read = load_frontmatter(Path(sys.argv[1]).read_text(encoding='utf-8'))\n"
+    "fields = read[0] if read else {}\n"
+    "keys = {str(k) for k in fields}\n"
+    "if isinstance(fields.get('metadata'), dict):\n"
+    "    keys |= {str(k) for k in fields['metadata']}\n"
+    "print(json.dumps(sorted(keys)))\n"
+)
 
 
 class CliError(Exception):
@@ -75,7 +104,33 @@ def state_dir(kb_dir):
     return Path(base) / f"pyrite-adapter-{key}"
 
 
-def run(state, *args):
+def cli_python():
+    """The interpreter the ``pyrite`` executable runs in (its ``#!`` line), else this one."""
+    try:
+        with open(cli_path(), "rb") as handle:
+            first = handle.readline()
+    except OSError:
+        return sys.executable
+    if first.startswith(b"#!"):
+        named = first[2:].strip().decode("utf-8", "replace").split(" ")[0]
+        if Path(named).name.startswith("python") and Path(named).exists():
+            return named
+    return sys.executable
+
+
+def file_keys(kb_dir, rel):
+    proc = subprocess.run(
+        [cli_python(), "-c", FILE_KEYS, str(Path(kb_dir) / rel)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        raise CliError(f"Pyrite's frontmatter reader on {rel}: {proc.stderr.strip()[-500:]}")
+    return set(json.loads(proc.stdout))
+
+
+def run(state, *args, ok=(0,)):
     env = dict(os.environ)
     env.update(
         HOME=str(state / "home"),
@@ -86,7 +141,7 @@ def run(state, *args):
     proc = subprocess.run(
         [cli_path(), *args], cwd=state, env=env, capture_output=True, text=True, timeout=300
     )
-    if proc.returncode != 0:
+    if proc.returncode not in ok:
         raise CliError(
             f"pyrite {' '.join(args)} exited {proc.returncode}: {(proc.stderr or proc.stdout).strip()[-500:]}"
         )
@@ -158,7 +213,7 @@ def links_of(read):
     return out
 
 
-def frontmatter_of(read):
+def frontmatter_of(read, in_file):
     derived = set(read.get("derived") or {})
     fields = {"id": read["id"], "type": read["entry_type"]}
     typed_links = []
@@ -181,7 +236,46 @@ def frontmatter_of(read):
         fields[key] = value
     for key, value in (read.get("metadata") or {}).items():
         fields[key] = value
+    for key in ADDED_BY_THE_READ:
+        if key not in in_file:
+            fields.pop(key, None)
     return fields
+
+
+def declarations(kb_dir):
+    state = opened(kb_dir)
+    schema = json.loads(run(state, "kb", "schema", "show", KB_NAME, "--format", "json"))
+    # 0: no errors; 1: errors found. Both are Pyrite's answer.
+    report = run(state, "schema", "validate", "-k", KB_NAME, ok=(0, 1))
+    errors = {}  # scope -> [message]
+    for line in report.splitlines():
+        found = FINDING.match(line)
+        if not found or found["icon"] != "x" or found["check"] != "schema_meta_fields":
+            continue
+        message = found["message"]
+        typed = TYPE_SCOPE.match(message)
+        scope = f"types.{typed['type']}" if typed else "kb"
+        errors.setdefault(scope, []).append(message)
+    out = []
+    for scope, block in [("kb", schema)] + [
+        (f"types.{name}", spec) for name, spec in sorted((schema.get("types") or {}).items())
+    ]:
+        value = block.get("meta_fields") if isinstance(block, dict) else None
+        items = [value] if isinstance(value, str) else (value or [])
+        messages = errors.get(scope, [])
+        named = {}
+        for item in items:
+            spellings = {f"`{item}`"}
+            if isinstance(item, str) and item.startswith("metadata."):
+                spellings.add(f"`{item[len('metadata.') :]}`")
+            hits = [m for m in messages if any(s in m for s in spellings)]
+            named[str(item)] = hits
+        unnamed = [m for m in messages if not any(m in hits for hits in named.values())]
+        for item in items:
+            hits = named[str(item)] or unnamed
+            answer = {"refused": "; ".join(hits)} if hits else "accepted"
+            out.append({"scope": scope, "declaration": item, "answer": answer})
+    return {"declarations": out}
 
 
 def main(argv):
@@ -207,24 +301,12 @@ def main(argv):
                 answer = {
                     "id": read["id"],
                     "type": read["entry_type"],
-                    "frontmatter": frontmatter_of(read),
+                    "frontmatter": frontmatter_of(read, file_keys(kb_dir, rel)),
                     "body": read["body"],
                     "links": links_of(read),
                 }
         else:
-            schema = json.loads(
-                run(opened(kb_dir), "kb", "schema", "show", KB_NAME, "--format", "json")
-            )
-            declarations = []
-            for scope, block in [("kb", schema)] + [
-                (f"types.{name}", spec)
-                for name, spec in sorted((schema.get("types") or {}).items())
-            ]:
-                value = block.get("meta_fields") if isinstance(block, dict) else None
-                items = [value] if isinstance(value, str) else (value or [])
-                for item in items:
-                    declarations.append({"scope": scope, "declaration": item, "answer": "accepted"})
-            answer = {"declarations": declarations}
+            answer = declarations(kb_dir)
     except (CliError, json.JSONDecodeError, KeyError, subprocess.TimeoutExpired) as exc:
         print(f"pyrite adapter: {exc}", file=sys.stderr)
         return 1

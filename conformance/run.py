@@ -14,17 +14,23 @@ L0 (read), per fixture:
   keeps to ``meta-lists.json`` (the never-meta list, ADR-0055 3a.2, and the
   closed split lists, 3a.3). A known-gaps line cannot excuse this case: a
   fixture may not rely on a declaration the contract refuses.
-* ``<fixture>/list``: the entry files the tool lists are the manifest's.
+* ``<fixture>/list``: the entry files the tool lists are the manifest's, and
+  none of its ``not_entries`` (which ``<fixture>/manifest`` checks exist in
+  the fixture and are not also entries).
 * ``<fixture>/<path>:id|type|frontmatter|body|links`` (or ``:refuse``): the
   tool's read of each entry file against the manifest.
 * ``<fixture>/meta-deleted``: the same reads with ``.kb/meta/`` deleted are
-  equal to the reads with it present (ADR-0055 decision 1's invariant).
+  equal to the reads with it present (ADR-0055 decision 1's invariant, 8.2):
+  answer against answer, aspect by aspect, so a known gap in an aspect does
+  not hide a difference between the two passes.
 * ``<fixture>/declarations`` and ``<fixture>/declarations:<scope>:<path>``:
   the tool reports the declarations the manifest lists, and answers each as
   the manifest expects.
 
 And once per run, ``hash/<vector>``: each ``meta/hash/`` vector's JCS bytes are
 the canonical form of its JSON value and its ``value_hash`` is their SHA-256.
+A file there that is not a vector in README.md's format fails as its own
+``hash/`` case. Neither these nor ``<fixture>/manifest`` can be a known gap.
 
 A failing case named in the known-gaps file (``<case>  #<issue>``) is reported
 as GAP and does not fail the run; a listed case that passes, or that no longer
@@ -54,7 +60,9 @@ LEVELS_LATER = {"L1": "#2580", "L2": "#2581", "L3": "#2582"}
 ADAPTER_TIMEOUT = 120  # seconds, per adapter call
 READ_ASPECTS = ("id", "type", "frontmatter", "body", "links")
 GAP_LINE = re.compile(r"(?P<case>\S+)\s+(?P<issue>#\d+)(?:\s.*)?")
-_SEGMENT = re.compile(r"(?P<name>[A-Za-z_][A-Za-z0-9_-]*)(?P<brackets>\[(?P<index>\d*)\])?")
+# A field name is an identifier in any script (a letter or `_`, then letters,
+# digits, `_` or `-`): the contract does not restrict field names to ASCII.
+_SEGMENT = re.compile(r"(?P<name>[^\W\d][\w-]*)(?P<brackets>\[(?P<index>\d*)\])?")
 
 
 class AdapterError(Exception):
@@ -188,41 +196,100 @@ def jcs(value) -> str:
     raise TypeError(f"not a JSON value: {type(value).__name__}")
 
 
+VECTOR_KEYS = {"description", "input", "expected", "same_hash_as", "differs_from"}
+INPUT_KEYS = {"yaml", "entry", "item_of", "declared"}
+
+
+def vector_shape_problem(vector) -> str | None:
+    """Why ``vector`` is not a vector in README.md's format, or None when it is one."""
+    if not isinstance(vector, dict):
+        return f"a JSON {type(vector).__name__}, not an object"
+    unknown = sorted(set(vector) - VECTOR_KEYS)
+    if unknown:
+        return f"unknown keys {unknown}"
+    if not isinstance(vector.get("description"), str):
+        return "no `description` string"
+    inp, expected = vector.get("input"), vector.get("expected")
+    if not isinstance(inp, dict) or set(inp) - INPUT_KEYS:
+        return f"`input` must be an object with keys from {sorted(INPUT_KEYS)}"
+    if ("yaml" in inp) == ("entry" in inp) or not isinstance(
+        inp.get("yaml", inp.get("entry")), str
+    ):
+        return "`input` needs exactly one of `yaml` or `entry`, a string"
+    if "item_of" in inp and not isinstance(inp["item_of"], str):
+        return "`input.item_of` must be a string"
+    if "declared" in inp and not (
+        isinstance(inp["declared"], list) and all(isinstance(d, str) for d in inp["declared"])
+    ):
+        return "`input.declared` must be a list of strings"
+    if not isinstance(expected, dict):
+        return "no `expected` object"
+    if set(expected) == {"refuse"}:
+        if not isinstance(expected["refuse"], str):
+            return "expected.refuse must name a reason class"
+    elif set(expected) != {"json", "jcs", "value_hash"}:
+        return "`expected` must be {json, jcs, value_hash} or {refuse}"
+    elif not isinstance(expected["jcs"], str) or not isinstance(expected["value_hash"], str):
+        return "expected.jcs and expected.value_hash must be strings"
+    for rel in ("same_hash_as", "differs_from"):
+        if rel in vector and not isinstance(vector[rel], str):
+            return f"`{rel}` must name a vector"
+    return None
+
+
 def check_hash_vectors(directory: Path) -> list[tuple[str, str | None]]:
-    """(case, failure-or-None) per vector under ``meta/hash/``."""
+    """(case, failure-or-None) per file under ``meta/hash/``.
+
+    Every file there is a vector, ``<name>.json`` in README.md's format, and is
+    graded as ``hash/<name>``. A JSON file in another shape fails as
+    ``hash/<name>``, any other file or a directory as ``hash/<file name>``: reported, never a
+    crash, since a second copy of the vectors in another shape is a second
+    copy of the rules (ADR-0055 8.7).
+    """
     results: list[tuple[str, str | None]] = []
-    vectors = {
-        p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.json"))
-    }
+    vectors: dict[str, dict] = {}
+    for path in sorted(directory.iterdir()) if directory.is_dir() else []:
+        if path.suffix != ".json" or not path.is_file():
+            results.append((f"hash/{path.name}", "not a vector: a vector is a `<name>.json` file"))
+            continue
+        try:
+            vector = json.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            results.append((f"hash/{path.stem}", f"not a vector: not a JSON document ({exc})"))
+            continue
+        shape = vector_shape_problem(vector)
+        if shape:
+            results.append((f"hash/{path.stem}", f"not a vector: {shape}"))
+            continue
+        vectors[path.stem] = vector
     for name, vector in vectors.items():
-        expected = vector.get("expected", {})
+        expected = vector["expected"]
         problem = None
-        if "refuse" in expected:
-            if not isinstance(expected["refuse"], str):
-                problem = "expected.refuse must name a reason class"
-        else:
+        if "refuse" not in expected:
             try:
                 got = jcs(expected["json"])
             except (TypeError, ValueError) as exc:
                 problem = f"expected.json has no canonical form: {exc}"
             else:
                 want_hash = "sha256:" + hashlib.sha256(got.encode("utf-8")).hexdigest()
-                if got != expected.get("jcs"):
+                if got != expected["jcs"]:
                     problem = (
-                        f"JCS of expected.json is {got!r}, the vector says {expected.get('jcs')!r}"
+                        f"JCS of expected.json is {got!r}, the vector says {expected['jcs']!r}"
                     )
-                elif want_hash != expected.get("value_hash"):
-                    problem = f"value_hash is {expected.get('value_hash')}, the JCS bytes hash to {want_hash}"
-            for rel, equal in (("same_hash_as", True), ("differs_from", False)):
-                other = vector.get(rel)
-                if problem or other is None:
-                    continue
-                if other not in vectors:
-                    problem = f"{rel} names {other!r}, which is not a vector"
-                elif (
-                    vectors[other]["expected"].get("value_hash") == expected.get("value_hash")
-                ) != equal:
-                    problem = f"value_hash {'differs from' if equal else 'equals'} {other}'s"
+                elif want_hash != expected["value_hash"]:
+                    problem = (
+                        f"value_hash is {expected['value_hash']}, the JCS bytes hash to {want_hash}"
+                    )
+        for rel, equal in (("same_hash_as", True), ("differs_from", False)):
+            other = vector.get(rel)
+            if problem or other is None:
+                continue
+            if other not in vectors:
+                problem = f"{rel} names {other!r}, which is not a vector"
+            elif (
+                vectors[other]["expected"].get("value_hash") == expected.get("value_hash")
+            ) != equal:
+                problem = f"value_hash {'differs from' if equal else 'equals'} {other}'s"
         results.append((f"hash/{name}", problem))
     return results
 
@@ -334,6 +401,24 @@ def compare_read(expected: dict, answer: dict) -> dict[str, str | None]:
     return results
 
 
+def answer_aspects(answer: dict) -> dict[str, str]:
+    """aspect -> one comparable string, for comparing two answers to each other."""
+    if "refuse" in answer:
+        return {"refuse": _canonical(answer["refuse"])}
+    body = answer.get("body")
+    if isinstance(body, str):
+        body_key = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    else:
+        body_key = _canonical(answer.get("body_sha256", body))
+    return {
+        "id": _canonical(answer.get("id")),
+        "type": _canonical(answer.get("type")),
+        "frontmatter": _canonical(answer.get("frontmatter")),
+        "body": "sha256 " + body_key,
+        "links": _canonical(_links_key(answer.get("links"))),
+    }
+
+
 # --------------------------------------------------------------------------
 # A fixture
 # --------------------------------------------------------------------------
@@ -390,9 +475,16 @@ def run_fixture(
                 bad.append(
                     f"{decl['scope']}: {decl['declaration']} is marked accepted, the contract refuses it ({reason})"
                 )
+    entries = {e["path"]: e for e in manifest["entries"]}
+    not_entries = sorted(manifest.get("not_entries", []))
+    fixture_dir = root / "fixtures" / name
+    for rel in not_entries:
+        if rel in entries:
+            bad.append(f"{rel} is listed both as an entry and as not an entry")
+        elif not (fixture_dir / rel).is_file():
+            bad.append(f"not_entries names {rel}, which the fixture does not have")
     results.append((f"{name}/manifest", "; ".join(bad) or None))
 
-    entries = {e["path"]: e for e in manifest["entries"]}
     paths = sorted(entries)
     env = dict(env_base, CONFORMANCE_FIXTURE=name)
     passes = {}
@@ -422,11 +514,14 @@ def run_fixture(
             results.append((f"{name}/list", "the answer has no `paths` list"))
         else:
             missing, extra = sorted(set(paths) - set(got)), sorted(set(got) - set(paths))
+            named = [p for p in extra if p in not_entries]
+            other = [p for p in extra if p not in not_entries]
             problem = "; ".join(
                 part
                 for part in (
                     f"not listed: {missing}" if missing else "",
-                    f"not entries: {extra}" if extra else "",
+                    f"lists files the manifest says are not entries: {named}" if named else "",
+                    f"not entries: {other}" if other else "",
                 )
                 if part
             )
@@ -449,10 +544,9 @@ def run_fixture(
         differ.append("list")
     if "_adapter_error" in deleted_listing:
         differ.append(f"list: {deleted_listing['_adapter_error']}")
-    # Graded aspect by aspect against the manifest, not by raw answer: a tool's
-    # answer may carry what is not content (an index time), and that is the
-    # known gap's business, not .kb/meta/'s. Every aspect that passes with
-    # .kb/meta/ present must pass with it deleted, and the reverse.
+    # Compared answer to answer, aspect by aspect, never by pass/fail against the
+    # manifest: an aspect that is a known gap fails in both passes, and a key
+    # read from the ledger must still show (ADR-0055 8.2: the answers are equal).
     for rel in paths:
         given, deleted = reads.get(rel, {}), deleted_reads.get(rel, {})
         if "_adapter_error" in given or "_adapter_error" in deleted:
@@ -461,12 +555,12 @@ def run_fixture(
                     f"{rel}: {deleted.get('_adapter_error') or given.get('_adapter_error')}"
                 )
             continue
-        before = compare_read(entries[rel], given)
-        after = compare_read(entries[rel], deleted)
-        changed = sorted(
-            a for a in set(before) | set(after) if (before.get(a) is None) != (after.get(a) is None)
-        )
-        differ.extend(f"{rel}:{a}" for a in changed)
+        before, after = answer_aspects(given), answer_aspects(deleted)
+        for aspect in sorted(set(before) | set(after)):
+            if before.get(aspect) != after.get(aspect):
+                differ.append(
+                    f"{rel}:{aspect}: {before.get(aspect)} with it, {after.get(aspect)} without"
+                )
     results.append(
         (
             f"{name}/meta-deleted",
