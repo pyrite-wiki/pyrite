@@ -491,3 +491,120 @@ def test_cli_and_rest_custom_fields_unchanged(tmp_path: Path):
         assert got_rest["entry"]["metadata"]["stray"] == "x"
     finally:
         world.close()
+
+
+# -- queue-ejection fix: a declared spelling is not undeclared, and the write's
+# own refusals answer first (dev pins these in
+# tests/test_metadata_is_a_spelling_not_a_field.py and
+# tests/test_importance_range_on_every_type.py; these pin the #1522 side) --------
+
+
+@pytest.mark.parametrize("tool", ["kb_create", "kb_update"])
+def test_a_dotted_metadata_path_is_a_declared_spelling(tmp_path: Path, tool: str):
+    """`metadata.k` at the top level is the envelope's dotted spelling: the
+    caller marked `k` custom, so it is written, not refused as unknown."""
+    world = _make_world(tmp_path)
+    try:
+        mcp = world.mcp()
+        if tool == "kb_create":
+            res = mcp._dispatch_tool(
+                "kb_create",
+                {"kb_name": KB, "entry_type": "note", "title": "Dotted", "metadata.mood": "calm"},
+            )
+            assert res.get("created") is True, res
+            entry_id = res["entry_id"]
+        else:
+            made = mcp._dispatch_tool(
+                "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Dotted"}
+            )
+            entry_id = made["entry_id"]
+            res = mcp._dispatch_tool(
+                "kb_update", {"kb_name": KB, "entry_id": entry_id, "metadata.mood": "calm"}
+            )
+            assert res.get("updated") is True, res
+        text = next(world.kb_path(KB).rglob(f"{entry_id}.md")).read_text(encoding="utf-8")
+        assert "mood: calm" in text, text
+    finally:
+        world.close()
+
+
+@pytest.mark.parametrize("tool", ["kb_create", "kb_update"])
+def test_a_top_level_key_also_named_under_metadata_is_one_custom_field(tmp_path: Path, tool: str):
+    """`k` beside `metadata: {k: v}` with the same value names one custom
+    field the caller marked custom (#720): written once, not refused."""
+    world = _make_world(tmp_path)
+    try:
+        mcp = world.mcp()
+        pair = {"mood": "calm", "metadata": {"mood": "calm"}}
+        if tool == "kb_create":
+            res = mcp._dispatch_tool(
+                "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Pair", **pair}
+            )
+            assert res.get("created") is True, res
+            entry_id = res["entry_id"]
+        else:
+            made = mcp._dispatch_tool(
+                "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Pair"}
+            )
+            entry_id = made["entry_id"]
+            res = mcp._dispatch_tool("kb_update", {"kb_name": KB, "entry_id": entry_id, **pair})
+            assert res.get("updated") is True, res
+        text = next(world.kb_path(KB).rglob(f"{entry_id}.md")).read_text(encoding="utf-8")
+        assert text.count("mood: calm") == 1, text
+    finally:
+        world.close()
+
+
+@pytest.mark.control(
+    reason="#1522's refusal before the spelling rule already refused `stray.x`; this pins "
+    "that the spelling rule does not open a path under an undeclared root"
+)
+@pytest.mark.parametrize("tool", ["kb_create", "kb_update"])
+def test_a_dotted_path_under_an_undeclared_root_is_still_refused(tmp_path: Path, tool: str):
+    """A path is judged by its first segment: `stray.x` is under no declared
+    field and not under `metadata`, so it is refused and nothing is written."""
+    world = _make_world(tmp_path)
+    try:
+        mcp = world.mcp()
+        if tool == "kb_create":
+            before = _snapshot(world.kb_path(KB))
+            res = mcp._dispatch_tool(
+                "kb_create",
+                {"kb_name": KB, "entry_type": "note", "title": "Stray path", "stray.x": 1},
+            )
+        else:
+            made = mcp._dispatch_tool(
+                "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Stray path"}
+            )
+            before = _snapshot(world.kb_path(KB))
+            res = mcp._dispatch_tool(
+                "kb_update", {"kb_name": KB, "entry_id": made["entry_id"], "stray.x": 1}
+            )
+        _assert_unknown_refused(res, "stray.x")
+        assert _snapshot(world.kb_path(KB)) == before
+    finally:
+        world.close()
+
+
+def test_kb_update_answers_a_double_spelling_before_an_unknown_argument(tmp_path: Path):
+    """A file spelling `rank` twice refuses an update of `rank` as the double
+    spelling (dev's answer), not as an unknown argument; a genuinely unknown
+    key with no such refusal ahead of it is still refused as unknown."""
+    world = _make_world(tmp_path)
+    try:
+        notes = world.kb_path(KB) / "notes"
+        notes.mkdir(exist_ok=True)
+        (notes / "twice.md").write_text(
+            "---\nid: twice\ntitle: Twice\ntype: note\nrank: 1\nmetadata:\n  rank: 2\n---\n\nT.\n",
+            encoding="utf-8",
+        )
+        world.index(KB)
+        mcp = world.mcp()
+        before = _snapshot(world.kb_path(KB))
+        res = mcp._dispatch_tool("kb_update", {"kb_name": KB, "entry_id": "twice", "rank": 3})
+        assert res.get("error_code") == "VALIDATION_FAILED", res
+        assert "twice" in res.get("error", ""), res
+        assert "Unknown argument" not in res.get("error", ""), res
+        assert _snapshot(world.kb_path(KB)) == before
+    finally:
+        world.close()

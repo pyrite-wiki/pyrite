@@ -793,6 +793,38 @@ def _near_field_misses(key: str, accepted: list[str]) -> list[str]:
     return list(dict.fromkeys(prefix + close))
 
 
+def _is_declared_spelling(key: str, request: Mapping[str, Any], allowed: AbstractSet[str]) -> bool:
+    """Whether a top-level request key spells a field the caller may name (#1522).
+
+    Read with the write's own path parser (``path_segments``), so what passes
+    here is what the write would place:
+
+    - a key in ``allowed`` (a declared field, an alias, a control key);
+    - a path whose first segment is ``metadata`` (``metadata.k``: the
+      envelope's dotted spelling, a custom field the caller marked as one),
+      ``derived`` (set aside by ``update``, #2402 decision 1) or a declared
+      field;
+    - a top-level ``k`` the same request also names as ``metadata.k`` or under
+      the ``metadata`` envelope: the caller marked ``k`` custom, and the two
+      spellings are one field (#720), judged by the write's spelling rules
+      (equal values write once, different values are refused).
+
+    Anything else is undeclared and refused.
+    """
+    from ..schema.field_aliases import path_segments
+
+    if key in allowed:
+        return True
+    try:
+        segs = path_segments(key)
+    except ValueError:
+        segs = [key]
+    if len(segs) > 1 and (segs[0] in ("metadata", DERIVED_KEY) or segs[0] in allowed):
+        return True
+    envelope = request.get("metadata")
+    return (isinstance(envelope, Mapping) and key in envelope) or f"metadata.{key}" in request
+
+
 def _refusal_result(exc: Exception) -> dict[str, Any]:
     """A per-item failure in the bulk result shape, with its stable code."""
     if isinstance(exc, PyriteError):
@@ -2015,16 +2047,6 @@ class KBService:
         body = fields.pop("body", "")
         if builder is None:
             self._refuse_managed_on_create(entry_type, kb_config, fields, owns)
-            if must_be_declared:
-                self._refuse_undeclared_top_level(
-                    entry_type,
-                    kb_config,
-                    spec,
-                    must_be_declared,
-                    tool_label=tool_label,
-                    extra_allowed=_CREATE_SPEC_BASE_KEYS | frozenset(MARKER_KEYS),
-                    for_create=True,
-                )
             if not ingest:
                 self._refuse_non_initial_status_on_create(entry_type, kb_config, fields)
             fields, attributes = self._with_declared_fields(entry_type, kb_config, fields)
@@ -2052,6 +2074,22 @@ class KBService:
                     suggestion=getattr(e, "suggestion", None),
                 ) from None
         warnings = self._validate_write(entry, kb_name, kb_config)
+        if must_be_declared and builder is None:
+            # #1522, after the create's own refusals (two spellings, a managed
+            # field, the status, the model's and the schema's validation), so a
+            # request one of those refuses gets that answer: naming the rules
+            # input `_importance_given` beside `importance: 99` is the
+            # importance refusal, not an unknown argument. Before anything is
+            # written: `_prepare` writes nothing.
+            self._refuse_undeclared_top_level(
+                entry_type,
+                kb_config,
+                spec,
+                must_be_declared,
+                tool_label=tool_label,
+                extra_allowed=_CREATE_SPEC_BASE_KEYS | frozenset(MARKER_KEYS),
+                for_create=True,
+            )
 
         # Create never replaces. Ids are derived from titles, so two entries
         # sharing a title is ordinary -- and used to destroy the first one while
@@ -2734,10 +2772,15 @@ class KBService:
         for_create: bool = False,
     ) -> None:
         """Refuse any top-level MCP key in ``check_keys`` that ``entry_type``
-        does not declare (maintainer decision on #1522, Option A)."""
+        does not declare (maintainer decision on #1522, Option A).
+
+        Called after the write's own refusals (a double spelling, two values
+        at two spellings, a managed field, validation), so a request those
+        refuse gets their specific answer, not this one. A declared spelling
+        is not undeclared (:func:`_is_declared_spelling`)."""
         declared = cls._declared_top_level_fields(entry_type, kb_config, for_create=for_create)
         allowed = declared | extra_allowed | {"metadata"}
-        unknown = sorted(k for k in check_keys if k not in allowed)
+        unknown = sorted(k for k in check_keys if not _is_declared_spelling(k, raw_fields, allowed))
         if not unknown:
             return
 
@@ -2789,6 +2832,25 @@ class KBService:
             suggestion=" ".join(parts),
         )
 
+    @classmethod
+    def _refuse_undeclared_update_keys(
+        cls,
+        entry: Entry,
+        kb_config: KBConfig,
+        updates: Mapping[str, Any],
+        must_be_declared: AbstractSet[str],
+    ) -> None:
+        """#1522 on update: the keys of ``must_be_declared`` still in
+        ``updates`` (``split_echoed_update`` and ``_set_aside_derived`` have
+        taken out what is set aside) are judged against the file's type.
+        Called after the update's own refusals and validation, before the
+        hooks and the write, so nothing is written when it refuses."""
+        keys = {k for k in must_be_declared if k in updates}
+        if keys:
+            cls._refuse_undeclared_top_level(
+                entry.entry_type, kb_config, updates, keys, tool_label="kb_update"
+            )
+
     def updatable_fields(self, entry_id: str, kb_name: str) -> frozenset[str]:
         """The fields a caller's field update may set on this entry.
 
@@ -2817,8 +2879,6 @@ class KBService:
         entry_id: str,
         kb_name: str,
         fields: dict[str, Any],
-        *,
-        reject_undeclared: bool = False,
     ) -> tuple[dict[str, Any], list[str], list[str]]:
         """``(updates, ignored, unchanged)`` for a caller that may send a read result back.
 
@@ -2874,15 +2934,9 @@ class KBService:
         not_written = managed | _TIMESTAMP_FIELDS | _INDEX_ONLY_KEYS
         is_echo = not _READ_RESULT_MARKERS.isdisjoint(fields)
         reading = row if row and is_echo else {}
-        declared = (
-            self._declared_top_level_fields(entry_type, kb_config)
-            if reject_undeclared and row is not None and entry_type
-            else None
-        )
         updates: dict[str, Any] = {}
         ignored: list[str] = []
         unchanged: list[str] = []
-        undeclared: list[str] = []
         for key, value in fields.items():
             if key == "content_hash":
                 # #1900: `content_hash` is a read-only index digest. ADR-0042 decision 11
@@ -2915,25 +2969,11 @@ class KBService:
             ):
                 # A whole-document echo carrying an unchanged custom frontmatter
                 # key (e.g. ADR-0042's stale-replace example) is no change; a
-                # changed or new undeclared key is still refused below (#1522).
+                # changed or new undeclared key is judged by `update`'s
+                # `must_be_declared` (#1522), after the update's own refusals.
                 unchanged.append(key)
-            elif (
-                declared is not None
-                and key != "metadata"
-                and key not in declared
-                # `derived` and a path into it are set aside by `update` with
-                # the `derived_ignored` warning, never refused (#2402
-                # decision 1: a client that sends a whole read back writes
-                # nothing); #1522's refusal is for undeclared custom keys.
-                and not _names_derived(key)
-            ):
-                undeclared.append(key)
             else:
                 updates[key] = value
-        if undeclared and entry_type:
-            self._refuse_undeclared_top_level(
-                entry_type, kb_config, fields, set(undeclared), tool_label="kb_update"
-            )
         return updates, sorted(ignored), sorted(unchanged)
 
     def update(
@@ -2947,6 +2987,7 @@ class KBService:
         unset: list[str] | None = None,
         content_hash: str | None = None,
         hash_in_updates: bool = True,
+        must_be_declared: AbstractSet[str] = frozenset(),
     ) -> WriteResult:
         """Update an existing entry for a caller, returning it and its warnings.
 
@@ -2969,6 +3010,12 @@ class KBService:
         field, the way ``create`` would have stored it, instead of being
         dropped (#407).
 
+        ``must_be_declared`` names the keys of ``updates`` a caller sent as
+        top-level tool arguments (MCP ``kb_update``): each must be a field the
+        entry's type declares, or a declared spelling, or the update is refused
+        (#1522). It is judged after the update's own refusals, so a request
+        they refuse gets their answer.
+
         Raises:
             KBNotFoundError: If KB not found
             KBReadOnlyError: If KB is read-only
@@ -2986,6 +3033,7 @@ class KBService:
             restrict=True,
             expected_hash=content_hash,
             hash_in_updates=hash_in_updates,
+            must_be_declared=must_be_declared,
         )
         if set_aside:
             written.warnings.append(_DERIVED_IGNORED_WARNING)
@@ -3061,6 +3109,7 @@ class KBService:
         expected_hash: Any = None,
         hash_in_updates: bool = True,
         precondition: Callable[[Entry, Path, bytes], Any] | None = None,
+        must_be_declared: AbstractSet[str] = frozenset(),
     ) -> WriteResult:
         """The one update: the request as operations applied to the file's own
         bytes (ADR-0042; #955, B6 P3a).
@@ -3240,6 +3289,7 @@ class KBService:
                 warnings = self._validate_write(
                     entry, kb_name, kb_config, before=before, existing_entry=entry
                 )
+                self._refuse_undeclared_update_keys(entry, kb_config, updates, must_be_declared)
                 return WriteResult(entry=entry, warnings=warnings, changed=False)
 
             new_bytes = new_text.encode("utf-8")
@@ -3275,6 +3325,7 @@ class KBService:
             warnings = self._validate_write(
                 new_entry, kb_name, kb_config, before=before, existing_entry=entry
             )
+            self._refuse_undeclared_update_keys(entry, kb_config, updates, must_be_declared)
             extra: dict[str, Any] = {"old_status": old_status} if old_status else {}
             if status_path is not None:
                 # Fixed before the read: a retry that finds another status

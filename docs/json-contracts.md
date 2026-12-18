@@ -272,7 +272,13 @@ argument.
   or `metadata`) and writing nothing. Mapping-valued `fields`, `properties`,
   or `frontmatter` additionally suggest sending declared fields at the top
   level. Echoed `kb_get` keys (`ignored` / `unchanged`) on `kb_update` remain
-  unaffected.
+  unaffected. A declared spelling is not undeclared: a dotted `metadata.k`, a
+  path into a declared field, a path into `derived` (set aside on update,
+  #2402), and a top-level `k` the same request also names as `metadata.k` or
+  under the `metadata` envelope (one field at two spellings, #720). The
+  refusal comes after the write's own refusals (a double spelling, two values
+  at two spellings, a managed field, validation such as `importance` out of
+  range), so a request one of those refuses gets that answer instead.
 
 ```json
 {

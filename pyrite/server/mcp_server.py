@@ -2042,7 +2042,6 @@ class PyriteMCPServer:
                 entry_id,
                 kb_name,
                 {k: v for k, v in args.items() if k not in _UPDATE_CONTROL_KEYS},
-                reject_undeclared=True,
             )
             written = self.svc.update(
                 entry_id,
@@ -2051,6 +2050,11 @@ class PyriteMCPServer:
                 append=args.get("append"),
                 remove=args.get("remove"),
                 unset=args.get("unset"),
+                # Every key here arrived as a top-level argument (#1522); the
+                # service judges them after its own refusals.
+                must_be_declared=frozenset(
+                    k for k in updates if k not in MARKER_KEYS and k != "content_hash"
+                ),
             )
         except ValidationError as e:
             return _refusal(e)
