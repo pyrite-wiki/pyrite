@@ -801,17 +801,30 @@ def _near_field_misses(key: str, accepted: list[str]) -> list[str]:
     return list(dict.fromkeys(prefix + close))
 
 
+#: Keys a `kb_get` result carries beside the entry's fields, each named by the
+#: module that writes it into the read: `derived` (#2402) and `omitted`
+#: (#2568). An update decides what each one is, so #1522 never calls them
+#: unknown.
+_READ_SHAPE_KEYS: frozenset[str] = frozenset({DERIVED_KEY, OMITTED_KEY})
+
+
 def _is_declared_spelling(key: str, request: Mapping[str, Any], allowed: AbstractSet[str]) -> bool:
     """Whether a top-level request key spells a field the caller may name (#1522).
 
     Read with the write's own path parser (``path_segments``), so what passes
     here is what the write would place:
 
-    - a key in ``allowed`` (a declared field, an alias, a control key);
+    - a key in ``allowed`` (a declared field, an alias, a ``meta_fields``
+      root, a control key);
+    - a key a read result carries (:data:`_READ_SHAPE_KEYS`: ``derived``,
+      ``omitted``), or a path into one: the update decides what it is
+      (``derived`` is set aside, #2402 decision 1; ``omitted`` is set aside
+      when it names the type's declarations and is otherwise the caller's
+      custom field, ADR-0055 decision 29 / #2601 N3);
     - a path whose first segment is ``metadata`` (``metadata.k``: the
-      envelope's dotted spelling, a custom field the caller marked as one),
-      ``derived`` (set aside by ``update``, #2402 decision 1) or a declared
-      field;
+      envelope's dotted spelling, a custom field the caller marked as one)
+      or a declared field (an item set ``claims[0]``, ``claims[-1]``, a
+      mapping sub-key ``review.verdict``);
     - a top-level ``k`` the same request also names as ``metadata.k`` or under
       the ``metadata`` envelope: the caller marked ``k`` custom, and the two
       spellings are one field (#720), judged by the write's spelling rules
@@ -821,13 +834,15 @@ def _is_declared_spelling(key: str, request: Mapping[str, Any], allowed: Abstrac
     """
     from ..schema.field_aliases import path_segments
 
-    if key in allowed:
+    if key in allowed or key in _READ_SHAPE_KEYS:
         return True
     try:
         segs = path_segments(key)
     except ValueError:
         segs = (key,)
-    if len(segs) > 1 and (segs[0] in ("metadata", DERIVED_KEY) or segs[0] in allowed):
+    if len(segs) > 1 and (
+        segs[0] == "metadata" or segs[0] in _READ_SHAPE_KEYS or segs[0] in allowed
+    ):
         return True
     envelope = request.get("metadata")
     return (isinstance(envelope, Mapping) and key in envelope) or f"metadata.{key}" in request
@@ -2762,7 +2777,15 @@ class KBService:
         aliases = set(class_field_aliases(entry_cls, entry_type)) | set(
             field_aliases(entry_type, kb_schema)
         )
-        declared = (updatable | schema_fields | aliases) - managed - _TIMESTAMP_FIELDS
+        # A type's `meta_fields` declarations (#2568) name fields too: the
+        # root of `claims[].outcome` or `review.verdict` is a field the KB's
+        # schema declares for the type, read by the parser the bounded read
+        # and the write-back use, so the three cannot disagree.
+        spec = cls._meta_spec(kb_config, entry_type)
+        meta_roots = (
+            spec.whole | set(spec.item_subkeys) | set(spec.map_subkeys) if spec else frozenset()
+        )
+        declared = (updatable | schema_fields | aliases | meta_roots) - managed - _TIMESTAMP_FIELDS
         if for_create:
             declared = declared | _ITEM_LISTS
         return frozenset(declared)
@@ -2847,16 +2870,29 @@ class KBService:
         kb_config: KBConfig,
         updates: Mapping[str, Any],
         must_be_declared: AbstractSet[str],
+        file_values: Mapping[str, Any],
     ) -> None:
         """#1522 on update: the keys of ``must_be_declared`` still in
         ``updates`` (``split_echoed_update`` and ``_set_aside_derived`` have
         taken out what is set aside) are judged against the file's type.
         Called after the update's own refusals and validation, before the
-        hooks and the write, so nothing is written when it refuses."""
+        hooks and the write, so nothing is written when it refuses.
+
+        A key the file already holds (``file_values``: the frontmatter as read
+        before this update) is a field of this entry, declared or not: a read
+        shows it at the top level (ADR-0051), so sending it back, whole or by
+        path (``claims[0]``), is an edit of a known field, as on dev (#2568's
+        invariant). Only a key neither the type nor the file names is
+        refused."""
         keys = {k for k in must_be_declared if k in updates}
         if keys:
             cls._refuse_undeclared_top_level(
-                entry.entry_type, kb_config, updates, keys, tool_label="kb_update"
+                entry.entry_type,
+                kb_config,
+                updates,
+                keys,
+                tool_label="kb_update",
+                extra_allowed=frozenset(k for k in file_values if isinstance(k, str)),
             )
 
     def updatable_fields(self, entry_id: str, kb_name: str) -> frozenset[str]:
@@ -3339,7 +3375,9 @@ class KBService:
                 warnings = self._validate_write(
                     entry, kb_name, kb_config, before=before, existing_entry=entry
                 )
-                self._refuse_undeclared_update_keys(entry, kb_config, updates, must_be_declared)
+                self._refuse_undeclared_update_keys(
+                    entry, kb_config, updates, must_be_declared, file_values
+                )
                 return WriteResult(entry=entry, warnings=warnings, changed=False)
 
             new_bytes = new_text.encode("utf-8")
@@ -3375,7 +3413,9 @@ class KBService:
             warnings = self._validate_write(
                 new_entry, kb_name, kb_config, before=before, existing_entry=entry
             )
-            self._refuse_undeclared_update_keys(entry, kb_config, updates, must_be_declared)
+            self._refuse_undeclared_update_keys(
+                entry, kb_config, updates, must_be_declared, file_values
+            )
             extra: dict[str, Any] = {"old_status": old_status} if old_status else {}
             if status_path is not None:
                 # Fixed before the read: a retry that finds another status

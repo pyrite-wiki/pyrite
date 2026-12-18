@@ -926,7 +926,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_update": {
-        "description": "Update an existing entry. Send declared fields for the entry type at the top level and custom fields under `metadata` (ADR-0051 writes them at top level in the file); undeclared top-level arguments are refused with VALIDATION_FAILED. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, `derived`, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first. On a type with declared `meta_fields`, a list sent back keeps each unchanged item's declared keys; a changed item, a missing item or an ambiguous key is refused with META_ITEM_UNMATCHED, whose `suggestion` names the next call.",
+        "description": "Update an existing entry. Send declared fields for the entry type, or fields the entry already holds, at the top level and new custom fields under `metadata` (ADR-0051 writes them at top level in the file); any other top-level argument is refused with VALIDATION_FAILED. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, `derived`, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first. On a type with declared `meta_fields`, a list sent back keeps each unchanged item's declared keys; a changed item, a missing item or an ambiguous key is refused with META_ITEM_UNMATCHED, whose `suggestion` names the next call.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -982,9 +982,11 @@ WRITE_TOOLS = {
             "required": ["entry_id", "kb_name"],
             # Kept open in the static JSON schema so per-type declared fields
             # (core, plugin, kb.yaml) and echoed `kb_get` keys reach
-            # `KBService.split_echoed_update`, which refuses undeclared
-            # top-level arguments with VALIDATION_FAILED (#1522); the
-            # dispatcher's static unknown-key check skips this tool (#1758).
+            # `KBService.update`, which refuses a top-level argument that is
+            # neither the tool's own (a property here that is no entry field)
+            # nor declared for the type nor held by the file, with
+            # VALIDATION_FAILED (#1522); the dispatcher's static unknown-key
+            # check skips this tool (#1758).
             "additionalProperties": True,
         },
     },

@@ -313,28 +313,14 @@ def test_naming_a_managed_key_is_refused_before_anything_is_written(tmp_path):
 
 
 def test_mcp_kb_update_stores_an_undeclared_key(tmp_path):
-    """#455 / #1522: undeclared keys on MCP `kb_update` are refused at top level
-    (#1522, Option A) and stored when sent under `metadata` (never silently
-    dropped with `updated: true`)."""
+    """#455: `kb_update` filtered its arguments to the type's declared fields,
+    so `pitch_outlet` never reached the service and was dropped with
+    `updated: true`. CLI and REST store it (#407)."""
     config, kb_path = _env(tmp_path, {"drafts/my-draft.md": DRAFT})
     path = kb_path / "drafts" / "my-draft.md"
 
-    server = _mcp(config)
-    try:
-        refused = server._dispatch_tool(
-            "kb_update", {"entry_id": "my-draft", "kb_name": KB, "pitch_outlet": "Harper's"}
-        )
-        assert refused.get("error_code") == "VALIDATION_FAILED", refused
-        assert path.read_text(encoding="utf-8") == DRAFT
+    _update_mcp(config, "my-draft", "pitch_outlet", "Harper's")
 
-        res = server._dispatch_tool(
-            "kb_update",
-            {"entry_id": "my-draft", "kb_name": KB, "metadata": {"pitch_outlet": "Harper's"}},
-        )
-    finally:
-        server.close()
-
-    assert res.get("updated") is True, res
     assert path.read_text(encoding="utf-8") == DRAFT.replace(
         "pitch_outlet: The Atlantic", "pitch_outlet: Harper's"
     )

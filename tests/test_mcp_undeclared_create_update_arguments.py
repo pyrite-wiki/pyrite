@@ -620,3 +620,124 @@ def test_kb_update_answers_a_double_spelling_before_an_unknown_argument(tmp_path
         assert _snapshot(world.kb_path(KB)) == before
     finally:
         world.close()
+
+
+# ---------------------------------------------------------------------------
+# Round after #2601: what dev's MCP writes accept is not unknown.
+# ---------------------------------------------------------------------------
+
+_META_KB_YAML = (
+    "name: meta\n"
+    "types:\n"
+    "  claim_note:\n"
+    "    meta_fields:\n"
+    "    - claims[].outcome\n"
+    "    - review.verdict\n"
+)
+
+
+def _meta_world(tmp_path: Path, kb_yaml: str):
+    kb = tmp_path / "meta"
+    kb.mkdir(parents=True)
+    (kb / "kb.yaml").write_text(kb_yaml, encoding="utf-8")
+    (kb / "c1.md").write_text(
+        "---\nid: c1\ntype: claim_note\ntitle: C\nmood: calm\n---\nBody.\n", encoding="utf-8"
+    )
+    world = build_world(tmp_path / "home", kbs=[KBConfig(name="meta", path=kb)])
+    world.index("meta")
+    return world, kb
+
+
+def test_a_field_the_file_holds_is_writable_and_a_new_key_beside_it_is_refused(tmp_path: Path):
+    """A key the entry's file already holds is a field a read shows at the top
+    level (ADR-0051), so sending it is an edit, as on dev (#2568's invariant).
+    The refusal still names a key neither the type nor the file has, and only
+    that key."""
+    world, kb = _meta_world(tmp_path, "name: meta\ntypes:\n  claim_note: {}\n")
+    try:
+        mcp = world.mcp()
+        before = _snapshot(kb)
+        res = mcp._dispatch_tool(
+            "kb_update", {"kb_name": "meta", "entry_id": "c1", "mood": "wry", "stray": 1}
+        )
+        _assert_unknown_refused(res, "stray")
+        assert [r["field"] for r in res["errors"]] == ["stray"], res
+        assert _snapshot(kb) == before
+
+        res = mcp._dispatch_tool("kb_update", {"kb_name": "meta", "entry_id": "c1", "mood": "wry"})
+        assert res.get("updated") is True, res
+        assert "mood: wry" in (kb / "c1.md").read_text(encoding="utf-8")
+    finally:
+        world.close()
+
+
+@pytest.mark.parametrize("root", ["claims", "review"])
+def test_a_meta_fields_root_is_a_declared_field(tmp_path: Path, root: str):
+    """`claims[].outcome` and `review.verdict` in a type's `meta_fields`
+    (#2568) name `claims` and `review` as fields of the type: kb_create takes
+    them at the top level. A type with no such declaration still refuses them."""
+    value = [{"id": "k1"}] if root == "claims" else {"score": 1}
+    world, kb = _meta_world(tmp_path, _META_KB_YAML)
+    try:
+        res = world.mcp()._dispatch_tool(
+            "kb_create",
+            {"kb_name": "meta", "entry_type": "claim_note", "title": "New", root: value},
+        )
+        assert res.get("created") is True, res
+    finally:
+        world.close()
+
+    world, kb = _meta_world(tmp_path / "plain", "name: meta\ntypes:\n  claim_note: {}\n")
+    try:
+        before = _snapshot(kb)
+        res = world.mcp()._dispatch_tool(
+            "kb_create",
+            {"kb_name": "meta", "entry_type": "claim_note", "title": "New", root: value},
+        )
+        _assert_unknown_refused(res, root)
+        assert _snapshot(kb) == before
+    finally:
+        world.close()
+
+
+@pytest.mark.parametrize("key", ["omitted", "derived"])
+def test_a_read_shape_key_is_not_an_unknown_argument(tmp_path: Path, key: str):
+    """`omitted` (#2568) and `derived` (#2402) are keys a kb_get result
+    carries; the update decides what each is. Sent beside a stray key, the
+    refusal names only the stray key."""
+    world, kb = _meta_world(tmp_path, "name: meta\ntypes:\n  claim_note: {}\n")
+    try:
+        before = _snapshot(kb)
+        res = world.mcp()._dispatch_tool(
+            "kb_update", {"kb_name": "meta", "entry_id": "c1", key: ["x"], "stray": 1}
+        )
+        _assert_unknown_refused(res, "stray")
+        assert [r["field"] for r in res["errors"]] == ["stray"], res
+        assert _snapshot(kb) == before
+    finally:
+        world.close()
+
+
+def test_the_arguments_the_check_exempts_are_read_from_the_tool_schema():
+    """The #1522 check exempts a write tool's own arguments, read from the
+    input schema the client sees: every property that is not an entry field.
+    Expected sets are written out by hand from the two tools' descriptions."""
+    from pyrite.server.mcp_server import _own_arguments
+    from pyrite.server.tool_schemas import MARKER_SCHEMAS
+
+    markers = set(MARKER_SCHEMAS)
+    assert _own_arguments("kb_update") == {
+        "entry_id",
+        "validate",
+        "append",
+        "remove",
+        "unset",
+        "content_hash",
+        *markers,
+    }
+    assert _own_arguments("kb_create") == {
+        "entry_type",
+        "validate",
+        "allow_undeclared",
+        *markers,
+    }

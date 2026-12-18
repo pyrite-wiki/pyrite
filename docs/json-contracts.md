@@ -263,8 +263,9 @@ argument.
   (anything but `false`) lets the write pipeline decide which top-level keys
   belong to the resolved entry type. Today those tools are `kb_create` and
   `kb_update` (and each item of `kb_bulk_create`): declared fields for the
-  entry type (core, plugin, `kb.yaml`, and declared aliases) are accepted at
-  the top level, and custom fields go under `metadata` (on `kb_update`,
+  entry type (core, plugin, `kb.yaml` fields and the roots of its
+  `meta_fields` declarations, and declared aliases) are accepted at the top
+  level, and custom fields go under `metadata` (on `kb_update`,
   ADR-0051 still writes `metadata.k` as top-level `k` in the file). Any other
   top-level key is refused in the write pipeline with `VALIDATION_FAILED`
   (#1522, maintainer decision 2026-11-22), carrying one `errors` row per key
@@ -273,9 +274,14 @@ argument.
   or `frontmatter` additionally suggest sending declared fields at the top
   level. Echoed `kb_get` keys (`ignored` / `unchanged`) on `kb_update` remain
   unaffected. A declared spelling is not undeclared: a dotted `metadata.k`, a
-  path into a declared field, a path into `derived` (set aside on update,
-  #2402), and a top-level `k` the same request also names as `metadata.k` or
-  under the `metadata` envelope (one field at two spellings, #720). The
+  path into a declared field (`claims[0]`, `review.verdict`), a key a read
+  result carries (`derived`, set aside on update, #2402; `omitted`, set aside
+  when it names the type's `meta_fields` and otherwise a custom field, #2568)
+  or a path into one, a top-level `k` the same request also names as
+  `metadata.k` or under the `metadata` envelope (one field at two spellings,
+  #720), and, on `kb_update`, a key the entry's file already holds (a read
+  shows it at the top level, ADR-0051). The tool's own arguments are read from
+  its `inputSchema`: every property that is not an entry field. The
   refusal comes after the write's own refusals (a double spelling, two values
   at two spellings, a managed field, validation such as `importance` out of
   range), so a request one of those refuses gets that answer instead.
@@ -881,7 +887,7 @@ on #2402).
 
 An echo of a read back through REST `PUT` or
 MCP `kb_update`, with a key added or a field edited, is written; a `metadata`
-key the file did not hold lands at the top level of the file (decision 6). On MCP `kb_update`, an added top-level key the entry type does not declare is refused with `VALIDATION_FAILED` (#1522; send custom keys under `metadata`), while unchanged custom keys echoed from the read are listed in `unchanged`. A top-level `derived` is not one of the refused keys: it is set aside and listed in `ignored`, never refused (#2402 decision 1), so an echo of a whole read still succeeds.
+key the file did not hold lands at the top level of the file (decision 6). On MCP `kb_update`, an added top-level key the entry type does not declare and the file does not hold is refused with `VALIDATION_FAILED` (#1522; send custom keys under `metadata`), while unchanged custom keys echoed from the read are listed in `unchanged`. A top-level `derived` is not one of the refused keys: it is set aside and listed in `ignored`, never refused (#2402 decision 1), so an echo of a whole read still succeeds.
 The index row (`db.get_entry`, `db.list_entries`, the shape the plugins
 read) keeps its whole `metadata` bag. `aliases` is its own row column, so a file with a
 top-level `aliases:` reads it at the top level and never under `metadata`,
@@ -1033,7 +1039,7 @@ them with the other write-side blocks.
 **Update fields.** An update applies the fields it names: the entry type's
 own fields (its model's fields and every field its `kb.yaml` names for the
 type) and custom fields (at top level via CLI `-f`, or under `metadata` on
-REST and MCP; MCP `kb_update` refuses undeclared top-level keys, #1522). Keys the request does not name keep the file's
+REST and MCP; MCP `kb_update` refuses a top-level key the type does not declare and the file does not hold, #1522). Keys the request does not name keep the file's
 value as written, including values Pyrite reads differently (#557). Fields Pyrite maintains are never set by
 an update: `id`, `file_path`, `kb_name`, `links`, `sources`, `provenance`,
 plus a type's own `managed_fields` (a task's `status_change_log`,

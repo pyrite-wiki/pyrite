@@ -99,6 +99,29 @@ _CREATE_CONTROL_KEYS = frozenset({"kb_name", "validate", "allow_undeclared"})
 #: Arguments of kb_update that name the entry or steer the tool.
 _UPDATE_CONTROL_KEYS = frozenset({"entry_id", "kb_name", "validate", "append", "remove", "unset"})
 
+
+@functools.cache
+def _own_arguments(tool: str) -> frozenset[str]:
+    """The arguments ``tool``'s input schema declares that are the tool's own,
+    not entry fields: every schema property no core entry type has as a field
+    or alias (``content_hash``, ``append``, the ADR-0034 markers,
+    ``entry_type``, ...). The #1522 check judges every other top-level key, so
+    what it exempts is read from the schema the client sees, never kept as a
+    second list."""
+    import dataclasses
+
+    from ..models.core_types import ENTRY_TYPE_REGISTRY
+    from ..schema.field_aliases import class_field_aliases
+    from .tool_schemas import WRITE_TOOLS
+
+    entry_fields: set[str] = set()
+    for entry_type, cls in ENTRY_TYPE_REGISTRY.items():
+        entry_fields |= {f.name for f in dataclasses.fields(cls)}
+        entry_fields |= set(class_field_aliases(cls, entry_type))
+    props = WRITE_TOOLS[tool]["inputSchema"]["properties"]
+    return frozenset(p for p in props if p not in entry_fields)
+
+
 MCP_SERVER_INSTRUCTIONS = (
     "Call kb_orient first: with no arguments it lists readable knowledge bases and operational contracts; "
     "with kb_name it describes one KB. This server runs at tier '{tier}'; tools of a higher tier are not listed. "
@@ -1985,7 +2008,7 @@ class PyriteMCPServer:
                 kb_name,
                 spec,
                 allow_undeclared=bool(args.get("allow_undeclared")),
-                must_be_declared=frozenset(k for k in spec if k not in MARKER_KEYS),
+                must_be_declared=frozenset(k for k in spec if k not in _own_arguments("kb_create")),
             )
         except KBNotFoundError:
             return _error(
@@ -2060,8 +2083,9 @@ class PyriteMCPServer:
 
         Declared fields for the entry type travel at the top level and custom
         fields travel under ``metadata`` (ADR-0051 writes them at top level in
-        the file). Any undeclared top-level argument is refused with
-        ``VALIDATION_FAILED`` (#1522). An agent that echoes a whole read result
+        the file). A top-level argument that is not the tool's own
+        (``_own_arguments``), not declared for the type and not held by the
+        file is refused with ``VALIDATION_FAILED`` (#1522). An agent that echoes a whole read result
         back still cannot rewrite the id, path, timestamps, a type's managed
         fields or index columns: ``KBService.split_echoed_update`` sets those
         aside, and the result names them in ``ignored``. A field an echo
@@ -2095,7 +2119,7 @@ class PyriteMCPServer:
                 # Every key here arrived as a top-level argument (#1522); the
                 # service judges them after its own refusals.
                 must_be_declared=frozenset(
-                    k for k in updates if k not in MARKER_KEYS and k != "content_hash"
+                    k for k in updates if k not in _own_arguments("kb_update")
                 ),
             )
         except ValidationError as e:
