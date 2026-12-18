@@ -2844,11 +2844,12 @@ class KBService:
             # surface can reach `apply()` another way.
             all_ops: list[Any] = []
             placed: dict[Any, Any] = {}
-            # A type whose meta_fields declares item sub-keys (#2568): its
-            # whole-field sets and item removes are matched by record key.
+            # A type whose meta_fields declares sub-keys (#2568): its
+            # whole-field sets, item sets and item removes of a list, and its
+            # whole-field sets of a mapping, are judged by meta_writes.
             # None on every other type: today's path, untouched.
             meta = self._meta_spec(kb_config, entry.entry_type) if restrict else None
-            if meta is not None and not meta.item_subkeys:
+            if meta is not None and not (meta.item_subkeys or meta.map_subkeys):
                 meta = None
             removed: list[dict[str, Any]] = []
             not_found: list[dict[str, Any]] = []
@@ -6297,11 +6298,22 @@ def _meta_write_back(
     not_found: list[dict[str, Any]],
 ) -> Any:
     """One resolved operation under the write-back rule (#2568, ADR-0055
-    3a.12): a whole-field ``Set`` of a field with declared item sub-keys is
-    merged or refused (``meta_writes.merge_whole_field``), and a whole-item
-    ``Remove`` from one is matched by record key (``resolve_remove``),
-    ``None`` when it matched nothing. Every other operation is returned as
-    it came."""
+    3a.12). Every operation that replaces a value a declared sub-key lives in
+    is judged, so no write drops one unasked (B1, S6 of #2601):
+
+    - a whole-field ``Set`` of a list with declared item sub-keys
+      (``meta_writes.merge_whole_field``);
+    - a ``Set`` of one item of it by path, ``claims[0]``
+      (``meta_writes.merge_one_item``);
+    - a whole-field ``Set`` of a mapping with declared sub-keys
+      (``meta_writes.merge_mapping``);
+    - a whole-item ``Remove`` from such a list, matched by record key
+      (``resolve_remove``), ``None`` when it matched nothing.
+
+    Every other operation is returned as it came: an ``Unset`` (of the field,
+    an item or a key) is the caller's explicit removal, and a ``Set`` deeper
+    than one item (``claims[0].value``, ``review.score``) replaces no value
+    a declared sub-key lives in."""
     from ..schema.field_aliases import field_at
     from . import meta_writes
 
@@ -6311,14 +6323,39 @@ def _meta_write_back(
         field, rest = field_at(type(entry), entry.entry_type, op.path)
     except ValueError:
         return op
-    if rest or field not in spec.item_subkeys:
+    rest = tuple(rest or ())
+    on_items = field in spec.item_subkeys
+    on_map = field in spec.map_subkeys
+    if not (on_items or on_map):
+        return op
+    if isinstance(op, Set) and len(rest) == 1 and isinstance(rest[0], int) and on_items:
+        # `claims[0]={...}`: the item at that index is judged.
+        item_path = tuple(op.path)[: len(tuple(op.path)) - 1]
+        merged = meta_writes.merge_one_item(
+            entry_id=entry_id,
+            kb_name=kb_name,
+            field=field,
+            index=rest[0],
+            old=_value_at(file_values, item_path),
+            new=op.value,
+            spec=spec,
+        )
+        return op if merged is op.value else Set(op.path, merged)
+    if rest:
         return op
     old = _value_at(file_values, op.path)
     if isinstance(op, Set):
-        merged = meta_writes.merge_whole_field(
-            entry_id=entry_id, kb_name=kb_name, field=field, old=old, new=op.value, spec=spec
-        )
+        if on_map and (isinstance(old, dict) or not on_items):
+            merged = meta_writes.merge_mapping(
+                entry_id=entry_id, kb_name=kb_name, field=field, old=old, new=op.value, spec=spec
+            )
+        else:
+            merged = meta_writes.merge_whole_field(
+                entry_id=entry_id, kb_name=kb_name, field=field, old=old, new=op.value, spec=spec
+            )
         return op if merged is op.value else Set(op.path, merged)
+    if not on_items:
+        return op
     hit, report = meta_writes.resolve_remove(
         entry_id=entry_id, kb_name=kb_name, field=field, old=old, item=op.value, spec=spec
     )

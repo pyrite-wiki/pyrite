@@ -477,3 +477,379 @@ def test_a_source_is_removed_by_key_from_a_bounded_read(make, surface):
     ]  # fmt: skip
     text = _file(world, "sourced").decode()
     assert "example.org/a" not in text and "example.org/b" in text
+
+
+# --- round 2 (#2601 cold read of 6ebf76fc) ---------------------------------------
+
+
+def _set(world, surface: str, path: str, value: Any, name: str = "claims") -> dict:
+    """A set of ``path`` (a field, ``claims[0]``) on each surface, as sent."""
+    if surface == "cli":
+        return _answer(
+            world.cli(
+                "update", "c1", "-k", name, "-f", f"{path}={json.dumps(value)}", "--format", "json"
+            )
+        )
+    if surface == "mcp":
+        return _answer(
+            world.mcp()._dispatch_tool(
+                "kb_update", {"kb_name": name, "entry_id": "c1", path: value}
+            )
+        )
+    return _answer(
+        world.client.patch(
+            "/api/entries/c1", json={"kb": name, "field": path, "op": "set", "value": value}
+        )
+    )
+
+
+def _unset(world, surface: str, path: str, name: str = "claims") -> dict:
+    if surface == "cli":
+        return _answer(world.cli("update", "c1", "-k", name, "--unset", path, "--format", "json"))
+    if surface == "mcp":
+        return _answer(
+            world.mcp()._dispatch_tool(
+                "kb_update", {"kb_name": name, "entry_id": "c1", "unset": [path]}
+            )
+        )
+    return _answer(
+        world.client.patch("/api/entries/c1", json={"kb": name, "field": path, "op": "unset"})
+    )
+
+
+def _append(world, surface: str, field: str, item: dict, name: str = "claims") -> dict:
+    if surface == "cli":
+        return _answer(
+            world.cli(
+                "update", "c1", "-k", name, "--append", f"{field}={json.dumps(item)}",
+                "--format", "json",
+            )
+        )  # fmt: skip
+    if surface == "mcp":
+        return _answer(
+            world.mcp()._dispatch_tool(
+                "kb_update", {"kb_name": name, "entry_id": "c1", "append": {field: item}}
+            )
+        )
+    return _answer(
+        world.client.patch(
+            "/api/entries/c1", json={"kb": name, "field": field, "op": "append", "value": item}
+        )
+    )
+
+
+# B1: a declared mapping sub-key (`review.agent_note`) is left out of a bounded
+# read; writing that read back must keep it, and a changed mapping is refused.
+
+MAP_KB = """\
+name: claims
+types:
+  claim_note:
+    meta_fields:
+    - review.agent_note
+"""
+
+REVIEWED = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+review:
+  score: 3
+  agent_note: looks right
+---
+Body.
+"""
+
+
+def _bounded_review(world) -> dict:
+    entry = world.mcp()._dispatch_tool("kb_get", {"kb_name": "claims", "entry_id": "c1"})["entry"]
+    assert entry["omitted"] == ["review.agent_note"]
+    return entry["metadata"]["review"]
+
+
+def test_a_kb_get_result_sent_back_unchanged_keeps_a_declared_mapping_sub_key(make):
+    """B1 exactly: the whole `kb_get` result goes straight back to `kb_update`."""
+    world = make(REVIEWED, MAP_KB)
+    before = _file(world)
+    entry = world.mcp()._dispatch_tool("kb_get", {"kb_name": "claims", "entry_id": "c1"})["entry"]
+    assert entry["metadata"]["review"] == {"score": 3}
+    answer = world.mcp()._dispatch_tool("kb_update", {**entry, "entry_id": "c1"})
+    assert "error_code" not in answer, answer
+    assert _file(world) == before
+    _no_ledger(world)
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_an_unchanged_mapping_keeps_its_declared_sub_keys(make, surface):
+    world = make(REVIEWED, MAP_KB)
+    before = _file(world)
+    review = _bounded_review(world)
+    done = _set(world, surface, "review", review)
+    assert done["ok"], done
+    assert _file(world) == before
+    _no_ledger(world)
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_changed_mapping_with_declared_sub_keys_is_refused_then_clearing_succeeds(make, surface):
+    world = make(REVIEWED, MAP_KB)
+    before = _file(world)
+    review = _bounded_review(world)
+    refused = _set(world, surface, "review", {**review, "score": 4})
+    assert not refused["ok"] and refused["exit"] != 0
+    row = _row(refused, "value_changed")
+    assert row["field"] == "review" and row["sub_keys"] == ["agent_note"]
+    assert '"agent_note": null' in refused["suggestion"]
+    assert _file(world) == before
+    _no_ledger(world)
+
+    done = _set(world, surface, "review", {**review, "score": 4, "agent_note": None})
+    assert done["ok"], done
+    assert _file(world) == before.replace(
+        b"  score: 3\n  agent_note: looks right\n", b"  score: 4\n"
+    )
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_changed_mapping_that_sends_a_new_sub_key_value_is_written(make, surface):
+    world = make(REVIEWED, MAP_KB)
+    before = _file(world)
+    done = _set(world, surface, "review", {"score": 4, "agent_note": "rechecked"})
+    assert done["ok"], done
+    assert _file(world) == before.replace(b"score: 3", b"score: 4").replace(
+        b"looks right", b"rechecked"
+    )
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_mapping_spelled_under_metadata_is_guarded_the_same(make, surface):
+    world = make(REVIEWED, MAP_KB)
+    before = _file(world)
+    refused = _set(world, surface, "metadata.review", {"score": 4})
+    assert _row(refused, "value_changed")["field"] == "review"
+    assert _file(world) == before
+
+
+# S6: setting one item by path (`claims[0]={...}`) is guarded like a whole-field set.
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_an_item_set_by_path_unchanged_keeps_its_sub_keys(make, surface):
+    world = make(TWO_CLAIMS)
+    before = _file(world)
+    k1, _k2 = _bounded_claims(world)
+    done = _set(world, surface, "claims[0]", k1)
+    assert done["ok"], done
+    assert _file(world) == before
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_an_item_set_by_path_with_a_changed_value_is_refused(make, surface):
+    world = make(TWO_CLAIMS)
+    before = _file(world)
+    k1, _k2 = _bounded_claims(world)
+    refused = _set(world, surface, "claims[0]", {**k1, "value": "8"})
+    row = _row(refused, "value_changed")
+    assert row["field"] == "claims" and row["index"] == 0 and row["key"] == {"id": "k1"}
+    assert sorted(row["sub_keys"]) == ["checked", "outcome"]
+    assert _file(world) == before
+    cleared = _set(
+        world, surface, "claims[0]", {**k1, "value": "8", "outcome": None, "checked": None}
+    )
+    assert cleared["ok"], cleared
+    assert _file(world) == before.replace(
+        b'  value: "7"\n  outcome: verified\n  checked: "2026-12-01"\n', b'  value: "8"\n'
+    )
+
+
+# S7: an item holding a datetime with an offset round-trips as unchanged.
+
+DATED = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+claims:
+- id: k1
+  value: "7"
+  at: 2026-12-01T10:00:00.5+02:00
+  outcome: verified
+---
+Body.
+"""
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_an_unchanged_item_with_an_offset_datetime_is_not_refused(make, surface):
+    world = make(DATED)
+    before = _file(world)
+    claims = _bounded_claims(world)
+    done = _set_claims(world, surface, claims)
+    assert done["ok"], done
+    assert _file(world) == before
+
+
+def test_the_whole_kb_get_result_with_an_offset_datetime_round_trips(make):
+    world = make(DATED)
+    before = _file(world)
+    entry = world.mcp()._dispatch_tool("kb_get", {"kb_name": "claims", "entry_id": "c1"})["entry"]
+    answer = world.mcp()._dispatch_tool("kb_update", {**entry, "entry_id": "c1"})
+    assert "error_code" not in answer, answer
+    assert _file(world) == before
+
+
+# S1: an item whose key another old item shares, left out of the update.
+
+SHARED = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+claims:
+- id: k1
+  value: "7"
+  outcome: verified
+- id: k1
+  value: "9"
+  outcome: refuted
+---
+Body.
+"""
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_shared_key_leftover_is_ambiguous_and_its_suggestion_removes_that_item(make, surface):
+    world = make(SHARED)
+    first, _second = _bounded_claims(world)
+    refused = _set_claims(world, surface, [first])
+    row = _row(refused, "key_ambiguous")
+    assert row["index"] == 1 and row["key"] == {"id": "k1"}
+    # The suggestion names the item left out, by the keys that tell it apart.
+    assert row["remove"] == {"claims": {"id": "k1", "value": "9"}}
+    assert "--unset 'claims[1]'" in row["suggestion"]
+    assert "claims[0]" not in row["suggestion"]
+
+    if surface == "cli":
+        argv = shlex.split(
+            row["suggestion"].split("`")[1] if "`" in row["suggestion"] else row["suggestion"]
+        )
+        removed = _answer(world.cli(*argv[1:], "--format", "json"))
+    else:
+        ((field, item),) = row["remove"].items()
+        removed = _remove(world, surface, field, item)
+    assert removed["ok"], removed
+    assert removed["result"]["removed"] == [
+        {"field": "claims", "key": {"id": "k1"}, "sub_keys": {"outcome": "refuted"}}
+    ]
+    again = _set_claims(world, surface, [first])
+    assert again["ok"], again
+    text = _file(world).decode()
+    assert "outcome: verified" in text and "refuted" not in text
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_remove_whose_key_matches_differing_items_names_each_way_out(make, surface):
+    world = make(SHARED)
+    before = _file(world)
+    refused = _remove(world, surface, "claims", {"id": "k1"})
+    assert refused["code"] == "META_ITEM_UNMATCHED", refused
+    rows = [r for r in refused["errors"] if r["reason"] == "key_ambiguous"]
+    assert [r["index"] for r in rows] == [0, 1]
+    assert [r["remove"] for r in rows] == [
+        {"claims": {"id": "k1", "value": "7"}},
+        {"claims": {"id": "k1", "value": "9"}},
+    ]
+    # The top-level suggestion favours neither item.
+    assert "claims[0]" in refused["suggestion"] and "claims[1]" in refused["suggestion"]
+    assert _file(world) == before
+
+
+EQUAL_TWINS = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+claims:
+- id: k1
+  value: "7"
+  outcome: verified
+- id: k1
+  value: "7"
+  outcome: verified
+---
+Body.
+"""
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_remove_of_equal_duplicates_takes_the_first(make, surface):
+    world = make(EQUAL_TWINS)
+    answer = _remove(world, surface, "claims", {"id": "k1"})
+    assert answer["ok"], answer
+    assert _file(world).decode().count("id: k1") == 1
+
+
+KEYLESS = """\
+---
+id: c1
+type: claim_note
+title: Claim note
+claims:
+- value: "7"
+  outcome: verified
+---
+Body.
+"""
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_keyless_remove_that_matches_no_whole_item_says_nothing(make, surface):
+    world = make(KEYLESS)
+    before = _file(world)
+    answer = _remove(world, surface, "claims", {"value": "7"})
+    assert answer["result"]["outcome"] == "nothing"
+    assert answer["result"]["not_found"] == [{"field": "claims", "key": None}]
+    assert _file(world) == before
+
+
+# S5: a keyless item whose value changed: the suggestion is one that works.
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_keyless_changed_item_suggests_a_remove_that_works(make, surface):
+    world = make(KEYLESS)
+    (item,) = _bounded_claims(world)
+    refused = _set_claims(world, surface, [{**item, "value": "8"}])
+    row = _row(refused, "value_changed")
+    assert row["key"] is None
+    assert "claims={}" not in row["suggestion"] and '"claims": null' not in row["suggestion"]
+    assert row["unset"] == "claims[0]"
+    assert "--unset 'claims[0]'" in row["suggestion"]
+    gone = _unset(world, surface, row["unset"])
+    assert gone["ok"], gone
+    added = _append(world, surface, "claims", {**item, "value": "8"})
+    assert added["ok"], added
+    text = _file(world).decode()
+    assert 'value: "8"' in text and "outcome" not in text
+
+
+# The value_changed suggestion's second way: remove by key, then append.
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_value_changed_second_way_remove_then_append_ends_in_success(make, surface):
+    world = make(TWO_CLAIMS)
+    k1, k2 = _bounded_claims(world)
+    edited = {**k1, "value": "8"}
+    refused = _set_claims(world, surface, [edited, k2])
+    row = _row(refused, "value_changed")
+    assert row["remove"] == {"claims": {"id": "k1"}}
+    ((field, key),) = row["remove"].items()
+    removed = _remove(world, surface, field, key)
+    assert removed["ok"], removed
+    added = _append(world, surface, "claims", edited)
+    assert added["ok"], added
+    text = _file(world).decode()
+    assert 'value: "8"' in text and "outcome" not in text and "k2" in text
+    _no_ledger(world)

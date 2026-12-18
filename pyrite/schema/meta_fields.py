@@ -4,7 +4,12 @@ A KB opts in by declaring them in its own ``kb.yaml``::
 
     types:
       claim_note:
-        meta_fields: [revision_log, claims[].outcome, claims[].checked]
+        meta_fields:
+        - revision_log
+        - claims[].outcome
+        - review.agent_note
+
+(A block list: in a flow list, ``[claims[].outcome]`` is not valid YAML.)
 
 **A KB that declares no ``meta_fields`` behaves exactly as today** (ADR-0055
 recorded decision 29): :func:`meta_spec_for` answers ``None`` and every caller
@@ -80,7 +85,9 @@ SPLIT_LISTS: dict[str, tuple[str, ...]] = {
 DEFAULTS = "defaults"
 
 _EACH = object()  # a `[]` segment: every item of a list
-_INDEX = re.compile(r"\[\d+\]")
+#: Any index as written: `[0]`, `[-1]`, `[ 0 ]` (the path parser reads each as
+#: an int). Only `[]` itself is "every item" (ADR-0055 3a.3).
+_INDEX = re.compile(r"\[(?!\])[^\]]*\]")
 
 
 @dataclass(frozen=True)
@@ -98,12 +105,19 @@ class MetaSpec:
         """The keys :func:`value_hash` leaves out of an item of ``field_name``."""
         return SPLIT_LISTS.get(field_name, self.item_subkeys.get(field_name, ()))
 
+    def map_split_keys(self, field_name: str) -> tuple[str, ...]:
+        """The keys :func:`value_hash` leaves out of the mapping ``field_name``:
+        its declared sub-keys (no never-meta field is a mapping with a split
+        list, ADR-0055 3a.3)."""
+        return self.map_subkeys.get(field_name, ())
+
 
 class UnhashableValueError(ValueError):
     """A value with no canonical JSON (ADR-0055 3.2, "What cannot be hashed").
 
     ``reason`` is one of ``non_finite``, ``integer_out_of_range``,
-    ``datetime_without_offset``, ``non_string_key``, ``unsupported_value``."""
+    ``datetime_without_offset``, ``non_string_key``, ``invalid_string``,
+    ``unsupported_value``."""
 
     def __init__(self, reason: str, message: str):
         super().__init__(message)
@@ -139,10 +153,25 @@ def _number(value: float) -> str:
     return sign + text
 
 
+def _valid_text(value: str) -> bool:
+    """Whether ``value`` is Unicode JCS can write as UTF-8: no lone surrogate."""
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _to_json(value: Any) -> Any:
     """``value`` (as the YAML 1.2 core loader read it) as plain JSON data."""
-    if value is None or isinstance(value, bool | str):
-        return str(value) if isinstance(value, str) else value
+    if isinstance(value, str):
+        if not _valid_text(value):
+            raise UnhashableValueError(
+                "invalid_string", f"the string {value!r} is not valid Unicode (a lone surrogate)"
+            )
+        return str(value)
+    if value is None or isinstance(value, bool):
+        return value
     if isinstance(value, int):
         if abs(value) > _MAX_SAFE:
             raise UnhashableValueError(
@@ -172,7 +201,7 @@ def _to_json(value: Any) -> Any:
                 raise UnhashableValueError(
                     "non_string_key", f"the mapping key {key!r} does not read as a string"
                 )
-            out[str(key)] = _to_json(item)
+            out[_to_json(key)] = _to_json(item)
         return out
     if isinstance(value, list | tuple):
         return [_to_json(item) for item in value]
@@ -235,7 +264,7 @@ def unhashable_reason(value: Any) -> str | None:
         for key, item in value.items():
             if not isinstance(key, str):
                 return "non_string_key"
-            reason = unhashable_reason(item)
+            reason = unhashable_reason(key) or unhashable_reason(item)
             if reason:
                 return reason
         return None
