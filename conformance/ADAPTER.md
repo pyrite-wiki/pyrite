@@ -61,7 +61,12 @@ against the manifest, never a difference between the passes. Each call is
   `1`, `1.0` and `true` are three different answers.
   Leave out only keys your tool fills in when the file has none (a default
   `type`, an id, an index time); keep any other key your read has, wherever
-  it came from, so the `meta-deleted` pass below can see it.
+  it came from, so the `meta-deleted` pass below can see it. That includes a
+  key your tool marks as its own reading rather than the file's (Pyrite's
+  `derived`): a key read from `.kb/meta/` is marked that way too, so leaving
+  the marked keys out would hide the leak the pass exists to catch. A key you
+  keep that the file does not hold fails `frontmatter`; that failure is your
+  tool's gap to list, not the adapter's to repair.
 - `body`: the text after the newline that ends the closing `---` line, with
   every whitespace character removed from its start and its end and none
   from inside it. Whitespace here is a fixed set, wider than ASCII's: U+0009

@@ -858,14 +858,142 @@ def test_the_pyrite_adapter_answers_frontmatter_without_what_the_read_fills_in()
     assert fields["title"] == "An untitled idea"
 
 
-@pytest.mark.control(reason="the adapter repairs nothing else: a key the file lacks stays visible")
-def test_the_pyrite_adapter_keeps_every_other_key_the_read_has_so_a_leak_shows():
-    fields = _pyrite_adapter().frontmatter_of(
-        _A_READ, {"id", "type", "title", "created_at", "updated_at"}
+# What `pyrite get --format json` returns on dev for `typed/notes/river-survey.md`
+# (trimmed of nothing the adapter reads), with one key the file does not hold,
+# `verified_by_ledger`, read from `.kb/meta/`. Pyrite's read rule (`split_derived`,
+# #2402) shows such a key at the top level AND names it under `derived`, as it
+# does `importance` and `sources` (round-3 delta cold read, blocking 2).
+_RIVER_SURVEY_READ = {
+    "id": "river-survey",
+    "kb_name": "conformance",
+    "entry_type": "source_note",
+    "title": "River survey",
+    "summary": "",
+    "file_path": "/kb/notes/river-survey.md",
+    "date": None,
+    "importance": 5,
+    "status": "draft",
+    "lifecycle": "active",
+    "metadata": {
+        "status": "draft",
+        "rating": 3,
+        "claims": [
+            {"id": "c1", "assertion": "The gauge read 7.", "value": 7, "outcome": "supported"}
+        ],
+    },
+    "aliases": [],
+    "created_at": "2026-12-18T05:01:20.493947+00:00",
+    "updated_at": "2026-12-18T05:01:20.493954+00:00",
+    "indexed_at": "2026-12-18T05:01:20.512745+00:00",
+    "tags": ["river", "survey"],
+    "sources": [{"id": 1, "entry_id": "river-survey", "title": "Field report", "verified": 1}],
+    "links": [
+        {
+            "target_id": "ada-example",
+            "target_kb": "conformance",
+            "relation": "authored_by",
+            "note": "",
+        },
+        {
+            "target_id": "ada-example",
+            "target_kb": "conformance",
+            "relation": "wikilink",
+            "note": "",
+        },
+    ],
+    "content_hash": "a43eed3b",
+    "derived": {
+        "importance": 5,
+        "lifecycle": "active",
+        "sources": [{"id": 1, "entry_id": "river-survey", "title": "Field report", "verified": 1}],
+    },
+    "outlinks": [],
+    "backlinks": [],
+    "body": "The river rose in March, as [[ada-example]] recorded.\n",
+}
+_RIVER_SURVEY_FILE_KEYS = {
+    "id",
+    "type",
+    "title",
+    "status",
+    "tags",
+    "rating",
+    "links",
+    "sources",
+    "claims",
+}
+
+
+def _with_a_ledger_key(read: dict) -> dict:
+    leaked = json.loads(json.dumps(read))
+    leaked["verified_by_ledger"] = True
+    leaked["derived"]["verified_by_ledger"] = True
+    return leaked
+
+
+def test_the_pyrite_adapter_shows_a_key_read_only_from_the_ledger_in_pyrites_real_read_shape():
+    """A key present only while `.kb/meta/` exists is in the answer, though `derived` names it.
+
+    Without `.kb/meta/` the read lacks it, so `<fixture>/meta-deleted` sees the two
+    answers differ (ADR-0055 decision 1).
+    """
+    adapter = _pyrite_adapter()
+    given = adapter.frontmatter_of(_with_a_ledger_key(_RIVER_SURVEY_READ), _RIVER_SURVEY_FILE_KEYS)
+    deleted = adapter.frontmatter_of(_RIVER_SURVEY_READ, _RIVER_SURVEY_FILE_KEYS)
+    assert given["verified_by_ledger"] is True
+    assert "verified_by_ledger" not in deleted
+    assert given != deleted
+    # `sources` is always under `derived` (FIELDS_SHOWN_AS_READ): it still shows,
+    # so a ledger-driven change to it would too.
+    assert given["sources"] == _RIVER_SURVEY_READ["sources"]
+
+
+_LEAKING_PYRITE = """#!{python}
+# The real `pyrite`, except that `get` adds a key read from `.kb/meta/` when the
+# KB has one, in the shape dev's read rule gives it (top level and `derived`).
+import json, os, subprocess, sys
+from pathlib import Path
+args = sys.argv[1:]
+real = subprocess.run([{real!r}, *args], capture_output=True, text=True)
+if args[:2] == ["kb", "add"]:
+    Path("kb-path").write_text(args[2])
+if args[:1] == ["get"] and real.returncode == 0:
+    read = json.loads(real.stdout)
+    if (Path(Path("kb-path").read_text()) / ".kb" / "meta").is_dir():
+        read["verified_by_ledger"] = True
+        read.setdefault("derived", {{}})["verified_by_ledger"] = True
+    print(json.dumps(read))
+else:
+    sys.stdout.write(real.stdout)
+sys.stderr.write(real.stderr)
+sys.exit(real.returncode)
+"""
+
+
+def test_meta_deleted_fails_when_pyrite_reads_a_key_only_from_the_ledger(tmp_path):
+    """Decision 1's invariant, run end to end: run.py -> Pyrite's adapter -> real `pyrite get`."""
+    real = _pyrite_env()["PYRITE_CONFORMANCE_CLI"]
+    cli = tmp_path / "bin" / "pyrite"
+    cli.parent.mkdir()
+    cli.write_text(_LEAKING_PYRITE.format(python=sys.executable, real=real))
+    cli.chmod(0o755)
+    env = {**_pyrite_env(), "PYRITE_CONFORMANCE_CLI": str(cli)}
+    proc = _run(
+        [
+            sys.executable,
+            str(RUN),
+            "--adapter",
+            f"{sys.executable} {SUITE / 'adapters' / 'pyrite'}",
+            "--level",
+            "L0",
+            "--fixture",
+            "typed",
+        ],
+        env=env,
     )
-    assert fields["verified_by_ledger"] is True  # not in the file: meta-deleted compares it
-    assert fields["created_at"] == "2026-12-18T03:48:17.470130+00:00"  # in the file: kept
-    assert (fields["id"], fields["type"]) == ("an-untitled-idea", "note")
+    assert "typed/meta-deleted" in _case_lines(proc.stdout, "FAIL"), proc.stdout + proc.stderr
+    line = next(x for x in proc.stdout.splitlines() if x.startswith("FAIL typed/meta-deleted"))
+    assert "verified_by_ledger" in line, line
 
 
 def test_the_pyrite_adapter_reads_the_files_keys_with_pyrites_reader(tmp_path, monkeypatch):

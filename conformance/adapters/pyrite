@@ -16,19 +16,21 @@ without embeddings, then translates:
   ``id``, ``type`` (``entry_type``) and ``body`` are the read's own. ``links``
   are its ``links``: ``relation: wikilink`` is a body link, anything else a
   ``links:`` item; a ``target_kb`` naming this KB is no KB. ``frontmatter`` is
-  what the file says, in the read's values: ``metadata``, then the read's
-  other non-empty keys, less what it lists under ``derived`` (Pyrite's
-  reading, not the file's), the read's own bookkeeping (``kb_name``,
-  ``file_path``, ``indexed_at``, ``content_hash``, ``outlinks``,
-  ``backlinks``), and the keys the read fills in when the file has none
-  (``ADDED_BY_THE_READ``: the default ``type``, the slug ``id``, the index
-  times). Which keys the file holds is Pyrite's own frontmatter reader's
-  answer (``pyrite.utils.frontmatter.load_frontmatter``, run in the CLI's
-  interpreter); only those four keys are dropped on it, so any other key the
-  read has and the file does not (one read from ``.kb/meta/``) stays in the
-  answer, where ``<fixture>/meta-deleted`` sees it. A value the read holds
-  differently from the file is the gap #2402 slice 2 / #2379 closes, listed
-  in ``known-gaps/pyrite.txt``; the adapter does not repair it.
+  what Pyrite's read says the file says: ``metadata``, then every other
+  non-empty key of the read at its top-level value (``split_derived`` gives a
+  key the file writes the file's value there), less only the read's own
+  bookkeeping (``kb_name``, ``file_path``, ``indexed_at``, ``content_hash``,
+  ``outlinks``, ``backlinks``, ``derived``) and the keys the read fills in
+  when the file has none (``ADDED_BY_THE_READ``: the default ``type``, the
+  slug ``id``, the index times). Which keys the file holds is Pyrite's own
+  frontmatter reader's answer (``pyrite.utils.frontmatter.load_frontmatter``,
+  run in the CLI's interpreter). ``derived`` is never subtracted: dev's read
+  names there every key the file does not write, so a key read from
+  ``.kb/meta/`` (or from ``sources``) is named there too, and dropping it
+  would hide the leak ``<fixture>/meta-deleted`` exists to catch. A key the
+  read shows that the file does not hold (a default such as ``importance``)
+  is the gap #2402 slice 2 / #2379 closes, listed in ``known-gaps/pyrite.txt``;
+  the adapter does not repair it.
 * ``declarations``: the ``meta_fields`` lists ``pyrite kb schema show``
   reports for each type, each answered by Pyrite's own check: ``pyrite schema
   validate -k <kb>``. A declaration is refused when that command prints an
@@ -214,7 +216,6 @@ def links_of(read):
 
 
 def frontmatter_of(read, in_file):
-    derived = set(read.get("derived") or {})
     fields = {"id": read["id"], "type": read["entry_type"]}
     typed_links = []
     for link in read.get("links") or []:
@@ -226,10 +227,12 @@ def frontmatter_of(read, in_file):
         if link.get("note"):
             item["note"] = link["note"]
         typed_links.append(item)
-    if typed_links and "links" not in derived:
+    if typed_links:
         fields["links"] = typed_links
     for key, value in read.items():
-        if key in BOOKKEEPING or key in NOT_FIELDS or key in derived:
+        # Not `derived`: it names every key the file does not write, a key
+        # read from `.kb/meta/` included (blocking 2 of the round-3 cold read).
+        if key in BOOKKEEPING or key in NOT_FIELDS:
             continue
         if value is None or value == "" or value == [] or value == {}:
             continue
