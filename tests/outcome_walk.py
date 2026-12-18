@@ -213,6 +213,10 @@ def args_for(command) -> list[str]:
             value = "1"
         elif kind == "choice":
             value = param_choices(param)[0]
+        elif (metavar := param.metavar) and metavar.startswith("[") and metavar.endswith("]"):
+            # typer_bounds uses a parser, not a Click Choice. The accepted
+            # words are in its [a|b] metavar, including singleton sets like [pi].
+            value = metavar[1:-1].split("|", 1)[0]
         else:
             value = "x"
         args += [value] if param.param_type_name == "argument" else [param.opts[0], value]
