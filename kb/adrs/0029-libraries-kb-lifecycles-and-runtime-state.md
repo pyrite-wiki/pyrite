@@ -28,6 +28,28 @@ links:
 > state. See "Amendment (accepted 2026-12-14): reviews are in the files" at the
 > end.
 
+> **Historical note (2026-12-03).** The 0.26 phasing below did not happen:
+> at v0.26.5 there is no `pyrite library` command (`pyrite library` is "No such
+> command"), no per-library databases, no claim leases (a stale claim is
+> released by hand with `pyrite task reset`) and no registry of state tables. What stands
+> is the direction (durable versus ephemeral KBs, runtime state is not
+> content, section 5's absorption of [[adr-0003]]) and the parts [[adr-0039]]
+> and [[adr-0042]] restated. Whether sections 2 to 4 are still the plan, or
+> should return to `proposed`, is the maintainer's call.
+>
+> **Re-checked 2026-12-17 (maintainer, 2026-12-17).** Status stays `accepted`;
+> the sections below are not moved back to `proposed`.
+>
+> - Section 4 holds: leases do not become files. Proposed ADR-0055 (#2565),
+>   decision 11, confirms it.
+> - The 2026-12-14 amendment ("reviews are in the files") is to be superseded
+>   when ADR-0055 is accepted. ADR-0055 is still proposed. Its decision 8 puts
+>   review records in `.kb/meta/` beside the file, not in the item's frontmatter.
+>   The build moves from #2362 to #2570.
+> - Sections 2 and 3 (the `library` command, the state-table registry) are
+>   accepted, not yet carried out: at v0.27.0 `pyrite library` is still "No such
+>   command" and there is no registry of state tables.
+
 ## Context
 
 Every recurrent field bug traces to derived state diverging from its

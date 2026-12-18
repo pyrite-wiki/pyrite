@@ -171,6 +171,7 @@ blank means no name. These details apply equally to CLI and REST resolution.
 - `pyrite sw standards`: emit a deprecation warning on stderr naming `0.28.0`. Use `pyrite sw validations` or `pyrite sw conventions` instead. Leaves in 0.28.0.
 - The global git identity fallback for network commits: set `git_identity` (`name`, `email`) in `config.yaml`. Leaves in 0.28.0.
 - orient's `schema.guidelines`, `schema.goals`, `schema.evaluation_rubric`, `schema.types.<type>.ai_instructions` (and the type's `guidelines`, `goals`, `evaluation_rubric`) and top-level `guidelines`: read `kb_authored` and `pyrite_guidance`. Leaves in 0.28.
+- A single read's fields (`kb_get`, `pyrite get`, `pyrite-read get`, REST `GET /api/entries/{id}`) include keys the file does not carry (type defaults, index times, a scalar read as a list): read `derived` instead. Leaves in 0.27.2. From 0.27.2 such a key is absent from the fields (`entry["importance"]` on a file with no `importance:` line raises `KeyError`), its reading stays under `derived`, and a timestamp the file lacks has no reading at all (#2379, the maintainer's decisions of 2026-12-14).
 
 The compatibility warnings name the release in each line, following the maintainer decision (#1901).
 
@@ -829,7 +830,40 @@ REST-only key remains: `participants: []` on an entry whose type has no
 such field, an `EntryResponse` default the web client reads unguarded
 (under review, #1025). An anonymous REST reader of a public KB sees the
 same keys as an authenticated one: the read scope decides whether the
-entry is returned, never which of its keys. An echo of a read back through REST `PUT` or
+entry is returned, never which of its keys.
+
+**A single-entry read's fields are the file's values, and `derived` names
+Pyrite's reading** (#2376, #2402; ADR-0042 decision 9). For every key the file
+writes, at any spelling the reader accepts, the field holds the file's parsed
+YAML value, made JSON-safe: `priority: high` on a task reads `"high"`,
+`importance: high` reads `"high"`, a quoted `"7"` in a field declared a
+number reads `"7"`. Beside the fields, `derived` is one flat map holding
+Pyrite's reading of each key the file lacks (`importance: 5`, `lifecycle:
+"active"`, a task's `status: "open"`, a backlog item's `rank: 0`) and of each
+key the file spells differently (`priority: 7` for `high`, `tags: ["Foo"]`
+for `tags: Foo`). The reading is what index rows, lists, search, sorting and
+`task list` use. A key Pyrite reads no value for (`null`, `""`, `[]`, `{}`)
+is not listed; a key whose reading is the file's value is not listed; a
+timestamp is never listed, because the index time is not the entry's time.
+A field the type's loader refused (`load_problems`) is in neither. Until
+0.27.2 the fields also keep Pyrite's reading of a key the file lacks, and of
+`tags`, `sources` and `aliases` written as a scalar (see "Deprecated, still
+accepted"). A timestamp and an author-spelled float keep the loader's own
+spelling of the file's value (`7.50` reads `"7.50"`, #1697; #951). A row with
+no file (#92) has no `derived`. `fields=` keeps `derived` to the projected
+keys (see "Explicit fields and output formats"). `derived` is a reserved field name: a
+`kb.yaml` cannot declare it, and a file's own `derived:` key reads under
+`metadata.derived`. An update never writes a top-level `derived`: MCP
+`kb_update` and REST `PUT` set it aside and list it in `ignored`; REST
+`PATCH` and `pyrite update -f` write nothing for it and answer the warning
+`{"field": "derived", "rule": "derived_ignored", ...}`. A path into it
+(`derived.importance`, `derived[0]`) is `derived` too, for a set, append,
+remove or unset on every surface: nothing is written for it and the warning
+`derived_ignored` names it. A file's own
+`derived:` key is written as `metadata.derived` (the maintainer's decision 1
+on #2402).
+
+An echo of a read back through REST `PUT` or
 MCP `kb_update`, with a key added or a field edited, is written; a `metadata`
 key the file did not hold lands at the top level of the file (decision 6).
 The index row (`db.get_entry`, `db.list_entries`, the shape the plugins
@@ -990,9 +1024,11 @@ plus a type's own `managed_fields` (a task's `status_change_log`,
 `evidence`, `agent_context`, `assigned_at`; an ADR's `adr_number`). REST
 `PUT`/`PATCH` and `pyrite update --field` refuse them with
 `VALIDATION_FAILED`; MCP `kb_update` sets them aside, along with
-`created_at`/`updated_at`, index columns other than `content_hash`, and `null`s for undeclared keys,
+`created_at`/`updated_at`, `derived`, index columns other than `content_hash`, and `null`s for undeclared keys,
 and lists them in the result's `ignored` field, so a read result echoed
-back cannot rewrite them.
+back cannot rewrite them. A top-level `derived` is set aside on every update
+surface, never refused (see "A single-entry read's fields are the file's
+values" above).
 
 ### Update conflict guard
 
@@ -1000,8 +1036,8 @@ A non-null `content_hash` (echoed from a read or sent explicitly) is checked aga
 carries `id`, `file_path` or an index column other than `content_hash`), a field whose value is still
 what the read returned is not a change: it is not written, and is listed
 in the result's `unchanged` field (apart from `ignored`, which names keys no
-update writes), so the file keeps `importance: high` rather than Pyrite's
-reading `5` (#561). A request that names fields on its own writes each one
+update writes), so the file keeps `importance: high` (#561); a single read
+returns `high` itself since #2376, with the reading `5` under `derived`. A request that names fields on its own writes each one
 as sent, even a value equal to the reading (`importance` is written as the int
 the rule reads: `"05"` and `5.0` as `5`).
 A body marked `body_truncated` is refused at any depth of the request on
@@ -2490,7 +2526,9 @@ when that text is the number's own `repr` (`7.50` and `0.10` stay text). Any
 other text (`"007"`, `"+7"`, `"-0"`, `"1e3"`, `high`) reads as that text. A task's `priority` is declared a number, and its column holds
 the task model's integer (`coerce_task_priority`: a word on the 1 to 10
 scale, any other non-integer the default 5), so every spelling of it reads
-as that integer and `task_list` and `kb_get` agree. A field declared a
+as that integer in index rows and `task_list`, which are derived; a single
+read (`kb_get`) returns the file's own value and names the integer under
+`derived` (#2376). A field declared a
 `checkbox` reads the stored `1`, `0`, `true` or `false` as a boolean. Every
 other field, and one the type does not declare, reads as text. Every backend
 stores a float in an indexed TEXT column as the text the current YAML loader
@@ -2505,33 +2543,18 @@ and backend. A spelling the loader does not reproduce is stored and read as
 the loader's text, not the file's: `1_000.5` is stored and read as `01000.5`.
 Writing that loader text back, on a field declared `number`, leaves the
 file's bytes unchanged (the write compares the same loader text, so echoing
-`7.50` or `01000.5` does not respell the file, #1697). This no-op is not
-every declared `number`: the cases below still rewrite the file. A field the
-type does not declare is not covered by it.
+`7.50` or `01000.5` does not respell the file, #1697). A field the type
+does not declare is not covered by it.
 
-What a caller reads, sent back as that one field (MCP `kb_update`,
-`pyrite update -f`, REST PATCH), leaves the file as it was, except in
-these cases. REST PUT takes no column field, so it has none. A read never
-writes anything.
-
-- A quoted plain number in a field declared a number: `priority: "7"`
-  reads 7 (and `"-7"` reads -7), and writing that number back stores it
-  without the quotes (`priority: 7`). `qa validate` reports the text (`number_as_text`), saying what
-  Pyrite reads it as.
-- A task's `priority` spelled as anything but a plain whole number
-  (`high`, `P1`, `"007"`, `"+7"`, `"1e1"`): it reads as the model's integer
-  (7, 5, 7, 7, 10), and writing that back stores the integer in place of
-  the file's spelling. `qa validate` reports the file's value
-  (`task_priority`, or `number_as_text` for numeric text).
-- A quoted `"true"`, `"false"`, `"1"` or `"0"` in a field declared a
-  checkbox: it reads as a boolean, and writing that back stores `true` or
-  `false`.
-- An unquoted `1` or `0` in a field declared a checkbox: it reads as a
-  boolean, and writing that back stores `true` or `false` (on earlier
-  releases it was stored as the quoted text `"1"` or `"0"`).
-- A YAML boolean in a field declared a number: `priority: true` reads 1
-  (and `false` reads 0), and writing that back stores the number
-  (`priority: 1`; earlier releases stored the quoted text `"1"`).
+What a caller reads from a single-entry read (`kb_get`, `pyrite get`,
+`pyrite-read get`, REST `GET /api/entries/{id}`), sent back as that one
+field (MCP `kb_update`, `pyrite update -f`, REST PATCH), leaves the file as
+it was (#2376, #1696): for every key the file carries, the single read
+returns the file's own value, and the type's reading (a number, a task's
+integer priority, a checkbox's boolean) is under `derived`. A read never
+writes anything. `qa validate` still reports a number written as text
+(`number_as_text`, saying what Pyrite reads it as) and a task priority that
+is not a whole number (`task_priority`).
 
 The `events` list from `pyrite timeline --format json`, `pyrite-read timeline
 --format json`, `kb_timeline`, and `GET /api/timeline` contains dated entries
@@ -2860,7 +2883,10 @@ every projected entry reader above (CLI `get`, `search`, `list-entries`,
 `batch-read`, `recent`; MCP `kb_get`, `kb_search`, `kb_batch_read`,
 `kb_list_entries`, `kb_recent`; REST `GET /api/entries/{id}`,
 `POST /api/entries/batch`, `GET /api/search`): a projection never hides that
-the reading is not the file's. In projected CSV, Markdown, and Rich the
+the reading is not the file's. A single read's `derived` is kept to the
+projected keys: `fields=importance` keeps `derived.importance` when there is
+one and no other reading, and leaves `derived` out when none of its keys was
+asked for; naming `derived` keeps the whole map (#2402). In projected CSV, Markdown, and Rich the
 requested columns stay unchanged and the warning sentence is emitted alongside
 the output (stderr for CSV; `> Warning` / `Warning:` lines after the table for
 Markdown and Rich).

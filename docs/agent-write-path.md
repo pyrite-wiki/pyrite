@@ -231,6 +231,15 @@ shapes in [Write success shapes](json-contracts.md#update).
 pyrite get hello-agent -k notes
 ```
 
+A field the file writes reads as the file's own value. `derived` holds
+Pyrite's reading of each key the file lacks or spells differently (a type's
+default such as `importance: 5`, `tags: Foo` read as `["Foo"]`, a task's
+`priority: high` read as `7`): read a default from there, not from the
+fields. Until 0.27.2 the fields also carry the keys the file lacks; 0.27.2
+removes them ([the read shape](json-contracts.md#deprecated-still-accepted)).
+Sending the whole read back as an update writes nothing it did not change:
+`derived` is ignored on every update surface.
+
 ## 4. Is it searchable?
 
 A write through `create`, `update`, `kb_create`, `kb_update`,

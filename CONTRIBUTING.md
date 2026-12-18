@@ -604,6 +604,30 @@ state, a fixed wall-clock timeout, an unclosed database), not a reason to run
 serially — `tests/test_task_claim_concurrency.py` shows the pattern for
 process-spawning tests.
 
+**Two state machines walk the surfaces for you.** `tests/test_storage_invariants.py`
+(entries: create, update, rename, delete, index runs, hand edits) and
+`tests/test_task_claim_machine.py` (claim, start, finish, park, reset by
+several holders) are Hypothesis `RuleBasedStateMachine`s: each rule performs
+its operation through the service, the CLI, REST or MCP *where that surface has
+a route* (the adapter is `tests/_machine_surfaces.py`), and the invariants (the
+file decides, the index row matches the file, one holder at a time) are checked
+after every step. The gaps: rename and the index runs (sync, build, reindex)
+are service or CLI only; park and unpark have no REST route; reset has neither
+a REST route nor an MCP tool. A new write path is a rule with its own
+per-surface call tuple; a new surface is a new branch in the adapter.
+
+PRs run a pinned seed and a few examples (15 storage, 10 claims). The claims
+machine does **not gate PRs**: `tests/test_task_*.py` is mapped to the
+experimental tasks surface (`tests/experimental_surface.py`), so it runs in the
+`experimental` job, not the gating shards; the weekly run covers it either way.
+The weekly `.github/workflows/state-machines-weekly.yml` runs about 5,000 on a
+fresh seed and opens an issue with the shrunk sequence. Replay one with the
+weekly run's example count, or the replay will not reach the sequence:
+`PYRITE_INVARIANT_EXAMPLES=2500` (storage) or `PYRITE_CLAIM_MACHINE_EXAMPLES=2500`
+(claims), then `PYRITE_MACHINE_SEED=<seed> PYRITE_INVARIANT_SHRINK=1 pytest <test> -p no:randomly --timeout=5000`
+(the default 120 s timeout kills a deep run). A known violation is pinned as a
+strict xfail tied to its issue.
+
 **The runner itself is pinned.** `pytest`, `pytest-cov` and `pytest-xdist`
 are exact `==` pins in the `dev` extra (#128) — not a floor like the rest of
 the project's dependencies — so every worktree venv and every CI leg run the
