@@ -97,8 +97,8 @@ This isn't a failed hypothesis — it's likely a wrong architecture. STOP.
 # Run with print output visible
 .venv/bin/pytest tests/test_file.py -v -s --tb=long
 
-# Check DB state
-.venv/bin/python -c "from pyrite.storage.database import PyriteDB; db = PyriteDB(':memory:'); ..."
+# Check DB state (PyriteDB takes a filesystem Path, not ':memory:')
+.venv/bin/python -c "from pathlib import Path; from pyrite.storage.database import PyriteDB; db = PyriteDB(Path('/tmp/pyrite-debug.db')); ...; db.close()"
 ```
 
 ### Frontend issues

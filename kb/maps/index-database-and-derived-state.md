@@ -31,8 +31,9 @@ Answers "what can I delete and rebuild?", "where does this row come from?",
 3. Writes go through the ORM; raw SQL is for read-only FTS5, vector and graph
    queries and for plugin DDL. **decided, partly built** [[adr-0013]] Phase 1;
    Phases 2 and 3 (services and plugins off `db.conn`) are open.
-4. Schema changes are migration files. **decided** [[adr-0005]] (Alembic plus a
-   custom `MigrationManager` table: two mechanisms in the ADR's own text).
+4. SQLite uses `MigrationManager`. Postgres uses `ensure_schema()` and Alembic.
+   Each SQLite migration version appears in one revision's `sqlite_versions`
+   or has a reason in `NO_REVISION`. **built** [[adr-0005]], [[schema-migrations]].
 5. Fields that protocols or users filter on become indexed columns derived from
    frontmatter (assignee, priority, dates, location, `fips`, `state`).
    **decided** [[adr-0017]], [[adr-0026]].
@@ -44,6 +45,12 @@ Answers "what can I delete and rebuild?", "where does this row come from?",
    registry of state tables says which they are. **accepted, not built**
    [[adr-0029]] section 4; **decided** ADR-0039 decision 7 and S1 (a generated
    docs list of what a rebuild loses).
+   *Amendment accepted 2026-12-14 (#2362), superseded 2026-12-18 by ADR-0055
+   (accepted):* software-kb review verdicts leave this list. ADR-0055
+   (#2565) decision 8 keeps review records in `.kb/meta/` beside the file
+   rather than in the item's frontmatter, and decision 11 confirms leases do
+   not become files; the build moves to #2570. See [[adr-0029]], "Re-checked
+   2026-12-17".
 8. One reconcile serves `index_kb`, `sync_kb` and `sync_incremental`; staleness
    is mtime or size, with a hash on rebuild and in `index health`; duplicate ids
    are reported and the lexicographically first path wins. **built**
@@ -83,8 +90,13 @@ Answers "what can I delete and rebuild?", "where does this row come from?",
 
 ## Where the code starts
 
+| Background work | Where to look |
+| --- | --- |
+| Start a bulk index job, poll its status or wait for the thread | [[index-worker]] |
+| Queue an entry for embedding and drain it at startup or from the CLI | [[background-embedding-worker]] |
+
 Components [[storage-layer]], [[index-manager]], [[schema-migrations]],
-[[search-backend-protocol]], [[sqlite-backend]], [[postgres-backend]]. Paths:
+[[search-backend-protocol]], [[sqlite-backend]], [[postgres-backend]], [[index-health]]. Paths:
 `pyrite/storage/index.py`, `pyrite/storage/backends/protocol.py`,
 `pyrite/storage/migrations.py`.
 
@@ -94,6 +106,7 @@ Components [[storage-layer]], [[index-manager]], [[schema-migrations]],
 `tests/test_storage_invariants.py`, `tests/test_one_reconcile.py` (every
 reconcile path against hand-authored KBs), `tests/test_one_reconcile_structure.py`
 (fails on a second walk-and-write), `tests/test_migrations.py`,
+`tests/test_alembic_upgrade_path.py` (migration parity and upgrade paths),
 `tests/test_layer_boundaries.py` (a surface reaches data only through a
 service; the allowlist only shrinks), `tests/test_overlay_backend.py`.
 
@@ -105,6 +118,5 @@ service; the allowlist only shrinks), `tests/test_overlay_backend.py`.
   ([[adr-0013]] Phases 2 and 3; [[adr-audit-2026-10]]).
 - A same-size edit that also keeps the mtime is not seen by a sync; `index
   health` catches it by hash ([[adr-0038]] decided question 4).
-- [[adr-0005]]: which migration mechanism is the live path was not verified.
 - Not decided: separate `state.db` (deferred with named triggers in
   [[adr-0029]] section 4).

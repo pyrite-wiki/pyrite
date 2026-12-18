@@ -20,9 +20,12 @@ def repo(tmp_path):
 
 
 def test_skill_content_does_not_select_tests_for_generic_directory_word(repo):
-    selection = ta.select(repo, [".claude/skills/unreferenced.md"])
+    selection = ta.select(repo, [".claude/skills/unreferenced.md"], affected=True)
     assert "tests/test_words.py" not in selection.files
-    assert "tests/test_pointer.py" in ta.select(repo, [".claude/skills/worker.md"]).files
+    assert (
+        "tests/test_pointer.py"
+        in ta.select(repo, [".claude/skills/worker.md"], affected=True).files
+    )
 
 
 @pytest.mark.parametrize("bad", ["PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF"])

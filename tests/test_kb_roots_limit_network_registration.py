@@ -112,7 +112,11 @@ def test_a_network_admin_is_refused_outside_every_root(world, how):
     assert r.status_code == 403, r.text
     detail = r.json()["detail"]
     assert detail["code"] == "KB_PATH_NOT_ALLOWED"
-    assert str(roots) in detail["message"]
+    # Fixed text: the refusal names no server root (no network caller
+    # receives a server path, an admin included).
+    assert "kb_roots" in detail["message"]
+    assert str(roots) not in detail["message"]
+    assert str(roots.parent) not in detail["message"]
     assert not (outside / "theirs").exists()
     assert not _registered(w, "theirs")
 

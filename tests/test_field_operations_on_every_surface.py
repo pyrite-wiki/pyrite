@@ -451,26 +451,6 @@ def test_link_qa_assessment_appends_one_evidence_item(tmp_path: Path):
 @pytest.mark.control(
     reason="P3a's whole-list set already copied the unchanged items' bytes (apply's item-wise copy), so the bytes were right before; the control pins the property while the caller changes from sending the list to sending the one item"
 )
-def test_aggregate_evidence_appends_only_the_new_items(tmp_path: Path):
-    from pyrite.services.task_service import TaskService
-
-    child = TASK.replace("evidence: [e0]   # keep", "parent: t0\nevidence: [p0, c1]")
-    config, db, folder = _task_kb(tmp_path, {"t1.md": child, "t0.md": PARENT})
-    path = folder / "t0.md"
-    before = _text(path)
-    try:
-        result = TaskService(config, db).aggregate_evidence_to_parent("t1", "tasks")
-    finally:
-        db.close()
-    after = _text(path)
-    assert result and result["evidence_added"] == 1, result
-    assert "evidence: [p0, c1]" in after, after
-    assert_only_changed(before, after, [Append("evidence", "c1"), Set("updated_at", "x")])
-
-
-@pytest.mark.control(
-    reason="P3a's whole-list set already copied the unchanged items' bytes (apply's item-wise copy), so the bytes were right before; the control pins the property while the caller changes from sending the list to sending the one item"
-)
 def test_update_task_appends_the_audit_entry(tmp_path: Path):
     from pyrite.services.task_service import TaskService
 
@@ -634,6 +614,27 @@ def test_mcp_refuses_a_malformed_operation_argument(tmp_path: Path, args: dict[s
     finally:
         server.close()
     assert result.get("error_code") == "VALIDATION_FAILED", result
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("operation", ["append", "remove"])
+def test_mcp_names_an_empty_operation_field(tmp_path: Path, operation: str):
+    from pyrite.server.mcp_server import PyriteMCPServer
+
+    config, path = _build(tmp_path)
+    before = path.read_bytes()
+    server = PyriteMCPServer(config, tier="write")
+    try:
+        result = server._dispatch_tool(
+            "kb_update", {"kb_name": KB, "entry_id": ID, operation: {"": "x"}}
+        )
+    finally:
+        server.close()
+
+    assert result.get("error_code") == "VALIDATION_FAILED", result
+    assert "empty field name" in result["error"].lower(), result
+    assert operation in result["error"].lower(), result
+    assert "got dict" not in result["error"].lower(), result
     assert path.read_bytes() == before
 
 

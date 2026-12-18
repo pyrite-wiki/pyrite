@@ -199,6 +199,7 @@ fails a plugin that imports any other `pyrite.*` module outside its tests.
 | Errors | `PyriteError`, `QueryTooLongError`. An MCP handler returns `{"error": ...}` or raises `PyriteError`, and ADR-0037's error contract shapes what the caller sees. |
 | Scoping | `kb_scope_clause` and `UNSCOPED`. |
 | Person arguments (**alpha**) | `PERSON_ARGUMENTS`, `CALLER`, `OPTIONAL`, `ACTING_KEYWORD`, `person_key`, `resolve_person_arguments` (`pyrite.plugins.identity`). Alpha: may change when the multi-user design is settled. |
+| Argument bounds (**alpha**) | `Arg`, `Bounds`, `SURFACES`, `ROW_COUNT_MAX` and `Arg.json_schema()` (`pyrite.arguments`), `typer_bounds` (`pyrite.cli.arguments`): declare a bounded CLI option or MCP argument once and derive each surface's declaration from it (#2046; maintainer decision 2026-12-02). Alpha: may change before the contract freezes. |
 | CLI helpers | `cli_error`, plus a new `plugin_context()` that gives a CLI command a context from the runtime #382 builds. |
 | Testing | `pyrite.plugins.testing` (section 6). |
 
@@ -438,7 +439,7 @@ extension is one in-tree theme and one extraction theme.
 ## Decisions (maintainer, 2026-09-26: accepted with these)
 
 1. **A façade module, `pyrite.plugin_api`.** Everything not exported there is internal. A snapshot test pins the contract.
-2. **cascade is deleted, not extracted.** Its remaining pieces are absorbed into journalism-investigation (`kb/notes/remove-cascade-plugin.md`).
+2. **cascade is deleted, not extracted.** Its remaining pieces are absorbed into journalism-investigation (`kb/backlog/done/remove-cascade-plugin.md`).
 3. **An operator allowlist.** `plugins: [..]` in `config.yaml` narrows which installed plugins load, and defaults to all installed.
 4. **zettelkasten moves out after journalism-investigation, not first.** It stays in tree as the reference example until the template repo exists and `pyrite init` can install it on demand, or through `pyrite[zettelkasten]`.
 5. **A nightly canary job**, running each published plugin's conformance test against `dev`.

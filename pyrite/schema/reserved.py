@@ -40,5 +40,19 @@ RESERVED_FIELD_NAMES: frozenset[str] = frozenset(
         "_importance_given",
         # Frontmatter-only keys
         "type",
+        # Answer key added to get and search results
+        "entry_warnings",
+        # A single read's map of Pyrite's reading (#2402, decision 1): a
+        # declared field of this name would collide with it.
+        "derived",
     }
 )
+
+
+def reserved_field_error_message(type_name: str, field_name: str) -> str:
+    """Error message when a custom field declaration collides with a reserved name."""
+    reserved_sorted = ", ".join(sorted(RESERVED_FIELD_NAMES))
+    return (
+        f"Type '{type_name}': field '{field_name}' is a reserved name and cannot be declared under fields. "
+        f"Reserved names: {reserved_sorted}"
+    )

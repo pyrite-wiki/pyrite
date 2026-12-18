@@ -8,13 +8,29 @@ from __future__ import annotations
 
 import typer
 from rich.table import Table
+from rich.text import Text
 
 from ..exceptions import PyriteError, ValidationError
-from ..schema import filter_updated_since, parse_since
+from ..schema import parse_since
 from ..services.access_policy import UNSCOPED
-from ..services.read_shaping import parse_cli_fields, project_fields
-from .context import cli_context, require_kb
-from .output import cli_console, output_format_choice, validate_output_format
+from ..services.read_shaping import (
+    missing_fields_warning,
+    parse_cli_fields,
+    project_fields,
+    unmatched_fields,
+)
+from .context import ROW_COUNT_MAX, cli_context, require_kb
+from .output import (
+    _iso_date,
+    cli_console,
+    emit,
+    literal,
+    markup_line,
+    output_format_choice,
+    print_rich_entry_warnings,
+    print_timeline,
+    validate_output_format,
+)
 
 console = cli_console()
 
@@ -78,7 +94,9 @@ def register_browse_commands(app: typer.Typer) -> None:
             help="Sort direction: asc, desc",
         ),
         limit: int = typer.Option(50, "--limit", "-n", min=0, help="Max entries (max 200)"),
-        offset: int = typer.Option(0, "--offset", min=0, help="Pagination offset"),
+        offset: int = typer.Option(
+            0, "--offset", min=0, max=ROW_COUNT_MAX, help="Pagination offset"
+        ),
         fields: str = typer.Option(None, "--fields", help="Comma-separated fields to return"),
         output_format: str = typer.Option(
             "json",
@@ -98,12 +116,16 @@ def register_browse_commands(app: typer.Typer) -> None:
                 sort_order=sort_order,
                 limit=limit,
                 offset=offset,
+                include_warnings=True,
             )
             total = svc.count_entries(kb_name=kb_name, entry_type=entry_type, tag=tag)
 
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(entries, fields_list) if entries else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 entries = [project_fields(record, fields_list) for record in entries]
 
             resp_data = {
@@ -116,7 +138,7 @@ def register_browse_commands(app: typer.Typer) -> None:
 
             formatted = _format_output(resp_data, output_format, fields=fields_list)
             if formatted is not None:
-                typer.echo(formatted)
+                emit(formatted, output_format)
                 return
 
             if not entries:
@@ -127,23 +149,25 @@ def register_browse_commands(app: typer.Typer) -> None:
                 from ..formats.tabular import projected_rich_table
 
                 console.print(projected_rich_table(entries, fields_list, "Entries"))
+                print_rich_entry_warnings(console, resp_data)
                 return
 
             table = Table(title=f"Entries ({total} total)")
             table.add_column("KB", style="cyan", width=12)
             table.add_column("Type", style="green", width=12)
-            table.add_column("Title", width=40)
+            table.add_column("Title", width=40, overflow="fold")
             table.add_column("Updated", width=20, style="dim")
 
             for e in entries:
                 table.add_row(
-                    e.get("kb_name", ""),
-                    e.get("entry_type", ""),
-                    (e.get("title", "") or "")[:40],
-                    (e.get("updated_at", "") or "")[:19],
+                    literal(e.get("kb_name", "")),
+                    literal(e.get("entry_type", "")),
+                    literal((e.get("title", "") or "")[:40]),
+                    literal((e.get("updated_at", "") or "")[:19]),
                 )
 
             console.print(table)
+            print_rich_entry_warnings(console, resp_data)
 
     @app.command("batch-read")
     def batch_read(
@@ -176,38 +200,59 @@ def register_browse_commands(app: typer.Typer) -> None:
             # `not_found`. A spec with no KB (":id") is left to the read.
             for _eid, kb in parsed_ids:
                 require_kb(config, kb, db=db, output_format=output_format)
-            results = svc.get_entries(parsed_ids)
+            unreadable: list[dict[str, str]] = []
+            results = svc.get_entries(parsed_ids, include_warnings=True, unreadable=unreadable)
 
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(results, fields_list) if results else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 results = [project_fields(record, fields_list) for record in results]
 
             found_ids = {(r.get("id"), r.get("kb_name")) for r in results}
+            unreadable_ids = {(u["entry_id"], u["kb_name"]) for u in unreadable}
             not_found = [
                 {"entry_id": eid, "kb_name": kb}
                 for eid, kb in parsed_ids
-                if (eid, kb) not in found_ids
+                if (eid, kb) not in found_ids and (eid, kb) not in unreadable_ids
             ]
 
-            resp_data = {
+            resp_data: dict = {
                 "entries": results,
                 "found": len(results),
                 "not_found": not_found,
             }
+            if unreadable:
+                resp_data["unreadable"] = unreadable
 
             from ..utils.errors import exit_unless_whole
 
+            failed = len(not_found) + len(unreadable)
             formatted = _format_output(resp_data, output_format, fields=fields_list)
             if formatted is not None:
-                typer.echo(formatted)
-                # An id that was asked for and is not there: some read, some not (#526).
-                exit_unless_whole(len(not_found), len(results))
+                emit(formatted, output_format)
+                # An id that was asked for and could not be read: some read, some not (#526, #1854).
+                exit_unless_whole(failed, len(results))
                 return
 
             if not results:
                 console.print("[yellow]No entries found.[/yellow]")
-                exit_unless_whole(len(not_found), 0)
+                if unreadable:
+                    console.print(
+                        markup_line("\n[yellow]Unreadable: {} entries[/yellow]", len(unreadable))
+                    )
+                    for item in unreadable:
+                        console.print(
+                            "  ",
+                            literal(
+                                f"{item['kb_name']}:{item['entry_id']} — {item['message']}",
+                                "dim",
+                            ),
+                            sep="",
+                        )
+                exit_unless_whole(failed, 0)
                 return
 
             if fields_list:
@@ -216,21 +261,47 @@ def register_browse_commands(app: typer.Typer) -> None:
                 console.print(projected_rich_table(results, fields_list, "Entries"))
             else:
                 for r in results:
-                    console.print(f"\n[bold cyan]{r.get('title', '')}[/bold cyan]")
-                    console.print(f"[dim]KB: {r.get('kb_name', '')} | ID: {r.get('id', '')}[/dim]")
+                    console.print(Text("\n") + literal(r.get("title", ""), "bold cyan"))
+                    console.print(
+                        Text.assemble(
+                            "KB: ",
+                            literal(r.get("kb_name", "")),
+                            " | ID: ",
+                            literal(r.get("id", "")),
+                            style="dim",
+                        )
+                    )
+            print_rich_entry_warnings(console, resp_data)
 
             if not_found:
-                console.print(f"\n[yellow]Not found: {len(not_found)} entries[/yellow]")
+                console.print(
+                    markup_line("\n[yellow]Not found: {} entries[/yellow]", len(not_found))
+                )
                 for nf in not_found:
-                    console.print(f"  [dim]{nf['kb_name']}:{nf['entry_id']}[/dim]")
-                exit_unless_whole(len(not_found), len(results))
+                    console.print("  ", literal(f"{nf['kb_name']}:{nf['entry_id']}", "dim"), sep="")
+            if unreadable:
+                console.print(
+                    markup_line("\n[yellow]Unreadable: {} entries[/yellow]", len(unreadable))
+                )
+                for item in unreadable:
+                    console.print(
+                        "  ",
+                        literal(
+                            f"{item['kb_name']}:{item['entry_id']} — {item['message']}",
+                            "dim",
+                        ),
+                        sep="",
+                    )
+            exit_unless_whole(failed, len(results))
 
     @app.command("orient")
     def orient_kb(
         kb_name: str | None = typer.Option(
             None, "--kb", "-k", help="Knowledge base to orient in. Omit to list the KBs."
         ),
-        recent: int = typer.Option(5, "--recent", "-r", help="Number of recent entries to include"),
+        recent: int = typer.Option(
+            5, "--recent", "-r", min=0, help="Number of recent entries to include"
+        ),
         detail: str | None = typer.Option(
             None,
             "--detail",
@@ -287,7 +358,7 @@ def register_browse_commands(app: typer.Typer) -> None:
 
             formatted = _format_output(result, output_format)
             if formatted is not None:
-                typer.echo(formatted)
+                emit(formatted, output_format)
                 return
 
             if "knowledge_bases" in result:
@@ -298,17 +369,25 @@ def register_browse_commands(app: typer.Typer) -> None:
                 kb_table.add_column("Description")
                 for kb in result["knowledge_bases"]:
                     kb_table.add_row(
-                        kb["name"], kb["type"], str(kb["entry_count"]), kb["description"]
+                        literal(kb["name"]),
+                        literal(kb["type"]),
+                        literal(str(kb["entry_count"])),
+                        literal(kb["description"]),
                     )
                 console.print(kb_table)
-                console.print(f"\n{result['next']}")
+                console.print(markup_line("\n{}", result["next"]))
                 return
 
             console.print(
-                f"\n[bold cyan]{result['kb']}[/bold cyan]  [dim]{result.get('description', '')}[/dim]"
+                Text("\n")
+                + literal(result["kb"], "bold cyan")
+                + Text("  ")
+                + literal(result.get("description", ""), "dim")
             )
             console.print(
-                f"Type: {result.get('kb_type', 'default')}  |  Entries: {result['total_entries']}  |  Read-only: {result.get('read_only', False)}\n"
+                literal(
+                    f"Type: {result.get('kb_type', 'default')}  |  Entries: {result['total_entries']}  |  Read-only: {result.get('read_only', False)}\n"
+                )
             )
 
             # Types table
@@ -318,14 +397,14 @@ def register_browse_commands(app: typer.Typer) -> None:
                 type_table.add_column("Type", style="green")
                 type_table.add_column("Count", justify="right")
                 for t in types:
-                    type_table.add_row(t["type"], str(t["count"]))
+                    type_table.add_row(literal(t["type"]), literal(str(t["count"])))
                 console.print(type_table)
 
             # Top tags
             top_tags = result.get("top_tags", [])
             if top_tags:
                 tag_strs = [f"{t.get('name', '')} ({t.get('count', 0)})" for t in top_tags[:10]]
-                console.print(f"\n[bold]Top Tags:[/bold] {', '.join(tag_strs)}")
+                console.print(Text("\nTop Tags:", "bold"), literal(", ".join(tag_strs)))
 
             # Recent
             recent_entries = result.get("recent", [])
@@ -333,7 +412,9 @@ def register_browse_commands(app: typer.Typer) -> None:
                 console.print("\n[bold]Recent Changes:[/bold]")
                 for e in recent_entries:
                     console.print(
-                        f"  {e.get('updated_at', '')[:19]}  [{e.get('entry_type', '')}]  {e.get('title', '')}"
+                        literal(
+                            f"  {e.get('updated_at', '')[:19]}  [{e.get('entry_type', '')}]  {e.get('title', '')}"
+                        )
                     )
 
             # Software KB supplement
@@ -342,31 +423,37 @@ def register_browse_commands(app: typer.Typer) -> None:
                 # Board summary line
                 board_parts = []
                 for lane in sw.get("board_summary", []):
-                    part = f"{lane['count']} {lane['name']}"
+                    part = literal(f"{lane['count']} {lane['name']}")
                     wip = lane.get("wip_limit")
                     if wip is not None:
-                        part += f" (limit {wip})"
+                        part.append(f" (limit {wip})")
                         if lane.get("over_limit"):
-                            part = f"[red]{part}[/red]"
+                            part.stylize("red")
                     board_parts.append(part)
                 if board_parts:
-                    console.print(f"\n[bold]Board:[/bold] {' | '.join(board_parts)}")
+                    console.print(
+                        markup_line("\n[bold]Board:[/bold] {}", Text(" | ").join(board_parts))
+                    )
                 if sw.get("board_error"):
                     # A plugin's board that could not be loaded: its refusal text,
                     # in place of the lanes and the recommendation (#1538).
-                    from rich.markup import escape
-
-                    console.print(f"\n[bold]Board:[/bold] [red]{escape(sw['board_error'])}[/red]")
+                    console.print(
+                        markup_line("\n[bold]Board:[/bold] [red]{}[/red]", sw["board_error"])
+                    )
 
                 # In-progress table
                 ip_items = sw.get("in_progress", [])
                 if ip_items:
                     ip_table = Table(title="In Progress")
                     ip_table.add_column("ID", style="cyan", width=30)
-                    ip_table.add_column("Title", width=40)
+                    ip_table.add_column("Title", width=40, overflow="fold")
                     ip_table.add_column("Priority", width=10)
                     for item in ip_items:
-                        ip_table.add_row(item["id"], item["title"], item.get("priority", ""))
+                        ip_table.add_row(
+                            literal(item["id"]),
+                            literal(item["title"]),
+                            literal(item.get("priority", "")),
+                        )
                     console.print(ip_table)
 
                 # Review queue table
@@ -374,10 +461,14 @@ def register_browse_commands(app: typer.Typer) -> None:
                 if rv_items:
                     rv_table = Table(title="Review Queue")
                     rv_table.add_column("ID", style="cyan", width=30)
-                    rv_table.add_column("Title", width=40)
+                    rv_table.add_column("Title", width=40, overflow="fold")
                     rv_table.add_column("Priority", width=10)
                     for item in rv_items:
-                        rv_table.add_row(item["id"], item["title"], item.get("priority", ""))
+                        rv_table.add_row(
+                            literal(item["id"]),
+                            literal(item["title"]),
+                            literal(item.get("priority", "")),
+                        )
                     console.print(rv_table)
 
                 # Recent ADRs
@@ -387,29 +478,38 @@ def register_browse_commands(app: typer.Typer) -> None:
                     adr_table.add_column("ID", style="cyan", width=30)
                     adr_table.add_column("Title", width=50)
                     for adr in adrs:
-                        adr_table.add_row(adr["id"], adr["title"])
+                        adr_table.add_row(literal(adr["id"]), literal(adr["title"]))
                     console.print(adr_table)
 
                 # Recommended next
                 rec = sw.get("recommended_next")
                 if rec:
                     console.print(
-                        f"\n[bold green]Recommended Next:[/bold green] {rec['title']} "
-                        f"[dim]({rec['id']})[/dim] — priority: {rec.get('priority', 'medium')}"
+                        Text.assemble(
+                            ("\nRecommended Next: ", "bold green"),
+                            literal(rec["title"]),
+                            " ",
+                            literal(f"({rec['id']})", "dim"),
+                            literal(f" — priority: {rec.get('priority', 'medium')}"),
+                        )
                     )
 
     @app.command("recent")
     def recent_entries(
         kb_name: str | None = typer.Option(None, "--kb", "-k", help="Filter by KB"),
         entry_type: str | None = typer.Option(None, "--type", "-t", help="Filter by entry type"),
-        limit: int = typer.Option(20, "--limit", "-n", min=0, help="Max entries"),
+        limit: int = typer.Option(20, "--limit", "-n", min=0, help="Max entries (max 200)"),
+        offset: int = typer.Option(
+            0, "--offset", min=0, max=ROW_COUNT_MAX, help="Pagination offset"
+        ),
         since: str = typer.Option(
             None,
             "--since",
             help=(
                 "Entries updated at or after this instant (inclusive): a date "
                 "(2026-10-22, read as midnight UTC) or an ISO datetime with or "
-                "without an offset"
+                "without an offset. Applied before --limit, so --offset pages "
+                "through everything it matches"
             ),
         ),
         fields: str = typer.Option(None, "--fields", help="Comma-separated fields to return"),
@@ -433,27 +533,39 @@ def register_browse_commands(app: typer.Typer) -> None:
                 # exception to it is a mypy error once the block ends (#1268).
                 cli_error_from(exc, output_format)
 
-            entries = svc.list_entries(
+            # `since` is applied before the limit in the service, so the page
+            # holds up to `limit` entries updated at or after it and
+            # `has_more` counts the filtered set, not the page (#1859).
+            limit = min(limit, 200)
+            entries, total = svc.recent(
                 kb_name=kb_name,
                 entry_type=entry_type,
-                sort_by="updated_at",
-                sort_order="desc",
-                limit=min(limit, 200),
+                since=since_instant,
+                limit=limit,
+                offset=offset,
+                include_warnings=True,
             )
-
-            if since_instant is not None:
-                entries = filter_updated_since(entries, since_instant)
 
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
             if fields_list:
+                missing = unmatched_fields(entries, fields_list) if entries else []
+                if missing:
+                    typer.echo(missing_fields_warning(missing, "entry"), err=True)
                 entries = [project_fields(record, fields_list) for record in entries]
 
-            resp_data = {"entries": entries, "count": len(entries)}
+            resp_data = {
+                "entries": entries,
+                "count": len(entries),
+                "total": total,
+                "limit": limit,
+                "offset": offset,
+                "has_more": offset + limit < total,
+            }
 
             formatted = _format_output(resp_data, output_format, fields=fields_list)
             if formatted is not None:
-                typer.echo(formatted)
+                emit(formatted, output_format)
                 return
 
             if not entries:
@@ -464,29 +576,33 @@ def register_browse_commands(app: typer.Typer) -> None:
                 from ..formats.tabular import projected_rich_table
 
                 console.print(projected_rich_table(entries, fields_list, "Recent Entries"))
+                print_rich_entry_warnings(console, resp_data)
                 return
 
             table = Table(title=f"Recent Entries ({len(entries)})")
             table.add_column("KB", style="cyan", width=12)
             table.add_column("Type", style="green", width=12)
-            table.add_column("Title", width=40)
+            table.add_column("Title", width=40, overflow="fold")
             table.add_column("Updated", width=20, style="dim")
 
             for e in entries:
                 table.add_row(
-                    e.get("kb_name", ""),
-                    e.get("entry_type", ""),
-                    (e.get("title", "") or "")[:40],
-                    (e.get("updated_at", "") or "")[:19],
+                    literal(e.get("kb_name", "")),
+                    literal(e.get("entry_type", "")),
+                    literal((e.get("title", "") or "")[:40]),
+                    literal((e.get("updated_at", "") or "")[:19]),
                 )
 
             console.print(table)
+            print_rich_entry_warnings(console, resp_data)
 
     @app.command("timeline")
     def timeline(
         kb_name: str = typer.Option(None, "--kb", "-k", help="Filter to a specific knowledge base"),
-        date_from: str = typer.Option(None, "--from", help="Start date (YYYY-MM-DD)"),
-        date_to: str = typer.Option(None, "--to", help="End date (YYYY-MM-DD)"),
+        date_from: str = typer.Option(
+            None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"
+        ),
+        date_to: str = typer.Option(None, "--to", callback=_iso_date, help="End date (YYYY-MM-DD)"),
         min_importance: int = typer.Option(
             1, "--min-importance", min=1, max=10, help="Minimum importance (1-10)"
         ),
@@ -505,7 +621,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             help="Output format: json, rich, markdown, csv, yaml",
         ),
     ):
-        """Query timeline events."""
+        """Query dated timeline entries with their types and statuses."""
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             results = svc.get_timeline(
                 date_from=date_from,
@@ -522,30 +638,18 @@ def register_browse_commands(app: typer.Typer) -> None:
 
             formatted = _format_output({"count": len(results), "events": results}, output_format)
             if formatted is not None:
-                typer.echo(formatted)
+                emit(formatted, output_format)
                 return
 
-            table = Table(title="Timeline Events")
-            table.add_column("Date", style="cyan")
-            table.add_column("Title")
-            table.add_column("Imp", justify="right", style="dim")
-            table.add_column("KB", style="dim")
-
-            for evt in results:
-                table.add_row(
-                    evt.get("date", ""),
-                    evt.get("title", ""),
-                    str(evt.get("importance", "")),
-                    evt.get("kb_name", ""),
-                )
-
-            console.print(table)
+            print_timeline(console, results)
 
     @app.command("tags")
     def tags_cmd(
         kb_name: str = typer.Option(None, "--kb", "-k", help="Filter by KB"),
         prefix: str = typer.Option(None, "--prefix", "-p", help="Filter tags by prefix"),
-        limit: int = typer.Option(100, "--limit", "-n", min=1, help="Max tags to show"),
+        limit: int = typer.Option(
+            100, "--limit", "-n", min=1, max=ROW_COUNT_MAX, help="Max tags to show"
+        ),
         output_format: str = typer.Option(
             "json",
             "--format",
@@ -555,19 +659,15 @@ def register_browse_commands(app: typer.Typer) -> None:
     ):
         """List tags with counts."""
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
-            tag_list = svc.get_tags(kb_name=kb_name, limit=limit)
-
-            # Apply prefix filter
-            if prefix:
-                tag_list = [t for t in tag_list if t.get("name", "").startswith(prefix)]
-
-            if not tag_list:
-                console.print("[yellow]No tags found.[/yellow]")
-                return
+            tag_list = svc.get_tags(kb_name=kb_name, limit=limit, prefix=prefix)
 
             formatted = _format_output({"tags": tag_list, "count": len(tag_list)}, output_format)
             if formatted is not None:
-                typer.echo(formatted)
+                emit(formatted, output_format, nl=bool(formatted))
+                return
+
+            if not tag_list:
+                console.print("[yellow]No tags found.[/yellow]")
                 return
 
             title = f"Tags (prefix: {prefix})" if prefix else "Tags"
@@ -576,7 +676,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             table.add_column("Count", justify="right")
 
             for tag in tag_list:
-                table.add_row(tag.get("name", ""), str(tag.get("count", 0)))
+                table.add_row(literal(tag.get("name", "")), literal(str(tag.get("count", 0))))
 
             console.print(table)
 
@@ -607,7 +707,11 @@ def register_browse_commands(app: typer.Typer) -> None:
             links = graph_svc.get_backlinks(entry_id, kb_name, readable_kbs=UNSCOPED)
 
             if not links and output_format == "rich":
-                console.print(f"[yellow]No backlinks found for '{entry_id}'.[/yellow]")
+                console.print(
+                    Text.assemble(
+                        "No backlinks found for '", literal(entry_id), "'.", style="yellow"
+                    )
+                )
                 return
 
             formatted = _format_output(
@@ -615,7 +719,7 @@ def register_browse_commands(app: typer.Typer) -> None:
                 output_format,
             )
             if formatted is not None:
-                typer.echo(formatted)
+                emit(formatted, output_format)
                 return
 
             from .output import backlinks_table

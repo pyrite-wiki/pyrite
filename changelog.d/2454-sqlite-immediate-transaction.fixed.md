@@ -1,0 +1,1 @@
+Unified explicit `BEGIN IMMEDIATE` transaction handling in `pyrite/storage/migrations.py` (`immediate_transaction`) and `schema_repair.py` so migrations and schema repairs commit, roll back, and preserve transaction state cleanly across Python 3.12+ SQLite `autocommit=True` and `autocommit=False` modes (#2454).

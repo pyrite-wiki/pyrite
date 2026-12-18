@@ -17,6 +17,9 @@ No test performs network or git pushes. The `--dry-run` pass over this repo
 runs with every subprocess call monkeypatched.
 """
 
+import os
+import re
+import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -58,12 +61,28 @@ name = "pyrite"
 version = "0.24.2"
 """
 
+GOOD_MCP_PYPROJECT = """[project]
+name = "pyrite-mcp"
+version = "0.24.2"
+dependencies = [
+    "pyrite @ git+https://github.com/pyrite-wiki/pyrite@v0.24.2",
+]
+"""
+
+GOOD_MCP_README = """pip install "pyrite @ git+https://github.com/pyrite-wiki/pyrite@v0.24.2" \\
+  "pyrite-mcp @ git+https://github.com/pyrite-wiki/pyrite@v0.24.2#subdirectory=pyrite-mcp"
+"""
+
 
 @pytest.fixture
 def repo(tmp_path):
     """A tmp checkout whose CHANGELOG and pyproject are release-ready."""
     (tmp_path / "CHANGELOG.md").write_text(GOOD_CHANGELOG.format(today=date.today().isoformat()))
     (tmp_path / "pyproject.toml").write_text(GOOD_PYPROJECT)
+    (tmp_path / "README.md").write_text("git+https://github.com/pyrite-wiki/pyrite@v0.24.2\n")
+    (tmp_path / "pyrite-mcp").mkdir()
+    (tmp_path / "pyrite-mcp" / "pyproject.toml").write_text(GOOD_MCP_PYPROJECT)
+    (tmp_path / "pyrite-mcp" / "README.md").write_text(GOOD_MCP_README)
     (tmp_path / "uv.lock").write_text("version = 1\n")  # the check applies to a checkout with one
     return tmp_path
 
@@ -132,9 +151,10 @@ def no_network(monkeypatch):
         if "merge-base" in joined:
             return ""  # origin/main is an ancestor
         if "check-runs" in joined:
-            # `gate` green, `e2e` red: the release must proceed anyway.
+            # `gate` and `smoke` green, `e2e` red: the release must proceed anyway.
             return check_runs(
                 {"name": "gate", "status": "completed", "conclusion": "success"},
+                {"name": "smoke", "status": "completed", "conclusion": "success"},
                 {"name": "e2e", "status": "completed", "conclusion": "failure"},
             )
         if "gh pr list" in joined:
@@ -170,6 +190,10 @@ def dry_run(no_network, monkeypatch, tmp_path_factory):
         "- A release script.\n\n## [0.24.1] - 2026-09-17\n\n- Older.\n"
     )
     (fake_repo / "pyproject.toml").write_text(GOOD_PYPROJECT)
+    (fake_repo / "README.md").write_text("git+https://github.com/pyrite-wiki/pyrite@v0.24.2\n")
+    (fake_repo / "pyrite-mcp").mkdir()
+    (fake_repo / "pyrite-mcp" / "pyproject.toml").write_text(GOOD_MCP_PYPROJECT)
+    (fake_repo / "pyrite-mcp" / "README.md").write_text(GOOD_MCP_README)
     (fake_repo / "uv.lock").write_text("version = 1\n")
 
     def _go(argv=("0.24.2",)):
@@ -177,6 +201,7 @@ def dry_run(no_network, monkeypatch, tmp_path_factory):
         code, runner = release.run_release(args)
         return code, runner, no_network
 
+    _go.repo = fake_repo  # tests that drift one file write it before calling
     return _go
 
 
@@ -273,6 +298,196 @@ class TestReadVersion:
     def test_missing_pyproject_is_an_error(self, tmp_path):
         with pytest.raises(release.ReleaseError, match="pyproject.toml"):
             release.read_pyproject_version(tmp_path)
+
+
+class TestReadmeInstallTag:
+    def test_matching_tag_passes(self, repo):
+        release.check_readme_install_tag(repo, "0.24.2")
+
+    def test_mismatched_tags_name_both_versions(self, repo):
+        (repo / "README.md").write_text(
+            "git+https://github.com/pyrite-wiki/pyrite@v0.24.2\n"
+            "git+https://github.com/pyrite-wiki/pyrite@v0.24.1\n"
+        )
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_readme_install_tag(repo, "0.24.2")
+        assert all(part in str(excinfo.value) for part in ("README.md", "0.24.1", "0.24.2"))
+
+    def test_missing_install_line_is_rejected(self, repo):
+        (repo / "README.md").write_text("No install instructions here.\n")
+        with pytest.raises(release.ReleaseError, match="README.md.*no"):
+            release.check_readme_install_tag(repo, "0.24.2")
+
+    def test_missing_readme_is_rejected(self, repo):
+        (repo / "README.md").unlink()
+        with pytest.raises(release.ReleaseError, match="README.md.*missing"):
+            release.check_readme_install_tag(repo, "0.24.2")
+
+    def _software_kb_readme(self, repo, tag):
+        path = repo / "extensions" / "software-kb" / "README.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f'pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v{tag}'
+            '#subdirectory=extensions/software-kb"\n'
+        )
+
+    def test_software_kb_readme_with_the_version_passes(self, repo):
+        self._software_kb_readme(repo, "0.24.2")
+        release.check_readme_install_tag(repo, "0.24.2")
+
+    def test_a_stale_software_kb_readme_tag_names_the_file_and_both_versions(self, repo):
+        self._software_kb_readme(repo, "0.24.1")
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_readme_install_tag(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert "extensions/software-kb/README.md" in message
+        assert "v0.24.1" in message and "0.24.2" in message
+
+    def test_a_checkout_without_the_extension_has_nothing_to_check(self, repo):
+        assert not (repo / "extensions").exists()
+        release.check_readme_install_tag(repo, "0.24.2")
+
+    @pytest.mark.parametrize("page", ["agentic-development.md", "a-wiki-in-20-minutes.md"])
+    def test_stale_tutorial_install_tag_raises(self, repo, page):
+        (repo / "docs" / "tutorials").mkdir(parents=True)
+        (repo / "docs" / "tutorials" / page).write_text(
+            "git+https://github.com/pyrite-wiki/pyrite@v0.20.0\n"
+        )
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_readme_install_tag(repo, "0.24.2")
+        assert all(
+            part in str(excinfo.value) for part in (f"docs/tutorials/{page}", "0.20.0", "0.24.2")
+        )
+
+    def test_stale_tutorial_clone_branch_tag_raises(self, repo):
+        (repo / "docs" / "tutorials").mkdir(parents=True)
+        (repo / "docs" / "tutorials" / "agentic-development.md").write_text(
+            'pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.24.2"\n'
+            'git clone https://github.com/pyrite-wiki/pyrite.git --branch v0.20.0 --depth 1 "$tmp"\n'
+        )
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_readme_install_tag(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert "docs/tutorials/agentic-development.md" in message
+        assert "v0.20.0" in message and "0.24.2" in message
+
+    @pytest.mark.parametrize(
+        "skill",
+        ["project-memory-bootstrap", "session-start", "session-wrap"],
+    )
+    @pytest.mark.parametrize(
+        "line",
+        [
+            'pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.20.0#subdirectory=extensions/software-kb"\n',
+            "See [JSON contracts](https://github.com/pyrite-wiki/pyrite/blob/v0.20.0/docs/json-contracts.md).\n",
+        ],
+    )
+    def test_stale_developer_skill_tag_raises(self, repo, skill, line):
+        path = repo / "extensions" / "software-kb" / "skills" / skill / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(line)
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_readme_install_tag(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert f"extensions/software-kb/skills/{skill}/SKILL.md" in message
+        assert "v0.20.0" in message and "0.24.2" in message
+
+    def test_developer_skill_tag_check_accepts_current_and_rejects_missing(self, repo):
+        (repo / "docs" / "tutorials").mkdir(parents=True)
+        (repo / "docs" / "tutorials" / "agentic-development.md").write_text(
+            'pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.24.2"\n'
+            'git clone https://github.com/pyrite-wiki/pyrite.git --branch v0.24.2 --depth 1 "$tmp"\n'
+        )
+        for skill in ("project-memory-bootstrap", "session-start", "session-wrap"):
+            path = repo / "extensions" / "software-kb" / "skills" / skill / "SKILL.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                "See [README](https://github.com/pyrite-wiki/pyrite/blob/v0.24.2/README.md).\n"
+            )
+        release.check_readme_install_tag(repo, "0.24.2")
+
+        wrap = repo / "extensions" / "software-kb" / "skills" / "session-wrap" / "SKILL.md"
+        wrap.write_text("No pinned version tag here.\n")
+        with pytest.raises(release.ReleaseError, match="session-wrap/SKILL.md"):
+            release.check_readme_install_tag(repo, "0.24.2")
+
+
+class TestPyriteMcpMatchesRelease:
+    """`pyrite-mcp` carries Pyrite's version (#1582): its own version, the tag
+    its `pyrite @ git+...` dependency names, and both tags in its README."""
+
+    def test_matching_files_pass(self, repo):
+        release.check_pyrite_mcp_matches(repo, "0.24.2")
+
+    def test_a_checkout_with_no_pyrite_mcp_has_nothing_to_check(self, repo):
+        # the script takes its repository from `origin`; it is not Pyrite-only
+        import shutil
+
+        shutil.rmtree(repo / "pyrite-mcp")
+        release.check_pyrite_mcp_matches(repo, "0.24.2")
+
+    def test_a_stale_version_names_the_file_and_both_values(self, repo):
+        (repo / "pyrite-mcp" / "pyproject.toml").write_text(
+            GOOD_MCP_PYPROJECT.replace('version = "0.24.2"', 'version = "0.20.0"')
+        )
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_pyrite_mcp_matches(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert "pyrite-mcp/pyproject.toml" in message
+        assert "0.20.0" in message and "0.24.2" in message
+
+    def test_a_stale_dependency_tag_names_the_file_and_both_values(self, repo):
+        (repo / "pyrite-mcp" / "pyproject.toml").write_text(
+            GOOD_MCP_PYPROJECT.replace("@v0.24.2", "@v0.24.1")
+        )
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_pyrite_mcp_matches(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert "pyrite-mcp/pyproject.toml" in message
+        assert "v0.24.1" in message and "0.24.2" in message
+
+    def test_no_git_dependency_is_rejected(self, repo):
+        (repo / "pyrite-mcp" / "pyproject.toml").write_text(
+            '[project]\nname = "pyrite-mcp"\nversion = "0.24.2"\ndependencies = ["pyrite>=0.20.0"]\n'
+        )
+        with pytest.raises(release.ReleaseError, match=r"pyrite-mcp/pyproject\.toml.*pyrite @ git"):
+            release.check_pyrite_mcp_matches(repo, "0.24.2")
+
+    @pytest.mark.parametrize("line", [0, 1])
+    def test_a_stale_readme_tag_names_the_file_and_both_values(self, repo, line):
+        lines = GOOD_MCP_README.splitlines(keepends=True)
+        lines[line] = lines[line].replace("@v0.24.2", "@v0.24.1")
+        (repo / "pyrite-mcp" / "README.md").write_text("".join(lines))
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_pyrite_mcp_matches(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert "pyrite-mcp/README.md" in message
+        assert "v0.24.1" in message and "0.24.2" in message
+
+    def test_a_readme_with_no_install_line_is_rejected(self, repo):
+        (repo / "pyrite-mcp" / "README.md").write_text("Nothing to install.\n")
+        with pytest.raises(release.ReleaseError, match=r"pyrite-mcp/README\.md.*no"):
+            release.check_pyrite_mcp_matches(repo, "0.24.2")
+
+    def test_a_missing_file_inside_pyrite_mcp_is_named(self, repo):
+        (repo / "pyrite-mcp" / "README.md").unlink()
+        with pytest.raises(release.ReleaseError, match=r"pyrite-mcp/README\.md.*missing"):
+            release.check_pyrite_mcp_matches(repo, "0.24.2")
+
+    def test_every_file_that_is_wrong_is_named_in_one_message(self, repo):
+        (repo / "pyrite-mcp" / "pyproject.toml").write_text(
+            GOOD_MCP_PYPROJECT.replace("0.24.2", "0.20.0")
+        )
+        (repo / "pyrite-mcp" / "README.md").write_text(GOOD_MCP_README.replace("0.24.2", "0.20.0"))
+        with pytest.raises(release.ReleaseError) as excinfo:
+            release.check_pyrite_mcp_matches(repo, "0.24.2")
+        message = str(excinfo.value)
+        assert "pyrite-mcp/pyproject.toml" in message and "pyrite-mcp/README.md" in message
+
+    def test_the_readme_tag_is_not_confused_by_the_subdirectory_fragment(self, repo):
+        # `...@v0.24.2#subdirectory=pyrite-mcp` names v0.24.2, not a longer tag
+        release.check_pyrite_mcp_matches(repo, "0.24.2")
+        release.check_readme_install_tag(repo, "0.24.2")
 
 
 class TestValidateVersionMatches:
@@ -693,15 +908,25 @@ class TestCiDecision:
         lone_leg = [_run("completed", "success", "gate (docs)")]
         assert release.ci_decision(lone_leg) == release.CI_MISSING
 
-    def test_the_default_required_check_is_gate(self):
-        assert release.DEFAULT_REQUIRED_CHECKS == ("gate",)
+    def test_a_release_requires_gate_and_smoke_by_default(self):
+        assert release.DEFAULT_REQUIRED_CHECKS == ("gate", "smoke")
 
     def test_require_check_is_configurable_on_the_command_line(self):
         args = release.parse_args(["0.24.2", "--require-check", "gate", "--require-check", "kb"])
         assert args.require_check == ["gate", "kb"]
 
-    def test_require_check_defaults_to_gate(self):
-        assert release.parse_args(["0.24.2"]).require_check == ["gate"]
+    def test_require_check_defaults_to_gate_and_smoke(self):
+        assert release.parse_args(["0.24.2"]).require_check == ["gate", "smoke"]
+
+    @pytest.mark.control(reason="explicit-wins held before; the new default must not break it")
+    def test_an_explicit_require_check_replaces_the_default(self):
+        args = release.parse_args(["0.24.2", "--require-check", "gate"])
+        assert args.require_check == ["gate"]
+
+    def test_the_help_text_names_both_default_checks(self, capsys):
+        with pytest.raises(SystemExit):
+            release.parse_args(["--help"])
+        assert "Default: gate, smoke." in " ".join(capsys.readouterr().out.split())
 
     def test_a_rerun_to_green_is_the_verdict(self):
         """A `gate` rerun is a second check run with the SAME name. Reading
@@ -1396,6 +1621,37 @@ class TestDryRunOverThisRepo:
         captured = capsys.readouterr()
         assert "gh release create" not in captured.out
 
+    def test_stale_readme_install_tag_fails_dry_run(self, dry_run, monkeypatch, capsys):
+        check = release.check_readme_install_tag
+
+        def stale_readme(repo, version):
+            (repo / "README.md").write_text("git+https://github.com/pyrite-wiki/pyrite@v0.24.1\n")
+            check(repo, version)
+
+        monkeypatch.setattr(release, "check_readme_install_tag", stale_readme)
+        code, runner, _calls = dry_run()
+        assert code != 0
+        assert runner.planned == []
+        out = capsys.readouterr().out
+        assert "README.md" in out and "0.24.1" in out and "0.24.2" in out
+
+    @pytest.mark.parametrize(
+        ("name", "stale"),
+        [
+            ("pyproject.toml", lambda t: t.replace('version = "0.24.2"', 'version = "0.20.0"')),
+            ("pyrite-mcp/pyproject.toml", lambda t: t.replace("@v0.24.2", "@v0.24.1")),
+            ("pyrite-mcp/README.md", lambda t: t.replace("@v0.24.2", "@v0.24.1")),
+        ],
+    )
+    def test_a_stale_pyrite_mcp_file_fails_dry_run_and_is_named(self, dry_run, capsys, name, stale):
+        # the dry run stops before anything is planned, naming the file (#1582)
+        path = dry_run.repo / name
+        path.write_text(stale(path.read_text()))
+        code, runner, _calls = dry_run()
+        assert code != 0
+        assert runner.planned == []
+        assert name in capsys.readouterr().out
+
     def test_the_failure_reads_in_order_when_piped(self, tmp_path):
         """Found running it by hand: piped, stdout block-buffers while stderr
         does not, so `FAIL at preconditions` printed ABOVE the header and the
@@ -1581,7 +1837,8 @@ class TestWaitCiDefault:
             release,
             "_check_output",
             lambda cmd, **kw: check_runs(
-                {"name": "gate", "status": "in_progress", "conclusion": None}
+                {"name": "gate", "status": "in_progress", "conclusion": None},
+                {"name": "smoke", "status": "completed", "conclusion": "success"},
             ),
         )
         ctx = release.Context(
@@ -1598,6 +1855,92 @@ class TestWaitCiDefault:
         assert slept, "it never waited at all"
         assert all(s <= 30 for s in slept), slept
         assert sum(slept) <= 10.001, slept
+
+
+def _in_workflow_run(suite: int, name: str, conclusion: str | None, status="completed"):
+    return {
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "check_suite": {"id": suite},
+    }
+
+
+# What a commit that went through the merge queue carries: the queue's workflow
+# run (its `smoke` is skipped by the job's `if`) and the push to `dev`'s.
+_QUEUE = (
+    _in_workflow_run(1, "gate", "success"),
+    _in_workflow_run(1, "smoke", "skipped"),
+)
+_PUSH_GATE = _in_workflow_run(2, "gate", "success")
+
+
+class TestSmokeHoldsTheRelease:
+    """`smoke` runs only after the merge to `dev`, so nothing before the tag
+    had to see it green: 0.26.2 was tagged from a commit it failed on (#1454).
+    """
+
+    def _step_ci(self, monkeypatch, *runs, required=None):
+        monkeypatch.setattr(release, "_check_output", lambda cmd, **kw: check_runs(*runs))
+        args = release.parse_args(["0.24.2", *(required or [])])
+        ctx = release.Context(
+            repo=REPO,
+            version="0.24.2",
+            runner=release.Runner(execute=False),
+            wait_ci_minutes=0,
+            required_checks=tuple(args.require_check),
+            sha=FAKE_SHA,
+            slug="markramm/pyrite",
+        )
+        release.step_ci(ctx)
+
+    @pytest.mark.parametrize(
+        ("smoke", "refusal"),
+        [
+            pytest.param(
+                ("completed", "success"),
+                None,
+                marks=pytest.mark.control(reason="a green release passed before and still must"),
+            ),
+            (("completed", "failure"), r"not green(.|\n)*smoke=failure"),
+            (("completed", "skipped"), r"no run of smoke\b(.|\n)*Push the commit to dev"),
+            (None, r"no run of smoke\b(.|\n)*Push the commit to dev"),
+            (("in_progress", None), r"still running(.|\n)*smoke=in_progress"),
+        ],
+        ids=["success", "failure", "skipped", "missing", "pending"],
+    )
+    @pytest.mark.parametrize("queued", [False, True], ids=["direct-push", "merge-queue"])
+    def test_the_release_sha_needs_a_green_smoke(self, monkeypatch, queued, smoke, refusal):
+        runs = [*(_QUEUE if queued else ()), _PUSH_GATE]
+        if smoke is not None:
+            status, conclusion = smoke
+            runs.append(_in_workflow_run(2, "smoke", conclusion, status=status))
+        if refusal is None:
+            self._step_ci(monkeypatch, *runs)
+            return
+        with pytest.raises(release.ReleaseError, match=refusal):
+            self._step_ci(monkeypatch, *runs)
+
+    def test_smoke_named_on_the_command_line_is_judged_the_same_way(self, monkeypatch):
+        runs = (*_QUEUE, _PUSH_GATE, _in_workflow_run(2, "smoke", "success"))
+        required = ["--require-check", "gate", "--require-check", "smoke"]
+        self._step_ci(monkeypatch, *runs, required=required)
+
+    @pytest.mark.control(reason="explicit-wins held before; the new default must not break it")
+    def test_an_explicit_gate_alone_does_not_wait_on_smoke(self, monkeypatch):
+        runs = (_PUSH_GATE, _in_workflow_run(2, "smoke", "failure"))
+        self._step_ci(monkeypatch, *runs, required=["--require-check", "gate"])
+
+    @pytest.mark.control(reason="gate's rule held before; the smoke exception must not widen to it")
+    def test_a_skipped_gate_is_still_red_beside_a_green_one(self, monkeypatch):
+        """Only `smoke`'s skips mean "did not run"; `gate`'s rule is unchanged."""
+        runs = (
+            _in_workflow_run(1, "gate", "skipped"),
+            _PUSH_GATE,
+            _in_workflow_run(2, "smoke", "success"),
+        )
+        with pytest.raises(release.ReleaseError, match="gate=skipped"):
+            self._step_ci(monkeypatch, *runs)
 
 
 class TestInstallCheckMatchesTheTutorial:
@@ -1622,6 +1965,42 @@ class TestInstallCheckMatchesTheTutorial:
         installs = [c for c in calls if c[:2] == ["uv", "pip"]]
         assert installs, "no install was composed"
         assert any(f"pyrite[{release.INSTALL_CHECK_EXTRAS}]" in " ".join(c) for c in installs)
+        assert any(
+            "pyrite-software-kb @ git+https://github.com/" in " ".join(c)
+            and f"@{FAKE_SHA}#subdirectory=extensions/software-kb" in " ".join(c)
+            for c in installs
+        ), installs
+
+    def test_the_execute_path_runs_every_tutorial(self, monkeypatch):
+        cmds = []
+
+        def fake(cmd, cwd=None, env=None):
+            cmds.append(list(cmd))
+            if cmd and str(cmd[0]).endswith("pyrite"):
+                return "pyrite 0.24.2"
+            return ""
+
+        monkeypatch.setattr(release, "_check_output", fake)
+        monkeypatch.setattr(release.shutil, "which", lambda name: f"/usr/bin/{name}")
+        ctx = release.Context(
+            repo=REPO,
+            version="0.24.2",
+            runner=release.Runner(execute=False),
+            wait_ci_minutes=0,
+            rehearse_install_check=True,
+            sha=FAKE_SHA,
+        )
+        release.step_release_layer(ctx)
+        tutorial_runs = [c for c in cmds if c and str(c[0]).endswith("run_tutorial.sh")]
+        assert tutorial_runs == [
+            [str(REPO / "scripts" / "run_tutorial.sh")],
+            [str(REPO / "scripts" / "run_tutorial.sh"), "docs/tutorials/pyrite-in-20-minutes.md"],
+            [
+                str(REPO / "scripts" / "run_tutorial.sh"),
+                "docs/tutorials/agentic-development.md",
+            ],
+            [str(REPO / "scripts" / "run_tutorial.sh"), "docs/tutorials/a-wiki-in-20-minutes.md"],
+        ]
 
 
 class TestDockerBuildIsOptIn:
@@ -2039,3 +2418,197 @@ class TestDryRunPrintsTheAssembledSection:
         dry_run()
         out = capsys.readouterr().out
         assert "release notes" in out
+
+
+class TestFlagshipHallwayRecord:
+    """#1669: `scripts/release.py --dry-run` prints a non-gating reminder
+    comparing the latest commit touching `docs/tutorials/a-wiki-in-20-minutes.md`
+    or the research skills against the latest dated flagship hallway record."""
+
+    def _run_with_commits(
+        self,
+        dry_run,
+        monkeypatch,
+        capsys,
+        *,
+        record_sha: str,
+        watched_sha: str,
+        is_ancestor: bool = True,
+    ):
+        orig = release._check_output
+
+        def fake(cmd, **kw):
+            if cmd and cmd[0] == "git" and "--format=%H" in cmd:
+                if any(arg.startswith("feedback/") for arg in cmd):
+                    return f"{record_sha}\n" if record_sha else ""
+                return f"{watched_sha}\n" if watched_sha else ""
+            if (
+                cmd
+                and cmd[0] == "git"
+                and "--is-ancestor" in cmd
+                and cmd[-2:] == [watched_sha, record_sha]
+            ):
+                if is_ancestor:
+                    return ""
+                raise release.ReleaseError("not an ancestor")
+            return orig(cmd, **kw)
+
+        monkeypatch.setattr(release, "_check_output", fake)
+        code, _runner, _calls = dry_run()
+        return code, capsys.readouterr().out
+
+    def test_current_record_when_watched_is_ancestor(self, dry_run, monkeypatch, capsys):
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "TEMPLATE-hallway-flagship-tutorial.md").write_text("# template\n")
+        (fb / "2026-12-11-hallway-flagship-tutorial-027.md").write_text("# record\n")
+
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha="bbbbbbbbbbbb2222222222222222222222222222",
+            watched_sha="aaaaaaaaaaaa1111111111111111111111111111",
+            is_ancestor=True,
+        )
+        assert code == 0
+        assert "flagship hallway check: current" in out.lower(), out
+        assert "2026-12-11-hallway-flagship-tutorial-027.md" in out
+
+    def test_current_when_page_and_record_change_in_same_commit(self, dry_run, monkeypatch, capsys):
+        """A squash-merge landing the record and timing paragraph on a later day
+        has watched_sha == record_sha and must still report current."""
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "2026-12-11-hallway-flagship-tutorial-027.md").write_text("# record\n")
+        same = "cccccccccccc3333333333333333333333333333"
+
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha=same,
+            watched_sha=same,
+            is_ancestor=False,
+        )
+        assert code == 0
+        assert "flagship hallway check: current" in out.lower(), out
+        assert same[:12] in out
+
+    def test_stale_record_reports_stale_without_failing(self, dry_run, monkeypatch, capsys):
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "2026-12-01-hallway-flagship-tutorial-026.md").write_text("# older\n")
+        (fb / "2026-12-05-hallway-flagship-tutorial-027.md").write_text("# latest\n")
+
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha="aaaaaaaaaaaa1111111111111111111111111111",
+            watched_sha="dddddddddddd4444444444444444444444444444",
+            is_ancestor=False,
+        )
+        assert code == 0, "hallway staleness is a reminder, not a gate"
+        assert "flagship hallway check: stale" in out.lower(), out
+        assert "aaaaaaaaaaaa" in out
+        assert "dddddddddddd" in out
+
+    def test_unknown_when_git_history_is_unavailable(self, dry_run, monkeypatch, capsys):
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "2026-12-11-hallway-flagship-tutorial-027.md").write_text("# record\n")
+
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha="",
+            watched_sha="",
+        )
+        assert code == 0, "unknown hallway history is a reminder, not a gate"
+        assert "flagship hallway check: unknown" in out.lower(), out
+
+    def test_template_alone_counts_as_no_dated_record(self, dry_run, monkeypatch, capsys):
+        fb = dry_run.repo / "feedback"
+        fb.mkdir(exist_ok=True)
+        (fb / "TEMPLATE-hallway-flagship-tutorial.md").write_text("# template\n")
+
+        code, out = self._run_with_commits(
+            dry_run,
+            monkeypatch,
+            capsys,
+            record_sha="",
+            watched_sha="aaaaaaaaaaaa1111111111111111111111111111",
+        )
+        assert code == 0, "missing hallway record is a reminder, not a gate"
+        assert "flagship hallway check: no dated record" in out.lower(), out
+
+    def test_real_git_repo_tracks_same_commit_and_later_same_day_edit(self, tmp_path, capsys):
+        """Real git commands (no mocking): same-commit record+page is current,
+        and a later commit to the page on the same day becomes STALE."""
+        repo = tmp_path / "git-repo"
+        repo.mkdir()
+
+        def git(*args: str) -> None:
+            subprocess.run(
+                ["git", "-C", str(repo), *args],
+                check=True,
+                capture_output=True,
+                timeout=30,
+                env={
+                    **os.environ,
+                    "GIT_AUTHOR_NAME": "Test",
+                    "GIT_AUTHOR_EMAIL": "test@example.com",
+                    "GIT_COMMITTER_NAME": "Test",
+                    "GIT_COMMITTER_EMAIL": "test@example.com",
+                },
+            )
+
+        git("init", "-q")
+        tutorial = repo / "docs" / "tutorials" / "a-wiki-in-20-minutes.md"
+        tutorial.parent.mkdir(parents=True)
+        tutorial.write_text("# initial\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "add tutorial")
+
+        # Same commit updates the tutorial timings and adds the dated record.
+        record = repo / "feedback" / "2026-12-11-hallway-flagship-tutorial-027.md"
+        record.parent.mkdir(parents=True)
+        record.write_text("# record\n")
+        tutorial.write_text("# initial\n\n**How long it takes.** 20 min.\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "record and timings")
+
+        ctx = release.Context(
+            repo=repo, version="0.27.0", runner=release.Runner(execute=False), wait_ci_minutes=0
+        )
+        release.step_preconditions(ctx)
+        out = capsys.readouterr().out
+        assert "flagship hallway check: current" in out.lower(), out
+
+        # A same-day edit to the tutorial after the record marks it STALE.
+        tutorial.write_text("# initial\n\nChanged step.\n")
+        git("add", ".")
+        git("commit", "-q", "-m", "edit tutorial after record")
+
+        ctx_after = release.Context(
+            repo=repo, version="0.27.0", runner=release.Runner(execute=False), wait_ci_minutes=0
+        )
+        release.step_preconditions(ctx_after)
+        out_after = capsys.readouterr().out
+        assert "flagship hallway check: stale" in out_after.lower(), out_after
+
+    def test_repo_carries_template_procedure_and_cited_timings(self):
+        template = REPO / "feedback" / "TEMPLATE-hallway-flagship-tutorial.md"
+        assert template.is_file(), "missing feedback/TEMPLATE-hallway-flagship-tutorial.md"
+        contrib = (REPO / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        assert "Hallway check of the flagship tutorial before each release" in contrib
+        tutorial = (REPO / "docs" / "tutorials" / "a-wiki-in-20-minutes.md").read_text(
+            encoding="utf-8"
+        )
+        assert "How long it takes" in tutorial
+        cited = re.findall(r"\d{4}-\d{2}-\d{2}-hallway-flagship-tutorial[^\s`)]*\.md", tutorial)
+        assert cited, "tutorial must cite a dated flagship hallway record"
+        assert all((REPO / "feedback" / name).is_file() for name in cited), cited
+        assert "hallway-check-of-the-flagship-tutorial-before-each-release" in tutorial

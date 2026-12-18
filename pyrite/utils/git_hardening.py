@@ -164,14 +164,16 @@ def _account_git_env() -> dict[str, str]:
     return harden_git_env(env)
 
 
-# Bound at import: the network home's one-time read of the account's config is
-# Pyrite's own, not a command a test stubs by patching ``subprocess.run``.
-_run = subprocess.run
-
-
 def _account_values(*args: str) -> list[str]:
+    """The account's own ``git config`` values for `args`, read once per
+    network home, with the account's own environment.
+
+    The start is called here and bound to no module-level name, so no other
+    module can import it. A test that must not see this read stubs this
+    function; one that patches ``subprocess.run`` sees it as a ``git config``
+    read run with ``_account_git_env``."""
     try:
-        out = _run(
+        out = subprocess.run(
             ["git", "config", *args],
             cwd=os.path.abspath(os.sep),
             capture_output=True,
@@ -187,7 +189,7 @@ def _account_values(*args: str) -> list[str]:
 def _network_gitconfig(identity: tuple[str, str] | None = None) -> str:
     """The global config a network-reach git process reads, in place of the
     account's: only ``user.name``/``user.email`` (the operator's
-    ``git_identity``; unset, the account's global identity, until 0.27.0) and
+    ``git_identity``; unset, the account's global identity, until 0.28.0) and
     the account's ``safe.directory`` entries (an ownership exception the
     operator made, not a credential; without it a KB on a volume owned by
     another uid is refused as "dubious ownership"). Nothing that names a

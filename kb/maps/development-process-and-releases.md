@@ -22,30 +22,30 @@ request, a process finding?", "what does a release require?". Layer 2 under
 `.claude/skills/pyrite-dev/` (the method); this map says which ADR each rests
 on. The release runbook is the maintainer's and lives outside this repository.
 
-## How the work is run: the agent loop
+## Who does the work: contributors and the maintainer's loop
 
 Pyrite is built by agents under one maintainer. A contributor's agent loads one
 skill from this repository, `pyrite-dev` (`.claude/skills/pyrite-dev/`), and the
 process facts in [CONTRIBUTING.md](../../CONTRIBUTING.md); `pyrite search` does
-not index the skill, so the table below says where each rule is. The
-maintainer's orchestration loop (the conductor that composes themes, dispatches
-workers and reviews branches, and its retro) runs outside this repository and
-is not part of the contributor surface. What it means for a contributor:
+not index the skill, so the table below says where each rule is. A GitHub issue
+or a local request is all a contributor needs. The maintainer's orchestration
+loop (the conductor that composes themes, dispatches workers and reviews
+branches, and its retro) runs outside this repository and is not part of the
+contributor surface. Its terms (groom, mission brief, cold read, Andon, tick)
+can appear on a ticket; the
+[pyrite-dev glossary](../../.claude/skills/pyrite-dev/SKILL.md#glossary) says
+what each means, and the skill's steps say what to do when a ticket has one and
+when it does not:
 
-- **The Andon cord.** Anyone can stop the work when it churns instead of
-  progressing: two themes fail review the same way, a decision is being
-  re-decided, a fix round would repeat the last one, or the work runs against
-  [[design]]. A contributor pulls it by commenting on the ticket with the
-  evidence and stopping (`pyrite-dev`, "Debugging"); security findings go to
-  the maintainer privately. (Named for the Toyota Production System's cord; see
-  the `tps` demo KB.)
-- **The groom.** A ticket's `## Groom` names the principle at stake, the
-  contracts that apply and a predicted footprint. Read it, and test its
-  riskiest assumption first (`pyrite-dev`, "Before you build").
-- **The cold read.** A reviewer that sees only the diff checks the claimed
-  property everywhere it must hold; a worker's report lists each instance it
-  covers (`pyrite-dev`, "Finishing: the report").
-- **A fix round states the property, not the instances.**
+- the Andon cord: anyone stops the work when it churns, with the evidence on
+  the ticket (`pyrite-dev`, "Debugging"); security findings go to the
+  maintainer privately (named for the Toyota Production System's cord; see
+  `andon` in the `tps` demo KB);
+- testing the riskiest assumption first, the groom's or your own
+  (`pyrite-dev`, "Before you build");
+- listing each instance a property covers (`pyrite-dev`, "Finishing: the
+  report");
+- a fix round states the property, not the instances.
 
 ## Find an agent process rule
 
@@ -78,6 +78,7 @@ search vocabulary, not a second copy of the rules.
    *verified* when `gate` is green on that exact SHA on GitHub, and the
    pre-push hook skips a verified tip. One definition,
    `scripts/verified_commit.py`, read by the hook and by `scripts/release.py`.
+   A release also requires a green `smoke` on the SHA (#1454).
 5. `main` may move without a release; a tag is a release. **decided**
    [[adr-0032]] section 3a. Snapshot (`.dev0+sha`) versions between releases:
    **proposed** inside the accepted ADR (3b) and not what `scripts/release.py`
@@ -98,6 +99,13 @@ search vocabulary, not a second copy of the rules.
     fragment. Review attention is the constraint. [[adr-0019]], [[adr-0032]];
     `CONTRIBUTING.md`.
 11. A reviewed-changes flow for users mirrors this one. **proposed** ADR-0044.
+12. A pull request is held to an upper bound on every ratchet list; a weekly job
+    tightens the lists to the tree. **decided** [[adr-0054]] (file status
+    `accepted`; its status note still says proposed).
+13. Pyrite is a family of tools; the wiki ships as `pyrite-wiki` and the research
+    client as `pyrite-proviso`. **decided** [[adr-0053]]; not yet carried out
+    here (`pyproject.toml` still names the distribution `pyrite`, installs are
+    from a release tag).
 
 ## Invariants a test could check
 
@@ -117,13 +125,14 @@ search vocabulary, not a second copy of the rules.
 - A bug is tracked in one place; a fixing PR says `Fixes #N` ([[adr-0033]]).
 - The README's install and Quick Start run as written in a clean environment
   ([[adr-0032]] release layer; [[design]] P9). pyrite-mcp's install command and
-  its dependency on `pyrite` name the same tag as the README.
+  its dependency on `pyrite` name the same tag as the README, and so does
+  `extensions/software-kb/README.md`.
 
 ## ADRs in reading order
 
 [[adr-0032]] first (read its audit standing: detail stale), [[adr-0033]],
 [[adr-0025]] (the branch roles and deployment tiers; amended by 0032), then the
-roadmap's release line. History only: [[adr-0025]]'s migration list.
+roadmap's release line, then [[adr-0054]] (ratchets) and [[adr-0053]] (names). History only: [[adr-0025]]'s migration list.
 
 ## Where the code starts
 
@@ -140,7 +149,9 @@ No component doc covers the process. Paths: `.github/workflows/`,
 `tests/test_release_rehearsal.py` (the verified-commit rule at its three
 surfaces; the lookup's failure modes are one list, `tests/verified_commit_cases.py`),
 `tests/test_task_claim_concurrency.py` (the xdist-safe pattern the pre-push
-suite needs), `tests/test_readme_install_tag.py`, `tests/test_pyrite_mcp_install.py`,
+suite needs), `tests/test_readme_install_tag.py` (also the software-kb README's tag), `tests/test_pyrite_mcp_install.py` (one version:
+`pyrite-mcp`'s version, dependency tag and README tags equal `pyproject.toml`'s; the
+release script's precondition asks the same of the requested version),
 `tests/test_readme.py`.
 
 ## Known gaps
@@ -150,9 +161,6 @@ suite needs), `tests/test_readme_install_tag.py`, `tests/test_pyrite_mcp_install
   script. The live repository settings were not verified ([[adr-audit-2026-10]]).
 - [[adr-0025]] still says "no PR reviews" and "all work happens on `dev`" in
   its body, with a banner pointing to [[adr-0032]].
-- The standard `git-workflow` still says "All work happens on `dev`" and lists
-  `feature/*` as for large multi-day changes: it contradicts [[adr-0032]] and
-  is not marked superseded (verified by reading it; not edited here).
 - Not decided: whether `main` moves untagged between releases, and who bumps
   the snapshot version ([[adr-0032]] open questions on 3b).
 - No ADR covers the worker and reviewer roles; the worker method is the

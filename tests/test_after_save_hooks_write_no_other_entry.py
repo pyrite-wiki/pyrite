@@ -36,6 +36,18 @@ from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
+
+@pytest.fixture(autouse=True)
+def _as_the_operator():
+    """These tests drive the task services in-process as the local operator
+    does (the CLI binds `OPERATOR`); a caller who is not the operator is held
+    to the holder rule (tests/test_holder_rule_holds_on_every_write_path.py)."""
+    from pyrite.services.acting import OPERATOR, acting_as
+
+    with acting_as(OPERATOR):
+        yield
+
+
 KB = "work"
 
 

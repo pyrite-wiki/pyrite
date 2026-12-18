@@ -63,7 +63,9 @@ from tests.characterization.world import MISSING, NO_DEFAULT_ROLE, PRIVATE, READ
 
 GOLDEN_NAME = "rest"
 KB_STATES = (READABLE, PRIVATE, MISSING, NO_DEFAULT_ROLE)
-PINNED_REST_OPERATION_COUNT = 75  # 74 until #1685 added POST /api/tasks/{task_id}/start
+PINNED_REST_OPERATION_COUNT = (
+    77  # 76 until GET /api/index/embed-status moved to authorize(KB_READ, AnyKB); 75 until #1745
+)
 
 
 def _golden_routes_for(principal_name: str, golden: dict) -> set[tuple[str, str]]:

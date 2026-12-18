@@ -27,7 +27,7 @@ Your AI agents have no memory. Your knowledge is trapped in platform silos. Ever
 ## Quick Start
 
 ```bash
-# Install (no PyPI wheel yet -- from source). Needs Python 3.11+ (3.11.5 or newer for the patched `soupsieve`).
+# Install (no PyPI wheel yet -- from source). Needs Python 3.11.5 or newer (the patched `soupsieve` needs it).
 git clone https://github.com/pyrite-wiki/pyrite.git && cd pyrite
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[all]"
@@ -101,6 +101,8 @@ Your files (git)  →  SQLite index (derived)  →  MCP server / CLI / REST API 
                                           Any AI connects here
 ```
 
+The web UI and `pyrite serve` are experimental in 0.27; see [Web UI](#web-ui). The REST API is experimental in 0.27.
+
 ## MCP Server
 
 Three permission tiers. Each tier includes the tools from lower tiers. Counts below are the core `kb_*`/`task_*` tools only; installed plugins add more per tier (e.g. software-kb adds `sw_adrs`, `sw_backlog`, `sw_create_adr`) — run `pyrite mcp --help` for the live total including plugin tools, generated from the tool registry so it can't drift from what a running server exposes.
@@ -108,7 +110,7 @@ Three permission tiers. Each tier includes the tools from lower tiers. Counts be
 | Tier | Core tools |
 |------|-------|
 | **read** (29) | `kb_list`, `kb_search`, `kb_get`, `kb_timeline`, `kb_tags`, `kb_backlinks`, `kb_stats`, `kb_schema`, `kb_orient`, `kb_batch_read`, `kb_batch_suggest`, `kb_discover_neighbors`, `kb_list_entries`, `kb_recent`, `kb_qa_validate`, `kb_qa_status`, `kb_read_body`, `kb_find_by_status`, `kb_find_by_assignee`, `kb_find_by_location`, `kb_find_overdue`, `kb_index_job_status`, `list_edge_types`, `task_list`, `task_status`, `task_ancestors`, `task_blocked_by`, `task_critical_path`, `task_subtree` |
-| **write** (+13) | read + `kb_create`, `kb_bulk_create`, `kb_update`, `kb_delete`, `kb_link`, `kb_qa_assess`, `task_create`, `task_update`, `task_claim`, `task_start`, `task_finish`, `task_checkpoint`, `task_decompose` |
+| **write** (+15) | read + `kb_create`, `kb_bulk_create`, `kb_update`, `kb_delete`, `kb_link`, `kb_qa_assess`, `task_create`, `task_update`, `task_claim`, `task_start`, `task_finish`, `task_park`, `task_unpark`, `task_checkpoint`, `task_decompose` |
 | **admin** (+8) | write + `kb_index_sync`, `kb_manage`, `kb_commit`, `kb_push`, `kb_registry_add`, `kb_registry_remove`, `kb_registry_reindex`, `kb_registry_health` |
 
 Pagination and totals differ by tool and by transport (CLI/MCP/REST) — see `docs/json-contracts.md` for the measured shape of each, rather than assuming a uniform `has_more`/`total` contract. `kb_bulk_create` handles up to 50 entries per call. After parameter validation, a missing or empty title is reported per entry without rejecting valid siblings, and results preserve input order. Invalid parameter types, an unavailable KB, or an invalid batch size still reject the whole call. `kb_orient` provides a one-shot KB summary for agent onboarding. `kb_batch_read` fetches multiple entries in one call. Search results return snippets by default (use `include_body` for full text, `fields` for projection).
@@ -209,7 +211,7 @@ Five extensions ship:
 
 | Extension | Purpose | Key Types |
 |-----------|---------|-----------|
-| **software-kb** | Software project management | ADRs, components, backlog items, standards, runbooks |
+| **software-kb** | Software project management ([guide](extensions/software-kb/README.md), [tutorial](docs/tutorials/agentic-development.md)) | ADRs, components, backlog items, standards, runbooks |
 | **zettelkasten** *(example plugin)* | CEQRC maturity workflow | Notes with maturity progression |
 | **encyclopedia** *(example plugin)* | Articles with review workflow | Articles, reviews, voting |
 | **social** *(example plugin)* | Engagement tracking | Social interactions |
@@ -220,14 +222,16 @@ code showing how a Pyrite plugin adds entry types, CLI commands, MCP tools
 and a preset, not supported products. See each extension's `README.md` for
 what it demonstrates.
 
-**EXPERIMENTAL: Unsupported until the 0.28 alpha plugin/API contract.**
+**EXPERIMENTAL: Unsupported until the 0.29 alpha plugin/API contract.**
 The journalism-investigation MCP tools are not a supported product surface.
 
 Tracked issues: [#92](https://github.com/pyrite-wiki/pyrite/issues/92), [#93](https://github.com/pyrite-wiki/pyrite/issues/93), [#94](https://github.com/pyrite-wiki/pyrite/issues/94), and [#98](https://github.com/pyrite-wiki/pyrite/issues/98).
 
 ## Web UI
 
-Optional SvelteKit 2 + Svelte 5 frontend for browsing, visualization, and oversight:
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
+Optional SvelteKit 3 + Svelte 5 frontend for browsing, visualization, and oversight:
 
 - WYSIWYG + markdown editor (Tiptap + CodeMirror dual mode)
 - `[[wikilinks]]` with autocomplete, alias resolution, and pill decorations
@@ -268,7 +272,7 @@ pyrite/
 └── formats/         # Content negotiation (JSON, Markdown, CSV, YAML)
 
 extensions/          # Domain-specific plugins (software-kb, zettelkasten [example], encyclopedia [example], social [example], journalism-investigation)
-web/                 # SvelteKit 2 + Svelte 5 frontend (TypeScript + Tailwind)
+web/                 # SvelteKit 3 + Svelte 5 frontend (TypeScript + Tailwind)
 kb/                  # Pyrite's own KB (ADRs, backlog, components, standards)
 ```
 
@@ -276,7 +280,7 @@ kb/                  # Pyrite's own KB (ADRs, backlog, components, standards)
 
 **Content negotiation:** REST API responds in JSON, Markdown, CSV, or YAML via `Accept` header. CLI supports `--format`.
 
-**Access control:** REST API supports role-based tier enforcement (read/write/admin) with hashed API keys.
+**Access control:** REST API supports role-based tier enforcement (read/write/admin) with hashed API keys. The REST API is experimental in 0.27.
 
 ## Deploy
 
@@ -357,7 +361,7 @@ Building the web UI needs Node.js 22.17 or later.
 Or straight from a release tag, no clone:
 
 ```bash
-pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.26.4"
+pip install "pyrite[server,cli] @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0"
 ```
 
 That gives you the CLI, the REST API and the MCP server, but **not the web
@@ -382,12 +386,23 @@ pip install -e extensions/social
 pip install -e extensions/journalism-investigation
 ```
 
+No clone (you installed from a release tag)? Install the extension from the same
+tag, with the same version as Pyrite itself:
+
+```bash
+pip install "pyrite-software-kb @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/software-kb"
+pip install "pyrite-zettelkasten @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/zettelkasten"
+pip install "pyrite-encyclopedia @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/encyclopedia"
+pip install "pyrite-social @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/social"
+pip install "pyrite-journalism-investigation @ git+https://github.com/pyrite-wiki/pyrite@v0.27.0#subdirectory=extensions/journalism-investigation"
+```
+
 (`zettelkasten`, `encyclopedia` and `social` are example plugins — see
 [Plugin Protocol](#plugin-protocol) above.)
 
 Prefer not to install anything locally? See [Deploy](#deploy) above for
 Docker, one-click cloud (Railway/Render/Fly.io), and self-hosted VPS
-options — or [pyrite.wiki](https://pyrite.wiki) for a public demo.
+options — or [demo.pyrite.wiki](https://demo.pyrite.wiki) for a public demo.
 
 ## Development
 
@@ -415,13 +430,16 @@ Pyrite's own backlog and architecture docs live in `kb/`:
 pyrite sw backlog        # Prioritized backlog
 pyrite sw adrs           # Architecture Decision Records
 pyrite sw components     # Module documentation
-pyrite sw standards      # Coding conventions
+pyrite sw validations    # Coding validations
+pyrite sw conventions    # Coding conventions
 ```
 
 ## Documentation
 
 - [Getting Started](docs/getting-started.md) — install, create a KB, connect an AI
-- [Pyrite in 20 minutes](docs/tutorials/pyrite-in-20-minutes.md) — a hands-on first tutorial
+- [Pyrite in 20 minutes](docs/tutorials/pyrite-in-20-minutes.md) — ask Pyrite about itself from the terminal or with Claude Code
+- [A wiki in 20 minutes, at AI speed](docs/tutorials/a-wiki-in-20-minutes.md) — add a KB to a collection and run its research as tickets
+- [Agentic development: give your coding agent a project memory](docs/tutorials/agentic-development.md) — seed a software KB in a code repository and work its backlog with an agent
 - [Upgrading](docs/upgrading.md) — changes to check before updating an existing install
 - [How Pyrite edits your files](docs/how-pyrite-edits-your-files.md) — the file-editing contract
 - [Configuration](docs/configuration.md) — `config.yaml` and every `PYRITE_*` environment variable

@@ -135,8 +135,7 @@ frontmatter via `to_frontmatter` / `from_frontmatter`, and is lifted
 to the top of the projected entry dict by `_entry_to_dict` (matching
 the rank/effort/kind lift from ADR-0026 / Tier A r1200).
 
-**Free string for v1**. Entry-reference (`status_reason:
-[[awaiting-gao-docket]]`) is a future enrichment that doesn't break
+**Free string for v1**. Entry-reference (`status_reason: [[awaiting-gao-docket]]`) is a future enrichment that doesn't break
 compat — a wikilink in a free-string field still renders and
 indexes; the upgrade path is adding ref-resolution validation. Per
 the locked design we ship the simpler shape first.

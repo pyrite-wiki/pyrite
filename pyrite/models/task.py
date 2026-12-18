@@ -1,6 +1,7 @@
 """Task entry type and workflow definitions."""
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -39,6 +40,8 @@ _TASK_KNOWN_KEYS = {
     "status",
     "status_reason",
     "parked_awaiting",
+    "park_kind",
+    "retest_after",
     "assignee",
     "parent",
     "parent_task",
@@ -553,6 +556,14 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
     # read spells only a declared field at the top level, and
     # `TaskService.list_tasks` and the web UI read it there.
     parked_awaiting: str = ""
+    # The rest of a park (#1688): who must act (`person` keeps it from agents;
+    # absent or `external` gives it back on its date) and the date it is
+    # rechecked. Declared fields, kept as written: `retest_after` may be a
+    # YAML date, a quoted date or anything a hand edit left, and is never
+    # rewritten on load. `task_queue.parked_state` is the one reading of the
+    # three; `task park` / `task unpark` write and remove them.
+    park_kind: str = ""
+    retest_after: Any = ""
     parent: str = ""  # overrides Parentable default
     dependencies: list[str] = field(default_factory=list)
     evidence: list[str] = field(default_factory=list)
@@ -569,6 +580,8 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
     _shadowed_nested: dict[str, Any] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
+    # A non-mapping value read from the file, kept outside the modeled bag.
+    _raw_metadata: Any = field(default=None, init=False, repr=False, compare=False)
 
     #: Written by TaskService (claim, checkpoint, transitions), never by a
     #: caller's field update: the audit trail must say what really happened.
@@ -588,6 +601,10 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
             meta["status_reason"] = self.status_reason
         if self.parked_awaiting:
             meta["parked_awaiting"] = self.parked_awaiting
+        if self.park_kind:
+            meta["park_kind"] = self.park_kind
+        if self.retest_after not in ("", None):
+            meta["retest_after"] = self.retest_after
         if self.assignee:
             meta["assignee"] = self.assignee
         if self.assigned_at:
@@ -627,6 +644,8 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
             # A key the source spelled twice: its nested value stays nested
             # beside the promoted top-level one (decision 4: lose nothing).
             meta["metadata"] = dict(self._shadowed_nested)
+        elif self._raw_metadata is not None:
+            meta["metadata"] = self._raw_metadata
         return meta
 
     @classmethod
@@ -640,7 +659,8 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
         # A), so on a collision the field's own name wins, as it does for a
         # declared field; the double spelling is reported by `index health`
         # and `qa validate`, and an update of that field is refused.
-        explicit_metadata = meta.get("metadata", {}) or {}
+        raw_metadata = meta.get("metadata")
+        explicit_metadata = raw_metadata if isinstance(raw_metadata, Mapping) else {}
         extra_metadata = {k: v for k, v in meta.items() if k not in _TASK_KNOWN_KEYS}
         kwargs["metadata"] = {**explicit_metadata, **extra_metadata}
         # The nested value of a key spelled twice is kept, so a save loses
@@ -651,6 +671,8 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
             status=meta.get("status", "open"),
             status_reason=meta.get("status_reason", "") or "",
             parked_awaiting=meta.get("parked_awaiting", "") or "",
+            park_kind=meta.get("park_kind", "") or "",
+            retest_after=meta.get("retest_after", "") or "",
             assignee=meta.get("assignee", ""),
             assigned_at=meta.get("assigned_at", "") or "",
             parent=parent,
@@ -665,4 +687,6 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
             status_change_log=meta.get("status_change_log", []) or [],
         )
         entry._shadowed_nested = shadowed
+        if not isinstance(raw_metadata, Mapping):
+            entry._raw_metadata = raw_metadata
         return entry

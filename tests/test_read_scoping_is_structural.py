@@ -164,6 +164,9 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ),
     ("POST", "/api/tasks/{task_id}/claim"): "write route: requires_kb_tier('write') subsumes read",
     ("POST", "/api/tasks/{task_id}/start"): "write route: requires_kb_tier('write') subsumes read",
+    ("POST", "/api/tasks/{task_id}/finish"): (
+        "write route: requires_kb_tier('write') via authorize(Action.KB_WRITE, KB) subsumes read"
+    ),
     ("POST", "/api/reviews"): "write route: requires_kb_tier('write') subsumes read",
     ("DELETE", "/api/reviews/{review_id}"): "write route: requires_kb_tier('write') subsumes read",
     # -- part 2: meta/admin surfaces ------------------------------------
@@ -173,7 +176,6 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/api/ai/test"): "part 2: admin.py",
     ("GET", "/api/usage/me"): "part 2: admin.py",
     ("GET", "/api/admin/usage"): "part 2: admin.py",
-    ("GET", "/api/index/embed-status"): "part 2: admin.py",
     ("GET", "/api/index/jobs"): "part 2: admin.py",
     ("GET", "/api/index/jobs/{job_id}"): "part 2: admin.py",
     ("POST", "/api/index/sync"): "part 2: admin.py",

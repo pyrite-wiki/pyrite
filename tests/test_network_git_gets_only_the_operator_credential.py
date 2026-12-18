@@ -17,7 +17,7 @@ Properties, each through the surface a caller uses:
 4. An ssh remote is used only with an operator ssh key, through an ssh command
    that reads no other identity, agent, ssh config or known_hosts.
 5. Commits made for a network caller carry ``git_identity``; unset, the
-   account's global identity, until 0.27.0 (D1).
+   account's global identity, until 0.28.0 (D1).
 
 The https cases run real git against a local smart-HTTP server (``git
 http-backend`` behind Basic auth) whose certificate is trusted through
@@ -248,20 +248,67 @@ def _used(sentinels: Path) -> list[str]:
 
 
 def _record_git(monkeypatch) -> list[tuple[list[str], dict]]:
-    """Every git process Pyrite starts (its environment carries the hardened
-    command-line config), with that environment; the test's own git and the
-    server's ``http-backend`` are not Pyrite's."""
+    """Every git process Pyrite starts for a caller (its environment carries
+    the hardened command-line config), with that environment; the test's own
+    git and the server's ``http-backend`` are not Pyrite's, and neither is the
+    network home's one read of the account's own config: the start made inside
+    ``git_hardening._account_values`` (run with the account's environment by
+    design, never a network command), identified by that call site."""
     seen: list[tuple[list[str], dict]] = []
     real = subprocess.run
+    # The exemption is the call site, not an argv shape: a start made while
+    # `_account_values` runs (on this thread) is the account read; any other
+    # `git config` Pyrite starts is recorded.
+    in_account_read = threading.local()
+    real_account_values = git_hardening._account_values
+
+    def account_values(*args):
+        in_account_read.active = True
+        try:
+            return real_account_values(*args)
+        finally:
+            in_account_read.active = False
 
     def run(cmd, *a, **k):
         env = dict(k.get("env") or {})
+        if getattr(in_account_read, "active", False):
+            return real(cmd, *a, **k)
         if "core.hooksPath" in env.get("GIT_CONFIG_PARAMETERS", ""):
             seen.append((list(cmd), env))
         return real(cmd, *a, **k)
 
+    monkeypatch.setattr(git_hardening, "_account_values", account_values)
     monkeypatch.setattr(git_service.subprocess, "run", run)
     return seen
+
+
+# The recorder exempts exactly the call site its reason names: the network
+# home's read of the account's own config, and no other `git config`.
+
+
+@pytest.mark.control(reason="exercises the recorder the network cells read; no production change")
+def test_the_recorder_records_a_hardened_git_config_started_elsewhere(monkeypatch, tmp_path):
+    """The same argv and the same environment as the account read, started
+    from outside `_account_values`, is recorded."""
+    seen = _record_git(monkeypatch)
+    argv = ["git", "config", "--global", "--get", "user.name"]
+    subprocess.run(
+        argv, cwd=tmp_path, capture_output=True, env=git_hardening._account_git_env(), timeout=30
+    )
+    assert [cmd for cmd, _env in seen] == [argv]
+
+
+@pytest.mark.control(reason="exercises the recorder the network cells read; no production change")
+def test_the_recorder_does_not_record_the_account_read(monkeypatch, tmp_path):
+    """The network home's read of the account's config runs (its value
+    reaches the home's gitconfig) and is not recorded."""
+    account = tmp_path / "account.gitconfig"
+    account.write_text("[user]\n\tname = Account Name\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(account))
+    seen = _record_git(monkeypatch)
+    home = git_hardening.network_home()
+    assert "Account Name" in Path(home, "gitconfig").read_text()
+    assert seen == []
 
 
 #: What Pyrite itself puts into a network-reach git environment.
@@ -324,7 +371,7 @@ def _run_op(op: str, git_host, tmp_path: Path, *, credentials, token=None):
             allowed_hosts=allowed,
             credentials=credentials,
             registered_remote=True,
-        )[0]
+        ).ok
     (work / "b.md").write_text("b\n")
     _git(work, "add", "b.md")
     _git(work, "commit", "-q", "-m", "b")
@@ -335,7 +382,7 @@ def _run_op(op: str, git_host, tmp_path: Path, *, credentials, token=None):
         allowed_hosts=allowed,
         credentials=credentials,
         registered_remote=True,
-    )[0]
+    ).ok
 
 
 # -- 1 and 2: the environment, the stores, the operator credential ---------------------
@@ -680,7 +727,7 @@ def test_a_network_commit_carries_git_identity(account, repo_to_commit):
 
 
 def test_unset_a_network_commit_falls_back_to_the_global_identity(account, repo_to_commit):
-    """Until 0.27.0: the account's global user.name/email, carried alone into
+    """Until 0.28.0: the account's global user.name/email, carried alone into
     Pyrite's own global config (no helper, askpass or header with it)."""
     with local_process(False):
         ok, result = GitService.commit(repo_to_commit, "m")

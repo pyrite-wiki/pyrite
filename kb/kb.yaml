@@ -74,3 +74,7 @@ types:
     evaluation_rubric:
       - "Standard includes at least one concrete example"
       - "Standard is specific enough to be mechanically verifiable"
+  note: {}
+  design_doc: {}
+  runbook: {}
+  task: {}

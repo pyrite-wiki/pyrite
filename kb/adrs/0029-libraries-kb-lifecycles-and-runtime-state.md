@@ -23,6 +23,36 @@ links:
 > amends [[adr-0024]], and [[adr-0043]] amends the authorization parts. Sections
 > 2 to 4's libraries, leases and state tables are still unimplemented (0.26 by
 > their own phasing). Evidence: `kb/designs/adr-audit-2026-10.md`.
+>
+> **Amendment accepted 2026-12-14 (#2362):** a review verdict is content, not
+> state. See "Amendment (accepted 2026-12-14): reviews are in the files" at the
+> end.
+> **Superseded 2026-12-18 by [[adr-0055]] decision 8:** that amendment's
+> in-file `reviews` list is replaced. Review records go to `.kb/meta/` as
+> `review` records when a KB opts in; the aim (a review that survives a clone)
+> holds whenever `.kb/meta/` is committed.
+
+> **Historical note (2026-12-03).** The 0.26 phasing below did not happen:
+> at v0.26.5 there is no `pyrite library` command (`pyrite library` is "No such
+> command"), no per-library databases, no claim leases (a stale claim is
+> released by hand with `pyrite task reset`) and no registry of state tables. What stands
+> is the direction (durable versus ephemeral KBs, runtime state is not
+> content, section 5's absorption of [[adr-0003]]) and the parts [[adr-0039]]
+> and [[adr-0042]] restated. Whether sections 2 to 4 are still the plan, or
+> should return to `proposed`, is the maintainer's call.
+>
+> **Re-checked 2026-12-17 (maintainer, 2026-12-17).** Status stays `accepted`;
+> the sections below are not moved back to `proposed`.
+>
+> - Section 4 holds: leases do not become files. ADR-0055 (#2565, accepted
+>   2026-12-18), decision 11, confirms it.
+> - The 2026-12-14 amendment ("reviews are in the files") is superseded
+>   (2026-12-18): ADR-0055 was accepted. Its decision 8 puts
+>   review records in `.kb/meta/` beside the file, not in the item's frontmatter.
+>   The build moves from #2362 to #2570.
+> - Sections 2 and 3 (the `library` command, the state-table registry) are
+>   accepted, not yet carried out: at v0.27.0 `pyrite library` is still "No such
+>   command" and there is no registry of state tables.
 
 ## Context
 
@@ -268,3 +298,35 @@ migration test. Field evidence: dual-registry fixes f0304ec/f193ef7
 and their recurrence; leaked test-KB registrations; the mtime
 near-miss documented in investigation-conductor Step 1; the
 2026-07-02/03 audits.
+
+## Amendment (accepted 2026-12-14): reviews are in the files
+
+*Status: accepted by the maintainer on 2026-12-14 (proposed 2026-12-11);
+superseded on 2026-12-18 by [[adr-0055]] decision 8 (review records are meta
+records under `.kb/meta/` when a KB opts in). The text below is kept as history.*
+
+**Changes section 4.** Section 4's list of runtime state (claim leases, grants,
+quotas, engagement counters) does not name reviews, but the derived-state map
+(invariant 7) and `INDEX_ONLY_STATE` read it as covering them, so a
+`sw review` verdict is kept today only as a row in the `review` table. That row
+is lost on clone or `index build`, while the item's file says `status: done`.
+
+Section 5 draws the line that settles it: row-shaped counters are state;
+entry-shaped records are KB content. A verdict with a reviewer and feedback text
+is something a person wrote about an item, so it is entry-shaped.
+
+- **Decision.** A review record moves from local (index-only) state into the
+  reviewed item's frontmatter: one item appended to a `reviews` list,
+  `{date, reviewer, outcome, feedback}`, written in the same compare-and-set
+  write as the status change it causes (`claim_entry(..., ops=[Append(...)])`,
+  the precedent of the task protocol's `status_change_log`). Every read of an
+  item's reviews (`context-for-item`, `review-queue`'s `rework_count`) is derived
+  from the files and rebuilt by `index sync`. A change set carries the append as
+  an ordinary file edit.
+- **Existing index-only reviews** are written into items only by an explicit
+  export command (`pyrite sw reviews export`, working name), and are read as a
+  fallback, labelled as coming from the index, until 0.29.
+- **Out of scope:** core QA reviews (`ReviewService`, REST `/api/reviews`) on
+  the same table; they get their own issue under the same principle.
+- **Updates:** derived-state map invariant 7 (reviews leave the list of
+  state rows); `INDEX_ONLY_STATE` in `pyrite/storage/errors.py` once built.

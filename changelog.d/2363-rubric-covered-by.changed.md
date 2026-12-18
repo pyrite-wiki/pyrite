@@ -1,0 +1,1 @@
+A type may retire a system rubric item with `covered_by` and a later layer's item with the same text replaces the earlier one, in `qa validate` of a whole KB and of one entry. software-kb retires the tag item for `work_log` and the outgoing-links item for `adr`, so `sw log` entries and ADRs reached only by backlinks are no longer warned about.

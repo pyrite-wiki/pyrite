@@ -177,6 +177,16 @@ UPDATE_SURFACES = ("cli.update", "mcp.kb_update", "rest.put", "rest.patch")
 EDIT_WORDS = ("edit", "written", "not edited")
 
 
+#: Unparseable shapes (#777, maintainer decision 2026-10-23) moved from
+#: VALIDATION_FAILED to ENTRY_UNREADABLE; loadable unmodellable shapes
+#: (tagged-key, complex-key) keep VALIDATION_FAILED.
+UNREADABLE_SHAPES = frozenset({"duplicate-key", "non-mapping-root"})
+
+
+def _expected_code(shape: str) -> str:
+    return "ENTRY_UNREADABLE" if shape in UNREADABLE_SHAPES else "VALIDATION_FAILED"
+
+
 @pytest.mark.parametrize("surface", sorted(SURFACES))
 @pytest.mark.parametrize("shape", sorted(SHAPES))
 def test_an_unmodellable_file_answers_validation_failed_with_reason_and_line(
@@ -188,7 +198,7 @@ def test_an_unmodellable_file_answers_validation_failed_with_reason_and_line(
 
     code, message = SURFACES[surface](config)
 
-    assert code == "VALIDATION_FAILED", (code, message)
+    assert code == _expected_code(shape), (code, message)
     assert words in message, message
     assert f"line {line}" in message, message
     assert path.read_bytes() == before
@@ -199,7 +209,7 @@ def test_an_unmodellable_file_answers_validation_failed_with_reason_and_line(
 def test_a_refused_read_does_not_talk_about_editing(tmp_path: Path, shape: str, surface: str):
     config, _path = _build(tmp_path, SHAPES[shape][0])
     code, message = SURFACES[surface](config)
-    assert code == "VALIDATION_FAILED", (code, message)
+    assert code == _expected_code(shape), (code, message)
     assert not any(word in message for word in EDIT_WORDS), message
 
 

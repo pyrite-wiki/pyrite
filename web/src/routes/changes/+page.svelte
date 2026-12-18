@@ -47,7 +47,7 @@
 			const result = await api.publishChanges(selectedKb, publishSummary || undefined);
 			if (result.success) {
 				const msg = result.entries_published > 0
-					? `Published ${result.entries_published} change${result.entries_published === 1 ? '' : 's'}${result.push_error ? ' (push failed: ' + result.push_error + ')' : ''}`
+					? `Published ${result.entries_published} change${result.entries_published === 1 ? '' : 's'}${result.push_error ? '. Not pushed: ' + result.push_error : ''}`
 					: 'Nothing to publish';
 				publishResult = { ok: true, message: msg };
 				showPublishDialog = false;

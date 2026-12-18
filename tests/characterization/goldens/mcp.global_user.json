@@ -663,7 +663,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+        "file_path": "notes/no-default-role-note.md",
         "id": "no-default-role-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -710,7 +710,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+        "file_path": "notes/readable-note.md",
         "id": "readable-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -1015,10 +1015,13 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+      "file_path": "notes/no-default-role-note.md",
       "id": "no-default-role-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1059,10 +1062,13 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1082,6 +1088,18 @@
       "title": "Readable note",
       "updated_at": "<TIMESTAMP>"
     }
+  },
+  "kb_index_job_status | global_user | missing-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | global_user | no-default-role-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | global_user | private-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | global_user | readable-kb": {
+    "jobs": []
   },
   "kb_index_sync | global_user | missing-kb": {
     "did_you_mean": [],
@@ -1338,6 +1356,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -1378,8 +1398,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -1713,6 +1733,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -1753,8 +1775,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -2156,7 +2178,11 @@
         "id": "no-default-role-note",
         "kb_name": "no-default-role-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_recent | global_user | private-kb": {
     "did_you_mean": [],
@@ -2173,7 +2199,11 @@
         "id": "readable-note",
         "kb_name": "readable-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_schema | global_user | missing-kb": {
     "did_you_mean": [],
@@ -2210,6 +2240,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -2250,8 +2282,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",
@@ -2531,6 +2563,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -2571,8 +2605,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",
@@ -4015,6 +4049,32 @@
     "count": "<ENUMERATION_CONTENT>",
     "tasks": []
   },
+  "task_park | global_user | missing-kb": {
+    "did_you_mean": [],
+    "error": "KB 'missing-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_park | global_user | no-default-role-kb": {
+    "error": "Insufficient permissions on KB 'no-default-role-kb': requires 'write' tier",
+    "error_code": "FORBIDDEN",
+    "retryable": false
+  },
+  "task_park | global_user | private-kb": {
+    "did_you_mean": [],
+    "error": "KB 'private-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_park | global_user | readable-kb": {
+    "error": "Insufficient permissions on KB 'readable-kb': requires 'write' tier",
+    "error_code": "FORBIDDEN",
+    "retryable": false
+  },
   "task_start | global_user | missing-kb": {
     "did_you_mean": [],
     "error": "KB 'missing-kb' not found",
@@ -4091,6 +4151,32 @@
   "task_subtree | global_user | readable-kb": {
     "error": "Task 'characterization-placeholder-id-task_subtree-global_user-readable-kb' not found",
     "error_code": "NOT_FOUND",
+    "retryable": false
+  },
+  "task_unpark | global_user | missing-kb": {
+    "did_you_mean": [],
+    "error": "KB 'missing-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_unpark | global_user | no-default-role-kb": {
+    "error": "Insufficient permissions on KB 'no-default-role-kb': requires 'write' tier",
+    "error_code": "FORBIDDEN",
+    "retryable": false
+  },
+  "task_unpark | global_user | private-kb": {
+    "did_you_mean": [],
+    "error": "KB 'private-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_unpark | global_user | readable-kb": {
+    "error": "Insufficient permissions on KB 'readable-kb': requires 'write' tier",
+    "error_code": "FORBIDDEN",
     "retryable": false
   },
   "task_update | global_user | missing-kb": {

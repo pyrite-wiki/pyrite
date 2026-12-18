@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { render, cleanup, waitFor } from '@testing-library/svelte';
-vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), beforeNavigate: vi.fn(), afterNavigate: vi.fn() }));
 // jsdom has no Web Animations API; transition timing is outside this regression.
 vi.mock('svelte/transition', () => ({ fade: () => ({ duration: 0 }) }));
 vi.mock('$app/state', async () => {
@@ -70,5 +70,29 @@ describe('layout KB loading follows the readable session', () => {
   it.each([false,true])('loads when anonymous access is allowed (auth enabled=%s)', async enabled => {
     vi.mocked(api.getAuthConfig).mockResolvedValue({ ...config, enabled, anonymous_tier: 'read' });
     render(LayoutHarness); await waitFor(() => expect(api.listKBs).toHaveBeenCalledTimes(1));
+  });
+});
+describe('layout redirects to /login when the session ends (#2149)', () => {
+  it('navigates once when a 401 clears the signed-in user', async () => {
+    vi.mocked(api.getMe).mockResolvedValue(alice); render(LayoutHarness);
+    await waitFor(() => expect(authStore.isAuthenticated).toBe(true));
+    expect(goto).not.toHaveBeenCalled();
+    authStore.handleUnauthorized();
+    await waitFor(() => expect(goto).toHaveBeenCalledWith('/login'));
+    await Promise.resolve(); expect(goto).toHaveBeenCalledTimes(1);
+  });
+  it('does not navigate on an auth route or while loading', async () => {
+    route('/login'); render(LayoutHarness);
+    expect(goto).not.toHaveBeenCalled();
+    await waitFor(() => expect(authStore.loading).toBe(false));
+    authStore.handleUnauthorized(); await Promise.resolve();
+    expect(goto).not.toHaveBeenCalled();
+  });
+  it('does not navigate when anonymous readers are admitted', async () => {
+    vi.mocked(api.getAuthConfig).mockResolvedValue({ ...config, anonymous_tier: 'read' });
+    vi.mocked(api.getMe).mockResolvedValue(alice); render(LayoutHarness);
+    await waitFor(() => expect(authStore.isAuthenticated).toBe(true));
+    authStore.handleUnauthorized(); await Promise.resolve();
+    expect(goto).not.toHaveBeenCalled();
   });
 });

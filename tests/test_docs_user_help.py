@@ -31,7 +31,9 @@ def test_every_documented_curl_call_runs_against_real_app(make_client):
     _seed(config, db)
     page = (ROOT / "docs/rest-api.md").read_text(encoding="utf-8")
     calls = re.findall(r"^curl .+$", page, re.M)
-    assert len(calls) == 5
+    assert (
+        len(calls) == 7
+    )  # the Bearer example joined the key examples (#1754); the PATCH content_hash example (#1985)
     for line in calls:
         tokens = shlex.split(line)[1:]
         method, headers, body, url = "GET", {}, None, None
@@ -87,7 +89,7 @@ def test_shortname_and_missing_yaml_diagnostics(cli_world):
     path.write_text("---\ntitle: [broken\n---\n", encoding="utf-8")
     result = world.cli("get", "hello", "-k", "test-kb")
     assert result.exit_code == 1
-    assert json.loads(result.stdout)["error_code"] == "NOT_FOUND"
+    assert json.loads(result.stdout)["error_code"] == "ENTRY_UNREADABLE"
     world.config.knowledge_bases[0].shortname = "short"
     from pyrite.config import save_config
 

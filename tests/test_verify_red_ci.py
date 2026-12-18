@@ -58,9 +58,11 @@ class TestTestSide:
         ("path", "test_side"),
         [
             ("tests/test_x.py", True),
+            ("tests/conftest.py", True),
             ("tests/unit/helpers.py", True),
             ("tests/fixtures/data.json", True),
-            ("conftest.py", True),
+            ("conftest.py", False),
+            ("pkg/conftest.py", False),
             ("extensions/social/tests/test_plugin.py", True),
             ("extensions/social/tests/conftest.py", True),
             ("pyrite/services/kb_service.py", False),
@@ -661,6 +663,43 @@ def test_a_conftest_that_needs_the_fix_is_no_claim_not_a_crash(repo: Path, tmp_p
     assert "the without run recorded no test" in result.stderr
 
 
+def test_a_fix_in_the_root_conftest_is_judged_as_code(repo: Path, tmp_path: Path) -> None:
+    # #1814: a PR whose only non-test change is the repo-root conftest.py must
+    # revert that conftest for the run without the fix so its new test is judged.
+    (repo / "conftest.py").write_text("import os\n")
+    commit_all(repo, "base: root conftest")
+    git(repo, "branch", "-f", "dev", "HEAD")
+    (repo / "conftest.py").write_text('import os\n\nos.environ["ROOT_GUARD"] = "active"\n')
+    (repo / "tests" / "test_root_conftest.py").write_text(
+        'import os\n\n\ndef test_root_guard():\n    assert os.environ.get("ROOT_GUARD") == "active"\n'
+    )
+    commit_all(repo, "fix: enable root conftest guard")
+    result, summary = run_vr(repo, tmp_path)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "verify-red: 1 red · 0 import-only · 0 unexpected pass · 0 n/a" in summary, summary
+
+
+def test_a_root_conftest_fix_alongside_other_code_is_reverted_without_the_fix(
+    repo: Path, tmp_path: Path
+) -> None:
+    # #1814: even when another non-test file changes, root conftest.py must not
+    # be overlaid as test-side or tests of the conftest read as unexpected pass.
+    (repo / "conftest.py").write_text("import os\n")
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "helper.py").write_text("VERSION = 1\n")
+    commit_all(repo, "base: root conftest and script")
+    git(repo, "branch", "-f", "dev", "HEAD")
+    (repo / "conftest.py").write_text('import os\n\nos.environ["ROOT_GUARD"] = "active"\n')
+    (repo / "scripts" / "helper.py").write_text("VERSION = 2\n")
+    (repo / "tests" / "test_root_conftest.py").write_text(
+        'import os\n\n\ndef test_root_guard():\n    assert os.environ.get("ROOT_GUARD") == "active"\n'
+    )
+    commit_all(repo, "fix: enable root conftest guard")
+    result, summary = run_vr(repo, tmp_path)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "verify-red: 1 red · 0 import-only · 0 unexpected pass · 0 n/a" in summary, summary
+
+
 def test_a_test_only_pr_with_a_fragment_kb_and_docs_is_nothing_to_verify(
     repo: Path, tmp_path: Path
 ) -> None:
@@ -691,7 +730,7 @@ def test_a_test_only_pr_with_a_fragment_kb_and_docs_is_nothing_to_verify(
             "tests-only change: 2 test-side files, 0 inert files, no fix to grade against",
         ),
         (
-            ("conftest.py",),
+            ("tests/conftest.py",),
             "tests-only change: 1 test-side file, 0 inert files, no fix to grade against",
         ),
         (
@@ -1165,11 +1204,34 @@ class TestTheVerifyRedJob:
         assert upload["with"]["name"] == "test-evidence"
         assert upload["with"]["path"] == "test-evidence.json"
 
-    def test_it_waits_for_diff_coverage_but_not_for_success(self, ci):
+    def test_it_needs_only_changes_so_its_evidence_arrives_before_gate(self, ci):
+        # #2420 T1: it used to wait for the shards and shard-report only to copy
+        # diff-cover's advisory number into its evidence, so its 17 s of work
+        # reported ~100 s after `gate`. Diff coverage stays in shard-report's
+        # summary and its `diff-cover` artifact; verify-red reads nothing the
+        # shards make.
         job = ci["jobs"]["verify-red"]
-        assert "test" in job["needs"]
-        assert "!cancelled()" in job["if"], "a red suite must not hide the evidence"
-        assert "--diff-cover-json" in _runs(job)
+        assert job["needs"] == ["changes"]
+        assert "needs.test" not in job["if"] and "needs.shard-report" not in job["if"]
+        assert "!cancelled()" in job["if"]
+        assert "--diff-cover-json" not in _runs(job)
+        downloads = [s for s in job["steps"] if "download-artifact" in str(s.get("uses", ""))]
+        assert not downloads, "an artifact from another job would make it wait for that job"
+
+    def test_diff_coverage_is_kept_as_long_as_the_evidence(self, ci):
+        # It left test-evidence.json (above); the measurement must not be lost.
+        evidence = next(
+            s
+            for s in ci["jobs"]["verify-red"]["steps"]
+            if s.get("with", {}).get("name") == "test-evidence"
+        )
+        diff_cover = next(
+            s
+            for s in ci["jobs"]["shard-report"]["steps"]
+            if "upload-artifact" in str(s.get("uses", ""))
+            and s.get("with", {}).get("name") == "diff-cover"
+        )
+        assert diff_cover["with"]["retention-days"] >= evidence["with"]["retention-days"]
 
 
 class TestDiffCoverage:
@@ -1194,9 +1256,11 @@ class TestDiffCoverage:
         # runs diff-cover over the three files.
         steps = ci["jobs"]["shard-report"]["steps"]
         step = next(s for s in steps if "diff-cover coverage" in s.get("run", ""))
+        checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout"))
+        depth = checkout["with"]["fetch-depth"]
         assert "--fail-under=80" in step["run"]
-        assert "--compare-branch" in step["run"]
-        assert "github.event.pull_request.base.sha" in step["run"]
+        assert '--compare-branch="HEAD^1"' in step["run"]
+        assert depth == 0 or depth >= 2
         assert step.get("continue-on-error") is True
         assert "GITHUB_STEP_SUMMARY" in step["run"]
 

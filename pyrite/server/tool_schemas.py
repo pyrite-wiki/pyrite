@@ -16,7 +16,9 @@ deployment whose ceiling is 20,000 has been misled by its own tool schema.
 import copy
 from typing import Any
 
+from ..arguments import QA_SEVERITY, SEARCH_LIMIT, SEARCH_OFFSET
 from ..models.task import TASK_STATUSES
+from ..services.body_bounds import MARKER_SCHEMAS
 from ..services.search_service import HOW_TO_READ_MATCH
 
 
@@ -50,7 +52,7 @@ READ_TOOLS = {
         "inputSchema": {"type": "object", "properties": {}, "required": []},
     },
     "kb_search": {
-        "description": 'Full-text search across knowledge bases. Supports FTS5 query syntax (AND, OR, NOT, phrases in quotes). Returns entries with snippets ranked by relevance. Filters (entry_type, tags, date_from/date_to, fips, state, status) apply in every mode, on every search leg -- keyword, semantic and hybrid alike -- so a filtered result never contains an entry the filter excluded. When a leg cannot honour a filter it is dropped rather than returning unfiltered rows, and the response carries a "warnings" array naming it; no "warnings" key means every filter was applied on every leg (the key is absent, never null -- test for its presence). Every response says what its page is worth: "match" (strong, weak or none) with "match_basis", the reason in words; "legs_run", the search legs that ran (a hybrid search with only "keyword" there was a keyword search, and "warnings" says why); "searched", the entry parts the legs that ran read ([] when none ran; a semantic-only search lists "body_prefix" with "body_prefix_chars": only the start of a body is embedded; tags and field values are not indexed, so a miss on one is not an absence; the contract is item 11 in the docstring of SearchService.search); "keyword_match" (all_terms, some_terms, none) when a keyword leg ran; and "similarity" (cosine, the same on every backend) on each result the vector leg returned. '
+        "description": 'Full-text search across knowledge bases. Supports FTS5 query syntax (AND, OR, NOT, phrases in quotes). Keyword search reads entry titles and bodies only; tags and field values are not searched, so use the `tag` filter for tags. Returns entries with snippets ranked by relevance. Filters (entry_type, tags, date_from/date_to, fips, state, status) apply in every mode, on every search leg -- keyword, semantic and hybrid alike -- so a filtered result never contains an entry the filter excluded. When a leg cannot honour a filter it is dropped rather than returning unfiltered rows, and the response carries a "warnings" array naming it; no "warnings" key means every filter was applied on every leg (the key is absent, never null -- test for its presence). Every response says what its page is worth: "match" (strong, weak or none) with "match_basis", the reason in words; "legs_run", the search legs that ran (a hybrid search with only "keyword" there was a keyword search, and "warnings" says why); "searched", the entry parts the legs that ran read ([] when none ran; a semantic-only search lists "body_prefix" with "body_prefix_chars": only the start of a body is embedded; with "body_truncated_by_model" (true, and present only when true) when the embedding model token window cut the body of a returned entry before that many characters -- the flag is derived at response time from each returned entry as it reads now, so it is true only of the entries returned, and its absence claims nothing either way; tags and field values are not indexed, so a miss on one is not an absence; the contract is item 11 in the docstring of SearchService.search); "keyword_match" (all_terms, some_terms, none) when a keyword leg ran; and "similarity" (cosine, the same on every backend) on each result the vector leg returned. '
         + HOW_TO_READ_MATCH
         + ' "none" is only said when the search ran as asked: if the semantic leg did not run the verdict is weak at worst. The results are returned whatever the verdict, and the verdict is the same on every page. The full contract is stated once, in the docstring of SearchService.search: "what a search response owes its caller". Auto-quote rule: special-char tokens (hyphens, dots, colons) are auto-quoted ONLY when the query has no AND/OR/NOT operator and no existing quote. Once you use an operator or a phrase quote, quote special-char tokens yourself (e.g. \'"family separation" "cross-link"\') or the query can fail with error_code QUERY_SYNTAX (deterministic, not retryable).',
         "inputSchema": {
@@ -83,11 +85,13 @@ READ_TOOLS = {
                 },
                 "limit": {
                     "type": "integer",
+                    **SEARCH_LIMIT.json_schema("mcp"),
                     "description": "Maximum results to return (default 20)",
                 },
                 "offset": {
                     "type": "integer",
-                    "description": "Pagination offset (default 0)",
+                    **SEARCH_OFFSET.json_schema("mcp"),
+                    "description": 'Pagination offset (default 0). The response\'s "has_more" says whether the page was full, so another may follow.',
                 },
                 "mode": {
                     "type": "string",
@@ -124,7 +128,7 @@ READ_TOOLS = {
         },
     },
     "kb_get": {
-        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size.",
+        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read. A field the file writes holds the file's own value; `derived` maps each key the file lacks or spells differently to Pyrite's reading of it (a type default, a scalar read as a list, `priority: high` read as 7). The fields still include keys the file lacks (defaults, index times) until 0.27.2, which removes them: read those from `derived`. `kb_update` ignores `derived`.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -134,12 +138,12 @@ READ_TOOLS = {
                 },
                 "kb_name": {
                     "type": "string",
-                    "description": "KB name (optional - searches all KBs if not provided)",
+                    "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
                 },
                 "fields": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+                    "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
                 },
                 "body_offset": {
                     "type": "integer",
@@ -154,7 +158,10 @@ READ_TOOLS = {
         },
     },
     "kb_timeline": {
-        "description": "Get timeline events within a date range, optionally filtered by importance.",
+        "description": (
+            "Get dated timeline entries, optionally filtered by date range and importance. "
+            "Each row includes its entry_type and effective status."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -294,6 +301,7 @@ READ_TOOLS = {
                 },
                 "recent_limit": {
                     "type": "integer",
+                    "minimum": 0,
                     "description": "Number of recent entries to include (default 5)",
                 },
                 "detail": {
@@ -330,7 +338,7 @@ READ_TOOLS = {
                 },
                 "severity": {
                     "type": "string",
-                    "enum": ["error", "warning", "info"],
+                    **QA_SEVERITY.json_schema("mcp"),
                     "description": "Minimum severity to include (default: warning)",
                 },
                 "limit": {
@@ -342,7 +350,7 @@ READ_TOOLS = {
         },
     },
     "kb_batch_read": {
-        "description": "Fetch multiple entries in one call. Faster than sequential kb_get when you need 2+ entries. Returns found entries and lists any IDs not found. Max 50 entries per call. Bodies over {body_chunk_default} chars are auto-truncated, and the whole response carries at most {body_response_budget} body chars: bodies are filled in request order, so entries past the budget come back with an empty body plus body_truncated and their true body_length — read them with kb_read_body.",
+        "description": "Fetch multiple entries in one call. Faster than sequential kb_get when you need 2+ entries. Returns found entries and lists any IDs not found (`not_found`) or unreadable (`unreadable`). Max 50 entries per call. Bodies over {body_chunk_default} chars are auto-truncated, and the whole response carries at most {body_response_budget} body chars: bodies are filled in request order, so entries past the budget come back with an empty body plus body_truncated and their true body_length — read them with kb_read_body.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -387,7 +395,7 @@ READ_TOOLS = {
                 },
                 "kb_name": {
                     "type": "string",
-                    "description": "KB name (optional - searches all KBs if not provided)",
+                    "description": "KB name. Optional when one readable KB holds the id; an id held by more than one readable KB is refused as AMBIGUOUS, with the KBs in candidate_kbs: name one of them",
                 },
                 "body_offset": {
                     "type": "integer",
@@ -437,13 +445,30 @@ READ_TOOLS = {
         },
     },
     "kb_recent": {
-        "description": "Get recently changed entries. Use to see what's new or changed in a KB. Thin wrapper over list-entries sorted by updated_at desc.",
+        "description": (
+            "Get recently changed entries, newest first, with list pagination. "
+            "`since` bounds updated_at (inclusive) before `limit` applies: the answer "
+            "holds up to `limit` entries updated at or after it, `has_more` says whether "
+            "more of them exist, and `offset` fetches the next page. Deleted entries are "
+            "not reported. `updated_at` is the time Pyrite last indexed the entry until "
+            "#670 lands."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "kb_name": {"type": "string", "description": "KB to query (optional)"},
                 "entry_type": {"type": "string", "description": "Filter by entry type"},
-                "limit": {"type": "integer", "description": "Max entries to return (default 20)"},
+                "limit": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 200,
+                    "description": "Max entries to return (default 20, max 200)",
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Pagination offset into the entries matching the filters (default 0)",
+                },
                 "since": {
                     "type": "string",
                     "description": (
@@ -584,13 +609,21 @@ READ_TOOLS = {
         },
     },
     "kb_index_job_status": {
-        "description": "Check status of a background index job. Omit job_id to list active jobs.",
+        "description": (
+            "Check status of a background index job. Omit job_id to list active jobs. "
+            "Scoped callers see only jobs for KBs they can read; whole-index and "
+            "unreadable-KB jobs are withheld and return NOT_FOUND if requested by job_id."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "job_id": {
                     "type": "string",
-                    "description": "Job ID to check (optional - lists active jobs if not provided)",
+                    "description": (
+                        "Job ID to check (optional; omit to list active jobs. Scoped callers see "
+                        "only jobs for KBs they can read; whole-index and unreadable-KB jobs are "
+                        "withheld and return NOT_FOUND)."
+                    ),
                 }
             },
             "required": [],
@@ -635,6 +668,13 @@ READ_TOOLS = {
                     "dependencies resolved, no children; highest priority first, then oldest. "
                     "Adds `counts` (per reason) and `excluded` (each open task left out, with "
                     "its reason).",
+                },
+                "parked": {
+                    "type": "boolean",
+                    "description": "true: only parked tasks (parked_awaiting or retest_after "
+                    "set, due rechecks and person parks included); false: only unparked ones. "
+                    "Rows gain park_kind, retest_after and park_state "
+                    "(none/parked/due/person).",
                 },
                 "fields": {
                     "type": "array",
@@ -781,6 +821,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {"type": "string", "description": "Target KB name"},
                 "entry_type": {
                     "type": "string",
@@ -841,6 +882,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {"type": "string", "description": "Target KB name"},
                 "entries": {
                     "type": "array",
@@ -884,10 +926,11 @@ WRITE_TOOLS = {
         },
     },
     "kb_update": {
-        "description": "Update an existing entry. Only provided fields are updated; a field the entry type does not declare is stored as a custom field, as the CLI and REST do. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, index columns, nulls) are not written and are listed in the result's `ignored`. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
+        "description": "Update an existing entry. Only provided fields are updated; a field the entry type does not declare is stored as a custom field, as the CLI and REST do. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, `derived`, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "entry_id": {"type": "string", "description": "Entry ID to update"},
                 "kb_name": {"type": "string", "description": "KB containing the entry"},
                 "title": {"type": "string", "description": "New title"},
@@ -914,6 +957,10 @@ WRITE_TOOLS = {
                 "date": {"type": "string", "description": "Date (YYYY-MM-DD)"},
                 "location": {"type": "string", "description": "Location/venue"},
                 "summary": {"type": "string", "description": "Short summary or subtitle"},
+                "content_hash": {
+                    "type": "string",
+                    "description": "Refuse if the file changed since this hash was read",
+                },
                 "append": {
                     "type": "object",
                     "description": 'Add one item to a list field without sending the list: {field: item}; a list value appends each item. Links: {"links": {"target": "id", "relation": "related_to"}}. The other items keep their bytes.',
@@ -945,6 +992,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "entry_id": {"type": "string", "description": "Entry ID to delete"},
                 "kb_name": {"type": "string", "description": "KB name"},
             },
@@ -956,6 +1004,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "source_id": {
                     "type": "string",
                     "description": "Source entry ID",
@@ -994,6 +1043,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {"type": "string", "description": "KB name"},
                 "title": {"type": "string", "description": "Task title"},
                 "parent": {"type": "string", "description": "Parent task entry ID"},
@@ -1056,6 +1106,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "status": {
@@ -1082,6 +1133,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "assignee": {
@@ -1103,11 +1155,76 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "assignee": {
                     "type": "string",
                     "description": "Who starts the task: over a signed-in session it must be you (leave it out; any other value is refused); required with no signed-in user (e.g. agent:claude-code-7a3f)",
+                },
+            },
+            "required": ["task_id", "kb_name"],
+        },
+    },
+    "task_park": {
+        "description": (
+            "Park a task: what it waits on (reason), who must act (kind: person keeps it from "
+            "agents; external, the default, gives it back on its date) and when to recheck "
+            "(retest_after, YYYY-MM-DD). One write; a new park replaces the old one; the status "
+            "does not change. A task another caller holds is refused unless you hold it or pass "
+            "the operator override; a done or cancelled task is not parked. task_list dispatchable leaves it out until the date, then lists it "
+            "with recheck: true (or under due_rechecks when it is not open)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **MARKER_SCHEMAS,
+                "task_id": {"type": "string", "description": "Task entry ID"},
+                "kb_name": {"type": "string", "description": "KB name"},
+                "reason": {"type": "string", "description": "What the task waits on"},
+                "kind": {
+                    "type": "string",
+                    "enum": ["person", "external"],
+                    "description": "person: a person must act, never handed back to agents; "
+                    "external (default): the world, back to agents on retest_after",
+                },
+                "retest_after": {
+                    "type": "string",
+                    "format": "date",
+                    "description": "YYYY-MM-DD: from this date an external park is due",
+                },
+                "by": {
+                    "type": "string",
+                    "description": "Who is acting: over a signed-in session it must be you (leave it out); with no signed-in user, the task's holder. A task another caller holds is refused (the holder rule task_finish follows); a task no one holds may be acted on by anyone",
+                },
+                "operator_override": {
+                    "type": "boolean",
+                    "description": "As the operator, act on a task you do not hold (the explicit override task_finish has); refused for anyone else",
+                },
+            },
+            "required": ["task_id", "kb_name", "reason"],
+        },
+    },
+    "task_unpark": {
+        "description": (
+            "Unpark a task: remove parked_awaiting, park_kind and retest_after (the keys, never "
+            "an empty value) in one write. The status does not change; a task that is not parked "
+            "is left as it is (removed: []). A task another caller holds is refused unless you "
+            "hold it or pass the operator override."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                **MARKER_SCHEMAS,
+                "task_id": {"type": "string", "description": "Task entry ID"},
+                "kb_name": {"type": "string", "description": "KB name"},
+                "by": {
+                    "type": "string",
+                    "description": "Who is acting: over a signed-in session it must be you (leave it out); with no signed-in user, the task's holder. A task another caller holds is refused (the holder rule task_finish follows); a task no one holds may be acted on by anyone",
+                },
+                "operator_override": {
+                    "type": "boolean",
+                    "description": "As the operator, act on a task you do not hold (the explicit override task_finish has); refused for anyone else",
                 },
             },
             "required": ["task_id", "kb_name"],
@@ -1124,6 +1241,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "walk": {
@@ -1151,6 +1269,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "parent_id": {"type": "string", "description": "Parent task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "children": {
@@ -1179,6 +1298,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "task_id": {"type": "string", "description": "Task entry ID"},
                 "kb_name": {"type": "string", "description": "KB name"},
                 "message": {"type": "string", "description": "Checkpoint message"},
@@ -1202,6 +1322,7 @@ WRITE_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {
                     "type": "string",
                     "description": "KB to assess",
@@ -1240,6 +1361,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb_name": {
                     "type": "string",
                     "description": "Sync specific KB (optional - syncs all if not provided)",
@@ -1270,6 +1392,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "action": {
                     "type": "string",
                     "enum": [
@@ -1304,6 +1427,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb": {
                     "type": "string",
                     "description": "Knowledge base name",
@@ -1315,7 +1439,7 @@ ADMIN_TOOLS = {
                 "paths": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Specific file paths to commit (commits all changes if omitted)",
+                    "description": "KB-relative names to commit, each with everything under it (every change of the KB if omitted). Names are literal, not patterns: '*.md' names a file called '*.md'. An absolute name, or one that leaves the KB, refuses the call (OUTSIDE_KB_ROOT). A change left out comes back in 'skipped' with its reason.",
                 },
                 "sign_off": {
                     "type": "boolean",
@@ -1330,6 +1454,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "kb": {
                     "type": "string",
                     "description": "Knowledge base name",
@@ -1352,6 +1477,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name for the new KB"},
                 "path": {"type": "string", "description": "Filesystem path to the KB directory"},
                 "kb_type": {"type": "string", "description": "KB type (default: generic)"},
@@ -1365,6 +1491,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to remove"},
             },
             "required": ["name"],
@@ -1375,6 +1502,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to reindex"},
             },
             "required": ["name"],
@@ -1385,6 +1513,7 @@ ADMIN_TOOLS = {
         "inputSchema": {
             "type": "object",
             "properties": {
+                **MARKER_SCHEMAS,
                 "name": {"type": "string", "description": "Name of the KB to check"},
             },
             "required": ["name"],

@@ -7,6 +7,7 @@ must not decide for themselves whether the report is healthy.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 
@@ -86,26 +87,41 @@ def health_verdict(health: dict[str, Any]) -> dict[str, Any]:
     return {"status": status, "is_unhealthy": is_unhealthy, "has_warning": has_warning}
 
 
-def network_shape(result: dict[str, Any]) -> dict[str, Any]:
+def network_shape(result: dict[str, Any], roots: Iterable[Any] = ()) -> dict[str, Any]:
     """What a network caller (REST, MCP) gets of a reconcile or health
     result's could-not-reach keys: the one place that decides it (#1546).
 
-    ``unreadable_folders`` becomes a count, never a path (the maintainer's
-    2026-11-17 decision for #1552's ``unlisted_entry_files``, followed here
-    as the default); the local CLI names each folder. ``unreadable_files``
-    on a reconcile result is the local CLI's (each file is also under its
-    ``malformed``, and the exit code counts it), so it is not carried. To give
-    network callers rows instead, change only this function.
+    Folders and files the reconcile could not read become counts. The
+    local CLI names them, and its ``malformed`` rows also include the unreadable
+    files. Drop those specific rows from the network result so reindex
+    reports unreadable files by count only.
 
     A ``confirm`` block (``index sync --confirm``, #1691) is shaped the same
     way, row by row (``_network_confirm_row``): a file the walk does not index
     is not described, the files claiming a duplicate id are not listed, and
     a file that could not be read is not named. The local CLI keeps the rows
     whole.
+
+    The ``skipped`` and ``malformed`` rows name their file by its path inside
+    its KB (``kb_files.location_for_caller``, measured against ``roots``, the
+    KB roots the result covers): a file in none of them keeps no ``path``
+    (none to place it in). The rows hold no KB name (a sync of every KB pools them), so each
+    path is placed against the innermost root that holds it.
     """
     shaped = dict(result)
     shaped["unreadable_folders"] = len(result.get("unreadable_folders") or [])
-    shaped.pop("unreadable_files", None)
+    if "unreadable_files" in result:
+        unreadable_files = result["unreadable_files"]
+        shaped["unreadable_files"] = len(unreadable_files)
+        if unreadable_files and "malformed" in result:
+            unreadable_paths = {row["path"] for row in unreadable_files}
+            shaped["malformed"] = [
+                row for row in result["malformed"] if row["path"] not in unreadable_paths
+            ]
+    roots = list(roots)
+    for key in ("skipped", "malformed"):
+        if isinstance(shaped.get(key), list):
+            shaped[key] = [_placed_row(row, roots) for row in shaped[key]]
     if isinstance(result.get("confirm"), dict):
         block = result["confirm"]
         shaped["confirm"] = {
@@ -113,6 +129,21 @@ def network_shape(result: dict[str, Any]) -> dict[str, Any]:
             "entries": [_network_confirm_row(row) for row in block.get("entries", [])],
         }
     return shaped
+
+
+def _placed_row(row: Any, roots: list[Any]) -> Any:
+    """An index row's ``path`` placed by ``location_for_caller`` against the
+    innermost of ``roots`` that holds it (a KB nested in another's folder);
+    left out when none does."""
+    from ..utils.kb_files import location_for_caller, placed
+
+    if not isinstance(row, dict) or not row.get("path"):
+        return row
+    for root in sorted(roots, key=lambda r: len(str(r)), reverse=True):
+        location = location_for_caller(root, row["path"])
+        if location is not None:
+            return placed(dict(row), "path", location)
+    return placed(dict(row), "path", None)
 
 
 def _network_confirm_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -125,8 +156,7 @@ def _network_confirm_row(row: dict[str, Any]) -> dict[str, Any]:
       holds.
     - ``duplicate``: ``paths`` (every file claiming the id) is left out; the
       row keeps the indexed file's ``path``, which an entry read gives too.
-    - a ``malformed`` file that could not be read: its ``path`` is left out,
-      as ``unreadable_files`` is.
+    - a ``malformed`` file that could not be read: its ``path`` is left out.
 
     The status, ``confirmed`` and the counts do not change: a skipped row is
     never confirmed, and neither is a ``not_found`` one.

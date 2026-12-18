@@ -1344,6 +1344,9 @@ def test_task_service_update_task_changes_only_what_it_names(tmp_path: Path):
     _crlf_kept(after)
 
 
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
 def test_task_service_reset_task_changes_only_what_it_names(tmp_path: Path):
     from pyrite.services.task_service import TaskService
 
@@ -1354,7 +1357,11 @@ def test_task_service_reset_task_changes_only_what_it_names(tmp_path: Path):
     path = folder / "t1.md"
     before = _text(path)
     try:
-        TaskService(config, db).reset_task("t1", "tasks", reason="stale")
+        # Reset is the operator's command: the CLI binds the operator.
+        from pyrite.services.acting import OPERATOR, acting_as
+
+        with acting_as(OPERATOR):
+            TaskService(config, db).reset_task("t1", "tasks", reason="stale")
     finally:
         db.close()
     after = _text(path)
@@ -1406,42 +1413,6 @@ def test_task_service_migrate_relaxed_mode_changes_only_status_reason(tmp_path: 
     assert result["migrated"] >= 1, result
     assert "status_reason: pre-relaxed-mode" in after
     assert_only_these_keys_changed(before, after, ("status_reason", "updated_at"))
-    _crlf_kept(after)
-
-
-def test_task_service_unblock_dependents_changes_only_status(tmp_path: Path):
-    from pyrite.services.task_service import TaskService
-
-    text = TASK.replace("status: open", "status: blocked")
-    config, db, folder = _task_kb(tmp_path, {"t1.md": text, "t0.md": PARENT})
-    path = folder / "t1.md"
-    before = _text(path)
-    try:
-        unblocked = TaskService(config, db).unblock_dependents("t0", "tasks")
-    finally:
-        db.close()
-    after = _text(path)
-    assert [u["id"] for u in unblocked] == ["t1"], unblocked
-    assert "status: in_progress" in after
-    assert_only_these_keys_changed(before, after, ("status", "updated_at"))
-    _crlf_kept(after)
-
-
-def test_task_service_aggregate_evidence_changes_only_the_parents_evidence(tmp_path: Path):
-    from pyrite.services.task_service import TaskService
-
-    child = TASK.replace("dependencies: [t0]", "parent: t0\nevidence: [e1]")
-    config, db, folder = _task_kb(tmp_path, {"t1.md": child, "t0.md": PARENT})
-    path = folder / "t0.md"
-    before = _text(path)
-    try:
-        result = TaskService(config, db).aggregate_evidence_to_parent("t1", "tasks")
-    finally:
-        db.close()
-    after = _text(path)
-    assert result and result["evidence_added"] == 1, result
-    assert "e1" in after
-    assert_only_these_keys_changed(before, after, ("evidence", "updated_at"))
     _crlf_kept(after)
 
 

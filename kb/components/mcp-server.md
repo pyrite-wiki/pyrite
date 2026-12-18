@@ -17,9 +17,11 @@ Each server instance runs at a single tier, which determines which tools are ava
 
 | Tier | Access Level | Tools |
 |------|-------------|-------|
-| **read** | Safe for any agent | kb_list, kb_search, kb_get, kb_timeline, kb_backlinks, kb_tags, kb_stats, kb_schema, kb_orient, kb_batch_read, kb_list_entries, kb_recent, kb_qa_validate, kb_qa_status |
-| **write** | Trusted agents | read + kb_create, kb_bulk_create, kb_update, kb_delete, kb_link, kb_qa_assess |
-| **admin** | Full control | write + kb_index_sync, kb_manage, kb_commit, kb_push |
+| **read** | Safe for any agent | 29 core tools (`READ_TOOLS`) |
+| **write** | Trusted agents | read + 15 core tools (`WRITE_TOOLS`) |
+| **admin** | Full control | write + 8 core tools (`ADMIN_TOOLS`) |
+
+The counts above are the core registries in `pyrite/server/tool_schemas.py`; plugin tools are added on top.
 
 Tier is set at construction time via the `tier` parameter and validated against `VALID_TIERS`. Invalid tiers raise `ConfigError`.
 

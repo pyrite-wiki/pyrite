@@ -4,14 +4,13 @@ Uses shared fixtures and config patching.
 """
 
 import json
-import tempfile
-from pathlib import Path
-
 import pytest
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
 from pyrite.models import EventEntry
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
@@ -21,28 +20,20 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def link_env():
+def link_env(tmp_path):
     """Environment for link command tests."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
+    events_path = tmp_path / "events"
+    events_path.mkdir()
 
-        events_path = tmpdir / "events"
-        events_path.mkdir()
-
-        events_kb = KBConfig(
-            name="test-events",
-            path=events_path,
-            kb_type=KBType.EVENTS,
-        )
-
-        config = PyriteConfig(
-            knowledge_bases=[events_kb],
-            settings=Settings(index_path=db_path),
-        )
-
+    events_kb = KBConfig(
+        name="test-events",
+        path=events_path,
+        kb_type=KBType.EVENTS,
+    )
+    world = build_world(tmp_path, kbs=[events_kb], rest=False)
+    try:
         # Create sample event
-        repo = KBRepository(events_kb)
+        repo = KBRepository(world.config.knowledge_bases[0])
         event = EventEntry.create(
             date="2025-01-10",
             title="Test Event 0",
@@ -51,25 +42,15 @@ def link_env():
         )
         repo.save(event)
 
-        db = PyriteDB(db_path)
-        IndexManager(db, config).index_all()
-        db.close()
-
-        yield {"config": config, "tmpdir": tmpdir}
+        IndexManager(world.db, world.config).index_all()
+        yield {"config": world.config, "tmpdir": tmp_path, "world": world}
+    finally:
+        world.close()
 
 
 def _patch_config(env):
-    """Patch load_config to return test config."""
-    import contextlib
-    from unittest.mock import patch
-
-    @contextlib.contextmanager
-    def _multi_patch():
-        with patch("pyrite.cli.load_config", return_value=env["config"]):
-            with patch("pyrite.cli.context.load_config", return_value=env["config"]):
-                yield
-
-    return _multi_patch()
+    """Point CLI config loading at the real world on disk."""
+    return env["world"].pointed()
 
 
 @pytest.mark.cli

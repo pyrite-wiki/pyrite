@@ -34,7 +34,7 @@ from ..services.access_policy import (
     authorize_tier,
     is_operator,
     named_kb,
-    resolve_api_key_role,
+    resolve_api_key_role,  # noqa: F401  (re-exported: callers import it from here)
 )
 from ..services.block_service import BlockService
 from ..services.ephemeral_service import EphemeralKBService
@@ -79,6 +79,18 @@ def _anonymized_key_func(request: Request) -> str:
     not reversible to the original IP address.
     """
     return client_key(request)
+
+
+def principal_rate_key(request: Request) -> str:
+    """Rate-limit key per principal: a signed-in user's own budget,
+    whatever address the requests come from; any other caller (an API key,
+    the anonymous visitor, auth off) is keyed by its client network, as
+    ``_anonymized_key_func`` keys it. Read from what ``verify_api_key``
+    recorded, which runs before a route's handler (and its limit check)."""
+    auth_user = getattr(request.state, "auth_user", None)
+    if isinstance(auth_user, dict) and auth_user.get("id") is not None:
+        return f"user:{auth_user['id']}"
+    return _anonymized_key_func(request)
 
 
 # =============================================================================
@@ -157,7 +169,7 @@ def _landed(request: Request, config: PyriteConfig, db: PyriteDB) -> tuple[Pyrit
     takes `get_read_kb_service` instead (ADR-0044 §1).
     """
     state = request.state
-    target = getattr(state, "write_target", None)
+    target: tuple[PyriteConfig, PyriteDB] | None = getattr(state, "write_target", None)
     if target is not None:
         return target
     if getattr(state, "landing_asked", False) or request.method not in _WRITE_METHODS:
@@ -566,68 +578,75 @@ async def verify_api_key(
     config: PyriteConfig = Depends(get_config),
     db: PyriteDB = Depends(get_db),
 ):
-    """Verify API key, session cookie, or anonymous tier. Stores role in request.state.
+    """Resolve the caller and store its role in ``request.state``.
 
-    Checks in order:
-    1. X-API-Key header / api_key query param (existing behaviour)
-    2. Session cookie (web UI auth)
-    3. Anonymous tier (configurable public access)
-    4. No auth configured → admin (backwards-compatible)
+    The credential is decided by the one resolver every surface asks
+    (``server/credentials.py``, #1754): an API key (``Authorization: Bearer``,
+    ``X-API-Key`` or ``?api_key``) or a session (Bearer, or the
+    ``pyrite_session`` cookie). Then:
+
+    1. a credential that verifies -> its principal;
+    2. a credential that is presented and does not verify -> 401, whatever
+       ``anonymous_tier`` says (only "no credential" is the anonymous
+       visitor, ADR-0043 §2). When it was the session cookie, the 401 also
+       clears it: it is ``httponly``, so the web client cannot;
+    3. no credential, auth enabled with an ``anonymous_tier`` -> anonymous;
+    4. no credential, auth disabled and no keys -> admin (backwards-compatible,
+       decided by the resolver);
+    5. otherwise 401.
 
     This dependency is ``async``, so its body runs on the event-loop thread.
-    Everything here must therefore be non-blocking — the one synchronous DB
-    call (``AuthService.verify_session``) is offloaded with
-    ``run_in_threadpool`` below (#131 criterion 4). Calling it inline both
-    blocked the loop for the duration of the query and put event-loop DB work
-    in the same session as the threadpool handlers' — the second, distinct
-    exposure of the shared-session bug, specifically on the auth-enabled path.
+    Everything here must therefore be non-blocking -- a session lookup (the
+    one synchronous DB call) is offloaded with ``run_in_threadpool`` below
+    (#131 criterion 4). Calling it inline both blocked the loop for the
+    duration of the query and put event-loop DB work in the same session as
+    the threadpool handlers' -- the second, distinct exposure of the
+    shared-session bug, specifically on the auth-enabled path.
     """
-    # 1. API key (header or query param)
-    key = request.headers.get("X-API-Key") or request.query_params.get("api_key")
-    if key:
-        role = resolve_api_key_role(key, config)
-        if role is not None:
-            request.state.api_role = role
+    from starlette.concurrency import run_in_threadpool
+
+    from .credentials import (
+        Outcome,
+        needs_threadpool,
+        presented_credential,
+        refusal_headers,
+        resolve_credential,
+    )
+
+    presented = presented_credential(request, config, query_key=True)
+
+    def _resolve():
+        # `db` is this request's handle, so a session lookup on a worker
+        # thread uses this request's session -- nothing shared with a
+        # concurrent request.
+        policy = AccessPolicy(config, db)
+        return resolve_credential(request, config, policy, query_key=True, presented=presented)
+
+    if needs_threadpool(presented, config):
+        resolution = await run_in_threadpool(_resolve)
+    else:
+        resolution = _resolve()
+
+    if resolution.outcome is Outcome.VERIFIED:
+        ctx = resolution.principal
+        request.state.api_role = ctx["role"]
+        if ctx.get("user") is not None:
+            request.state.auth_user = ctx["user"]
+        return
+
+    if resolution.outcome is Outcome.NONE:
+        if config.settings.auth.enabled and config.settings.auth.anonymous_tier:
+            request.state.api_role = config.settings.auth.anonymous_tier
+            # Not an operator key: per-KB roles apply (a private KB is hidden).
+            request.state.anonymous = True
             return
 
-    # 2. Session cookie (when auth enabled)
-    if config.settings.auth.enabled:
-        token = request.cookies.get("pyrite_session")
-        if token:
-            from starlette.concurrency import run_in_threadpool
-
-            from ..services.auth_service import AuthService
-
-            def _verify() -> dict | None:
-                # Runs on a worker thread. `db` is this request's handle, so
-                # the lookup uses this request's session — no scope to open,
-                # and nothing shared with a concurrent request.
-                auth_service = AuthService(db, config.settings.auth)
-                return auth_service.verify_session(token)
-
-            user = await run_in_threadpool(_verify)
-            if user:
-                request.state.api_role = user["role"]
-                request.state.auth_user = user
-                return
-
-    # 3. Anonymous tier
-    if config.settings.auth.enabled and config.settings.auth.anonymous_tier:
-        request.state.api_role = config.settings.auth.anonymous_tier
-        # Not an operator key: per-KB roles apply (a private KB is hidden).
-        request.state.anonymous = True
-        return
-
-    # 4. No auth configured → admin (existing behavior)
-    if (
-        not config.settings.api_key
-        and not config.settings.api_keys
-        and not config.settings.auth.enabled
-    ):
-        request.state.api_role = "admin"
-        return
-
-    raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    # NONE without an anonymous tier, or presented and not verified (refused
+    # whatever the anonymous tier says). A failing cookie is also cleared:
+    # credentials.refusal_headers, the one copy of that rule.
+    raise HTTPException(
+        status_code=401, detail="Invalid or missing API key", headers=refusal_headers(resolution)
+    )
 
 
 def requires_tier(tier: str):
@@ -1045,7 +1064,7 @@ async def _record_write_target(
     )
 
 
-def requires_kb_tier(tier: str, *, resolve_kb=None):
+def requires_kb_tier(tier: str, *, resolve_kb=None, record_landing: bool = True):
     """FastAPI dependency factory: enforce a minimum tier on the KB(s) a write changes.
 
     Resolution chain, per KB:
@@ -1096,7 +1115,7 @@ def requires_kb_tier(tier: str, *, resolve_kb=None):
             db: PyriteDB = Depends(get_db),
         ):
             await _enforce_kb_tier(request, config, db, row.kb_name, tier, row.not_found)
-            if tier == "write":
+            if tier == "write" and record_landing:
                 await _record_write_target(request, config, db, [row.kb_name])
 
         return _check_row_kb_tier
@@ -1136,7 +1155,7 @@ def requires_kb_tier(tier: str, *, resolve_kb=None):
             # The name as the caller spelled it: the policy resolves it
             # (#952), so a shortname is refused with the full name suggested.
             await _enforce_kb_tier(request, config, db, kb_name, tier, None)
-        if tier == "write":
+        if tier == "write" and record_landing:
             await _record_write_target(request, config, db, kb_names)
 
     return _check_kb_tier

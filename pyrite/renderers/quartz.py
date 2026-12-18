@@ -14,6 +14,7 @@ from typing import Any
 
 from ..models.base import Entry
 from ..services.qa_records import is_qa_record
+from ..utils.no_follow import NoFollowWriter
 from ..utils.sanitize import unique_path_component
 from ..utils.yaml import dump_yaml
 
@@ -140,6 +141,8 @@ def export_site(
     kb_description: str = "",
     exclude_types: set[str] | None = None,
     exclude_statuses: set[str] | None = None,
+    *,
+    inside: Path | None = None,
 ) -> dict[str, Any]:
     """Export entries as a Quartz content directory.
 
@@ -150,11 +153,20 @@ def export_site(
         kb_description: KB description for the landing page.
         exclude_types: Entry types to skip (e.g. {"backlog_item", "note"}).
         exclude_statuses: Status values to skip (e.g. {"draft", "done"}).
+        inside: The folder the operator chose, when output_dir is a folder
+            beneath it (the CLI's ``<output>/content``); defaults to
+            output_dir. Every folder between it and each file is created and
+            opened without following a link (UNSAFE_DESTINATION).
 
     Returns:
         Summary dict with entries_exported, files_created, skipped.
     """
-    output_dir.mkdir(parents=True, exist_ok=True)
+    chosen = output_dir if inside is None else inside
+    writer = NoFollowWriter(chosen)
+    # Lexical, before any resolve: a link at a folder in between is the
+    # writer's to refuse, not something to resolve away here.
+    base = Path(output_dir).relative_to(chosen)
+    writer.make_dir(base)
 
     exclude_types = exclude_types or set()
     exclude_statuses = exclude_statuses or set()
@@ -194,8 +206,8 @@ def export_site(
     files_created = 0
 
     for folder_name, type_groups in sorted(folders.items()):
-        type_dir = output_dir / folder_name
-        type_dir.mkdir(parents=True, exist_ok=True)
+        type_dir = base / folder_name
+        writer.make_dir(type_dir)
 
         all_entries_in_folder: list[Entry] = []
         for _entry_type, type_entries in type_groups:
@@ -217,18 +229,17 @@ def export_site(
                 # hash-suffixed form by feeding unique_path_component a
                 # raw value it must change.
                 component = unique_path_component(f"{entry.id}/")
-            file_path = type_dir / f"{component}.md"
-            file_path.write_text(content, encoding="utf-8")
+            writer.put_text(type_dir / f"{component}.md", content)
             files_created += 1
 
         # One folder index per OUTPUT folder, listing every entry that
         # landed in it regardless of which raw type it came from.
         display_type = type_groups[0][0] if len(type_groups) == 1 else folder_name
-        _write_folder_index(type_dir, display_type, all_entries_in_folder)
+        _write_folder_index(writer, type_dir, display_type, all_entries_in_folder)
         files_created += 1
 
     # Generate landing page -- one link per output folder.
-    _write_landing_page(output_dir, kb_name, kb_description, folders)
+    _write_landing_page(writer, base, kb_name, kb_description, folders)
     files_created += 1
 
     return {
@@ -239,6 +250,7 @@ def export_site(
 
 
 def _write_folder_index(
+    writer: NoFollowWriter,
     folder: Path,
     entry_type: str,
     entries: list[Entry],
@@ -261,11 +273,12 @@ def _write_folder_index(
         lines.append(f"- [[{entry.id}|{entry.title}]]")
 
     lines.append("")
-    (folder / "index.md").write_text("\n".join(lines), encoding="utf-8")
+    writer.put_text(folder / "index.md", "\n".join(lines))
 
 
 def _write_landing_page(
-    output_dir: Path,
+    writer: NoFollowWriter,
+    base: Path,
     kb_name: str,
     kb_description: str,
     folders: dict[str, list[tuple[str, list[Entry]]]],
@@ -301,7 +314,7 @@ def _write_landing_page(
         lines.append(f"- **[{display}]({folder_name}/)** — {count} entries")
 
     lines.append("")
-    (output_dir / "index.md").write_text("\n".join(lines), encoding="utf-8")
+    writer.put_text(base / "index.md", "\n".join(lines))
 
 
 def scaffold_quartz_project(
@@ -320,37 +333,25 @@ def scaffold_quartz_project(
     Returns:
         List of files created.
     """
-    output_dir.mkdir(parents=True, exist_ok=True)
+    # output_dir is the operator's choice; every file beneath it goes through
+    # the writer that follows no link (UNSAFE_DESTINATION).
+    writer = NoFollowWriter(output_dir)
+    writer.make_dir()
     created = []
 
     title = kb_name or "Knowledge Base"
 
-    # package.json
-    pkg = output_dir / "package.json"
-    pkg.write_text(
-        _PACKAGE_JSON_TEMPLATE,
-        encoding="utf-8",
-    )
+    writer.put_text("package.json", _PACKAGE_JSON_TEMPLATE)
     created.append("package.json")
 
-    # quartz.config.ts
-    config = output_dir / "quartz.config.ts"
-    config.write_text(
-        _QUARTZ_CONFIG_TEMPLATE.replace("{{TITLE}}", title),
-        encoding="utf-8",
-    )
+    writer.put_text("quartz.config.ts", _QUARTZ_CONFIG_TEMPLATE.replace("{{TITLE}}", title))
     created.append("quartz.config.ts")
 
-    # quartz.layout.ts
-    layout = output_dir / "quartz.layout.ts"
-    layout.write_text(_QUARTZ_LAYOUT_TEMPLATE, encoding="utf-8")
+    writer.put_text("quartz.layout.ts", _QUARTZ_LAYOUT_TEMPLATE)
     created.append("quartz.layout.ts")
 
     # GitHub Actions workflow
-    workflow_dir = output_dir / ".github" / "workflows"
-    workflow_dir.mkdir(parents=True, exist_ok=True)
-    workflow = workflow_dir / "deploy.yml"
-    workflow.write_text(_GITHUB_WORKFLOW_TEMPLATE, encoding="utf-8")
+    writer.put_text(".github/workflows/deploy.yml", _GITHUB_WORKFLOW_TEMPLATE)
     created.append(".github/workflows/deploy.yml")
 
     return created

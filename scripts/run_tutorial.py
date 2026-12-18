@@ -43,13 +43,14 @@ What this deliberately does:
       refused, and, with two codes, for a command whose result the machine
       decides: `pyrite index embed` exits 0 with the model cached and 1 without
       it.
-  `<!-- runner: expect-text WORD -->`  after a ```bash block: WORD appears in
-      its output (stdout or stderr). Repeat the line for more words.
-  `<!-- runner: seed FIXTURE_DIR TARGET_DIR -->`  stands in for a step only a
-      person with an agent can do (docs/tutorials/pyrite-in-20-minutes.md's
-      "ask Claude" steps): copies the fixture's files into TARGET_DIR (under the
-      current directory) and runs `pyrite index sync`, which is what the agent's
-      write would have done. The commands that CHECK the result still run.
+  `<!-- runner: expect-text PHRASE -->`  after a ```bash block: PHRASE appears
+      word for word in its output (stdout or stderr): `"name": "itsdangerous"`
+      holds only when those two words sit together. Repeat the line for a
+      second phrase.
+  `<!-- runner: seed FIXTURE_DIR TARGET_DIR -->`  copies the fixture's files into
+      TARGET_DIR (under the current directory), then runs `pyrite index sync`.
+      It stands in for an "Ask your agent" step in the wiki tutorial. The
+      commands that CHECK the result still run.
   `<!-- runner: health-kb NAME -->`  the KB whose `pyrite index health` rows
       must be clean at the end (default `my-research`, getting-started's).
 
@@ -207,6 +208,24 @@ def stand_in_for_clone(target: Path) -> None:
     activate = target / ".venv" / "bin" / "activate"
     activate.parent.mkdir(parents=True)
     activate.write_text("# stand-in: the runner's pyrite is already on PATH\n")
+
+
+def assert_expect_text(phrase: str, block: str, output: str) -> None:
+    """The output must contain `phrase` word for word.
+
+    Word-by-word matching passed a wrong JSON block: `"name": "itsdangerous"`
+    held when the two words appeared apart, in different places (#2368).
+
+    Line breaks count as spaces, because a tutorial can quote front matter that
+    `cat` prints over several lines.
+    """
+    phrase = " ".join(phrase.split())
+    output = " ".join(output.split())
+    if phrase not in output:
+        raise TutorialError(
+            f"the tutorial says this output contains {phrase!r}:\n"
+            f"{block}\n--- output ---\n{output[:2000]}"
+        )
 
 
 def assert_expected_ids(block: str, stdout: str, wanted: list[str]) -> None:
@@ -418,28 +437,13 @@ def check_index_health(kb_name: str, cwd: Path, env: dict[str, str]) -> None:
         print(f"  index health: {status} (no {kb_name} rows in any failing check)")
 
 
-def main(argv: list[str]) -> int:
-    doc = Path(argv[1]).resolve() if len(argv) > 1 else DEFAULT_DOC
-    if not doc.exists():
-        print(f"no such doc: {doc}", file=sys.stderr)
-        return 1
+def tutorial_env(home: Path) -> dict[str, str]:
+    """The environment every block runs in, for a machine whose HOME is `home`.
 
-    if not shutil.which("pyrite"):
-        print(
-            "`pyrite` is not on PATH. The tutorial runner drives the INSTALLED "
-            "package, the way a reader of the doc would: install it first "
-            '(`pip install -e ".[all]"`).',
-            file=sys.stderr,
-        )
-        return 1
-
-    items = extract_items(doc)
-    blocks = [text for kind, text in items if kind == "block"]
-    if not blocks:
-        print(f"no bash blocks found in {doc}", file=sys.stderr)
-        return 1
-
-    home = Path(tempfile.mkdtemp(prefix="pyrite-tutorial-home-"))
+    One home for it: main() and tests/test_doc_agentic_teammate_clone.py both
+    call this, so neither hand-copies the runner's environment. Creates the
+    stub `claude` directory and `.gitconfig` under `home`.
+    """
     env = dict(os.environ)
     # Claude Code's file is $CLAUDE_CONFIG_DIR/.claude.json when that is set.
     # Unset, so mcp-setup and the stub `claude` both use the temp HOME's and
@@ -483,6 +487,32 @@ def main(argv: list[str]) -> int:
     (home / ".gitconfig").write_text(
         "[user]\n\tname = Pyrite Tutorial\n\temail = tutorial@example.invalid\n"
     )
+    return env
+
+
+def main(argv: list[str]) -> int:
+    doc = Path(argv[1]).resolve() if len(argv) > 1 else DEFAULT_DOC
+    if not doc.exists():
+        print(f"no such doc: {doc}", file=sys.stderr)
+        return 1
+
+    if not shutil.which("pyrite"):
+        print(
+            "`pyrite` is not on PATH. The tutorial runner drives the INSTALLED "
+            "package, the way a reader of the doc would: install it first "
+            '(`pip install -e ".[all]"`).',
+            file=sys.stderr,
+        )
+        return 1
+
+    items = extract_items(doc)
+    blocks = [text for kind, text in items if kind == "block"]
+    if not blocks:
+        print(f"no bash blocks found in {doc}", file=sys.stderr)
+        return 1
+
+    home = Path(tempfile.mkdtemp(prefix="pyrite-tutorial-home-"))
+    env = tutorial_env(home)
 
     print(f"running {doc.relative_to(REPO) if doc.is_relative_to(REPO) else doc}")
     print(f"  HOME={home}")
@@ -511,13 +541,9 @@ def main(argv: list[str]) -> int:
                 elif words[:1] == ["expect-text"] and len(words) > 1:
                     if last is None:
                         raise TutorialError(f"`{text}` follows no command that ran")
-                    print(f"  [{number}] expect-text {' '.join(words[1:])}")
-                    for word in words[1:]:
-                        if word not in last_output:
-                            raise TutorialError(
-                                f"the tutorial says this output contains {word!r}:\n"
-                                f"{last[0]}\n--- output ---\n{last_output[:2000]}"
-                            )
+                    phrase = " ".join(words[1:])
+                    print(f"  [{number}] expect-text {phrase}")
+                    assert_expect_text(phrase, last[0], last_output)
                 elif words[:1] == ["seed"] and len(words) == 3:
                     print(f"  [{number}] seed {words[1]} -> {words[2]}")
                     seed_fixture(words[1], words[2], cwd, env)

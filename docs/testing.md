@@ -32,8 +32,9 @@ The runner (`scripts/verify_red_ci.py`) never modifies your checkout:
 
 1. It checks out the merge base with the base branch into a throwaway
    `git worktree --detach` under `$TMPDIR`.
-2. It copies in your test-side files: everything under `tests/`,
-   `extensions/*/tests/`, and any `conftest.py`, committed or not.
+2. It copies in your test-side files: everything under `tests/` and
+   `extensions/*/tests/` (including their `conftest.py` files, but not the
+   repo-root `conftest.py`), committed or not.
 3. It runs only the tests you **added or edited**. That is the run *without
    the fix*. A test counts as edited when its AST changed, so reformatting a
    test does not count.
@@ -190,18 +191,22 @@ These are not fixed; weigh the line with them in mind.
 
 ## Diff coverage
 
-On a pull request, the 3.12 leg of the `test` job runs the suite under
-`pytest --cov`, with 3.12's low-overhead `sysmon` tracer. Then
-`diff-cover coverage.xml --compare-branch=<base> --fail-under=80` writes the
-changed lines that no test runs to that job's step summary. A result below 80%
-produces a warning annotation, never a failure. When the PR changes no measured
-line, diff-cover reports 100%; the evidence file records that as `null`, and
-the summary prints `n/a`.
+On a pull request, the `test` shards measure coverage (the 3.12 leg under
+`pytest --cov`, with 3.12's low-overhead `sysmon` tracer) and upload it. The
+`shard-report` job then runs
+`diff-cover coverage/coverage-*/coverage-*.xml --compare-branch=HEAD^1 --fail-under=80`
+and writes the changed lines that no test runs to its step summary. A result
+below 80% produces a warning annotation, never a failure. When the PR changes
+no measured line, diff-cover reports 100%. The JSON is kept 90 days as the
+`diff-cover` artifact. It is not in the evidence file in CI: `verify-red` no
+longer waits for it (#2420), so `test-evidence.json` has `diff_coverage: null`
+there (see below).
 
 ## The evidence file
 
-The `verify-red` job waits for `test`, whatever its result, and writes
-`test-evidence.json` (artifact `test-evidence`, kept 90 days):
+The `verify-red` job needs only `changes`, so it starts with the shards and
+reports before `gate` (#2420). It writes `test-evidence.json` (artifact
+`test-evidence`, kept 90 days):
 
 ```json
 {
@@ -212,7 +217,7 @@ The `verify-red` job waits for `test`, whatever its result, and writes
   "fix_commits": 1,
   "verify_red": {"red": 3, "import-only": 1, "unexpected pass": 0, "n/a": 0,
                  "control": 0, "inherited": 0, "pre-existing": 12},
-  "diff_coverage": {"percent": 87.5, "lines": 40, "uncovered": 5}
+  "diff_coverage": {"percent": 87.5, "lines": 40, "uncovered": 5}  // null in CI
 }
 ```
 
@@ -220,8 +225,34 @@ The `verify-red` job waits for `test`, whatever its result, and writes
 PR changes only test-side or inert files, has an empty diff, or has code but
 no new or edited test. The summary names the kind of change and the file counts.
 `diff_coverage` is `null`
-when the test job produced no report. To collect the file:
+when no report was passed in with `--diff-cover-json`; CI no longer passes one,
+because waiting for the shards' coverage made the evidence arrive after `gate`.
+In CI, diff coverage is in `shard-report`'s step summary and its `diff-cover`
+artifact (`diff-cover.json`, kept 90 days). To collect the file:
 `gh run download <run-id> -n test-evidence`.
+
+## Process-tooling tests on a pull request (#2066)
+
+About 6.6% of the test ids check the repository's own process tooling (the
+release script, `verify-red`, `test-affected`, the ratchets, the workflow
+guards). A change to application code cannot break them. `tests/tooling_surface.py`
+lists them and the root `conftest.py` applies the `tooling` marker from it
+(nobody writes it by hand).
+
+- **On a pull request** the `changes` job's `select` step deselects them
+  (`-m ... and not (tooling)`) when the PR changes none of `TOOLING_PATHS`
+  (`scripts/`, `.github/`, `.pre-commit-config.yaml`, the conftests,
+  `tests/experimental_surface.py`, `pyproject.toml`, `uv.lock`, the baselines,
+  `CHANGELOG.md`, `CONTRIBUTING.md`, `docs/testing.md`) or one of the tooling
+  test files. If it changes anything under `tests/` they are deselected
+  except the `guard`-marked source scanners (`tooling and not guard`).
+- **Always run**: the merge queue, the push to `dev`, `main` and
+  `workflow_dispatch`, and every local run (`pytest`, `scripts/test-affected`,
+  the pre-push hook). Only CI's pull-request `test` and `collect` steps drop them.
+- `tests/test_tooling_surface.py` pins the filter to the mapping. A new
+  `test_ci_*.py`, `test_release_*.py` or `test_test_affected*.py` is marked by
+  its name; any other new tooling test file must be added to `TOOLING_TESTS`
+  and to the filter in the same change (the pin fails until it is).
 
 ## Experimental tests and the ratchet
 
@@ -263,8 +294,8 @@ merge.
 Run either set locally:
 
 ```bash
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4 -m "not slow and not e2e and not experimental"
-scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 4 -m "experimental and not slow and not e2e"
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2 -m "not slow and not e2e and not experimental"
+scripts/heavy_lock.py -- .venv/bin/pytest tests/ extensions/ -n 2 -m "experimental and not slow and not e2e"
 ```
 
 ## Automatic shard timing refresh

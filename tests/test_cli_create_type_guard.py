@@ -7,13 +7,13 @@ refusal and plugin type resolution then promoted it to the most-derived
 """
 
 from pathlib import Path
-from unittest.mock import patch
 
 from typer.testing import CliRunner
 
+from tests._world import World, build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-from pyrite.storage.database import PyriteDB
+from pyrite.config import KBConfig, KBType
 
 runner = CliRunner()
 
@@ -31,20 +31,21 @@ types:
 """
 
 
-def _make_env(tmp_path: Path) -> tuple[PyriteConfig, Path]:
+def _make_env(tmp_path: Path) -> tuple[World, Path]:
     kb_path = tmp_path / "kb"
     kb_path.mkdir()
     (kb_path / "kb.yaml").write_text(KB_YAML, encoding="utf-8")
-    db_path = tmp_path / "index.db"
-    PyriteDB(db_path).close()
     kb = KBConfig(name="sw-kb", path=kb_path, kb_type=KBType.GENERIC)
-    config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=db_path))
-    return config, kb_path
+    world = build_world(tmp_path, kbs=[kb], rest=False)
+    return world, kb_path
 
 
-def _invoke(config: PyriteConfig, args: list[str]):
-    with patch("pyrite.cli.context.load_config", return_value=config):
-        return runner.invoke(app, args)
+def _invoke(world: World, args: list[str]):
+    try:
+        with world.pointed():
+            return runner.invoke(app, args)
+    finally:
+        world.close()
 
 
 def test_create_refuses_a_core_type_the_kb_does_not_declare(tmp_path):

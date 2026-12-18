@@ -11,7 +11,7 @@ tags:
 # Pyrite's design, on one page
 
 > Approved by the maintainer, 2026-10-02. Where the code does not match yet,
-> the last section says so. Read this before a ticket, a groom or a review; judge the work against
+> the last section says so. Read this before a ticket, a plan or a review; judge the work against
 > it.
 
 ## What Pyrite is
@@ -45,7 +45,9 @@ contracts are alpha.
    index and is shown as derived: links, rollups, readiness, counts. A hook
    may refuse a write. It may not change one.
 5. **The file decides.** Pyrite keeps no record outside a file about what is
-   in it or who wrote it. The index is a cache and never the tiebreaker. An
+   *in* it or who wrote it. Records *about* an entry (a review, a transition,
+   a check) live under `.kb/meta/`, which is KB files, and are never the only
+   copy of content (amended 2026-12-18, ADR-0055). The index is a cache and never the tiebreaker. An
    entry's identity is its `id:`. A file with none is addressed by its path
    and reported as missing one.
 6. **Types give structure; protocols give behaviour.** A type is a schema. A
@@ -67,6 +69,18 @@ contracts are alpha.
 9. **A small supported surface.** What is supported is listed and works as
    documented. The rest is marked experimental. A doc that teaches a command
    is run as that command's test.
+10. **One primary user per surface.** A change to a surface is judged first
+    for that surface's user. The CLI is agent-first and human-usable:
+    predictable output when it is not on a terminal, meaningful exit codes,
+    and it composes with Unix tools. MCP is for agents only: bounded reads,
+    lean schemas, remote auth. REST is for coding agents: strict JSON
+    contracts and one error envelope. The web UI is for human readers:
+    browsing a KB and presenting it publicly.
+11. **Explore, then compile.** Try a new pattern with a frontier model. Harden
+    what stabilises into a cheap workflow or deterministic code: a test, an
+    AST guard, a ratchet. Retire the scaffolding as cheaper models improve.
+    Pyrite is the engine that makes this possible, not a workflow
+    prescription (see "What Pyrite is not"): orchestration stays out of core.
 
 ## Questions to ask of any ticket or change
 
@@ -77,6 +91,9 @@ contracts are alpha.
 - Is it an entry (users, by grant) or configuration (the operator)?
 - Where is the one place this rule is enforced, and what fails if code goes
   around it?
+- Which surface's primary user does this serve, and does it serve them first?
+- Is this exploration that should stay a script, or a stable pattern ready to
+  harden into code or a test?
 - Is the ticket a symptom of a model nobody has stated? State the model
   before fixing the instance. A ticket's suggested fix is evidence, not the
   plan.
@@ -90,6 +107,9 @@ contracts are alpha.
   index, which catches up with the files after a write or a hand edit; a
   single-entry read reads the file. A result may lag a change made a moment
   ago: the index may lag the files.
+- Not a workflow prescription. Pyrite is an engine: it stores, indexes and
+  validates what agents write. How agents are orchestrated stays outside core,
+  in extensions and in the operator's own scripts.
 - Not a replacement for git. Changes are shared as commits, branches, patches
   and pull requests; Pyrite's own conflict handling covers only local edits
   between commits.
@@ -116,7 +136,7 @@ contracts are alpha.
 
 One short page per area: the design today, invariants a test could check, the
 ADRs in reading order, where the code starts, the tests that pin it, and the
-known gaps. Cite one in a groom's "contracts that apply". For the lessons
+known gaps. Cite one when you plan or review a change. For the lessons
 behind the principles, and one row per ADR, see [[adr-learnings]].
 
 | Question | Map |
@@ -134,6 +154,7 @@ behind the principles, and one row per ADR, see [[adr-learnings]].
 | Which LLM providers? Who enforces a rule when another agent runs the work? | [[map-ai-integration-and-agent-runs]] |
 | How does an agent claim work? Tasks, kanban, gates? | [[map-work-coordination-and-agent-teams]] |
 | What test fails if code goes around this rule? | [[map-validation-qa-and-pinning-tests]] |
+| Which layer is a `pyrite/` package in? Which import rules are enforced? | [[map-code-layers]] |
 | How does a change reach `dev` and `main`? Where do I file it? | [[map-development-process-and-releases]] |
 
 Working in a guest file: [[pyrite-is-a-guest-in-state-it-does-not-own]].

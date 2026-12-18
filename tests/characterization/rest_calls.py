@@ -548,6 +548,15 @@ _register(
         "json": {"assignee": "characterization-bot"},
     },
 )
+_register(
+    "POST",
+    "/api/tasks/{task_id}/finish",
+    lambda w, kb, ck: {
+        "url": _url("/api/tasks/{task_id}/finish", task_id=FAKE_TASK_ID),
+        "params": {"kb": kb},
+        "json": {"by": "characterization-bot"},
+    },
+)
 
 # ---------------------------------------------------------------------------
 # JSON body carries the KB field
@@ -709,6 +718,7 @@ _register(
 # itself does not change with `kb`.
 # ---------------------------------------------------------------------------
 _register("GET", "/api/stats", lambda w, kb, ck: {"url": "/api/stats"})
+_register("GET", "/api/index/embed-status", lambda w, kb, ck: {"url": "/api/index/embed-status"})
 
 # ---------------------------------------------------------------------------
 # Repos: the KB is inside a repository record this world never registers.

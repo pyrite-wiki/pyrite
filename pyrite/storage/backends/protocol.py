@@ -17,6 +17,9 @@ from typing import Any, Protocol, runtime_checkable
 #: Postgres the same 1.3 was read as a cosine distance and cut nothing (#668).
 DEFAULT_MIN_SIMILARITY = 0.155
 
+# SQLite uses native rowids. Postgres uses the entry's (kb_name, id) key.
+EmbeddedRowIds = set[int] | set[tuple[str, str]]
+
 
 def similarity_from(cosine_distance: float | None) -> float | None:
     """A row's ``similarity``: cosine similarity, 3 places, from cosine distance.
@@ -73,6 +76,12 @@ class SearchBackend(Protocol):
         """Batch-get multiple entries by (entry_id, kb_name) pairs."""
         ...
 
+    def get_tags_for_entries(
+        self, entry_ids: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], list[str]]:
+        """Tags of each ``(entry_id, kb_name)`` in one query; ``[]`` for none (#1986)."""
+        ...
+
     def list_entries(
         self,
         kb_name: str | None = None,
@@ -96,10 +105,15 @@ class SearchBackend(Protocol):
         kb_names: set[str] | list[str] | None = None,
         entry_type: str | None = None,
         tag: str | None = None,
+        include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
     ) -> int:
-        """Count entries matching filters."""
+        """Count entries matching filters.
+
+        ``include_archived`` counts archived entries too — for callers that
+        ask "is anything indexed?" rather than "what does a listing show?".
+        """
         ...
 
     def get_distinct_types(
@@ -169,6 +183,11 @@ class SearchBackend(Protocol):
 
     # ── semantic search (embeddings) ─────────────────────────────────
 
+    @property
+    def vec_available(self) -> bool:
+        """Whether vector storage is available on this backend."""
+        ...
+
     def upsert_embedding(self, entry_id: str, kb_name: str, embedding: list[float]) -> bool:
         """Store/update a vector embedding for an entry. Returns True on success."""
         ...
@@ -236,12 +255,12 @@ class SearchBackend(Protocol):
         """Get embedding coverage statistics."""
         ...
 
-    def get_embedded_rowids(self) -> set[int]:
-        """Get set of rowids that already have embeddings."""
+    def get_embedded_rowids(self) -> EmbeddedRowIds:
+        """Keys of embedded entries, matching the rowid in get_entries_for_embedding."""
         ...
 
     def get_entries_for_embedding(self, kb_name: str | None = None) -> list[dict[str, Any]]:
-        """Get entries with rowid for batch embedding."""
+        """Get entries with a stable, cross-KB unique rowid for batch embedding."""
         ...
 
     def delete_embedding(self, entry_id: str, kb_name: str) -> None:
@@ -286,27 +305,6 @@ class SearchBackend(Protocol):
         self, ids: list[str], *, readable_kbs: set[str] | None
     ) -> dict[str, list[str]]:
         """In which readable KBs does each id exist? ``{id: [kb, ...]}``, one query."""
-        ...
-
-    def get_all_backlinks_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL backlinks targeting entries in a KB, keyed by target entry_id.
-
-        Returns the same per-entry data as get_backlinks() but in a single query.
-        """
-        ...
-
-    def get_all_outlinks_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL outlinks from entries in a KB, keyed by source entry_id.
-
-        Returns the same per-entry data as get_outlinks() but in a single query.
-        """
-        ...
-
-    def get_all_sources_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL sources for entries in a KB, keyed by entry_id.
-
-        Returns the same per-entry data as _get_entry_sources() but in a single query.
-        """
         ...
 
     def get_graph_data(
@@ -355,8 +353,10 @@ class SearchBackend(Protocol):
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
-        """Get tags with counts as dicts."""
+        """Get tag counts, using literal matching or SQL LIKE for the prefix."""
         ...
 
     # ── timeline ─────────────────────────────────────────────────────

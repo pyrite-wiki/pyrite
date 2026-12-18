@@ -18,9 +18,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import CursorResult
+
     from .kb_registry_service import KBRegistryService
 
 from ..config import KBConfig, PyriteConfig
@@ -30,10 +32,12 @@ from ..exceptions import (
     EntryExistsError,
     EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     Forbidden,
     IndexSyncRecoveryHintError,
     KBNotFoundError,
     KBReadOnlyError,
+    NotAGitRepoError,
     PyriteError,
     SchemaViolationError,
     StorageBusyError,
@@ -41,6 +45,7 @@ from ..exceptions import (
     UndeclaredTypeError,
     UpdateWouldNotLoadError,
     ValidationError,
+    json_safe_value,
     kb_origin,
     outside_text,
     public_attribute,
@@ -48,13 +53,16 @@ from ..exceptions import (
     refusal_fields,
 )
 from ..models import Entry
-from ..models.base import _timestamp_instant
-from ..models.core_types import as_stored_text, id_text, read_entry_id
+from ..models.base import _is_blank_title, _timestamp_instant
+from ..models.core_types import as_stored_text, could_hold_id, id_text, read_entry_id
 from ..models.factory import build_entry
 from ..plugins.context import PluginContext
 from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
+from ..schema.field_aliases import DERIVED_KEY
+from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
+from ..schema.validators import metadata_shape_warning
 from ..storage import entry_paths
 from ..storage.database import PyriteDB
 from ..storage.document_manager import DocumentManager
@@ -78,20 +86,29 @@ from ..storage.file_operations import (
     apply,
     reason_for_read,
     unmodellable_in_text,
+    values_equal,
 )
 from ..storage.index import IndexManager, content_hash
-from ..storage.repository import KBRepository, _text_of
+from ..storage.repository import KBRepository, _text_of, unreadable_entry_error
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT, LockDirError, LockTimeout
 from ..utils.frontmatter import Frontmatter, NoFrontmatter, describe, split_frontmatter
-from ..utils.kb_files import KBFileOutsideRootError, KBFiles
+from ..utils.kb_files import (
+    KBFileOutsideRootError,
+    KBFiles,
+    config_roots,
+    entries_for_caller,
+    entry_for_caller,
+    kb_path_for_caller,
+    placed,
+)
 from ..utils.metadata import declared_over_bag, parse_metadata
 from ..utils.yaml import load_yaml
 from .access_policy import named_kb
 from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
 from .hook_runner import HookRunner
-from .importance_reading import refused_importance_message
+from .importance_reading import attach_importance_warnings, refused_importance_message
 from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
 
@@ -147,6 +164,15 @@ def _lost_claim(
     return {"claimed": False, "error": error, "current_status": current}
 
 
+def _missing_claim_entry(entry_id: str, kb_name: str) -> dict[str, Any]:
+    """Refusal dict when a claim or start targets an entry not in the KB."""
+    return {
+        "claimed": False,
+        "error": f"Entry '{entry_id}' not found in KB '{kb_name}'",
+        "error_code": EntryNotFoundError.error_code,
+    }
+
+
 def _refuse_assignee_values(entry_id: str, old: str, new: str) -> None:
     """`_refuse_assignee_change` on the two assignee values."""
     from .acting import OPERATOR, acting
@@ -178,6 +204,10 @@ def _refuse_assignee_values(entry_id: str, old: str, new: str) -> None:
 #: Entry attributes a caller's field update never sets, on any type: identity,
 #: storage location and structure the service owns. A type adds its own through
 #: ``Entry.managed_fields`` (a task's audit trail, an ADR's number).
+#: ``links`` and ``sources`` are refused as a whole-field set on update (a whole
+#: item may be appended or removed), yet are a new entry's own content on create
+#: (the create check subtracts ``_ITEM_LISTS``): a rule about what a create or an
+#: update may set reads both sets.
 _MANAGED_FIELDS = frozenset(
     {
         "id",
@@ -246,13 +276,144 @@ _INDEX_ONLY_KEYS = frozenset(
         # A read of a file its type does not fully load names the fields it
         # left out (ADR-0042 decision 8a); an update never writes it back.
         "load_problems",
+        # A single read's map of Pyrite's reading (#2402): set aside, never
+        # written, so a whole read sent back writes nothing (the maintainer's
+        # decision 1 on #2402; ADR-0042 decision 4's amendment).
+        DERIVED_KEY,
     }
 )
 
 #: Keys only a read result carries -- the index's own and the entry's
 #: identity. A request holding one is an echoed read result, whose other keys
-#: are Pyrite's reading unless the caller changed them (#561).
-_READ_RESULT_MARKERS = (_INDEX_ONLY_KEYS - {"type"}) | {"id", "file_path"}
+#: are Pyrite's reading unless the caller changed them (#561). `content_hash`
+#: is also sent as an explicit concurrency precondition on non-echo updates
+#: (#1900), so its presence alone does not mark a request as an echoed read.
+_READ_RESULT_MARKERS = (_INDEX_ONLY_KEYS - {"type", "content_hash"}) | {"id", "file_path"}
+
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+#: What every update surface answers for a top-level ``derived`` it set aside
+#: (the maintainer's decision 1 on #2402): ignored, never refused, and said.
+_DERIVED_IGNORED_WARNING: dict[str, Any] = {
+    "field": DERIVED_KEY,
+    "rule": "derived_ignored",
+    "severity": "warning",
+    "message": (
+        "`derived` is Pyrite's reading of the entry, not one of the file's fields, "
+        "so an update never writes it; it was ignored. A key of that name in the "
+        "file is the bag's: set it as `metadata.derived`."
+    ),
+}
+
+
+def _names_derived(key: Any) -> bool:
+    """Whether an update's key is ``derived`` or a path into it: its first
+    path segment is ``derived`` (``derived``, ``derived.importance``,
+    ``derived[0]``). Read with the one path parser the write uses
+    (``path_segments``), so what is set aside here is exactly what would
+    have been written under a top-level ``derived``. ``derived_from`` and
+    ``metadata.derived`` (the file's own key) are not. A key no parser can
+    read is left for the write to refuse, as any other unreadable path is."""
+    if not isinstance(key, str):
+        return False
+    from ..schema.field_aliases import path_segments
+
+    try:
+        segs = path_segments(key)
+    except ValueError:
+        return False
+    return bool(segs) and segs[0] == DERIVED_KEY
+
+
+def _set_aside_derived(
+    updates: dict[str, Any],
+    append: dict[str, Any] | None,
+    remove: dict[str, Any] | None,
+    unset: list[str] | None,
+) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, list[str] | None, bool]:
+    """The update's operations without ``derived`` or any path into it, and
+    whether one was there. One rule for every update surface (MCP
+    ``kb_update``, REST PUT and PATCH, CLI ``update``) and every operation
+    (set, append, remove, unset): ``derived`` is a read's map of Pyrite's
+    reading (#2402), and an update that names it, or a key below it, writes
+    nothing for it (#2490 cold read: ``derived.importance`` wrote a
+    top-level ``derived:``). ``metadata.derived``, the file's own key, is
+    written as asked."""
+    found = any(_names_derived(k) for k in updates)
+    found |= bool(isinstance(append, dict) and any(_names_derived(k) for k in append))
+    found |= bool(isinstance(remove, dict) and any(_names_derived(k) for k in remove))
+    found |= bool(isinstance(unset, list) and any(_names_derived(k) for k in unset))
+    if not found:
+        return updates, append, remove, unset, False
+
+    def without(ops: Any) -> Any:
+        # A wrong shape is passed on as sent: `_item_operations` refuses it.
+        if not isinstance(ops, dict):
+            return ops
+        return {k: v for k, v in ops.items() if not _names_derived(k)}
+
+    return (
+        {k: v for k, v in updates.items() if not _names_derived(k)},
+        without(append),
+        without(remove),
+        unset if not isinstance(unset, list) else [k for k in unset if not _names_derived(k)],
+        True,
+    )
+
+
+def _pop_content_hash_candidates(
+    updates: dict[str, Any], expected_hash: Any, *, pop_from_updates: bool = True
+) -> tuple[dict[str, Any], list[tuple[str, Any]]]:
+    """Strip top-level ``content_hash`` (and ``MARKER_KEYS``) from ``updates`` and
+    collect every ``(spelling, value)`` precondition pair (#1900).
+
+    When ``pop_from_updates`` is False (REST ``PATCH``, where ``updates`` holds
+    only ``{body.field: body.value}`` and ``body.content_hash`` is passed via
+    ``expected_hash``), ``content_hash`` in ``updates`` is left for
+    ``_resolve_operation`` to refuse as a managed frontmatter field. Likewise,
+    ``metadata.content_hash`` and ``metadata["content_hash"]`` are always left
+    for ``_resolve_operation`` to refuse as managed fields.
+    """
+    cleaned: dict[str, Any] = {}
+    candidates: list[tuple[str, Any]] = []
+    if expected_hash is not None:
+        candidates.append(("content_hash", expected_hash))
+    for k, v in updates.items():
+        if k in MARKER_KEYS:
+            continue
+        if pop_from_updates and k == "content_hash":
+            candidates.append((k, v))
+            continue
+        cleaned[k] = v
+    return cleaned, candidates
+
+
+def _validate_expected_hash(entry_id: str, candidates: Sequence[tuple[str, Any]]) -> str | None:
+    """Validate and resolve the ``content_hash`` precondition for ``entry_id`` (#1900)."""
+    if not candidates:
+        return None
+    first_val = candidates[0][1]
+    if any(not isinstance(v, type(first_val)) or v != first_val for _, v in candidates[1:]):
+        shown = ", ".join(f"{name}={val!r}" for name, val in candidates)
+        message = (
+            f"Cannot update {entry_id!r}: content_hash is given more than once with "
+            f"different values ({shown}). Send one value."
+        )
+        raise ValidationError(
+            message,
+            errors=[{"field": "content_hash", "rule": "conflicting_spellings", "message": message}],
+        )
+    if not isinstance(first_val, str) or not _SHA256_HEX.fullmatch(first_val):
+        message = (
+            f"Cannot update {entry_id!r}: content_hash must be a 64-character lowercase "
+            f"SHA-256 hex string from a read of the entry, got {first_val!r}."
+        )
+        raise ValidationError(
+            message,
+            errors=[{"field": "content_hash", "rule": "format", "message": message}],
+        )
+    return first_val
+
 
 #: Two different spellings of "no relation was ever named" that must compare
 #: equal in a link's duplicate key. Every write surface (CLI `link`, MCP
@@ -542,16 +703,21 @@ def _safe_message(exc: Exception) -> str:
 def _validation_suggestion(errors: list[dict[str, Any]]) -> str | None:
     """The one fix hint a field refusal carries (#1284), or ``None``.
 
-    Built from the first row whose fix is mechanical: a missing field names the
-    field, a format or a range names the accepted value. A row that carries
-    only a message (a plugin's own rule) has no mechanical fix and adds none.
+    Built from the first row that carries a ``suggestion`` or whose fix is
+    mechanical: a missing field names the field, a format or a range names
+    the accepted value. A row that carries only a message (a plugin's own
+    rule) has no mechanical fix and adds none.
     """
     for error in errors:
+        if error.get("suggestion"):
+            return str(error["suggestion"])
         field = error.get("field") or "the field"
         expected = error.get("expected")
         rule = error.get("rule")
         if rule == "required":
             return f"set {field}" + (f" ({expected})" if expected else "")
+        if rule == "range" and field == "importance":
+            return "use a whole number 1-10 for importance (e.g. 5)"
         if rule in {"format", "range"} and expected:
             return f"use {expected} for {field}"
     return None
@@ -593,9 +759,9 @@ def _load_link_source(repo: KBRepository, entry_id: str) -> Entry | None:
         return None
     try:
         return repo.load_entry_from_bytes(*found)
-    except EntryLoadError:
-        # Its declared type cannot load it: refused, never "not found", so a
-        # link write never lands on it (ADR-0042 8a), as `KBRepository.load`.
+    except EntryUnreadableError:
+        # Unreadable or declared type cannot load it: refused, never "not found",
+        # so a link write never lands on it (ADR-0042 8a, #777), as `KBRepository.load`.
         raise
     except Exception as e:  # noqa: BLE001 - unloadable, as `KBRepository.load` reads it
         logger.warning("Could not load %s: %s", found[0], e)
@@ -808,96 +974,14 @@ class KBService:
                 kept.append(err)
         return kept, excepted
 
-    def _validate_write(
-        self,
-        entry: Entry,
-        kb_name: str,
-        kb_config: KBConfig,
-        before: dict[str, Any] | None = None,
-        existing_entry: Entry | None = None,
-    ) -> list[dict[str, Any]]:
-        """Refuse a write the model, KB schema or a plugin validator rejects.
+    @staticmethod
+    def _raise_schema_violation(entry: Entry, kb_name: str, errors: list[dict[str, Any]]) -> None:
+        """Refuse with the schema path's own rows, rendered once.
 
-        The same rules `index health` and `schema validate` report after the
-        fact (enum, required, min/max, pattern) are applied before the file is
-        written, on every surface. Without this, `update -f status=bogus`
-        succeeded and drifted the board (75 items once sat on an undeclared
-        status). No kb.yaml means no schema to enforce; plugin validators for
-        the KB type still run through validate_entry.
-
-        ``before`` is an update's field set as loaded, before the update was
-        applied (:meth:`_validated_fields` of the loaded entry); with it, an
-        off-list enum value the update leaves unchanged is a warning, not a
-        refusal (:meth:`_keep_on_disk_enum_values`). Create passes none and
-        is always strict.
+        The message is the one :meth:`_validate_write` has always produced,
+        so a refusal raised here and one raised there answer alike on every
+        surface. Always raises; the ``None`` return is for the type checker.
         """
-        # A model row is the file's ("kept") only when the loaded entry has the
-        # same row (field, rule, message) AND the value the rule judged is the
-        # same YAML value, type included (#1588 fix round 1). Pairing by the
-        # message alone let a different value whose row prints the same pass
-        # as kept and be written: `importance: 5.5` updated with "5.5".
-        prior_rows = (
-            [
-                (row, existing_entry.rule_input(row.get("field", "")))
-                for row in existing_entry.validation_errors()
-            ]
-            if existing_entry is not None and type(existing_entry) is type(entry)
-            else []
-        )
-        model_errors = []
-        model_warnings = []
-        # The structured rows (#1284) are what a refusal carries: one per
-        # refused field, so REST, MCP and the CLI name the field.
-        for row in entry.validation_errors():
-            message = row["message"]
-            judged = entry.rule_input(row.get("field", ""))
-            match = next(
-                (
-                    i
-                    for i, (prior, value) in enumerate(prior_rows)
-                    if (prior.get("field"), prior.get("rule"), prior["message"])
-                    == (row.get("field"), row.get("rule"), message)
-                    and _same_yaml_value(value, judged)
-                ),
-                None,
-            )
-            if match is not None:
-                del prior_rows[match]
-                model_warnings.append(
-                    {
-                        "field": row.get("field", ""),
-                        "rule": row.get("rule", "model_validation"),
-                        "severity": "warning",
-                        "message": message,
-                        "note": "violation already on disk; kept",
-                    }
-                )
-            else:
-                model_errors.append(row)
-        if model_errors:
-            raise ValidationError(
-                "; ".join(row["message"] for row in model_errors),
-                errors=model_errors,
-                suggestion=_validation_suggestion(model_errors),
-            )
-
-        fields = self._validated_fields(entry)
-        result = self._schema_result(entry, fields, kb_name, kb_config, existing_entry)
-        if result is None:  # a broken validator must not make every write fail
-            return model_warnings
-        errors = result.get("errors") or []
-        warnings = [*model_warnings, *(result.get("warnings") or [])]
-        if before is not None and errors:
-            errors, excepted = self._keep_on_disk_enum_values(errors, before, fields)
-            warnings.extend(excepted)
-        if before is not None and errors and existing_entry is not None:
-            prior = self._schema_result(existing_entry, before, kb_name, kb_config, None)
-            errors, excepted = self._keep_on_disk_violations(
-                errors, (prior or {}).get("errors") or [], before, fields
-            )
-            warnings.extend(excepted)
-        if not errors:
-            return warnings
         parts = []
         for e in errors:
             field = e.get("field", "?")
@@ -930,10 +1014,111 @@ class KBService:
                 # validator's own message beats "(expected None, got None)".
                 parts.append(f"{field}: {message}" if field != "?" else message)
             else:
-                parts.append(f"{field}: {rule} (expected {expected}, got {got!r})")
+                parts.append(f"{field}: {rule} (expected {expected}, got {json_safe_value(got)!r})")
         raise SchemaViolationError(
-            f"Invalid {entry.entry_type} for KB '{kb_name}': " + "; ".join(parts), errors
+            f"Invalid {entry.entry_type} for KB '{kb_name}': " + "; ".join(parts),
+            errors,
+            suggestion=_validation_suggestion(errors),
         )
+
+    def _validate_write(
+        self,
+        entry: Entry,
+        kb_name: str,
+        kb_config: KBConfig,
+        before: dict[str, Any] | None = None,
+        existing_entry: Entry | None = None,
+    ) -> list[dict[str, Any]]:
+        """Refuse a write the model, KB schema or a plugin validator rejects.
+
+        The same rules `index health` and `schema validate` report after the
+        fact (enum, required, min/max, pattern) are applied before the file is
+        written, on every surface. Without this, `update -f status=bogus`
+        succeeded and drifted the board (75 items once sat on an undeclared
+        status). No kb.yaml means no schema to enforce; plugin validators for
+        the KB type still run through validate_entry.
+
+        ``before`` is an update's field set as loaded, before the update was
+        applied (:meth:`_validated_fields` of the loaded entry); with it, an
+        off-list enum value the update leaves unchanged is a warning, not a
+        refusal (:meth:`_keep_on_disk_enum_values`). Create passes none and
+        is always strict.
+        """
+        # A model row is the file's ("kept") only when the loaded entry has the
+        # same row (field, rule, message) AND the value the rule judged is the
+        # same value under the one comparison every update judgement uses,
+        # decision 3's `values_equal` (#1704; the pairing began with #1588
+        # fix round 1). Pairing by the message alone let a different value
+        # whose row prints the same pass as kept and be written:
+        # `importance: 5.5` updated with "5.5" -- a string over a number is
+        # still a different value under that comparison, so still judged.
+        prior_rows = (
+            [
+                (row, existing_entry.rule_input(row.get("field", "")))
+                for row in existing_entry.validation_errors()
+            ]
+            if existing_entry is not None and type(existing_entry) is type(entry)
+            else []
+        )
+        model_errors = []
+        model_warnings = []
+        # The structured rows (#1284) are what a refusal carries: one per
+        # refused field, so REST, MCP and the CLI name the field.
+        for row in entry.validation_errors():
+            message = row["message"]
+            judged = entry.rule_input(row.get("field", ""))
+            match = next(
+                (
+                    i
+                    for i, (prior, value) in enumerate(prior_rows)
+                    if (prior.get("field"), prior.get("rule"), prior["message"])
+                    == (row.get("field"), row.get("rule"), message)
+                    and values_equal(value, judged)
+                ),
+                None,
+            )
+            if match is not None:
+                del prior_rows[match]
+                model_warnings.append(
+                    {
+                        "field": row.get("field", ""),
+                        "rule": row.get("rule", "model_validation"),
+                        "severity": "warning",
+                        "message": message,
+                        "note": "violation already on disk; kept",
+                    }
+                )
+            else:
+                model_errors.append(row)
+        if model_errors:
+            raise ValidationError(
+                "; ".join(row["message"] for row in model_errors),
+                errors=model_errors,
+                suggestion=_validation_suggestion(model_errors),
+            )
+
+        fields = self._validated_fields(entry)
+        source = entry._source_frontmatter if entry._source_frontmatter is not None else fields
+        if warning := metadata_shape_warning(source.get("metadata")):
+            model_warnings.append(warning)
+        result = self._schema_result(entry, fields, kb_name, kb_config, existing_entry)
+        if result is None:  # a broken validator must not make every write fail
+            return model_warnings
+        errors = result.get("errors") or []
+        warnings = [*model_warnings, *(result.get("warnings") or [])]
+        if before is not None and errors:
+            errors, excepted = self._keep_on_disk_enum_values(errors, before, fields)
+            warnings.extend(excepted)
+        if before is not None and errors and existing_entry is not None:
+            prior = self._schema_result(existing_entry, before, kb_name, kb_config, None)
+            errors, excepted = self._keep_on_disk_violations(
+                errors, (prior or {}).get("errors") or [], before, fields
+            )
+            warnings.extend(excepted)
+        if not errors:
+            return warnings
+        self._raise_schema_violation(entry, kb_name, errors)
+        return warnings  # unreachable; _raise_schema_violation always raises
 
     def _get_embedding_worker(self):
         """Lazy `EmbeddingWorker` over this service's index DB.
@@ -1054,18 +1239,17 @@ class KBService:
         kbs = []
         for kb in self.config.all_kbs():
             stats = self.db.get_kb_stats(kb.name)
-            kbs.append(
-                {
-                    "name": kb.name,
-                    "type": kb.kb_type,
-                    "path": str(kb.path),
-                    "description": kb.description,
-                    "read_only": kb.read_only,
-                    "entries": stats.get("entry_count", 0) if stats else 0,
-                    "indexed": bool(stats.get("last_indexed")) if stats else False,
-                    "last_indexed": stats.get("last_indexed") if stats else None,
-                }
-            )
+            info = {
+                "name": kb.name,
+                "type": kb.kb_type,
+                "path": None,  # placed below: the local process's to see
+                "description": kb.description,
+                "read_only": kb.read_only,
+                "entries": stats.get("entry_count", 0) if stats else 0,
+                "indexed": bool(stats.get("last_indexed")) if stats else False,
+                "last_indexed": stats.get("last_indexed") if stats else None,
+            }
+            kbs.append(placed(info, "path", kb_path_for_caller(kb.path)))
         return kbs
 
     def get_kb(self, name: str) -> KBConfig | None:
@@ -1101,8 +1285,11 @@ class KBService:
         return resolve_kb(self.config, name, readable_kbs=readable_kbs, db=self.db)
 
     def get_kb_stats(self, name: str) -> dict[str, Any] | None:
-        """Get stats for a specific KB."""
-        return self.db.get_kb_stats(name)
+        """Get stats for a specific KB; its root is the local process's to see."""
+        stats = self.db.get_kb_stats(name)
+        if stats is None:
+            return None
+        return placed(dict(stats), "path", kb_path_for_caller(stats.get("path")))
 
     # =========================================================================
     # Entry Operations
@@ -1146,14 +1333,26 @@ class KBService:
             result = self._read_entry(entry_id, kb_name)
             if result:
                 self._attach_links(result, entry_id, kb_name, readable_kbs)
-            return result
+            return self._located(result)
 
         found = self._find_unqualified(entry_id, readable_kbs)
         if found is None:
             return None
         name, result = found
         self._attach_links(result, entry_id, name, readable_kbs)
-        return result
+        return self._located(result)
+
+    def _located(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
+        """A read's entry row as the caller may see it: its ``file_path`` made
+        by ``kb_files.location_for_caller`` (KB-relative for a network
+        caller, as given for the local process). Every read that hands an
+        entry row to a surface passes this or ``_located_rows``; internal
+        code that needs the absolute path reads the index row (``db``)."""
+        return entry_for_caller(row, config_roots(self.config))
+
+    def _located_rows(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """``_located`` for each row of a read."""
+        return entries_for_caller(rows, config_roots(self.config))
 
     def locate(
         self,
@@ -1235,16 +1434,35 @@ class KBService:
             for kb in self.config.all_kbs()
             if readable_kbs is None or kb.name in readable_kbs
         ]
+        unreadable_errors: list[EntryUnreadableError] = []
         for unindexed in (False, True):
             matches: list[tuple[str, dict[str, Any]]] = []
             for name in readable:
-                result = self._read_entry(entry_id, name, unindexed=unindexed)
+                try:
+                    result = self._read_entry(entry_id, name, unindexed=unindexed)
+                except EntryUnreadableError as exc:
+                    unreadable_errors.append(exc)
+                    continue
                 if result and (entry_type is None or result.get("entry_type") == entry_type):
                     matches.append((name, result))
             if len(matches) > 1:
                 raise AmbiguousEntryError(entry_id, [name for name, _ in matches])
             if matches:
                 return matches[0]
+        if unreadable_errors:
+            if len(unreadable_errors) == 1:
+                raise unreadable_errors[0]
+            all_cands: list[dict[str, object]] = []
+            messages: list[str] = []
+            for err in unreadable_errors:
+                if err.candidates:
+                    all_cands.extend(err.candidates)
+                messages.append(str(err))
+            raise EntryUnreadableError(
+                "; ".join(messages),
+                entry_id=entry_id,
+                candidates=all_cands or None,
+            )
         return None
 
     def _read_entry(
@@ -1282,6 +1500,15 @@ class KBService:
         only ids without one (``get_entry``'s two passes without a KB).
 
         Lists, search and batch reads stay index reads and may lag.
+
+        Refusals a caller reusing this read must handle (a batch that catches
+        one and not the other fails whole on the other, #2458):
+        ``EntryLoadError`` when the file's type cannot load it at all, and
+        ``ValidationError`` when its frontmatter cannot be modelled or read
+        (the shapes of #760, pinned in
+        ``tests/test_unmodellable_frontmatter_grid.py``). A file
+        whose type refuses only some fields is not a refusal: it is read,
+        with ``load_problems`` (``tests/test_loader_failure_keeps_the_type.py``).
         """
         row = self.db.get_entry(entry_id, kb_name)
         if unindexed is not None and unindexed != (row is None):
@@ -1335,21 +1562,25 @@ class KBService:
         be handed a model holding a default for a refused value.
 
         ``scan``: after the indexed file and the files named like the id, scan
-        the KB (``_files_holding``); False stops at the names."""
+        the markdown files the index may have missed
+        (``_files_the_index_may_miss``), agreeing with ``find_file`` on which
+        files can hold an id; False stops at the names."""
         repo = KBRepository(kb_config)
         indexed = Path(row["file_path"]) if row else None
+        # Set at the scan step, never before: ``_migrations_apply`` loads the
+        # KB's kb.yaml. The indexed and filename steps answer without it, so
+        # one KB's bad kb.yaml never stops a lookup that spans the KBs (they do
+        # not scan); a scan of that KB refuses it, as ``_files_holding`` does.
+        prefilter = True
 
-        def candidates() -> Iterator[Path]:
+        def candidates() -> Iterator[tuple[Path, bool]]:
             # Lazy: the indexed file is tried first, and the KB's directories
-            # are walked (``_filename_candidates`` runs ``rglob``) only when it
-            # does not hold the id. A hit never walks a directory.
+            # are walked (``_filename_candidates`` runs ``os.scandir``) only
+            # when it does not hold the id. A hit never walks a directory.
             if indexed is not None:
-                yield indexed
+                yield indexed, True
             if indexed is not None and not repo._lexically_inside(indexed):
                 return  # an overlay row: never main's file in its place
-            # find_file's steps: the files named like the id, then (one KB
-            # named) the prefiltered scan of the KB (#135), so a read and a
-            # create agree on which file holds the id.
             try:
                 repo._validate_entry_id(entry_id)
             except ValidationError:
@@ -1357,15 +1588,18 @@ class KBService:
             else:
                 for c in repo._filename_candidates(entry_id):
                     if c != indexed and repo._lexically_inside(c):
-                        yield c
+                        yield c, True
             if scan:
-                yield from repo._files_holding(
-                    entry_id, skip=tried, only=self._files_the_index_may_miss(repo)
-                )
+                nonlocal prefilter
+                prefilter = not repo._migrations_apply()
+                missed = self._files_the_index_may_miss(repo)
+                for p in repo.list_files():
+                    if p in missed and p not in tried:
+                        yield p, False
 
-        unreadable: tuple[Path, Exception] | None = None
+        unreadable: list[tuple[dict[str, object], str]] = []
         tried: set[Path] = set()
-        for path in candidates():
+        for path, allow_filename in candidates():
             if path in tried:
                 continue
             tried.add(path)
@@ -1377,26 +1611,48 @@ class KBService:
                     raw = repo._read_inside(path)
                 else:
                     raw = self._read_overlay_file(kb_config.name, path)
-            except (OSError, KBFileOutsideRootError):
+            except (
+                KBFileOutsideRootError,
+                FileNotFoundError,
+                IsADirectoryError,
+                NotADirectoryError,
+            ):
                 continue
+            except OSError as os_err:
+                if allow_filename:
+                    diag = repo.diagnose_unreadable(
+                        path, entry_id, allow_filename=True, os_err=os_err
+                    )
+                    if diag is not None:
+                        unreadable.append(diag)
+                continue
+            if not allow_filename and path.name != "__collection.yaml" and prefilter:
+                try:
+                    decoded = _text_of(raw)
+                except UnicodeDecodeError:
+                    decoded = None
+                if decoded is not None and not could_hold_id(decoded, entry_id):
+                    continue
             try:
                 # One read: the entry is parsed from the bytes that are hashed.
                 entry, problems = repo.load_for_read(path, raw)
             except Exception as exc:
-                # A file the loader refuses (a duplicate key, a root that is
-                # no mapping) is the unmodellable refusal, not a miss (#1035).
-                _refuse_unmodellable(raw, entry_id, "read")
                 if isinstance(exc, EntryLoadError) and _holds_id(raw, entry_id):
                     # Its type cannot load it and the refusal is not isolated
                     # to fields: the file is there, so the read says why it
                     # cannot be answered, never "not found" (ADR-0042 8a).
                     raise exc
-                unreadable = unreadable or (path, exc)
+                diag = repo.diagnose_unreadable(
+                    path, entry_id, allow_filename=allow_filename, raw=raw
+                )
+                if diag is not None:
+                    unreadable.append(diag)
                 continue
             if id_text(entry.id) == entry_id:
                 return path, content_hash(raw), entry, problems
-        if unreadable is not None:
-            self._unreadable_entry_file(kb_config.name, entry_id, *unreadable)
+
+        if unreadable:
+            self._unreadable_entry_file(kb_config.name, entry_id, unreadable)
         return None
 
     def _files_the_index_may_miss(self, repo: KBRepository) -> set[Path]:
@@ -1418,13 +1674,16 @@ class KBService:
         raise KBFileOutsideRootError()
 
     @staticmethod
-    def _unreadable_entry_file(kb_name: str, entry_id: str, path: Path, exc: Exception) -> None:
-        """The file that may hold ``entry_id`` cannot be parsed.
+    def _unreadable_entry_file(
+        kb_name: str, entry_id: str, candidates: list[tuple[dict[str, object], str]]
+    ) -> NoReturn:
+        """One or more files that may hold ``entry_id`` cannot be read or parsed.
 
-        A miss for now, with one log line and never a traceback. #777 gives
-        this its own error (``MALFORMED_ENTRY``): raise it here.
+        Raises :class:`EntryUnreadableError` (``ENTRY_UNREADABLE``, HTTP 422,
+        #777) listing every matching unreadable candidate by KB-relative path.
         """
-        logger.warning("get %s/%s: cannot parse %s: %s", kb_name, entry_id, path, exc)
+        logger.debug("get %s/%s: unreadable candidate(s): %d", kb_name, entry_id, len(candidates))
+        raise unreadable_entry_error(entry_id, candidates)
 
     def _attach_links(
         self,
@@ -1609,6 +1868,7 @@ class KBService:
                 f"owns must be a frozenset of field names, got {type(owns).__name__}"
             )
         ensure_not_truncated(spec)
+        _refuse_blank_field_names(spec)
         # MARKER_KEYS are ADR-0034 read transport, never entry content: an
         # allowed `body_truncated: false` must not be persisted as frontmatter.
         # A None value means "not given", so the model's default applies.
@@ -1628,7 +1888,7 @@ class KBService:
         entry_type = named_type or file_type or "note"
         self._refuse_type_that_is_not_a_plain_name(entry_type)
         title = fields.pop("title", None)
-        if not title:
+        if _is_blank_title(title):
             rows = [{"field": "title", "rule": "required", "message": "title is required"}]
             raise ValidationError(
                 "title is required", errors=rows, suggestion=_validation_suggestion(rows)
@@ -1680,7 +1940,18 @@ class KBService:
         # Create never replaces. Ids are derived from titles, so two entries
         # sharing a title is ordinary -- and used to destroy the first one while
         # reporting "Created". Callers that mean to replace use update_entry.
-        if KBRepository(kb_config).exists(entry.id) or entry.id in (pending_ids or ()):
+        repo = KBRepository(kb_config)
+        try:
+            id_exists = repo.exists(entry.id)
+        except EntryUnreadableError as e:
+            rel_hint = ""
+            if e.candidates and e.candidates[0].get("path"):
+                rel_hint = f" ({e.candidates[0]['path']})"
+            raise EntryExistsError(
+                f"Entry with ID '{entry.id}' already exists{rel_hint} in KB '{kb_name}', "
+                "but the file cannot be read. Fix the file by hand, or choose a different title/id."
+            ) from e
+        if id_exists or entry.id in (pending_ids or ()):
             raise EntryExistsError(
                 f"Entry with ID '{entry.id}' already exists in KB '{kb_name}'. "
                 "Use update to change it, or choose a different title/id."
@@ -1694,7 +1965,6 @@ class KBService:
         # overwrite the first's file. The pending set uses the resolved path
         # itself as its key so a dry-run batch catches an in-batch collision
         # the same way the real filesystem does for a non-dry-run one.
-        repo = KBRepository(kb_config)
         resolved_path = repo._resolve_file_path(
             entry,
             repo._infer_subdir(entry),
@@ -1722,6 +1992,17 @@ class KBService:
             is_pending = False
         if taken or is_pending:
             holder = repo.holder_of_path(resolved_path) if taken else None
+            if (
+                taken
+                and holder is None
+                and not is_pending
+                and repo.read_id(resolved_path, _capture=[])[1]
+            ):
+                raise EntryExistsError(
+                    f"Entry with ID '{entry.id}' would resolve to a file that already "
+                    f"exists ({resolved_path.name}) in KB '{kb_name}', but the file cannot be read. "
+                    "Fix the file by hand, or choose a different title/id."
+                )
             held = f", which holds '{holder}'" if holder and holder != entry.id else ""
             raise EntryExistsError(
                 f"Entry with ID '{entry.id}' would resolve to a file that already "
@@ -1799,6 +2080,81 @@ class KBService:
             fields["metadata"] = envelope
         return {**fields, **added}, attributes
 
+    def create_template_fields(
+        self,
+        entry_type: str,
+        kb_config: KBConfig,
+        *,
+        allow_undeclared: bool = False,
+        importance: int | str | None = None,
+    ) -> dict[str, Any]:
+        """The fields a create of this type in this KB would write, with their values (#1598).
+
+        Read-only: the entry is built the way :meth:`_prepare` builds one
+        (:meth:`_with_declared_fields` + :func:`build_entry`), but nothing is
+        checked against the filesystem and nothing is written, so a preview
+        never refuses an id that already exists. The type is resolved the way
+        :meth:`_prepare` resolves it (:meth:`_resolve_entry_type` and
+        :meth:`_refuse_undeclared_mapping_target`), so the returned ``type``
+        is the type a create would store, not the name the caller gave. The
+        base fields the skeleton sets itself (``id``, ``title``, ``tags``,
+        ``importance``) are left out; the caller adds those. An undeclared
+        type is refused exactly as a create refuses it, unless
+        `allow_undeclared` says otherwise -- and a type the KB's schema does
+        not know, in a KB that enforces validation, is refused with the
+        create's own ``known_type`` rule even under `allow_undeclared`
+        (the flag only lifts the undeclared-type refusal above). That is the
+        type-level refusal only: other value validation is a create's, with
+        values a preview does not have, so it is not run here. The one value
+        a preview does have is the caller's ``importance``: when given, it
+        is judged by the model's own rule, so an out-of-range importance is
+        refused exactly as a create refuses it.
+        """
+        # Resolve first, as `_prepare` does since #1601: the refusal is
+        # on the type that will be stored, the mapped target when a
+        # mapping applies, else the named type.
+        named = entry_type
+        entry_type = self._resolve_entry_type(named, kb_config)
+        if not allow_undeclared:
+            if entry_type != named:
+                self._refuse_undeclared_mapping_target(named, entry_type, kb_config.name, kb_config)
+            else:
+                self._refuse_undeclared_type(named, kb_config.name, kb_config)
+        fields, attributes = self._with_declared_fields(entry_type, kb_config, {})
+        build_kwargs = dict(fields)
+        if importance is not None:
+            build_kwargs["importance"] = importance
+        entry = build_entry(
+            entry_type, entry_id="", title="Your Title Here", body="", **build_kwargs
+        )
+        entry._create_fields = attributes
+        if importance is not None:
+            # The model's own row, the way `_validate_write` raises it: the
+            # skeleton must not show an importance a create would refuse.
+            rows = [row for row in entry.validation_errors() if row.get("field") == "importance"]
+            if rows:
+                raise ValidationError(
+                    "; ".join(row["message"] for row in rows),
+                    errors=rows,
+                    suggestion=_validation_suggestion(rows),
+                )
+        schema = kb_config.kb_schema
+        if schema is not None:
+            # The schema's own `known_type` row, so this refusal cannot
+            # drift from what a create raises: only that row is taken,
+            # the required-field rows a preview has no values for are not.
+            rows = [
+                row
+                for row in schema.validate_entry(entry_type, {}).get("errors", [])
+                if row.get("field") == "entry_type" and row.get("rule") == "known_type"
+            ]
+            if rows:
+                self._raise_schema_violation(entry, kb_config.name, rows)
+        meta = entry.declared_frontmatter()
+        for key in ("id", "title", "tags", "importance"):
+            meta.pop(key, None)
+        return meta
+
     def _prepare_and_save(
         self,
         kb_name: str,
@@ -1832,12 +2188,21 @@ class KBService:
         # _prepare looked the id up once, and save_entry trusts that answer
         # (#135). A hook that changed the id is looked up again, or a create
         # would write a second file holding an id another file holds.
-        if entry.id != prepared_id and KBRepository(kb_config).exists(entry.id):
-            raise EntryExistsError(
-                f"Entry with ID '{entry.id}' already exists in KB '{kb_name}' "
-                f"(a before_save hook changed the id from '{prepared_id}'). "
-                "Use update to change it, or choose a different title/id."
-            )
+        if entry.id != prepared_id:
+            try:
+                hook_id_exists = KBRepository(kb_config).exists(entry.id)
+            except EntryUnreadableError as e:
+                raise EntryExistsError(
+                    f"Entry with ID '{entry.id}' already exists in KB '{kb_name}' "
+                    f"(a before_save hook changed the id from '{prepared_id}'), "
+                    "but the file cannot be read. Fix the file by hand, or choose a different title/id."
+                ) from e
+            if hook_id_exists:
+                raise EntryExistsError(
+                    f"Entry with ID '{entry.id}' already exists in KB '{kb_name}' "
+                    f"(a before_save hook changed the id from '{prepared_id}'). "
+                    "Use update to change it, or choose a different title/id."
+                )
         # Hooks return the entry that will be persisted, so validate their
         # changes before the file is written.
         warnings = self._validate_write(entry, kb_name, kb_config)
@@ -2276,11 +2641,24 @@ class KBService:
         ignored: list[str] = []
         unchanged: list[str] = []
         for key, value in fields.items():
-            if key in not_written or (value is None and key not in updatable):
+            if key == "content_hash":
+                # #1900: `content_hash` is a read-only index digest. ADR-0042 decision 11
+                # uses it to guard a whole-document replace; field operations carry no
+                # token there (question 2, decided in decision 10). This opt-in check also
+                # guards field-level updates (a proposed ADR-0042 amendment, 2026-11-26).
+                # It is refused as a frontmatter key and stripped before frontmatter is
+                # written.
+                if value is None and not _READ_RESULT_MARKERS.isdisjoint(fields):
+                    ignored.append(key)
+                else:
+                    updates[key] = "" if value is None else value
+            elif key in not_written or (value is None and key not in updatable):
                 ignored.append(key)
-            elif key in reading and _same_yaml_value(reading[key], value):
-                # The same YAML value, type included (#1588 fix round 1):
-                # `true` is not an echo of a reading of 1, so it is judged.
+            elif key in reading and values_equal(reading[key], value):
+                # The one comparison every update judgement uses, decision
+                # 3's `values_equal` (#1704; the echo rule began with #1588
+                # fix round 1): `true` is not an echo of a reading of 1, so
+                # it is judged.
                 unchanged.append(key)
             else:
                 updates[key] = value
@@ -2295,6 +2673,8 @@ class KBService:
         append: dict[str, Any] | None = None,
         remove: dict[str, Any] | None = None,
         unset: list[str] | None = None,
+        content_hash: str | None = None,
+        hash_in_updates: bool = True,
     ) -> WriteResult:
         """Update an existing entry for a caller, returning it and its warnings.
 
@@ -2323,13 +2703,21 @@ class KBService:
             EntryNotFoundError: If entry not found
             ValidationError: (or a subclass) if the write is refused
         """
-        return self._update(
+        updates, append, remove, unset, set_aside = _set_aside_derived(
+            updates, append, remove, unset
+        )
+        written = self._update(
             entry_id,
             kb_name,
             updates,
             ops=_item_operations(append, remove, unset),
             restrict=True,
+            expected_hash=content_hash,
+            hash_in_updates=hash_in_updates,
         )
+        if set_aside:
+            written.warnings.append(_DERIVED_IGNORED_WARNING)
+        return written
 
     def apply_operations(
         self,
@@ -2340,6 +2728,9 @@ class KBService:
         merge_spellings: bool = False,
         status_path: Sequence[str] | None = None,
         expect_holder: str | None = None,
+        refuse_statuses: Sequence[str] | None = None,
+        drop_emptied_metadata: bool = False,
+        operator_override: bool = False,
     ) -> WriteResult:
         """The in-process form of an operation write: ``ops`` are
         ``file_operations`` operations (``Set``, ``Append``, ``Remove``,
@@ -2355,7 +2746,18 @@ class KBService:
         #1685): the states the write passes through, first to last, handed
         to the ``before_save`` hooks, where the workflow judges every edge.
         ``expect_holder`` refuses the write unless the bytes it replaces name
-        that assignee (`task start`'s retry and `task finish`, #1685)."""
+        that assignee (`task start`'s retry and `task finish`, #1685).
+        ``refuse_statuses`` refuses the write if the bytes it replaces name
+        any of those statuses (`task park`, #1817).
+        ``drop_emptied_metadata``: when the write unsets every key of the
+        file's ``metadata:`` block, the block goes with them rather than
+        staying as ``metadata: {}`` (`task unpark`, #1688 round 1); decided
+        on the file's own keys, never the caller's word.
+        ``operator_override`` is the task commands' explicit override (finish,
+        park, unpark): it grants nothing to anyone but the operator, so the
+        write refuses a caller who uses it without holding the task, as the
+        command did before it. The holder rule itself is judged in
+        ``_update`` for every write (``task_holder_rule``)."""
         return self._update(
             entry_id,
             kb_name,
@@ -2365,6 +2767,9 @@ class KBService:
             merge_spellings=merge_spellings,
             status_path=status_path,
             expect_holder=expect_holder,
+            refuse_statuses=refuse_statuses,
+            drop_emptied_metadata=drop_emptied_metadata,
+            operator_override=operator_override,
         )
 
     def _update(
@@ -2378,9 +2783,21 @@ class KBService:
         merge_spellings: bool = False,
         status_path: Sequence[str] | None = None,
         expect_holder: str | None = None,
+        refuse_statuses: Sequence[str] | None = None,
+        drop_emptied_metadata: bool = False,
+        operator_override: bool = False,
+        expected_hash: Any = None,
+        hash_in_updates: bool = True,
+        precondition: Callable[[Entry, Path, bytes], Any] | None = None,
     ) -> WriteResult:
         """The one update: the request as operations applied to the file's own
         bytes (ADR-0042; #955, B6 P3a).
+
+        ``precondition`` makes the write conditional on what the file holds: it
+        is called with the entry, path and bytes of every read (the first and
+        each re-read after ``FileChanged``) and refuses by raising. The bytes
+        it accepted are the bytes the publish compares the file with, so the
+        condition holds at the instant of the replace (a claim: ``claim_entry``).
 
         Read the file once (``read_for_write``: the bytes are the base, the
         model is parsed from the same bytes); map the request and the item
@@ -2398,12 +2815,20 @@ class KBService:
         runs again from a fresh read, at most ``_UPDATE_ATTEMPTS`` times, then
         ``ConflictError`` (Q2: last writer wins on the same key). No ``Entry``
         is serialised: a key the request does not name keeps its bytes.
+
+        The holder rule is judged here, for a task, on every attempt: the
+        holder, status and park keys are read from the bytes being replaced
+        and compared with the result (``task_holder_rule``). A refusal is
+        ``Forbidden`` and nothing is written. No other update path writes a
+        task file (``tests/test_task_file_writes_pass_the_holder_rule.py``).
         """
         # ADR-0034 marker keys are refused here (a truthy `body_truncated`)
         # and otherwise never stored; `_prepare` does the same at the create
         # path.
         ensure_not_truncated(updates)
-        updates = {k: v for k, v in updates.items() if k not in MARKER_KEYS}
+        updates, hash_candidates = _pop_content_hash_candidates(
+            updates, expected_hash, pop_from_updates=hash_in_updates
+        )
 
         kb_config = self._writable_kb(kb_name)
         repo = KBRepository(kb_config)
@@ -2426,15 +2851,28 @@ class KBService:
             _refuse_unmodellable(raw, entry_id, "update")
             try:
                 # Strict: a file its declared type cannot load is refused here,
-                # before any operation, validator or hook (ADR-0042 8a).
+                # before any operation, validator or hook (ADR-0042 8a, #777).
                 entry = repo.load_entry_from_bytes(path, raw)
-            except EntryLoadError:
+            except EntryUnreadableError:
                 raise
             except Exception as e:
                 logger.warning("Could not load %s: %s", path, e)
                 raise EntryNotFoundError(
                     f"Entry not found: {entry_id}{repo.not_found_hint(entry_id)}"
                 ) from None
+            if precondition is not None:
+                # First, so a claim's refusal is the claim's own (the file's
+                # status and holder), ahead of the generic checks below.
+                precondition(entry, path, raw)
+            checked_hash = _validate_expected_hash(entry_id, hash_candidates)
+            if checked_hash is not None:
+                current_hash = content_hash(raw)
+                if current_hash != checked_hash:
+                    raise ConflictError(
+                        f"'{entry_id}' in KB '{kb_name}' changed since it was read "
+                        f"(expected content_hash {checked_hash}, file is now {current_hash}); "
+                        "nothing was written. Read the entry again and re-apply your changes."
+                    )
             if expect_holder is not None:
                 # `task start`'s retry from `claimed` (#1685): only the holder
                 # it read moves the claim on. Read from these bytes, on every
@@ -2444,6 +2882,15 @@ class KBService:
                     raise ValidationError(
                         f"'{entry_id}' is held by '{file_holder}', not '{expect_holder}': "
                         "only its holder moves it on. Nothing was written."
+                    )
+            if refuse_statuses is not None:
+                # `task park` refuses done or cancelled tasks (#1817): re-checked
+                # in these bytes on every attempt so a task completed in between
+                # is refused, not parked.
+                file_status = getattr(entry, "status", "") or ""
+                if file_status in refuse_statuses:
+                    raise ValidationError(
+                        f"Task '{entry_id}' is {file_status}: a {file_status} task is not parked. Nothing was written."
                     )
             text = raw.decode("utf-8")
             split = split_frontmatter(text)
@@ -2462,10 +2909,18 @@ class KBService:
             # surface can reach `apply()` another way.
             all_ops: list[Any] = []
             placed: dict[Any, Any] = {}
+            # Whether the request names `updated_at` (#2132), decided on the
+            # field each resolved path denotes and before no-op operations are
+            # dropped: naming the instant the file holds is still naming it.
+            names_updated_at = "updated_at" in updates
             for op in [*_request_operations(updates), *(ops or [])]:
                 resolved = self._resolve_operation(
                     entry, entry_id, kb_config, file_values, op, restrict, merge_spellings
                 )
+                if not names_updated_at and _op_names_field(
+                    entry, getattr(resolved, "path", None), "updated_at"
+                ):
+                    names_updated_at = True
                 if isinstance(resolved, Set):
                     if _same_instant_as_file(file_values, resolved.path, resolved.value):
                         continue  # the instant the file holds, in another spelling (decision 3)
@@ -2473,12 +2928,16 @@ class KBService:
                         continue  # the same field named twice with one value
                     placed[resolved.path] = resolved.value
                 all_ops.append(resolved)
+            if drop_emptied_metadata:
+                all_ops = _drop_emptied_metadata(file_values, all_ops)
             self._refuse_conflicting_spellings(entry, updates)
             try:
                 # The file is this KB's: its parser's words go to a reader of it.
                 new_text, _report = apply(text, all_ops, span, origin=kb_origin(kb_config.name))
                 changed = new_text != text
-                if changed and "updated_at" in file_values and "updated_at" not in updates:
+                # A request that names `updated_at` in any operation (a field,
+                # an unset, a `Set` op) gets the file it asked for (#2132).
+                if changed and "updated_at" in file_values and not names_updated_at:
                     stamp = _updated_at_stamp(
                         file_values["updated_at"], _raw_scalar(split.text, "updated_at")
                     )
@@ -2524,6 +2983,10 @@ class KBService:
             # path or spelling the request used: compared on the parsed
             # before and after.
             _refuse_assignee_change(entry_id, entry, new_entry)
+            if entry.entry_type == "task":
+                self._refuse_ungoverned_task_change(
+                    entry_id, kb_config, entry, new_entry, file_values, new_text, operator_override
+                )
             # Refuse a transition into claimed, not edits which preserve an
             # existing claim after its children have since finished.
             if (
@@ -2594,12 +3057,53 @@ class KBService:
             path=str(kb_config.path),
             description=kb_config.description,
         )
-        self._index_mgr.index_row(row, path)
+        self._index_published_row(repo, kb_name, row, path, new_bytes)
         self._auto_embed(new_entry.id, kb_name)
         self._run_hooks("after_save", new_entry, hook_ctx)
         return WriteResult(
             entry=new_entry, warnings=warnings, changed=True, locked=locked, not_moved=not_moved
         )
+
+    @staticmethod
+    def _refuse_ungoverned_task_change(
+        entry_id: str,
+        kb_config: KBConfig,
+        entry: Entry,
+        new_entry: Entry,
+        file_values: dict[str, Any],
+        new_text: str,
+        operator_override: bool,
+    ) -> None:
+        """The holder rule on one write to a task (``task_holder_rule``): the
+        holder, status and park keys of the bytes being replaced
+        (``entry``, ``file_values``) against the result's (``new_entry``,
+        ``new_text``). Raises before anything is published."""
+        from ..models.task import resolve_workflow_for_type
+        from .task_holder_rule import refuse_ungoverned_change
+
+        split = split_frontmatter(new_text)
+        after_values = load_yaml(split.text) if isinstance(split, Frontmatter) else None
+        refuse_ungoverned_change(
+            entry_id,
+            before_status=str(getattr(entry, "status", "") or ""),
+            after_status=str(getattr(new_entry, "status", "") or ""),
+            before_values=file_values,
+            after_values=after_values if isinstance(after_values, dict) else {},
+            before_assignee=_assignee_of(entry),
+            after_assignee=_assignee_of(new_entry),
+            workflow=resolve_workflow_for_type(entry.entry_type, kb_config.kb_schema),
+            operator_override=operator_override,
+        )
+
+    @staticmethod
+    def _refuse_ungoverned_task_removal(entry: Entry) -> None:
+        """The holder rule on removing one file (``task_holder_rule``): a
+        task's assignee as the bytes being removed state it. Raises before
+        any file is removed."""
+        if entry.entry_type == "task":
+            from .task_holder_rule import refuse_ungoverned_removal
+
+            refuse_ungoverned_removal(entry.id, assignee=_assignee_of(entry))
 
     @staticmethod
     def _refuse_conflicting_spellings(entry: Entry, updates: dict[str, Any]) -> None:
@@ -2930,6 +3434,7 @@ class KBService:
             raise ValidationError(
                 message, errors=[{"field": field, "rule": "managed", "message": message}]
             )
+        _require_nonblank_field_name(field)
         if field == "body":
             # The request named `body` where only a frontmatter key can land
             # (under `metadata`): the body is the entry's text, never a key.
@@ -2939,6 +3444,15 @@ class KBService:
             )
             raise ValidationError(
                 message, errors=[{"field": "body", "rule": "managed", "message": message}]
+            )
+        if field == "content_hash":
+            message = (
+                f"Cannot modify content_hash on {entry_id!r} as a frontmatter key: "
+                "content_hash is the SHA-256 digest of the file's bytes; send it as a "
+                "top-level precondition to guard an update against concurrent edits."
+            )
+            raise ValidationError(
+                message, errors=[{"field": "content_hash", "rule": "managed", "message": message}]
             )
         whole_item = isinstance(op, Append | Remove) and not rest
         if restrict:
@@ -2993,6 +3507,7 @@ class KBService:
         path: tuple[Any, ...] = (*head, *rest)
         if isinstance(op, Set):
             sent = op.value
+            declared = None
             if not rest:
                 # A value set on a declared list field is stored as a list
                 # (#1502): the same coercion a create makes, on the resolved
@@ -3004,6 +3519,10 @@ class KBService:
             spelled = path[0] if isinstance(path, tuple) and len(path) == 1 else path
             if _same_instant_as_file(file_values, spelled, value):
                 return Set(path, file_values[spelled])  # the same instant: no change
+            if isinstance(spelled, str) and _same_number_spelling_as_file(
+                file_values, spelled, value, declared=declared
+            ):
+                return Set(path, file_values[spelled])  # the same number spelling: no change
             return Set(path, value)
         if isinstance(op, Append | Remove):
             value = _plain_value(op.value)
@@ -3086,6 +3605,8 @@ class KBService:
         # folder that is a link out of the KB is refused by ``_contained``.
         try:
             subdir = repo._infer_subdir(entry)
+            if subdir:
+                subdir = repo._resolve_existing_folder_casing(subdir)
             target = repo._contained(
                 kb_config.path / subdir / path.name if subdir else kb_config.path / path.name
             )
@@ -3158,6 +3679,17 @@ class KBService:
         Raises:
             KBNotFoundError: If KB not found
             KBReadOnlyError: If KB is read-only
+            Forbidden: A task file it would remove is held by another caller
+                (the holder rule for a removal); every file is left in place
+            StorageBusyError: The momentary lock was held past the wait
+                (retryable); StorageError: the lock directory or the
+                filesystem refused. A refusal before the first file is
+                removed (the holder rule, a file changed since it was
+                judged, the lock) removes nothing. An OS error on the unlink
+                of a later file, once the first is removed, is StorageError
+                (STORAGE_ERROR, not retryable): the files already removed
+                stay removed and the index row is kept. A directory fsync the
+                filesystem refuses is not reported
         """
         kb_config = self.require_kb(kb_name)
         kb_config.refuse_writes()
@@ -3189,8 +3721,26 @@ class KBService:
             if (link["id"], link["kb_name"]) != (entry_id, kb_name)
         ]
 
-        # Delete from file system and index
-        file_deleted, links_left = self._doc_mgr.delete_entry_leaving(entry_id, kb_name, kb_config)
+        # Delete from file system and index. The holder rule for a removal is
+        # judged by the repository on every file it would remove, from that
+        # file's bytes, before the first goes (not on ``entry`` alone: the id
+        # can have more than one file).
+        try:
+            file_deleted, links_left = self._doc_mgr.delete_entry_leaving(
+                entry_id,
+                kb_name,
+                kb_config,
+                judge=self._refuse_ungoverned_task_removal,
+                lock_timeout=_LOCK_TIMEOUT,
+            )
+        except LockTimeout as e:
+            # The momentary lock was held past the wait, as an update and a
+            # rename map it: the same call can succeed once it is released.
+            raise StorageBusyError(f"Cannot delete '{entry_id}': {e}") from e
+        except OSError as e:
+            # The lock directory (`LockDirError`), the filesystem: the storage
+            # fault an update reports, its detail (a real path) in the log.
+            raise _storage_error(entry_id, e) from e
 
         # Run after_delete hooks
         if entry:
@@ -3335,13 +3885,22 @@ class KBService:
             publish re-applies on ``FileChanged`` and the last writer wins; a
             duplicate pair is what the check tolerates on a replay). A file
             that spells ``links`` only under ``metadata:`` gets the item
-            appended there, where the reader now reads it (#1025).
+            appended there, where the reader now reads it (#1025). When the
+            relation is not in the declared vocabulary (core plus installed
+            plugins), the result also carries ``warnings`` with one
+            ``UNDECLARED_RELATION`` dict naming the relation and the declared
+            relations; a declared relation, the ``related`` alias, and the
+            ``related_to`` default carry no ``warnings`` key (#1274). The write
+            still succeeds: the warning reports the relation, it never refuses it.
         """
         # A malformed request is refused before anything is loaded or written
         # (#846); every link writer passes through this one check.
         target_id, relation, note = check_link_spec(
             target_id, relation, note=note, target_kb=target_kb
         )
+        # A relation nobody declared is reported, not refused (principle 2):
+        # the write lands and the result carries the warning (#1274).
+        warning = relation_warning(relation)
         kb_config = self.require_kb(source_kb)
         kb_config.refuse_writes()
 
@@ -3391,11 +3950,14 @@ class KBService:
                 # (`existing.relation`), not the caller's own argument: on
                 # legacy data those can differ in spelling while still
                 # matching under `_norm_relation` (round-2 cold read).
-                return {
+                result = {
                     "resolved": _target_exists(),
                     "created": False,
                     "relation": existing.relation,
                 }
+                if warning is not None:
+                    result["warnings"] = [warning]
+                return result
 
         resolved = _target_exists()
         if not resolved and not allow_dangling:
@@ -3408,7 +3970,10 @@ class KBService:
         # the target KB, the source's own included).
         item = Link(target=target_id, relation=relation, note=note, kb=tkb).to_dict()
         self.apply_operations(source_id, source_kb, [Append("links", item)])
-        return {"resolved": resolved, "created": True, "relation": relation}
+        result = {"resolved": resolved, "created": True, "relation": relation}
+        if warning is not None:
+            result["warnings"] = [warning]
+        return result
 
     def _same_link_kb(self, written: Any, source_kb: str, target_kb: str) -> bool:
         """The duplicate key's KB comparison: the KB the file's ``kb:``
@@ -3441,7 +4006,11 @@ class KBService:
 
         Returns one result per spec, in input order:
         ``{"status": "created" | "skipped" | "failed", "error"?: str,
-        "error_code"?: str}``. A spec that is malformed (not a mapping, no
+        "error_code"?: str}``. A created or skipped row whose relation is not
+        in the declared vocabulary also carries ``warnings`` with one
+        ``UNDECLARED_RELATION`` dict (#1274); a declared relation, the
+        ``related`` alias, and the ``related_to`` default carry no
+        ``warnings`` key. A spec that is malformed (not a mapping, no
         source, a target or relation :func:`check_link_spec` refuses) or names
         a ``target_kb`` that does not exist is ``failed`` before its source is
         touched, with the code that refusal carries; the other specs go on
@@ -3472,9 +4041,9 @@ class KBService:
             if source_id not in loaded:
                 try:
                     loaded[source_id] = _load_link_source(repo, source_id)
-                except EntryLoadError as e:
-                    # A source its type cannot load fails its own items, the
-                    # rest of the batch goes on (ADR-0042 8a).
+                except EntryUnreadableError as e:
+                    # A source that cannot be read or loaded fails its own items,
+                    # the rest of the batch goes on (ADR-0042 8a, #777).
                     results[i] = {
                         "status": "failed",
                         "error": _safe_message(e),
@@ -3482,15 +4051,29 @@ class KBService:
                     }
                     continue
                 except StorageError as e:
-                    results[i] = {"status": "failed", "error": _safe_message(e)}
+                    results[i] = {
+                        "status": "failed",
+                        "error": _safe_message(e),
+                        "error_code": e.error_code,
+                    }
                     continue
             entry = loaded[source_id]
             if entry is None:
-                results[i] = {"status": "failed", "error": f"source entry not found: {source_id}"}
+                # A caller reading `--format json` must be able to tell a missing
+                # source from a refused relation without parsing English, and
+                # docs/json-contracts.md asks every error to carry a code (#2290).
+                results[i] = {
+                    "status": "failed",
+                    "error": f"source entry not found: {source_id}",
+                    "error_code": EntryNotFoundError.error_code,
+                }
                 continue
             # Duplicate key matches add_link's: (target, kb, relation) (#396),
             # normalised the same way so legacy data (no `relation:` key,
             # loaded as "related") matches this method's "related_to" default.
+            # A relation nobody declared is reported on the row, not refused
+            # (#1274): the batch still writes it.
+            warning = relation_warning(relation)
             if any(
                 _same_target(existing.target, target_id)
                 and self._same_link_kb(existing.kb, kb_name, tkb)
@@ -3498,6 +4081,8 @@ class KBService:
                 for existing in entry.links
             ):
                 results[i] = {"status": "skipped"}
+                if warning is not None:
+                    results[i]["warnings"] = [warning]
                 continue
             # The model's list is what the duplicate check above reads, so a
             # second spec for the same link in this batch is skipped too.
@@ -3505,6 +4090,8 @@ class KBService:
             entry.links.append(link)
             new_items.setdefault(source_id, []).append(link.to_dict())
             results[i] = {"status": "created"}
+            if warning is not None:
+                results[i]["warnings"] = [warning]
             dirty.setdefault(source_id, []).append(i)
 
         if dry_run:
@@ -3558,9 +4145,93 @@ class KBService:
     # Query Operations (read-only, delegate to db)
     # =========================================================================
 
-    def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
-        """Batch-get multiple entries by (entry_id, kb_name) pairs."""
-        return self.db.get_entries(ids)
+    def get_entries(
+        self,
+        ids: list[tuple[str, str]],
+        *,
+        include_warnings: bool = False,
+        unreadable: list[dict[str, str]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Batch-get multiple entries by (entry_id, kb_name) pairs.
+
+        When ``unreadable`` is passed, each requested ``(entry_id, kb_name)``
+        absent from the index is checked once via the single-read seam
+        (``_read_entry``): a file that cannot be read or parsed, whose
+        declared type cannot load it, or whose frontmatter Pyrite cannot model
+        is appended as ``{"entry_id", "kb_name", "code", "message"}``
+        (``ENTRY_UNREADABLE`` for broken YAML, non-UTF-8 bytes, unreadable
+        permissions, duplicate keys, non-mapping roots, broken
+        ``__collection.yaml``, and type-load refusals; ``VALIDATION_FAILED``
+        for other unmodellable frontmatter such as tagged/complex keys)
+        instead of being left to ``not_found`` or failing the whole batch
+        (#1854, #777). Callers that do not pass ``unreadable`` keep the
+        existing index-only behaviour.
+        """
+        rows = self.db.get_entries(ids)
+        if unreadable is not None:
+            found = {(r["id"], r["kb_name"]) for r in rows}
+            seen_missing: set[tuple[str, str]] = set()
+            for eid, kb in ids:
+                pair = (eid, kb)
+                if pair in found or pair in seen_missing:
+                    continue
+                seen_missing.add(pair)
+                item = self._unreadable_batch_item(eid, kb)
+                if item is not None:
+                    unreadable.append(item)
+        if include_warnings:
+            # Read against the stored location, before it is shaped for the caller.
+            rows = attach_importance_warnings(self.db, rows)
+        return self._located_rows(rows)
+
+    def _unreadable_batch_item(self, entry_id: str, kb_name: str) -> dict[str, str] | None:
+        """Report a missing batch-read id as unreadable when its file exists
+        but its declared type cannot load it or its frontmatter cannot be
+        modelled (#1854, ADR-0042 8a).
+
+        Reuses ``_read_entry`` (the single-read seam): an isolated field
+        refusal returns ``load_problems``; an unreadable/unparseable file, a
+        duplicate key or non-mapping root, or an unisolated type refusal raises
+        ``EntryUnreadableError`` / ``EntryLoadError`` (``ENTRY_UNREADABLE``),
+        and other unmodellable frontmatter (tagged/complex keys) raises
+        ``ValidationError`` (``VALIDATION_FAILED``). A truly absent file
+        returns None, and a valid unindexed file has no ``load_problems``
+        (batch reads stay index reads). Never exposes a server filesystem path;
+        loader text is already filtered through ``outside_text``.
+        """
+        try:
+            found = self._read_entry(entry_id, kb_name)
+        except ValidationError as exc:
+            return {
+                "entry_id": entry_id,
+                "kb_name": kb_name,
+                "code": exc.error_code,
+                "message": str(exc),
+            }
+        if not found or not found.get("load_problems"):
+            return None
+        problems = found["load_problems"]
+        entry_type = found.get("entry_type") or "note"
+        root = config_roots(self.config)(kb_name)
+        rel = ""
+        file_path = found.get("file_path")
+        if file_path and root is not None:
+            try:
+                rel = Path(file_path).relative_to(root).as_posix()
+            except ValueError:
+                rel = ""
+        details = "; ".join(p["message"] for p in problems if p.get("message"))
+        prefix = f"{rel} " if rel else ""
+        message = (
+            f"{prefix}does not load as its type `{entry_type}` ({details}). "
+            "Pyrite reads it but writes nothing to it until the file is fixed by hand."
+        )
+        return {
+            "entry_id": entry_id,
+            "kb_name": kb_name,
+            "code": EntryLoadError.error_code,
+            "message": message,
+        }
 
     def list_entries(
         self,
@@ -3574,9 +4245,11 @@ class KBService:
         offset: int = 0,
         status: str | None = None,
         min_importance: int | None = None,
+        *,
+        include_warnings: bool = False,
     ) -> list[dict[str, Any]]:
         """List entries with pagination."""
-        return self.db.list_entries(
+        rows = self.db.list_entries(
             kb_names=kb_names,
             kb_name=kb_name,
             entry_type=entry_type,
@@ -3588,6 +4261,95 @@ class KBService:
             status=status,
             min_importance=min_importance,
         )
+        if include_warnings:
+            rows = attach_importance_warnings(self.db, rows)
+        return self._located_rows(rows)
+
+    #: Page size for `recent`'s scan down the `updated_at`-descending list.
+    _RECENT_PAGE_SIZE = 200
+
+    def recent(
+        self,
+        kb_name: str | None = None,
+        kb_names: set[str] | list[str] | None = None,
+        entry_type: str | None = None,
+        since: datetime | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        *,
+        include_warnings: bool = False,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Recently changed entries, newest first, with ``since`` applied *before* the limit.
+
+        Returns ``(page, total)``: `page` is up to `limit` entries from the set
+        of entries updated at or after `since` (all entries when `since` is
+        None), starting at `offset`, ordered by `updated_at` descending with
+        ties broken by id; `total` is the size of that set. Callers compute
+        ``has_more`` as ``offset + limit < total`` over the filtered set —
+        never over the page — so a `since`-filtered browse cannot silently
+        drop changes past the limit (#1859).
+
+        With `since`, the scan pages through `list_entries` sorted by
+        `updated_at` descending to the very end and keeps the rows whose
+        `updated_at` parses to an instant at or after `since` — the same
+        instant comparison `filter_updated_since` makes, so a stored non-UTC
+        offset cannot mis-sort the filter the way a string comparison would
+        (#1268). It cannot stop early: `updated_at` is a string column sorted
+        as text, so mixed UTC offsets mis-sort (a row that is newer as an
+        instant can sort after older ones), and the worktree overlay appends
+        new entries at the end of the merged list. A row whose `updated_at`
+        cannot be read is dropped: it cannot be shown to be newer. Without
+        `since`, one query plus `count_entries` over the same readable set
+        suffices, the way `kb_list_entries` pages.
+        """
+        limit = max(int(limit), 0)
+        offset = max(int(offset), 0)
+        if since is None:
+            rows = self.db.list_entries(
+                kb_name=kb_name,
+                kb_names=kb_names,
+                entry_type=entry_type,
+                sort_by="updated_at",
+                sort_order="desc",
+                limit=limit,
+                offset=offset,
+            )
+            total = self.count_entries(kb_name=kb_name, kb_names=kb_names, entry_type=entry_type)
+        else:
+            page: list[dict[str, Any]] = []
+            total = 0
+            cursor = 0
+            while True:
+                rows = self.db.list_entries(
+                    kb_name=kb_name,
+                    kb_names=kb_names,
+                    entry_type=entry_type,
+                    sort_by="updated_at",
+                    sort_order="desc",
+                    limit=self._RECENT_PAGE_SIZE,
+                    offset=cursor,
+                )
+                if not rows:
+                    break
+                for row in rows:
+                    stamp = _timestamp_instant(row.get("updated_at"))
+                    if stamp is None or stamp < since:
+                        # Not in the filtered set. The scan keeps going:
+                        # `updated_at` sorts as text, not as an instant, and
+                        # the overlay merge appends new entries at the end, so
+                        # one older-looking row proves nothing about the rest.
+                        continue
+                    if offset <= total < offset + limit:
+                        page.append(row)
+                    total += 1
+                cursor += len(rows)
+                if len(rows) < self._RECENT_PAGE_SIZE:
+                    break
+            rows = page
+        if include_warnings:
+            rows = attach_importance_warnings(self.db, rows)
+        # Each row's location as the caller may see it, as `list_entries` shapes it.
+        return self._located_rows(rows), total
 
     def list_collections(
         self,
@@ -3670,7 +4432,7 @@ class KBService:
             entries, total = self._get_query_collection_entries(
                 metadata, kb_name, sort_by, sort_order, limit, offset, readable_kbs=readable_kbs
             )
-            return self._normalize_metadata_rows(entries), total
+            return self._located_rows(self._normalize_metadata_rows(entries)), total
 
         # Folder-based collection (Phase 1)
         folder_path = metadata.get("folder_path", "") if isinstance(metadata, dict) else ""
@@ -3682,7 +4444,7 @@ class KBService:
             kb_name, abs_folder, sort_by, sort_order, limit, offset
         )
         total = self.db.count_entries_in_folder(kb_name, abs_folder)
-        return self._normalize_metadata_rows(entries), total
+        return self._located_rows(self._normalize_metadata_rows(entries)), total
 
     def _get_query_collection_entries(
         self,
@@ -3734,7 +4496,8 @@ class KBService:
         """
         from .collection_query import evaluate_query
 
-        return evaluate_query(query, self.db, readable_kbs=readable_kbs)
+        rows, total = evaluate_query(query, self.db, readable_kbs=readable_kbs)
+        return self._located_rows(rows), total
 
     def count_entries(
         self,
@@ -3742,15 +4505,21 @@ class KBService:
         kb_names: set[str] | list[str] | None = None,
         entry_type: str | None = None,
         tag: str | None = None,
+        include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
     ) -> int:
-        """Count entries, optionally filtered."""
+        """Count entries, optionally filtered.
+
+        ``include_archived=True`` counts archived entries too — for the
+        "is anything indexed?" callers, not for listing totals.
+        """
         return self.db.count_entries(
             kb_names=kb_names,
             kb_name=kb_name,
             entry_type=entry_type,
             tag=tag,
+            include_archived=include_archived,
             status=status,
             min_importance=min_importance,
         )
@@ -3812,15 +4581,23 @@ class KBService:
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
         """Get tags with counts as dicts.
 
         ``kb_names`` restricts the result to the caller's readable KBs, so
         that neither a tag name nor its count comes from a KB they cannot
-        read.
+        read. With ``literal_prefix``, prefix matching is case-sensitive
+        and treats wildcards as ordinary characters.
         """
         return self.db.get_tags_as_dicts(
-            kb_name=kb_name, limit=limit, offset=offset, prefix=prefix, kb_names=kb_names
+            kb_name=kb_name,
+            limit=limit,
+            offset=offset,
+            prefix=prefix,
+            kb_names=kb_names,
+            literal_prefix=literal_prefix,
         )
 
     def get_most_linked(self, kb_name: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
@@ -3845,7 +4622,9 @@ class KBService:
         self, prefix: str, kb_name: str | None = None, limit: int = 50
     ) -> list[dict]:
         """Search entries by tag prefix (includes child tags)."""
-        return self.db.search_by_tag_prefix(prefix, kb_name=kb_name, limit=limit)
+        return self._located_rows(
+            self.db.search_by_tag_prefix(prefix, kb_name=kb_name, limit=limit)
+        )
 
     @staticmethod
     def _operational_contracts() -> dict[str, Any]:
@@ -4069,6 +4848,8 @@ class KBService:
         existing caller's response is unchanged.
         """
         detail = self._orient_detail(detail)
+        if isinstance(recent_limit, bool) or not isinstance(recent_limit, int) or recent_limit < 0:
+            raise ValidationError("recent_limit must be non-negative")
         kb_config = self.require_kb(kb_name)
 
         total = self.count_entries(kb_name=kb_name)
@@ -4111,7 +4892,7 @@ class KBService:
 
         # `KBConfig` has no `guidelines`, so this is always `{}`: it never
         # carried the KB's text. Deprecated with the mixed `schema.*` keys and
-        # kept until 0.27 for callers that read it; `kb_authored` and
+        # kept until 0.28 for callers that read it; `kb_authored` and
         # `pyrite_guidance` are the keys to read (#1369).
         guidelines = getattr(kb_config, "guidelines", None) or {}
 
@@ -4415,10 +5196,34 @@ class KBService:
         ops: Sequence[Any] = (),
         holder: str | None = None,
     ) -> dict[str, Any]:
-        """Atomically claim an Assignable + Statusable entry via CAS.
+        """Claim an Assignable + Statusable entry: move it from ``from_status``
+        to ``to_status`` under ``assignee``, for one caller at most.
 
-        Uses compare-and-swap on the index to ensure only one agent can claim.
-        On success, updates the markdown file to match.
+        **The file decides.** The status and the assignee a claim is judged on
+        are the file's, read here and read again inside the write
+        (``_update(precondition=...)``), whose publish compares the file with
+        the bytes that were judged: the file never goes from a status other
+        than ``from_status`` to ``to_status`` through this call, whatever the
+        index row says. A row that has fallen behind the file (a ``git pull``,
+        a hand edit, an ``index sync`` whose plan predates a write) used to
+        win the compare-and-swap below and hand a held task to a second
+        claimer.
+
+        **The index row is the mutex, not the record.** The compare-and-swap
+        on the row is kept because it is the one step that is atomic for every
+        process sharing the index in every KB kind: outside a git work tree
+        ``publish_entry_text`` compares and replaces without a lock (D1 (b)),
+        so two claimers there could both pass the file compare. A row the swap
+        loses to is believed only when it was built from the bytes the file
+        holds now (its ``content_hash``): then it marks a claim in flight or
+        done, and no claim rewrites it. Otherwise it is stale, is rebuilt from
+        the file, and the swap runs once more. Every row write here is
+        conditional on the row this call read (``_rebuild_claim_row``,
+        ``_undo_claim_swap``): a swap another claimer made since is never
+        overwritten (#2074, fix round 1).
+
+        A refusal on the file's word leaves a stale row saying what the file
+        says, and so does a file write that fails after the swap.
 
         ``via`` and ``ops`` are `task start`'s (#1685): the states the claim
         passes through between ``from_status`` and ``to_status``, judged
@@ -4434,48 +5239,194 @@ class KBService:
         Returns:
             Dict with claimed=True on success, or error details.
         """
-        from sqlalchemy import text
-
         refusal = self._refuse_claim_of_complete_task(entry_id, kb_name)
         if refusal:
             return refusal
-        kb_config = self.get_kb(kb_name)
-        if kb_config is not None:
+        check = self._claim_precondition(entry_id, kb_name, assignee, from_status, holder)
+        change_set = getattr(self.db, "is_change_set", False)
+        try:
             # A claim is a write: a file its declared type cannot load is
-            # refused (EntryLoadError) before the index's compare-and-swap,
-            # which a stale row would otherwise win (ADR-0042 8a).
-            KBRepository(kb_config).load(entry_id)
-
-        # The holder rule before the compare-and-swap, so a refused claim
-        # never touches the index row (the file write below checks again).
-        held = self.db.execute_sql(
-            "SELECT assignee FROM entry WHERE id = :entry_id AND kb_name = :kb_name",
-            {"entry_id": entry_id, "kb_name": kb_name},
-        )
-        if held:
-            _refuse_assignee_values(entry_id, held[0].get("assignee") or "", assignee or "")
-        # The holder a refused file write puts back in the index row: none for
-        # a plain claim, as it always was; `task start`'s retry from `claimed`
-        # needs its own holder back, or the retry reads no holder and loses
-        # until the next sync (#1685).
-        prior_assignee = (held[0].get("assignee") or None) if held else None
+            # refused (EntryLoadError) before anything else (ADR-0042 8a).
+            file_row, path = self._claimable_file_row(entry_id, kb_name, check)
+        except _ClaimRefusedError:
+            return self._claim_refused(entry_id, kb_name, from_status, check, change_set)
+        prior: dict[str, Any] = file_row or {}
+        if file_row is None:
+            # No file this claim can judge (none, or one the write below
+            # refuses): the holder rule on the row, as before, so a refused
+            # claim never touches it. The write still checks the file.
+            held = self.db.execute_sql(
+                "SELECT assignee FROM entry WHERE id = :entry_id AND kb_name = :kb_name",
+                {"entry_id": entry_id, "kb_name": kb_name},
+            )
+            if held:
+                _refuse_assignee_values(entry_id, held[0].get("assignee") or "", assignee or "")
+                prior = held[0]
+        # The holder the row is put back to when the file write fails and the
+        # row cannot be rebuilt from the file: none for a plain claim, as it
+        # always was; `task start`'s retry from `claimed` needs its own holder
+        # back, or the retry reads no holder and loses until the next sync
+        # (#1685).
+        prior_assignee = prior.get("assignee") or None
         rollback_assignee = prior_assignee if (via or ops) else None
         status_path = (from_status, *via, to_status) if (via or ops) else None
 
-        if getattr(self.db, "is_change_set", False):
+        if change_set:
             return self._claim_in_change_set(
-                entry_id, kb_name, assignee, from_status, to_status, ops, status_path, holder
+                entry_id,
+                kb_name,
+                assignee,
+                from_status,
+                to_status,
+                ops,
+                status_path,
+                holder,
+                check=check,
             )
 
-        session = self.db.session
+        for attempt in range(_CLAIM_SWAP_ATTEMPTS):
+            if self._swap_claim_row(entry_id, kb_name, assignee, from_status, to_status, holder):
+                break
+            # The row is not `from_status` (or not `holder`'s). Read it, then
+            # the file again: the claimer this one lost to has usually
+            # published by now. In that order, a row that claimer has
+            # finished writing is never compared with a file read before it
+            # published, and taken for stale.
+            rows = self.db.execute_sql(
+                "SELECT status, assignee, content_hash FROM entry "
+                "WHERE id = :entry_id AND kb_name = :kb_name",
+                {"entry_id": entry_id, "kb_name": kb_name},
+            )
+            try:
+                file_row, path = self._claimable_file_row(entry_id, kb_name, check)
+            except _ClaimRefusedError:
+                return self._claim_refused(entry_id, kb_name, from_status, check, change_set)
+            if file_row is None and not rows:
+                return _missing_claim_entry(entry_id, kb_name)
+            seen = rows[0] if rows else None
+            stale = seen is None or seen.get("content_hash") != (file_row or {}).get("content_hash")
+            if file_row is not None and path is not None and stale:
+                if attempt + 1 < _CLAIM_SWAP_ATTEMPTS:
+                    # The file is claimable and the row was not built from
+                    # it: the row is behind, not a claim in flight. Rebuilt
+                    # only if it is still the row read above: a swap another
+                    # claimer made since is theirs, and the swap below loses
+                    # to it.
+                    self._rebuild_claim_row(entry_id, kb_name, seen, file_row, path)
+                    continue
+                # Still behind on the last attempt (the row moved under this
+                # claim each time): refused with the row's status, as dev
+                # reports a lost swap. Nothing is written.
+            # The row was built from these bytes and says otherwise: another
+            # claimer holds the swap and has yet to publish.
+            current = seen.get("status", from_status) if seen else from_status
+            current_holder = (seen.get("assignee") or "") if seen else ""
+            return _lost_claim(entry_id, current, from_status, current_holder, holder)
 
-        # CAS: only update if status matches from_status
+        # The file, on the condition that it still says what was judged.
+        try:
+            self._write_claim(
+                entry_id, kb_name, assignee, to_status, ops, status_path, holder, check
+            )
+        except _ClaimRefusedError:
+            # The file changed between the swap and the write: it wins.
+            self._undo_claim_swap(
+                entry_id, kb_name, from_status, to_status, assignee, rollback_assignee
+            )
+            return self._claim_refused(entry_id, kb_name, from_status, check, change_set)
+        except Exception as e:
+            if isinstance(e, Forbidden) and check.forbade:
+                # The claim's own holder rule, on the file this write read (a
+                # holder that arrived after the swap): the caller's refusal,
+                # not a failed write. The swap is undone first.
+                self._undo_claim_swap(
+                    entry_id, kb_name, from_status, to_status, assignee, rollback_assignee
+                )
+                raise
+            logger.warning("File update failed for claim on %s, rolling back: %s", entry_id, e)
+            self._undo_claim_swap(
+                entry_id, kb_name, from_status, to_status, assignee, rollback_assignee
+            )
+            return {"claimed": False, "error": f"File update failed: {outside_text(e)}"}
+
+        return {
+            "claimed": True,
+            "task_id": entry_id,
+            "assignee": assignee,
+            "status": to_status,
+        }
+
+    def _claim_precondition(
+        self,
+        entry_id: str,
+        kb_name: str,
+        assignee: str,
+        from_status: str,
+        holder: str | None = None,
+    ) -> _ClaimCheck:
+        """What a claim requires of the file, as ``_update``'s precondition
+        (``_ClaimCheck``)."""
+        return _ClaimCheck(self._index_mgr, entry_id, kb_name, assignee, from_status, holder)
+
+    def _claim_file(self, entry_id: str, kb_name: str) -> tuple[Path, bytes, Entry] | None:
+        """The entry's file as a claim reads it: path, bytes and the entry
+        loaded strictly from those bytes; None when there is no KB or no
+        file. Raises ``OSError`` (``HardLinked`` included) from the read and
+        ``FrontmatterError`` (``EntryLoadError`` included) or ``ValueError``
+        from the load."""
+        kb_config = self.get_kb(kb_name)
+        if kb_config is None:
+            return None
+        repo = KBRepository(kb_config)
+        found = repo.read_for_write(entry_id)
+        if found is None:
+            return None
+        path, raw = found
+        return path, raw, repo.load_entry_from_bytes(path, raw)
+
+    def _claimable_file_row(
+        self, entry_id: str, kb_name: str, check: _ClaimCheck
+    ) -> tuple[dict[str, Any] | None, Path | None]:
+        """The index row of the entry's file as it is now, and its path, when
+        the file passes ``check``; ``(None, None)`` when there is no file to
+        judge (no KB, no file, or one whose fault the write reports:
+        hard-linked, unparseable, unindexable). Raises what ``check`` raises,
+        and ``EntryLoadError`` for a file its declared type cannot load."""
+        try:
+            read = self._claim_file(entry_id, kb_name)
+        except EntryLoadError:
+            raise
+        except (OSError, ValidationError, ValueError):  # FrontmatterError is one
+            return None, None
+        if read is None:
+            return None, None
+        path, raw, entry = read
+        try:
+            return check(entry, path, raw), path
+        except ValueError:  # `row_for`: a file the index cannot store
+            return None, None
+
+    def _swap_claim_row(
+        self,
+        entry_id: str,
+        kb_name: str,
+        assignee: str,
+        from_status: str,
+        to_status: str,
+        holder: str | None = None,
+    ) -> bool:
+        """The compare-and-swap on the index row: True when this caller moved
+        it from ``from_status`` (and from ``holder``, when given). One
+        statement, so one winner among the processes that share the index."""
+        from sqlalchemy import text
+
         if from_status == "open":
             status_clause = "(status = :from_status OR status IS NULL)"
         else:
             status_clause = "status = :from_status"
         if holder is not None:
             status_clause += " AND assignee = :holder"
+        session = self.db.session
         result = session.execute(
             text(f"""UPDATE entry
                SET status = :to_status,
@@ -4492,49 +5443,266 @@ class KBService:
             },
         )
         session.commit()
+        # An UPDATE's result is a cursor result; the session's stub says Result.
+        return cast("CursorResult[Any]", result).rowcount > 0
 
-        if result.rowcount == 0:
-            rows = self.db.execute_sql(
-                "SELECT status, assignee FROM entry WHERE id = :entry_id AND kb_name = :kb_name",
-                {"entry_id": entry_id, "kb_name": kb_name},
-            )
-            if not rows:
-                return {
-                    "claimed": False,
-                    "error": f"Entry '{entry_id}' not found in KB '{kb_name}'",
-                }
-            current = rows[0].get("status", from_status)
-            return _lost_claim(
-                entry_id, current, from_status, rows[0].get("assignee") or "", holder
-            )
+    def _index_published_row(
+        self,
+        repo: KBRepository,
+        kb_name: str,
+        row: dict[str, Any],
+        path: Path,
+        published: bytes,
+    ) -> None:
+        """Store the index row of the bytes an update has just published, as
+        the file is when the row is written, not as it was at the publish
+        (#2074, fix round 2).
 
-        # Update the markdown file to match
+        Between a publish and its row write another writer can publish and
+        index the same file: outside a git work tree there is no lock at all,
+        and in one the momentary lock covers only the replace. A claim racing
+        a reset is the case: the reset publishes ``open``; the claim finds the
+        row (still ``in_progress``) behind that file, rebuilds it, wins the
+        swap and publishes ``claimed``; then the reset's row write used to put
+        ``open`` back over the claim, so the row said ``open`` and the file
+        ``claimed``. The reset may also land while the claim's swap is in
+        flight (the row says ``claimed``, built from the reset's own bytes):
+        writing ``open`` there would hand the mutex to a second claimer.
+
+        So the decision is made under the index's write lock (SQLite: the
+        database's write lock; Postgres: the row's lock), taken by a no-op
+        guard statement and held to the row's commit, and it is made on the
+        file read under that lock:
+
+        - the row's ``content_hash`` is already the file's: the row was built
+          from these bytes (by a claim's rebuild, then perhaps swapped, or by
+          a sync) and is left as it is;
+        - the file is still ``published``: this update's row is stored;
+        - the file has moved on: the row is rebuilt from the file as it is
+          now, never from the bytes this update published. If those bytes
+          cannot be indexed, this update's row is stored, as before, and the
+          fault is logged; the file's own writer re-indexes it.
+
+        Every publisher writes its row this way, so the last row written
+        reflects the last file published, in either order. In a change set
+        the index is the overlay's and the row is stored as before.
+        """
+        from sqlalchemy import text
+
+        if getattr(self.db, "is_change_set", False):
+            self._index_mgr.index_row(row, path)
+            return
+        session = self.db.session
+        params = {"entry_id": row["id"], "kb_name": kb_name}
+        session.execute(
+            text("UPDATE entry SET status = status WHERE id = :entry_id AND kb_name = :kb_name"),
+            params,
+        )
         try:
-            self._write_claim(entry_id, kb_name, assignee, to_status, ops, status_path, holder)
-        except Exception as e:
-            # Rollback index CAS on file error (the holder: see rollback_assignee).
-            logger.warning("File update failed for claim on %s, rolling back: %s", entry_id, e)
-            session.execute(
-                text("""UPDATE entry
-                   SET status = :from_status,
-                       assignee = :rollback_assignee
-                   WHERE id = :entry_id AND kb_name = :kb_name"""),
+            seen = session.execute(
+                text("SELECT content_hash FROM entry WHERE id = :entry_id AND kb_name = :kb_name"),
+                params,
+            ).first()
+            # By path, through the KB's file reader (inside the KB, one name):
+            # not by id, whose lookup would parse the file a second time.
+            try:
+                found = KBFiles(repo.path).read_bytes(path)
+            except (OSError, PyriteError) as e:
+                logger.warning("Could not re-read %s before indexing it: %s", path, e)
+                found = None
+            # Nothing to judge (gone, or not a regular file): this update's
+            # row, as before.
+            now = published if found is None else found
+            if seen is not None and (seen[0] or "") == content_hash(now):
+                session.rollback()
+                return
+            if now != published:
+                try:
+                    newer = repo.load_entry_from_bytes(path, now)
+                    row = self._index_mgr.row_for(
+                        newer, kb_name, path, content_hash=content_hash(now)
+                    )
+                except (PyriteError, ValueError) as e:
+                    logger.warning(
+                        "%s changed after this update published it and cannot be indexed "
+                        "as it is now (%s); storing the published row",
+                        path,
+                        e,
+                    )
+            self._index_mgr.index_row(row, path)  # commits
+        except Exception:
+            session.rollback()
+            raise
+
+    def _index_row_from_file(self, kb_name: str, row: dict[str, Any], path: Path) -> None:
+        """Store ``row``, built by ``row_for`` from the file at ``path``."""
+        kb_config = self.require_kb(kb_name)
+        self.db.ensure_kb(
+            name=kb_name,
+            kb_type=kb_config.kb_type,
+            path=str(kb_config.path),
+            description=kb_config.description,
+        )
+        self._index_mgr.index_row(dict(row), path)
+
+    def _rebuild_claim_row(
+        self,
+        entry_id: str,
+        kb_name: str,
+        seen: Mapping[str, Any] | None,
+        row: dict[str, Any],
+        path: Path,
+    ) -> bool:
+        """Store ``row`` (built from the file at ``path``) in place of the
+        index row a claim read, ``seen`` -- only if the row is still ``seen``.
+        True when it was stored.
+
+        The row's swap is the claim mutex, so no write on the claim path may
+        replace a swap another claimer made after this call read the row
+        (#2074). The condition and the write are one transaction: a guard
+        statement first takes the row's write lock (SQLite: the database's
+        write lock; Postgres: the row's lock) and checks the status, assignee
+        and content_hash read, then the row is stored from the file and the
+        transaction commits. A competing swap waits for the commit and then
+        sees the rebuilt row. When ``seen`` is None (no row was read), the
+        guard is an insert that does nothing if a row has appeared since."""
+        from sqlalchemy import text
+
+        kb_config = self.require_kb(kb_name)
+        # Its own commit, before the guard: the guard's lock must last to the
+        # row's commit.
+        self.db.ensure_kb(
+            name=kb_name,
+            kb_type=kb_config.kb_type,
+            path=str(kb_config.path),
+            description=kb_config.description,
+        )
+        session = self.db.session
+        params = {"entry_id": entry_id, "kb_name": kb_name}
+        if seen is None:
+            guard = session.execute(
+                text(
+                    "INSERT INTO entry (id, kb_name, entry_type, title, status, assignee, "
+                    "content_hash) VALUES (:entry_id, :kb_name, :entry_type, :title, "
+                    ":status, :assignee, :content_hash) ON CONFLICT (id, kb_name) DO NOTHING"
+                ),
                 {
-                    "entry_id": entry_id,
-                    "kb_name": kb_name,
-                    "from_status": from_status,
-                    "rollback_assignee": rollback_assignee,
+                    **params,
+                    "entry_type": row.get("entry_type") or "",
+                    "title": row.get("title") or entry_id,
+                    "status": row.get("status"),
+                    "assignee": row.get("assignee"),
+                    "content_hash": row.get("content_hash"),
                 },
             )
-            session.commit()
-            return {"claimed": False, "error": f"File update failed: {outside_text(e)}"}
+        else:
+            guard = session.execute(
+                text(
+                    "UPDATE entry SET status = status "
+                    "WHERE id = :entry_id AND kb_name = :kb_name "
+                    "AND COALESCE(status, '') = :seen_status "
+                    "AND COALESCE(assignee, '') = :seen_assignee "
+                    "AND COALESCE(content_hash, '') = :seen_hash"
+                ),
+                {
+                    **params,
+                    "seen_status": seen.get("status") or "",
+                    "seen_assignee": seen.get("assignee") or "",
+                    "seen_hash": seen.get("content_hash") or "",
+                },
+            )
+        if cast("CursorResult[Any]", guard).rowcount != 1:
+            session.rollback()
+            return False
+        try:
+            self._index_mgr.index_row(dict(row), path)  # commits
+        except Exception:
+            session.rollback()
+            raise
+        return True
 
-        return {
-            "claimed": True,
-            "task_id": entry_id,
-            "assignee": assignee,
-            "status": to_status,
-        }
+    def _claim_refused(
+        self,
+        entry_id: str,
+        kb_name: str,
+        from_status: str,
+        check: _ClaimCheck,
+        change_set: bool,
+    ) -> dict[str, Any]:
+        """The refusal of a claim the file does not allow (``check`` has just
+        raised ``_ClaimRefusedError``), with the file's status and holder
+        (``_lost_claim``); the index row is rebuilt from the file when it
+        says anything else (not in a change set, whose index is the
+        overlay's)."""
+        row, path, current = check.row, check.path, check.current
+        if not change_set and row is not None and path is not None:
+            rows = self.db.execute_sql(
+                "SELECT status, assignee, content_hash FROM entry "
+                "WHERE id = :entry_id AND kb_name = :kb_name",
+                {"entry_id": entry_id, "kb_name": kb_name},
+            )
+            seen = rows[0] if rows else None
+            # A row built from these bytes (its content_hash is the file's)
+            # is a claim in flight or done: never repaired here, only
+            # reported. Any other row is behind the file and is rebuilt from
+            # it, only if it is still the row just read.
+            if seen is None or (seen.get("content_hash") or "") != (row.get("content_hash") or ""):
+                self._rebuild_claim_row(entry_id, kb_name, seen, row, path)
+        return _lost_claim(entry_id, current, from_status, check.current_holder, check.holder)
+
+    def _undo_claim_swap(
+        self,
+        entry_id: str,
+        kb_name: str,
+        from_status: str,
+        to_status: str,
+        assignee: str,
+        rollback_assignee: str | None = None,
+    ) -> None:
+        """After a claim's file write did not happen: make the row say what
+        the file says, only while the row is still this claim's swap
+        (``to_status`` under ``assignee``); a row anyone has written since is
+        left alone. Rebuilt from the file when it can be read as an entry;
+        else the swap alone is reversed, as it always was (to
+        ``rollback_assignee``)."""
+        from sqlalchemy import text
+
+        rows = self.db.execute_sql(
+            "SELECT status, assignee, content_hash FROM entry "
+            "WHERE id = :entry_id AND kb_name = :kb_name",
+            {"entry_id": entry_id, "kb_name": kb_name},
+        )
+        if not rows or (rows[0].get("status") or "", rows[0].get("assignee") or "") != (
+            to_status,
+            assignee or "",
+        ):
+            return
+        try:
+            read = self._claim_file(entry_id, kb_name)
+            if read is not None:
+                path, raw, entry = read
+                row = self._index_mgr.row_for(entry, kb_name, path, content_hash=content_hash(raw))
+                self._rebuild_claim_row(entry_id, kb_name, rows[0], row, path)
+                return
+        except (OSError, PyriteError, ValueError) as e:
+            logger.warning("Could not re-index %s after a failed claim: %s", entry_id, e)
+        session = self.db.session
+        session.execute(
+            text("""UPDATE entry
+               SET status = :from_status,
+                   assignee = :rollback_assignee
+               WHERE id = :entry_id AND kb_name = :kb_name
+               AND status = :to_status AND COALESCE(assignee, '') = :assignee"""),
+            {
+                "entry_id": entry_id,
+                "kb_name": kb_name,
+                "from_status": from_status,
+                "rollback_assignee": rollback_assignee,
+                "to_status": to_status,
+                "assignee": assignee or "",
+            },
+        )
+        session.commit()
 
     def lands_in(self, principal, kb_name: str):
         """Where `principal`'s write to `kb_name` lands: the landing rule,
@@ -4554,23 +5722,34 @@ class KBService:
         ops: Sequence[Any] = (),
         status_path: Sequence[str] | None = None,
         holder: str | None = None,
+        check: _ClaimCheck | None = None,
     ) -> dict[str, Any]:
         """A claim whose write lands in the claimer's change set (a KB with
         `landing: review`; ADR-0044 §1, decided 2026-10-20: claims follow the
-        rule). The compare-and-swap above runs on the shared index, which is
-        main: here the claim is the claimer's own, so the status is read
-        through the overlay and the change is the file write alone. Other
-        users do not see it until the change set merges."""
+        rule). The compare-and-swap runs on the shared index, which is main:
+        here the claim is the claimer's own, so the status is read through
+        the overlay and the change is the file write alone. Other users do
+        not see it until the change set merges. The write carries the same
+        condition on the working copy's file as a claim on main (``check``):
+        both the overlay and the file must say ``from_status`` (and
+        ``holder``, when given)."""
+        if check is None:
+            check = self._claim_precondition(entry_id, kb_name, assignee, from_status, holder)
         entry = self.db.get_entry(entry_id, kb_name)
         if not entry:
-            return {"claimed": False, "error": f"Entry '{entry_id}' not found in KB '{kb_name}'"}
+            return _missing_claim_entry(entry_id, kb_name)
         current = entry.get("status")
         current_holder = entry.get("assignee") or ""
         if not (current == from_status or (from_status == "open" and not current)) or (
             holder is not None and current_holder != holder
         ):
             return _lost_claim(entry_id, current, from_status, current_holder, holder)
-        self._write_claim(entry_id, kb_name, assignee, to_status, ops, status_path, holder)
+        try:
+            self._write_claim(
+                entry_id, kb_name, assignee, to_status, ops, status_path, holder, check
+            )
+        except _ClaimRefusedError:
+            return self._claim_refused(entry_id, kb_name, from_status, check, True)
         return {"claimed": True, "task_id": entry_id, "assignee": assignee, "status": to_status}
 
     def _write_claim(
@@ -4582,13 +5761,21 @@ class KBService:
         ops: Sequence[Any],
         status_path: Sequence[str] | None,
         holder: str | None = None,
+        precondition: _ClaimCheck | None = None,
     ) -> None:
-        """A claim's one file write. A plain claim is exactly the field update
-        it always was; `task start`'s carries its audit items, the path its
-        edges are judged along, and on a retry from `claimed` the holder the
-        file must still name (#1685)."""
+        """A claim's one file write, conditional on the file (``precondition``,
+        checked on every read and held at the publish). A plain claim is
+        exactly the field update it always was; `task start`'s carries its
+        audit items, the path its edges are judged along, and on a retry from
+        `claimed` the holder the file must still name (#1685)."""
         if status_path is None:
-            self.update_entry(entry_id, kb_name, status=to_status, assignee=assignee)
+            self._update(
+                entry_id,
+                kb_name,
+                {"status": to_status, "assignee": assignee},
+                restrict=False,
+                precondition=precondition,
+            )
             return
         self._update(
             entry_id,
@@ -4598,6 +5785,7 @@ class KBService:
             ops=list(ops),
             status_path=status_path,
             expect_holder=holder,
+            precondition=precondition,
         )
 
     # =========================================================================
@@ -4651,6 +5839,8 @@ class KBService:
                 if not DocumentManager._uses_templated_subdir(repo, entry):
                     continue
                 inferred_subdir = repo._infer_subdir(entry)
+                if inferred_subdir:
+                    inferred_subdir = repo._resolve_existing_folder_casing(inferred_subdir)
                 expected_dir = repo._get_file_path(entry.id, inferred_subdir).parent
                 target_path = repo._contained(expected_dir / current_path.name)
                 if current_path.parent.resolve() != expected_dir.resolve():
@@ -4731,18 +5921,35 @@ class KBService:
 
     def index_kb(self, kb_name: str) -> int:
         """Index one KB from its files; returns the entry count (``IndexManager.index_kb``)."""
-        return self._index_mgr.index_kb(kb_name)
+        import sqlite3
+
+        from ..storage.errors import storage_error_from
+
+        try:
+            return self._index_mgr.index_kb(kb_name)
+        except sqlite3.Error as exc:
+            raise storage_error_from(exc, f"Indexing KB '{kb_name}' failed") from exc
 
     def check_index_health(self, kb_name: str | None = None) -> dict[str, Any]:
         """Compare the index with the files (``IndexManager.check_health``)."""
         return self._index_mgr.check_health(kb_name)
 
-    def stale_kbs(self, kb_name: str | None = None) -> list[str]:
+    def stale_kbs(
+        self, kb_name: str | None = None, *, kb_names: list[str] | None = None
+    ) -> list[str]:
         """Names of KBs with a file on disk newer than the index (cheap mtime probe).
 
-        Scoped to ``kb_name`` when given.
+        Scoped to ``kb_name``, or to the KBs ``kb_names`` lists, when given.
         """
-        stale = self._index_mgr.check_staleness([kb_name] if kb_name else None)
+        import sqlite3
+
+        from ..storage.errors import storage_error_from
+
+        scope = kb_names if kb_names is not None else ([kb_name] if kb_name else None)
+        try:
+            stale = self._index_mgr.check_staleness(scope)
+        except sqlite3.Error as exc:
+            raise storage_error_from(exc, "Checking index staleness failed") from exc
         return [s["kb"] for s in stale]
 
     def get_index_stats(self) -> dict[str, Any]:
@@ -4757,24 +5964,36 @@ class KBService:
             changes: list of {change_type, file_path, title, entry_type,
                               entry_id, current_body, previous_body}
             summary: {total, created, modified, deleted}
+
+        Raises ``StorageError`` (``STORAGE_ERROR``) when the KB's repository
+        or its ``git status`` cannot be read: only git's positive answer that
+        the folder is outside any repository is no changes.
         """
         from ..services.git_service import GitService
 
         kb_config = self.require_kb(kb_name)
 
         kb_path = kb_config.path
-        if not GitService.is_git_repo(kb_path):
-            return {
-                "changes": [],
-                "summary": {"total": 0, "created": 0, "modified": 0, "deleted": 0},
-            }
-
+        # get_status answers a clean tree for a folder git positively answers
+        # is outside any repository, and None when it cannot say.
         status = GitService.get_status(kb_path)
+        if status is None:
+            raise StorageError(
+                f"Could not list the changes of KB '{kb_name}': its repository or git "
+                "status could not be read (the server log has git's output)"
+            )
+        return self._pending_from_status(kb_path, status)
+
+    def _pending_from_status(self, kb_path: Path, status) -> dict:
+        """The entry-level changes of a status ``GitService.get_status``
+        read. None (it could not read one) is refused, never no changes: the
+        answer for a folder outside git is ``_no_pending_changes()``."""
+        if status is None:
+            raise StorageError(
+                "The KB's changes were not read; refusing to answer that there are none"
+            )
         if status["clean"]:
-            return {
-                "changes": [],
-                "summary": {"total": 0, "created": 0, "modified": 0, "deleted": 0},
-            }
+            return _no_pending_changes()
 
         changes = []
         counts = {"created": 0, "modified": 0, "deleted": 0}
@@ -4876,17 +6095,35 @@ class KBService:
 
         Auto-generates a commit message from the change summary.
         Returns dict with success, commit_hash, entries_published.
+
+        Raises:
+            NotAGitRepoError: the KB's folder is not in a git repository
+                (``NOT_A_GIT_REPO``), as ``commit_kb`` and ``push_kb`` refuse
+                it -- the same code, suggestion and message on every surface.
         """
         from ..services.git_service import GitService
 
         kb_config = self.require_kb(kb_name)
 
         kb_path = kb_config.path
-        if not GitService.is_git_repo(kb_path):
-            return {"success": False, "error": "Not a git repository"}
+        repository = GitService.in_repository(kb_path)
+        if repository is False:
+            raise NotAGitRepoError(kb_name, kb_path_for_caller(kb_path))
 
-        # Check what's pending
-        pending = self.get_pending_changes(kb_name)
+        # Check what's pending. A repository or status that cannot be read is
+        # the commit's own failure (COMMIT_FAILED, as the commit answers it),
+        # never "Nothing to publish".
+        status = GitService.get_status(kb_path) if repository else None
+        if status is None:
+            # The commit's own failure answer (COMMIT_FAILED), so publish and
+            # commit answer one failure alike.
+            failed = GitService._commit_failure(
+                "Could not list the KB's changes; nothing was published. "
+                "The server log has git's output."
+            )
+            failed["success"] = False
+            return failed
+        pending = self._pending_from_status(kb_path, status)
         if pending["summary"]["total"] == 0:
             return {
                 "success": True,
@@ -4911,13 +6148,25 @@ class KBService:
 
         # Commit
         commit_result = self._export_svc.commit_kb(kb_name, message)
+        # What the commit left out is the publish's answer too (the commit
+        # answer's ``skipped``), committed or not.
+        skipped = commit_result.get("skipped", [])
         if not commit_result.get("success"):
-            return {"success": False, "error": commit_result.get("error", "Commit failed")}
+            failed = {
+                "success": False,
+                "error": commit_result.get("error", "Commit failed"),
+                "skipped": skipped,
+            }
+            if commit_result.get("error_code"):
+                failed["error_code"] = commit_result["error_code"]
+            return failed
 
         # Try to push (non-fatal -- the commit already succeeded either
         # way). GitService.push() never raises for real push failures
-        # (no remote, auth, network); it catches its own subprocess and
-        # returns (False, message), which surfaces below. The except only
+        # (no remote, auth, network); it returns a GitOutcome, and push_kb
+        # answers its code and `message` -- Pyrite's sentence for a network
+        # caller, git's words only for the local process (ADR-0052 N3) --
+        # which surfaces below as push_error. The except only
         # catches something genuinely unexpected (e.g. push_kb's own
         # KBNotFoundError/PyriteError checks, already impossible here
         # since kb_name and git-repo-ness were validated above, or a
@@ -4942,6 +6191,7 @@ class KBService:
             "entries_published": pending["summary"]["total"],
             "message": message,
             "push_error": push_error,
+            "skipped": skipped,
         }
 
 
@@ -4954,13 +6204,101 @@ class KBService:
 # =============================================================================
 
 
+def _no_pending_changes() -> dict:
+    """The pending-changes answer of a KB with no git changes: a clean tree,
+    or a folder git positively answers is outside any repository."""
+    return {
+        "changes": [],
+        "summary": {"total": 0, "created": 0, "modified": 0, "deleted": 0},
+    }
+
+
 #: One read-and-apply, then five more from a fresh read (ADR-0042 decision 10).
 _UPDATE_ATTEMPTS = 6
+
+#: How many times a claim tries the index row's compare-and-swap: once, and
+#: once more after rebuilding a row found to be behind its file.
+_CLAIM_SWAP_ATTEMPTS = 2
+
+
+class _ClaimRefusedError(Exception):
+    """The file does not hold the status a claim needs. Carries nothing: what
+    the file holds is on the ``_ClaimCheck`` that raised it."""
+
+
+class _ClaimCheck:
+    """What a claim requires of the file, as ``_update``'s precondition: the
+    holder rule, then ``status == from_status`` (no status is open) and, for
+    `task start`'s retry from ``claimed`` (#1685), ``assignee == holder``,
+    all on the values an index row built from these bytes would hold --
+    ``row_for``, so the status of every type is read the one way, and the
+    rule is the one the swap's SQL applies to a row that is current.
+
+    Called with an entry, its path and its bytes, it returns that row, or
+    raises ``Forbidden`` (the holder rule) or ``_ClaimRefusedError``.
+    ``row``, ``path``, ``current`` (the file's status) and ``current_holder``
+    (its assignee) are those of the last file it judged: what a refusal
+    reports and the index is rebuilt from."""
+
+    def __init__(
+        self,
+        index_mgr: IndexManager,
+        entry_id: str,
+        kb_name: str,
+        assignee: str,
+        from_status: str,
+        holder: str | None = None,
+    ):
+        self._index_mgr = index_mgr
+        self._entry_id = entry_id
+        self._kb_name = kb_name
+        self._assignee = assignee
+        self._from_status = from_status
+        self.holder = holder
+        #: True once the holder rule refused a file this check judged.
+        self.forbade = False
+        self.row: dict[str, Any] | None = None
+        self.path: Path | None = None
+        self.current: Any = None
+        self.current_holder = ""
+
+    def __call__(self, entry: Entry, path: Path, raw: bytes) -> dict[str, Any]:
+        row = self._index_mgr.row_for(entry, self._kb_name, path, content_hash=content_hash(raw))
+        file_holder = row.get("assignee") or ""
+        try:
+            _refuse_assignee_values(self._entry_id, file_holder, self._assignee or "")
+        except Forbidden:
+            self.forbade = True
+            raise
+        current = row.get("status")
+        self.row, self.path, self.current, self.current_holder = row, path, current, file_holder
+        status_ok = current == self._from_status or (
+            self._from_status == "open" and current is None
+        )
+        if not status_ok or (self.holder is not None and file_holder != self.holder):
+            raise _ClaimRefusedError
+        return row
 
 
 #: The managed lists a surface may append an item to or remove one from, as
 #: a whole item (``links``, never ``links[0].x``).
 _ITEM_LISTS = frozenset({"links", "sources"})
+
+
+def _require_nonblank_field_name(name: str) -> None:
+    if not name.strip():
+        raise ValidationError(
+            f"A field name must contain a non-whitespace character (got {name!r})."
+        )
+
+
+def _refuse_blank_field_names(fields: dict[str, Any]) -> None:
+    """Top-level keys and keys in the metadata envelope name entry fields."""
+    for mapping in (fields, fields.get("metadata")):
+        if isinstance(mapping, dict):
+            for name in mapping:
+                if isinstance(name, str):
+                    _require_nonblank_field_name(name)
 
 
 def _request_operations(updates: dict[str, Any]) -> list[Any]:
@@ -4975,6 +6313,7 @@ def _request_operations(updates: dict[str, Any]) -> list[Any]:
     # a literal key the refusal never saw (#1001 review).
     from ..schema.field_aliases import path_segments
 
+    _refuse_blank_field_names(updates)
     ops: list[Any] = []
     try:
         for key, value in updates.items():
@@ -5072,15 +6411,19 @@ def _item_operations(
     def mapping(name: str, value: Any) -> dict[str, Any]:
         if value is None:
             return {}
-        if not isinstance(value, dict) or any(not isinstance(k, str) or not k for k in value):
+        if not isinstance(value, dict):
             raise ValidationError(
                 f"`{name}` must be an object of {{field: item}} (a list value means each "
                 f"item), got {type(value).__name__}."
             )
+        if any(not isinstance(k, str) for k in value):
+            raise ValidationError(f"`{name}` field names must be strings.")
+        if any(not k.strip() for k in value):
+            raise ValidationError(f"`{name}` has an empty field name.")
         return value
 
     if unset is not None and (
-        not isinstance(unset, list) or any(not isinstance(k, str) or not k for k in unset)
+        not isinstance(unset, list) or any(not isinstance(k, str) or not k.strip() for k in unset)
     ):
         raise ValidationError(
             f'`unset` must be a list of field names, e.g. ["tags"], got {unset!r}.'
@@ -5151,20 +6494,26 @@ def _frontmatter_span(text: str) -> FrontmatterSpan:
     return FrontmatterSpan(split.yaml_start, split.close_start, split.close_end)
 
 
-def _same_yaml_value(a: Any, b: Any) -> bool:
-    """``values_identical`` (the same YAML value, type included: ``True`` is not
-    ``1``, ``"5.5"`` is not ``5.5``), and ``.nan`` is the same value as itself.
+def _drop_emptied_metadata(file_values: dict[str, Any], ops: list[Any]) -> list[Any]:
+    """``ops`` with the unsets of every key of the file's ``metadata:`` block
+    replaced by one unset of the block, when they remove all of it; else
+    ``ops`` unchanged (#1688 round 1: a park cleared to nothing)."""
+    bag = file_values.get("metadata")
+    if not isinstance(bag, dict) or not bag:
+        return ops
 
-    What "the update sent the value the file holds" means for a kept model row
-    and for an echo's unchanged key (#1588 fix round 1). ``values_identical``
-    compares a float with ``==``, so ``.nan`` never equals itself there and a
-    file's own ``importance: .nan`` would stop an update of another field.
-    """
-    from ..schema.field_aliases import values_identical
+    def nested_unset(op: Any) -> bool:
+        path = getattr(op, "path", None)
+        return (
+            isinstance(op, Unset)
+            and isinstance(path, tuple)
+            and len(path) == 2
+            and path[0] == "metadata"
+        )
 
-    if isinstance(a, float) and isinstance(b, float) and a != a and b != b:
-        return True
-    return values_identical(a, b)
+    if not set(bag) <= {op.path[1] for op in ops if nested_unset(op)}:
+        return ops
+    return [op for op in ops if not nested_unset(op)] + [Unset(("metadata",))]
 
 
 def _nested_block_is_all_equal_pairs(entry: Entry, file_values: dict[str, Any]) -> bool:
@@ -5217,10 +6566,49 @@ def _plain_value(value: Any) -> Any:
     return value
 
 
+def _op_names_field(entry: Any, path: Any, field: str) -> bool:
+    """Whether an operation's path denotes ``field`` for the entry's type
+    (``field_at``: an alias or ``metadata.field`` counts; a path it rejects
+    names nothing)."""
+    from ..schema.field_aliases import field_at
+
+    if not path:
+        return False
+    try:
+        return field_at(type(entry), entry.entry_type, path)[0] == field
+    except ValueError:
+        return False
+
+
 #: The ``updated_at`` bookkeeping lives with the write path (rename stamps it
 #: too, #955 P4); kept under its old name for this module's callers.
 _updated_at_stamp = updated_at_stamp
 _raw_scalar = raw_scalar
+
+
+def _same_number_spelling_as_file(
+    file_values: dict[str, Any], path: Any, value: Any, *, declared: Any = None
+) -> bool:
+    """Is ``value`` the author's spelling of the float the file already holds
+    at a declared ``number`` key ``path``?
+
+    An author-spelled float that Python's ``repr`` does not reproduce
+    (``0.00001``, ``1e-05``, ``1.5e10``, ``7.50``) is stored and read back as
+    the author's text (#1697, maintainer decision (a)). Echoing that string
+    back on update is a no-change: the file keeps its unquoted bytes and
+    ``updated_at`` is not stamped for it.
+    """
+    if declared is None or getattr(declared, "field_type", None) != "number":
+        return False
+    key = path[0] if isinstance(path, tuple) and len(path) == 1 else path
+    if not isinstance(key, str) or key not in file_values or not isinstance(value, str):
+        return False
+    old = file_values[key]
+    if not isinstance(old, float):
+        return False
+    from ..storage.crud import float_text
+
+    return bool(float_text(old) == value)
 
 
 def _same_instant_as_file(file_values: dict[str, Any], path: Any, value: Any) -> bool:

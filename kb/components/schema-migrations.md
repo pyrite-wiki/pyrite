@@ -11,7 +11,23 @@ tags:
 - storage
 ---
 
-Sole source of truth for Pyrite's SQLite schema evolution. Tracks applied versions in a `schema_version` table and provides ordered, idempotent forward/rollback migrations, currently at version 30 (`link.target_path`, #1723). `CURRENT_VERSION` in the module is the number to read; this page does not track it.
+SQLite uses `MigrationManager` in `pyrite/storage/migrations.py`. It records
+applied versions in `schema_version` and upgrades to `CURRENT_VERSION`.
+Postgres uses Alembic. Its `ensure_schema()` calls `upgrade_to_head()` with
+the database connection and runs the revisions in
+`pyrite/storage/alembic/versions/`.
+
+## Adding a migration
+
+1. Add the numbered SQLite migration to `MIGRATIONS` and update
+   `CURRENT_VERSION` in `pyrite/storage/migrations.py`.
+2. Record its version exactly once on the Postgres side. For a shared schema
+   change, include the SQLite version in the Alembic revision's
+   `sqlite_versions`. If Postgres needs no revision, put the version and
+   the reason in `NO_REVISION` in `pyrite/storage/alembic_chain.py`.
+   A revision that changes only Postgres declares `sqlite_versions = ()`.
+3. Run `tests/test_alembic_upgrade_path.py`. It checks the correspondence,
+   the single Alembic head and the upgrades from older database shapes.
 
 ## Key Methods / Classes
 
@@ -88,7 +104,8 @@ separate: #718's explicit-upgrade mode must refuse before the first write.
 
 ## Consumers
 
-- `ConnectionMixin` — invokes migrations during database init
+- `ConnectionMixin` — invokes SQLite migrations during database init
+- `backends/postgres_backend.py::ensure_schema` — upgrades Postgres through Alembic
 - Repository classes at startup
 - Test fixtures that need a fresh schema
 

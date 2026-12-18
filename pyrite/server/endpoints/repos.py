@@ -7,12 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ...services.access_policy import Action, AnyKB, ReadScope, is_operator
 from ...services.git_service import GitService
-from ...services.repo_service import RepoService
+from ...services.repo_service import PUBLIC_REPO_ERROR_CODES, RepoService
 from ..api import (
     TIER_LEVELS,
     KBRoleResolver,
     get_kb_role_resolver,
     get_repo_service,
+    limiter,
+    principal_rate_key,
     requires_tier,
 )
 from ..authz import authorize, get_principal
@@ -21,32 +23,9 @@ from ..schemas import ForkRequest, PRRequest, RepoInfo, RepoListResponse, Subscr
 logger = logging.getLogger(__name__)
 
 
-# The public error codes a repo endpoint may put in `detail.code`. A service
-# result's `error_code` is echoed only if it is one of these — an unrecognised
-# value is an internal identifier, and naming internals to a caller is the same
-# class of disclosure as naming paths. Documented in docs/json-contracts.md.
-_PUBLIC_ERROR_CODES = frozenset(
-    {
-        "REPO_NOT_FOUND",
-        "AUTH_REQUIRED",
-        "BRANCH_NOT_FOUND",
-        "PATH_EXISTS",
-        "CLONE_TIMEOUT",
-        "CLONE_FAILED",
-        "INVALID_REQUEST",
-        "SUBSCRIBE_FAILED",
-        "FORK_FAILED",
-        "SYNC_FAILED",
-        "UNSUBSCRIBE_FAILED",
-        "PR_FAILED",
-        "GITHUB_NOT_CONNECTED",
-        "KB_NAME_CONFLICT",
-        "INVALID_KB_NAME",
-        "REPO_NAME_CONFLICT",
-        "REMOTE_NOT_ALLOWED",
-        "REMOTE_REDIRECTED",
-    }
-)
+# The public error codes a repo endpoint may put in `detail.code`: one set,
+# shared with the CLI's subscribe and fork refusals, so the two answer alike.
+_PUBLIC_ERROR_CODES = PUBLIC_REPO_ERROR_CODES
 
 
 def _sanitized_message(raw: object, token: str | None, context: str) -> str:
@@ -69,26 +48,35 @@ def _error_detail(result: dict, default_code: str, svc: object = None) -> dict:
     """Build a 400 detail body from a service result without disclosing the
     server's filesystem layout.
 
-    A service `error` string may still be raw git stderr (an operator-facing
-    message with absolute paths in it), so every one of them goes through
-    `GitService.sanitize_error` on the way out — CodeQL py/stack-trace-exposure
-    #51 (subscribe), #52 (fork), #53 (pr). The raw text is logged, not sent.
+    A git outcome's text is already Pyrite's sentence for a network caller
+    (`GitOutcome`, ADR-0052 N3; git's words reach the local process only).
+    Every `error` still goes through `GitService.sanitize_error` on the way
+    out, as a second layer over service text that is not git's -- CodeQL
+    py/stack-trace-exposure #51 (subscribe), #52 (fork), #53 (pr).
     """
     message = _sanitized_message(
         result.get("error", "Unknown error"), _service_token(svc), default_code
     )
     code = result.get("error_code")
-    return {
+    detail = {
         "code": code if code in _PUBLIC_ERROR_CODES else default_code,
         "message": message,
     }
+    left_behind = result.get("left_behind")
+    if isinstance(left_behind, list):
+        # Named by repository, KB and owner/repo; redacted as `error` is.
+        detail["left_behind"] = [
+            _sanitized_message(label, _service_token(svc), default_code) for label in left_behind
+        ]
+    return detail
 
 
 def _sanitize_sync_result(result: dict, svc: object) -> dict:
-    """`RepoService.sync` reports per-repo outcomes nested under `repos`, and
-    a failed repo's `error` is whatever `GitService.pull` returned — now git's
-    own words, which can carry an absolute path. That nesting means a 200 body
-    never reaches `_error_detail`, so redact it here."""
+    """`RepoService.sync` reports per-repo outcomes nested under `repos`; a
+    failed repo's `error` is the pull's `GitOutcome.shown()`, Pyrite's
+    sentence for a network caller, with its code in `error_code`. That
+    nesting means a 200 body never reaches `_error_detail`, so the same
+    second-layer redaction is applied here."""
     repos = result.get("repos")
     if not isinstance(repos, dict):
         return result
@@ -103,6 +91,21 @@ def _sanitize_sync_result(result: dict, svc: object) -> dict:
         for name, entry in repos.items()
     }
     return cleaned
+
+
+# Rate limits, per principal (principal_rate_key). Reads and the
+# unsubscribe touch only the database and the workspace; the GitHub listing
+# calls the GitHub API; subscribe, fork, sync and PR start git network work
+# (and fork and PR the GitHub API), so they get the tightest limit.
+# tests/test_network_routes_are_rate_limited.py fails for a route without one.
+_READ_LIMIT = "100/minute"
+_WRITE_LIMIT = "30/minute"
+_GITHUB_API_LIMIT = "10/minute"
+_GIT_LIMIT = "5/minute"
+
+
+def _limit(value: str):
+    return limiter.limit(value, key_func=principal_rate_key)
 
 
 router = APIRouter(
@@ -308,6 +311,7 @@ def _repo_dict_to_info(repo: dict, svc: object) -> RepoInfo:
 
 
 @router.get("/repos", response_model=RepoListResponse)
+@_limit(_READ_LIMIT)
 def list_repos(
     request: Request,
     svc: RepoService = Depends(get_repo_service),
@@ -325,6 +329,7 @@ def list_repos(
 
 
 @router.get("/repos/{name:path}", dependencies=[Depends(_GUARD_GET)])
+@_limit(_READ_LIMIT)
 def get_repo(
     name: str,
     request: Request,
@@ -345,6 +350,7 @@ def get_repo(
 
 
 @router.post("/repos/subscribe")
+@_limit(_GIT_LIMIT)
 def subscribe_to_repo(
     body: SubscribeRequest,
     request: Request,
@@ -363,6 +369,7 @@ def subscribe_to_repo(
 
 
 @router.post("/repos/fork")
+@_limit(_GIT_LIMIT)
 def fork_repo(
     body: ForkRequest,
     request: Request,
@@ -389,6 +396,7 @@ def fork_repo(
 
 
 @router.post("/repos/{name:path}/sync", dependencies=[Depends(_GUARD_SYNC)])
+@_limit(_GIT_LIMIT)
 def sync_repo(
     name: str,
     request: Request,
@@ -406,6 +414,7 @@ def sync_repo(
 
 
 @router.delete("/repos/{name:path}", dependencies=[Depends(_GUARD_DELETE)])
+@_limit(_WRITE_LIMIT)
 def unsubscribe_repo(
     name: str,
     request: Request,
@@ -423,6 +432,7 @@ def unsubscribe_repo(
 
 
 @router.get("/github/repos")
+@_limit(_GITHUB_API_LIMIT)
 def list_github_repos(
     request: Request,
     svc: RepoService = Depends(get_repo_service),
@@ -489,6 +499,7 @@ def list_github_repos(
     # Order matters: the token check answers first, as it did before the guard.
     dependencies=[Depends(_requires_github_token), Depends(_GUARD_PR)],
 )
+@_limit(_GIT_LIMIT)
 def create_pull_request(
     name: str,
     body: PRRequest,

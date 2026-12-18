@@ -246,3 +246,105 @@ Component details.
         }
     finally:
         world.close()
+
+
+def test_context_for_item_second_hop_component_adrs_respect_readable_kbs(tmp_path):
+    """#1863 (d): second-hop component ADRs exclude both unreadable components and
+    unreadable ADRs, while still returning readable component ADRs."""
+    from pyrite.services.kb_service import KBService
+
+    world = build_world(
+        tmp_path,
+        kbs=[
+            KBConfig(name=PUBLIC, path=tmp_path / PUBLIC, kb_type="software"),
+            KBConfig(name=PRIVATE, path=tmp_path / PRIVATE, kb_type="software"),
+        ],
+        rest=False,
+    )
+    try:
+        with world.pointed():
+            svc = KBService(world.config, world.db)
+            svc.create_entry(
+                PUBLIC,
+                "public-item",
+                "Public item",
+                "backlog_item",
+                "Item in public KB.",
+                kind="improvement",
+                status="accepted",
+                priority="high",
+                effort="S",
+            )
+            svc.create_entry(
+                PUBLIC,
+                "public-comp",
+                "Public component",
+                "component",
+                "Public component.",
+                kind="module",
+                path="src/pub.py",
+            )
+            svc.create_entry(
+                PRIVATE,
+                "private-comp",
+                "Private component",
+                "component",
+                "Private component.",
+                kind="module",
+                path="src/private.py",
+            )
+            svc.create_entry(
+                PUBLIC,
+                "adr-via-private-comp",
+                "Public ADR linked from private component",
+                "adr",
+                "Only reached through private-comp.",
+                status="accepted",
+            )
+            svc.create_entry(
+                PRIVATE,
+                "adr-private",
+                "Private ADR linked from public component",
+                "adr",
+                "Lives in unreadable private KB.",
+                status="accepted",
+            )
+            svc.create_entry(
+                PUBLIC,
+                "adr-visible",
+                "Public ADR linked from public component",
+                "adr",
+                "Reached through readable public-comp.",
+                status="accepted",
+            )
+            svc.add_link("public-item", PUBLIC, "private-comp", "affects", target_kb=PRIVATE)
+            svc.add_link(
+                "private-comp", PRIVATE, "adr-via-private-comp", "implements", target_kb=PUBLIC
+            )
+            svc.add_link("public-item", PUBLIC, "public-comp", "affects")
+            svc.add_link("public-comp", PUBLIC, "adr-private", "implements", target_kb=PRIVATE)
+            svc.add_link("public-comp", PUBLIC, "adr-visible", "implements")
+
+            server = world.mcp(tier="read")
+            try:
+                bundle = server._dispatch_tool(
+                    "sw_context_for_item",
+                    {"item_id": "public-item", "kb_name": PUBLIC},
+                    readable_kbs={PUBLIC},
+                )
+                pulled = server._dispatch_tool(
+                    "sw_pull_next",
+                    {"kb_name": PUBLIC},
+                    readable_kbs={PUBLIC},
+                )
+            finally:
+                server.close()
+
+            assert [c["id"] for c in bundle["components"]] == ["public-comp"]
+            assert [a["id"] for a in bundle["adrs"]] == ["adr-visible"]
+            assert bundle["adrs"][0]["via"] == "public-comp"
+            assert "adr-private" not in json.dumps(bundle)
+            assert "adr-via-private-comp" not in json.dumps(bundle)
+            assert pulled["context_preview"]["adr_count"] == 1
+    finally:
+        world.close()

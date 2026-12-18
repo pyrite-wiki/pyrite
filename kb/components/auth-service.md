@@ -54,8 +54,37 @@ effective_role(user, kb) =
     4. user.role                         -- user's global role fallback, only
                                             when user.global_access (operator-
                                             vetted users; not self-registered)
-    5. anonymous_tier                    -- anonymous fallback (if no user)
+    5. anonymous_tier                    -- anonymous fallback (if no
+                                            credential was presented)
 ```
+
+## Credential Resolution (#1754)
+
+Who the caller is comes before the chain above, from one resolver,
+`pyrite/server/credentials.py`, which REST (`verify_api_key`), `/mcp`
+(`mcp_routes._resolve_credential`) and the live-update socket
+(`websocket.resolve_socket_scope`) all ask. It answers *verified* (an operator
+key, a session user, or open access with auth off and no keys), *none* (no
+credential presented), or *failed* (one was presented and did not verify).
+Only *none* may become the anonymous visitor; *failed* is 401 (a refused
+handshake on the socket) whatever `anonymous_tier` says. The first credential
+presented decides, in the order `Authorization: Bearer`, `X-API-Key`,
+`?api_key` (REST and socket only), `pyrite_session` cookie; nothing weaker is
+consulted. A REST 401 caused by the cookie clears it (it is `httponly`).
+
+The `/auth` routes that need a signed-in user (`/auth/me`, GitHub connect,
+status and disconnect, the connect leg of the OAuth callback, `/auth/api-keys`,
+`/auth/invite-codes`) ask the same resolver through `credentials.resolve_session`
+(`auth_endpoints.session_user` raises its refusal): *failed* is
+401 (clearing a failing cookie), and a verified operator key or *none* gets the
+route's no-session answer, never the user of a cookie behind the key. `/auth`
+does not read `?api_key`. Register, login, config and the OAuth start read no
+credential; logout reads the cookie only to end that session.
+`tests/test_auth_routes_decide_through_the_one_resolver.py` pins this, and its
+structural scan fails on a direct hand read of a cookie or of the `Authorization` /
+`X-API-Key` headers in `pyrite/server` and `extensions/*/src` outside `credentials.py`,
+but the reviewed few (the Origin rule, the OAuth binding cookie, logout); the forms it
+does not see are listed in the scan's comment.
 
 ## REST Endpoints
 

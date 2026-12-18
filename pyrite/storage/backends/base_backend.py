@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
-from .protocol import DEFAULT_MIN_SIMILARITY
+from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds
 
 
 def kb_names_clause(
@@ -431,9 +431,20 @@ class BaseBackend(ABC):
                     if link.get("relation") != "markdown_link"
                 ]
                 self._sync_links(entry_id, kb_name, links, keep_path_rows=True)
-            self._sync_entry_refs(entry_id, kb_name, entry_data)
-            self._sync_blocks(entry_id, kb_name, entry_data)
-            self._sync_edge_endpoints(entry_id, kb_name, entry_data)
+            # Derived rows (refs, blocks, edge endpoints) are replaced only
+            # by a write that can name them: one made from the entry's file
+            # (it carries ``_kb_root``; ``_entry_to_dict`` sets each key only
+            # when non-empty, so an absent key there means "none now") or one
+            # that carries the key itself. A write back from a read (dedup)
+            # names none of them, and dropping them would lose the rows
+            # until the next index -- the rule links follow above (#1723,
+            # #1733).
+            if entry_data.get("_kb_root") or "_refs" in entry_data:
+                self._sync_entry_refs(entry_id, kb_name, entry_data)
+            if entry_data.get("_kb_root") or "_blocks" in entry_data:
+                self._sync_blocks(entry_id, kb_name, entry_data)
+            if entry_data.get("_kb_root") or "_edge_endpoints" in entry_data:
+                self._sync_edge_endpoints(entry_id, kb_name, entry_data)
             self._session.commit()
         except Exception:
             self._session.rollback()
@@ -828,6 +839,18 @@ class BaseBackend(ABC):
             result[(entry_id, kb_name)].append(tag_name)
         return result
 
+    def get_tags_for_entries(
+        self, entry_ids: list[tuple[str, str]]
+    ) -> dict[tuple[str, str], list[str]]:
+        """The tags of each ``(entry_id, kb_name)``, in one query (#1986).
+
+        Every key is in the answer; an entry with no tags maps to ``[]``, so a
+        caller never reads a missing key as "no tags". A key no entry holds also
+        maps to ``[]``: this reads the tag index and decides nothing about
+        visibility, which is the caller's (its rows are already the caller's).
+        """
+        return self._get_tags_for_entries(entry_ids)
+
     def _get_entry_sources(self, entry_id: str, kb_name: str) -> list[dict[str, Any]]:
         sources = self._session.query(Source).filter_by(entry_id=entry_id, kb_name=kb_name).all()
         return [
@@ -930,6 +953,10 @@ class BaseBackend(ABC):
             query = query.order_by(sort_col.desc())
         if col != "updated_at":
             query = query.order_by(Entry.updated_at.desc())
+        # Ties broken by the primary key, so offset-paged reads (recent's
+        # since-filtered pages, list_entries) never repeat or skip a row that
+        # shares its sort value with a page boundary (#1859).
+        query = query.order_by(Entry.id.asc(), Entry.kb_name.asc())
 
         query = query.limit(limit).offset(offset)
         rows = query.all()
@@ -949,12 +976,20 @@ class BaseBackend(ABC):
         kb_names: set[str] | list[str] | None = None,
         entry_type: str | None = None,
         tag: str | None = None,
+        include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
     ) -> int:
         from sqlalchemy import func
 
-        query = self._session.query(func.count(func.distinct(Entry.id)))
+        # Count the same set `list_entries` returns by default: archived
+        # entries are dropped there, and the entry key is (id, kb_name), so
+        # one id in two KBs is two entries — not one merged row.
+        # `include_archived=True` is for "is anything indexed?" callers,
+        # which must not report an archived-only index as empty.
+        query = self._session.query(Entry.id, Entry.kb_name)
+        if not include_archived:
+            query = query.filter(func.coalesce(Entry.lifecycle, "active") != "archived")
         if tag:
             query = (
                 query.join(
@@ -976,7 +1011,7 @@ class BaseBackend(ABC):
             query = query.filter(effective_status.status_orm(keys) == status)
         if min_importance is not None:
             query = query.filter(Entry.importance >= min_importance)
-        return query.scalar() or 0
+        return query.distinct().count()
 
     def get_distinct_types(
         self,
@@ -1105,7 +1140,7 @@ class BaseBackend(ABC):
     def embedding_stats(self) -> dict[str, Any]: ...
 
     @abstractmethod
-    def get_embedded_rowids(self) -> set[int]: ...
+    def get_embedded_rowids(self) -> EmbeddedRowIds: ...
 
     @abstractmethod
     def get_entries_for_embedding(self, kb_name: str | None = None) -> list[dict[str, Any]]: ...
@@ -1226,66 +1261,6 @@ class BaseBackend(ABC):
         for hit in self._exec(sql, params):
             hits[str(hit["id"])].append(str(hit["kb_name"]))
         return hits
-
-    def get_all_backlinks_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL backlinks targeting entries in a KB in one query."""
-        rows = self._exec(
-            """
-            SELECT l.target_id, e.id, e.kb_name, e.title, e.entry_type,
-                   l.inverse_relation as relation, l.relation as forward_relation,
-                   l.target_prefix as prefix, l.note
-            FROM link l
-            JOIN entry e ON l.source_id = e.id AND l.source_kb = e.kb_name
-            WHERE l.target_kb = :kb_name AND COALESCE(l.target_resolved, 1) = 1
-            """,
-            {"kb_name": kb_name},
-        )
-        result: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row in rows:
-            d = dict(row)
-            target_id = d.pop("target_id")
-            result[target_id].append(_with_inverse_relation([d])[0])
-        return result
-
-    def get_all_outlinks_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL outlinks from entries in a KB in one query."""
-        rows = self._exec(
-            """
-            SELECT l.source_id,
-                   l.target_id as id, l.target_kb as kb_name,
-                   e.title, e.entry_type, l.relation, l.target_prefix as prefix, l.note
-            FROM link l
-            LEFT JOIN entry e ON l.target_id = e.id AND l.target_kb = e.kb_name
-                AND COALESCE(l.target_resolved, 1) = 1
-            WHERE l.source_kb = :kb_name
-            """,
-            {"kb_name": kb_name},
-        )
-        result: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row in rows:
-            d = dict(row)
-            source_id = d.pop("source_id")
-            result[source_id].append(d)
-        return result
-
-    def get_all_sources_for_kb(self, kb_name: str) -> dict[str, list[dict[str, Any]]]:
-        """Get ALL sources for entries in a KB in one query."""
-        rows = self._exec(
-            """
-            SELECT s.entry_id, s.id, s.title, s.url, s.outlet, s.date, s.verified
-            FROM source s
-            WHERE s.kb_name = :kb_name
-            """,
-            {"kb_name": kb_name},
-        )
-        result: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for row in rows:
-            d = dict(row)
-            entry_id = d.pop("entry_id")
-            d["entry_id"] = entry_id
-            d["kb_name"] = kb_name
-            result[entry_id].append(d)
-        return result
 
     def get_graph_data(
         self,
@@ -1554,6 +1529,8 @@ class BaseBackend(ABC):
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
         conditions: list[str] = []
         params: dict[str, Any] = {"limit": limit, "offset": offset}
@@ -1563,7 +1540,16 @@ class BaseBackend(ABC):
         scope = kb_names_clause("et.kb_name", kb_names, params)
         if scope:
             conditions.append(scope)
-        if prefix:
+        if prefix and literal_prefix:
+            if self._session.get_bind().dialect.name == "postgresql":
+                # PostgreSQL text cannot contain NUL, so no tag can match it.
+                if "\x00" in prefix:
+                    return []
+                conditions.append('starts_with(t.name COLLATE "C", :prefix)')
+            else:
+                conditions.append("instr(t.name, :prefix) = 1")
+            params["prefix"] = prefix
+        elif prefix:
             conditions.append("t.name LIKE :prefix")
             params["prefix"] = f"{prefix}%"
         where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
@@ -1594,21 +1580,25 @@ class BaseBackend(ABC):
         status: str | None = None,
         exclude_status: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Get timeline events ordered by date.
+        """Get dated entries with their type and effective status, in date order.
 
-        The status filters run through the *effective* status in this same
-        ``WHERE`` (#62), before ``LIMIT``: a task whose children are all
-        resolved counts as ``done`` though its file says ``open``
-        (``effective_status.status_sql`` -- the seq of the search finders,
-        one copy of the rule). ``exclude_status`` keeps rows with no status;
-        ``status`` drops them.
+        The returned status and status filters use the same expression (#62).
+        A task whose children are all resolved counts as ``done`` though its
+        file says ``open``. ``exclude_status`` keeps rows with no status.
         """
-        sql = """
-            SELECT id, kb_name, title, date, importance, location, summary
-            FROM entry
-            WHERE date IS NOT NULL AND importance >= :min_importance
-        """
+        from .. import effective_status
+
         params: dict[str, Any] = {"min_importance": min_importance}
+        keys = effective_status.derived_done_keys(self._session, kb_name, kb_names)
+        expr = effective_status.status_sql("", keys, params)
+        # Keep the SELECT literal visible to the entry-row shape guard.
+        sql = """
+            SELECT id, kb_name, title, date, importance, location, summary,
+                   entry_type, {status_expr} AS status
+            FROM entry
+            WHERE date IS NOT NULL AND date <> '' AND importance >= :min_importance
+        """
+        sql = sql.format(status_expr=expr)
         if kb_name:
             sql += " AND kb_name = :kb_name"
             params["kb_name"] = kb_name
@@ -1621,21 +1611,15 @@ class BaseBackend(ABC):
         if date_to:
             sql += " AND date <= :date_to"
             params["date_to"] = date_to
-        if status or exclude_status:
-            from .. import effective_status
-
-            keys = effective_status.derived_done_keys(self._session, kb_name, kb_names)
-            expr = effective_status.status_sql("", keys, params)  # no table alias here
-            if status:
-                sql += f" AND {expr} = :status"
-                params["status"] = status
-            if exclude_status:
-                binds = ", ".join(f":eks_{i}" for i in range(len(exclude_status)))
-                for i, value in enumerate(exclude_status):
-                    params[f"eks_{i}"] = value
-                # A row with no status is NULL, and NULL NOT IN (...) is NULL:
-                # keep it on purpose -- `exclude_status` drops only the named.
-                sql += f" AND ({expr} IS NULL OR {expr} NOT IN ({binds}))"
+        if status:
+            sql += f" AND {expr} = :status"
+            params["status"] = status
+        if exclude_status:
+            binds = ", ".join(f":eks_{i}" for i in range(len(exclude_status)))
+            for i, value in enumerate(exclude_status):
+                params[f"eks_{i}"] = value
+            # Keep NULL statuses when excluding only named statuses.
+            sql += f" AND ({expr} IS NULL OR {expr} NOT IN ({binds}))"
         order = "DESC" if sort_order.lower() == "desc" else "ASC"
         sql += f" ORDER BY date {order} LIMIT :limit OFFSET :offset"
         params["limit"] = limit

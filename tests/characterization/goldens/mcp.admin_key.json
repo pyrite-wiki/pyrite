@@ -696,7 +696,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+        "file_path": "notes/no-default-role-note.md",
         "id": "no-default-role-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -733,7 +733,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+        "file_path": "notes/private-note.md",
         "id": "private-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -770,7 +770,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+        "file_path": "notes/readable-note.md",
         "id": "readable-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -894,18 +894,24 @@
   },
   "kb_commit | admin_key | no-default-role-kb": {
     "error": "KB 'no-default-role-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'no-default-role-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_commit | admin_key | private-kb": {
     "error": "KB 'private-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'private-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_commit | admin_key | readable-kb": {
     "error": "KB 'readable-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'readable-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_create | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -918,17 +924,17 @@
   "kb_create | admin_key | no-default-role-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-no-default-role-kb",
-    "file_path": "<TMPDIR>/no-default-role-kb/characterization-title-kb-create-admin-key-no-default-role-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-no-default-role-kb.md"
   },
   "kb_create | admin_key | private-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-private-kb",
-    "file_path": "<TMPDIR>/private-kb/characterization-title-kb-create-admin-key-private-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-private-kb.md"
   },
   "kb_create | admin_key | readable-kb": {
     "created": true,
     "entry_id": "characterization-title-kb-create-admin-key-readable-kb",
-    "file_path": "<TMPDIR>/readable-kb/characterization-title-kb-create-admin-key-readable-kb.md"
+    "file_path": "characterization-title-kb-create-admin-key-readable-kb.md"
   },
   "kb_delete | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -1097,10 +1103,13 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/no-default-role-kb/notes/no-default-role-note.md",
+      "file_path": "notes/no-default-role-note.md",
       "id": "no-default-role-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1133,10 +1142,13 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/private-kb/notes/private-note.md",
+      "file_path": "notes/private-note.md",
       "id": "private-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1169,10 +1181,13 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1193,6 +1208,18 @@
       "updated_at": "<TIMESTAMP>"
     }
   },
+  "kb_index_job_status | admin_key | missing-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | admin_key | no-default-role-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | admin_key | private-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | admin_key | readable-kb": {
+    "jobs": []
+  },
   "kb_index_sync | admin_key | missing-kb": {
     "did_you_mean": [],
     "error": "KB 'missing-kb' not found",
@@ -1206,6 +1233,7 @@
     "removed": "<ENUMERATION_CONTENT>",
     "skipped": [],
     "synced": "<ENUMERATION_CONTENT>",
+    "unreadable_files": 0,
     "unreadable_folders": 0,
     "unreadable_kbs": [],
     "updated": "<ENUMERATION_CONTENT>"
@@ -1215,6 +1243,7 @@
     "removed": "<ENUMERATION_CONTENT>",
     "skipped": [],
     "synced": "<ENUMERATION_CONTENT>",
+    "unreadable_files": 0,
     "unreadable_folders": 0,
     "unreadable_kbs": [],
     "updated": "<ENUMERATION_CONTENT>"
@@ -1224,6 +1253,7 @@
     "removed": "<ENUMERATION_CONTENT>",
     "skipped": [],
     "synced": "<ENUMERATION_CONTENT>",
+    "unreadable_files": 0,
     "unreadable_folders": 0,
     "unreadable_kbs": [],
     "updated": "<ENUMERATION_CONTENT>"
@@ -1464,6 +1494,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -1504,8 +1536,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -1831,6 +1863,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -1871,8 +1905,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -2198,6 +2232,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -2238,8 +2274,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -2498,18 +2534,24 @@
   },
   "kb_push | admin_key | no-default-role-kb": {
     "error": "KB 'no-default-role-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'no-default-role-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_push | admin_key | private-kb": {
     "error": "KB 'private-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'private-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_push | admin_key | readable-kb": {
     "error": "KB 'readable-kb' is not in a git repository",
-    "error_code": "OPERATION_FAILED",
-    "retryable": false
+    "error_code": "NOT_A_GIT_REPO",
+    "legacy_error_code": "OPERATION_FAILED",
+    "retryable": false,
+    "suggestion": "Ask the operator to run `git init` in the directory of KB 'readable-kb' (`pyrite kb list` shows it), or to point the KB at a path inside an existing repository."
   },
   "kb_qa_assess | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -2639,7 +2681,11 @@
         "id": "no-default-role-note",
         "kb_name": "no-default-role-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_recent | admin_key | private-kb": {
     "count": "<ENUMERATION_CONTENT>",
@@ -2648,7 +2694,11 @@
         "id": "private-note",
         "kb_name": "private-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_recent | admin_key | readable-kb": {
     "count": "<ENUMERATION_CONTENT>",
@@ -2657,7 +2707,11 @@
         "id": "readable-note",
         "kb_name": "readable-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_schema | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -2694,6 +2748,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -2734,8 +2790,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",
@@ -3007,6 +3063,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -3047,8 +3105,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",
@@ -3320,6 +3378,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -3360,8 +3420,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",
@@ -3774,19 +3834,19 @@
   "kb_update | admin_key | no-default-role-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/no-default-role-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "kb_update | admin_key | private-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/private-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "kb_update | admin_key | readable-kb": {
     "changed": false,
     "entry_id": "characterization-disposable-mutation-target",
-    "file_path": "<TMPDIR>/readable-kb/notes/characterization-disposable-mutation-target.md",
+    "file_path": "notes/characterization-disposable-mutation-target.md",
     "updated": true
   },
   "list_edge_types | admin_key | missing-kb": {
@@ -3840,17 +3900,17 @@
   "social_post | admin_key | no-default-role-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-no-default-role-kb",
-    "file_path": "<TMPDIR>/no-default-role-kb/writeups/characterization-title-social-post-admin-key-no-default-role-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-no-default-role-kb.md"
   },
   "social_post | admin_key | private-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-private-kb",
-    "file_path": "<TMPDIR>/private-kb/writeups/characterization-title-social-post-admin-key-private-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-private-kb.md"
   },
   "social_post | admin_key | readable-kb": {
     "created": true,
     "entry_id": "characterization-title-social-post-admin-key-readable-kb",
-    "file_path": "<TMPDIR>/readable-kb/writeups/characterization-title-social-post-admin-key-readable-kb.md"
+    "file_path": "writeups/characterization-title-social-post-admin-key-readable-kb.md"
   },
   "social_reputation | admin_key | missing-kb": {
     "from_adjustments": 0,
@@ -4194,7 +4254,7 @@
   },
   "sw_create_adr | admin_key | no-default-role-kb": {
     "adr_number": 1,
-    "body": "## Context\n\nTODO\n\n## Decision\n\nTODO\n\n## Consequences\n\nTODO",
+    "body": "# ADR-0001: characterization-title-sw_create_adr-admin_key-no-default-role-kb\n\n## Context\n\nTODO: What is the issue that we're seeing that is motivating this decision or change?\n\n## Decision\n\nTODO: What is the change that we're proposing and/or doing?\n\n## Consequences\n\nTODO: What becomes easier or more difficult to do because of this change?\n",
     "created": true,
     "deciders": [],
     "filename": "adrs/adr-0001.md",
@@ -4204,7 +4264,7 @@
   },
   "sw_create_adr | admin_key | private-kb": {
     "adr_number": 1,
-    "body": "## Context\n\nTODO\n\n## Decision\n\nTODO\n\n## Consequences\n\nTODO",
+    "body": "# ADR-0001: characterization-title-sw_create_adr-admin_key-private-kb\n\n## Context\n\nTODO: What is the issue that we're seeing that is motivating this decision or change?\n\n## Decision\n\nTODO: What is the change that we're proposing and/or doing?\n\n## Consequences\n\nTODO: What becomes easier or more difficult to do because of this change?\n",
     "created": true,
     "deciders": [],
     "filename": "adrs/adr-0001.md",
@@ -4214,7 +4274,7 @@
   },
   "sw_create_adr | admin_key | readable-kb": {
     "adr_number": 1,
-    "body": "## Context\n\nTODO\n\n## Decision\n\nTODO\n\n## Consequences\n\nTODO",
+    "body": "# ADR-0001: characterization-title-sw_create_adr-admin_key-readable-kb\n\n## Context\n\nTODO: What is the issue that we're seeing that is motivating this decision or change?\n\n## Decision\n\nTODO: What is the change that we're proposing and/or doing?\n\n## Consequences\n\nTODO: What becomes easier or more difficult to do because of this change?\n",
     "created": true,
     "deciders": [],
     "filename": "adrs/adr-0001.md",
@@ -4653,15 +4713,18 @@
   },
   "task_claim | admin_key | no-default-role-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_claim | admin_key | private-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-private-kb' not found in KB 'private-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-private-kb' not found in KB 'private-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_claim | admin_key | readable-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-readable-kb' not found in KB 'readable-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_claim-admin_key-readable-kb' not found in KB 'readable-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_create | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -4793,6 +4856,32 @@
     "count": "<ENUMERATION_CONTENT>",
     "tasks": []
   },
+  "task_park | admin_key | missing-kb": {
+    "did_you_mean": [],
+    "error": "KB 'missing-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_park | admin_key | no-default-role-kb": {
+    "error": "Task 'characterization-placeholder-id-task_park-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false
+  },
+  "task_park | admin_key | private-kb": {
+    "error": "Task 'characterization-placeholder-id-task_park-admin_key-private-kb' not found in KB 'private-kb'",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false
+  },
+  "task_park | admin_key | readable-kb": {
+    "error": "Task 'characterization-placeholder-id-task_park-admin_key-readable-kb' not found in KB 'readable-kb'",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false
+  },
   "task_start | admin_key | missing-kb": {
     "did_you_mean": [],
     "error": "KB 'missing-kb' not found",
@@ -4803,15 +4892,18 @@
   },
   "task_start | admin_key | no-default-role-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_start | admin_key | private-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-private-kb' not found in KB 'private-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-private-kb' not found in KB 'private-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_start | admin_key | readable-kb": {
     "claimed": false,
-    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-readable-kb' not found in KB 'readable-kb'"
+    "error": "Entry 'characterization-placeholder-id-task_start-admin_key-readable-kb' not found in KB 'readable-kb'",
+    "error_code": "ENTRY_NOT_FOUND"
   },
   "task_status | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -4857,6 +4949,32 @@
   "task_subtree | admin_key | readable-kb": {
     "error": "Task 'characterization-placeholder-id-task_subtree-admin_key-readable-kb' not found",
     "error_code": "NOT_FOUND",
+    "retryable": false
+  },
+  "task_unpark | admin_key | missing-kb": {
+    "did_you_mean": [],
+    "error": "KB 'missing-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_unpark | admin_key | no-default-role-kb": {
+    "error": "Task 'characterization-placeholder-id-task_unpark-admin_key-no-default-role-kb' not found in KB 'no-default-role-kb'",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false
+  },
+  "task_unpark | admin_key | private-kb": {
+    "error": "Task 'characterization-placeholder-id-task_unpark-admin_key-private-kb' not found in KB 'private-kb'",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false
+  },
+  "task_unpark | admin_key | readable-kb": {
+    "error": "Task 'characterization-placeholder-id-task_unpark-admin_key-readable-kb' not found in KB 'readable-kb'",
+    "error_code": "ENTRY_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
     "retryable": false
   },
   "task_update | admin_key | missing-kb": {

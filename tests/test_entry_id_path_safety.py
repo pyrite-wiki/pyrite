@@ -12,6 +12,8 @@ from pyrite.exceptions import ValidationError
 from pyrite.models.core_types import NoteEntry
 from pyrite.storage.repository import KBRepository
 
+pytestmark = pytest.mark.filesystem
+
 HOSTILE_IDS = [
     "../../escape",
     "..",

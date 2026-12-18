@@ -5,10 +5,23 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from ...exceptions import PyriteError, StorageError, public_text
+from ...exceptions import (
+    EntryNotFoundError,
+    KBReadOnlyError,
+    PyriteError,
+    StorageError,
+    public_text,
+)
 from ...services.access_policy import AccessPolicy
-from ..api import get_access_policy, get_worktree_resolver, limiter, requires_tier
+from ..api import (
+    get_access_policy,
+    get_worktree_resolver,
+    limiter,
+    requires_kb_tier,
+    requires_tier,
+)
 from ..authz import resolve_named_kb
+from ..errors import error_response
 
 logger = logging.getLogger(__name__)
 
@@ -132,20 +145,22 @@ def worktree_status(
     )
 
 
+# Worktree submit/reset operate on a change set that already exists, so they
+# enforce per-KB write permission via ``requires_kb_tier("write",
+# record_landing=False)`` without asking the landing rule to create a worktree
+# (which would also block discarding a read-only KB's existing change set).
 @router.post(
     "/worktree/submit",
     response_model=SubmitResponse,
-    dependencies=[Depends(requires_tier("write"))],
+    dependencies=[Depends(requires_kb_tier("write", record_landing=False))],
 )
 @limiter.limit("10/minute")
 def worktree_submit(
     request: Request,
     req: SubmitRequest,
     resolver=Depends(get_worktree_resolver),
-    policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Submit worktree changes for admin review."""
-    _resolve_named_kb(request, policy, req.kb)
     auth_user = getattr(request.state, "auth_user", None)
     if not auth_user:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -153,11 +168,21 @@ def worktree_submit(
     wt_svc = resolver.worktree_service
     try:
         wt = wt_svc.submit(req.kb, auth_user["id"])
-    except StorageError:
-        # Keep the central STORAGE_ERROR shape and safe public text.
+    except (StorageError, KBReadOnlyError):
+        # Keep the central shape and status: STORAGE_ERROR with safe public
+        # text; KB_READ_ONLY as 403, the answer commit and merge give.
         raise
     except PyriteError as e:
-        raise HTTPException(status_code=400, detail=public_text(e))
+        # A refused submission (changes left out, the KB gone) is a 400 in the
+        # standard error shape: the refusal's code, its public message and
+        # ``retryable`` (docs/json-contracts.md). Nothing was written.
+        _status, body = error_response(e)
+        detail = body["detail"]
+        if isinstance(e, EntryNotFoundError):
+            # The user has no worktree in the KB: no entry is involved, so the
+            # documented generic NOT_FOUND, not ENTRY_NOT_FOUND.
+            detail["code"] = "NOT_FOUND"
+        raise HTTPException(status_code=400, detail=detail)
 
     return SubmitResponse(
         submitted=True,
@@ -215,17 +240,15 @@ def worktree_changes(
 
 @router.post(
     "/worktree/reset",
-    dependencies=[Depends(requires_tier("write"))],
+    dependencies=[Depends(requires_kb_tier("write", record_landing=False))],
 )
 @limiter.limit("5/minute")
 def worktree_reset(
     request: Request,
     req: ResetRequest,
     resolver=Depends(get_worktree_resolver),
-    policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Reset worktree to main (discard all changes)."""
-    _resolve_named_kb(request, policy, req.kb)
     auth_user = getattr(request.state, "auth_user", None)
     if not auth_user:
         raise HTTPException(status_code=401, detail="Authentication required")

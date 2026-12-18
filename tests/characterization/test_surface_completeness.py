@@ -38,9 +38,9 @@ from tests.characterization.surfaces import (
 )
 
 PINNED_REST_TOTAL_ROUTE_COUNT = (
-    133  # 132 until #1685 added POST /api/tasks/{task_id}/start; 143 until #953
+    134  # 133 until #1745 added POST /api/tasks/{task_id}/finish; 132 until #1685
 )
-PINNED_MCP_TOTAL_TOOL_COUNT = 108  # 106 until #1685 added task_start, task_finish; 112 until #953
+PINNED_MCP_TOTAL_TOOL_COUNT = 110  # 108 before #1688 (task_park/unpark); 106 before #1685
 
 
 def _all_rest_routes(app) -> set[tuple[str, str]]:
@@ -130,16 +130,18 @@ def test_exclusion_counts_are_pinned():
     excluded, or a new one arrived, and a reviewer should see that as a
     diff to a constant, not discover it by reading a diff to a dict.
     """
-    assert REST_ACCESS_EXCLUSIONS_COUNT == len(REST_ACCESS_EXCLUSIONS) == 58, (
+    # 58 -> 57: GET /api/index/embed-status now scopes to the caller's readable
+    # KBs via authorize(Action.KB_READ, AnyKB), so it is characterized, not excluded.
+    assert REST_ACCESS_EXCLUSIONS_COUNT == len(REST_ACCESS_EXCLUSIONS) == 57, (
         f"REST_ACCESS_EXCLUSIONS now has {len(REST_ACCESS_EXCLUSIONS)} entries, "
-        f"pinned at 58 (69 until #953) -- update this assert deliberately, with a reason, rather "
-        f"than letting it drift."
+        f"pinned at 57 (58 until embed-status was scoped; 69 until #953) -- update this "
+        f"assert deliberately, with a reason, rather than letting it drift."
     )
-    # 6 -> 5: social_reputation filters by the readable set now (it sums
-    # votes from every KB), so it is characterized, not excluded.
-    assert MCP_ACCESS_EXCLUSIONS_COUNT == len(MCP_ACCESS_EXCLUSIONS) == 5, (
+    # 5 -> 4: kb_index_job_status filters by readable_kbs now, so it is
+    # characterized, not excluded (6 -> 5 was social_reputation).
+    assert MCP_ACCESS_EXCLUSIONS_COUNT == len(MCP_ACCESS_EXCLUSIONS) == 4, (
         f"MCP_ACCESS_EXCLUSIONS now has {len(MCP_ACCESS_EXCLUSIONS)} entries, "
-        f"pinned at 5 -- update this assert deliberately, with a reason, rather "
+        f"pinned at 4 -- update this assert deliberately, with a reason, rather "
         f"than letting it drift."
     )
     assert TRANSPORT_ROUTE_EXCLUSIONS_COUNT == len(TRANSPORT_ROUTE_EXCLUSIONS) == 4, (

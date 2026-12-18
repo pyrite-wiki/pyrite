@@ -302,10 +302,12 @@
 						<span class="text-gray-500 dark:text-gray-400">Entries</span>
 						<div class="text-gray-900 dark:text-gray-100">{kb.entries}</div>
 					</div>
-					<div class="col-span-2">
-						<span class="text-gray-500 dark:text-gray-400">Path</span>
-						<div class="text-gray-900 dark:text-gray-100 font-mono text-xs">{kb.path}</div>
-					</div>
+					{#if kb.path}
+						<div class="col-span-2">
+							<span class="text-gray-500 dark:text-gray-400">Path</span>
+							<div class="text-gray-900 dark:text-gray-100 font-mono text-xs">{kb.path}</div>
+						</div>
+					{/if}
 					<div class="col-span-2">
 						<span class="text-gray-500 dark:text-gray-400">Last Indexed</span>
 						<div class="text-gray-900 dark:text-gray-100">

@@ -731,7 +731,7 @@
         "due_date": null,
         "end_date": null,
         "entry_type": "note",
-        "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+        "file_path": "notes/readable-note.md",
         "id": "readable-note",
         "importance": 5,
         "indexed_at": "<TIMESTAMP>",
@@ -1081,10 +1081,13 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
-      "file_path": "<TMPDIR>/readable-kb/notes/readable-note.md",
+      "file_path": "notes/readable-note.md",
       "id": "readable-note",
       "importance": 5,
       "indexed_at": "<TIMESTAMP>",
@@ -1104,6 +1107,18 @@
       "title": "Readable note",
       "updated_at": "<TIMESTAMP>"
     }
+  },
+  "kb_index_job_status | local_user | missing-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | local_user | no-default-role-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | local_user | private-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | local_user | readable-kb": {
+    "jobs": []
   },
   "kb_index_sync | local_user | missing-kb": {
     "did_you_mean": [],
@@ -1369,6 +1384,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -1409,8 +1426,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -1839,7 +1856,11 @@
         "id": "readable-note",
         "kb_name": "readable-kb"
       }
-    ]
+    ],
+    "has_more": "<ENUMERATION_CONTENT>",
+    "limit": "<ENUMERATION_CONTENT>",
+    "offset": "<ENUMERATION_CONTENT>",
+    "total": "<ENUMERATION_CONTENT>"
   },
   "kb_schema | local_user | missing-kb": {
     "did_you_mean": [],
@@ -1892,6 +1913,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -1932,8 +1955,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",
@@ -3453,6 +3476,35 @@
     "count": "<ENUMERATION_CONTENT>",
     "tasks": []
   },
+  "task_park | local_user | missing-kb": {
+    "did_you_mean": [],
+    "error": "KB 'missing-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_park | local_user | no-default-role-kb": {
+    "did_you_mean": [],
+    "error": "KB 'no-default-role-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_park | local_user | private-kb": {
+    "did_you_mean": [],
+    "error": "KB 'private-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_park | local_user | readable-kb": {
+    "error": "Insufficient permissions on KB 'readable-kb': requires 'write' tier",
+    "error_code": "FORBIDDEN",
+    "retryable": false
+  },
   "task_start | local_user | missing-kb": {
     "did_you_mean": [],
     "error": "KB 'missing-kb' not found",
@@ -3538,6 +3590,35 @@
   "task_subtree | local_user | readable-kb": {
     "error": "Task 'characterization-placeholder-id-task_subtree-local_user-readable-kb' not found",
     "error_code": "NOT_FOUND",
+    "retryable": false
+  },
+  "task_unpark | local_user | missing-kb": {
+    "did_you_mean": [],
+    "error": "KB 'missing-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_unpark | local_user | no-default-role-kb": {
+    "did_you_mean": [],
+    "error": "KB 'no-default-role-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_unpark | local_user | private-kb": {
+    "did_you_mean": [],
+    "error": "KB 'private-kb' not found",
+    "error_code": "KB_NOT_FOUND",
+    "legacy_error_code": "NOT_FOUND",
+    "retryable": false,
+    "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name."
+  },
+  "task_unpark | local_user | readable-kb": {
+    "error": "Insufficient permissions on KB 'readable-kb': requires 'write' tier",
+    "error_code": "FORBIDDEN",
     "retryable": false
   },
   "task_update | local_user | missing-kb": {

@@ -21,22 +21,31 @@ change the world come after every check:
                        yet (locally, on origin, or as a GitHub release) and
                        `origin/main` is an ancestor of the SHA, so step d can
                        only ever fast-forward; the version in pyproject.toml is
-                       <version>; `uv lock --check` passes (a version bump leaves uv.lock
+                       <version>; README install tags match <version> (so does
+                       extensions/software-kb/README.md, the tutorials, and the
+                       software-kb developer skills, when they exist); so do
+                       pyrite-mcp's version, its `pyrite @ git+...@v<tag>`
+                       dependency and its README's tags (when `pyrite-mcp/` exists);
+                       `uv lock --check` passes (a version bump leaves uv.lock
                        stale until `scripts/lock-deps.sh`); CHANGELOG has a dated section with content
                        and no stranded `[Unreleased]` entries; no open PR
                        labelled `release-blocker`; the private fixes
                        repository's `dev` (`--private-remote`, default
                        `security`) holds no change the SHA lacks
-  b. ci             -- the commit is VERIFIED: the REQUIRED checks for that
-                       exact SHA concluded `success` (default `gate`;
-                       `--require-check` to change it; exact names, runs
-                       from the GitHub Actions app only, `skipped` is not
-                       success, and every workflow run that ran the check
-                       on this SHA must be green). The definition is
+  b. ci             -- the commit is VERIFIED, and smoke tested: the
+                       REQUIRED checks for that exact SHA concluded `success`
+                       (default `gate, smoke`; `--require-check` to change it;
+                       exact names, runs from the GitHub Actions app only,
+                       `skipped` is not success, and every workflow run that
+                       ran the check on this SHA must be green). `smoke` runs
+                       only after the merge to `dev`, so the merge queue's
+                       skipped `smoke` on the same SHA counts as no run: one
+                       must still have run, and passed. The definition is
                        scripts/verified_commit.py, shared with the pre-push
-                       hook. Checks not named are advisory and never block --
-                       the breadth jobs that run after the merge gate must not
-                       hold a tag. Never starts a run; waits, with `--wait-ci`.
+                       hook, which requires `gate` alone. Checks not named are
+                       advisory and never block -- the other breadth jobs must
+                       not hold a tag. Never starts a run; waits, with
+                       `--wait-ci`.
   b2. push rehearsal -- what THIS MACHINE's pre-push hook will do for the
                        pushes step d makes, asked of the hook's own decision
                        (`scripts/test-affected --preflight`) with the hook's
@@ -129,11 +138,17 @@ MAINTAINER = "markramm"
 
 SEMVER = re.compile(r"^\d+\.\d+\.\d+([-.][0-9A-Za-z.]+)?$")
 
-# The checks a release waits on, by name -- the ones that make a commit
-# VERIFIED. The definition is scripts/verified_commit.py and nowhere else: the
-# pre-push hook reads the same one, so the hook and this script cannot
-# disagree about whether the commit being pushed has been tested.
-DEFAULT_REQUIRED_CHECKS = verified_commit.REQUIRED_CHECKS
+# Checks CI runs only after the merge to `dev` (ci.yml: `smoke`'s `if`). A
+# release waits on them too (#1454); the pre-push hook cannot, because the
+# commit being pushed has none yet.
+POST_MERGE_CHECKS = ("smoke",)
+
+# The checks a release waits on, by name: the ones that make a commit VERIFIED,
+# plus the post-merge ones. The definition of verified is
+# scripts/verified_commit.py and nowhere else: the pre-push hook reads the same
+# one, so the hook and this script cannot disagree about whether the commit
+# being pushed has been tested.
+DEFAULT_REQUIRED_CHECKS = (*verified_commit.REQUIRED_CHECKS, *POST_MERGE_CHECKS)
 
 # The commonest case is "I just merged to dev, CI is running". Defaulting to no
 # wait made that an immediate failure and a re-run, which teaches the
@@ -150,9 +165,27 @@ DEFAULT_WAIT_CI_MINUTES = 15
 # it was checking.
 INSTALL_CHECK_EXTRAS = "all"
 
-# The second document step (c) runs against the install, after getting-started:
-# the tutorial a newcomer is sent to first (docs/tutorials/pyrite-in-20-minutes.md).
+# The documents step (c) runs against the install after getting-started, in
+# order: the tutorial a newcomer is sent to first (docs/tutorials/pyrite-in-20-minutes.md),
+# then the developer-track tutorial (docs/tutorials/agentic-development.md),
+# then the flagship research-queue tutorial (docs/tutorials/a-wiki-in-20-minutes.md).
+# tests/test_run_tutorial_directives.py holds TUTORIAL_PAGES to its own list
+# and to what CI runs, so a page cannot drop out of one of them unnoticed.
 TUTORIAL_20_MIN = "docs/tutorials/pyrite-in-20-minutes.md"
+TUTORIAL_AGENTIC_DEV = "docs/tutorials/agentic-development.md"
+TUTORIAL_WIKI_20_MIN = "docs/tutorials/a-wiki-in-20-minutes.md"
+TUTORIAL_PAGES = (TUTORIAL_20_MIN, TUTORIAL_AGENTIC_DEV, TUTORIAL_WIKI_20_MIN)
+
+# Paths whose modification makes a dated flagship hallway check stale (#1669).
+FLAGSHIP_HALLWAY_WATCH_PATHS = (
+    TUTORIAL_WIKI_20_MIN,
+    ".claude/skills/kb-research-worker",
+    ".claude/skills/kb-research-conductor",
+)
+FLAGSHIP_HALLWAY_RECORD_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-hallway-flagship-tutorial.*\.md$")
+FLAGSHIP_HALLWAY_PROCEDURE = (
+    "CONTRIBUTING.md#hallway-check-of-the-flagship-tutorial-before-each-release"
+)
 
 CI_PASSED = verified_commit.PASSED
 CI_FAILED = verified_commit.FAILED
@@ -333,6 +366,150 @@ def check_version_matches(repo: Path, version: str) -> None:
             f"pyproject.toml says version = {declared!r} but you asked to release "
             f"{version!r}. The release commit belongs on dev: bump pyproject.toml "
             "and date the CHANGELOG section there first."
+        )
+
+
+# `git+https://github.com/pyrite-wiki/pyrite@v<tag>`; the tag stops at whitespace,
+# a quote or the `#subdirectory=` fragment pyrite-mcp's install line carries.
+_INSTALL_TAG = re.compile(r"git\+https://github\.com/pyrite-wiki/pyrite@v([0-9][^\s\"'#]*)")
+
+# Additional release-tag pins carried by tutorials and developer skills:
+# shallow `git clone https://github.com/pyrite-wiki/pyrite.git --branch v<tag>`
+# (and `--branch v<tag> ... https://github.com/pyrite-wiki/pyrite`) and
+# absolute GitHub blob URLs `https://github.com/pyrite-wiki/pyrite/blob/v<tag>/`.
+_CLONE_BRANCH_TAG = re.compile(
+    r"github\.com/pyrite-wiki/pyrite(?:\.git)?\s+--branch\s+v([0-9][^\s\"'#]*)"
+    r"|--branch\s+v([0-9][^\s\"'#]*)\s+(?:--\S+\s+)*https://github\.com/pyrite-wiki/pyrite(?:\.git)?(?=\s|$)"
+)
+_BLOB_URL_TAG = re.compile(r"https://github\.com/pyrite-wiki/pyrite/blob/v([0-9][^\s\"'#/]*)/")
+
+_DEVELOPER_SKILLS = (
+    "extensions/software-kb/skills/project-memory-bootstrap/SKILL.md",
+    "extensions/software-kb/skills/session-start/SKILL.md",
+    "extensions/software-kb/skills/session-wrap/SKILL.md",
+)
+
+
+def _all_pinned_tags(text: str) -> list[str]:
+    """Every Pyrite release tag (`v<version>`) pinned in `text`."""
+    tags = _INSTALL_TAG.findall(text)
+    for after_url, before_url in _CLONE_BRANCH_TAG.findall(text):
+        tags.append(after_url or before_url)
+    tags.extend(_BLOB_URL_TAG.findall(text))
+    return tags
+
+
+def _install_tag_problem(
+    name: str,
+    text: str,
+    version: str,
+    *,
+    require_install_line: bool = True,
+) -> str | None:
+    """What is wrong with the release tag pins in `text` (the file `name`), or None."""
+    install_tags = _INSTALL_TAG.findall(text)
+    if require_install_line and not install_tags:
+        return f"{name} has no git+...@v<version> install line."
+    tags = _all_pinned_tags(text)
+    if not tags:
+        return f"{name} has no pinned v<version> install line or GitHub URL."
+    if set(tags) != {version}:
+        found = ", ".join(f"v{t}" for t in sorted(set(tags)))
+        return f"{name} installs {found}, but requested version is {version!r}."
+    return None
+
+
+def check_readme_install_tag(repo: Path, version: str) -> None:
+    """Catch stale installation instructions before attempting a release.
+
+    tests/test_readme_install_tag.py asserts the same on every PR; this asks
+    again at release time, when the bump is made on the release commit (#1436).
+    """
+    path = repo / "README.md"
+    try:
+        readme = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise ReleaseError("README.md is missing; cannot check the install tag.") from None
+    problem = _install_tag_problem("README.md", readme, version)
+    if problem:
+        raise ReleaseError(problem)
+    # The software-kb extension's README and the tutorials that install from a
+    # tag pin the same tag. A checkout without one of them has nothing to check.
+    for extra in (
+        "extensions/software-kb/README.md",
+        "docs/tutorials/agentic-development.md",
+        "docs/tutorials/a-wiki-in-20-minutes.md",
+    ):
+        try:
+            text = (repo / extra).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        problem = _install_tag_problem(extra, text, version)
+        if problem:
+            raise ReleaseError(problem)
+    # The developer skills carry pinned pip install lines and/or absolute GitHub
+    # blob URLs at the release tag so they stay valid once copied out of the repo.
+    for skill in _DEVELOPER_SKILLS:
+        try:
+            text = (repo / skill).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            continue
+        problem = _install_tag_problem(skill, text, version, require_install_line=False)
+        if problem:
+            raise ReleaseError(problem)
+
+
+def check_pyrite_mcp_matches(repo: Path, version: str) -> None:
+    """`pyrite-mcp` carries Pyrite's version (#1582): its own `version`, the tag
+    its `pyrite @ git+...` dependency names, and the tags in its README.
+
+    One ReleaseError, one line per file that is wrong, each naming the file. A
+    checkout with no `pyrite-mcp/` has nothing to check (the script takes its
+    repository from `origin`; it is not Pyrite-only).
+    """
+    root = repo / "pyrite-mcp"
+    if not root.is_dir():
+        return
+    problems: list[str] = []
+
+    name = "pyrite-mcp/pyproject.toml"
+    try:
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8")).get(
+            "project", {}
+        )
+    except FileNotFoundError:
+        problems.append(f"{name} is missing; cannot check its version.")
+    except (tomllib.TOMLDecodeError, OSError, UnicodeDecodeError) as exc:
+        problems.append(f"{name} could not be read as TOML: {exc}")
+    else:
+        declared = project.get("version") if isinstance(project, dict) else None
+        if declared != version:
+            problems.append(
+                f"{name} says version = {declared!r} but you asked to release {version!r}."
+            )
+        deps = project.get("dependencies", []) if isinstance(project, dict) else []
+        pyrite_deps = [d for d in deps if isinstance(d, str) and d.startswith("pyrite @")]
+        if not pyrite_deps:
+            problems.append(f"{name} has no `pyrite @ git+...@v<version>` dependency.")
+        else:
+            problem = _install_tag_problem(name + " dependency", " ".join(pyrite_deps), version)
+            if problem:
+                problems.append(problem)
+
+    name = "pyrite-mcp/README.md"
+    try:
+        text = (root / "README.md").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        problems.append(f"{name} is missing; cannot check the install tags.")
+    else:
+        problem = _install_tag_problem(name, text, version)
+        if problem:
+            problems.append(problem)
+
+    if problems:
+        raise ReleaseError(
+            "\n".join(problems)
+            + "\nThe release commit moves these together: bump them on dev first."
         )
 
 
@@ -741,7 +918,9 @@ def commit_verdict(
 ) -> verified_commit.Verdict:
     """Is this commit verified? Asked of GitHub through this module's one
     subprocess seam, so the tests' `_check_output` answers it."""
-    return verified_commit.verdict_for(sha, slug, lambda cmd: _check_output(cmd), required)
+    return verified_commit.verdict_for(
+        sha, slug, lambda cmd: _check_output(cmd), required, post_merge=POST_MERGE_CHECKS
+    )
 
 
 def check_no_release_blockers(prs: list[dict]) -> None:
@@ -1060,6 +1239,98 @@ class Step:
     is_check: bool = True
 
 
+def check_flagship_hallway_record(repo: Path) -> tuple[bool, str]:
+    """Compare the latest commit touching the flagship tutorial or its research
+    skills against the latest commit touching a dated flagship hallway record
+    (#1669).
+
+    The record is current when the watched paths' latest commit is the same as,
+    or an ancestor of, the latest dated record's commit — so updating the
+    tutorial's timing paragraph in the same commit as the record (or squash-
+    merging the PR on a later day) stays current, while any edit to the page or
+    skills after the record marks it stale even on the same day.
+
+    Returns `(is_current, reminder_message)`. Never raises: this check is a
+    pre-release reminder, not a gate.
+    """
+    feedback_dir = repo / "feedback"
+    dated: list[tuple[date, Path]] = []
+    if feedback_dir.is_dir():
+        for entry in feedback_dir.iterdir():
+            if not entry.is_file():
+                continue
+            match = FLAGSHIP_HALLWAY_RECORD_RE.match(entry.name)
+            if not match:
+                continue
+            try:
+                dated.append((date.fromisoformat(match.group(1)), entry))
+            except ValueError:
+                continue
+
+    if not dated:
+        return (
+            False,
+            "flagship hallway check: no dated record found under feedback/ "
+            f"(see {FLAGSHIP_HALLWAY_PROCEDURE})",
+        )
+
+    _record_date, record_path = max(dated, key=lambda item: (item[0], item[1].name))
+    record_rel = f"feedback/{record_path.name}"
+    try:
+        record_sha = _check_output(
+            ["git", "-C", str(repo), "log", "-1", "--format=%H", "--", record_rel]
+        ).strip()
+        watched_sha = _check_output(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "log",
+                "-1",
+                "--format=%H",
+                "--",
+                *FLAGSHIP_HALLWAY_WATCH_PATHS,
+            ]
+        ).strip()
+    except ReleaseError:
+        record_sha = ""
+        watched_sha = ""
+
+    record_sha = record_sha.splitlines()[0].strip() if record_sha else ""
+    watched_sha = watched_sha.splitlines()[0].strip() if watched_sha else ""
+    if not record_sha or not watched_sha:
+        return (
+            False,
+            f"flagship hallway check: unknown ({record_path.name}; "
+            "git history unavailable for record or watched paths)",
+        )
+
+    if watched_sha == record_sha:
+        return (
+            True,
+            f"flagship hallway check: current ({record_path.name} at "
+            f"{record_sha[:12]}, same commit as latest tutorial/skill change)",
+        )
+
+    try:
+        _check_output(
+            ["git", "-C", str(repo), "merge-base", "--is-ancestor", watched_sha, record_sha]
+        )
+    except ReleaseError:
+        return (
+            False,
+            f"flagship hallway check: STALE ({record_path.name} at "
+            f"{record_sha[:12]}, watched tutorial/skill paths moved to "
+            f"{watched_sha[:12]}; see {FLAGSHIP_HALLWAY_PROCEDURE})",
+        )
+
+    return (
+        True,
+        f"flagship hallway check: current ({record_path.name} at "
+        f"{record_sha[:12]} covers tutorial/skill commit {watched_sha[:12]})",
+    )
+
+
 def step_preconditions(ctx: Context) -> None:
     ctx.runner.note(f"this checkout: {ctx.repo} (the checks below describe it, and this machine)")
     # Not a git checkout at all: nothing below can be asked, in either mode.
@@ -1078,12 +1349,25 @@ def step_preconditions(ctx: Context) -> None:
     if ctx.attempt(lambda: check_version_matches(ctx.repo, ctx.version)):
         ctx.runner.note(f"pyproject.toml version == {ctx.version}")
 
+    if ctx.attempt(lambda: check_readme_install_tag(ctx.repo, ctx.version)):
+        ctx.runner.note(f"README.md install tag == v{ctx.version}")
+
+    if ctx.attempt(lambda: check_pyrite_mcp_matches(ctx.repo, ctx.version)):
+        ctx.runner.note(
+            f"pyrite-mcp version, pyrite dependency tag and README tags == {ctx.version}"
+        )
+
     if ctx.attempt(lambda: check_changelog(ctx.repo, ctx.version, ctx.day)):
         ctx.runner.note(f"CHANGELOG has `## [{ctx.version}] - {ctx.day.isoformat()}` with content")
     if ctx.attempt(lambda: check_lock_is_current(ctx.repo)):
         ctx.runner.note(
             "uv.lock matches pyproject.toml (uv lock --check; none kept = nothing to check)"
         )
+
+    # Non-gating reminder (#1669): print whether the latest flagship tutorial
+    # hallway record is current relative to the page and research skills.
+    _hallway_current, hallway_note = check_flagship_hallway_record(ctx.repo)
+    ctx.runner.note(hallway_note)
 
     # Asked unconditionally, as before: the notes are read out of the CHANGELOG
     # section, and `_print_notes` stays silent when there is no section to read,
@@ -1220,10 +1504,9 @@ def step_ci(ctx: Context) -> None:
             raise ReleaseError(_not_green_message(ctx.sha, verdict))
         if verdict.state == CI_MISSING:
             raise ReleaseError(
-                f"no run of {', '.join(required)} exists for {ctx.sha[:12]} "
-                f"({verdict.detail}). Push the "
-                "commit to dev and let CI run -- this script never starts one, because "
-                "a run it started is not the run the merge gate saw."
+                f"{verdict.detail}. Push the commit to dev and let CI run (if that "
+                "run has only just started, run this again) -- this script never "
+                "starts one, because a run it started is not the run the merge gate saw."
             )
         if verdict.state != CI_PENDING:
             # The lookup failed, or answered with something that cannot be
@@ -1337,7 +1620,7 @@ def step_push_rehearsal(ctx: Context) -> None:
         # A dry run changes nothing on disk, a `scripts/__pycache__` included.
         "PYTHONDONTWRITEBYTECODE": "1",
     }
-    workers = os.environ.get("PYRITE_PUSH_WORKERS") or "4"
+    workers = os.environ.get("PYRITE_PUSH_WORKERS") or "2"
     try:
         out = _check_output(
             [str(python), str(script), "--preflight", "-n", workers], cwd=ctx.repo, env=env
@@ -1390,13 +1673,17 @@ def step_release_layer(ctx: Context) -> None:
 
     if not (ctx.runner.execute or ctx.rehearse_install_check):
         spec = f"pyrite[{INSTALL_CHECK_EXTRAS}] @ git+https://github.com/{ctx.slug}@{ctx.sha}"
+        sw_spec = (
+            f"pyrite-software-kb @ git+https://github.com/{ctx.slug}@{ctx.sha}"
+            "#subdirectory=extensions/software-kb"
+        )
         print("    WOULD RUN: uv venv <tmp>")
         print(f'    WOULD RUN: uv pip install --python <tmp>/bin/python "{spec}"')
+        print(f'    WOULD RUN: uv pip install --python <tmp>/bin/python "{sw_spec}"')
         print(f"    WOULD RUN: <tmp>/bin/pyrite --version    (must contain {ctx.version})")
         print("    WOULD RUN: PYRITE_TUTORIAL_VENV=<tmp> scripts/run_tutorial.sh")
-        print(
-            f"    WOULD RUN: PYRITE_TUTORIAL_VENV=<tmp> scripts/run_tutorial.sh {TUTORIAL_20_MIN}"
-        )
+        for page in TUTORIAL_PAGES:
+            print(f"    WOULD RUN: PYRITE_TUTORIAL_VENV=<tmp> scripts/run_tutorial.sh {page}")
         if ctx.docker_check:
             print(f"    WOULD RUN: docker build -t pyrite:{ctx.version} .")
         else:
@@ -1416,12 +1703,18 @@ def step_release_layer(ctx: Context) -> None:
 
     venv = Path(tempfile.mkdtemp(prefix="pyrite-release-venv-"))
     spec = f"pyrite[{INSTALL_CHECK_EXTRAS}] @ git+https://github.com/{ctx.slug}@{ctx.sha}"
+    sw_spec = (
+        f"pyrite-software-kb @ git+https://github.com/{ctx.slug}@{ctx.sha}"
+        "#subdirectory=extensions/software-kb"
+    )
     try:
         ctx.runner.note(f"temp venv: {venv}")
         print(f"    RUN: uv venv {venv}")
         _check_output(["uv", "venv", str(venv)])
         print(f'    RUN: uv pip install --python {venv}/bin/python "{spec}"')
         _check_output(["uv", "pip", "install", "--python", str(venv / "bin" / "python"), spec])
+        print(f'    RUN: uv pip install --python {venv}/bin/python "{sw_spec}"')
+        _check_output(["uv", "pip", "install", "--python", str(venv / "bin" / "python"), sw_spec])
 
         reported = _check_output([str(venv / "bin" / "pyrite"), "--version"]).strip()
         if ctx.version not in reported:
@@ -1440,16 +1733,14 @@ def step_release_layer(ctx: Context) -> None:
         )
         _check_output([str(ctx.repo / "scripts" / "run_tutorial.sh")], cwd=ctx.repo, env=env)
         ctx.runner.note("getting-started tutorial ran clean against the install")
-        print(
-            f"    RUN: PYRITE_TUTORIAL_VENV={venv} scripts/run_tutorial.sh {TUTORIAL_20_MIN}"
-            "   (the 20-minute tutorial against the install)"
-        )
-        _check_output(
-            [str(ctx.repo / "scripts" / "run_tutorial.sh"), TUTORIAL_20_MIN],
-            cwd=ctx.repo,
-            env=env,
-        )
-        ctx.runner.note("Pyrite-in-20-minutes tutorial ran clean against the install")
+        for page in TUTORIAL_PAGES:
+            print(f"    RUN: PYRITE_TUTORIAL_VENV={venv} scripts/run_tutorial.sh {page}")
+            _check_output(
+                [str(ctx.repo / "scripts" / "run_tutorial.sh"), page],
+                cwd=ctx.repo,
+                env=env,
+            )
+            ctx.runner.note(f"{page} ran clean against the install")
     finally:
         shutil.rmtree(venv, ignore_errors=True)
 
@@ -1800,8 +2091,6 @@ def step_handoff(ctx: Context) -> None:
     print(f"         - whatever {tag} added that the site's feature list should say")
     print()
     print("    2. Deploys -- the tag does not deploy itself (site mapping, runbook):")
-    print(f"         ./pyrite_deployments/deploy.sh ink {tag}")
-    print("         ./pyrite_deployments/deploy.sh cascade        # --reseed if KB data changed")
     print("       (demo.pyrite.wiki follows dev HEAD automatically; nothing to do)")
     print()
     print(
@@ -1864,8 +2153,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="a check that must be green before the tag, by its exact name "
         "(a matrix leg is `test (3.12)`, not `test`). Repeatable. "
         f"Default: {', '.join(DEFAULT_REQUIRED_CHECKS)}. Checks NOT named here are "
-        "advisory and never block the release -- that is deliberate for the breadth "
-        "jobs that run after the merge gate.",
+        "advisory and never block the release -- that is deliberate for the other "
+        "breadth jobs.",
     )
     parser.add_argument(
         "--wait-ci",

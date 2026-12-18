@@ -28,7 +28,7 @@ def get_timeline(
     svc: KBService = Depends(get_kb_service),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
-    """Get timeline events from the KBs the caller may read.
+    """Get dated timeline entries from the KBs the caller may read.
 
     The readable set goes into the query, not into a list comprehension
     afterwards: ``count`` is the length of the returned events and
@@ -52,6 +52,8 @@ def get_timeline(
             date=r["date"],
             title=r["title"],
             importance=r.get("importance", 5),
+            entry_type=r["entry_type"],
+            status=r["status"],
             tags=r.get("tags", []),
         )
         for r in results

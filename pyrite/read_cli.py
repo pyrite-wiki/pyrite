@@ -11,8 +11,20 @@ For admin operations: pyrite-admin
 import typer
 from rich.table import Table
 
-from .cli.context import open_index_db, require_kb
-from .cli.output import cli_console, path_line, validate_output_format
+from .cli.context import ROW_COUNT_MAX, open_index_db, require_kb
+from .cli.output import (
+    _iso_date,
+    cli_console,
+    literal,
+    markup_line,
+    path_line,
+    print_rich_entry_warnings,
+    print_timeline,
+    validate_output_format,
+)
+from .cli.output import (
+    format_output as _shared_format_output,
+)
 from .cli.search_commands import register_search_command
 from .config import current_config_file, load_config
 from .exceptions import PyriteError, refusal_fields
@@ -31,6 +43,21 @@ app = typer.Typer(
 console = cli_console()
 # Errors/status print here so machine formats keep stdout clean and parseable.
 err_console = cli_console(stderr=True)
+
+
+@app.callback()
+def _root(ctx: typer.Context) -> None:
+    """Every pyrite-read command is the operator's own process
+    (``services.acting``) and the local process
+    (``services.acting.is_local_process``), as ``pyrite``'s and
+    ``pyrite-admin``'s roots bind them: it sees the server's own paths (an
+    entry's absolute file path, a KB's path). Bound here so an in-process
+    invocation is the operator and the local process too, not only one that
+    went through ``main``. Unbound, a caller is treated as a network caller."""
+    from .services.acting import OPERATOR, acting_as, local_process
+
+    ctx.with_resource(acting_as(OPERATOR))
+    ctx.with_resource(local_process(True))
 
 
 def _emit_error(
@@ -57,11 +84,9 @@ def _emit_error(
             payload["suggestion"] = suggestion
         typer.echo(json.dumps(payload))
     else:
-        from rich.text import Text
-
-        err_console.print("[red]Error:[/red]", Text(message))
+        err_console.print("[red]Error:[/red]", literal(message))
         if suggestion:
-            err_console.print("    [dim]hint:[/dim]", Text(suggestion))
+            err_console.print("    [dim]hint:[/dim]", literal(suggestion))
 
 
 def _get_svc(*kbs: object, output_format: str = "rich"):
@@ -84,14 +109,16 @@ def _get_svc(*kbs: object, output_format: str = "rich"):
     return KBService(config, db), db
 
 
-def _format_output(data: dict, fmt: str) -> str | None:
+def _format_output(data: dict, fmt: str, **kwargs) -> str | None:
     """Format data using the format registry. Returns None for default (rich) output."""
-    if fmt == "rich":
-        return None
-    from .formats import format_response
+    return _shared_format_output(data, fmt, **kwargs)
 
-    content, _ = format_response(data, fmt)
-    return content
+
+def _emit(text: str, fmt: str, *, nl: bool = True) -> None:
+    """Print a formatted result through the CLI's one way out (``emit``)."""
+    from .cli.output import emit
+
+    emit(text, fmt, nl=nl)
 
 
 # =============================================================================
@@ -121,32 +148,16 @@ def get_entry(
             _emit_error(f"Entry '{entry_id}' not found", output_format, error_code="NOT_FOUND")
             raise typer.Exit(1)
 
-        formatted = _format_output(result, output_format)
+        formatted = _format_output(result, output_format, single_entry=True)
         if formatted is not None:
-            typer.echo(formatted)
+            _emit(formatted, output_format, nl=not formatted.endswith("\n"))
             return
 
-        console.print(f"\n[bold cyan]{result.get('title', '')}[/bold cyan]")
-        console.print(
-            f"[dim]KB: {result.get('kb_name', '')} | Type: {result.get('entry_type', '')} | ID: {result.get('id', '')}[/dim]\n"
-        )
+        from .cli.output import print_entry
 
-        summary = result.get("summary")
-        if summary:
-            console.print(f"[italic]{summary}[/italic]\n")
+        print_entry(console, result)
 
-        body = result.get("body", "")
-        if body:
-            console.print(body)
-
-        sources = result.get("sources", [])
-        if sources:
-            console.print(f"\n[bold]Sources ({len(sources)}):[/bold]")
-            for src in sources:
-                if isinstance(src, dict):
-                    console.print(f"  • {src.get('title', '')}: {src.get('url', '')}")
-                else:
-                    console.print(f"  • {src.title}: {src.url}")
+        print_rich_entry_warnings(console, result)
     except (PyriteError, ValueError) as e:
         _emit_error(
             str(e),
@@ -185,7 +196,7 @@ def list_kbs(
 
         formatted = _format_output({"kbs": kbs, "total": len(kbs)}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            _emit(formatted, output_format)
             return
 
         table = Table(title="Knowledge Bases")
@@ -196,7 +207,10 @@ def list_kbs(
 
         for kb in kbs:
             table.add_row(
-                kb["name"], kb.get("type", ""), str(kb.get("entries", 0)), kb.get("path", "")
+                literal(kb["name"]),
+                literal(kb.get("type", "")),
+                literal(str(kb.get("entries", 0))),
+                literal(kb.get("path", "")),
             )
 
         console.print(table)
@@ -221,8 +235,10 @@ register_search_command(app)
 
 @app.command("timeline")
 def timeline(
-    date_from: str = typer.Option(None, "--from", help="Start date (YYYY-MM-DD)"),
-    date_to: str = typer.Option(None, "--to", help="End date (YYYY-MM-DD)"),
+    date_from: str = typer.Option(
+        None, "--from", callback=_iso_date, help="Start date (YYYY-MM-DD)"
+    ),
+    date_to: str = typer.Option(None, "--to", callback=_iso_date, help="End date (YYYY-MM-DD)"),
     min_importance: int = typer.Option(
         1, "--min-importance", min=1, max=10, help="Minimum importance (1-10)"
     ),
@@ -234,7 +250,7 @@ def timeline(
         help="Output format: rich, json, markdown, csv, yaml",
     ),
 ):
-    """Query timeline events."""
+    """Query dated timeline entries with their types and statuses."""
     svc, db = _get_svc()
     try:
         results = svc.get_timeline(
@@ -250,24 +266,10 @@ def timeline(
 
         formatted = _format_output({"count": len(results), "events": results}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            _emit(formatted, output_format)
             return
 
-        table = Table(title="Timeline Events")
-        table.add_column("Date", style="cyan")
-        table.add_column("Title")
-        table.add_column("Imp", justify="right", style="dim")
-        table.add_column("KB", style="dim")
-
-        for evt in results:
-            table.add_row(
-                evt.get("date", ""),
-                evt.get("title", ""),
-                str(evt.get("importance", "")),
-                evt.get("kb_name", ""),
-            )
-
-        console.print(table)
+        print_timeline(console, results)
     except (PyriteError, ValueError) as e:
         _emit_error(str(e), output_format)
         raise typer.Exit(1) from None
@@ -284,7 +286,9 @@ def timeline(
 def tags_cmd(
     kb_name: str = typer.Option(None, "--kb", "-k", help="Filter by KB"),
     prefix: str = typer.Option(None, "--prefix", "-p", help="Filter tags by prefix"),
-    limit: int = typer.Option(100, "--limit", "-n", min=1, help="Max tags to show"),
+    limit: int = typer.Option(
+        100, "--limit", "-n", min=1, max=ROW_COUNT_MAX, help="Max tags to show"
+    ),
     output_format: str = typer.Option(
         "rich",
         "--format",
@@ -295,18 +299,15 @@ def tags_cmd(
     """List tags with counts."""
     svc, db = _get_svc(kb_name, output_format=output_format)
     try:
-        tag_list = svc.get_tags(kb_name=kb_name, limit=limit)
-
-        if prefix:
-            tag_list = [t for t in tag_list if t.get("name", "").startswith(prefix)]
-
-        if not tag_list:
-            console.print("[yellow]No tags found.[/yellow]")
-            return
+        tag_list = svc.get_tags(kb_name=kb_name, limit=limit, prefix=prefix)
 
         formatted = _format_output({"tags": tag_list, "count": len(tag_list)}, output_format)
         if formatted is not None:
-            typer.echo(formatted)
+            _emit(formatted, output_format, nl=bool(formatted))
+            return
+
+        if not tag_list:
+            console.print("[yellow]No tags found.[/yellow]")
             return
 
         title = f"Tags (prefix: {prefix})" if prefix else "Tags"
@@ -315,7 +316,7 @@ def tags_cmd(
         table.add_column("Count", justify="right")
 
         for tag in tag_list:
-            table.add_row(tag.get("name", ""), str(tag.get("count", 0)))
+            table.add_row(literal(tag.get("name", "")), literal(str(tag.get("count", 0))))
 
         console.print(table)
     except (PyriteError, ValueError) as e:
@@ -355,21 +356,27 @@ def backlinks_cmd(
         links = graph_svc.get_backlinks(entry_id, kb_name, readable_kbs=UNSCOPED)
 
         if not links and output_format == "rich":
-            console.print(f"[yellow]No backlinks found for '{entry_id}'.[/yellow]")
+            console.print(markup_line("[yellow]No backlinks found for '{}'.[/yellow]", entry_id))
             return
 
         formatted = _format_output(
             {"entry_id": entry_id, "entries": links, "total": len(links)}, output_format
         )
         if formatted is not None:
-            typer.echo(formatted)
+            _emit(formatted, output_format)
             return
 
         from .cli.output import backlinks_table
 
         console.print(backlinks_table(entry_id, links))
     except (PyriteError, ValueError) as e:
-        _emit_error(str(e), output_format, error_code=getattr(e, "error_code", "ERROR"))
+        _emit_error(
+            str(e),
+            output_format,
+            error_code=getattr(e, "error_code", "ERROR"),
+            suggestion=getattr(e, "suggestion", None),
+            extra=refusal_fields(e),
+        )
         raise typer.Exit(1) from None
     finally:
         db.close()
@@ -385,13 +392,15 @@ def show_config():
     """Show current configuration (read-only)."""
     config_file = current_config_file()
     console.print(path_line("[bold]Config file:[/bold] ", config_file))
-    console.print(f"[bold]Exists:[/bold] {config_file.exists()}")
+    console.print(markup_line("[bold]Exists:[/bold] {}", config_file.exists()))
 
     if config_file.exists():
         config = load_config()
-        console.print(f"\n[bold]Knowledge Bases:[/bold] {len(config.knowledge_bases)}")
-        console.print(f"[bold]Subscriptions:[/bold] {len(config.subscriptions)}")
-        console.print(f"[bold]AI Provider:[/bold] {config.settings.ai_provider}")
+        console.print(
+            markup_line("\n[bold]Knowledge Bases:[/bold] {}", len(config.knowledge_bases))
+        )
+        console.print(markup_line("[bold]Subscriptions:[/bold] {}", len(config.subscriptions)))
+        console.print(markup_line("[bold]AI Provider:[/bold] {}", config.settings.ai_provider))
 
 
 def main():

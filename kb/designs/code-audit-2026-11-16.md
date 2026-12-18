@@ -1,6 +1,6 @@
 ---
 id: code-audit-2026-11-16
-type: design
+type: design_doc
 title: "Code audit, 2026-11-16: where the code does not hold the design's invariants"
 status: draft
 author: conductor (Fable audit)

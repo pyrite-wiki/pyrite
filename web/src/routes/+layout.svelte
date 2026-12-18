@@ -16,7 +16,7 @@
 	import { brandStore } from '$lib/stores/brand.svelte';
 	import { useStarred } from '$lib/stores/starred.svelte';
 	import { registerShortcut } from '$lib/utils/keyboard';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
@@ -30,41 +30,59 @@
 
 	const AUTH_ROUTES = ['/login', '/register'];
 
+	beforeNavigate(({ from, to, willUnload, cancel }) => {
+		if (willUnload || !entryStore.dirty) return;
+		if (from?.url.pathname === to?.url.pathname &&
+			from?.url.searchParams.get('kb') === to?.url.searchParams.get('kb')) return;
+		if (!confirm('Discard unsaved edits and leave this entry?')) cancel();
+	});
+
+	afterNavigate(({ from, to }) => {
+		if (from?.route.id === '/entries/[id]' && to?.route.id !== from.route.id) {
+			entryStore.leaveEntry();
+		}
+	});
+
+	$effect(() => {
+		if (!entryStore.dirty) return;
+		function warn(event: BeforeUnloadEvent) {
+			event.preventDefault();
+			event.returnValue = true;
+		}
+		window.addEventListener('beforeunload', warn);
+		return () => window.removeEventListener('beforeunload', warn);
+	});
+
 	onMount(() => {
 		// Load branding early — non-blocking; display-only fallback is fine.
 		brandStore.init();
 		// Initialize auth before loading KBs — session cookie must be
 		// available before API calls or they'll 401 when anonymous_tier=none
+		// The redirect to /login is the $effect below, so it also runs when a
+		// session expires later (#2149).
 		authStore.init().then(() => {
-			const path = page.url.pathname;
-			const isAuthRoute = AUTH_ROUTES.includes(path);
-
-			if (authStore.authConfig.enabled && !authStore.isAuthenticated && !authStore.allowsAnonymous && !isAuthRoute) {
-				goto('/login');
-				return;
-			}
+			const isAuthRoute = AUTH_ROUTES.includes(page.url.pathname);
 			if (authStore.authConfig.enabled && authStore.isAuthenticated && isAuthRoute) {
 				goto('/');
-				return;
 			}
 		});
 
 		// WebSocket for multi-tab awareness. Opened (and reopened) by the
 		// $effect below, which follows the signed-in user.
 		const unregisterWS = wsClient.onEvent((event) => {
-			if (event.type === 'entry_updated' || event.type === 'entry_deleted') {
-				// If viewing the changed entry, auto-reload
+			if (event.type === 'entry_updated') {
+				entryStore.onRemoteUpdate(event).then((result) => {
+					if (result === 'reloaded') {
+						uiStore.toast(`"${event.entry_id}" was updated in another tab`, 'info');
+					}
+				}).catch(() => uiStore.toast('Failed to refresh entry', 'error'));
+			} else if (event.type === 'entry_deleted') {
 				if (
 					entryStore.current &&
 					entryStore.current.id === event.entry_id &&
 					(!event.kb_name || entryStore.current.kb_name === event.kb_name)
 				) {
-					if (event.type === 'entry_updated') {
-						entryStore.loadEntry(event.entry_id, event.kb_name);
-						uiStore.toast(`"${event.entry_id}" was updated in another tab`, 'info');
-					} else {
-						uiStore.toast(`"${event.entry_id}" was deleted in another tab`, 'info');
-					}
+					uiStore.toast(`"${event.entry_id}" was deleted in another tab`, 'info');
 				}
 			} else if (event.type === 'entry_created') {
 				uiStore.toast(`New entry created: ${event.entry_id}`, 'info');
@@ -111,6 +129,21 @@
 			unregisterSidebar();
 			window.removeEventListener('keydown', handleQuestionMark);
 		};
+	});
+
+	// Signed out of a server that admits no anonymous reader: go to /login.
+	// An effect, not a one-time check after init, so a 401 that clears the
+	// user mid-session (authStore.handleUnauthorized) also navigates instead of
+	// leaving the "Redirecting to login..." message on screen (#2149).
+	const needsLogin = $derived(
+		!authStore.loading &&
+			authStore.authConfig.enabled &&
+			!authStore.isAuthenticated &&
+			!authStore.allowsAnonymous &&
+			!AUTH_ROUTES.includes(page.url.pathname)
+	);
+	$effect(() => {
+		if (needsLogin) untrack(() => goto('/login'));
 	});
 
 	// The live-update socket follows the signed-in user (#336). The server

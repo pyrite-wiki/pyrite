@@ -19,6 +19,8 @@ import json
 from pathlib import Path
 
 import pytest
+
+from pyrite.services.acting import OPERATOR, acting_as
 import yaml
 
 from pyrite.config import KBConfig
@@ -259,6 +261,9 @@ def test_finish_under_a_relaxed_workflow_without_a_reason_is_refused(world):
 # -- one write: a walk computed from a stale read is never applied ---------------
 
 
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
 def test_a_walk_whose_start_is_not_the_files_status_is_refused(world):
     """The path is handed to the one validator, which checks it starts at the
     status the file holds when the write reads it (ADR-0042 decision 10)."""
@@ -270,11 +275,16 @@ def test_a_walk_whose_start_is_not_the_files_status_is_refused(world):
     before = path.read_bytes()
     svc = KBService(world.config, world.db)
 
-    with pytest.raises(ValidationError, match="blocked"):
+    # As the operator (the CLI's binding): the holder rule passes it, so the
+    # workflow's judgment of the path is what refuses.
+    with acting_as(OPERATOR), pytest.raises(ValidationError, match="blocked"):
         svc.apply_operations("t", KB, [Set("status", "done")], status_path=("in_progress", "done"))
     assert path.read_bytes() == before
 
 
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
 def test_a_path_that_skips_a_state_is_refused_edge_by_edge(world):
     """The hook judges every edge of the path it is handed, not only its two
     ends: claimed -> done is no declared edge, so a path of just those two is
@@ -287,7 +297,7 @@ def test_a_path_that_skips_a_state_is_refused_edge_by_edge(world):
     before = path.read_bytes()
     svc = KBService(world.config, world.db)
 
-    with pytest.raises(ValidationError, match="'claimed' to 'done'"):
+    with acting_as(OPERATOR), pytest.raises(ValidationError, match="'claimed' to 'done'"):
         svc.apply_operations("t", KB, [Set("status", "done")], status_path=("claimed", "done"))
     assert path.read_bytes() == before
 
@@ -295,13 +305,21 @@ def test_a_path_that_skips_a_state_is_refused_edge_by_edge(world):
 # -- one shape on CLI and MCP ----------------------------------------------------
 
 
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
 def test_cli_and_mcp_finish_return_one_shape(world):
     world.add_entry(KB, _task("c", f"status: claimed\nassignee: {WHO}\n"))
     world.add_entry(KB, _task("m", f"status: claimed\nassignee: {WHO}\n"))
 
+    from pyrite.services.access_policy import Principal
+
     _code, cli = _finish(world, "c", "--walk", "--reason", "r", "--by", WHO)
+    # The local (stdio) session naming the holder, as the CLI does.
     mcp = world.mcp("write")._dispatch_tool(
-        "task_finish", {"task_id": "m", "kb_name": KB, "walk": True, "reason": "r", "by": WHO}
+        "task_finish",
+        {"task_id": "m", "kb_name": KB, "walk": True, "reason": "r", "by": WHO},
+        principal=Principal.local(),
     )
 
     cli.pop("outcome")
@@ -328,9 +346,17 @@ def _mcp_finish(world, args: dict, principal=None) -> dict:
     )
 
 
-def test_mcp_the_holder_finishes(world):
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
+def test_mcp_the_operator_naming_the_label_holder_finishes(world):
+    """A label holder is named by the operator (here a local, stdio, session):
+    no account holds a label, and nobody (no principal) is refused by the
+    write's holder rule."""
+    from pyrite.services.access_policy import Principal
+
     path = world.add_entry(KB, _task("t", "status: claimed\nassignee: agent:a\n"))
-    result = _mcp_finish(world, {"by": "agent:a"})
+    result = _mcp_finish(world, {"by": "agent:a"}, principal=Principal.local())
     assert result.get("finished") is True, result
     assert [i["by"] for i in _front(path)["status_change_log"]] == ["agent:a", "agent:a"]
 

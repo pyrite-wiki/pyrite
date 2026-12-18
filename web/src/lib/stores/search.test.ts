@@ -50,6 +50,24 @@ describe('SearchStore', () => {
 			expect(searchStore.results[0].title).toBe('Result');
 		});
 
+		it('keeps the tag matches of a miss on a tag, and drops them on the next search (#2055)', async () => {
+			searchStore.query = 'zebrafish';
+			const matches = [{ tag: 'zebrafish', kb: 'kb', count: 1 }];
+			mockSearch.mockResolvedValueOnce({
+				query: 'zebrafish',
+				count: 0,
+				results: [],
+				tag_matches: matches,
+				hint: '"zebrafish" is a tag in kb (1 entry).'
+			});
+			await searchStore.execute();
+			expect(searchStore.tagMatches).toEqual(matches);
+
+			mockSearch.mockResolvedValueOnce(response('apples'));
+			await searchStore.execute();
+			expect(searchStore.tagMatches).toEqual([]);
+		});
+
 		it('does nothing with empty query', async () => {
 			searchStore.query = '';
 			await searchStore.execute();

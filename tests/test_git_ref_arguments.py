@@ -304,7 +304,8 @@ class TestOtherBranchArguments:
     @pytest.mark.parametrize("which", ["branch", "into"])
     def test_merge_branch_refuses_option_shaped_names(self, kb_dir, which):
         args = {"branch": "user/alice", "into": "main", which: "--abort"}
-        assert GitService.merge_branch(kb_dir, **args) == (False, "Invalid branch name")
+        outcome = GitService.merge_branch(kb_dir, **args)
+        assert (outcome.ok, outcome.code) == (False, "INVALID_BRANCH")
 
     def test_merge_branch_merges(self, kb_dir):
         ok, msg = GitService.merge_branch(kb_dir, "user/alice", into="main")
@@ -332,9 +333,13 @@ class TestOtherBranchArguments:
 # call is made safe or listed.
 _ALLOWED_BEFORE_SEPARATOR = {
     # clone: --branch's value is an option argument (validated: no leading "-").
-    ("clone_with_code", "branch"),
+    ("_clone", "branch"),
     # commit -m <message>: an option argument, never parsed as an option.
     ("commit", "message"),
+    # add/commit --pathspec-from-file=<file>: one argument naming a temporary
+    # file the service made (the KB-relative names it accepted, NUL-separated);
+    # its value follows "=", so git never reads it as an option of its own.
+    ("commit", "*pathspec"),
     # worktree add -b <branch>: an option argument, validated as a branch name.
     ("worktree_add", "branch"),
     # worktree remove <path>: an absolute path the service computes.
@@ -388,6 +393,65 @@ def test_every_variable_git_argument_follows_a_separator():
                 offenders.append(key)
     assert git_lists >= 20, "the scan found too few git calls; is it still reading the file?"
     assert offenders == [], f"variable git arguments before '--'/'--end-of-options': {offenders}"
+
+
+def _argv_lists(*funcs: str) -> list[list[str]]:
+    out = []
+    for func, node in _git_argument_lists():
+        if func in funcs:
+            out.append(
+                [e.value if isinstance(e, ast.Constant) else ast.unparse(e) for e in node.elts]
+            )
+    return out
+
+
+@pytest.mark.control(
+    reason="inventory: the scan follows the status argv into _kb_status_run; holds either way"
+)
+def test_the_kb_commit_argument_lists_are_pinned():
+    """A commit of the KB stages and commits an explicit list of names, never
+    the whole repository: no ``add -A``, no plain ``commit`` of the index, and
+    the names travel in a NUL-separated file (any name, newlines included)."""
+    lists = _argv_lists("commit", "_kb_status_run", "_kb_commit_candidates", "_commit_tripwire")
+    assert sorted(lists) == sorted(
+        [
+            ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"],
+            ["--", "."],
+            ["git", "rev-parse"],  # + --git-path <marker> for each _IN_PROGRESS name
+            ["git", "add", "*pathspec"],
+            ["git", "diff", "--no-ext-diff", "--no-textconv", "--cached", "--name-only"],
+            ["-z", "--no-renames", "--relative"],
+            ["git", "commit", "--only", "-m", "message"],
+            ["*cmd", "*pathspec"],
+            ["'--pathspec-from-file=' + listing", "--pathspec-file-nul"],
+            ["git", "show", "--no-ext-diff", "--no-textconv", "--raw", "-z", "--no-renames"],
+            ["--no-relative", "--no-show-signature", "--format="],
+            ["--end-of-options", "commit_hash"],
+        ]
+    )
+    assert GitService._IN_PROGRESS == (
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+    )
+
+
+def test_the_version_read_argument_lists_are_pinned():
+    """The one version read lists the tree entry, then reads the blob that
+    entry names: the revision after ``--end-of-options``, the path after
+    ``--`` (anchored ``./``), and the blob by its object id alone."""
+    from pyrite.services.git_service import LIST_TREE_ENTRY_ARGV, READ_BLOB_ARGV
+
+    assert LIST_TREE_ENTRY_ARGV == ("git", "ls-tree", "-z", "--end-of-options")
+    assert READ_BLOB_ARGV == ("git", "cat-file", "blob", "--end-of-options")
+    assert sorted(_argv_lists("_read_version")) == sorted(
+        [
+            ["*LIST_TREE_ENTRY_ARGV", "rev", "--", "f'./{path}'"],
+            ["*READ_BLOB_ARGV", "oid.decode('ascii')"],
+        ]
+    )
 
 
 def test_push_and_diff_arguments_are_after_end_of_options():

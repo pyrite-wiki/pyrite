@@ -270,12 +270,43 @@ class TestTaskServiceFinders:
             ("find_overdue", {"as_of": "2026-12-31"}),
         ],
     )
-    def test_matches_storage(self, db, finder, args):
-        from pyrite.config import PyriteConfig, Settings
+    def test_matches_storage(self, db, tmp_path, finder, args):
+        import sqlite3
+
+        from pyrite.config import KBConfig, PyriteConfig, Settings
+        from pyrite.services.acting import local_process
         from pyrite.services.task_service import TaskService
 
-        svc = TaskService(PyriteConfig(settings=Settings(index_path=Path("/unused"))), db)
-        for extra in ({}, {"kb_name": "kb-a"}, {"kb_names": {"kb-b"}}, {"limit": 1, "offset": 1}):
-            got = getattr(svc, finder)(**args, **extra)
-            assert got == getattr(db, finder)(**args, **extra)
-        assert getattr(svc, finder)(**args)  # the fixture has a match for each
+        # Each KB configured at a folder, and each row's file inside it, so a
+        # row's location can leak: a network caller must get it KB-relative.
+        roots = {"kb-a": tmp_path / "a", "kb-b": tmp_path / "b"}
+        with sqlite3.connect(db.db_path) as conn:
+            for kb, root in roots.items():
+                conn.execute(
+                    "UPDATE entry SET file_path = ? || '/' || id || '.md' WHERE kb_name = ?",
+                    (str(root), kb),
+                )
+            conn.commit()
+        config = PyriteConfig(
+            knowledge_bases=[KBConfig(name=k, path=r, kb_type="generic") for k, r in roots.items()],
+            settings=Settings(index_path=Path("/unused")),
+        )
+        svc = TaskService(config, db)
+        # For the local process the finders are the storage rows, absolute
+        # file paths included.
+        with local_process(True):
+            for extra in (
+                {},
+                {"kb_name": "kb-a"},
+                {"kb_names": {"kb-b"}},
+                {"limit": 1, "offset": 1},
+            ):
+                got = getattr(svc, finder)(**args, **extra)
+                assert got == getattr(db, finder)(**args, **extra)
+            assert getattr(svc, finder)(**args)  # the fixture has a match for each
+        # A network caller gets each row's location KB-relative, never the
+        # absolute path storage holds.
+        network = getattr(svc, finder)(**args)
+        assert network
+        for row in network:
+            assert row["file_path"] == f"{row['id']}.md", row

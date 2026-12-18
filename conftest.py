@@ -31,6 +31,25 @@ import pytest
 _KEEP = frozenset({"GIT_TERMINAL_PROMPT", "GIT_PAGER", "GIT_EDITOR", "GIT_SSH_COMMAND"})
 
 
+def _check_checkout_imports() -> None:
+    """Refuse to run tests against packages from a different checkout."""
+    if os.environ.get("PYRITE_SKIP_CHECKOUT_IMPORTS") == "1":
+        return
+
+    from scripts.check_checkout_imports import check
+
+    root = Path(__file__).resolve().parent
+    failures = check(root)
+    if failures:
+        details = "\n".join(failures)
+        raise pytest.UsageError(
+            "Checkout import isolation failed:\n"
+            f"{details}\n"
+            "Run scripts/setup-checkout.sh for this checkout; do not share its editable venv.\n"
+            "Set PYRITE_SKIP_CHECKOUT_IMPORTS=1 only for an environment with non-editable installs."
+        )
+
+
 def _isolate_git_environment() -> None:
     for var in [v for v in os.environ if v.startswith("GIT_") and v not in _KEEP]:
         del os.environ[var]
@@ -85,6 +104,9 @@ def _isolate_pyrite_config_environment() -> None:
 _isolate_pyrite_config_environment()
 
 
+_check_checkout_imports()
+
+
 def _isolate_hypothesis_storage() -> None:
     """Keep Hypothesis's cache out of the checkout.
 
@@ -105,18 +127,51 @@ _isolate_hypothesis_storage()
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
-    """Mark experimental tests, from the one mapping (#657).
+    """Apply path/node-id markers from their single-source mappings.
 
-    tests/experimental_surface.py decides; this only applies it. tryfirst so
-    the marker is on every item before ``-m`` deselects (the mark plugin's own
-    collection_modifyitems), whichever order plugins registered in.
+    - `experimental` (#657): tests/experimental_surface.py
+    - `tooling` (#2066): tests/tooling_surface.py
+    - `pins` (#2113/#2120): tests/pins_surface.py
+    - `wide` / `wide_selected` (#2114): tests/wide_surface.py
+
+    tryfirst so each marker is on every item before ``-m`` deselects (the mark
+    plugin's own collection_modifyitems), whichever order plugins registered in.
     """
     from tests.experimental_surface import is_experimental
+    from tests.pins_surface import is_pin
+    from tests.tooling_surface import is_tooling
+    from tests.wide_surface import is_wide, wide_selected_files
 
     marker = pytest.mark.experimental
+    tooling = pytest.mark.tooling
+    pins = pytest.mark.pins
+    wide = pytest.mark.wide
+    wide_selected = pytest.mark.wide_selected
+    selected_wide = wide_selected_files()
+    # ADR-0054: slack in a ratchet list is the weekly tighten job's, not the PR's.
+    # Read the variable here, not through tests._ratchet: a sandboxed pytest run
+    # (tests/test_experimental_surface.py) loads this conftest without the tests package.
+    tighten_env = "PYRITE_RATCHET_TIGHTEN"  # keep equal to tests._ratchet.TIGHTEN_ENV
+    slack_skip = pytest.mark.skip(
+        reason=f"ratchet slack is tightened by the weekly job (ADR-0054); set {tighten_env} to run"
+    )
+    tightening = bool(os.environ.get(tighten_env, "").strip())
     for item in items:
         if is_experimental(item.nodeid):
             item.add_marker(marker)
+        # #2066: process-tooling tests, from tests/tooling_surface.py.
+        if is_tooling(item.nodeid):
+            item.add_marker(tooling)
+        # #2113/#2120: protected pins layer, from tests/pins_surface.py.
+        if is_pin(item.nodeid):
+            item.add_marker(pins)
+        # #2114: wide surface-walk tier, from tests/wide_surface.py.
+        if is_wide(item.nodeid):
+            item.add_marker(wide)
+            if item.nodeid.split("::", 1)[0] in selected_wide:
+                item.add_marker(wide_selected)
+        if not tightening and item.get_closest_marker("ratchet_slack"):
+            item.add_marker(slack_skip)
 
 
 def _deselects_experimental(config) -> bool:
@@ -187,6 +242,39 @@ def _no_auto_embed_unless_marked(request, monkeypatch):
 
     monkeypatch.setattr(KBService, "_get_embedding_svc", _no_model)
     monkeypatch.setenv("PYRITE_AUTO_EMBED", "0")
+
+
+@pytest.fixture(autouse=True)
+def _no_embedding_model_unless_marked(request, monkeypatch):
+    """A test that loads the embedding model says so with `@pytest.mark.embeddings` (#2065).
+
+    The autouse fixture above stops the KB service from loading one on the
+    write path; a CLI command that embeds (`index build`) reaches
+    ``EmbeddingService._load_model`` directly and used to try the network,
+    holding the runner until pytest's 600 s ceiling. The marker also lifts the
+    ``HF_HUB_OFFLINE`` the test job sets, for the tests that need the weights.
+    """
+    if request.node.get_closest_marker("embeddings"):
+        monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+        try:
+            import huggingface_hub.constants as hf_constants
+        except ImportError:
+            pass
+        else:
+            # huggingface_hub reads this once at import; the env alone is not
+            # enough in an xdist worker that imported it for an earlier test.
+            monkeypatch.setattr(hf_constants, "HF_HUB_OFFLINE", False, raising=False)
+        return
+    from pyrite.services import embedding_service
+
+    def _refuse(name: str):
+        raise RuntimeError(
+            f"{request.node.nodeid} tried to load the embedding model {name!r}; "
+            "mark the test @pytest.mark.embeddings if it needs the model, or stub "
+            "_load_model"
+        )
+
+    monkeypatch.setattr(embedding_service, "_load_model", _refuse)
 
 
 @pytest.fixture(autouse=True)

@@ -9,9 +9,10 @@ from pyrite_journalism_investigation.plugin import JournalismInvestigationPlugin
 from pyrite_journalism_investigation.qa import compute_qa_metrics
 from typer.testing import CliRunner
 
-from pyrite.config import KBConfig, PyriteConfig, Settings
+from pyrite.config import KBConfig
 from pyrite.services.kb_service import KBService
 from pyrite.storage.database import PyriteDB
+from tests._world import build_world
 
 runner = CliRunner()
 
@@ -19,18 +20,15 @@ runner = CliRunner()
 @pytest.fixture
 def setup(tmp_path):
     """Set up a temporary KB with test data for QA reporting."""
-    kb_path = tmp_path / "test-kb"
-    kb_path.mkdir()
-    kb = KBConfig(name="test", path=kb_path, kb_type="journalism-investigation")
-    config = PyriteConfig(
-        knowledge_bases=[kb],
-        settings=Settings(index_path=tmp_path / "index.db"),
-    )
-    db = PyriteDB(tmp_path / "index.db")
-    svc = KBService(config, db)
+    kb = KBConfig(name="test", path=tmp_path / "test-kb", kb_type="journalism-investigation")
+    world = build_world(tmp_path / "world", kbs=[kb], rest=False)
+    svc = KBService(world.config, world.db)
 
-    yield {"db": db, "svc": svc}
-    db.close()
+    try:
+        with world.pointed():
+            yield {"db": world.db, "svc": svc}
+    finally:
+        world.close()
 
 
 class TestSourceTierDistribution:
@@ -174,13 +172,10 @@ class TestMCPQAReportTool:
 
 
 class TestCLIQACommand:
-    def test_qa_json(self, setup, monkeypatch):
+    def test_qa_json(self, setup):
         svc = setup["svc"]
         svc.create_entry("test", "src-1", "Source 1", "document_source", reliability="high")
         svc.create_entry("test", "c-1", "C1", "claim", assertion="X")
-        monkeypatch.setattr(
-            "pyrite_journalism_investigation.cli.load_config", lambda: setup["svc"].config
-        )
 
         result = runner.invoke(investigation_app, ["qa", "-k", "test", "--json"])
         assert result.exit_code == 0
@@ -196,12 +191,9 @@ class TestCLIQACommand:
         data_stale = json.loads(result_stale.output)
         assert data_stale["claims"]["stale_unverified"] == 1
 
-    def test_qa_table(self, setup, monkeypatch):
+    def test_qa_table(self, setup):
         svc = setup["svc"]
         svc.create_entry("test", "c-1", "C1", "claim", assertion="X")
-        monkeypatch.setattr(
-            "pyrite_journalism_investigation.cli.load_config", lambda: setup["svc"].config
-        )
         result = runner.invoke(investigation_app, ["qa", "-k", "test"])
         assert result.exit_code == 0
         assert "Quality Score" in result.output
