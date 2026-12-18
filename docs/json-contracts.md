@@ -3690,4 +3690,18 @@ already holds `kb.yaml`, it returns `status: "exists"` with `name`, `path`, and
   directory path; `docs_path` and `docs_url` link `docs/agent-instructions.md`.
   With `--format rich`, the same block and guide link are printed verbatim after
   the creation summary. `init` never creates or modifies `AGENTS.md` or any file
-  outside the KB path. Other templates omit `agent_instructions`.
+  outside the KB path unless `--agents-md` is passed (#1903). Other templates
+  omit `agent_instructions`.
+- `agents_md` — present only when `--agents-md` is passed (requires
+  `--template software` without `--schema-file`; other combinations return
+  `VALIDATION_FAILED`, #1903). Object with `status` (`"created"`, `"appended"`,
+  `"already_present"`, or `"error"`), `path` (absolute path to `./AGENTS.md`),
+  and `message` (on non-error). Includes `written_to` when `./AGENTS.md` is a
+  symlink followed to its target, and `error_code` (`UNSAFE_DESTINATION` or
+  `CONFLICT`) plus `error` when `status` is `"error"`
+  (exit `3`, `PARTIAL_EXIT`; the KB itself is still created/registered). Also
+  populated when re-running `init -t software --agents-md` against an existing
+  `kb.yaml` (`status: "exists"`).
+  Under `--agents-md`, a rerun over a `kb.yaml` that does not load exits `1` with
+  that file's error code and writes no `AGENTS.md`; without the flag the
+  existing `kb.yaml` is not read.
