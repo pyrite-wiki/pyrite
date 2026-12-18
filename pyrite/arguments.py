@@ -48,6 +48,7 @@ __all__ = [
     "SURFACES",
     "EXPORT_BUNDLE",
     "EXPORT_SOURCES",
+    "SKILL_TARGET",
     "SOCIAL_VOTE_DIRECTION",
     "SW_BACKLOG_GROUP_BY",
     "SW_BACKLOG_SORT",
@@ -286,6 +287,9 @@ EXPORT_BUNDLE = Arg("export bundle strategy", choices=("auto", "none", "by-type"
 #: ``--sources`` of a collection export: CLI ``pyrite export collection``. The words
 #: are the values of ``SourceMode`` (``pyrite.renderers.notebooklm``).
 EXPORT_SOURCES = Arg("export source mode", choices=("public", "full", "redact"))
+
+#: ``--target`` of a project skill installation: CLI ``pyrite skill install``.
+SKILL_TARGET = Arg("coding agent", choices=("pi",))
 
 #: ``severity`` of QA validation, the least severe issue that counts: CLI
 #: ``pyrite qa validate --severity`` and ``pyrite ci --severity``, MCP

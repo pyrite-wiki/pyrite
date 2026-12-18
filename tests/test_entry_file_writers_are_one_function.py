@@ -83,6 +83,10 @@ NOT_AN_ENTRY_FILE: dict[tuple[str, str], str] = {
     ): "a preset's kb.yaml and templates, through KBFiles.write_bytes (ABSENT)",
     ("pyrite/services/url_checker.py", "URLChecker.save_cache"): "the URL checker's cache",
     ("pyrite/cli/__init__.py", "generate_readme_cmd"): "a generated README, not an entry",
+    (
+        "pyrite/cli/agent_instructions.py",
+        "_install_pi_skill",
+    ): "Pi project instructions, created with KBFiles.write_bytes (ABSENT)",
     ("pyrite/cli/extension_commands.py", "extension_init"): "an extension scaffold",
     ("pyrite/cli/mcp_setup_command.py", "_setup_file"): "an MCP client's config file",
     ("pyrite/utils/private_files.py", "write_private_text"): "the GitHub token file",

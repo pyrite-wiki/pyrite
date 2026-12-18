@@ -1,0 +1,1 @@
+- `pyrite skill install --target pi` adds a project skill for using the Pyrite CLI from Pi. It preserves existing custom instructions (#2613).
