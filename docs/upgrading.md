@@ -49,11 +49,15 @@ repeat.
   key is omitted when empty, so existing responses with no unreadable entries
   are unchanged; API clients that sum `found + len(not_found)` should add
   `len(response.get("unreadable", []))`.
-- **A batch read answers a gone KB per pair (#2403).** MCP `kb_batch_read` and
-  REST `POST /api/entries/batch` list each requested pair in a registered KB
-  whose folder is gone under `unreadable`, with `code: "KB_UNREADABLE"`, and
-  still read the other pairs; the call is not refused. The `error_code` of the
-  whole-call refusal never shipped.
+- **A batch read answers a gone KB per pair (#2403).** MCP `kb_batch_read`,
+  REST `POST /api/entries/batch` and CLI `pyrite batch-read` list each
+  requested pair in a registered KB whose folder is gone under `unreadable`,
+  with `code: "KB_UNREADABLE"`, and still read the other pairs; the call is not
+  refused. Before, MCP and REST returned such a pair as **found**, from the
+  KB's index rows, as if the folder were there, and the CLI refused the whole
+  call with `KB_UNREADABLE`. A client that reads `found` will now see it drop
+  for those pairs; they appear in `unreadable` instead, and CLI `batch-read`
+  exits `3` (or `1` when no pair was read). An unknown KB behaves as before.
 
 ## Upgrading from 0.26.x to 0.27
 

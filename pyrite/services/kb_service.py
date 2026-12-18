@@ -1311,12 +1311,12 @@ class KBService:
         refused for it (maintainer decision 4 on PR #2408); the message names
         the KB and never a path (ADR-0052 N3).
         """
-        gone: dict[str, str] = {}
+        gone: dict[str, tuple[str, str]] = {}
         for kb in dict.fromkeys(kb for _eid, kb in ids):
             try:
                 self.resolve_kb(kb, readable_kbs=readable_kbs)
             except KBUnreadableError as exc:
-                gone[kb] = public_text(exc)
+                gone[kb] = (exc.error_code, public_text(exc))
             except KBNotFoundError:
                 continue
         if not gone:
@@ -1330,8 +1330,8 @@ class KBService:
                     {
                         "entry_id": pair[0],
                         "kb_name": pair[1],
-                        "code": KBUnreadableError.error_code,
-                        "message": gone[pair[1]],
+                        "code": gone[pair[1]][0],
+                        "message": gone[pair[1]][1],
                     }
                 )
         return [pair for pair in ids if pair[1] not in gone], rows

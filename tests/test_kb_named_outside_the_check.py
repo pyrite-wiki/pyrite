@@ -38,6 +38,7 @@ from tests.test_kb_walk_cli import _run, cli_files, cli_world  # noqa: F401 (fix
 GONE_SHAPES = ("missing", "file", "dangling-link")
 KB = "gone"
 ENTRY = "kept-entry"
+ROW_KEYS = {"entry_id", "kb_name", "code", "message"}
 
 #: Each MCP tool that names a KB outside ``KB_ARGUMENT_NAMES``: does it ask
 #: the one resolver for the folder ("resolves"), or opt out, and why.
@@ -129,6 +130,8 @@ def test_kb_batch_read_answers_a_gone_kb_per_pair(world, shape):
     assert [(u["entry_id"], u["kb_name"], u["code"]) for u in out["unreadable"]] == [
         (ENTRY, KB, "KB_UNREADABLE")
     ], out
+    (row,) = out["unreadable"]
+    assert set(row) == ROW_KEYS and KB in row["message"], row
     assert str(folder) not in str(out)
     assert _rows(config) == [ENTRY]
 
@@ -245,6 +248,8 @@ def test_rest_entries_batch_answers_a_gone_kb_per_pair(world, shape):
     assert [(u["entry_id"], u["kb_name"], u["code"]) for u in body["unreadable"]] == [
         (ENTRY, KB, "KB_UNREADABLE")
     ], body
+    (row,) = body["unreadable"]
+    assert set(row) == ROW_KEYS and KB in row["message"], row
     assert str(folder) not in response.text
     assert _rows(config) == [ENTRY]
 
@@ -311,19 +316,88 @@ def _unreadable_cli(result, tmp) -> None:
     assert str(tmp) not in result.output, result.output
 
 
+CLI_DECISION = (
+    "Maintainer decision (2026-12-18) on PR #2408: decision 4 covers the CLI "
+    "`pyrite batch-read`. A gone KB's pairs go in its `unreadable` list with "
+    "`KB_UNREADABLE`; the other pairs are answered. An unknown KB keeps today's behaviour."
+)
+
+
 @pytest.mark.parametrize("shape", GONE_SHAPES)
-def test_cli_batch_read_answers_kb_unreadable_for_a_gone_kb_in_a_spec(
+def test_cli_batch_read_answers_a_gone_kb_per_pair(
     cli_world,  # noqa: F811 (the fixture imported above)
     shape,
 ):
-    """`batch-read KB:ID` names its KB inside the spec; each KB goes through
-    `require_kb` (`browse_commands.batch_read`)."""
+    """Round 4 asserted a whole-call refusal (exit 1, error_code KB_UNREADABLE).
+    That changed on purpose: CLI_DECISION. Run through the real Typer root."""
     gone = CLI_GONE[shape]
     try:
-        result = _run("pyrite", ["batch-read", f"{gone}:hello", "--format", "json"])
-        _unreadable_cli(result, cli_world["tmp"])
+        result = _run(
+            "pyrite", ["batch-read", f"{gone}:hello", f"{CLI_FULL}:hello", "--format", "json"]
+        )
+        assert result.exit_code == 3, (result.exit_code, result.output)  # part done
+        out = json.loads(result.output)
+        assert "error_code" not in out, out
+        assert [e["id"] for e in out["entries"]] == ["hello"], out
+        assert out["found"] == 1 and out["not_found"] == [], out
+        (row,) = out["unreadable"]
+        assert set(row) == ROW_KEYS, row
+        assert (row["entry_id"], row["kb_name"], row["code"]) == ("hello", gone, "KB_UNREADABLE")
+        assert gone in row["message"], row
+        assert str(cli_world["tmp"]) not in json.dumps(out["unreadable"]), out
     finally:
         _remake_gone(cli_world["tmp"] / gone, shape)
+
+
+def test_cli_batch_read_of_only_a_gone_kb_exits_1_with_its_pairs_unreadable(
+    cli_world,  # noqa: F811
+):
+    gone = CLI_GONE["missing"]
+    result = _run("pyrite", ["batch-read", f"{gone}:hello", "--format", "json"])
+    assert result.exit_code == 1, (result.exit_code, result.output)
+    out = json.loads(result.output)
+    assert out["found"] == 0 and out["entries"] == [], out
+    assert [(u["entry_id"], u["kb_name"], u["code"]) for u in out["unreadable"]] == [
+        ("hello", gone, "KB_UNREADABLE")
+    ], out
+
+
+@pytest.mark.control(reason="an unknown KB refused the whole CLI call before, and still does")
+def test_cli_batch_read_still_refuses_an_unknown_kb_for_the_whole_call(
+    cli_world,  # noqa: F811
+):
+    gone = CLI_GONE["missing"]
+    result = _run(
+        "pyrite", ["batch-read", f"{gone}:hello", f"{CLI_FULL}:hello", "nokb:x", "--format", "json"]
+    )
+    assert result.exit_code == 1, (result.exit_code, result.output)
+    assert '"error_code": "KB_NOT_FOUND"' in result.output, result.output
+    assert "entries" not in json.loads(result.output)
+
+
+def test_cli_batch_read_lists_gone_kb_rows_before_a_loader_unreadable_row(
+    cli_world,  # noqa: F811
+):
+    """The documented order (docs/json-contracts.md, "Batch reads"): gone-KB
+    rows first, then #2458's loader-unreadable rows. The pair order below puts
+    the loader-unreadable entry first in the request, so the order is not the
+    request's."""
+    bad = cli_world["tmp"] / "other" / "broken.md"
+    bad.write_text("---\nid: broken\ntype: note\ntitle: [unclosed\n---\nBody\n")
+    gone = CLI_GONE["missing"]
+    try:
+        result = _run("pyrite", ["batch-read", "other:broken", f"{gone}:hello", "--format", "json"])
+        out = json.loads(result.output)
+        rows = out["unreadable"]
+        assert [(u["entry_id"], u["kb_name"]) for u in rows] == [
+            ("hello", gone),
+            ("broken", "other"),
+        ], out
+        assert rows[0]["code"] == "KB_UNREADABLE"
+        assert rows[1]["code"] != "KB_UNREADABLE"
+        assert all(set(u) == ROW_KEYS and u["message"] for u in rows), rows
+    finally:
+        bad.unlink()
 
 
 @pytest.mark.parametrize("root", ["pyrite", "pyrite-read"])
