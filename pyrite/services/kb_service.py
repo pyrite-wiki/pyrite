@@ -1315,7 +1315,7 @@ class KBService:
             try:
                 self.resolve_kb(kb, readable_kbs=readable_kbs)
             except KBUnreadableError as exc:
-                gone[kb] = str(exc)
+                gone[kb] = public_text(exc)
             except KBNotFoundError:
                 continue
         if not gone:
