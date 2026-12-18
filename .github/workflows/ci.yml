@@ -198,6 +198,7 @@ jobs:
               - '.pre-commit-config.yaml'
               - '.github/workflows/**'
               - 'scripts/**'
+              - 'conformance/**'
             web:
               - 'web/**'
               - '.github/workflows/**'
@@ -412,6 +413,47 @@ jobs:
           done
       - name: Validate KB entries
         run: pyrite schema validate kb/
+
+  # ===========================================================================
+  # format-conformance (#2593; ADR-0055 decision 8): the KB format conformance
+  # suite at level L0, on every pull request, path filter or not. The runner
+  # is stdlib only and imports nothing from Pyrite; the stub run (python -I -S,
+  # no site-packages) proves the suite needs nothing else, and the Pyrite run
+  # drives the installed `pyrite` CLI through conformance/adapters/pyrite,
+  # with conformance/known-gaps/pyrite.txt as its shrink-only list. Each run
+  # takes well under a minute once Pyrite is installed. In `gate`'s needs, so
+  # a format regression blocks the merge queue (the maintainer's decision of
+  # 2026-12-18 on #2597; pinned by tests/test_dev_process_config.py).
+  # ===========================================================================
+  format-conformance:
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: L0 with the stub adapter (stdlib only, no site-packages)
+        timeout-minutes: 2
+        run: python3 -I -S conformance/run.py --adapter "python3 -I -S conformance/adapters/stub" --level L0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            uv.lock
+      - name: Install Pyrite
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[cli]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"; fi
+          done
+      - name: L0 with Pyrite's adapter
+        timeout-minutes: 3
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0
 
   # ===========================================================================
   # pins: fast structural and contract layer (#2113). Runs the `@pytest.mark.pins`
@@ -1909,7 +1951,7 @@ jobs:
   # is what the classifier means by it.
   # ===========================================================================
   gate:
-    needs: [changes, kb, lock, lint, pins, test, shard-report, frontend, real-kb-walk]
+    needs: [changes, kb, lock, lint, pins, test, shard-report, frontend, real-kb-walk, format-conformance]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

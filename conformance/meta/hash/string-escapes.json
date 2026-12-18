@@ -1,0 +1,11 @@
+{
+  "description": "JCS escapes quote, backslash and control characters (short forms where JSON has them, else lowercase \\u00xx) and writes other characters as UTF-8.",
+  "input": {
+    "yaml": "value: \"q\\\"b\\\\n\\nt\\tc\\x01\\u00e9\"\n"
+  },
+  "expected": {
+    "json": "q\"b\\n\nt\tc\u0001é",
+    "jcs": "\"q\\\"b\\\\n\\nt\\tc\\u0001é\"",
+    "value_hash": "sha256:f800b6a7bbe7446be829e704deb144c4f6e4e627438f2f99241acc6278237d05"
+  }
+}

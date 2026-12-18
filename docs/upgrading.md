@@ -12,6 +12,22 @@ repeat.
 
 ## Upgrading from 0.27.0 to 0.27.1
 
+- **A KB whose folder is gone is refused (#2403, #2123).** When a registered
+  KB's folder is missing, is a file, or is a symbolic link to nothing, every
+  command, MCP tool and REST route that names it answers `KB_UNREADABLE`
+  (CLI exit 1, REST 500), where many answered an empty result with exit 0
+  (`pyrite tags -k <kb>`, `pyrite index sync -k <kb>`, `pyrite search`). A
+  caller who may not read the KB still gets `KB_NOT_FOUND`; one who may
+  read it but not write it gets `KB_UNREADABLE` for a write, where it got
+  `FORBIDDEN`. MCP `kb_manage`'s schema writes keep `legacy_error_code:
+  OPERATION_FAILED` on this refusal until 0.28. Nothing is
+  deleted: restore the folder and the KB answers again, or remove it with
+  `pyrite kb remove` (or its entry in config.yaml). See
+  [`KB_UNREADABLE`](json-contracts.md).
+- **`pyrite kb health` exits 1 for a KB whose folder is gone.** Its JSON is
+  unchanged (`healthy: false`, `path_exists: false`); a script that read the
+  report and expected exit 0 should check the exit code. See
+  [Check commands](json-contracts.md).
 - **Unreadable and unparseable entry files report `ENTRY_UNREADABLE` (#777).**
   Across CLI (`get`, `update`, `delete`, `rename`, `link`, `backlinks`),
   `pyrite-read`, REST (HTTP 422), MCP, and batch reads:
@@ -33,6 +49,15 @@ repeat.
   key is omitted when empty, so existing responses with no unreadable entries
   are unchanged; API clients that sum `found + len(not_found)` should add
   `len(response.get("unreadable", []))`.
+- **A batch read answers a gone KB per pair (#2403).** MCP `kb_batch_read`,
+  REST `POST /api/entries/batch` and CLI `pyrite batch-read` list each
+  requested pair in a registered KB whose folder is gone under `unreadable`,
+  with `code: "KB_UNREADABLE"`, and still read the other pairs; the call is not
+  refused. Before, MCP and REST returned such a pair as **found**, from the
+  KB's index rows, as if the folder were there, and the CLI refused the whole
+  call with `KB_UNREADABLE`. A client that reads `found` will now see it drop
+  for those pairs; they appear in `unreadable` instead, and CLI `batch-read`
+  exits `3` (or `1` when no pair was read). An unknown KB behaves as before.
 
 ## Upgrading from 0.26.x to 0.27
 

@@ -1,0 +1,11 @@
+{
+  "description": "yes is a string under YAML 1.2 (true under YAML 1.1).",
+  "input": {
+    "yaml": "value: yes\n"
+  },
+  "expected": {
+    "json": "yes",
+    "jcs": "\"yes\"",
+    "value_hash": "sha256:6c76a9331e7f5ff9db2754d119a61395717be0c0877d0d8bd462197dff961e4c"
+  }
+}

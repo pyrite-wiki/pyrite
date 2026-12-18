@@ -15,6 +15,17 @@ def parse_meta(entry_dict: dict[str, Any]) -> dict[str, Any]:
     return meta
 
 
+def importance_of(row: dict[str, Any], default: int = 5) -> int:
+    """Read ``importance`` from a DB row, using ``default`` when the nullable column is NULL."""
+    raw = row.get("importance")
+    return default if raw is None or raw == "" else int(raw)
+
+
+def date_of(row: dict[str, Any]) -> str:
+    """Read ``date`` from a DB row as text: ``""`` when the nullable column is NULL, never ``"None"``."""
+    return str(row.get("date") or "")
+
+
 def strip_wikilink(ref: str) -> str:
     """Extract entry ID from a wikilink reference like [[some-id]]."""
     return ref.strip().strip("[]").replace("[[", "").replace("]]", "")

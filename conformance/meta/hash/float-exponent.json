@@ -1,0 +1,11 @@
+{
+  "description": "1e3 is a float under YAML 1.2; JCS writes 1000.",
+  "input": {
+    "yaml": "value: 1e3\n"
+  },
+  "expected": {
+    "json": 1000,
+    "jcs": "1000",
+    "value_hash": "sha256:40510175845988f13f6162ed8526f0b09f73384467fa855e1e79b44a56562a58"
+  }
+}

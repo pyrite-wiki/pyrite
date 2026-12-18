@@ -10,7 +10,7 @@ importance: 5
 metadata:
   milestone: 0.27.2
 kind: documentation
-status: proposed
+status: superseded
 priority: high
 effort: M
 rank: 0
@@ -18,6 +18,7 @@ links:
 - target: adr-0055
   relation: related
   kb: pyrite
+github_issue: 2592
 ---
 
 - **Milestone:** ADR-0055 proposed in the 0.27.2 window; `docs/kb-format.md` in 0.28.
@@ -49,3 +50,5 @@ A reader who publishes a KB with a static site generator, or writes a script aga
 ## Non-goals
 
 No behaviour change in this item: each behaviour change ADR-0055 names has its own ticket (#2573 to #2579, and #2591). No meta reader, writer or conversion (ADR-0055 decision 3a, phases 1 to 3: #2569, #2570, #2571). No change to any existing KB.
+
+Tracked as #2592 on GitHub (2026-12-18).

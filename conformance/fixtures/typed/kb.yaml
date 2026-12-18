@@ -1,0 +1,18 @@
+name: typed
+description: A small typed KB for the format conformance suite (synthetic).
+types:
+  person:
+    description: A person named in the notes (synthetic).
+    fields:
+      role:
+        type: text
+  source_note:
+    description: A note that cites sources and makes claims.
+    fields:
+      rating:
+        type: number
+    meta_fields:
+      - sources[].verified
+      - sources[].verified_date
+      - claims[].outcome
+      - provenance.agent_confidence

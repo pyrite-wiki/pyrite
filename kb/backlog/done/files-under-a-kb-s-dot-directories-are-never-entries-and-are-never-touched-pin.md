@@ -11,7 +11,7 @@ importance: 5
 metadata:
   milestone: 0.27.2
 kind: improvement
-status: proposed
+status: superseded
 priority: medium
 effort: S
 rank: 0
@@ -19,6 +19,7 @@ links:
 - target: adr-0055
   relation: related
   kb: pyrite
+github_issue: 2594
 ---
 
 - **Milestone:** 0.27.2. Good first issue.
@@ -44,3 +45,5 @@ Other tools keep their own files inside a KB's folder: an editor's `.obsidian/`,
 ## Non-goals
 
 Reading or displaying anything under `.kb/`. Moving or deleting a tool's record when its entry is renamed or deleted: Pyrite does not know the tool's naming rule and leaves the file where it is. Pyrite's own meta records under `.kb/meta/` (ADR-0055 decision 3a, phase 2, #2570) do not exist yet. When they do, a rename carries `some-entry`'s ledger and a delete appends a deletion record to it (ADR-0055 decision 4.3), so #2570 changes this test's expectation for `.kb/meta/some-entry.jsonl` only; every other file under `.kb/` stays pinned byte-identical.
+
+Tracked as #2594 on GitHub (2026-12-18).

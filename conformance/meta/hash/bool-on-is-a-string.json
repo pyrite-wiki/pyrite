@@ -1,0 +1,11 @@
+{
+  "description": "on is a string under YAML 1.2.",
+  "input": {
+    "yaml": "value: on\n"
+  },
+  "expected": {
+    "json": "on",
+    "jcs": "\"on\"",
+    "value_hash": "sha256:990c23868b965814b117cf9a6c4dfe45452eadc2171e1f981865ebfc84f10724"
+  }
+}

@@ -659,7 +659,7 @@ def rest_client(svc_db):
         def count_entries(self, *a, **kw):
             return len(ENTRIES)
 
-        def resolve_kb(self, name, *, readable_kbs):
+        def resolve_kb(self, name, *, readable_kbs, require_folder=True):
             # authz asks the service to resolve the named KB (#952); this
             # stub serves one KB and names it.
             return SimpleNamespace(name=name)

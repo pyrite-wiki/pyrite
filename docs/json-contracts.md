@@ -143,6 +143,7 @@ inventing a release date for older class-level transitions.
 | `kb_registry_add` | A file where the KB preset makes a folder | `PATH_EXISTS` | `CONFLICT` | false | refused KB registration writes nothing | 0.28 |
 | `kb_registry_add` | A link out of the KB's folder at a path the preset writes | `OUTSIDE_KB_ROOT` | `CONFLICT` | false | KB registration refusals, one code per class | 0.28 |
 | `kb_registry_add` | A preset path the OS will not look up | `KB_UNREADABLE` | `CONFLICT` | false | KB registration refusals, one code per class | 0.28 |
+| `kb_manage` `add_type`, `remove_type`, `set_schema` | A registered KB whose folder is gone | `KB_UNREADABLE` | `OPERATION_FAILED` | false | 0.27.0 answered `KB_NOT_FOUND`, legacy `OPERATION_FAILED` (#2227); the resolver answers first (#2403) | 0.28 |
 | Domain refusal | Storage / plugin fault | `STORAGE_ERROR` / `PLUGIN_ERROR` | `REQUEST_REFUSED` | only busy storage is retryable | ADR-0037 theme 2 | 0.28 |
 
 The scoped update refusal happens before the old handler; its legacy code
@@ -325,7 +326,7 @@ CLI and MCP report the code without an HTTP status.
 | `BRANDING_INVALID` | Branding configuration, REST 500 | Ask the operator to repair `branding.yaml`; repeating the request will not fix configuration. |
 | `INTERNAL_ERROR` | Unclassified domain failure, REST 500 | Consult the server log; do not assume retrying is safe. |
 | `KB_CONFIG_INVALID` | A KB whose `kb.yaml` Pyrite can read but cannot load as a mapping: bytes that are not UTF-8, a YAML syntax error, a duplicate key, a document over the YAML limits, or a top level that is neither a mapping nor null (a list, a string, a number, a boolean) (#1547). A null document (empty, `~`, `null`, only comments) is a KB with no schema, not this code. Every operation that needs that KB's schema, on every verb (get, create, update, delete, schema show/add/remove/set, sync, rebuild or reindex of that KB). CLI exit 1, MCP refusal, central REST mapping 500. Always `retryable: false`, always the same message; it names no KB, no path and nothing the parser said. The KB's index rows are kept, `kb.yaml` is never rewritten, and every other KB still works. `pyrite kb list` and `pyrite index health` on the local CLI show the parser's words; a network caller does not get them. | Correct `kb.yaml` by hand (`pyrite kb list` or `pyrite index health` says what is wrong), then `pyrite index sync`. |
-| `KB_UNREADABLE` | A KB whose files Pyrite cannot read (its folder cannot be listed or searched, its `kb.yaml` cannot be opened): every operation that needs that KB's files, on every verb (get, create, update, delete, schema, sync of that KB). CLI exit 1, MCP refusal, central REST mapping 500. Always `retryable: false`, always the same message, whatever the operating system refused; it names no path. The KB's index rows are kept, and every other KB still works. | Fix the folder's or `kb.yaml`'s permissions, then `pyrite index sync`. |
+| `KB_UNREADABLE` | A KB whose files Pyrite cannot read (its folder cannot be listed or searched, its `kb.yaml` cannot be opened): every operation that needs that KB's files, on every verb (get, create, update, delete, schema, sync of that KB). Also a registered KB whose **folder is gone** (missing, a file, or a symbolic link to nothing, #2403): every CLI command, MCP tool, prompt and resource, and REST route that names it answers this, asked by the one resolver after the scope check, so a caller who may not read the KB still gets `KB_NOT_FOUND`. The commands that report on or remove a KB answer instead: `pyrite kb health` (`path_exists`, exit 1), `kb validate`, `qa validate` (a `kb_unreadable` issue), `kb remove`, REST `GET /api/kbs/{kb_name}/health` and the admin routes that change only a KB's registration, and MCP `kb_registry_health` (the report, `path_exists: false`) and `kb_registry_remove` (a removal). MCP `kb_registry_reindex` refuses, and MCP `kb_batch_read`, REST `POST /api/entries/batch` and CLI `pyrite batch-read`, which name their KB outside the arguments the MCP dispatcher and the REST read guard resolve, ask the resolver themselves and answer per pair: a pair in a gone KB is listed under `unreadable` with `code: "KB_UNREADABLE"`, the call is not refused, and the pairs in other KBs are still read, while a pair in a KB that is not there, or that the caller may not read, stays in `not_found` (maintainer decisions on #2408, 2026-12-17 and, for the CLI, 2026-12-18); CLI `batch-read` then exits 3 when some pairs were read and 1 when none were. A KB named inside a value is resolved the same way: a `search --batch` slot's `kb` (that slot answers `KB_UNREADABLE` and the batch exits 3), and a `links bulk-create` spec's `target_kb`. A lookup that names no KB (an id alone, a listing across KBs) does not yet ask for the folder (#2585). A principal who may read a gone KB but not write it gets `KB_UNREADABLE`, not `FORBIDDEN`, for a write: the folder is asked after the read scope and before the write grant. CLI exit 1, MCP refusal, central REST mapping 500. Always `retryable: false`. Whatever the operating system refused, the message is the same and names no path; for a gone folder it is one fixed sentence that names the KB. The KB's index rows are kept, and every other KB still works. | Fix the folder's or `kb.yaml`'s permissions, then `pyrite index sync`. For a gone folder: restore it (the KB answers again), or remove the KB (`pyrite kb remove`, or its entry in config.yaml). |
 
 ## MCP operation codes
 
@@ -2294,6 +2295,13 @@ loaded:
   type (`ENTRY_UNREADABLE`), or whose loadable frontmatter cannot be modelled
   (`VALIDATION_FAILED`) under `unreadable` instead of `not_found`, as
   `{"entry_id", "kb_name", "code", "message"}` (#1854, #777).
+  An ID in a registered KB whose **folder is gone** (#2403) is listed there too,
+  with `code: "KB_UNREADABLE"` and the resolver's message (never a path; for a
+  gone folder it names the KB, while the sentence for a folder the operating
+  system refused is fixed and does not): MCP `kb_batch_read`, REST
+  `POST /api/entries/batch` and CLI `pyrite batch-read` answer per pair, never
+  refuse the whole call, and still read every other pair.
+  The gone-KB pairs come first in `unreadable`, in request order.
   The `unreadable` key is present only when non-empty; a truly absent ID and an
   ID in a KB the caller may not read both stay in `not_found`. CLI `batch-read`
   counts unreadable IDs as failed (exit 3 on partial, exit 1 when none loaded).
@@ -2667,13 +2675,22 @@ again for this entry alone" rather than incrementing by zero forever.
 
 ### `batch-read` and a KB it cannot resolve
 
-The surfaces differ, on purpose. The CLI `pyrite batch-read my-kb:source
-nokb:x` refuses the whole call with `KB_NOT_FOUND` (exit `1`) and returns no
-entry. MCP `kb_batch_read` and REST `POST /api/entries/batch` name the KB
-inside each `entries` item, so they return the entries that exist and list a
-pair whose KB the caller cannot read, or that does not exist, under
-`not_found` with the entries that are simply missing: an error would reveal
-that the KB exists (`pyrite/server/mcp_server.py`, `_kb_batch_read`).
+What a batch read does depends on why the KB cannot be resolved, and not on
+the surface for a gone KB.
+
+| The pair's KB | CLI `pyrite batch-read KB:ID` | MCP `kb_batch_read` | REST `POST /api/entries/batch` |
+|---|---|---|---|
+| **Gone** (registered, folder missing, a file, or a link to nothing; #2403) | Answers per pair: the pair is in `unreadable` with `KB_UNREADABLE`, the other pairs are read; exit `3` (some read) or `1` (none) | The same, in the `unreadable` list | The same, status 200 |
+| **Unknown** (not registered, or a shortname) | Refuses the whole call with `KB_NOT_FOUND`, exit `1`, and returns no entry | The pair is in `not_found`, with the entries that are simply missing | The same as MCP |
+| **Not the caller's to read** (MCP and REST scopes) | Not applicable: the CLI runs as the local principal | In `not_found`, so an error cannot reveal that the KB exists | The same as MCP |
+
+An unknown KB is refused whole on the CLI because the CLI names each KB as
+text the person typed, and a misspelling is better told than reported as a
+missing entry; MCP and REST name the KB inside each `entries` item and must not
+reveal that a KB exists (`pyrite/server/mcp_server.py`, `_kb_batch_read`). A gone
+KB is registered and readable by the caller, so no surface has anything to
+hide, and all three answer it the same way (maintainer decisions on #2408,
+2026-12-17 and 2026-12-18).
 
 ### Writing a body back
 
@@ -2737,7 +2754,11 @@ starts. A usage error (`2`) is answered by the root too, as `USAGE_ERROR`
 **Check commands** (a command whose answer is a verdict: `kb validate`, `ids
 missing`, `index health`, `qa validate`, `protocol check`) exit `0` when the
 check is clean and `1` when it fails; warnings never change the exit code
-(maintainer, 2026-10-08). A check command adopts this when its module
+(maintainer, 2026-10-08). `pyrite kb health` exits `1` for a registered KB
+whose folder is gone (missing, a file, or a link to nothing), after its
+report, which is unchanged (`healthy: false`; `path_exists: false` when
+nothing is at the path); any other report exits `0` (#2123; maintainer,
+2026-12-14). A check command adopts this when its module
 migrates; until then `kb validate` drift exits `2` and `ids missing` `3`.
 
 - `0` — success: **every effect you asked for happened.** A command that

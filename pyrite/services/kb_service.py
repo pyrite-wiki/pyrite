@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast, overload
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
@@ -38,6 +38,7 @@ from ..exceptions import (
     IndexSyncRecoveryHintError,
     KBNotFoundError,
     KBReadOnlyError,
+    KBUnreadableError,
     NotAGitRepoError,
     PyriteError,
     SchemaViolationError,
@@ -1285,7 +1286,7 @@ class KBService:
             return self._registry.get_kb_config(name)
         return None
 
-    def require_kb(self, name: str) -> KBConfig:
+    def require_kb(self, name: str, *, require_folder: bool = True) -> KBConfig:
         """The KB ``name`` names, or the one refusal (#952).
 
         ``PyriteConfig.require_kb`` through this service's database: an
@@ -1294,19 +1295,70 @@ class KBService:
         caller named no KB), and a KB registered after the config was
         loaded is found. Every service method that acts on one KB looks it
         up here, so no method answers an empty result for a name that is
-        not a KB.
+        not a KB. A KB whose folder is gone is ``KBFolderMissingError``
+        (#2403) unless ``require_folder=False``.
         """
-        return self.config.require_kb(name, db=self.db)
+        return self.config.require_kb(name, db=self.db, require_folder=require_folder)
 
-    def resolve_kb(self, name: object, *, readable_kbs: set[str] | None) -> KBConfig | None:
+    def resolve_kb(
+        self, name: object, *, readable_kbs: set[str] | None, require_folder: bool = True
+    ) -> KBConfig | None:
         """The one resolver (``kb_resolver.resolve_kb``) through this service's
         database, for a surface with a scope: REST's ``authz`` and the MCP
         chokepoints ask here, so no surface holds a storage handle for it
         (``tests/test_layer_boundaries.py``). None when ``name`` names no KB.
+        ``require_folder`` as the resolver's (#2403).
         """
         from .kb_resolver import resolve_kb
 
-        return resolve_kb(self.config, name, readable_kbs=readable_kbs, db=self.db)
+        return resolve_kb(
+            self.config,
+            name,
+            readable_kbs=readable_kbs,
+            db=self.db,
+            require_folder=require_folder,
+        )
+
+    def split_gone_kb_pairs(
+        self, ids: list[tuple[str, str]], *, readable_kbs: set[str] | None
+    ) -> tuple[list[tuple[str, str]], list[dict[str, str]]]:
+        """Split batch-read pairs by whether their KB's folder can be read (#2403).
+
+        The pairs of a batch read name their KB inside a value, where neither
+        the MCP dispatcher nor the REST read guard resolves it, so each KB the
+        caller may read goes through the one resolver here. Returns the pairs
+        whose KB resolves (or is not there, or is not the caller's: those stay
+        plain misses for the index read to place in ``not_found``) and, for
+        each pair in a KB that is registered and readable but unreadable (a gone
+        folder), one ``unreadable`` row ``{"entry_id", "kb_name", "code":
+        "KB_UNREADABLE", "message"}`` in request order. The call is never
+        refused for it (maintainer decision 4 on PR #2408); the message names
+        the KB and never a path (ADR-0052 N3).
+        """
+        gone: dict[str, tuple[str, str]] = {}
+        for kb in dict.fromkeys(kb for _eid, kb in ids):
+            try:
+                self.resolve_kb(kb, readable_kbs=readable_kbs)
+            except KBUnreadableError as exc:
+                gone[kb] = (exc.error_code, public_text(exc))
+            except KBNotFoundError:
+                continue
+        if not gone:
+            return ids, []
+        rows: list[dict[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for pair in ids:
+            if pair[1] in gone and pair not in seen:
+                seen.add(pair)
+                rows.append(
+                    {
+                        "entry_id": pair[0],
+                        "kb_name": pair[1],
+                        "code": gone[pair[1]][0],
+                        "message": gone[pair[1]][1],
+                    }
+                )
+        return [pair for pair in ids if pair[1] not in gone], rows
 
     def get_kb_stats(self, name: str) -> dict[str, Any] | None:
         """Get stats for a specific KB; its root is the local process's to see."""
@@ -1326,8 +1378,29 @@ class KBService:
         *,
         readable_kbs: set[str] | None,
     ) -> dict[str, Any] | None:
+        """``read_entry``, with None for an entry that is not there: for an
+        internal caller that only asks "is it there" (#2403). A surface that
+        answers a caller calls ``read_entry`` and maps the class instead;
+        ``tests/test_no_surface_reads_none_for_an_entry.py`` lists the
+        surfaces still reading None, each with its owner or reason.
         """
-        Get entry by ID, with its outlinks and backlinks.
+        try:
+            return self.read_entry(entry_id, kb_name, readable_kbs=readable_kbs)
+        except EntryNotFoundError:
+            return None
+
+    def read_entry(
+        self,
+        entry_id: str,
+        kb_name: str | None = None,
+        *,
+        readable_kbs: set[str] | None,
+    ) -> dict[str, Any]:
+        """
+        The entry by ID, with its outlinks and backlinks, or
+        ``EntryNotFoundError`` (``ENTRY_NOT_FOUND``): the one read a surface
+        calls, so no surface turns a None into a refusal of its own (#2403).
+        ``AmbiguousEntryError`` and ``KBUnreadableError`` pass through.
 
         If kb_name is omitted, searches readable KBs and refuses duplicate IDs.
 
@@ -1353,18 +1426,25 @@ class KBService:
             # The full name only: a shortname is link syntax, refused by the
             # surface's resolver before this is reached (#952).
             if readable_kbs is not None and kb_name not in readable_kbs:
-                return None
+                raise EntryNotFoundError(f"Entry '{entry_id}' not found")
             result = self._read_entry(entry_id, kb_name)
-            if result:
-                self._attach_links(result, entry_id, kb_name, readable_kbs)
+            if not result:
+                raise EntryNotFoundError(f"Entry '{entry_id}' not found")
+            self._attach_links(result, entry_id, kb_name, readable_kbs)
             return self._located(result)
 
         found = self._find_unqualified(entry_id, readable_kbs)
         if found is None:
-            return None
+            raise EntryNotFoundError(f"Entry '{entry_id}' not found")
         name, result = found
         self._attach_links(result, entry_id, name, readable_kbs)
         return self._located(result)
+
+    @overload
+    def _located(self, row: dict[str, Any]) -> dict[str, Any]: ...
+
+    @overload
+    def _located(self, row: None) -> None: ...
 
     def _located(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
         """A read's entry row as the caller may see it: its ``file_path`` made
@@ -5042,7 +5122,9 @@ class KBService:
         detail = self._orient_detail(detail)
         if isinstance(recent_limit, bool) or not isinstance(recent_limit, int) or recent_limit < 0:
             raise ValidationError("recent_limit must be non-negative")
-        kb_config = self.require_kb(kb_name)
+        # Orient is the first call and answers in a broken environment: a KB
+        # whose folder is gone is still described from its index (#2403).
+        kb_config = self.require_kb(kb_name, require_folder=False)
 
         total = self.count_entries(kb_name=kb_name)
         distinct_types = self.get_distinct_types(kb_name=kb_name)

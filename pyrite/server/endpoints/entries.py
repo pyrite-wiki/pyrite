@@ -426,7 +426,13 @@ def batch_read_entries(
     if not scope.unscoped:
         # Items in KBs the caller may not read are reported as not found.
         ids = [(eid, kb) for eid, kb in ids if scope.permits(kb)]
-    unreadable: list[dict[str, str]] = []
+    # The pairs' KBs are nested in the body, where the read guard does not look
+    # (`_resolve_kb_names` reads top-level keys), so each KB the caller may
+    # read goes through the one resolver here. A pair in a KB whose folder is
+    # gone is answered per pair under `unreadable` (code KB_UNREADABLE) and the
+    # other pairs are still read (#2403, maintainer decision 4); one that is
+    # not there stays a plain miss in not_found, as before.
+    ids, unreadable = svc.split_gone_kb_pairs(ids, readable_kbs=scope.as_set())
     results = svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
     # `[]` is no projection. A non-empty list that cleans to nothing (`[""]`,

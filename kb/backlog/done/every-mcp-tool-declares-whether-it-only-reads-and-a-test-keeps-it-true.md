@@ -10,11 +10,12 @@ importance: 5
 metadata:
   milestone: 0.27.2
 kind: enhancement
-status: proposed
+status: superseded
 priority: medium
 effort: M
 rank: 0
 links: []
+github_issue: 2596
 ---
 
 - **Milestone:** 0.27.2. Help wanted.
@@ -40,3 +41,5 @@ An MCP client uses these hints to decide which calls need a person's approval. W
 ## Non-goals
 
 Removing, renaming or merging tools. A smaller tool set is a separate question (#1515) and a public-surface decision.
+
+Tracked as #2596 on GitHub (2026-12-18).

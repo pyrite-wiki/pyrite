@@ -1,0 +1,11 @@
+{
+  "description": "1.0e+20 is integral and below 1e21: written in full.",
+  "input": {
+    "yaml": "value: 1.0e+20\n"
+  },
+  "expected": {
+    "json": 1e+20,
+    "jcs": "100000000000000000000",
+    "value_hash": "sha256:c344e9487bfbd5c4e03c9fb90d62a5dde5e00b54d55c46e9f4a803aea162b80c"
+  }
+}

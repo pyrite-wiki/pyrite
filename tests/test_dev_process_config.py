@@ -2622,6 +2622,8 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
         # `verify-red` (#1074) is advisory: never in `gate`'s needs.
         # `real-kb-walk` (#2331) is the full real-kb walk the shards used to
         # run in the merge queue; `gate` needs it so the queue still checks it.
+        # `format-conformance` (#2593) runs the KB format conformance suite at
+        # L0; `gate` needs it (the maintainer's decision of 2026-12-18 on #2597).
         assert ci["jobs"]["gate"]["needs"] == [
             "changes",
             "kb",
@@ -2632,6 +2634,7 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
             "shard-report",
             "frontend",
             "real-kb-walk",
+            "format-conformance",
         ]
         assert "name" not in ci["jobs"]["test"], "`test (<python>)` is the matrix leg's name"
         assert "name" not in ci["jobs"]["gate"], "`gate` is looked up by exact name"
