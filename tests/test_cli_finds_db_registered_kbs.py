@@ -268,9 +268,13 @@ def test_schema_writes_refuse_missing_db_registered_kb_directory(
 
     assert result.exit_code == 1, result.output
     payload = json.loads(result.stdout)
-    assert payload["error_code"] == "KB_NOT_FOUND"
+    # #2403/#2123: a KB whose folder is gone is KB_UNREADABLE at the resolver,
+    # before the schema write's own check (was KB_NOT_FOUND, "directory is
+    # missing"; that check is #2407's to convert).
+    assert payload["error_code"] == "KB_UNREADABLE"
     assert payload["error"] == (
-        "KB 'registry-only' directory is missing; re-register or remove the KB"
+        "KB 'registry-only' has no folder: its path is missing or is not a folder, "
+        "so Pyrite cannot read it. Its index rows are kept."
     )
     assert str(registered_kb["kb_path"]) not in payload["error"]
     assert not registered_kb["kb_path"].exists()

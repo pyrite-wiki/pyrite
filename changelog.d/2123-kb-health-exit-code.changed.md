@@ -1,0 +1,1 @@
+`pyrite kb health` exits 1 for a registered KB whose folder is gone (missing, a file, or a symbolic link to nothing), after printing its report. The report is unchanged: `healthy: false`, and `path_exists: false` when nothing is at the path. A script that ran `kb health` to read the report and relied on exit 0 should now read the exit code too (#2123).

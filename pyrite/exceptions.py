@@ -1346,6 +1346,33 @@ class KBUnreadableError(PyriteError):
     error_code = "KB_UNREADABLE"
 
 
+class KBFolderMissingError(KBUnreadableError):
+    """A registered KB whose folder is not there (#2403, #2123): the path is
+    missing, is a file, or is a symbolic link to nothing.
+
+    Raised by ``KBConfig.require_folder``, which ``kb_resolver.resolve_kb``
+    asks after the scope check, so a caller who may not read the KB is told
+    ``KB_NOT_FOUND`` first, whatever its folder holds (ADR-0037 §4). A place
+    Pyrite could not look is never an empty answer (``kb/design.md``
+    principle 2): every command on that KB refuses, and its index rows are
+    kept (#1542). Never retryable. One fixed text that names the KB, which
+    the caller named and may read, and never the path (ADR-0052 N3).
+    """
+
+    retryable = False
+    suggestion = (
+        "Restore the KB's folder, then retry. To stop using the KB, remove it "
+        "(`pyrite kb remove <name>`, or its entry in config.yaml)."
+    )
+
+    def __init__(self, kb_name: str) -> None:
+        self.kb_name = kb_name
+        super().__init__(
+            f"KB '{kb_name}' has no folder: its path is missing or is not a "
+            "folder, so Pyrite cannot read it. Its index rows are kept."
+        )
+
+
 class KBConfigInvalidError(KBUnreadableError):
     """A KB's ``kb.yaml`` can be read and cannot be loaded as a mapping (#1547):
     bytes that are not UTF-8, a YAML syntax error, a duplicate key, a document

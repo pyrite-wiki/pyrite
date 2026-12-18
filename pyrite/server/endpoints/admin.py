@@ -52,7 +52,9 @@ from ..schemas import (
 logger = logging.getLogger(__name__)
 
 
-def _resolve_named_kb(request: Request, policy: AccessPolicy, name: str) -> None:
+def _resolve_named_kb(
+    request: Request, policy: AccessPolicy, name: str, *, require_folder: bool = True
+) -> None:
     """The KB a route here names, through the one resolver (#952).
 
     These routes decide access inline (ADR-0037 theme 3c has not moved
@@ -61,8 +63,13 @@ def _resolve_named_kb(request: Request, policy: AccessPolicy, name: str) -> None
     the admin-only KB routes each spelled their own 404. Resolved for the
     caller's read scope, an unknown, unreadable or shortname KB is 404
     ``KB_NOT_FOUND`` before any role is looked at.
+
+    A KB whose folder is gone is ``KB_UNREADABLE`` (#2403), except for the
+    routes that change only its registration (metadata, removal, grants,
+    default role), which pass ``require_folder=False``: they read no file,
+    and removing the KB is the way out of a gone folder.
     """
-    resolve_named_kb(request, policy, name)
+    resolve_named_kb(request, policy, name, require_folder=require_folder)
 
 
 router = APIRouter(tags=["Admin"])
@@ -320,7 +327,7 @@ def update_kb(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Update a knowledge base's metadata."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     updates = _parse_kb_metadata_update(body)
     try:
         result = registry.update_kb(name, **updates)
@@ -340,7 +347,7 @@ def delete_kb(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Delete a knowledge base from the registry."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     try:
         registry.remove_kb(name)
     except KBNotFoundError:
@@ -461,7 +468,7 @@ def list_kb_permissions(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """List permission grants for a KB. Requires global admin or KB admin."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     auth_user = getattr(request.state, "auth_user", None)
     global_role = getattr(request.state, "api_role", None)
 
@@ -490,7 +497,7 @@ def manage_kb_permission(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Grant or revoke a per-KB permission. Requires global admin or KB admin."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     auth_user = getattr(request.state, "auth_user", None)
     global_role = getattr(request.state, "api_role", None)
 
@@ -531,7 +538,7 @@ def update_kb_default_role(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Update a KB's default access role. Requires admin."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     try:
         validate_kb_default_role(role, f"KB '{name}'")
     except ConfigError:

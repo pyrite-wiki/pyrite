@@ -85,7 +85,13 @@ def qa_validate(
     if entry and not named_kb(kb_name):
         kb_name = require_entry_kb(entry, kb_name, output_format=output_format)
 
-    with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
+    # A check: a KB whose folder is gone is a `kb_unreadable` issue in its
+    # report, as before #2403, not a refusal (like `kb validate`).
+    with cli_context(kbs=(kb_name,), output_format=output_format, require_folder=False) as (
+        config,
+        db,
+        svc,
+    ):
         qa = QAService(config, db)
 
         if entry and kb_name:
