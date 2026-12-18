@@ -35,6 +35,8 @@ def test_agentic_development_tutorial_matches_python_floor_and_claim_refusal():
     assert f"Error: {expected_refusal}" in tutorial
     assert "`claim_refusal`" in tutorial
     # Act 1 installs v0.27.0 while dev carries #2364; both versions must be labeled.
+    # The claim block shows the tag's output and the version note gives dev's.
+    # Update both (and these asserts) at the next release, when Act 1 moves tags.
     assert "post-`v0.27.0`" in tutorial
     assert "On the `v0.27.0` tag installed in Act 1" in tutorial
 

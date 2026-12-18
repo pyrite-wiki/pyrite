@@ -379,15 +379,14 @@ pyrite sw claim fallback-signer-verification -k itsdangerous --assignee agent:de
 ```
 
 <!-- runner: expect-text Cannot transition from 'in_progress' to 'in_progress' -->
-<!-- runner: expect-text only accepted items can be claimed. -->
 
 ```text
-Error: Cannot transition from 'in_progress' to 'in_progress' by a claim; only accepted items can be claimed.
+Error: Cannot transition from 'in_progress' to 'in_progress'. Allowed: review, done, accepted
 ```
 
-> **Version note:** The output above is from `dev` (post-`v0.27.0`, #2364), where `claim_refusal` limits claims to `accepted` items. On the `v0.27.0` tag installed in Act 1, `can_transition` prints `Error: Cannot transition from 'in_progress' to 'in_progress'. Allowed: review, done, accepted` (also exit code `1`).
+> **Version note:** On the `v0.27.0` tag installed in Act 1, `can_transition` refuses the claim with the output above. On `dev` (post-`v0.27.0`, #2364), `claim_refusal` limits claims to `accepted` items, and the same command prints `Error: Cannot transition from 'in_progress' to 'in_progress' by a claim; only accepted items can be claimed.` instead. Both exit with code `1`.
 
-**Why this works ([`kb/design.md`](../../kb/design.md), Principle 8: *Each rule lives in one place*):** On `dev` (post-`v0.27.0`), `claim_refusal` rejects claims for items not in `accepted` before any write (on `v0.27.0`, `can_transition` checked state transitions), and `claim_entry` performs the atomic file claim under lock so concurrent agents cannot overwrite each other's claim.
+**Why this works ([`kb/design.md`](../../kb/design.md), Principle 8: *Each rule lives in one place*):** On `v0.27.0`, `can_transition` rejects the invalid state transition before any write (on `dev`, `claim_refusal` rejects claims for items not in `accepted`), and `claim_entry` performs the atomic file claim under lock so concurrent agents cannot overwrite each other's claim.
 
 ### 5. Log the session, validate, and submit for review
 
