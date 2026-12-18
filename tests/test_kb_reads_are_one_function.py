@@ -87,9 +87,9 @@ WHOLE_MODULES = frozenset(
 )
 
 DECIDED_INSIDE: dict[Site, Entry] = {
-    ("pyrite/schema/meta_ledger.py", "read_ledger"): (
+    ("pyrite/schema/meta_ledger.py", "open_ledger"): (
         {"KBFiles.read_bytes": 1},
-        "a ledger's records reach a caller under kb_meta (#2569): KBFiles.read_bytes within .kb/meta, a link out or a second hard link refused",
+        "a ledger's records reach a caller under kb_meta (#2569): KBFiles.read_bytes within .kb/meta, a link out or a second hard link refused; looked up by its one name, never by a listing",
     ),
     ("pyrite/services/git_service.py", "GitService._kb_commit_candidates"): (
         {"KBFiles.resolved": 1, "path.is_symlink": 1, "os.path.lexists": 1},
@@ -367,7 +367,7 @@ DECIDED_INSIDE: dict[Site, Entry] = {
 SAME_ANSWER: dict[Site, Entry] = {
     ("pyrite/schema/meta_ledger.py", "ledger_names_in"): (
         {"path.is_dir": 1, "os.listdir": 1},
-        "the names under .kb/meta/, resolved and kept only inside the root: each ledger is then read by read_ledger (KBFiles), whose answer, a link out refused, is the same either way",
+        "the names under .kb/meta/, resolved and kept only inside the root: each ledger is then read by open_ledger (KBFiles), whose answer, a link out refused, is the same either way",
     ),
     ("pyrite/config.py", "KBConfig._kb_yaml_stamp"): (
         {"os.stat": 1},

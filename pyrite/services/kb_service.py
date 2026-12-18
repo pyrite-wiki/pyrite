@@ -4378,8 +4378,11 @@ class KBService:
         return rows
 
     def _declares_split_verified(self, kb_name: str, entry_type: str) -> bool:
-        kb_config = self.config.get_kb(kb_name)
-        if kb_config is None:
+        try:
+            # The row's KB was resolved by the caller; this only finds its
+            # config (no folder check: the rows are the index's).
+            kb_config = self.config.require_kb(kb_name, require_folder=False)
+        except (KBNotFoundError, ValidationError):
             return False
         try:
             spec = meta_spec_for(kb_config.kb_schema, entry_type)
