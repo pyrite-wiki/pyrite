@@ -1,0 +1,154 @@
+{
+  "about": "ADR-0055 3.2 value_hash seed vectors (#2568). Each case is one list item, read as YAML 1.2 core; `canonical` is its RFC 8785 JCS text with the field's closed split-list keys left out, and `value_hash` is sha256 over its UTF-8 bytes. An `error` case has no canonical JSON and cannot carry split meta.",
+  "cases": [
+    {
+      "name": "int-leading-zero",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: 012\n",
+      "canonical": "{\"id\":\"k1\",\"value\":12}",
+      "value_hash": "sha256:1c40850f3638512063b07510a2e39e4a9f8d31ddd1c102c3f53a5cf07e48ebcb"
+    },
+    {
+      "name": "int-octal-hex",
+      "field": "claims",
+      "yaml": "id: k1\na: 0o7\nb: 0x1F\n",
+      "canonical": "{\"a\":7,\"b\":31,\"id\":\"k1\"}",
+      "value_hash": "sha256:907e528faf59b3fbb4f103c2191790954d925d7bad789f7b9529bc9ff5285e6c"
+    },
+    {
+      "name": "float-exponent",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: 1e3\n",
+      "canonical": "{\"id\":\"k1\",\"value\":1000}",
+      "value_hash": "sha256:c67145f608a21c5d5110427dd4e73c3a3e75702b584db954b9d09c9d2b7624c1"
+    },
+    {
+      "name": "float-integral",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: 1.0\n",
+      "canonical": "{\"id\":\"k1\",\"value\":1}",
+      "value_hash": "sha256:bd9153a9d559bcdc20efe36670820d7284903c5a500b32f90845d102c12e5ea6"
+    },
+    {
+      "name": "float-negative-zero",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: -0.0\n",
+      "canonical": "{\"id\":\"k1\",\"value\":0}",
+      "value_hash": "sha256:aa19c08a5a1ce7cafb8958e3446e40b87c9780273534014e79c8344551dc4e96"
+    },
+    {
+      "name": "float-fraction",
+      "field": "claims",
+      "yaml": "id: k1\na: 0.1\nb: 1.5e-7\nc: 1e21\n",
+      "canonical": "{\"a\":0.1,\"b\":1.5e-7,\"c\":1e+21,\"id\":\"k1\"}",
+      "value_hash": "sha256:bf9318ccaf99c38e333dcdc6585f911141aece8fe4ad65b7c22e8415d29dd27a"
+    },
+    {
+      "name": "yes-is-a-string",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: yes\n",
+      "canonical": "{\"id\":\"k1\",\"value\":\"yes\"}",
+      "value_hash": "sha256:46fd0ae29e7941525733e606dd7d199dcdea8ba182df634f0fa68fa7a6065b95"
+    },
+    {
+      "name": "booleans-and-null",
+      "field": "claims",
+      "yaml": "id: k1\na: true\nb: false\nc: ~\nd:\n",
+      "canonical": "{\"a\":true,\"b\":false,\"c\":null,\"d\":null,\"id\":\"k1\"}",
+      "value_hash": "sha256:c85df6252c1166dd53a42be62d52a264a5fe3e1bdfb1dfaa80416c30a7260e92"
+    },
+    {
+      "name": "date",
+      "field": "claims",
+      "yaml": "id: k1\nwhen: 2026-12-01\n",
+      "canonical": "{\"id\":\"k1\",\"when\":\"2026-12-01\"}",
+      "value_hash": "sha256:a80f8c11c3fa6c08a792ea0c98edd794d4c600a63bf65a5200eef87146bbdf59"
+    },
+    {
+      "name": "quoted-date-hashes-as-the-date",
+      "field": "claims",
+      "yaml": "id: k1\nwhen: \"2026-12-01\"\n",
+      "canonical": "{\"id\":\"k1\",\"when\":\"2026-12-01\"}",
+      "value_hash": "sha256:a80f8c11c3fa6c08a792ea0c98edd794d4c600a63bf65a5200eef87146bbdf59"
+    },
+    {
+      "name": "datetime-with-offset-is-utc",
+      "field": "claims",
+      "yaml": "id: k1\nat: 2026-12-01T10:00:00.500+02:00\n",
+      "canonical": "{\"at\":\"2026-12-01T08:00:00.5Z\",\"id\":\"k1\"}",
+      "value_hash": "sha256:0d5d70ad5865deb1ae2632923864ee22ba3206a6963a035081fb04957761ba87"
+    },
+    {
+      "name": "utf16-key-order",
+      "field": "claims",
+      "yaml": "id: k1\n\"\\uE000\": a\n\"\\U0001F600\": b\n",
+      "canonical": "{\"id\":\"k1\",\"😀\":\"b\",\"\":\"a\"}",
+      "value_hash": "sha256:a939fc2055e3150003ea6af254f36e6315bb1cc89a5eed26d5732370175d7b55"
+    },
+    {
+      "name": "string-escapes",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: \"a\\\"b\\\\c\\nd\\u0001\"\n",
+      "canonical": "{\"id\":\"k1\",\"value\":\"a\\\"b\\\\c\\nd\\u0001\"}",
+      "value_hash": "sha256:66e0bc9fa841c90b09bca2d15d1de833cb387aba3d5baffe81b86750411b104a"
+    },
+    {
+      "name": "nested",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: {z: [1, two], a: null}\n",
+      "canonical": "{\"id\":\"k1\",\"value\":{\"a\":null,\"z\":[1,\"two\"]}}",
+      "value_hash": "sha256:f5313f99b9b73b401b7b5b82c29dc8b5351d07343d28d464dbad9b3a0de86384"
+    },
+    {
+      "name": "claim-split-keys-left-out",
+      "field": "claims",
+      "yaml": "id: k1\ntype: number\nvalue: \"7\"\noutcome: verified\nchecked: \"2026-12-01\"\nread: true\nfound_by: a\nverified_by: b\n",
+      "canonical": "{\"id\":\"k1\",\"type\":\"number\",\"value\":\"7\"}",
+      "value_hash": "sha256:d204ceaf2ffe911adefa42134d77db05a861cfbedc8ba9d79b6ba1477d39ae3a"
+    },
+    {
+      "name": "claim-without-split-keys",
+      "field": "claims",
+      "yaml": "id: k1\ntype: number\nvalue: \"7\"\n",
+      "canonical": "{\"id\":\"k1\",\"type\":\"number\",\"value\":\"7\"}",
+      "value_hash": "sha256:d204ceaf2ffe911adefa42134d77db05a861cfbedc8ba9d79b6ba1477d39ae3a"
+    },
+    {
+      "name": "source-split-keys-left-out",
+      "field": "sources",
+      "yaml": "url: https://example.org/a\ntitle: A\nverified: true\nverified_date: 2026-12-01\nverified_by: b\narchive_url: https://archive.example/a\nconfidence: high\n",
+      "canonical": "{\"title\":\"A\",\"url\":\"https://example.org/a\"}",
+      "value_hash": "sha256:8ea30ffe3561e26b7a39e861b311858a9163ec40c823b5209e28be1d4d176de2"
+    },
+    {
+      "name": "refused-inf",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: .inf\n",
+      "error": "non_finite"
+    },
+    {
+      "name": "refused-nan",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: .nan\n",
+      "error": "non_finite"
+    },
+    {
+      "name": "refused-big-int",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: 9007199254740992\n",
+      "error": "integer_out_of_range"
+    },
+    {
+      "name": "refused-naive-datetime",
+      "field": "claims",
+      "yaml": "id: k1\nat: 2026-12-01T10:00:00\n",
+      "error": "datetime_without_offset"
+    },
+    {
+      "name": "refused-non-string-key",
+      "field": "claims",
+      "yaml": "id: k1\nvalue: {1: x}\n",
+      "error": "non_string_key"
+    }
+  ]
+}

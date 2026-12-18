@@ -1,0 +1,25 @@
+{
+  "never_meta": [
+    "id",
+    "type",
+    "title",
+    "body",
+    "links",
+    "tags",
+    "date",
+    "status",
+    "summary",
+    "sources",
+    "claims",
+    "corrections",
+    "aliases",
+    "assignee",
+    "assigned_at",
+    "lifecycle",
+    "_schema_version"
+  ],
+  "split_lists": {
+    "sources": ["verified", "verified_date", "verified_by", "archive_url", "confidence"],
+    "claims": ["outcome", "checked", "read", "found_by", "verified_by"]
+  }
+}

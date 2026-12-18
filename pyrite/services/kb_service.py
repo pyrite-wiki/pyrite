@@ -59,6 +59,7 @@ from ..plugins.context import PluginContext
 from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.field_aliases import DERIVED_KEY
+from ..schema.meta_fields import MetaSpec, meta_spec_for
 from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..schema.validators import metadata_shape_warning
@@ -108,6 +109,7 @@ from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
 from .hook_runner import HookRunner
 from .importance_reading import attach_importance_warnings, refused_importance_message
+from .meta_reads import OMITTED_KEY
 from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
 
@@ -2496,6 +2498,12 @@ class KBService:
             return frozenset()
         return self._field_sets(entry_type, kb_config)[0]
 
+    def _meta_spec(self, kb_name: str, entry_type: str) -> MetaSpec | None:
+        """The type's effective ``meta_fields`` (#2568), or ``None``: not
+        opted in, today's behaviour on every path (ADR-0055 decision 29)."""
+        kb_config = self.config.get_kb(kb_name)
+        return meta_spec_for(kb_config.kb_schema if kb_config else None, entry_type)
+
     def split_echoed_update(
         self, entry_id: str, kb_name: str, fields: dict[str, Any]
     ) -> tuple[dict[str, Any], list[str], list[str]]:
@@ -2554,6 +2562,12 @@ class KBService:
             else _MANAGED_FIELDS
         )
         not_written = managed | _TIMESTAMP_FIELDS | _INDEX_ONLY_KEYS
+        if entry_type and self._meta_spec(kb_name, entry_type) is not None:
+            # A bounded read's `omitted` (#2568) is read transport: on a type
+            # that declares meta_fields it is set aside like `derived`. On
+            # every other type the key is what it was, a custom field
+            # (ADR-0055 recorded decision 29).
+            not_written = not_written | {OMITTED_KEY}
         reading = row if row and not _READ_RESULT_MARKERS.isdisjoint(fields) else {}
         updates: dict[str, Any] = {}
         ignored: list[str] = []
