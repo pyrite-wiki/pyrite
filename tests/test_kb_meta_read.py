@@ -90,6 +90,8 @@ SURFACE_VECTORS = [
     "merge-after-boundary",
     "entry-records",
     "file-carries-the-sub-key",
+    "non-judging-kinds-are-history",
+    "file-null-sub-key-is-no-value",
 ]
 
 
@@ -345,6 +347,144 @@ def test_two_entries_whose_ledger_names_fold_equal_read_neither_ledger(tmp_path)
     assert ledger["read"] is False and ledger["reason"] == "shared_by_case"
     assert ledger["with"] == ["River-Survey"]
     assert "River-Survey" in health.stdout and "river-survey" in health.stdout
+
+
+@pytest.mark.parametrize("on_disk", ["river-survey", "River-Survey"])
+def test_one_ledger_file_for_two_ids_that_differ_by_case_attaches_to_neither(tmp_path, on_disk):
+    """ADR-0055 3.2, decided from the LIVE ids, not from the names on disk.
+
+    A case-insensitive disk (the macOS default) holds one file for
+    ``River-Survey.jsonl`` and ``river-survey.jsonl``. That disk is simulated
+    here on any host: two live entries whose ids differ only in case, and one
+    ledger file on disk. Its records were written for neither entry in
+    particular, so every read of either entry attaches none of them, and the
+    index's ``verified`` column takes none of them either, whichever of the
+    two ids an index pass writes first (``River-Survey`` sorts first)."""
+    vector = _vector("source-attaches-by-url-and-hash")
+    kb = _kb(tmp_path, vector)  # writes river-survey.md and river-survey.jsonl
+    upper = vector["input"]["entry"].replace("id: river-survey", "id: River-Survey")
+    (kb / "river-survey-upper.md").write_text(upper)
+    meta = kb / ".kb" / "meta"
+    (meta / "river-survey.jsonl").rename(meta / f"{on_disk}.jsonl")
+    assert os.listdir(meta) == [f"{on_disk}.jsonl"]
+    world = _world(tmp_path, kb)
+    try:
+        sync = world.cli("index", "sync", "-k", "kb", "--no-embed")
+        assert sync.exit_code == 0, sync.output
+        reads = {eid: _reads(world, eid) for eid in ("river-survey", "River-Survey")}
+        # The index's `verified` column (QA, counts): neither entry's.
+        column = world.db.execute_sql(
+            "SELECT entry_id, verified FROM source WHERE kb_name = 'kb' ORDER BY entry_id, id"
+        )
+    finally:
+        world.close()
+    for entry_id, other in (("river-survey", "River-Survey"), ("River-Survey", "river-survey")):
+        for surface, read in reads[entry_id].items():
+            where = f"{entry_id} on {surface}"
+            assert read["kb_meta"]["ledger"] == {
+                "name": f"{entry_id}.jsonl",
+                "read": False,
+                "reason": "shared_by_case",
+                "with": [other],
+            }, where
+            assert read["kb_meta"]["fields"] == {}, where
+            assert read["kb_meta"]["records"] == [], where
+            # Unknown, never the other entry's value.
+            assert "sources[0].verified" in read["kb_meta"]["unknown"], where
+    assert sorted((r["entry_id"], r["verified"]) for r in column) == sorted(
+        (eid, None) for eid in ("River-Survey", "river-survey") for _ in range(3)
+    )
+
+
+def test_reads_and_index_passes_never_list_kb_meta(tmp_path, monkeypatch):
+    """A read looks its one ledger up by name, and an index pass builds the
+    live ids once, not once per entry: neither lists ``.kb/meta/`` (O(entries
+    x ledgers) on a large KB). ``index health``, a report over every file,
+    is the one reader that lists it."""
+    from pyrite.schema import meta_ledger
+
+    vector = _vector("source-attaches-by-url-and-hash")
+    kb = _kb(tmp_path, vector)
+    for n in range(3):
+        twin = vector["input"]["entry"].replace("id: river-survey", f"id: river-survey-{n}")
+        (kb / f"river-survey-{n}.md").write_text(twin)
+    world = _world(tmp_path, kb)
+
+    def no_listing(*_a, **_k):
+        raise AssertionError("listed .kb/meta/")
+
+    built: list[int] = []
+    real_init = meta_ledger.LiveIds.__init__
+
+    def counting_init(self, ids):
+        built.append(1)
+        real_init(self, ids)
+
+    monkeypatch.setattr(meta_ledger, "ledger_names_in", no_listing)
+    monkeypatch.setattr(meta_ledger.LiveIds, "__init__", counting_init)
+    try:
+        result = world.cli("index", "build", "-k", "kb", "--no-embed")
+        assert result.exit_code == 0, result.output
+        assert built == [1], "one LiveIds for the pass, not one per entry"
+        read = json.loads(world.cli("get", "river-survey", "-k", "kb", "--format", "json").stdout)
+    finally:
+        world.close()
+    assert _as_vector(read["kb_meta"]) == vector["expected"]
+
+
+def _batch_reads(world, entry_id: str) -> dict[str, list[dict]]:
+    pair = {"entry_id": entry_id, "kb_name": "kb"}
+    mcp = world.mcp()._dispatch_tool("kb_batch_read", {"entries": [pair]})
+    rest = world.client.post("/api/entries/batch", json={"entries": [pair]})
+    assert rest.status_code == 200, rest.text
+    cli = world.cli("batch-read", f"kb:{entry_id}", "--format", "json")
+    assert cli.exit_code == 0, cli.output
+    return {
+        "mcp": mcp["entries"],
+        "rest": rest.json()["entries"],
+        "cli": json.loads(cli.stdout)["entries"],
+    }
+
+
+def _batch_content(rows: list[dict]) -> list[dict]:
+    drop = ("indexed_at", "created_at", "updated_at", "file_path")
+    return [{k: v for k, v in row.items() if k not in drop} for row in rows]
+
+
+@pytest.mark.parametrize("file_says", [None, True])
+def test_a_batch_read_never_carries_the_ledgers_verified_in_sources(tmp_path, file_says):
+    """ADR-0055 3.6: ``sources`` is never meta, so a content answer does not
+    change when ``.kb/meta/`` is deleted. The index's column holds the rebuilt
+    ``verified`` (3a.4), and a batch read's rows come from the index, so on a
+    type that declares ``sources[].verified`` split the batch leaves
+    ``verified`` out of every source, the file's own included: the single read
+    gives the file's under ``sources`` and the ledger's under ``kb_meta``."""
+    vector = _vector("source-attaches-by-url-and-hash")
+    kb = _kb(tmp_path, vector)
+    if file_says is not None:
+        # The file's own `verified` on the third source: still left out.
+        page = kb / "river-survey.md"
+        text = page.read_text()
+        assert "  - title: Notebook\n" in text
+        page.write_text(
+            text.replace("  - title: Notebook\n", "  - title: Notebook\n    verified: true\n")
+        )
+    world = _world(tmp_path, kb)
+    try:
+        assert world.cli("index", "sync", "-k", "kb", "--no-embed").exit_code == 0
+        with_meta = _batch_reads(world, "river-survey")
+        import shutil
+
+        shutil.rmtree(kb / ".kb")
+        assert world.cli("index", "sync", "-k", "kb", "--no-embed").exit_code == 0
+        without_meta = _batch_reads(world, "river-survey")
+    finally:
+        world.close()
+    for surface in ("mcp", "rest", "cli"):
+        rows = with_meta[surface]
+        assert len(rows) == 1 and len(rows[0]["sources"]) == 3, surface
+        assert [s.get("verified", "absent") for s in rows[0]["sources"]] == ["absent"] * 3, surface
+        assert _batch_content(rows) == _batch_content(without_meta[surface]), surface
 
 
 def test_a_kb_that_has_not_opted_in_has_no_kb_meta_key(tmp_path):

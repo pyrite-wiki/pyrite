@@ -62,7 +62,7 @@ from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.field_aliases import DERIVED_KEY
 from ..schema.meta_fields import MetaSpec, meta_spec_for
-from ..schema.meta_ledger import read_kb_meta
+from ..schema.meta_ledger import LiveIds, read_kb_meta
 from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..schema.validators import metadata_shape_warning
@@ -1638,7 +1638,11 @@ class KBService:
                 kb_config.path,
                 kb_config.kb_schema,
                 entry,
-                live_entry=lambda other: self.db.get_entry(other, kb_name) is not None,
+                # The KB's live ids, the index's: "shared by case" is decided
+                # from them, never from the names on disk (ADR-0055 3.2).
+                live_ids=lambda: LiveIds(
+                    row["id"] for row in self.db.get_entries_for_indexing(kb_name)
+                ),
             )
             if kb_meta is not None:
                 result[KB_META_KEY] = kb_meta
@@ -4330,7 +4334,7 @@ class KBService:
         (#1854, #777). Callers that do not pass ``unreadable`` keep the
         existing index-only behaviour.
         """
-        rows = self.db.get_entries(ids)
+        rows = self._without_split_verified(self.db.get_entries(ids))
         if unreadable is not None:
             found = {(r["id"], r["kb_name"]) for r in rows}
             seen_missing: set[tuple[str, str]] = set()
@@ -4346,6 +4350,44 @@ class KBService:
             # Read against the stored location, before it is shaped for the caller.
             rows = attach_importance_warnings(self.db, rows)
         return self._located_rows(rows)
+
+    def _without_split_verified(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """``rows`` with ``verified`` left out of each source, on every row
+        whose KB declares ``sources[].verified`` split for its type (#2569).
+
+        The index's ``verified`` column holds the rebuilt value, the ledger's
+        where the file has none (ADR-0055 3a.4), so that QA and counts see
+        it. A row read from it would carry the ledger's value inside
+        ``sources``, which is never meta, and the content answer would change
+        when ``.kb/meta/`` is deleted (3.6). A batch read cannot tell the
+        file's value from the ledger's, so on such a type it gives neither:
+        the single read gives the file's under ``sources`` and the ledger's
+        under ``kb_meta``. Every other row is returned as it was."""
+        split: dict[tuple[str, str], bool] = {}
+        for row in rows:
+            if not row.get("sources"):
+                continue
+            key = (row.get("kb_name") or "", row.get("entry_type") or "")
+            if key not in split:
+                split[key] = self._declares_split_verified(*key)
+            if split[key]:
+                row["sources"] = [
+                    {k: v for k, v in source.items() if k != "verified"}
+                    for source in row["sources"]
+                ]
+        return rows
+
+    def _declares_split_verified(self, kb_name: str, entry_type: str) -> bool:
+        kb_config = self.config.get_kb(kb_name)
+        if kb_config is None:
+            return False
+        try:
+            spec = meta_spec_for(kb_config.kb_schema, entry_type)
+        except (KBUnreadableError, KBFileOutsideRootError):
+            # A kb.yaml that does not load: no split declared, as the index
+            # stored the sources (`IndexManager._split_verified_schema`).
+            return False
+        return spec is not None and "verified" in spec.item_subkeys.get("sources", ())
 
     def _unreadable_batch_item(self, entry_id: str, kb_name: str) -> dict[str, str] | None:
         """Report a missing batch-read id as unreadable when its file exists

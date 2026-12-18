@@ -36,6 +36,7 @@ import os
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,7 @@ from .meta_fields import (
     canonical_json,
     meta_fields_summary,
     meta_spec_for,
+    value_hash,
 )
 
 #: The key a single-entry read carries the rebuilt meta under, beside the
@@ -67,8 +69,12 @@ HASHED_PREFIX_CHARS = 96
 _FNV_OFFSET = 0x6C62272E07BB014262B821756295C58D
 _FNV_PRIME = 0x0000000001000000000000000000013B
 _MASK = (1 << 128) - 1
-#: A hashed name's tail. Hex digits in either case: a direct name never
-#: looks like a hashed one, even folded (ADR-0055 3.2).
+#: A hashed name's tail: ``--h`` and 32 hex digits in either case (ADR-0055
+#: 3.2 says "32 hex digits"; ``docs/kb-format.md`` and the vector
+#: ``filename/direct-form-shaped-like-a-hash-upper`` say the same). A writer
+#: spells its own hash in lowercase; an id whose direct form ends in upper-case
+#: hex takes the hashed form too, so no direct name folds equal to a hashed
+#: one by its hex digits.
 _HASHED = re.compile(r"--h[0-9a-fA-F]{32}$")
 _PREFIX_KEEP = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -79,8 +85,6 @@ REQUIRED_KEYS = ("id", "ts", "author", "kind", "target", "note")
 JUDGING_KINDS = frozenset({"review", "verification", "challenge"})
 #: 3.2: left out of the entry's content hash.
 NOT_IN_ENTRY_HASH = frozenset({"status", "assignee", "assigned_at", "lifecycle", "_schema_version"})
-#: Keys of ``data`` that locate a record, never a sub-key's value.
-_DATA_LOCATORS = frozenset({"source_key", "source_index", "claim_index", "item_id", "value"})
 
 
 # --- the ledger's name ------------------------------------------------------------
@@ -155,10 +159,37 @@ def read_ledger_name(name: str) -> LedgerName:
     return LedgerName("direct", entry_id)
 
 
+@lru_cache(maxsize=65536)
 def ledger_key(entry_id: str) -> str:
     """What two ids are compared by for a shared ledger: the ledger name after
-    Unicode case folding (ADR-0055 3.2, "Ids that differ only in letter case")."""
+    Unicode case folding (ADR-0055 3.2, "Ids that differ only in letter case").
+    Cached: a read builds :class:`LiveIds` from every live id of its KB."""
     return ledger_name(entry_id).casefold()
+
+
+class LiveIds:
+    """The live ids of one KB, by ledger key: who shares a ledger by case.
+
+    ADR-0055 3.2 decides "shared by case" from the **live ids**, never from
+    the file names on disk. A case-insensitive disk (the macOS default) holds
+    one file for ``River-Survey.jsonl`` and ``river-survey.jsonl``, so the
+    listing cannot show the pair; the ids always do. Built once per index pass
+    (from the pass's winning ids), or once per single read (from the index)."""
+
+    def __init__(self, ids: Iterable[str]) -> None:
+        self._by_key: dict[str, list[str]] = {}
+        for entry_id in ids:
+            self._by_key.setdefault(ledger_key(entry_id), []).append(entry_id)
+
+    def sharing(self, entry_id: str) -> list[str]:
+        """The other live ids whose ledger name folds equal to ``entry_id``'s."""
+        return sorted(
+            {other for other in self._by_key.get(ledger_key(entry_id), ()) if other != entry_id}
+        )
+
+    def shared(self) -> list[list[str]]:
+        """Every group of two or more live ids that share a ledger by case."""
+        return sorted(sorted(ids) for ids in self._by_key.values() if len(set(ids)) > 1)
 
 
 # --- the lines ----------------------------------------------------------------------
@@ -237,16 +268,13 @@ def field_hash(name: str, value: Any) -> str:
     return _hash_text(value)
 
 
-def item_hash(name: str, item: Any) -> str:
-    """The ``value_hash`` of one item of the list field ``name`` (3.2)."""
-    return _hash_text(_without(item, SPLIT_LISTS.get(name, ())))
-
-
-def entry_content_hash(fields: Mapping[str, Any], body: str, never_meta: Iterable[str] = ()) -> str:
+def entry_content_hash(fields: Mapping[str, Any], body: str) -> str:
     """The entry's content hash (3.2): ``{"body", "fields"}``, the fields the
-    never-meta keys (and a plugin's additions) less status, assignee,
-    assigned_at, lifecycle and _schema_version, split keys out of each item."""
-    keep = (set(NEVER_META) | set(never_meta)) - NOT_IN_ENTRY_HASH - {"body"}
+    never-meta keys less status, assignee, assigned_at, lifecycle and
+    _schema_version, split keys out of each item. ADR-0055 3.2 also keeps a
+    plugin's never-meta additions (3a.2); no plugin can declare one yet, and
+    when one can, its keys join ``keep`` here."""
+    keep = set(NEVER_META) - NOT_IN_ENTRY_HASH - {"body"}
     kept: dict[str, Any] = {}
     for key, value in fields.items():
         if key in keep:
@@ -326,19 +354,29 @@ def empty_meta(ledger: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def unknown_paths(fields: Mapping[str, Any], spec: MetaSpec) -> list[str]:
-    """The declared split sub-keys the file gives no value (each a path)."""
+    """The declared split sub-keys the file gives no value (each a path).
+
+    A sub-key written as null (``verified: ~``) gives no value: YAML's null is
+    "nothing here", and 3a.12 clears a check by sending it as null. It reads
+    as unknown unless an attached record gives a value (3a.4)."""
     out: list[str] = []
     for name, subs in spec.item_subkeys.items():
         value = fields.get(name)
         if isinstance(value, list):
             for i, item in enumerate(value):
                 if isinstance(item, Mapping):
-                    out += [f"{name}[{i}].{s}" for s in subs if s not in item]
+                    out += [f"{name}[{i}].{s}" for s in subs if not file_gives(item, s)]
     for name, subs in spec.map_subkeys.items():
         value = fields.get(name)
         if isinstance(value, Mapping):
-            out += [f"{name}.{s}" for s in subs if s not in value]
+            out += [f"{name}.{s}" for s in subs if not file_gives(value, s)]
     return out
+
+
+def file_gives(item: Any, sub: str) -> bool:
+    """Whether the file's ``item`` gives the sub-key ``sub`` a value: it
+    carries the key, not as null (ADR-0055 3a.4, 3a.6)."""
+    return isinstance(item, Mapping) and item.get(sub) is not None
 
 
 def rebuild(
@@ -349,7 +387,6 @@ def rebuild(
     *,
     ledger: Mapping[str, Any],
     skipped: list[dict[str, Any]] | None = None,
-    never_meta: Iterable[str] = (),
 ) -> dict[str, Any]:
     """The entry's rebuilt meta: the ``kb_meta`` of its read.
 
@@ -365,18 +402,24 @@ def rebuild(
     - a record whose ``data.source_key`` names a field with declared item
       sub-keys, with ``value_hash`` and the item's key, attaches to the one
       item with that key and that hash; its ``data`` gives that item's
-      declared sub-keys, a later line winning. Key matched but no hash:
-      ``stale``. No item with the key: ``orphaned``. Two items equal in key
-      and hash: ``duplicates``, attached to neither. A sub-key the file item
-      carries is the file's, and named under ``both``;
+      declared sub-keys, a later line winning. No ``value_hash``: ``history``.
+      Key matched but no item with that hash: ``stale``. No item with the
+      key: ``orphaned``. Two items equal in key and hash: ``duplicates``,
+      attached to neither. A sub-key the file item gives a value (not null,
+      :func:`file_gives`) is the file's, and named under ``both``;
     - a record about a declared mapping sub-key attaches when its
       ``value_hash`` is the mapping's;
     - a record whose ``data.source_key`` names a field this type does not
       declare is ``history``: a declaration taken back reads none of its values;
-    - every other record after the boundary is about the entry or a field:
-      ``current`` when its ``value_hash`` is the content's (the entry's
-      content hash, or the field's hash), ``stale`` when it differs, and
-      ``history`` when it has none (never presented as a verdict).
+    - every other record after the boundary is about the entry or a field.
+      About a field (``target: field:<name>``): ``current`` when its
+      ``value_hash`` is the field's hash, ``stale`` when it differs. About
+      the entry: only a judging kind (``review``, ``verification``,
+      ``challenge``: :data:`JUDGING_KINDS`) is ``current`` or ``stale``, by
+      the entry's content hash; any other kind (``work_log``, ``comment``,
+      ``sweep``, ...) records what happened, not a judgement of content, and
+      is ``history`` whatever it carries (3a.4, "Entry-level records"). A
+      record with no ``value_hash`` is ``history`` (never a verdict).
     """
     out = empty_meta(ledger)
     out["skipped"] = list(skipped or [])
@@ -391,7 +434,7 @@ def rebuild(
         value = fields.get(name)
         if isinstance(value, list):
             item_index[name] = [
-                (item_key(name, item), _safe(item_hash, name, item)) for item in value
+                (item_key(name, item), _safe(value_hash, name, item)) for item in value
             ]
             rebuilt_items[name] = [{} for _ in value]
     content_hash: str | None = None
@@ -444,7 +487,7 @@ def rebuild(
             for sub in spec.item_subkeys[source_key]:
                 if sub not in data:
                     continue
-                if isinstance(file_item, Mapping) and sub in file_item:
+                if file_gives(file_item, sub):
                     path = f"{source_key}[{index}].{sub}"
                     if path not in both:
                         both.append(path)
@@ -464,7 +507,7 @@ def rebuild(
             for sub in spec.map_subkeys[source_key]:
                 if sub not in data:
                     continue
-                if sub in mapping:
+                if file_gives(mapping, sub):
                     path = f"{source_key}.{sub}"
                     if path not in both:
                         both.append(path)
@@ -477,16 +520,17 @@ def rebuild(
             out["records"].append(_summary(record, "history"))
             continue
         # About the entry, or a field as a whole.
-        if not has_hash:
+        target = record["target"]
+        about_a_field = target.startswith("field:")
+        if not has_hash or (not about_a_field and record["kind"] not in JUDGING_KINDS):
             out["records"].append(_summary(record, "history"))
             continue
-        target = record["target"]
-        if target.startswith("field:"):
+        if about_a_field:
             name = target[len("field:") :]
             current = name in fields and _safe(field_hash, name, fields[name])
         else:
             if content_hash is None:
-                content_hash = _safe(entry_content_hash, fields, body, never_meta) or ""
+                content_hash = _safe(entry_content_hash, fields, body) or ""
             current = content_hash
         if current and current == record["value_hash"]:
             out["records"].append(_summary(record, "current"))
@@ -542,24 +586,39 @@ def ledger_dir(kb_root: Path) -> Path:
     return kb_root.joinpath(*META_DIR)
 
 
-def read_ledger(kb_root: Path, name: str) -> str | None:
-    """The text of the ledger ``name``, read through ``KBFiles`` (principle 7,
-    ADR-0052): only where it resolves inside ``.kb/meta/`` of this KB, never
-    through a link out or a file with another hard link, since its records
-    reach a network caller under ``kb_meta``. None when it is absent, cannot
-    be read that way, or is not UTF-8."""
+def open_ledger(kb_root: Path, name: str) -> tuple[str, str | None]:
+    """``("read", text)``, ``("absent", None)`` or ``("unreadable", None)``
+    for the ledger ``name``, looked up by its name: one open, never a listing
+    of ``.kb/meta/``. Read through ``KBFiles`` (principle 7, ADR-0052): only
+    where it resolves inside ``.kb/meta/`` of this KB, never through a link
+    out or a file with another hard link, since its records reach a network
+    caller under ``kb_meta``. Unreadable: it cannot be read that way, or is
+    not UTF-8.
+
+    On a case-insensitive disk the name opens whichever file the disk folds
+    it to. That cannot attach one live entry's records to another: two live
+    ids whose names fold equal are refused before anything is opened
+    (:class:`LiveIds`, :func:`read_kb_meta`)."""
     from ..utils.kb_files import KBFileOutsideRootError, KBFiles
 
     try:
         data = KBFiles(kb_root).read_bytes(Path(*META_DIR, name), within="/".join(META_DIR))
+    except (FileNotFoundError, NotADirectoryError):
+        return "absent", None
     except (OSError, KBFileOutsideRootError):
-        return None
+        return "unreadable", None
     if data is None:
-        return None
+        return "absent", None
     try:
-        return data.decode("utf-8")
+        return "read", data.decode("utf-8")
     except UnicodeDecodeError:
-        return None
+        return "unreadable", None
+
+
+def read_ledger(kb_root: Path, name: str) -> str | None:
+    """The text of the ledger ``name`` (:func:`open_ledger`), None when it is
+    absent or unreadable."""
+    return open_ledger(kb_root, name)[1]
 
 
 def ledger_names_in(kb_root: Path) -> list[str] | None:
@@ -637,16 +696,12 @@ def kb_meta_health(
             }
         )
         return rows
-    by_key: dict[str, list[str]] = {}
-    for entry_id in entries:
-        by_key.setdefault(ledger_key(entry_id), []).append(entry_id)
-    shared = {k: sorted(ids) for k, ids in by_key.items() if len(ids) > 1}
-    for ids in sorted(shared.values()):
+    live = LiveIds(entries)
+    for ids in live.shared():
         rows.append({"kb": kb_name, "finding": "ids_share_a_ledger_by_case", "ids": ids})
     if names is None:
         return rows
     by_name = {ledger_name(entry_id): entry_id for entry_id in entries}
-    shared_keys = set(shared)
     for name in present:
         read = read_ledger_name(name)
         if read.kind == "refused":
@@ -658,8 +713,8 @@ def kb_meta_health(
             if last is None or not is_boundary(last):
                 rows.append({"kb": kb_name, "finding": "ledger_without_entry", "name": name})
             continue
-        if name.casefold() in shared_keys:
-            continue
+        if live.sharing(owner):
+            continue  # reported above, and read for neither id
         entry = entries[owner]
         spec = meta_spec_for(kb_schema, entry.entry_type)
         if spec is None:
@@ -698,14 +753,20 @@ def read_kb_meta(
     kb_schema: Any,
     entry: Any,
     *,
-    live_entry: Callable[[str], bool],
+    live_ids: Callable[[], LiveIds],
 ) -> dict[str, Any] | None:
     """``kb_meta`` for ``entry``: its ledger read and rebuilt under its type's
     declaration, or None when the type has not opted in (decision 29: the
     read is today's). Never writes. Never refuses: an absent ledger, an
     unknown layout version, a ledger shared by case or one that cannot be
     read gives an empty rebuild whose ``ledger`` says why, and every declared
-    split sub-key the file lacks reads as ``unknown`` (3a.4)."""
+    split sub-key the file lacks reads as ``unknown`` (3a.4).
+
+    ``live_ids`` gives the KB's live ids (called only on an opted-in type).
+    "Shared by case" is decided from them, before any file is opened
+    (ADR-0055 3.2): on a case-insensitive disk two such ids have one file,
+    and on any disk neither reads it. The ledger is then looked up by its
+    name, never by listing ``.kb/meta/``."""
     spec = meta_spec_for(kb_schema, entry.entry_type)
     if spec is None:
         return None
@@ -721,24 +782,12 @@ def read_kb_meta(
             reason="unknown_meta_format_version",
             meta_format_version=kb_schema.meta_format_version,
         )
-    names = ledger_names_in(kb_root)
-    if names is None or name not in names:
-        return empty(reason="absent")
-    folded = name.casefold()
-    sharing = sorted(
-        decoded.entry_id
-        for other in names
-        if other != name
-        and other.casefold() == folded
-        and (decoded := read_ledger_name(other)).kind == "direct"
-        and decoded.entry_id is not None
-        and live_entry(decoded.entry_id)
-    )
+    sharing = live_ids().sharing(entry.id)
     if sharing:
         return empty(reason="shared_by_case", **{"with": sharing})
-    text = read_ledger(kb_root, name)
+    state, text = open_ledger(kb_root, name)
     if text is None:
-        return empty(reason="unreadable")
+        return empty(reason=state)
     records, skipped = parse_ledger(text)
     return rebuild(
         fields, body, spec, records, ledger={"name": name, "read": True}, skipped=skipped

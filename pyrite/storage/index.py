@@ -53,7 +53,7 @@ from ..schema.field_aliases import (
     split_derived,
 )
 from ..schema.meta_fields import meta_spec_for
-from ..schema.meta_ledger import read_kb_meta, verified_column
+from ..schema.meta_ledger import LiveIds, read_kb_meta, verified_column
 from ..utils.kb_files import (
     KB_YAML_REFUSALS,
     OUTSIDE_KB_REASON,
@@ -640,6 +640,8 @@ class IndexManager:
     def __init__(self, db: PyriteDB, config: PyriteConfig | None = None):
         self.db = db
         self.config = config or load_config()
+        #: ``{kb_name: LiveIds}`` while ``reconcile_kb`` writes that KB's rows.
+        self._pass_live_ids: dict[str, LiveIds] = {}
 
     def _link_kb(self, prefix: str | None, kb_name: str) -> str:
         """The KB a link's ``prefix:`` names, as the index stores it
@@ -725,12 +727,7 @@ class IndexManager:
             return out
         attached: list[Any] = []
         if rebuilt:
-            meta = read_kb_meta(
-                kb.path,
-                kb_schema,
-                entry,
-                live_entry=lambda other: self.db.get_entry(other, kb_name) is not None,
-            )
+            meta = read_kb_meta(kb.path, kb_schema, entry, live_ids=lambda: self._live_ids(kb_name))
             attached = ((meta or {}).get("fields") or {}).get("sources") or []
         for i, (shaped, source) in enumerate(zip(out, entry.sources, strict=True)):
             value = source.verified
@@ -738,6 +735,15 @@ class IndexManager:
                 value = attached[i].get("verified")
             shaped["verified"] = value
         return out
+
+    def _live_ids(self, kb_name: str) -> LiveIds:
+        """``kb_name``'s live ids: the reconcile pass's winners while a pass
+        writes that KB, else the index's rows (one query, per opted-in
+        entry with sources that is written outside a pass)."""
+        live = self._pass_live_ids.get(kb_name)
+        if live is not None:
+            return live
+        return LiveIds(row["id"] for row in self.db.get_entries_for_indexing(kb_name))
 
     def _entry_to_dict(
         self,
@@ -747,12 +753,16 @@ class IndexManager:
         *,
         stat: os.stat_result | None = None,
         content_hash: str | None = None,
+        rebuilt: bool = True,
     ) -> dict[str, Any]:
         """Convert an Entry to a dict for database storage.
 
         ``stat`` and ``content_hash`` are the reconcile's own reading of the
         file, taken before it parsed it; without them they are read here. The
         stat is what the next reconcile compares (``_file_changed``).
+        ``rebuilt=False``: the sources' ``verified`` is the file's own, the
+        ledger not read (a single read, which carries the ledger under
+        ``kb_meta``; ``_sources_with_split_verified``).
         """
         if stat is None:
             try:
@@ -779,7 +789,9 @@ class IndexManager:
             # finds the entry (#951).
             "tags": [_one_text(t) for t in entry.tags],
             "aliases": entry.aliases,
-            "sources": self._sources_with_split_verified(entry, kb_name, kb_config),
+            "sources": self._sources_with_split_verified(
+                entry, kb_name, kb_config, rebuilt=rebuilt
+            ),
             "links": [self._frontmatter_link(l.to_dict(), kb_name) for l in entry.links],
             "lifecycle": getattr(entry, "lifecycle", "active"),
             "created_at": entry.created_at.isoformat() if entry.created_at else None,
@@ -1166,7 +1178,11 @@ class IndexManager:
         """
         from ..utils.json_utils import SafeEncoder
 
-        data = self._entry_to_dict(entry, kb_name, file_path, content_hash=content_hash)
+        # The file's own sources: a read carries the ledger under `kb_meta`
+        # (#2569), so its sources never read the ledger.
+        data = self._entry_to_dict(
+            entry, kb_name, file_path, content_hash=content_hash, rebuilt=False
+        )
         row = row or {}
         # Stored as JSON (upsert_entry), so a read sees JSON's values: a date
         # becomes its ISO string, a tuple a list.
@@ -1231,9 +1247,7 @@ class IndexManager:
         kb_config = self.config.get_kb(kb_name)
         split_verified = self._split_verified_schema(entry, kb_config) is not None
         result["sources"] = _read_sources(
-            self._sources_with_split_verified(entry, kb_name, kb_config, rebuilt=False)
-            if split_verified
-            else data["sources"],
+            data["sources"],
             entry.id,
             kb_name,
             row,
@@ -1552,35 +1566,43 @@ class IndexManager:
 
         total = len(plan.winners)
         unwritable: set[str] = set()
-        for done, (entry_id, claim) in enumerate(sorted(plan.winners.items()), start=1):
-            if claim.entry is not None:
-                try:
-                    self._write_claim(
-                        kb_config.name, claim, indexed.get(entry_id), force, enrich, results
-                    )
-                except _DATABASE_FAULTS as e:
-                    # The database refused the write: a column the schema
-                    # lacks, a read-only or full disk, a lock. That is not the
-                    # file's fault, and filing it under "could not be parsed"
-                    # emptied the index and blamed every file, exit 0 (#1260).
-                    # Stop before the removal pass below, so the rows already
-                    # there are kept.
-                    raise _storage_error_for_write(e, claim.rel, self.db) from e
-                except Exception as e:
-                    # The file parsed but its row cannot be written (a
-                    # `title:` that is a YAML list, found on the pyrite KB).
-                    # It is reported like a file that cannot be read, and
-                    # holds no row: a row kept from before would be stale.
-                    logger.warning("Could not index %s", claim.path, exc_info=True)
-                    # First line only: a driver error carries the SQL and
-                    # every bound value, the file's body among them.
-                    error = (
-                        outside_text(e, already_logged=True).splitlines() or [type(e).__name__]
-                    )[0]
-                    results["malformed"].append({"path": str(claim.path), "error": error})
-                    unwritable.add(entry_id)
-            if progress_callback and done % 10 == 0 and done < total:
-                progress_callback(done, total)
+        # The pass's live ids, once (#2569): every opted-in entry's ledger
+        # read decides "shared by case" from them (ADR-0055 3.2), and the
+        # winners are what is live once the pass is done, whatever order
+        # the rows are written in.
+        self._pass_live_ids[kb_config.name] = LiveIds(plan.winners)
+        try:
+            for done, (entry_id, claim) in enumerate(sorted(plan.winners.items()), start=1):
+                if claim.entry is not None:
+                    try:
+                        self._write_claim(
+                            kb_config.name, claim, indexed.get(entry_id), force, enrich, results
+                        )
+                    except _DATABASE_FAULTS as e:
+                        # The database refused the write: a column the schema
+                        # lacks, a read-only or full disk, a lock. That is not the
+                        # file's fault, and filing it under "could not be parsed"
+                        # emptied the index and blamed every file, exit 0 (#1260).
+                        # Stop before the removal pass below, so the rows already
+                        # there are kept.
+                        raise _storage_error_for_write(e, claim.rel, self.db) from e
+                    except Exception as e:
+                        # The file parsed but its row cannot be written (a
+                        # `title:` that is a YAML list, found on the pyrite KB).
+                        # It is reported like a file that cannot be read, and
+                        # holds no row: a row kept from before would be stale.
+                        logger.warning("Could not index %s", claim.path, exc_info=True)
+                        # First line only: a driver error carries the SQL and
+                        # every bound value, the file's body among them.
+                        error = (
+                            outside_text(e, already_logged=True).splitlines() or [type(e).__name__]
+                        )[0]
+                        results["malformed"].append({"path": str(claim.path), "error": error})
+                        unwritable.add(entry_id)
+                if progress_callback and done % 10 == 0 and done < total:
+                    progress_callback(done, total)
+        finally:
+            self._pass_live_ids.pop(kb_config.name, None)
         if progress_callback:
             # Always once at the end, an empty KB included: the index worker
             # turns this into the job's `index_progress` event.
