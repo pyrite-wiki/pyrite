@@ -747,30 +747,32 @@ def init_kb(
     # so re-running `init -t software --agents-md` is an idempotent no-op or
     # populates AGENTS.md for an already-initialized software KB, #1903).
     if kb_yaml_path.exists():
-        from ..exceptions import PyriteError
-        from ..utils.yaml import read_kb_yaml
+        # Without --agents-md the file is not read, exactly as before #1903: a
+        # plain rerun answers `exists` with the CLI name, even over a kb.yaml
+        # that does not load.
+        effective_name = kb_name
+        if agents_md:
+            from ..exceptions import PyriteError
+            from ..utils.yaml import read_kb_yaml
 
-        try:
-            # The one reader of a kb.yaml (#1547): a file that does not load is
-            # KB_CONFIG_INVALID / KB_UNREADABLE, reported as init reports any error.
-            existing_yaml = read_kb_yaml(path)
-        except PyriteError as exc:
-            cli_error_from(exc, output_format)
-        raw_existing_name = existing_yaml.get("name")
-        effective_name = (
-            raw_existing_name.strip()
-            if isinstance(raw_existing_name, str) and raw_existing_name.strip()
-            else kb_name
-        )
-        if agents_md and not _is_software_kb_yaml(existing_yaml):
-            from ..utils.errors import cli_error
+            try:
+                # The one reader of a kb.yaml (#1547): a file that does not load is
+                # KB_CONFIG_INVALID / KB_UNREADABLE, reported as init reports any error.
+                existing_yaml = read_kb_yaml(path)
+            except PyriteError as exc:
+                cli_error_from(exc, output_format)
+            raw_existing_name = existing_yaml.get("name")
+            if isinstance(raw_existing_name, str) and raw_existing_name.strip():
+                effective_name = raw_existing_name.strip()
+            if not _is_software_kb_yaml(existing_yaml):
+                from ..utils.errors import cli_error
 
-            cli_error(
-                f"Existing KB '{effective_name}' is not a software KB; --agents-md is only "
-                "supported for software KBs.",
-                output_format,
-                error_code="VALIDATION_FAILED",
-            )
+                cli_error(
+                    f"Existing KB '{effective_name}' is not a software KB; --agents-md is only "
+                    "supported for software KBs.",
+                    output_format,
+                    error_code="VALIDATION_FAILED",
+                )
         result: dict[str, Any] = {
             "status": "exists",
             "name": effective_name,

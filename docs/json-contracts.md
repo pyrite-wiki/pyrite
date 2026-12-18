@@ -3480,3 +3480,6 @@ already holds `kb.yaml`, it returns `status: "exists"` with `name`, `path`, and
   (exit `3`, `PARTIAL_EXIT`; the KB itself is still created/registered). Also
   populated when re-running `init -t software --agents-md` against an existing
   `kb.yaml` (`status: "exists"`).
+  Under `--agents-md`, a rerun over a `kb.yaml` that does not load exits `1` with
+  that file's error code and writes no `AGENTS.md`; without the flag the
+  existing `kb.yaml` is not read.

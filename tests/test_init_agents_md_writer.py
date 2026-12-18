@@ -365,6 +365,27 @@ def test_init_agents_md_rerun_with_kb_yaml_that_does_not_load_reports_kb_config_
 
 
 @pytest.mark.cli
+@pytest.mark.parametrize("template", ["software", "empty"])
+def test_init_rerun_without_agents_md_ignores_kb_yaml_that_does_not_load(
+    cli_world, tmp_path, monkeypatch, template
+):
+    """With no new flag, a rerun over an existing kb.yaml never reads it (as on dev)."""
+    repo = tmp_path / f"rerun-plain-{template}"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    world = cli_world(kbs=[])
+    (repo / "kb").mkdir()
+    (repo / "kb" / "kb.yaml").write_text("- not\n- a mapping\n", encoding="utf-8")
+
+    res = world.cli("init", "-t", template, "-p", "kb", "--name", "cli-name", "--format", "json")
+    assert res.exit_code == 0, res.output
+    payload = json.loads(res.stdout)
+    assert payload["status"] == "exists"
+    assert payload["name"] == "cli-name"
+    assert not (repo / "AGENTS.md").exists()
+
+
+@pytest.mark.cli
 @pytest.mark.control(reason="default without --agents-md keeps 0.27 print-only behavior")
 def test_init_without_agents_md_flag_writes_nothing(cli_world, tmp_path, monkeypatch):
     repo = tmp_path / "no-flag"
