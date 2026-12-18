@@ -1,11 +1,15 @@
 """A KB that declares no `meta_fields` behaves exactly as today (#2568).
 
-ADR-0055 recorded decision 29, the opt-in invariant. This test drives get,
-update and list on the CLI, MCP and REST against a KB with no `meta_fields`
-(entries that carry `claims`, `sources` with `verified`, and a log field, the
-shapes the write-back rule touches on an opted-in KB) and compares every
-answer, and the file's bytes after every write, with a golden recorded by this
-same file on `dev` before #2568 (`origin/dev` at 8e3f3b89).
+ADR-0055 recorded decision 29, the opt-in invariant. This test drives every
+read the omission touches (get, list, recent, search, the resources, the
+prompts, `task_status`) and every write the write-back rule judges (a whole
+list, one item by path, a mapping, `remove`, `--unset 'sources[0]'` and the
+managed-sources refusal) on the CLI, MCP and REST against a KB with no
+`meta_fields` (entries that carry `claims`, `sources` with `verified`, a
+`review` mapping and a log field, the shapes the rule touches on an opted-in
+KB), and compares every answer, word for word, and the file's bytes after every
+write, with a golden recorded by this same file on `dev` before #2568
+(`origin/dev` at 8e3f3b89, the branch's base).
 
 Regenerate only on `dev` (never on a branch that changes the behaviour):
 `PYRITE_META_INVARIANT_REGENERATE=1 .venv/bin/pytest tests/test_meta_fields_invariant.py`.
@@ -55,8 +59,21 @@ sources:
   verified: true
 revision_log:
 - pass 1
+review:
+  score: 3
+  agent_note: looks right
 ---
 Body text.
+"""
+
+TASK = """\
+---
+id: t1
+type: task
+title: Task one
+status: open
+---
+Do it.
 """
 
 _ISO = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(\+00:00|Z)?")
@@ -82,6 +99,7 @@ def _run(tmp_path: Path) -> dict[str, Any]:
     kb.mkdir()
     (kb / "kb.yaml").write_text(KB_YAML)
     (kb / "c1.md").write_text(ENTRY)
+    (kb / "t1.md").write_text(TASK)
     world = build_world(tmp_path, kbs=[KBConfig(name="plain", path=kb)])
     out: dict[str, Any] = {}
     try:
@@ -107,6 +125,30 @@ def _run(tmp_path: Path) -> dict[str, Any]:
         out["cli list-entries"] = _cli(world, "list-entries", "-k", "plain")
         out["rest get"] = _rest(world.client.get("/api/entries/c1?kb=plain"))
         out["rest list"] = _rest(world.client.get("/api/entries?kb=plain"))
+        out["mcp kb_recent"] = server._dispatch_tool("kb_recent", {"kb_name": "plain"})
+        out["mcp kb_search"] = server._dispatch_tool(
+            "kb_search", {"query": "Claim", "kb_name": "plain"}
+        )
+        out["mcp kb_search body"] = server._dispatch_tool(
+            "kb_search", {"query": "Claim", "kb_name": "plain", "include_body": True}
+        )
+        out["cli search"] = _cli(world, "search", "Claim", "-k", "plain")
+        out["rest search"] = _rest(world.client.get("/api/search?q=Claim&kb=plain"))
+        for uri in (
+            "pyrite://entries/c1",
+            "pyrite://kbs/plain/entries/c1",
+            "pyrite://kbs/plain/entries",
+        ):
+            out[f"mcp resource {uri}"] = server._read_resource_checked(uri, readable_kbs=None)
+        out["mcp prompt summarize_entry"] = server._get_prompt_checked(
+            "summarize_entry", {"entry_id": "c1", "kb_name": "plain"}, readable_kbs=None
+        )
+        out["mcp prompt find_connections"] = server._get_prompt_checked(
+            "find_connections", {"entry_a": "c1", "entry_b": "t1"}, readable_kbs=None
+        )
+        out["mcp task_status"] = server._dispatch_tool(
+            "task_status", {"task_id": "t1", "kb_name": "plain"}
+        )
 
         # Writes, each from the same file.
         edited = [
@@ -203,6 +245,33 @@ def _run(tmp_path: Path) -> dict[str, Any]:
                 ),
             ),
         ]
+        item = {"id": "k1", "type": "number", "value": "8"}
+        review = {"score": 4}
+
+        def patch(field: str, op: str, value: Any = None) -> dict:
+            body = {"kb": "plain", "field": field, "op": op}
+            if op != "unset":
+                body["value"] = value
+            return _rest(world.client.patch("/api/entries/c1", json=body))
+
+        def mcp(**fields: Any) -> dict:
+            return server._dispatch_tool(
+                "kb_update", {"kb_name": "plain", "entry_id": "c1", **fields}
+            )
+
+        cases += [
+            ("mcp whole review", lambda: mcp(review=review)),
+            ("cli whole review", lambda: _cli(world, "update", "c1", "-k", "plain", "-f", "review=" + json.dumps(review))),
+            ("rest whole review", lambda: patch("review", "set", review)),
+            ("mcp item by path", lambda: mcp(**{"claims[0]": item})),
+            ("cli item by path", lambda: _cli(world, "update", "c1", "-k", "plain", "-f", "claims[0]=" + json.dumps(item))),
+            ("rest item by path", lambda: patch("claims[0]", "set", item)),
+            ("mcp unset sources[0]", lambda: mcp(unset=["sources[0]"])),
+            ("cli unset sources[0]", lambda: _cli(world, "update", "c1", "-k", "plain", "--unset", "sources[0]")),
+            ("rest unset sources[0]", lambda: patch("sources[0]", "unset")),
+            ("mcp set sources", lambda: mcp(sources=[])),
+            ("rest set sources", lambda: patch("sources", "set", [])),
+        ]  # fmt: skip
         for name, call in cases:
             reset()
             out[name] = {"answer": call(), "file": file()}
