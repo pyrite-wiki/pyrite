@@ -459,10 +459,13 @@ def test_a_row_with_no_file_path_is_returned_as_before(env, svc):
     ids=["bad_yaml", "unterminated", "not_utf8"],
 )
 def test_an_unparseable_file_is_not_found_never_a_traceback(env, svc, raw):
-    """NOT_FOUND until #777 gives it its own error (``_unreadable_entry_file``)."""
+    """ENTRY_UNREADABLE since #777 (never a traceback, never NOT_FOUND)."""
+    from pyrite.exceptions import EntryUnreadableError
+
     env["path"].write_bytes(raw)
-    assert svc.get_entry(ENTRY, KB, readable_kbs=None) is None
-    assert cli_get_status(env) == (1, "NOT_FOUND")
+    with pytest.raises(EntryUnreadableError):
+        svc.get_entry(ENTRY, KB, readable_kbs=None)
+    assert cli_get_status(env) == (1, "ENTRY_UNREADABLE")
 
 
 def cli_get_status(env):

@@ -4,7 +4,7 @@ The property: an untrusted document whose alias count or *expanded* size passes
 a bound is refused before an entry is built, on every surface that loads one:
 ``load_yaml`` (the typed ``FrontmatterError``), index sync (the file is reported
 as malformed, the sync finishes), import (400 ``PARSE_ERROR``) and a read
-(a miss with a log line, never a hang).
+(``ENTRY_UNREADABLE``, never a hang).
 
 Fixtures are written by hand from the YAML spec: nine-way fan-out over seven
 levels is 9**7 = 4,782,969 expanded scalars, from about 700 bytes of text. The
@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
-from pyrite.exceptions import FrontmatterError
+from pyrite.exceptions import EntryUnreadableError, FrontmatterError
 from pyrite.services.access_policy import UNSCOPED
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
@@ -136,7 +136,9 @@ def test_a_read_of_the_file_is_a_miss_not_a_hang(tmp_path: Path):
     try:
         svc = KBService(config, db)
         started = time.monotonic()
-        assert svc.get_entry("bomb", kb_name=KB, readable_kbs=UNSCOPED) is None
+        with pytest.raises(EntryUnreadableError) as exc:
+            svc.get_entry("bomb", kb_name=KB, readable_kbs=UNSCOPED)
+        assert exc.value.error_code == "ENTRY_UNREADABLE"
         assert time.monotonic() - started < 5
     finally:
         db.close()
