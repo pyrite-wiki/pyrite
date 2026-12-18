@@ -215,19 +215,43 @@ def value_hash(field_name: str, item: Any, split_keys: tuple[str, ...] | None = 
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def unhashable_reason(value: Any) -> str | None:
+    """Why ``value`` has no canonical JSON (an :class:`UnhashableValueError`
+    reason), or ``None`` when it has one. A check, never a raise: the write
+    path asks it before it hashes."""
+    if value is None or isinstance(value, bool | str):
+        return None
+    if isinstance(value, int):
+        return "integer_out_of_range" if abs(value) > _MAX_SAFE else None
+    if isinstance(value, float):
+        return None if math.isfinite(value) else "non_finite"
+    if isinstance(value, _dt.datetime):
+        offset = value.tzinfo.utcoffset(value) if value.tzinfo else None
+        return "datetime_without_offset" if offset is None else None
+    if isinstance(value, _dt.date):
+        return None
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                return "non_string_key"
+            reason = unhashable_reason(item)
+            if reason:
+                return reason
+        return None
+    if isinstance(value, list | tuple):
+        return next((r for r in map(unhashable_reason, value) if r), None)
+    return "unsupported_value"
+
+
 # --- the declaration -------------------------------------------------------------
 
 
 def _aliases(kb_schema: KBSchema, entry_type: str) -> dict[str, str]:
-    from .field_aliases import field_aliases
+    from ..models.core_types import get_entry_class
+    from .field_aliases import class_field_aliases, field_aliases
 
-    try:
-        from ..models.core_types import get_entry_class
-        from .field_aliases import class_field_aliases
-
-        merged = dict(class_field_aliases(get_entry_class(entry_type), entry_type))
-    except Exception:  # noqa: BLE001 - an unknown class has no class aliases
-        merged = {}
+    # get_entry_class falls back to GenericEntry for a type no class names.
+    merged = dict(class_field_aliases(get_entry_class(entry_type), entry_type))
     merged.update(field_aliases(entry_type, kb_schema))
     return merged
 
@@ -235,10 +259,8 @@ def _aliases(kb_schema: KBSchema, entry_type: str) -> dict[str, str]:
 def _list_fields(kb_schema: KBSchema, entry_type: str) -> set[str]:
     from .field_schema import LIST_FIELD_TYPES
 
-    try:
-        declared = kb_schema.type_fields(entry_type)
-    except Exception:  # noqa: BLE001 - the declaration check never fails a read
-        declared = {}
+    # type_fields guards its own plugin-registry call.
+    declared = kb_schema.type_fields(entry_type)
     return {name for name, fs in declared.items() if fs.field_type in LIST_FIELD_TYPES}
 
 

@@ -1031,6 +1031,23 @@ def update_entry(
     )
 
 
+def _with_meta_remove(response: UpdateResponse, written: Any) -> Any:
+    """``response``, plus what a remove from a field with declared meta
+    sub-keys did (#2568): ``removed``, or ``outcome: "nothing"`` and
+    ``not_found``. The keys are added only then, so every other update
+    answers exactly as before (ADR-0055 recorded decision 29)."""
+    if not written.removed and not written.not_found:
+        return response
+    body = response.model_dump(mode="json")
+    if written.removed:
+        body["removed"] = written.removed
+    if written.not_found:
+        body["updated"] = False
+        body["outcome"] = "nothing"
+        body["not_found"] = written.not_found
+    return JSONResponse(content=body)
+
+
 @router.patch(
     "/entries/{entry_id}",
     response_model=UpdateResponse,
@@ -1086,7 +1103,7 @@ def patch_entry_field(
             status_code=400, detail={"code": "UPDATE_FAILED", "message": public_text(e, log=logger)}
         )
 
-    return UpdateResponse(
+    response = UpdateResponse(
         updated=True,
         id=entry_id,
         warnings=written.warnings,
@@ -1094,6 +1111,7 @@ def patch_entry_field(
         locked=written.locked,
         not_moved=written.not_moved,
     )
+    return _with_meta_remove(response, written)
 
 
 @router.delete(

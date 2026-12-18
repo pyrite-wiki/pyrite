@@ -24,6 +24,7 @@ from pyrite.schema.meta_fields import (
     canonical_json,
     meta_fields_findings,
     meta_spec_for,
+    unhashable_reason,
     value_hash,
 )
 from pyrite.utils.yaml import load_yaml
@@ -87,6 +88,13 @@ def test_vector_refused(case):
     with pytest.raises(UnhashableValueError) as info:
         value_hash(case["field"], item)
     assert info.value.reason == case["error"]
+    # The write path's check names the same reason without raising.
+    assert unhashable_reason(item) == case["error"]
+
+
+@pytest.mark.parametrize("case", HASHABLE, ids=[c["name"] for c in HASHABLE])
+def test_hashable_vectors_have_no_reason(case):
+    assert unhashable_reason(load_yaml(case["yaml"])) is None
 
 
 def test_split_keys_do_not_change_the_hash():

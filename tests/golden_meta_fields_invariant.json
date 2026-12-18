@@ -1,0 +1,716 @@
+{
+ "cli get": {
+  "exit": 0,
+  "out": {
+   "aliases": [],
+   "assigned_at": null,
+   "assignee": null,
+   "backlinks": [],
+   "body": "Body text.",
+   "content_hash": "f8fd565f2ff63e0d2860632182bb32f8686b0cfc32f7ecd7ec8c6be2a558dc51",
+   "coordinates": null,
+   "created_at": "<now>",
+   "created_by": null,
+   "date": null,
+   "derived": {
+    "importance": 5,
+    "lifecycle": "active",
+    "sources": [
+     {
+      "date": "",
+      "entry_id": "c1",
+      "id": 1,
+      "kb_name": "plain",
+      "outlet": "",
+      "title": "A",
+      "url": "https://example.org/a",
+      "verified": 1
+     }
+    ]
+   },
+   "due_date": null,
+   "end_date": null,
+   "entry_type": "claim_note",
+   "file_path": "<root>/plain/c1.md",
+   "id": "c1",
+   "importance": 5,
+   "indexed_at": "<now>",
+   "kb_name": "plain",
+   "lifecycle": "active",
+   "links": [],
+   "location": null,
+   "metadata": {
+    "claims": [
+     {
+      "checked": "2026-12-01",
+      "id": "k1",
+      "outcome": "verified",
+      "type": "number",
+      "value": "7"
+     },
+     {
+      "id": "k2",
+      "value": "3"
+     }
+    ],
+    "revision_log": [
+     "pass 1"
+    ]
+   },
+   "modified_by": null,
+   "outlinks": [],
+   "priority": null,
+   "sources": [
+    {
+     "date": "",
+     "entry_id": "c1",
+     "id": 1,
+     "kb_name": "plain",
+     "outlet": "",
+     "title": "A",
+     "url": "https://example.org/a",
+     "verified": 1
+    }
+   ],
+   "start_date": null,
+   "status": null,
+   "summary": "",
+   "tags": [
+    "alpha"
+   ],
+   "title": "Claim note",
+   "updated_at": "<now>"
+  }
+ },
+ "cli list-entries": {
+  "exit": 0,
+  "out": {
+   "entries": [
+    {
+     "aliases": [],
+     "assigned_at": null,
+     "assignee": null,
+     "body": "Body text.",
+     "coordinates": null,
+     "created_at": "<now>",
+     "created_by": null,
+     "date": null,
+     "due_date": null,
+     "end_date": null,
+     "entry_type": "claim_note",
+     "file_path": "<root>/plain/c1.md",
+     "id": "c1",
+     "importance": 5,
+     "indexed_at": "<now>",
+     "kb_name": "plain",
+     "lifecycle": "active",
+     "location": null,
+     "metadata": {
+      "claims": [
+       {
+        "checked": "2026-12-01",
+        "id": "k1",
+        "outcome": "verified",
+        "type": "number",
+        "value": "7"
+       },
+       {
+        "id": "k2",
+        "value": "3"
+       }
+      ],
+      "revision_log": [
+       "pass 1"
+      ]
+     },
+     "modified_by": null,
+     "priority": null,
+     "start_date": null,
+     "status": null,
+     "summary": "",
+     "tags": [
+      "alpha"
+     ],
+     "title": "Claim note",
+     "updated_at": "<now>"
+    }
+   ],
+   "has_more": false,
+   "limit": 50,
+   "offset": 0,
+   "total": 1
+  }
+ },
+ "cli remove by key": {
+  "answer": {
+   "exit": 0,
+   "out": {
+    "changed": false,
+    "entry_id": "c1",
+    "outcome": "done",
+    "updated": true
+   }
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "cli remove source by url": {
+  "answer": {
+   "exit": 0,
+   "out": {
+    "changed": false,
+    "entry_id": "c1",
+    "outcome": "done",
+    "updated": true
+   }
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "cli remove whole item": {
+  "answer": {
+   "exit": 0,
+   "out": {
+    "entry_id": "c1",
+    "locked": false,
+    "outcome": "done",
+    "updated": true
+   }
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "cli set sources": {
+  "answer": {
+   "exit": 1,
+   "out": {
+    "error": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+    "error_code": "VALIDATION_FAILED",
+    "errors": [
+     {
+      "field": "sources",
+      "message": "Cannot set sources on claim_note 'c1' with an update: Pyrite maintains these fields. To keep a field of your own under that name, rename it in the file (for example `claim_note_sources`) and update the new name.",
+      "rule": "managed"
+     }
+    ],
+    "outcome": "error",
+    "retryable": false
+   }
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "cli whole claims": {
+  "answer": {
+   "exit": 0,
+   "out": {
+    "entry_id": "c1",
+    "locked": false,
+    "outcome": "done",
+    "updated": true
+   }
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"8\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "mcp custom omitted key": {
+  "answer": {
+   "entry_id": "c1",
+   "file_path": "c1.md",
+   "locked": false,
+   "updated": true
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\nomitted:\n- x\n---\nBody text.\n"
+ },
+ "mcp echo of kb_get": {
+  "answer": {
+   "changed": false,
+   "entry_id": "c1",
+   "file_path": "c1.md",
+   "ignored": [
+    "assigned_at",
+    "assignee",
+    "backlinks",
+    "coordinates",
+    "created_at",
+    "created_by",
+    "date",
+    "derived",
+    "due_date",
+    "end_date",
+    "entry_type",
+    "file_path",
+    "id",
+    "indexed_at",
+    "links",
+    "location",
+    "modified_by",
+    "outlinks",
+    "priority",
+    "sources",
+    "start_date",
+    "status",
+    "updated_at"
+   ],
+   "unchanged": [
+    "aliases",
+    "body",
+    "importance",
+    "lifecycle",
+    "metadata",
+    "summary",
+    "tags",
+    "title"
+   ],
+   "updated": true
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "mcp kb_batch_read": {
+  "entries": [
+   {
+    "aliases": [],
+    "assigned_at": null,
+    "assignee": null,
+    "body": "Body text.",
+    "coordinates": null,
+    "created_at": "<now>",
+    "created_by": null,
+    "date": null,
+    "due_date": null,
+    "end_date": null,
+    "entry_type": "claim_note",
+    "file_path": "c1.md",
+    "id": "c1",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "plain",
+    "lifecycle": "active",
+    "links": [],
+    "location": null,
+    "metadata": {
+     "claims": [
+      {
+       "checked": "2026-12-01",
+       "id": "k1",
+       "outcome": "verified",
+       "type": "number",
+       "value": "7"
+      },
+      {
+       "id": "k2",
+       "value": "3"
+      }
+     ],
+     "revision_log": [
+      "pass 1"
+     ]
+    },
+    "modified_by": null,
+    "priority": null,
+    "sources": [
+     {
+      "date": "",
+      "entry_id": "c1",
+      "id": 1,
+      "kb_name": "plain",
+      "outlet": "",
+      "title": "A",
+      "url": "https://example.org/a",
+      "verified": 1
+     }
+    ],
+    "start_date": null,
+    "status": null,
+    "summary": "",
+    "tags": [
+     "alpha"
+    ],
+    "title": "Claim note",
+    "updated_at": "<now>"
+   }
+  ],
+  "found": 1,
+  "not_found": []
+ },
+ "mcp kb_get": {
+  "entry": {
+   "aliases": [],
+   "assigned_at": null,
+   "assignee": null,
+   "backlinks": [],
+   "body": "Body text.",
+   "content_hash": "f8fd565f2ff63e0d2860632182bb32f8686b0cfc32f7ecd7ec8c6be2a558dc51",
+   "coordinates": null,
+   "created_at": "<now>",
+   "created_by": null,
+   "date": null,
+   "derived": {
+    "importance": 5,
+    "lifecycle": "active",
+    "sources": [
+     {
+      "date": "",
+      "entry_id": "c1",
+      "id": 1,
+      "kb_name": "plain",
+      "outlet": "",
+      "title": "A",
+      "url": "https://example.org/a",
+      "verified": 1
+     }
+    ]
+   },
+   "due_date": null,
+   "end_date": null,
+   "entry_type": "claim_note",
+   "file_path": "c1.md",
+   "id": "c1",
+   "importance": 5,
+   "indexed_at": "<now>",
+   "kb_name": "plain",
+   "lifecycle": "active",
+   "links": [],
+   "location": null,
+   "metadata": {
+    "claims": [
+     {
+      "checked": "2026-12-01",
+      "id": "k1",
+      "outcome": "verified",
+      "type": "number",
+      "value": "7"
+     },
+     {
+      "id": "k2",
+      "value": "3"
+     }
+    ],
+    "revision_log": [
+     "pass 1"
+    ]
+   },
+   "modified_by": null,
+   "outlinks": [],
+   "priority": null,
+   "sources": [
+    {
+     "date": "",
+     "entry_id": "c1",
+     "id": 1,
+     "kb_name": "plain",
+     "outlet": "",
+     "title": "A",
+     "url": "https://example.org/a",
+     "verified": 1
+    }
+   ],
+   "start_date": null,
+   "status": null,
+   "summary": "",
+   "tags": [
+    "alpha"
+   ],
+   "title": "Claim note",
+   "updated_at": "<now>"
+  }
+ },
+ "mcp kb_get fields": {
+  "entry": {
+   "derived": {
+    "sources": [
+     {
+      "date": "",
+      "entry_id": "c1",
+      "id": 1,
+      "kb_name": "plain",
+      "outlet": "",
+      "title": "A",
+      "url": "https://example.org/a",
+      "verified": 1
+     }
+    ]
+   },
+   "id": "c1",
+   "kb_name": "plain",
+   "metadata": {
+    "claims": [
+     {
+      "checked": "2026-12-01",
+      "id": "k1",
+      "outcome": "verified",
+      "type": "number",
+      "value": "7"
+     },
+     {
+      "id": "k2",
+      "value": "3"
+     }
+    ],
+    "revision_log": [
+     "pass 1"
+    ]
+   },
+   "sources": [
+    {
+     "date": "",
+     "entry_id": "c1",
+     "id": 1,
+     "kb_name": "plain",
+     "outlet": "",
+     "title": "A",
+     "url": "https://example.org/a",
+     "verified": 1
+    }
+   ]
+  }
+ },
+ "mcp kb_list_entries": {
+  "entries": [
+   {
+    "aliases": [],
+    "assigned_at": null,
+    "assignee": null,
+    "body": "Body text.",
+    "coordinates": null,
+    "created_at": "<now>",
+    "created_by": null,
+    "date": null,
+    "due_date": null,
+    "end_date": null,
+    "entry_type": "claim_note",
+    "file_path": "c1.md",
+    "id": "c1",
+    "importance": 5,
+    "indexed_at": "<now>",
+    "kb_name": "plain",
+    "lifecycle": "active",
+    "location": null,
+    "metadata": {
+     "claims": [
+      {
+       "checked": "2026-12-01",
+       "id": "k1",
+       "outcome": "verified",
+       "type": "number",
+       "value": "7"
+      },
+      {
+       "id": "k2",
+       "value": "3"
+      }
+     ],
+     "revision_log": [
+      "pass 1"
+     ]
+    },
+    "modified_by": null,
+    "priority": null,
+    "start_date": null,
+    "status": null,
+    "summary": "",
+    "tags": [
+     "alpha"
+    ],
+    "title": "Claim note",
+    "updated_at": "<now>"
+   }
+  ],
+  "has_more": false,
+  "limit": 50,
+  "offset": 0,
+  "total": 1
+ },
+ "mcp remove by key": {
+  "answer": {
+   "changed": false,
+   "entry_id": "c1",
+   "file_path": "c1.md",
+   "updated": true
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "mcp whole claims": {
+  "answer": {
+   "entry_id": "c1",
+   "file_path": "c1.md",
+   "locked": false,
+   "updated": true
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"8\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "rest get": {
+  "body": {
+   "aliases": [],
+   "assigned_at": null,
+   "assignee": null,
+   "backlinks": [],
+   "body": "Body text.",
+   "content_hash": "f8fd565f2ff63e0d2860632182bb32f8686b0cfc32f7ecd7ec8c6be2a558dc51",
+   "coordinates": null,
+   "created_at": "<now>",
+   "created_by": null,
+   "date": null,
+   "derived": {
+    "importance": 5,
+    "lifecycle": "active",
+    "sources": [
+     {
+      "date": "",
+      "entry_id": "c1",
+      "id": 1,
+      "kb_name": "plain",
+      "outlet": "",
+      "title": "A",
+      "url": "https://example.org/a",
+      "verified": 1
+     }
+    ]
+   },
+   "due_date": null,
+   "end_date": null,
+   "entry_type": "claim_note",
+   "file_path": "c1.md",
+   "id": "c1",
+   "importance": 5,
+   "indexed_at": "<now>",
+   "kb_name": "plain",
+   "lifecycle": "active",
+   "links": [],
+   "location": null,
+   "metadata": {
+    "claims": [
+     {
+      "checked": "2026-12-01",
+      "id": "k1",
+      "outcome": "verified",
+      "type": "number",
+      "value": "7"
+     },
+     {
+      "id": "k2",
+      "value": "3"
+     }
+    ],
+    "revision_log": [
+     "pass 1"
+    ]
+   },
+   "modified_by": null,
+   "outlinks": [],
+   "participants": [],
+   "priority": null,
+   "sources": [
+    {
+     "date": "",
+     "entry_id": "c1",
+     "id": 1,
+     "kb_name": "plain",
+     "outlet": "",
+     "title": "A",
+     "url": "https://example.org/a",
+     "verified": 1
+    }
+   ],
+   "start_date": null,
+   "status": null,
+   "summary": "",
+   "tags": [
+    "alpha"
+   ],
+   "title": "Claim note",
+   "updated_at": "<now>"
+  },
+  "status": 200
+ },
+ "rest list": {
+  "body": {
+   "entries": [
+    {
+     "aliases": [],
+     "assigned_at": null,
+     "assignee": null,
+     "backlinks": [],
+     "body": "Body text.",
+     "content_hash": null,
+     "coordinates": null,
+     "created_at": "<now>",
+     "created_by": null,
+     "date": null,
+     "due_date": null,
+     "end_date": null,
+     "entry_type": "claim_note",
+     "file_path": "c1.md",
+     "id": "c1",
+     "importance": 5,
+     "indexed_at": "<now>",
+     "kb_name": "plain",
+     "lifecycle": "active",
+     "location": null,
+     "metadata": {
+      "claims": [
+       {
+        "checked": "2026-12-01",
+        "id": "k1",
+        "outcome": "verified",
+        "type": "number",
+        "value": "7"
+       },
+       {
+        "id": "k2",
+        "value": "3"
+       }
+      ],
+      "revision_log": [
+       "pass 1"
+      ]
+     },
+     "modified_by": null,
+     "outlinks": [],
+     "participants": [],
+     "priority": null,
+     "sources": [],
+     "start_date": null,
+     "status": null,
+     "summary": "",
+     "tags": [
+      "alpha"
+     ],
+     "title": "Claim note",
+     "updated_at": "<now>"
+    }
+   ],
+   "limit": 50,
+   "offset": 0,
+   "total": 1
+  },
+  "status": 200
+ },
+ "rest remove by key": {
+  "answer": {
+   "body": {
+    "changed": false,
+    "id": "c1",
+    "ignored": [],
+    "locked": true,
+    "not_moved": null,
+    "unchanged": [],
+    "updated": true,
+    "warnings": []
+   },
+   "status": 200
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"7\"\n  outcome: verified\n  checked: \"2026-12-01\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ },
+ "rest whole claims": {
+  "answer": {
+   "body": {
+    "changed": true,
+    "id": "c1",
+    "ignored": [],
+    "locked": false,
+    "not_moved": null,
+    "unchanged": [],
+    "updated": true,
+    "warnings": []
+   },
+   "status": 200
+  },
+  "file": "---\nid: c1\ntype: claim_note\ntitle: Claim note\ntags: [alpha]\nclaims:\n- id: k1\n  type: number\n  value: \"8\"\n- id: k2\n  value: \"3\"\nsources:\n- url: https://example.org/a\n  title: A\n  verified: true\nrevision_log:\n- pass 1\n---\nBody text.\n"
+ }
+}

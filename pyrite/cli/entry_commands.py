@@ -927,6 +927,25 @@ def register_entry_commands(app: typer.Typer) -> None:
             data["not_moved"] = written.not_moved
         if written.warnings:
             data["warnings"] = written.warnings
+        # A remove from a field with declared meta sub-keys (#2568): what it
+        # removed, or that it found nothing (nothing written, exit 1).
+        if written.removed:
+            data["removed"] = written.removed
+        if written.not_found:
+            data["updated"] = False
+            data["not_found"] = written.not_found
+
+            def none_found(console: Console, data: dict) -> None:
+                for miss in data["not_found"]:
+                    console.print(
+                        markup_line(
+                            "[yellow]Not found:[/yellow] no item of {} has {}; nothing was written",
+                            miss["field"],
+                            _json.dumps(miss["key"]),
+                        )
+                    )
+
+            return Outcome.nothing(data, rich=none_found)
 
         def rich(console: Console, data: dict) -> None:
 

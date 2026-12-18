@@ -1176,8 +1176,11 @@ class PyriteMCPServer:
         return payload
 
     def _kb_schema_of(self, kb_name: str) -> Any:
-        kb_config = self.config.get_kb(kb_name)
-        return kb_config.kb_schema if kb_config else None
+        # The record's KB was resolved by the read that returned it.
+        try:
+            return self.svc.require_kb(kb_name).kb_schema
+        except KBNotFoundError:
+            return None
 
     def _without_meta(self, records: list[dict], fields: list[str] | None = None) -> list[dict]:
         """Every bounded read's records without the meta their KB declares
@@ -2080,6 +2083,14 @@ class PyriteMCPServer:
             result["unchanged"] = unchanged
         if written.warnings:
             result["warnings"] = written.warnings
+        # A remove from a field with declared meta sub-keys (#2568): what it
+        # removed, or `outcome: "nothing"` and `not_found` (nothing written).
+        if written.removed:
+            result["removed"] = written.removed
+        if written.not_found:
+            result["updated"] = False
+            result["outcome"] = "nothing"
+            result["not_found"] = written.not_found
         qa_issues = self._maybe_validate(entry.id, kb_name, args, readable_kbs=readable_kbs)
         if qa_issues:
             result["qa_issues"] = qa_issues

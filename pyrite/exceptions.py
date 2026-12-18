@@ -559,6 +559,22 @@ class SchemaViolationError(ValidationError):
         super().__init__(message, errors=errors, suggestion=suggestion)
 
 
+class MetaItemUnmatchedError(ValidationError):
+    """A whole-field update would lose a declared meta sub-key (#2568, ADR-0055 3a.12).
+
+    An existing item carries sub-keys the KB's ``meta_fields`` declares
+    (``claims[].outcome``) and the update either has no item that matches it
+    by record key and ``value_hash``, or changes its value while leaving those
+    sub-keys beside the new one. Nothing is written. Each ``errors`` row names
+    the ``field``, the item's ``key``, the ``sub_keys`` that would be lost, a
+    ``reason`` (``key_not_in_update``, ``key_ambiguous``, ``value_changed``)
+    and a ``suggestion``; a ``key_not_in_update`` row also carries ``remove``,
+    the MCP/REST ``remove`` argument that drops the item. A
+    ``VALIDATION_FAILED``-category refusal with its own code."""
+
+    error_code = "META_ITEM_UNMATCHED"
+
+
 class TruncatedBodyError(ValidationError):
     """ADR-0034 rule 2: a write carried a body marked ``body_truncated``.
 
