@@ -2801,7 +2801,7 @@ refusal is today's, word for word.
 ### Declared meta read from `.kb/meta/`: `kb_meta`
 
 Pyrite reads each opted-in entry's ledger, `.kb/meta/<ledger name>.jsonl`
-(the layout: [`docs/kb-format.md`](kb-format.md#kbmeta-meta-beside-the-content)),
+(the layout: [`docs/kb-format.md`](kb-format.md#layout)),
 and returns the meta rebuilt from it under **`kb_meta`**, beside `derived`
 and never merged into the fields (#2569, ADR-0055 3a.4, 3a.7). Every
 single-entry read carries it: `pyrite get --format json`, `pyrite-read get`,
@@ -2823,7 +2823,8 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   `reason` says why, and the rest is an empty rebuild: `absent` (normal: no
   ledger, or `.kb/meta/` deleted or ignored), `unknown_meta_format_version`
   (with the value), `shared_by_case` (another live entry's ledger name is equal
-  after case folding; `with` names it, and records attach to neither) or
+  after case folding, decided from the live ids, not the names on disk; `with`
+  names it, and records attach to neither) or
   `unreadable`.
 - `fields`: values read from records only, never the file's. A list field is
   a list in the file's item order, each item the sub-keys attached to it (`{}`
@@ -2832,13 +2833,18 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   in line order. One home per field per entry: a value the file carries wins,
   and the record is listed under `both`.
 - `unknown`: each declared split sub-key the entry has an item for and no
-  one has a value for, as a path (`sources[1].verified`). Unknown is never
+  one has a value for, as a path (`sources[1].verified`). A null in the file
+  is no value: it is unknown, and a record may supply it. Unknown is never
   false: the item in the read's `sources` leaves `verified` out, the rich
   read prints `verified: unknown`, and the index's source `verified` column is
   `NULL`. A KB that does not declare the sub-key keeps `0`.
-- `records`: the records about the entry or a field, each `status: current`
-  (its `value_hash` is the content's) or `history` (no hash, or a record that
-  makes up a whole field). `stale` (key matches, hash does not), `orphaned`
+- `records`: the records about the entry or a field as a whole, each
+  `status: current` (a `review`, `verification` or `challenge` of the entry,
+  or a record about a field, whose `value_hash` is the content's) or `history`
+  (no hash; an entry-level `work_log`, `comment`, `sweep` or other record that
+  judges nothing, hash or not; or a record that makes up a whole field). Item
+  records that attach are not listed here: their values are under `fields`,
+  and nothing in the read says which record gave a value. `stale` (key matches, hash does not), `orphaned`
   (no item has the key) and `duplicates` (equal key and hash: attached to
   neither) are each kept and listed, never presented as current; `skipped`
   lists lines that are not records (`{line, reason}`). Records before the

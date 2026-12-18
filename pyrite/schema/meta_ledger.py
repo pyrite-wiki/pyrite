@@ -48,6 +48,7 @@ from .meta_fields import (
     canonical_json,
     meta_fields_summary,
     meta_spec_for,
+    value_hash,
 )
 
 #: The key a single-entry read carries the rebuilt meta under, beside the
@@ -79,8 +80,6 @@ REQUIRED_KEYS = ("id", "ts", "author", "kind", "target", "note")
 JUDGING_KINDS = frozenset({"review", "verification", "challenge"})
 #: 3.2: left out of the entry's content hash.
 NOT_IN_ENTRY_HASH = frozenset({"status", "assignee", "assigned_at", "lifecycle", "_schema_version"})
-#: Keys of ``data`` that locate a record, never a sub-key's value.
-_DATA_LOCATORS = frozenset({"source_key", "source_index", "claim_index", "item_id", "value"})
 
 
 # --- the ledger's name ------------------------------------------------------------
@@ -238,15 +237,16 @@ def field_hash(name: str, value: Any) -> str:
 
 
 def item_hash(name: str, item: Any) -> str:
-    """The ``value_hash`` of one item of the list field ``name`` (3.2)."""
-    return _hash_text(_without(item, SPLIT_LISTS.get(name, ())))
+    """The ``value_hash`` of one item of the list field ``name`` (3.2): the
+    one ``meta_fields.value_hash``, so the read and the write cannot drift."""
+    return value_hash(name, item)
 
 
-def entry_content_hash(fields: Mapping[str, Any], body: str, never_meta: Iterable[str] = ()) -> str:
+def entry_content_hash(fields: Mapping[str, Any], body: str) -> str:
     """The entry's content hash (3.2): ``{"body", "fields"}``, the fields the
-    never-meta keys (and a plugin's additions) less status, assignee,
+    never-meta keys less status, assignee,
     assigned_at, lifecycle and _schema_version, split keys out of each item."""
-    keep = (set(NEVER_META) | set(never_meta)) - NOT_IN_ENTRY_HASH - {"body"}
+    keep = set(NEVER_META) - NOT_IN_ENTRY_HASH - {"body"}
     kept: dict[str, Any] = {}
     for key, value in fields.items():
         if key in keep:
@@ -355,7 +355,6 @@ def rebuild(
     *,
     ledger: Mapping[str, Any],
     skipped: list[dict[str, Any]] | None = None,
-    never_meta: Iterable[str] = (),
 ) -> dict[str, Any]:
     """The entry's rebuilt meta: the ``kb_meta`` of its read.
 
@@ -371,8 +370,8 @@ def rebuild(
     - a record whose ``data.source_key`` names a field with declared item
       sub-keys, with ``value_hash`` and the item's key, attaches to the one
       item with that key and that hash; its ``data`` gives that item's
-      declared sub-keys, a later line winning. Key matched but no hash:
-      ``stale``. No item with the key: ``orphaned``. Two items equal in key
+      declared sub-keys, a later line winning. No hash: history. Key matched,
+      hash another: ``stale``. No item with the key: ``orphaned``. Two items equal in key
       and hash: ``duplicates``, attached to neither. A sub-key the file item
       carries is the file's, and named under ``both``;
     - a record about a declared mapping sub-key attaches when its
@@ -496,7 +495,7 @@ def rebuild(
             current = name in fields and _safe(field_hash, name, fields[name])
         else:
             if content_hash is None:
-                content_hash = _safe(entry_content_hash, fields, body, never_meta) or ""
+                content_hash = _safe(entry_content_hash, fields, body) or ""
             current = content_hash
         if current and current == record["value_hash"]:
             out["records"].append(_summary(record, "current"))

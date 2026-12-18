@@ -153,3 +153,24 @@ def test_the_surface_tests_copies_of_the_rebuild_vectors_are_the_vectors():
     for name, copy in INPUTS.items():
         vector = _load("rebuild", name)
         assert copy == {**vector["input"], "both": vector["expected"]["both"]}, name
+
+
+def test_every_link_into_kb_format_names_a_heading_it_has():
+    """A `kb-format.md#anchor` link in the docs lands on a heading (GitHub's
+    slug: lower case, punctuation but `-` and `_` dropped, spaces as `-`)."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    page = (root / "docs" / "kb-format.md").read_text(encoding="utf-8")
+    slugs = {
+        re.sub(r"[^\w\- ]", "", m.group(1).strip().lower()).replace(" ", "-")
+        for m in re.finditer(r"^#{1,6} +(.+)$", page, re.MULTILINE)
+    }
+    links = {
+        (doc.name, anchor)
+        for doc in (root / "docs").rglob("*.md")
+        for anchor in re.findall(r"kb-format\.md#([\w\-]+)", doc.read_text(encoding="utf-8"))
+    }
+    assert links, "no link into kb-format.md to check"
+    assert {(d, a) for d, a in links if a not in slugs} == set()

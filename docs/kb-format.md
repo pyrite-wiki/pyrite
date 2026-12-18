@@ -86,9 +86,9 @@ line, appended to and never rewritten.
   Then `.jsonl` is added.
 - That direct form is used when the id is at most 180 bytes of UTF-8 and the
   name at most 240 bytes. Otherwise, and always when the direct form would end
-  in `--h` and 32 hex digits, the name is `<prefix>--h<hash>.jsonl`: `<hash>`
-  is the 32 lowercase hex digits of the 128-bit FNV-1a hash of the id's UTF-8
-  bytes (offset basis `0x6c62272e07bb014262b821756295c58d`, prime
+  in `--h` and 32 hex digits in either case (upper-case digits too), the name
+  is `<prefix>--h<hash>.jsonl`: `<hash>` is the 32 hex digits, written
+  lowercase, of the 128-bit FNV-1a hash of the id's UTF-8 bytes (offset basis `0x6c62272e07bb014262b821756295c58d`, prime
   `0x0000000001000000000000000000013b`), and `<prefix>` is the id's first 96
   characters with `/` made `-`, every character outside `A-Z a-z 0-9 . _ -`
   dropped, trailing `-` and `.` stripped, and `entry` if nothing is left.
@@ -99,7 +99,8 @@ line, appended to and never rewritten.
   equal after Unicode case folding share no ledger: on a case-insensitive
   disk they would be one file. Records in such a ledger attach to neither,
   `pyrite index health` reports the pair, and a writer refuses to record for
-  either.
+  either. A reader decides this from the live ids, not from the names on disk:
+  there may be only one file.
 
 The vectors are `conformance/meta/filename/`.
 
@@ -146,10 +147,12 @@ predecessor's records.
   **Orphaned:** no item has the key. **Duplicates:** two items with equal key
   and hash; the record attaches to neither. Each is kept, reported by
   `pyrite index health`, and never shown as current.
-- A record about the entry or a field is current when its hash is the
-  content's, stale when it is not, and history when it has none.
+- A record about a field, or a `review`, `verification` or `challenge` of the
+  entry, is current when its hash is the content's, stale when it is not, and
+  history when it has none. Any other record about the entry (`work_log`,
+  `comment`, `sweep`, ...) records what happened: history, hash or not.
 - A declared split sub-key with no value anywhere is **unknown**: never
-  `false`, never `"unverified"`.
+  `false`, never `"unverified"`. A null in the file is no value.
 
 The vectors are `conformance/meta/parse/` and `conformance/meta/rebuild/`.
 Pyrite returns the result under `kb_meta` on every single-entry read
