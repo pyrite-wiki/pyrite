@@ -11,7 +11,7 @@ importance: 5
 metadata:
   milestone: 0.27.2
 kind: bug
-status: proposed
+status: superseded
 priority: medium
 effort: S
 rank: 0
@@ -19,6 +19,7 @@ links:
 - target: adr-0055
   relation: related
   kb: pyrite
+github_issue: 2595
 ---
 
 - **Milestone:** 0.27.2. Good first issue / help wanted.
@@ -49,3 +50,5 @@ So the false positive is expected for a **slash-less** embed of a file, and the 
 ## Non-goals
 
 Rendering or serving assets. Upload routes. Changing wikilink resolution (#936).
+
+Tracked as #2595 on GitHub (2026-12-18).
