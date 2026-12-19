@@ -5,6 +5,7 @@ Handles indexing entries from file-based KBs into the SQLite FTS database.
 Supports incremental updates based on file modification times.
 """
 
+import functools
 import hashlib
 import itertools
 import json
@@ -641,7 +642,8 @@ class IndexManager:
         self.db = db
         self.config = config or load_config()
         #: ``{kb_name: LiveIds}`` while ``reconcile_kb`` writes that KB's rows.
-        self._pass_live_ids: dict[str, LiveIds] = {}
+        #: Built on first use, so a pass over a KB that has not opted in pays nothing.
+        self._pass_live_ids: dict[str, Callable[[], LiveIds]] = {}
 
     def _link_kb(self, prefix: str | None, kb_name: str) -> str:
         """The KB a link's ``prefix:`` names, as the index stores it
@@ -749,7 +751,7 @@ class IndexManager:
         written so far). Otherwise the index's answer."""
         live = self._pass_live_ids.get(kb_name)
         if live is not None:
-            return live.sharing(entry_id)
+            return live().sharing(entry_id)
         return self.db.backend.entry_ids_folding_like(entry_id, kb_name)
 
     def _entry_to_dict(
@@ -1577,7 +1579,7 @@ class IndexManager:
         # read decides "shared by case" from them (ADR-0055 3.2), and the
         # winners are what is live once the pass is done, whatever order
         # the rows are written in.
-        self._pass_live_ids[kb_config.name] = LiveIds(plan.winners)
+        self._pass_live_ids[kb_config.name] = functools.cache(lambda: LiveIds(plan.winners))
         try:
             for done, (entry_id, claim) in enumerate(sorted(plan.winners.items()), start=1):
                 if claim.entry is not None:

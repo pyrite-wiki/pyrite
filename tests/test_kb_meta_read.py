@@ -432,6 +432,31 @@ def test_reads_and_index_passes_never_list_kb_meta(tmp_path, monkeypatch):
     assert _as_vector(read["kb_meta"]) == vector["expected"]
 
 
+def test_an_index_pass_over_a_kb_that_has_not_opted_in_builds_no_live_ids(tmp_path, monkeypatch):
+    """The pass's live ids are built on first use (#2569): a KB with no
+    ``meta_fields`` reads no ledger, so its index pass pays nothing for them."""
+    from pyrite.schema import meta_ledger
+
+    vector = _vector("source-attaches-by-url-and-hash")
+    kb = _kb(tmp_path, vector)
+    (kb / "kb.yaml").write_text("name: kb\n")
+    world = _world(tmp_path, kb)
+    built: list[int] = []
+    real_init = meta_ledger.LiveIds.__init__
+
+    def counting_init(self, ids):
+        built.append(1)
+        real_init(self, ids)
+
+    monkeypatch.setattr(meta_ledger.LiveIds, "__init__", counting_init)
+    try:
+        result = world.cli("index", "build", "-k", "kb", "--no-embed")
+        assert result.exit_code == 0, result.output
+    finally:
+        world.close()
+    assert built == []
+
+
 def _batch_reads(world, entry_id: str) -> dict[str, list[dict]]:
     pair = {"entry_id": entry_id, "kb_name": "kb"}
     mcp = world.mcp()._dispatch_tool("kb_batch_read", {"entries": [pair]})
