@@ -842,15 +842,17 @@ def execute(
     written = plan.files_written()
     dirty = dirty_files(plan.root, written) if written else []
     in_git = dirty is not None
+    # A dry run refuses as the real run would (docs/json-contracts.md, "Exit
+    # codes (CLI)"), so its answer is what the run will do.
+    if written and commit and not in_git:
+        raise NotAGitRepoError(plan.kb, None)
+    if written and dirty:
+        raise MetaConversionRefusedError(
+            f"{len(dirty)} file(s) this {plan.action} would rewrite have uncommitted "
+            f"changes: {', '.join(dirty)}; nothing was written",
+            suggestion="Commit or stash those changes first, then run again",
+        )
     if not dry_run and written:
-        if commit and not in_git:
-            raise NotAGitRepoError(plan.kb, None)
-        if dirty:
-            raise MetaConversionRefusedError(
-                f"{len(dirty)} file(s) this {plan.action} would rewrite have uncommitted "
-                f"changes: {', '.join(dirty)}; nothing was written",
-                suggestion="Commit or stash those changes first, then run again",
-            )
         for e in plan.entries:
             entry_id = e.file.entry.id
             if plan.action == "move" and e.records:

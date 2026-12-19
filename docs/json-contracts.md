@@ -2956,8 +2956,8 @@ answer, with `--dry-run` or not:
   converted, or there was nothing to convert; 3 (partial) when some were and
   some are listed under `skipped`, `stale` or `orphaned`; 1 when nothing was
   converted and something was listed.
-- **Refusals**, before anything is written (dry run included, but the dirty
-  check): a read-only KB (`KB_READ_ONLY`); a KB whose `kb.yaml` declares no
+- **Refusals**, before anything is written, a dry run refusing as the real
+  run would: a read-only KB (`KB_READ_ONLY`); a KB whose `kb.yaml` declares no
   `meta_fields`, or an unknown `meta_format_version` (`VALIDATION_FAILED`, the
   suggestion naming `meta_fields: defaults`); a file the run would rewrite
   with uncommitted changes (`VALIDATION_FAILED`, naming them); a commit asked

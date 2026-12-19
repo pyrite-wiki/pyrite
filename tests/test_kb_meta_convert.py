@@ -251,6 +251,14 @@ def test_a_file_with_uncommitted_changes_refuses_the_run(kb_world):
     assert _commits(kb) == 1
 
 
+def test_a_dry_run_refuses_as_the_real_run_would(kb_world):
+    world, kb = kb_world()
+    (kb / "river-survey.md").write_text(ENTRY + "\nMore.\n")
+    result, data = _run(world, "move", "--dry-run")
+    assert result.exit_code == 1
+    assert data["error_code"] == "VALIDATION_FAILED"
+
+
 def test_a_dirty_ledger_refuses_the_run(kb_world):
     world, kb = kb_world()
     _run(world, "move")
