@@ -1049,6 +1049,7 @@ SAFE = {
     "pyrite repo subscribe": "one clone; failure exits 1",
     "pyrite repo unsubscribe": "result checked, exits 1 on failure",
     "pyrite serve": "long-running server",
+    "pyrite skill install": "one skill file, refusal exits 1",
     "pyrite social vote": "one write; failure exits 1",
     "pyrite sw claim": "one transition; failure exits 1",
     "pyrite sw epic": "one entry",

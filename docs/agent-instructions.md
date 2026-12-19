@@ -55,6 +55,17 @@ session-wrap
 
 Pinned `curl` download lines will be added here once the first release carrying these skills is tagged.
 
+### Pi
+
+From the project root, run `pyrite skill install --target pi`. Pi can then load
+`.pi/skills/pyrite/SKILL.md` when it needs to work with a knowledge base
+through Bash. Keep the `pyrite` executable on your shell's `PATH`.
+
+The command only writes a project skill. Running it again leaves an identical
+file in place. If you have customized the skill, the command stops so you can
+keep your edits. The command leaves Pi's user configuration and the existing
+`mcp-setup` presets alone.
+
 ### Other coding agents
 
 Any agent that reads markdown instructions can use the same three `SKILL.md` files. Keep them in `.claude/skills/<name>/SKILL.md` in your repository and point to those paths from your `AGENTS.md` or `GEMINI.md` block, or ask the agent to read the skill file for the step you want (`project-memory-bootstrap`, `session-start`, or `session-wrap`).
