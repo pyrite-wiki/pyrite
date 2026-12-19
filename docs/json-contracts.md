@@ -3728,8 +3728,16 @@ The JSON result includes the target, the absolute path and the installation stat
 Both `"created"` and `"unchanged"` exit `0`. The latter means the file already
 had identical contents and was left untouched.
 
-The command exits `1` with `error_code` set to `VALIDATION_FAILED` if the file
-has local edits, a directory component is a file, or the destination is not a
-regular file. A symlink at the destination or in a parent under `.pi/`
-(including `.pi` itself) returns `UNSAFE_DESTINATION` and exits `1`.
-Neither refusal overwrites the existing path.
+A missing or unknown `--target` exits `2` with `error_code` set to
+`USAGE_ERROR`.
+
+Installation refusals exit `1` and leave existing files untouched. The JSON
+`error_code` tells the caller why the command stopped.
+
+- `VALIDATION_FAILED` for local edits, a file in place of a directory, a
+  non-regular destination, or an I/O error reading or creating the file.
+  This includes another writer creating the file during installation.
+- `UNSAFE_DESTINATION` if the initial path check finds a symlink at the
+  destination or in a parent directory, including `.pi` itself.
+- `OUTSIDE_KB_ROOT` if the subsequent file read or write detects a path
+  outside the project root, for example after a link changes.
