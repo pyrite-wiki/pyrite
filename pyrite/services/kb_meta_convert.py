@@ -364,7 +364,7 @@ def _plan_move_entry(
         except UnhashableValueError as e:
             _skip(plan, f, "unhashable", _unhashable(e), name)
             continue
-        record = {
+        record: dict[str, Any] = {
             "author": AUTHOR,
             "kind": "work_log",
             "target": "entry",
@@ -497,7 +497,7 @@ def _plan_move_entry(
             record["data"]["restore"] = hints
         out_records.append(record)
         all_paths += paths
-        declared += [p if decl.endswith(".") is False else _decl(p) for p in paths]
+        declared += [_decl(p) if decl.endswith(".") else p for p in paths]
     plan.entries.append(EntryPlan(f, text, out_records, all_paths, declared))
 
 
@@ -685,12 +685,12 @@ def _plan_inline_entry(
     paths: list[str] = []
     declared: list[str] = []
     retired: list[str] = []
-    for _line, item_writes, ids in writes:
+    for _line, item_writes, joined in writes:
         for parent, key, value, hint, decl in reversed(item_writes):
             text = _put_back(text, parent, key, value, hint)
             paths.append(_show(parent, key))
             declared.append(decl)
-        retired += [i for i in ids.split(",") if i and i not in retired]
+        retired += [i for i in joined.split(",") if i and i not in retired]
     retired.sort(key=line.__getitem__)
     marker = {
         "author": AUTHOR,

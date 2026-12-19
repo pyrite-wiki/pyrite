@@ -396,13 +396,12 @@ def mapping_layout(
         segs = _segments(path) if path not in ((), "", None) else []
     except OperationRefusedError:
         return None
+    node: Any = doc.root
     if segs:
         trail, found = _walk(doc, segs)
         if found < len(segs):
             return None
         node = trail[-1][2]
-    else:
-        node = doc.root
     if not isinstance(node, MappingNode) or node.flow_style:
         return None
     keys = [(loaded, doc.s(k)) for k, _v in node.value if (loaded := _node_key(k)) is not _MISSING]
