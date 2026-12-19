@@ -380,6 +380,41 @@ def apply(
     return current.text, report
 
 
+def mapping_layout(
+    text: str, span: FrontmatterSpan, path: Any = ()
+) -> tuple[list[tuple[Any, int]], int] | None:
+    """Where the pairs of the block mapping at ``path`` (``()`` the root) sit
+    in ``text``: ``([(loaded key, offset of the key's first character)],
+    offset where a new pair would go at its end)``, the end being where
+    ``Set`` (the root) or ``AddSubkey`` (a nested mapping) adds one. None
+    when there is no such block mapping (absent, a list, a flow mapping) or
+    the frontmatter cannot be parsed. Read only: ``pyrite kb meta inline``
+    (#2571) uses it to put a key back where ``move`` took it from, and then
+    checks the result parses to exactly what it meant."""
+    try:
+        doc = _parse(text, span)
+        segs = _segments(path) if path not in ((), "", None) else []
+    except OperationRefusedError:
+        return None
+    if segs:
+        trail, found = _walk(doc, segs)
+        if found < len(segs):
+            return None
+        node = trail[-1][2]
+    else:
+        node = doc.root
+    if not isinstance(node, MappingNode) or node.flow_style:
+        return None
+    keys = [(loaded, doc.s(k)) for k, _v in node.value if (loaded := _node_key(k)) is not _MISSING]
+    if node is doc.root:
+        end = doc.span.end
+    elif node.value:
+        end = _own_end(doc, _pair_end(doc, *node.value[-1]))
+    else:
+        return None
+    return keys, end
+
+
 # --- decision 3: equality ---------------------------------------------------
 
 

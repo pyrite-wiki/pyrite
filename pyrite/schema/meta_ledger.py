@@ -424,8 +424,17 @@ def rebuild(
     *,
     ledger: Mapping[str, Any],
     skipped: list[dict[str, Any]] | None = None,
+    attachments: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The entry's rebuilt meta: the ``kb_meta`` of its read.
+
+    ``attachments``, when given, is filled with what each record that gives
+    a value gave: ``{record id: {"field": f}}`` for a whole-field record,
+    ``{"field": f, "index": i, "subs": [...]}`` for an item record and
+    ``{"field": f, "subs": [...]}`` for a mapping record (the sub-keys it
+    supplied, not those the file overrides). It is not part of ``kb_meta``:
+    ``pyrite kb meta inline`` (#2571) uses it to name the records it writes
+    back.
 
     ``fields`` is the file's frontmatter, every spelling folded to its
     canonical key (``written_fields``); ``records`` the ledger's records, in
@@ -496,6 +505,8 @@ def rebuild(
                 if source_key not in both:
                     both.append(source_key)
             elif "value" in data:
+                if attachments is not None:
+                    attachments[record["id"]] = {"field": source_key}
                 if data.get("shape") == SHAPE_VALUE:
                     whole_values[source_key] = data["value"]
                 else:
@@ -548,6 +559,10 @@ def rebuild(
                         both.append(path)
                     continue
                 rebuilt_items[source_key][index][sub] = data[sub]
+                if attachments is not None:
+                    attachments.setdefault(
+                        record["id"], {"field": source_key, "index": index, "subs": []}
+                    )["subs"].append(sub)
             if overridden:
                 out["records"].append(_summary(record, "history", overridden=overridden))
             continue
@@ -572,6 +587,10 @@ def rebuild(
                         both.append(path)
                     continue
                 rebuilt_maps.setdefault(source_key, {})[sub] = data[sub]
+                if attachments is not None:
+                    attachments.setdefault(record["id"], {"field": source_key, "subs": []})[
+                        "subs"
+                    ].append(sub)
             if map_overridden:
                 out["records"].append(_summary(record, "history", overridden=map_overridden))
             continue
