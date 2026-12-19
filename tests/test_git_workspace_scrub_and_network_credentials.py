@@ -23,6 +23,7 @@ import pytest
 
 from pyrite.services import git_service
 from pyrite.services.git_service import GitService
+from pyrite.utils import git_hardening
 from tests._git_plans import plan_for
 
 DIRTY = "https://someone:tok3n@github.com/o/r.git"
@@ -277,6 +278,11 @@ def test_a_network_callers_push_never_reaches_the_ssh_agent(tmp_path, monkeypatc
     process started for a network caller's push finds it."""
     monkeypatch.setenv("SSH_AUTH_SOCK", str(tmp_path / "agent.sock"))
     ws = _pushable(tmp_path, CLEAN)
+    # Build the network-reach home first: its one-time read of the account's
+    # `user.*` runs with the account's own environment by design
+    # (`git_hardening._account_values`), and is not a process the push starts.
+    # This test passed only when an earlier test had warmed that cache (#2480).
+    git_hardening.network_home()
     seen = _record_git(monkeypatch)
     with local_process(False):
         GitService.push(ws, branch="main", allowed_hosts=["github.com"])

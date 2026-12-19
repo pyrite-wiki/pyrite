@@ -1503,7 +1503,7 @@
             "type": "array"
           },
           "remove": {
-            "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item.",
+            "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item. On a list with declared meta keys the value is the item's record key (url, title or id); the result names the item under `removed`, or answers outcome `nothing` with `not_found`.",
             "type": "object"
           },
           "status": {
@@ -4375,7 +4375,7 @@
             "type": "array"
           },
           "remove": {
-            "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item.",
+            "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item. On a list with declared meta keys the value is the item's record key (url, title or id); the result names the item under `removed`, or answers outcome `nothing` with `not_found`.",
             "type": "object"
           },
           "status": {

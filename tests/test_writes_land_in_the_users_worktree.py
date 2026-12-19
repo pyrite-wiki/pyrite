@@ -1345,7 +1345,11 @@ def test_an_id_only_in_a_change_set_is_found_only_in_a_named_kb(world):
                 "kb_name": SW,
                 "entry_type": "backlog_item",
                 "title": "Only in the change set 1310",
-                "fields": {"kind": "feature", "status": "accepted", "priority": "low"},
+                # A type's fields are top-level arguments on MCP; a `fields`
+                # map is an undeclared argument, refused (#1522).
+                "kind": "feature",
+                "status": "accepted",
+                "priority": "low",
             },
             principal=alice,
         )

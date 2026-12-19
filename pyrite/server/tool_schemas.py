@@ -128,7 +128,7 @@ READ_TOOLS = {
         },
     },
     "kb_get": {
-        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read. A field the file writes holds the file's own value; `derived` maps each key the file lacks or spells differently to Pyrite's reading of it (a type default, a scalar read as a list, `priority: high` read as 7). The fields still include keys the file lacks (defaults, index times) until 0.27.2, which removes them: read those from `derived`. `kb_update` ignores `derived`.",
+        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read. A field the file writes holds the file's own value; `derived` maps each key the file lacks or spells differently to Pyrite's reading of it (a type default, a scalar read as a list, `priority: high` read as 7). The fields still include keys the file lacks (defaults, index times) until 0.27.2, which removes them: read those from `derived`. `kb_update` ignores `derived`. When the KB declares `meta_fields` for the type, the result leaves those fields and list-item keys out and names each under `omitted`; name the field (or `metadata`) in `fields` to read it.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -817,7 +817,7 @@ READ_TOOLS = {
 
 WRITE_TOOLS = {
     "kb_create": {
-        "description": "Create a new entry in a knowledge base. Validates against kb.yaml schema and returns warnings for unknown vocabulary values. Use kb_schema first to discover valid types and fields. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
+        "description": "Create a new entry in a knowledge base. Send declared fields for the entry type at the top level and custom fields under `metadata`; undeclared top-level arguments are refused with VALIDATION_FAILED. Validates against kb.yaml schema and returns warnings for unknown vocabulary values. Use kb_schema first to discover valid types and fields. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -926,7 +926,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_update": {
-        "description": "Update an existing entry. Only provided fields are updated; a field the entry type does not declare is stored as a custom field, as the CLI and REST do. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, `derived`, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
+        "description": "Update an existing entry. Send declared fields for the entry type, or fields the entry already holds, at the top level and new custom fields under `metadata` (ADR-0051 writes them at top level in the file); any other top-level argument is refused with VALIDATION_FAILED. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, `derived`, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first. On a type with declared `meta_fields`, a list sent back keeps each unchanged item's declared keys; a changed item, a missing item or an ambiguous key is refused with META_ITEM_UNMATCHED, whose `suggestion` names the next call.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -967,7 +967,7 @@ WRITE_TOOLS = {
                 },
                 "remove": {
                     "type": "object",
-                    "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item.",
+                    "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item. On a list with declared meta keys the value is the item's record key (url, title or id); the result names the item under `removed`, or answers outcome `nothing` with `not_found`.",
                 },
                 "unset": {
                     "type": "array",
@@ -980,10 +980,13 @@ WRITE_TOOLS = {
                 },
             },
             "required": ["entry_id", "kb_name"],
-            # A field the entry type does not declare is stored as a custom
-            # field (see the description), so any top-level key is an
-            # argument: the dispatcher's unknown-key refusal skips this tool
-            # (#1758).
+            # Kept open in the static JSON schema so per-type declared fields
+            # (core, plugin, kb.yaml) and echoed `kb_get` keys reach
+            # `KBService.update`, which refuses a top-level argument that is
+            # neither the tool's own (a property here that is no entry field)
+            # nor declared for the type nor held by the file, with
+            # VALIDATION_FAILED (#1522); the dispatcher's static unknown-key
+            # check skips this tool (#1758).
             "additionalProperties": True,
         },
     },

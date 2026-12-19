@@ -89,6 +89,10 @@ NOT_AN_ENTRY_FILE: dict[tuple[str, str], str] = {
     ): "Pi project instructions, created with KBFiles.write_bytes (ABSENT)",
     ("pyrite/cli/extension_commands.py", "extension_init"): "an extension scaffold",
     ("pyrite/cli/mcp_setup_command.py", "_setup_file"): "an MCP client's config file",
+    (
+        "pyrite/cli/agent_instructions.py",
+        "write_agents_md_block",
+    ): "a repository's AGENTS.md guest file, not a KB entry",
     ("pyrite/utils/private_files.py", "write_private_text"): "the GitHub token file",
     ("pyrite/utils/yaml.py", "dump_yaml_file"): "config and schema files (kb.yaml, config.yaml)",
     (

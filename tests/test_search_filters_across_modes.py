@@ -616,8 +616,14 @@ def test_warnings_reach_the_mcp_response(svc_db, monkeypatch):
     key entirely on the happy path (#56 acceptance 4)."""
     from pyrite.server.mcp_server import PyriteMCPServer
 
+    from pyrite.config import PyriteConfig
+    from pyrite.services.kb_service import KBService
+
     server = PyriteMCPServer.__new__(PyriteMCPServer)
     server._service_cache = {"search": SearchService(svc_db)}
+    # kb_search reads each row's KB schema for its declared meta (#2568);
+    # test-kb is in no config, so its rows come back whole.
+    server.svc = KBService(PyriteConfig(knowledge_bases=[]), svc_db)
 
     clean = server._kb_search({"query": "detention", "kb_name": "test-kb", "mode": "hybrid"})
     assert "warnings" not in clean, clean

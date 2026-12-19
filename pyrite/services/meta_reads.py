@@ -1,0 +1,156 @@
+"""Bounded reads leave out the meta a KB declares (#2568, ADR-0055 3a.8).
+
+A bounded read (ADR-0034: MCP ``kb_get``, ``kb_batch_read``, the list,
+recent and search rows, the entry resources) leaves out the fields and
+sub-keys the KB's own ``kb.yaml`` declares in ``types.<t>.meta_fields``,
+and names each one it left out under ``omitted``, beside ``derived`` and the
+body-truncation markers. Nothing else changes: core and plugin defaults do
+not by themselves change any read, and a KB (or a type) with no
+``meta_fields`` gets the record back unchanged, the same object
+(:func:`omit_declared_meta` returns its argument) -- the opt-in invariant,
+ADR-0055 recorded decision 29.
+
+A field the caller names (``fields=["claims"]``) is returned whole, sub-keys
+included: naming it is the "full" read for that field. A field the type does
+not declare is read in the ``metadata`` bag, and naming ``metadata`` returns
+the bag whole.
+
+``omitted`` is read transport, never entry content: an update that carries
+it back writes nothing for it (``KBService.split_echoed_update``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from ..schema.field_aliases import DERIVED_KEY
+from ..schema.meta_fields import MetaSpec, meta_spec_for
+
+#: The key a bounded read names the meta it left out under.
+OMITTED_KEY = "omitted"
+
+_METADATA = "metadata"
+
+
+def _containers(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """Where a read spells an entry's fields: the record itself, its
+    ``metadata`` bag (a field the type does not declare), and ``derived``
+    (Pyrite's reading of a key, #2402)."""
+    out = [record]
+    for key in (_METADATA, DERIVED_KEY):
+        inner = record.get(key)
+        if isinstance(inner, dict):
+            out.append(inner)
+    return out
+
+
+def _strip_items(value: Any, subs: tuple[str, ...]) -> tuple[Any, set[str]]:
+    if not isinstance(value, list):
+        return value, set()
+    found: set[str] = set()
+    out = []
+    for item in value:
+        if isinstance(item, dict) and any(s in item for s in subs):
+            found |= {s for s in subs if s in item}
+            item = {k: v for k, v in item.items() if k not in subs}
+        out.append(item)
+    return out, found
+
+
+def _strip_map(value: Any, subs: tuple[str, ...]) -> tuple[Any, set[str]]:
+    if not isinstance(value, dict) or not any(s in value for s in subs):
+        return value, set()
+    return {k: v for k, v in value.items() if k not in subs}, {s for s in subs if s in value}
+
+
+def shape(record: dict[str, Any], spec: MetaSpec, asked: Iterable[str] = ()) -> dict[str, Any]:
+    """``record`` with ``spec``'s fields and sub-keys left out and named.
+
+    A new dict when anything was left out; ``record`` itself otherwise."""
+    asked = set(asked)
+    # Naming the bag asks for every field a read spells in it, as the file
+    # holds it: nothing in the bag is left out.
+    in_bag = _METADATA in asked
+    omitted: list[str] = []
+    out = dict(record)
+    for key in (_METADATA, DERIVED_KEY):
+        if isinstance(out.get(key), dict):
+            out[key] = dict(out[key])
+    containers = [box for box in _containers(out) if not (in_bag and box is out.get(_METADATA))]
+    for name in sorted(spec.whole - asked):
+        present = False
+        for box in containers:
+            if name in box:
+                del box[name]
+                present = present or box is not out.get(DERIVED_KEY)
+        if present:
+            omitted.append(name)
+    for table, strip, spelled in (
+        (spec.item_subkeys, _strip_items, "{}[].{}"),
+        (spec.map_subkeys, _strip_map, "{}.{}"),
+    ):
+        for name, subs in table.items():
+            if name in asked:
+                continue
+            found: set[str] = set()
+            for box in containers:
+                if name in box:
+                    box[name], hit = strip(box[name], subs)
+                    if box is not out.get(DERIVED_KEY):
+                        found |= hit
+            omitted += [spelled.format(name, s) for s in subs if s in found]
+    if not omitted:
+        return record
+    out[OMITTED_KEY] = omitted
+    return out
+
+
+def is_omitted_echo(value: Any, spec: MetaSpec) -> bool:
+    """Whether ``value`` is an ``omitted`` a bounded read of a type with
+    ``spec`` could have written: a non-empty list of the names :func:`shape`
+    gives. Only such a value is read transport; any other is the caller's
+    content for a field of that name (N3, #2601)."""
+    if not isinstance(value, list) or not value:
+        return False
+    names = set(spec.whole)
+    names |= {f"{f}[].{s}" for f, subs in spec.item_subkeys.items() for s in subs}
+    names |= {f"{f}.{s}" for f, subs in spec.map_subkeys.items() for s in subs}
+    return all(isinstance(v, str) and v in names for v in value)
+
+
+def omit_declared_meta(
+    record: dict[str, Any],
+    schema_for: Callable[[str], Any],
+    fields: Iterable[str] | None = None,
+    entry_type: str | None = None,
+) -> dict[str, Any]:
+    """One bounded read's record with the KB's declared meta left out.
+
+    ``schema_for(kb_name)`` gives the KB's ``KBSchema`` (or ``None``).
+    ``fields`` is the caller's projection: a field named there is returned
+    whole. ``entry_type`` names the type of a record that does not carry
+    it (``task_status``'s projection is always a ``task``)."""
+    kb_name = record.get("kb_name")
+    entry_type = entry_type or record.get("entry_type") or record.get("type")
+    if not kb_name or not entry_type:
+        return record
+    spec = meta_spec_for(schema_for(kb_name), entry_type)
+    if spec is None:
+        return record
+    return shape(record, spec, fields or ())
+
+
+def project_omitted(original: dict[str, Any], projected: dict[str, Any]) -> dict[str, Any]:
+    """Keep ``omitted`` through a ``fields`` projection, for the fields the
+    projection kept (a sub-key left out of a field in the ``metadata`` bag
+    the caller asked for). A projection with none of them carries no key."""
+    names = original.get(OMITTED_KEY)
+    if not names or projected is original:
+        return projected
+    raw_bag = projected.get(_METADATA)
+    bag: dict[str, Any] = raw_bag if isinstance(raw_bag, dict) else {}
+    kept = [n for n in names if (root := n.split("[")[0].split(".")[0]) in projected or root in bag]
+    if kept:
+        projected[OMITTED_KEY] = kept
+    return projected

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import difflib
 import json
 import logging
 import re
@@ -61,6 +62,7 @@ from ..plugins.context import PluginContext
 from ..schema import Link, Source
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.field_aliases import DERIVED_KEY
+from ..schema.meta_fields import MetaSpec, meta_spec_for
 from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..schema.validators import metadata_shape_warning
@@ -110,6 +112,7 @@ from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
 from .hook_runner import HookRunner
 from .importance_reading import attach_importance_warnings, refused_importance_message
+from .meta_reads import OMITTED_KEY, is_omitted_echo
 from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
 
@@ -617,6 +620,12 @@ class WriteResult:
     #: Why an update of a templated-folder field did not move the file
     #: (ADR-0042 decision 5: "not moved: no id pin"), else None.
     not_moved: str | None = None
+    #: Items an item-level ``remove`` took out of a field with declared meta
+    #: sub-keys, each ``{field, key, sub_keys}`` (#2568); ``None`` otherwise.
+    removed: list[dict[str, Any]] | None = None
+    #: Such removes that matched no item, each ``{field, key}``: nothing was
+    #: written, and every surface answers ``outcome: "nothing"`` (#2568).
+    not_found: list[dict[str, Any]] | None = None
 
 
 @dataclass
@@ -767,6 +776,76 @@ def _load_link_source(repo: KBRepository, entry_id: str) -> Entry | None:
     except Exception as e:  # noqa: BLE001 - unloadable, as `KBRepository.load` reads it
         logger.warning("Could not load %s: %s", found[0], e)
         return None
+
+
+#: Mapping-valued wrapper keys callers commonly mistake for CLI `-f` or
+#: plugin `fields` dicts on MCP `kb_create`/`kb_update`/`kb_bulk_create` (#1522).
+_MAPPING_FIELD_WRAPPERS: frozenset[str] = frozenset({"fields", "properties", "frontmatter"})
+
+#: Top-level create-spec keys handled by `_prepare` before type field lookup.
+_CREATE_SPEC_BASE_KEYS: frozenset[str] = frozenset(
+    {"entry_type", "type", "title", "id", "body", "metadata"}
+)
+
+
+def _near_field_misses(key: str, accepted: list[str]) -> list[str]:
+    """Accepted field names ``key`` is probably a slip for: prefix match either
+    way or close spelling (matching MCP dispatcher's ``_near_misses``, #1758)."""
+    lowered = key.lower()
+    prefix = [
+        a
+        for a in accepted
+        if len(lowered) >= 2 and (a.startswith(lowered) or lowered.startswith(a))
+    ]
+    close = difflib.get_close_matches(lowered, accepted, n=3, cutoff=0.75)
+    return list(dict.fromkeys(prefix + close))
+
+
+#: Keys a `kb_get` result carries beside the entry's fields, each named by the
+#: module that writes it into the read: `derived` (#2402) and `omitted`
+#: (#2568). An update decides what each one is, so #1522 never calls them
+#: unknown.
+_READ_SHAPE_KEYS: frozenset[str] = frozenset({DERIVED_KEY, OMITTED_KEY})
+
+
+def _is_declared_spelling(key: str, request: Mapping[str, Any], allowed: AbstractSet[str]) -> bool:
+    """Whether a top-level request key spells a field the caller may name (#1522).
+
+    Read with the write's own path parser (``path_segments``), so what passes
+    here is what the write would place:
+
+    - a key in ``allowed`` (a declared field, an alias, a ``meta_fields``
+      root, a control key);
+    - a key a read result carries (:data:`_READ_SHAPE_KEYS`: ``derived``,
+      ``omitted``), or a path into one: the update decides what it is
+      (``derived`` is set aside, #2402 decision 1; ``omitted`` is set aside
+      when it names the type's declarations and is otherwise the caller's
+      custom field, ADR-0055 decision 29 / #2601 N3);
+    - a path whose first segment is ``metadata`` (``metadata.k``: the
+      envelope's dotted spelling, a custom field the caller marked as one)
+      or a declared field (an item set ``claims[0]``, ``claims[-1]``, a
+      mapping sub-key ``review.verdict``);
+    - a top-level ``k`` the same request also names as ``metadata.k`` or under
+      the ``metadata`` envelope: the caller marked ``k`` custom, and the two
+      spellings are one field (#720), judged by the write's spelling rules
+      (equal values write once, different values are refused).
+
+    Anything else is undeclared and refused.
+    """
+    from ..schema.field_aliases import path_segments
+
+    if key in allowed or key in _READ_SHAPE_KEYS:
+        return True
+    try:
+        segs = path_segments(key)
+    except ValueError:
+        segs = (key,)
+    if len(segs) > 1 and (
+        segs[0] == "metadata" or segs[0] in _READ_SHAPE_KEYS or segs[0] in allowed
+    ):
+        return True
+    envelope = request.get("metadata")
+    return (isinstance(envelope, Mapping) and key in envelope) or f"metadata.{key}" in request
 
 
 def _refusal_result(exc: Exception) -> dict[str, Any]:
@@ -1908,6 +1987,8 @@ class KBService:
         pending_keys: AbstractSet[tuple[str, ...]] | None = None,
         owns: frozenset[str] = frozenset(),
         ingest: bool = False,
+        must_be_declared: AbstractSet[str] = frozenset(),
+        tool_label: str = "kb_create",
     ) -> tuple[Entry, list[dict[str, Any]]]:
         """Decide whether ``spec`` is a valid new entry; build it if so.
 
@@ -2016,6 +2097,22 @@ class KBService:
                     suggestion=getattr(e, "suggestion", None),
                 ) from None
         warnings = self._validate_write(entry, kb_name, kb_config)
+        if must_be_declared and builder is None:
+            # #1522, after the create's own refusals (two spellings, a managed
+            # field, the status, the model's and the schema's validation), so a
+            # request one of those refuses gets that answer: naming the rules
+            # input `_importance_given` beside `importance: 99` is the
+            # importance refusal, not an unknown argument. Before anything is
+            # written: `_prepare` writes nothing.
+            self._refuse_undeclared_top_level(
+                entry_type,
+                kb_config,
+                spec,
+                must_be_declared,
+                tool_label=tool_label,
+                extra_allowed=_CREATE_SPEC_BASE_KEYS | frozenset(MARKER_KEYS),
+                for_create=True,
+            )
 
         # Create never replaces. Ids are derived from titles, so two entries
         # sharing a title is ordinary -- and used to destroy the first one while
@@ -2249,6 +2346,8 @@ class KBService:
         pending_paths: AbstractSet[Path] | None = None,
         pending_keys: AbstractSet[tuple[str, ...]] | None = None,
         ingest: bool = False,
+        must_be_declared: AbstractSet[str] = frozenset(),
+        tool_label: str = "kb_create",
     ) -> WriteResult:
         """The one create pipeline: :meth:`_prepare`, then hooks, save, index, embed."""
         entry, warnings = self._prepare(
@@ -2261,6 +2360,8 @@ class KBService:
             pending_paths=pending_paths,
             pending_keys=pending_keys,
             ingest=ingest,
+            must_be_declared=must_be_declared,
+            tool_label=tool_label,
         )
         ctx = hook_ctx or self._hook_ctx(kb_name, kb_config, "create")
         prepared_id = entry.id
@@ -2321,6 +2422,7 @@ class KBService:
         *,
         allow_undeclared: bool = True,
         owns: frozenset[str] = frozenset(),
+        must_be_declared: AbstractSet[str] = frozenset(),
     ) -> WriteResult:
         """Create one entry from a spec, returning the entry and its warnings.
 
@@ -2336,7 +2438,12 @@ class KBService:
         """
         kb_config = self._writable_kb(kb_name)
         return self._prepare_and_save(
-            kb_name, kb_config, spec, allow_undeclared=allow_undeclared, owns=owns
+            kb_name,
+            kb_config,
+            spec,
+            allow_undeclared=allow_undeclared,
+            owns=owns,
+            must_be_declared=must_be_declared,
         )
 
     def create_entry(
@@ -2385,6 +2492,7 @@ class KBService:
         allow_undeclared: bool = True,
         validate_only: bool = False,
         drop_managed: bool = False,
+        strict_top_level: bool = False,
     ) -> list[dict[str, Any]]:
         """
         Create multiple entries in a single batch, through the same pipeline as
@@ -2434,6 +2542,11 @@ class KBService:
             try:
                 if drop_managed:
                     spec, ignored = self._drop_managed_for_import(kb_config, spec)
+                item_must_be_declared = (
+                    frozenset(k for k in spec if k not in MARKER_KEYS)
+                    if strict_top_level and isinstance(spec, Mapping)
+                    else frozenset()
+                )
                 if validate_only:
                     entry, warnings = self._prepare(
                         kb_name,
@@ -2444,6 +2557,8 @@ class KBService:
                         pending_paths=would_create_paths,
                         pending_keys=would_create_keys,
                         ingest=drop_managed,
+                        must_be_declared=item_must_be_declared,
+                        tool_label="kb_bulk_create",
                     )
                     would_create.add(entry.id)
                     repo = KBRepository(kb_config)
@@ -2469,6 +2584,8 @@ class KBService:
                         pending_paths=would_create_paths,
                         pending_keys=would_create_keys,
                         ingest=drop_managed,
+                        must_be_declared=item_must_be_declared,
+                        tool_label="kb_bulk_create",
                     )
                     entry, warnings = written.entry, written.warnings
                     if entry.file_path is not None:
@@ -2635,6 +2752,149 @@ class KBService:
             managed,
         )
 
+    @classmethod
+    def _declared_top_level_fields(
+        cls,
+        entry_type: str,
+        kb_config: KBConfig | None,
+        *,
+        for_create: bool = False,
+    ) -> frozenset[str]:
+        """Every top-level field name declared for ``entry_type`` (#1522):
+        model fields, merged schema fields (core < plugin < kb.yaml), and
+        declared field aliases, minus managed and timestamp fields.
+
+        On create (``for_create=True``), ``_ITEM_LISTS`` (``links``, ``sources``)
+        are included because they are a new entry's own content (matching
+        ``_managed_spellings``), not managed-on-create fields."""
+        from ..models.core_types import get_entry_class
+        from ..schema.field_aliases import class_field_aliases, field_aliases
+
+        updatable, _schema_only, managed = cls._field_sets(entry_type, kb_config)
+        entry_cls = get_entry_class(entry_type)
+        kb_schema = kb_config.kb_schema if kb_config is not None else None
+        schema_fields = set(kb_schema.type_fields(entry_type)) if kb_schema is not None else set()
+        aliases = set(class_field_aliases(entry_cls, entry_type)) | set(
+            field_aliases(entry_type, kb_schema)
+        )
+        # A type's `meta_fields` declarations (#2568) name fields too: the
+        # root of `claims[].outcome` or `review.verdict` is a field the KB's
+        # schema declares for the type, read by the parser the bounded read
+        # and the write-back use, so the three cannot disagree.
+        spec = cls._meta_spec(kb_config, entry_type)
+        meta_roots = (
+            spec.whole | set(spec.item_subkeys) | set(spec.map_subkeys) if spec else frozenset()
+        )
+        declared = (updatable | schema_fields | aliases | meta_roots) - managed - _TIMESTAMP_FIELDS
+        if for_create:
+            declared = declared | _ITEM_LISTS
+        return frozenset(declared)
+
+    @classmethod
+    def _refuse_undeclared_top_level(
+        cls,
+        entry_type: str,
+        kb_config: KBConfig | None,
+        raw_fields: Mapping[str, Any],
+        check_keys: AbstractSet[str],
+        *,
+        tool_label: str,
+        extra_allowed: AbstractSet[str] = frozenset(),
+        for_create: bool = False,
+    ) -> None:
+        """Refuse any top-level MCP key in ``check_keys`` that ``entry_type``
+        does not declare (maintainer decision on #1522, Option A).
+
+        Called after the write's own refusals (a double spelling, two values
+        at two spellings, a managed field, validation), so a request those
+        refuse gets their specific answer, not this one. A declared spelling
+        is not undeclared (:func:`_is_declared_spelling`)."""
+        declared = cls._declared_top_level_fields(entry_type, kb_config, for_create=for_create)
+        allowed = declared | extra_allowed | {"metadata"}
+        unknown = sorted(k for k in check_keys if not _is_declared_spelling(k, raw_fields, allowed))
+        if not unknown:
+            return
+
+        candidates = sorted(declared - {"metadata"})
+        rows: list[dict[str, Any]] = []
+        hints: list[str] = []
+        wrapper_keys: list[str] = []
+        for key in unknown:
+            near = _near_field_misses(key, candidates)
+            dym = near if near else ["metadata"]
+            is_wrapper = key in _MAPPING_FIELD_WRAPPERS and isinstance(raw_fields.get(key), Mapping)
+            row_msg = (
+                f"'{key}' is not a declared field for entry type '{entry_type}'; "
+                "send declared fields as top-level arguments and custom fields under 'metadata'"
+                if is_wrapper
+                else f"'{key}' is not a declared field for entry type '{entry_type}'"
+            )
+            rows.append(
+                {
+                    "field": key,
+                    "rule": "unknown_field",
+                    "message": row_msg,
+                    "did_you_mean": dym,
+                }
+            )
+            if is_wrapper:
+                wrapper_keys.append(key)
+            if near:
+                hints.append(f"{' or '.join(near)} for {key}")
+
+        parts: list[str] = []
+        if wrapper_keys:
+            quoted = ", ".join(f"'{k}'" for k in wrapper_keys)
+            parts.append(
+                f"Send declared fields as top-level arguments (not nested under {quoted}), "
+                "and put custom fields under 'metadata'."
+            )
+        if hints:
+            parts.append(f"Did you mean {'; '.join(hints)}?")
+        if not wrapper_keys:
+            parts.append("Put custom fields under 'metadata'.")
+        parts.append(
+            f"Declared fields for '{entry_type}': {', '.join(candidates) or '(base fields only)'}."
+        )
+        raise ValidationError(
+            f"Unknown argument(s) for {tool_label} (entry type '{entry_type}'): "
+            f"{', '.join(unknown)}. Nothing was written.",
+            errors=rows,
+            suggestion=" ".join(parts),
+        )
+
+    @classmethod
+    def _refuse_undeclared_update_keys(
+        cls,
+        entry: Entry,
+        kb_config: KBConfig,
+        updates: Mapping[str, Any],
+        must_be_declared: AbstractSet[str],
+        file_values: Mapping[str, Any],
+    ) -> None:
+        """#1522 on update: the keys of ``must_be_declared`` still in
+        ``updates`` (``split_echoed_update`` and ``_set_aside_derived`` have
+        taken out what is set aside) are judged against the file's type.
+        Called after the update's own refusals and validation, before the
+        hooks and the write, so nothing is written when it refuses.
+
+        A key the file already holds (``file_values``: the frontmatter as read
+        before this update) is a field of this entry, declared or not: a read
+        shows it at the top level (ADR-0051), so sending it back, whole or by
+        path (``claims[0]``), is an edit of a known field, as on dev (#2568's
+        invariant). Only a key neither the type nor the file names is
+        refused."""
+        keys = {k for k in must_be_declared if k in updates}
+        if keys:
+            cls._refuse_undeclared_top_level(
+                entry.entry_type,
+                kb_config,
+                updates,
+                keys,
+                tool_label="kb_update",
+                extra_allowed=frozenset(k for k in file_values if isinstance(k, str)),
+            )
+
     def updatable_fields(self, entry_id: str, kb_name: str) -> frozenset[str]:
         """The fields a caller's field update may set on this entry.
 
@@ -2658,8 +2918,17 @@ class KBService:
             return frozenset()
         return self._field_sets(entry_type, kb_config)[0]
 
+    @staticmethod
+    def _meta_spec(kb_config: KBConfig | None, entry_type: str) -> MetaSpec | None:
+        """The type's effective ``meta_fields`` (#2568), or ``None``: not
+        opted in, today's behaviour on every path (ADR-0055 decision 29)."""
+        return meta_spec_for(kb_config.kb_schema if kb_config else None, entry_type)
+
     def split_echoed_update(
-        self, entry_id: str, kb_name: str, fields: dict[str, Any]
+        self,
+        entry_id: str,
+        kb_name: str,
+        fields: dict[str, Any],
     ) -> tuple[dict[str, Any], list[str], list[str]]:
         """``(updates, ignored, unchanged)`` for a caller that may send a read result back.
 
@@ -2710,13 +2979,19 @@ class KBService:
         # spelling (#753).
         row = self._read_entry(entry_id, kb_name)
         entry_type = row.get("entry_type") if row else None
-        managed = (
-            self._field_sets(entry_type, self.config.get_kb(kb_name))[2]
-            if entry_type
-            else _MANAGED_FIELDS
-        )
+        kb_config = self.config.get_kb(kb_name) if entry_type else None
+        managed = self._field_sets(entry_type, kb_config)[2] if entry_type else _MANAGED_FIELDS
         not_written = managed | _TIMESTAMP_FIELDS | _INDEX_ONLY_KEYS
-        reading = row if row and not _READ_RESULT_MARKERS.isdisjoint(fields) else {}
+        spec = self._meta_spec(kb_config, entry_type) if entry_type else None
+        if spec is not None and is_omitted_echo(fields.get(OMITTED_KEY), spec):
+            # A bounded read's `omitted` (#2568) is read transport: on a type
+            # that declares meta_fields, a value only a read could have
+            # written (names of its declarations) is set aside like `derived`.
+            # Any other value, and the key on every other type, is what it
+            # was, a custom field (ADR-0055 recorded decision 29; N3, #2601).
+            not_written = not_written | {OMITTED_KEY}
+        is_echo = not _READ_RESULT_MARKERS.isdisjoint(fields)
+        reading = row if row and is_echo else {}
         updates: dict[str, Any] = {}
         ignored: list[str] = []
         unchanged: list[str] = []
@@ -2728,10 +3003,14 @@ class KBService:
                 # guards field-level updates (a proposed ADR-0042 amendment, 2026-11-26).
                 # It is refused as a frontmatter key and stripped before frontmatter is
                 # written.
-                if value is None and not _READ_RESULT_MARKERS.isdisjoint(fields):
+                if value is None and is_echo:
                     ignored.append(key)
                 else:
                     updates[key] = "" if value is None else value
+            elif key in MARKER_KEYS:
+                # ADR-0034 truncation markers (`body_truncated`, etc.) are
+                # handled and stripped by `update` (and refused if truncating).
+                updates[key] = value
             elif key in not_written or (value is None and key not in updatable):
                 ignored.append(key)
             elif key in reading and values_equal(reading[key], value):
@@ -2739,6 +3018,17 @@ class KBService:
                 # 3's `values_equal` (#1704; the echo rule began with #1588
                 # fix round 1): `true` is not an echo of a reading of 1, so
                 # it is judged.
+                unchanged.append(key)
+            elif (
+                is_echo
+                and isinstance(reading.get("metadata"), Mapping)
+                and key in reading["metadata"]
+                and values_equal(reading["metadata"][key], value)
+            ):
+                # A whole-document echo carrying an unchanged custom frontmatter
+                # key (e.g. ADR-0042's stale-replace example) is no change; a
+                # changed or new undeclared key is judged by `update`'s
+                # `must_be_declared` (#1522), after the update's own refusals.
                 unchanged.append(key)
             else:
                 updates[key] = value
@@ -2755,6 +3045,7 @@ class KBService:
         unset: list[str] | None = None,
         content_hash: str | None = None,
         hash_in_updates: bool = True,
+        must_be_declared: AbstractSet[str] = frozenset(),
     ) -> WriteResult:
         """Update an existing entry for a caller, returning it and its warnings.
 
@@ -2777,6 +3068,12 @@ class KBService:
         field, the way ``create`` would have stored it, instead of being
         dropped (#407).
 
+        ``must_be_declared`` names the keys of ``updates`` a caller sent as
+        top-level tool arguments (MCP ``kb_update``): each must be a field the
+        entry's type declares, or a declared spelling, or the update is refused
+        (#1522). It is judged after the update's own refusals, so a request
+        they refuse gets their answer.
+
         Raises:
             KBNotFoundError: If KB not found
             KBReadOnlyError: If KB is read-only
@@ -2794,6 +3091,7 @@ class KBService:
             restrict=True,
             expected_hash=content_hash,
             hash_in_updates=hash_in_updates,
+            must_be_declared=must_be_declared,
         )
         if set_aside:
             written.warnings.append(_DERIVED_IGNORED_WARNING)
@@ -2869,6 +3167,7 @@ class KBService:
         expected_hash: Any = None,
         hash_in_updates: bool = True,
         precondition: Callable[[Entry, Path, bytes], Any] | None = None,
+        must_be_declared: AbstractSet[str] = frozenset(),
     ) -> WriteResult:
         """The one update: the request as operations applied to the file's own
         bytes (ADR-0042; #955, B6 P3a).
@@ -2989,6 +3288,15 @@ class KBService:
             # surface can reach `apply()` another way.
             all_ops: list[Any] = []
             placed: dict[Any, Any] = {}
+            # A type whose meta_fields declares sub-keys (#2568): its
+            # whole-field sets, item sets and item removes of a list, and its
+            # whole-field sets of a mapping, are judged by meta_writes.
+            # None on every other type: today's path, untouched.
+            meta = self._meta_spec(kb_config, entry.entry_type) if restrict else None
+            if meta is not None and not (meta.item_subkeys or meta.map_subkeys):
+                meta = None
+            removed: list[dict[str, Any]] = []
+            not_found: list[dict[str, Any]] = []
             # Whether the request names `updated_at` (#2132), decided on the
             # field each resolved path denotes and before no-op operations are
             # dropped: naming the instant the file holds is still naming it.
@@ -2997,6 +3305,12 @@ class KBService:
                 resolved = self._resolve_operation(
                     entry, entry_id, kb_config, file_values, op, restrict, merge_spellings
                 )
+                if meta is not None:
+                    resolved = _meta_write_back(
+                        entry, entry_id, kb_name, file_values, resolved, meta, removed, not_found
+                    )
+                    if resolved is None:
+                        continue
                 if not names_updated_at and _op_names_field(
                     entry, getattr(resolved, "path", None), "updated_at"
                 ):
@@ -3008,6 +3322,19 @@ class KBService:
                         continue  # the same field named twice with one value
                     placed[resolved.path] = resolved.value
                 all_ops.append(resolved)
+            if not_found:
+                # A remove that found nothing writes nothing, for the whole
+                # request, and says so: never `done` (#2568).
+                warnings = self._validate_write(
+                    entry,
+                    kb_name,
+                    kb_config,
+                    before=copy.deepcopy(self._validated_fields(entry)),
+                    existing_entry=entry,
+                )
+                return WriteResult(
+                    entry=entry, warnings=warnings, changed=False, not_found=not_found
+                )
             if drop_emptied_metadata:
                 all_ops = _drop_emptied_metadata(file_values, all_ops)
             self._refuse_conflicting_spellings(entry, updates)
@@ -3048,6 +3375,9 @@ class KBService:
                 warnings = self._validate_write(
                     entry, kb_name, kb_config, before=before, existing_entry=entry
                 )
+                self._refuse_undeclared_update_keys(
+                    entry, kb_config, updates, must_be_declared, file_values
+                )
                 return WriteResult(entry=entry, warnings=warnings, changed=False)
 
             new_bytes = new_text.encode("utf-8")
@@ -3082,6 +3412,9 @@ class KBService:
             # written.
             warnings = self._validate_write(
                 new_entry, kb_name, kb_config, before=before, existing_entry=entry
+            )
+            self._refuse_undeclared_update_keys(
+                entry, kb_config, updates, must_be_declared, file_values
             )
             extra: dict[str, Any] = {"old_status": old_status} if old_status else {}
             if status_path is not None:
@@ -3141,7 +3474,12 @@ class KBService:
         self._auto_embed(new_entry.id, kb_name)
         self._run_hooks("after_save", new_entry, hook_ctx)
         return WriteResult(
-            entry=new_entry, warnings=warnings, changed=True, locked=locked, not_moved=not_moved
+            entry=new_entry,
+            warnings=warnings,
+            changed=True,
+            locked=locked,
+            not_moved=not_moved,
+            removed=removed or None,
         )
 
     @staticmethod
@@ -3547,8 +3885,18 @@ class KBService:
                     "own under that name, rename it in the file (for example "
                     f"`{entry.entry_type}_{field}`) and update the new name."
                 )
+                # On a type that declares a `sources[]` sub-key meta (#2568,
+                # ADR-0055 3a.12) the refusal names the item-level path; on
+                # every other type it is today's, word for word (decision 29).
+                suggestion = None
+                if field == "sources":
+                    spec = self._meta_spec(kb_config, entry.entry_type)
+                    if spec is not None and "sources" in spec.item_subkeys:
+                        suggestion = _sources_item_path(entry_id, kb_config.name)
                 raise ValidationError(
-                    message, errors=[{"field": field, "rule": "managed", "message": message}]
+                    message,
+                    errors=[{"field": field, "rule": "managed", "message": message}],
+                    suggestion=suggestion,
                 )
         try:
             head = spelling_in(file_values, type(entry), entry.entry_type, field)
@@ -6381,6 +6729,98 @@ def _refuse_blank_field_names(fields: dict[str, Any]) -> None:
             for name in mapping:
                 if isinstance(name, str):
                     _require_nonblank_field_name(name)
+
+
+def _sources_item_path(entry_id: str, kb_name: str) -> str:
+    """How an agent changes a source on a KB that declares ``sources[]`` meta
+    sub-keys: item by item, by key (ADR-0055 3a.12, "Sources")."""
+    head = f"pyrite update {shlex.quote(entry_id)} -k {shlex.quote(kb_name)}"
+    return (
+        "A source is changed item by item: add one with "
+        f'`{head} --append \'sources={{"url": "<url>", "title": "<title>"}}\'`; '
+        f'drop one by key with `{head} --remove \'sources={{"url": "<url>"}}\'`; '
+        "change a citation with that remove, then the append of the corrected item in a "
+        'second update. MCP and REST: `append`/`remove` `{"sources": {"url": "<url>"}}`.'
+    )
+
+
+def _meta_write_back(
+    entry: Entry,
+    entry_id: str,
+    kb_name: str,
+    file_values: dict[str, Any],
+    op: Any,
+    spec: MetaSpec,
+    removed: list[dict[str, Any]],
+    not_found: list[dict[str, Any]],
+) -> Any:
+    """One resolved operation under the write-back rule (#2568, ADR-0055
+    3a.12). Every operation that replaces a value a declared sub-key lives in
+    is judged, so no write drops one unasked (B1, S6 of #2601):
+
+    - a whole-field ``Set`` of a list with declared item sub-keys
+      (``meta_writes.merge_whole_field``);
+    - a ``Set`` of one item of it by path, ``claims[0]``
+      (``meta_writes.merge_one_item``);
+    - a whole-field ``Set`` of a mapping with declared sub-keys
+      (``meta_writes.merge_mapping``);
+    - a whole-item ``Remove`` from such a list, matched by record key
+      (``resolve_remove``), ``None`` when it matched nothing.
+
+    Every other operation is returned as it came: an ``Unset`` (of the field,
+    an item or a key) is the caller's explicit removal, and a ``Set`` deeper
+    than one item (``claims[0].value``, ``review.score``) replaces no value
+    a declared sub-key lives in."""
+    from ..schema.field_aliases import field_at
+    from . import meta_writes
+
+    if not isinstance(op, Set | Remove):
+        return op
+    try:
+        field, rest = field_at(type(entry), entry.entry_type, op.path)
+    except ValueError:
+        return op
+    rest = tuple(rest or ())
+    on_items = field in spec.item_subkeys
+    on_map = field in spec.map_subkeys
+    if not (on_items or on_map):
+        return op
+    if isinstance(op, Set) and len(rest) == 1 and isinstance(rest[0], int) and on_items:
+        # `claims[0]={...}`: the item at that index is judged.
+        item_path = tuple(op.path)[: len(tuple(op.path)) - 1]
+        merged = meta_writes.merge_one_item(
+            entry_id=entry_id,
+            kb_name=kb_name,
+            field=field,
+            index=rest[0],
+            old=_value_at(file_values, item_path),
+            new=op.value,
+            spec=spec,
+        )
+        return op if merged is op.value else Set(op.path, merged)
+    if rest:
+        return op
+    old = _value_at(file_values, op.path)
+    if isinstance(op, Set):
+        if on_map and (isinstance(old, dict) or not on_items):
+            merged = meta_writes.merge_mapping(
+                entry_id=entry_id, kb_name=kb_name, field=field, old=old, new=op.value, spec=spec
+            )
+        else:
+            merged = meta_writes.merge_whole_field(
+                entry_id=entry_id, kb_name=kb_name, field=field, old=old, new=op.value, spec=spec
+            )
+        return op if merged is op.value else Set(op.path, merged)
+    if not on_items:
+        return op
+    hit, report = meta_writes.resolve_remove(
+        entry_id=entry_id, kb_name=kb_name, field=field, old=old, item=op.value, spec=spec
+    )
+    if hit is None:
+        not_found.append(report)
+        return None
+    removed.append(report)
+    return Remove(op.path, hit)
 
 
 def _request_operations(updates: dict[str, Any]) -> list[Any]:

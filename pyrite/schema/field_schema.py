@@ -245,6 +245,11 @@ class TypeSchema:
     #: declaration is reported by ``pyrite schema validate`` and ignored by
     #: ``field_aliases()``, never a crash at load.
     field_aliases: Any = field(default_factory=dict)
+    #: ``meta_fields`` as the operator wrote it (#2568, ADR-0055 3a.1): ``None``
+    #: when absent. Kept raw like ``field_aliases``: a refused declaration is
+    #: reported by ``pyrite schema validate`` and ignored by
+    #: ``schema.meta_fields.meta_spec_for``, never a crash at load.
+    meta_fields: Any = None
 
     def resolve_subdirectory(self, entry: Entry) -> str:
         """Return the resolved subdirectory, expanding template placeholders."""
