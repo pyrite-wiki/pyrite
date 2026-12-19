@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from ..exceptions import outside_text
+from ..exceptions import FrontmatterError, outside_text
 from ..schema import (
     EventStatus,
     ResearchStatus,
@@ -789,5 +789,5 @@ def explicit_entry_id(text: str) -> str | None:
         if parsed is None:
             return None
         return id_text(parsed[0].get("id"))
-    except Exception:
+    except (FrontmatterError, ValueError):
         return None
