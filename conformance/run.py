@@ -30,8 +30,8 @@ L0 (read), per fixture:
 And once per run, ``hash/<vector>``: each ``meta/hash/`` vector's JCS bytes are
 the canonical form of its JSON value and its ``value_hash`` is their SHA-256;
 ``filename/<vector>``: each ``meta/filename/`` vector's answer is the one
-ADR-0055 3.2's naming rule gives; ``parse/<vector>`` and ``rebuild/<vector>``:
-each is a vector in README.md's shape (a tool's own tests read them). A file
+ADR-0055 3.2's naming rule gives; ``parse/<vector>``, ``rebuild/<vector>``,
+``convert/<vector>`` and ``inline/<vector>``: each is a vector in README.md's shape (a tool's own tests read them). A file
 there that is not a vector fails as its own case; a dotfile there
 (``.DS_Store``) is skipped. None of these, nor ``<fixture>/manifest`` nor
 ``<fixture>/meta-deleted``, can be a known gap.
@@ -67,7 +67,7 @@ READ_ASPECTS = ("id", "type", "frontmatter", "body", "links")
 #: has ``meta`` (and, for the ``meta-deleted`` pass, ``meta_deleted``).
 META_KEYS = ("fields", "unknown", "current", "history", "stale", "orphaned", "duplicates", "both")
 #: The vector classes under ``meta/``: graded once per run, never a known gap.
-VECTOR_CLASSES = ("hash/", "filename/", "parse/", "rebuild/")
+VECTOR_CLASSES = ("hash/", "filename/", "parse/", "rebuild/", "convert/", "inline/")
 GAP_LINE = re.compile(r"(?P<case>\S+)\s+(?P<issue>#\d+)(?:\s.*)?")
 # A field name is an identifier in any script (a letter or `_`, then letters,
 # digits, `_` or `-`): the contract does not restrict field names to ASCII.
@@ -306,7 +306,7 @@ def check_hash_vectors(directory: Path) -> list[tuple[str, str | None]]:
 
 
 # --------------------------------------------------------------------------
-# filename/, parse/ and rebuild/ (ADR-0055 3.2, 3a.4, 8.7)
+# filename/, parse/, rebuild/, convert/ and inline/ (ADR-0055 3.2, 3a.4, 3a.7, 8.7)
 # --------------------------------------------------------------------------
 
 _FNV_OFFSET = 0x6C62272E07BB014262B821756295C58D
@@ -409,14 +409,20 @@ def check_filename_vectors(directory: Path) -> list[tuple[str, str | None]]:
 
 
 def check_tool_vectors(directory: Path, kind: str) -> list[tuple[str, str | None]]:
-    """``parse/`` and ``rebuild/``: the runner reads no YAML and parses no
-    ledger, so it checks each vector's shape; each tool's own tests read them."""
+    """``parse/``, ``rebuild/``, ``convert/`` and ``inline/``: the runner reads
+    no YAML and parses no ledger, so it checks each vector's shape; each
+    tool's own tests read them."""
     results: list[tuple[str, str | None]] = []
     wanted = {
         "parse": ({"text"}, {"records", "skipped"}),
         "rebuild": (
             {"entry", "declared", "ledger"},
             {"fields", "unknown", "current", "history", "stale", "orphaned", "duplicates", "both"},
+        ),
+        "convert": ({"entry", "declared", "ledger"}, {"file", "records", "skipped", "kept"}),
+        "inline": (
+            {"entry", "declared", "ledger"},
+            {"file", "frontmatter", "inlined", "both", "stale", "orphaned"},
         ),
     }[kind]
     for name, vector in _vector_files(directory, kind, results).items():
@@ -874,6 +880,8 @@ def main(argv: list[str] | None = None) -> int:
     results += check_filename_vectors(root / "meta" / "filename")
     results += check_tool_vectors(root / "meta" / "parse", "parse")
     results += check_tool_vectors(root / "meta" / "rebuild", "rebuild")
+    results += check_tool_vectors(root / "meta" / "convert", "convert")
+    results += check_tool_vectors(root / "meta" / "inline", "inline")
     with tempfile.TemporaryDirectory(prefix="kb-conformance-") as tmp:
         for name in fixtures:
             results.extend(run_fixture(name, root, adapter, lists, Path(tmp), env_base))

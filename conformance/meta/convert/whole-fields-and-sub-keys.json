@@ -1,0 +1,88 @@
+{
+  "description": "Each declared value the file carries under its own name leaves the file with its own lines, and nothing else changes (a comment on a moved line goes with it). A field declared whole is one work_log record about the entry with data.shape \"value\" and the field's value, no value_hash; an item's moved sub-keys are one verification record keyed by source_ref (a source) or data.item_id, with the value_hash of the item as the file now holds it and the item's index; a mapping's are one record with the mapping's value_hash. Records are listed without id, ts, author, note and data.restore, which are the tool's own (ADR-0055 3.2, 3a.4; #2571).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: 'checked twice'\nstatus_change_log:\n  - at: '2026-01-02T03:04:05Z'\n    to: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    verified: true  # by hand\n    verified_date: 2026-02-01\n  - title: Notebook\n    verified: false\nprovenance:\n  by: ana\n  agent_confidence: 0.8\nsteps:\n  - id: s1\n    text: Measure\n    done: true\nsummary: kept here\n---\nThe river rose.\n",
+    "declared": [
+      "review_note",
+      "status_change_log",
+      "sources[].verified",
+      "sources[].verified_date",
+      "provenance.agent_confidence",
+      "steps[].done"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - url: https://example.org/report\n    title: Field report\n  - title: Notebook\nprovenance:\n  by: ana\nsteps:\n  - id: s1\n    text: Measure\nsummary: kept here\n---\nThe river rose.\n",
+    "records": [
+      {
+        "kind": "work_log",
+        "target": "entry",
+        "data": {
+          "source_key": "review_note",
+          "shape": "value",
+          "value": "checked twice"
+        }
+      },
+      {
+        "kind": "work_log",
+        "target": "entry",
+        "data": {
+          "source_key": "status_change_log",
+          "shape": "value",
+          "value": [
+            {
+              "at": "2026-01-02T03:04:05Z",
+              "to": "draft"
+            }
+          ]
+        }
+      },
+      {
+        "kind": "verification",
+        "target": "field:sources",
+        "value_hash": "sha256:35179c463cbde476905c797d80e1f922e75801636d6588813149326f56a2fac4",
+        "source_ref": "https://example.org/report",
+        "data": {
+          "source_key": "sources",
+          "source_index": 0,
+          "verified": true,
+          "verified_date": "2026-02-01"
+        }
+      },
+      {
+        "kind": "verification",
+        "target": "field:sources",
+        "value_hash": "sha256:69fd3b8a48760218b93ea003ce0d2202666c05595699531fe6d184a2b8237dc2",
+        "source_ref": "Notebook",
+        "data": {
+          "source_key": "sources",
+          "source_index": 1,
+          "verified": false
+        }
+      },
+      {
+        "kind": "verification",
+        "target": "field:provenance",
+        "value_hash": "sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845",
+        "data": {
+          "source_key": "provenance",
+          "agent_confidence": 0.8
+        }
+      },
+      {
+        "kind": "verification",
+        "target": "field:steps",
+        "value_hash": "sha256:d3c72cb38974f9dec21ae9adcfae78dfac9a7adec4d1f55cb8325d5a9f6eb7ba",
+        "data": {
+          "source_key": "steps",
+          "item_index": 0,
+          "item_id": "s1",
+          "done": true
+        }
+      }
+    ],
+    "skipped": [],
+    "kept": []
+  }
+}

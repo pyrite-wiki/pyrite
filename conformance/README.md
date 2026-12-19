@@ -21,6 +21,8 @@ python3 conformance/run.py --adapter conformance/adapters/stub --level L0
 | `meta/filename/` | an entry id's ledger name under `.kb/meta/`, a name read back, and ids that share a ledger by case (ADR-0055 3.2), one file per vector (below) |
 | `meta/parse/` | ledger text to the records read, in line order, and the lines skipped (3.2) |
 | `meta/rebuild/` | an entry file, its type's `meta_fields` and its ledger, to the meta rebuilt from them (3a.4) |
+| `meta/convert/` | an entry file, its type's `meta_fields` and its ledger, to the file and the records `kb meta move` leaves (3a.7, #2571) |
+| `meta/inline/` | the same, to the file and the inlined record `kb meta inline` leaves (3a.7, #2571) |
 | `adapters/` | `pyrite` (Pyrite's CLI) and `stub` (answers from the manifests) |
 | `known-gaps/<adapter>.txt` | cases an adapter does not pass yet, each beside an open issue; shrink-only. `<name>/manifest`, `<name>/meta-deleted` and `hash/` cases cannot be listed: a line for one excuses nothing |
 
@@ -70,7 +72,7 @@ against a YAML 1.2 reader). Then list the name in that test's `VECTORS`. A
 vector is a protected golden: it changes only with a change to the format, in
 the same pull request.
 
-## `meta/filename/`, `meta/parse/` and `meta/rebuild/`: the ledger vectors
+## `meta/filename/`, `meta/parse/`, `meta/rebuild/`, `meta/convert/` and `meta/inline/`: the ledger vectors
 
 Written once from ADR-0055 and shared like `meta/hash/` (8.7): one vector per
 file, `<name>.json` holding exactly `description`, `input` and `expected`. The
@@ -83,8 +85,11 @@ runner grades each as `<class>/<name>`, and no known-gaps line excuses one.
 | | `{"ids": [a, b]}` | `{"same_ledger"}`: whether the two names are equal after Unicode case folding | the same |
 | `parse/` | `{"text"}`: a ledger file's text | `{"records"}`: the record ids read, in order; `{"skipped"}`: the 1-based line numbers reported and skipped | the shape only |
 | `rebuild/` | `{"entry", "declared", "ledger"}`: an entry file, its type's `meta_fields` list, the ledger's text | `fields` (the rebuilt values), `unknown` (the declared split sub-keys with no value, as paths), and the record ids that are `current`, `history`, `stale`, `orphaned`, `duplicates`, and the paths under `both` | the shape only |
+| `convert/` | `{"entry", "declared", "ledger"}` | `file` (the entry file after the move, byte for byte), `records` (each record appended, without `id`, `ts`, `author`, `note` and `data.restore`, which are the tool's own), `skipped` (`{field, reason}` per value left in the file: `no_key`, `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `empties_mapping`), `kept` (the timestamps left in place) | the shape only |
+| `inline/` | `{"entry", "declared", "ledger"}` | `file` (Pyrite's bytes, which follow each record's `data.restore`), `frontmatter` (what any tool's file must parse to, as JSON; a date as its ISO string), `inlined` (the ids the inlined record names, in line order), `both` (the paths the file kept), and the `stale` and `orphaned` record ids left in the ledger | the shape only |
 
 `parse/` and `rebuild/` need a JSON and a YAML reader, which the runner does
-not have; each tool's own tests read them (Pyrite's: `tests/test_meta_ledger.py`).
+not have; each tool's own tests read them (Pyrite's: `tests/test_meta_ledger.py`;
+`convert/` and `inline/`: `tests/test_kb_meta_convert_vectors.py`).
 The value hashes inside a `rebuild/` ledger were computed with a YAML 1.2
 reader and sorted-key JSON, independently of any tool under test.

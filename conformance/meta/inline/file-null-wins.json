@@ -1,0 +1,67 @@
+{
+  "description": "A sub-key the file carries, an explicit null included, is the file's: the ledger's value for it is not written over it and the path is reported under both, while the same record's other sub-keys are written back (ADR-0055 3.5; maintainer, 2026-12-19; #2571).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - url: https://example.org/report\n    title: Field report\n    verified: null\n  - title: Notebook\nprovenance:\n  by: ana\nsteps:\n  - id: s1\n    text: Measure\nsummary: kept here\n---\nThe river rose.\n",
+    "declared": [
+      "review_note",
+      "status_change_log",
+      "sources[].verified",
+      "sources[].verified_date",
+      "provenance.agent_confidence",
+      "steps[].done"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-03-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"moved out of the entry file by pyrite kb meta move\",\"data\":{\"source_key\":\"review_note\",\"shape\":\"value\",\"value\":\"checked twice\",\"restore\":{\"key\":\"review_note\",\"text\":\"review_note: 'checked twice'\\n\",\"before\":\"status_change_log\",\"between\":\"\"}}}\n{\"id\":\"r-2\",\"ts\":\"2026-03-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"moved out of the entry file by pyrite kb meta move\",\"data\":{\"source_key\":\"status_change_log\",\"shape\":\"value\",\"value\":[{\"at\":\"2026-01-02T03:04:05Z\",\"to\":\"draft\"}],\"restore\":{\"key\":\"status_change_log\",\"text\":\"status_change_log:\\n  - at: '2026-01-02T03:04:05Z'\\n    to: draft\\n\",\"before\":\"sources\",\"between\":\"\"}}}\n{\"id\":\"r-3\",\"ts\":\"2026-03-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"moved out of the entry file by pyrite kb meta move\",\"value_hash\":\"sha256:35179c463cbde476905c797d80e1f922e75801636d6588813149326f56a2fac4\",\"source_ref\":\"https://example.org/report\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":true,\"verified_date\":\"2026-02-01\",\"restore\":[{\"key\":\"verified\",\"text\":\"    verified: true  # by hand\\n\",\"before\":\"verified_date\",\"between\":\"    \"},{\"key\":\"verified_date\",\"text\":\"    verified_date: 2026-02-01\\n\",\"before\":null,\"between\":\"\"}]}}\n{\"id\":\"r-4\",\"ts\":\"2026-03-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"moved out of the entry file by pyrite kb meta move\",\"value_hash\":\"sha256:69fd3b8a48760218b93ea003ce0d2202666c05595699531fe6d184a2b8237dc2\",\"source_ref\":\"Notebook\",\"data\":{\"source_key\":\"sources\",\"source_index\":1,\"verified\":false,\"restore\":[{\"key\":\"verified\",\"text\":\"    verified: false\\n\",\"before\":null,\"between\":\"\"}]}}\n{\"id\":\"r-5\",\"ts\":\"2026-03-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:provenance\",\"note\":\"moved out of the entry file by pyrite kb meta move\",\"value_hash\":\"sha256:c803b373db7c0b1fcc73367ef38cf71aefcfc186ec2d3a06d6606bd259553845\",\"data\":{\"source_key\":\"provenance\",\"agent_confidence\":0.8,\"restore\":[{\"key\":\"agent_confidence\",\"text\":\"  agent_confidence: 0.8\\n\",\"before\":null,\"between\":\"\"}]}}\n{\"id\":\"r-6\",\"ts\":\"2026-03-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:steps\",\"note\":\"moved out of the entry file by pyrite kb meta move\",\"value_hash\":\"sha256:d3c72cb38974f9dec21ae9adcfae78dfac9a7adec4d1f55cb8325d5a9f6eb7ba\",\"data\":{\"source_key\":\"steps\",\"item_index\":0,\"item_id\":\"s1\",\"done\":true,\"restore\":[{\"key\":\"done\",\"text\":\"    done: true\\n\",\"before\":null,\"between\":\"\"}]}}\n"
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: 'checked twice'\nstatus_change_log:\n  - at: '2026-01-02T03:04:05Z'\n    to: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    verified: null\n    verified_date: 2026-02-01\n  - title: Notebook\n    verified: false\nprovenance:\n  by: ana\n  agent_confidence: 0.8\nsteps:\n  - id: s1\n    text: Measure\n    done: true\nsummary: kept here\n---\nThe river rose.\n",
+    "frontmatter": {
+      "id": "river-survey",
+      "type": "source_note",
+      "title": "River survey",
+      "review_note": "checked twice",
+      "status_change_log": [
+        {
+          "at": "2026-01-02T03:04:05Z",
+          "to": "draft"
+        }
+      ],
+      "sources": [
+        {
+          "url": "https://example.org/report",
+          "title": "Field report",
+          "verified": null,
+          "verified_date": "2026-02-01"
+        },
+        {
+          "title": "Notebook",
+          "verified": false
+        }
+      ],
+      "provenance": {
+        "by": "ana",
+        "agent_confidence": 0.8
+      },
+      "steps": [
+        {
+          "id": "s1",
+          "text": "Measure",
+          "done": true
+        }
+      ],
+      "summary": "kept here"
+    },
+    "inlined": [
+      "r-1",
+      "r-2",
+      "r-3",
+      "r-4",
+      "r-5",
+      "r-6"
+    ],
+    "both": [
+      "sources[0].verified"
+    ],
+    "stale": [],
+    "orphaned": []
+  }
+}
