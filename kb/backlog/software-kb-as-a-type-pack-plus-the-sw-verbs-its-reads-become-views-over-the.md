@@ -1,0 +1,45 @@
+---
+id: software-kb-as-a-type-pack-plus-the-sw-verbs-its-reads-become-views-over-the
+title: "software-kb as a type pack plus the sw verbs: its reads become views over the algebra"
+type: backlog_item
+tags:
+- plugins
+- software-kb
+- type-pack
+- extensions
+importance: 5
+metadata:
+  milestone: 0.29
+kind: refactor
+status: proposed
+priority: medium
+effort: L
+rank: 0
+links:
+- target: adr-0056
+  relation: related
+  kb: pyrite
+---
+
+Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
+
+- **Milestone:** 0.29. **Depends on:** the type-pack proof; the context-query item; #1288 (one workflow rule for the CLI and MCP).
+- **Principles:** 6, 8.
+
+## Problem
+
+software-kb's `plugin.py` is 3,454 lines. It defines 10 entry classes, none with a method beyond serialisation; 23 MCP tools, 15 of them reads; and 25 raw reads of core tables, the first being `SELECT * FROM entry WHERE entry_type = 'adr'` (`plugin.py:892`). Its board, backlog, epics, ADR and component lists are filters and groupings over `status`, `priority`, `kind` and `parent`. It stays in tree (ADR-0040 section 1), so it is the extension that shows what a plugin reduces to.
+
+## Acceptance
+
+- [ ] The ten types, their fields, slots, the two state machines and the relationship types are a type pack. `get_entry_types`, `get_field_schemas`, `get_type_metadata`, `get_workflows`, `get_relationship_types`, `get_kb_types` and `get_kb_presets` return nothing the pack does not declare, and then are not implemented.
+- [ ] Each read tool is sorted in the PR: a saved view over the algebra, or code that stays, with the reason. `sw_board`, `sw_backlog`, `sw_epics`, `sw_adrs` and `sw_components` are expected to be views.
+- [ ] No `_raw_conn` remains in the extension's source (#384's ratchet reaches zero for it).
+- [ ] The workflow verbs (`claim`, `submit`, `transition`, `review`, `log`) stay code, one implementation each for the CLI and MCP (#1288).
+- [ ] `get_orient_supplement` is decided here (ADR-0056 decision D12): what is static text in the pack, what is a view, what stays computed.
+- [ ] Every `sw` command and tool keeps its name and result shape; the legacy-command files under `tests/legacy_commands/` do not change.
+- [ ] The PR states the line count of `plugin.py` before and after.
+
+## Out of scope
+
+Moving software-kb out of tree.
