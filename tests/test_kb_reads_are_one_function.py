@@ -127,6 +127,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"KBFiles.read_bytes": 1},
         "kb.yaml read through KBFiles; the export's writes go through NoFollowWriter",
     ),
+    ("pyrite/services/kb_meta_convert.py", "_scan"): (
+        {"KBFiles.read_bytes": 1},
+        "kb meta move/inline (#2571): each entry file once through KBFiles, its bytes kept so the rewrite is refused if they changed (write_bytes expect=)",
+    ),
     ("pyrite/services/file_search.py", "search_kb_files"): (
         {"path.exists": 1, "repo._read_inside": 1},
         "the KB's folder itself: the operator's registry entry, not a file in it; files through _read_inside",
@@ -808,7 +812,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 67,
+    "DECIDED_INSIDE": 68,
     "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 71,
     "LOCAL_ONLY": 7,

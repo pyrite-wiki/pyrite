@@ -71,13 +71,13 @@ from ..schema.meta_fields import (
     value_hash,
 )
 from ..schema.meta_ledger import (
-    META_DIR,
     SHAPE_VALUE,
     _hash_text,
     after_boundary,
     file_meta_fields,
     item_key,
     ledger_name,
+    ledger_path,
     meta_format_known,
     named_exactly,
     open_ledger,
@@ -142,7 +142,7 @@ class Plan:
         return len(self.skipped) + len(self.stale) + len(self.orphaned)
 
     def ledger_rel(self, entry_id: str) -> str:
-        return "/".join((*META_DIR, ledger_name(entry_id)))
+        return ledger_path(entry_id)
 
     def files_written(self) -> list[str]:
         out: set[str] = set()
@@ -545,8 +545,11 @@ def _no_key(name: str) -> str:
     return f"the item has {what}, so a record cannot name it (ADR-0055 3a.4)"
 
 
-def _unhashable(e: UnhashableValueError) -> str:
-    return f"the value has no canonical JSON ({e.reason}), so no record can hold it (ADR-0055 3.2)"
+def _unhashable(_e: UnhashableValueError) -> str:
+    return (
+        "the value has no canonical JSON (a non-finite number, a timestamp without a zone, "
+        "a non-string key...), so no record can hold it (ADR-0055 3.2)"
+    )
 
 
 _SPELLED = (

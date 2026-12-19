@@ -4878,6 +4878,210 @@
       }
     }
   },
+  "pyrite kb meta inline": {
+    "params": [
+      {
+        "kind": "text",
+        "name": "kb_name",
+        "opts": [
+          "--kb",
+          "-k"
+        ],
+        "required": true
+      },
+      {
+        "kind": "text",
+        "multiple": true,
+        "name": "types",
+        "opts": [
+          "--type",
+          "-t"
+        ]
+      },
+      {
+        "kind": "text",
+        "multiple": true,
+        "name": "fields",
+        "opts": [
+          "--field",
+          "-f"
+        ]
+      },
+      {
+        "flag": true,
+        "kind": "boolean",
+        "name": "dry_run",
+        "opts": [
+          "--dry-run"
+        ]
+      },
+      {
+        "flag": true,
+        "kind": "boolean",
+        "name": "no_commit",
+        "opts": [
+          "--no-commit"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "output_format",
+        "opts": [
+          "--format"
+        ]
+      }
+    ],
+    "shared_format": true,
+    "short_format": false,
+    "unknown_option": {
+      "no_rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      },
+      "rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      }
+    }
+  },
+  "pyrite kb meta move": {
+    "params": [
+      {
+        "kind": "text",
+        "name": "kb_name",
+        "opts": [
+          "--kb",
+          "-k"
+        ],
+        "required": true
+      },
+      {
+        "kind": "text",
+        "multiple": true,
+        "name": "types",
+        "opts": [
+          "--type",
+          "-t"
+        ]
+      },
+      {
+        "kind": "text",
+        "multiple": true,
+        "name": "fields",
+        "opts": [
+          "--field",
+          "-f"
+        ]
+      },
+      {
+        "flag": true,
+        "kind": "boolean",
+        "name": "dry_run",
+        "opts": [
+          "--dry-run"
+        ]
+      },
+      {
+        "flag": true,
+        "kind": "boolean",
+        "name": "no_commit",
+        "opts": [
+          "--no-commit"
+        ]
+      },
+      {
+        "kind": "text",
+        "name": "output_format",
+        "opts": [
+          "--format"
+        ]
+      }
+    ],
+    "shared_format": true,
+    "short_format": false,
+    "unknown_option": {
+      "no_rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      },
+      "rich": {
+        "exit_code": 2,
+        "stderr": {
+          "ansi": false,
+          "box": false,
+          "text": true
+        },
+        "stdout": {
+          "error_code": "USAGE_ERROR",
+          "error_names_the_option": true,
+          "keys": [
+            "error",
+            "error_code",
+            "outcome",
+            "retryable",
+            "suggestion"
+          ],
+          "outcome": "error",
+          "retryable": false,
+          "suggestion_names_help": true
+        }
+      }
+    }
+  },
   "pyrite kb push": {
     "params": [
       {

@@ -29,8 +29,9 @@ _FIELDS = typer.Option(
     None,
     "--field",
     "-f",
-    help="Only this declared field, as kb.yaml names it (`revision_log`, `sources[].verified`) "
-    "or by its field name for all its sub-keys (repeatable; every declared field if omitted)",
+    help="Only this field: a field declared whole (`revision_log`), a field with all its "
+    "declared sub-keys (`sources`), or one sub-key as kb.yaml declares it (repeatable; every "
+    "declared field if omitted)",
 )
 _DRY_RUN = typer.Option(
     False, "--dry-run", help="Report what the run would change; write and commit nothing"

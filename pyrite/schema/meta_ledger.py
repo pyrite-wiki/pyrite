@@ -816,6 +816,12 @@ def meta_inputs(kb_root: Path, kb_schema: Any, entry_id: str, candidates: Iterab
     return "v1|ledger:" + ledger_state(kb_root, ledger_name(entry_id))
 
 
+def ledger_path(entry_id: str) -> str:
+    """``entry_id``'s ledger as a KB-relative POSIX path (``.kb/meta/<name>``):
+    the name a report or a commit gives it. A name, never an open."""
+    return "/".join((*META_DIR, ledger_name(entry_id)))
+
+
 def ledger_names_in(kb_root: Path) -> list[str] | None:
     """The file names directly under ``.kb/meta/``, or None when there is no
     such directory inside the KB (absent, not a directory, or a link that
