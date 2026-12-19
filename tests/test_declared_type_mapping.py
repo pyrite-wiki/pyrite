@@ -757,10 +757,13 @@ def _assert_creates_agree_with_what_is_shown(env: dict, shown: dict) -> None:
     declared = env["config"].get_kb(env["name"]).kb_schema.declared_types()
     for named in ("event", "document", "note"):
         title = f"Agree {named}"
+        # Only `event` (and `investigation_event`) declares `date`; MCP kb_create
+        # refuses undeclared top-level arguments (#1522).
+        extra = {"date": "2026-01-02"} if named == "event" else {}
         res = _mcp(
             env,
             "kb_create",
-            {"kb_name": env["name"], "entry_type": named, "title": title, "date": "2026-01-02"},
+            {"kb_name": env["name"], "entry_type": named, "title": title, **extra},
         )
         if named in shown:
             assert res.get("created"), (named, res)

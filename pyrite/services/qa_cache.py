@@ -17,6 +17,8 @@ import time
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from .acting import is_local_process
+
 #: How long a report is reused if the index does not change (seconds).
 QA_CACHE_SECONDS = 60.0
 _MAX_ENTRIES = 128
@@ -49,6 +51,17 @@ def index_fingerprint(db, kb_names: Iterable[str] | None) -> tuple:
     )
 
 
+def _grant_key(qa, kb_names: Iterable[str] | None) -> tuple:
+    """``(kb, may_read_kb(kb))`` for each KB a report over ``kb_names`` covers
+    (every configured KB when ``kb_names`` is None)."""
+    from .acting import may_read_kb
+
+    if kb_names is None:
+        config = getattr(qa, "config", None)
+        kb_names = [kb.name for kb in config.all_kbs()] if config is not None else []
+    return tuple((kb, may_read_kb(kb)) for kb in sorted(kb_names))
+
+
 def cached_report(
     qa,
     name: str,
@@ -62,16 +75,21 @@ def cached_report(
     unchanged and younger than ``ttl``. ``name`` says which report (it and the
     two sets key the cache); ``None`` for a set means unscoped.
 
-    The key does not hold ``is_local_process()``, though a report can depend
-    on it (the software KB's component ``path:`` check runs only for the local
-    process). That is safe only while no process serves both kinds of caller:
-    the CLI is local, the server never is. A process that serves both must add
-    the flag to the key."""
+    The key holds ``is_local_process()``: a report depends on it (the
+    software KB's component ``path:`` check runs only for the local process,
+    and a file's ``path`` is absolute only for it).
+
+    The key holds the caller's read grant on each KB the report covers
+    (``acting.may_read_kb``): a report quotes a KB file's parser error only to
+    a caller granted that KB (D4), and two callers with the same readable set
+    can differ in it (an anonymous visitor is granted no KB)."""
     key = (
         str(qa.db.db_path),
         name,
         None if kb_names is None else tuple(sorted(kb_names)),
         None if readable is None else tuple(sorted(readable)),
+        _grant_key(qa, kb_names),
+        is_local_process(),
     )
     with _lock(key):
         fingerprint = index_fingerprint(qa.db, kb_names)

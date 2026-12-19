@@ -2,20 +2,11 @@
 Tests for graph betweenness centrality computation.
 """
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
-fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-from fastapi.testclient import TestClient
-
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.models import NoteEntry
-from pyrite.server.api import create_app
-from pyrite.server.endpoints.graph import compute_betweenness_centrality
-from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
+from pyrite.server.endpoints.graph import compute_betweenness_centrality
 from pyrite.storage.repository import KBRepository
 
 
@@ -155,56 +146,26 @@ class TestBetweennessCentrality:
 
 
 @pytest.fixture
-def graph_env():
+def graph_env(make_client):
     """Create test environment with linked entries for graph centrality tests."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
-
-        notes_path = tmpdir / "notes"
-        notes_path.mkdir()
-
-        notes_kb = KBConfig(
-            name="test-notes",
-            path=notes_path,
-            kb_type=KBType.GENERIC,
-        )
-
-        config = PyriteConfig(knowledge_bases=[notes_kb], settings=Settings(index_path=db_path))
-
-        # Create entries that form a star: center -> leaf1, center -> leaf2, center -> leaf3
-        repo = KBRepository(notes_kb)
-
-        center = NoteEntry(id="center", title="Center Node", body="Hub of the star.")
-        center.add_link("leaf1", relation="related_to", kb="test-notes")
-        center.add_link("leaf2", relation="related_to", kb="test-notes")
-        center.add_link("leaf3", relation="related_to", kb="test-notes")
-        repo.save(center)
-
-        for i in range(1, 4):
-            leaf = NoteEntry(id=f"leaf{i}", title=f"Leaf {i}", body=f"Leaf node {i}.")
-            repo.save(leaf)
-
-        db = PyriteDB(db_path)
-        index_mgr = IndexManager(db, config)
-        index_mgr.index_all()
-
-        from pyrite.server.api import get_config, get_db, get_index_mgr
-
-        app = create_app(config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-        app.dependency_overrides[get_index_mgr] = lambda: index_mgr
-        client = TestClient(app)
-
-        yield {
-            "client": client,
-            "config": config,
-            "db": db,
-            "notes_kb": notes_kb,
-        }
-
-        db.close()
+    client, config, db = make_client(kb_name="test-notes")
+    notes_kb = config.get_kb("test-notes")
+    repo = KBRepository(notes_kb)
+    center = NoteEntry(id="center", title="Center Node", body="Hub of the star.")
+    center.add_link("leaf1", relation="related_to", kb="test-notes")
+    center.add_link("leaf2", relation="related_to", kb="test-notes")
+    center.add_link("leaf3", relation="related_to", kb="test-notes")
+    repo.save(center)
+    for i in range(1, 4):
+        leaf = NoteEntry(id=f"leaf{i}", title=f"Leaf {i}", body=f"Leaf node {i}.")
+        repo.save(leaf)
+    IndexManager(db, config).index_all()
+    return {
+        "client": client,
+        "config": config,
+        "db": db,
+        "notes_kb": notes_kb,
+    }
 
 
 class TestGraphCentralityEndpoint:

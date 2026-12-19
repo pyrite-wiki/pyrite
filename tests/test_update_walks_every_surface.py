@@ -1243,7 +1243,7 @@ def test_mcp_kb_update_carries_its_own_old_code_for_a_storage_fault(tmp_path: Pa
     finally:
         server.close()
     assert result["error_code"] == "STORAGE_ERROR", result
-    assert "legacy_error_code" not in result, result
+    assert result["legacy_error_code"] == "UPDATE_FAILED", result
     assert result["retryable"] is False
 
 
@@ -1344,6 +1344,9 @@ def test_task_service_update_task_changes_only_what_it_names(tmp_path: Path):
     _crlf_kept(after)
 
 
+@pytest.mark.control(
+    reason="the operator (bound here, as the CLI binds it) is not held to the rule"
+)
 def test_task_service_reset_task_changes_only_what_it_names(tmp_path: Path):
     from pyrite.services.task_service import TaskService
 
@@ -1354,7 +1357,11 @@ def test_task_service_reset_task_changes_only_what_it_names(tmp_path: Path):
     path = folder / "t1.md"
     before = _text(path)
     try:
-        TaskService(config, db).reset_task("t1", "tasks", reason="stale")
+        # Reset is the operator's command: the CLI binds the operator.
+        from pyrite.services.acting import OPERATOR, acting_as
+
+        with acting_as(OPERATOR):
+            TaskService(config, db).reset_task("t1", "tasks", reason="stale")
     finally:
         db.close()
     after = _text(path)

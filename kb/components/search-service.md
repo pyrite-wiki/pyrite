@@ -40,6 +40,10 @@ class SearchService:
         # {"results": [...], "match": ..., "match_basis": ..., "legs_run": [...],
         #  "searched": [...] (entry parts the legs that ran read; [] if none ran),
         #  "body_prefix_chars": n (only when searched has body_prefix),
+        #  "body_truncated_by_model": true (only with body_prefix_chars, and
+        #  only when true: the model's token window cut a returned entry's
+        #  body before that cut; derived at response time from each returned
+        #  entry as it reads now, so true only of the entries returned),
         #  "keyword_match": ... (keyword leg ran), "warnings": [...] (any)}
 
 def match_verdict(mode, *, keyword_match, similarities, model=None,

@@ -81,6 +81,18 @@ def _anonymized_key_func(request: Request) -> str:
     return client_key(request)
 
 
+def principal_rate_key(request: Request) -> str:
+    """Rate-limit key per principal: a signed-in user's own budget,
+    whatever address the requests come from; any other caller (an API key,
+    the anonymous visitor, auth off) is keyed by its client network, as
+    ``_anonymized_key_func`` keys it. Read from what ``verify_api_key``
+    recorded, which runs before a route's handler (and its limit check)."""
+    auth_user = getattr(request.state, "auth_user", None)
+    if isinstance(auth_user, dict) and auth_user.get("id") is not None:
+        return f"user:{auth_user['id']}"
+    return _anonymized_key_func(request)
+
+
 # =============================================================================
 # Dependencies (imported by endpoint modules)
 #
@@ -594,10 +606,10 @@ async def verify_api_key(
     from starlette.concurrency import run_in_threadpool
 
     from .credentials import (
-        SESSION_COOKIE,
         Outcome,
         needs_threadpool,
         presented_credential,
+        refusal_headers,
         resolve_credential,
     )
 
@@ -622,21 +634,19 @@ async def verify_api_key(
             request.state.auth_user = ctx["user"]
         return
 
-    headers = None
     if resolution.outcome is Outcome.NONE:
         if config.settings.auth.enabled and config.settings.auth.anonymous_tier:
             request.state.api_role = config.settings.auth.anonymous_tier
             # Not an operator key: per-KB roles apply (a private KB is hidden).
             request.state.anonymous = True
             return
-    elif resolution.failed_cookie:
-        # Presented and not verified: refused below whatever the anonymous
-        # tier says. A stale cookie is also cleared.
-        clear = Response()
-        clear.delete_cookie(key=SESSION_COOKIE, path="/")
-        headers = {"set-cookie": clear.headers["set-cookie"]}
 
-    raise HTTPException(status_code=401, detail="Invalid or missing API key", headers=headers)
+    # NONE without an anonymous tier, or presented and not verified (refused
+    # whatever the anonymous tier says). A failing cookie is also cleared:
+    # credentials.refusal_headers, the one copy of that rule.
+    raise HTTPException(
+        status_code=401, detail="Invalid or missing API key", headers=refusal_headers(resolution)
+    )
 
 
 def requires_tier(tier: str):
@@ -1054,7 +1064,7 @@ async def _record_write_target(
     )
 
 
-def requires_kb_tier(tier: str, *, resolve_kb=None):
+def requires_kb_tier(tier: str, *, resolve_kb=None, record_landing: bool = True):
     """FastAPI dependency factory: enforce a minimum tier on the KB(s) a write changes.
 
     Resolution chain, per KB:
@@ -1105,7 +1115,7 @@ def requires_kb_tier(tier: str, *, resolve_kb=None):
             db: PyriteDB = Depends(get_db),
         ):
             await _enforce_kb_tier(request, config, db, row.kb_name, tier, row.not_found)
-            if tier == "write":
+            if tier == "write" and record_landing:
                 await _record_write_target(request, config, db, [row.kb_name])
 
         return _check_row_kb_tier
@@ -1145,7 +1155,7 @@ def requires_kb_tier(tier: str, *, resolve_kb=None):
             # The name as the caller spelled it: the policy resolves it
             # (#952), so a shortname is refused with the full name suggested.
             await _enforce_kb_tier(request, config, db, kb_name, tier, None)
-        if tier == "write":
+        if tier == "write" and record_landing:
             await _record_write_target(request, config, db, kb_names)
 
     return _check_kb_tier
@@ -1242,7 +1252,8 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
             cfg = application.state.pyrite_config
             db = PyriteDB(cfg.settings.index_path)
             application.state.pyrite_db = db
-            db.merge_registered_kbs(cfg)
+            with db.request_handle() as handle:
+                handle.merge_registered_kbs(cfg)
         return application.state.pyrite_db
 
     def _app_get_db():
@@ -1275,23 +1286,16 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
         with db.request_handle() as handle:
             yield handle
 
-    def _app_get_index_mgr() -> IndexManager:
-        if application.state.pyrite_index_mgr is None:
-            application.state.pyrite_index_mgr = IndexManager(_app_db(), _app_get_config())
-        return application.state.pyrite_index_mgr
+    def _app_get_index_mgr(db: PyriteDB = Depends(_app_get_db)) -> IndexManager:
+        """An ``IndexManager`` bound to *this request's* handle (#2478).
 
-    def _app_get_kb_registry() -> KBRegistryService:
-        """The startup/seeding registry, bound to the shared ``PyriteDB``.
-
-        Not a request dependency -- see ``_request_kb_registry`` below. This
-        one exists for ``seed_from_config()`` at startup, where there is no
-        request and so no per-request session to bind to.
+        Caching one ``IndexManager`` on ``app.state`` pinned it to the shared
+        ``PyriteDB``, so endpoints like ``GET /api/stats`` read through the
+        thread-local fallback session and leaked a pooled connection per worker
+        thread. Building it per request from the request handle costs one
+        object and returns its connection to the pool when the request ends.
         """
-        if application.state.pyrite_kb_registry is None:
-            application.state.pyrite_kb_registry = KBRegistryService(
-                _app_get_config(), _app_db(), _app_get_index_mgr()
-            )
-        return application.state.pyrite_kb_registry
+        return IndexManager(db, _app_get_config())
 
     def _request_kb_registry(db: PyriteDB = Depends(_app_get_db)) -> KBRegistryService:
         """A registry bound to *this request's* handle.
@@ -1305,7 +1309,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
         reached``. Building it per request from the handle costs one object
         and keeps the engine, pool and backend shared.
         """
-        return KBRegistryService(_app_get_config(), db, _app_get_index_mgr())
+        return KBRegistryService(_app_get_config(), db, _app_get_index_mgr(db))
 
     def _app_get_index_worker() -> IndexWorker:
         if application.state.pyrite_index_worker is None:
@@ -1337,10 +1341,12 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
     application.dependency_overrides[get_index_worker] = _app_get_index_worker
     application.dependency_overrides[get_kb_registry] = _request_kb_registry
 
-    # Seed config KBs into DB registry
+    # Seed config KBs into DB registry inside a scoped handle so startup does
+    # not leave a thread-local fallback session checked out from the pool.
     try:
-        registry = _app_get_kb_registry()
-        seeded = registry.seed_from_config()
+        with _app_db().request_handle() as handle:
+            registry = KBRegistryService(_app_get_config(), handle, _app_get_index_mgr(handle))
+            seeded = registry.seed_from_config()
         if seeded:
             logger.info("Seeded %d config KB(s) into registry", seeded)
     except Exception:
@@ -1400,12 +1406,13 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
         # the generator object itself, and the first attribute access on it
         # fails with `'generator' object has no attribute '_raw_conn'`, so the
         # drain never runs and a stock install embeds nothing.
-        db = _app_db()
-        await run_in_threadpool(
-            lambda: _drain_embed_queue(
-                db, label="startup", model_name=config.settings.embedding_model
-            )
-        )
+        def _drain() -> None:
+            with _app_db().request_handle() as handle:
+                _drain_embed_queue(
+                    handle, label="startup", model_name=config.settings.embedding_model
+                )
+
+        await run_in_threadpool(_drain)
 
     # A workspace cloned by an earlier version carries its clone token in the
     # remote URL; every registered workspace is cleaned once, at start.
@@ -1415,8 +1422,11 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
 
         from ..services.repo_service import RepoService
 
-        db = _app_db()
-        await run_in_threadpool(lambda: RepoService(config, db).scrub_workspace_remotes())
+        def _scrub() -> None:
+            with _app_db().request_handle() as handle:
+                RepoService(config, handle).scrub_workspace_remotes()
+
+        await run_in_threadpool(_scrub)
 
     # Sync routes and IndexWorker threads have no running loop; they hand
     # WebSocket events to this one (#326, #322). Captured here, not at import,

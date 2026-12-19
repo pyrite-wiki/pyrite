@@ -1,5 +1,5 @@
 ---
-type: design
+type: design_doc
 id: search-failure-modes-and-agent-interface
 title: "Search failure modes and what an agent-optimal search interface would look like"
 status: draft

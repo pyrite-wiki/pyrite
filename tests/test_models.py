@@ -781,6 +781,16 @@ class TestParseDatetime:
         assert parsed.tzinfo is not None
         assert abs((datetime.now(UTC) - parsed).total_seconds()) < 60
 
+    def test_unexpected_error_propagates(self, monkeypatch):
+        import pyrite.models.base as base_mod
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(base_mod.re, "sub", boom)
+        with pytest.raises(RuntimeError, match="boom"):
+            parse_datetime("2026-01-15T09:00:00Z")
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

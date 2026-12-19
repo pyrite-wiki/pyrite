@@ -8,21 +8,17 @@ three valid modes named -- never silently run as keyword, and never echoed
 back as the mode that ran.
 """
 
-import contextlib
-import tempfile
-from pathlib import Path
-from unittest.mock import patch
-
 import pytest
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
 from pyrite.exceptions import ValidationError
 from pyrite.server.mcp_server import PyriteMCPServer
 from pyrite.services.kb_service import KBService
 from pyrite.services.link_discovery_service import LinkDiscoveryService
-from pyrite.storage.database import PyriteDB
 
 #: The three modes the service must accept and name in its refusal (#867).
 VALID_MODES = ("keyword", "semantic", "hybrid")
@@ -31,45 +27,36 @@ runner = CliRunner()
 
 
 @pytest.fixture
-def mode_env():
+def mode_env(tmp_path):
     """One KB with one entry, enough to reach the mode check."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        kb_path = tmpdir / "kb"
-        kb_path.mkdir()
-        kb = KBConfig(name="rs", path=kb_path, kb_type=KBType.GENERIC)
-        config = PyriteConfig(
-            knowledge_bases=[kb], settings=Settings(index_path=tmpdir / "index.db")
-        )
-        db = PyriteDB(tmpdir / "index.db")
-        svc = KBService(config, db)
+    kb_path = tmp_path / "kb"
+    kb_path.mkdir()
+    kb = KBConfig(name="rs", path=kb_path, kb_type=KBType.GENERIC)
+    world = build_world(tmp_path, kbs=[kb], rest=False)
+    try:
+        svc = KBService(world.config, world.db)
         svc.create_entry("rs", "hello", "Hello World", body="x", entry_type="note", tags=["greet"])
-        yield {"config": config, "db": db, "tmpdir": tmpdir}
-        db.close()
+        yield {"config": world.config, "db": world.db, "tmpdir": tmp_path, "world": world}
+    finally:
+        world.close()
 
 
 @pytest.fixture
-def empty_env():
+def empty_env(tmp_path):
     """One KB with no entries: batch_suggest must refuse a bad mode
     before the (empty) source loop (#867 review follow-up)."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        kb_path = tmpdir / "kb"
-        kb_path.mkdir()
-        kb = KBConfig(name="empty", path=kb_path, kb_type=KBType.GENERIC)
-        config = PyriteConfig(
-            knowledge_bases=[kb], settings=Settings(index_path=tmpdir / "index.db")
-        )
-        db = PyriteDB(tmpdir / "index.db")
-        yield {"config": config, "db": db, "tmpdir": tmpdir}
-        db.close()
+    kb_path = tmp_path / "kb"
+    kb_path.mkdir()
+    kb = KBConfig(name="empty", path=kb_path, kb_type=KBType.GENERIC)
+    world = build_world(tmp_path, kbs=[kb], rest=False)
+    try:
+        yield {"config": world.config, "db": world.db, "tmpdir": tmp_path, "world": world}
+    finally:
+        world.close()
 
 
-@contextlib.contextmanager
 def _patch_config(env):
-    with patch("pyrite.cli.load_config", return_value=env["config"]):
-        with patch("pyrite.cli.context.load_config", return_value=env["config"]):
-            yield
+    return env["world"].pointed()
 
 
 class TestUnknownModeRefused:

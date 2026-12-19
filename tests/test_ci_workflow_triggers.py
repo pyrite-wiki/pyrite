@@ -115,6 +115,10 @@ class TestGateIsReachableOnAMergeGroup:
     def test_gate_still_needs_every_gating_job(self, ci):
         assert set(ci["jobs"]["gate"]["needs"]) >= {"changes", "kb", "test", "frontend"}
 
+    def test_gate_needs_lint(self, ci):
+        # #2071: a lint failure must turn the one required check red.
+        assert "lint" in ci["jobs"]["gate"]["needs"]
+
     @pytest.mark.parametrize("name", ["changes", "kb", "test", "frontend", "gate"])
     def test_no_gating_job_is_switched_off_for_merge_group(self, ci, name):
         # A job whose `if:` names merge_group only to exclude it would skip the
@@ -212,18 +216,15 @@ class TestChangesFailsClosedOnAMergeGroup:
             )
 
     def test_the_pr_only_fix_commit_check_stays_pr_only(self, ci):
-        # It walks github.event.pull_request.base.sha, which does not exist on
-        # a merge group; left ungated it would fail the matrix on every queued
-        # commit. The PR gate already enforced the rule before queueing.
+        # It walks HEAD^1 HEAD, which does not exist on a merge group; left
+        # ungated it would fail on every queued commit. Lives in the unsharded
+        # `pins` job (#2113).
         step = next(
             s
-            for s in ci["jobs"]["test"]["steps"]
+            for s in ci["jobs"]["pins"]["steps"]
             if "check_fix_commit_has_tests.py" in str(s.get("run", ""))
         )
-        # shard 1 only (tests Q2): the test job is a 3-way shard matrix
-        assert (
-            str(step["if"]).strip() == "github.event_name == 'pull_request' && matrix.shard == 1"
-        ), step["if"]
+        assert str(step["if"]).strip() == "github.event_name == 'pull_request'", step["if"]
 
     def test_outputs_do_not_silently_default_to_false(self, changes_job):
         # `x == 'true'` on an empty string is false -- a skip. The merge_group
@@ -261,8 +262,13 @@ class TestPullRequestAndPushBehaviourIsUnchanged:
         assert "github.event_name == 'pull_request'" in matrix, matrix
         assert '["3.12"]' in matrix and '["3.11", "3.12", "3.13"]' in matrix
 
-    def test_smoke_still_never_runs_on_a_pull_request(self, ci):
-        assert "pull_request" not in str(ci["jobs"]["smoke"]["if"])
+    def test_smoke_runs_on_pull_request_only_when_smoke_filter_matches(self, ci):
+        # #2214: smoke runs on pull_request only when `changes.outputs.smoke`
+        # matches (advisory, out of `gate`), so unrelated PRs and merge_group
+        # runs still skip it.
+        cond = str(ci["jobs"]["smoke"]["if"])
+        assert "pull_request" in cond and "needs.changes.outputs.smoke == 'true'" in cond, cond
+        assert "merge_group" not in cond, cond
 
 
 class TestTheMatrixNarrowsWhereItShould:
@@ -424,8 +430,58 @@ class TestWorkflowStillParses:
         assert "gate" in ci["jobs"]
 
 
+class TestPullRequestComparisonBase:
+    def test_changelog_check_uses_the_merge_ref_parent(self, ci):
+        steps = ci["jobs"]["pins"]["steps"]
+        checkout = next(
+            step for step in steps if step.get("uses", "").startswith("actions/checkout")
+        )
+        check = next(
+            step for step in steps if "scripts/check_changelog_fragment.py" in step.get("run", "")
+        )
+        depth = checkout["with"]["fetch-depth"]
+
+        assert depth == 0 or depth >= 2
+        assert '--base "HEAD^1"' in check["run"]
+
+    def test_experimental_ratchet_uses_the_correct_base_for_each_event(self, ci):
+        steps = ci["jobs"]["experimental"]["steps"]
+        checkout = next(
+            step for step in steps if step.get("uses", "").startswith("actions/checkout")
+        )
+        check = next(
+            step for step in steps if step.get("name", "").startswith("Compare with the known")
+        )
+
+        assert checkout["with"]["fetch-depth"] == 0
+        assert check["env"]["BASE_REF"] == (
+            "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}"
+        )
+        assert 'git show "$BASE_REF:tests/experimental_known_failures.txt"' in check["run"]
+
+
 class TestMatrixEvaluatorRefusesCode:
     @pytest.mark.parametrize("expr", ["__import__('os').getcwd()", "x", "1 < 2", "'a'.upper()"])
     def test_anything_beyond_literals_and_equality_raises(self, expr):
         with pytest.raises(ValueError):
             TestTheMatrixNarrowsWhereItShould._eval_boolean_literals(expr)
+
+
+class TestLintJob:
+    """Lint is its own fast job that the shards wait for (#2071)."""
+
+    def test_the_shards_wait_for_lint(self, ci):
+        assert "lint" in ci["jobs"]["test"]["needs"]
+
+    def test_lint_runs_on_every_event_and_installs_only_ruff_at_the_lock(self, ci):
+        job = ci["jobs"]["lint"]
+        assert "if" not in job and "needs" not in job
+        runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
+        assert "lock-constraints.sh" in runs and "ruff" in runs
+        assert "ruff check pyrite/ tests/ extensions/" in runs
+        assert "ruff format --check pyrite/ tests/ extensions/" in runs
+        assert ".[all" not in runs  # no full dependency install
+
+    def test_shards_do_not_lint_again(self, ci):
+        runs = "\n".join(str(step.get("run", "")) for step in ci["jobs"]["test"]["steps"])
+        assert "ruff" not in runs.replace("ruff==", "")

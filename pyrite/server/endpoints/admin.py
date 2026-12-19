@@ -25,6 +25,7 @@ from ...services.kb_registry_service import KBRegistryService
 from ...services.llm_service import LLMService
 from ...services.llm_usage_service import LLMUsageService
 from ...storage.index import IndexManager
+from ...utils.kb_files import kb_path_for_caller, placed
 from ..api import (
     get_access_policy,
     get_auth_service,
@@ -51,7 +52,9 @@ from ..schemas import (
 logger = logging.getLogger(__name__)
 
 
-def _resolve_named_kb(request: Request, policy: AccessPolicy, name: str) -> None:
+def _resolve_named_kb(
+    request: Request, policy: AccessPolicy, name: str, *, require_folder: bool = True
+) -> None:
     """The KB a route here names, through the one resolver (#952).
 
     These routes decide access inline (ADR-0037 theme 3c has not moved
@@ -60,8 +63,13 @@ def _resolve_named_kb(request: Request, policy: AccessPolicy, name: str) -> None
     the admin-only KB routes each spelled their own 404. Resolved for the
     caller's read scope, an unknown, unreadable or shortname KB is 404
     ``KB_NOT_FOUND`` before any role is looked at.
+
+    A KB whose folder is gone is ``KB_UNREADABLE`` (#2403), except for the
+    routes that change only its registration (metadata, removal, grants,
+    default role), which pass ``require_folder=False``: they read no file,
+    and removing the KB is the way out of a gone folder.
     """
-    resolve_named_kb(request, policy, name)
+    resolve_named_kb(request, policy, name, require_folder=require_folder)
 
 
 router = APIRouter(tags=["Admin"])
@@ -101,6 +109,13 @@ def sync_index(
     ``pyrite index sync --confirm`` prints (``services.index_confirm``,
     #1691). It needs ``wait=true`` and ``kb``.
     """
+    if confirm is not None:
+        # A blank kb names no KB: refused before anything syncs, with the
+        # one code every surface gives (#1747). (An absent kb is refused
+        # below, as before.)
+        from ...services.index_confirm import refuse_blank_confirm_kb
+
+        refuse_blank_confirm_kb(kb)
     resolved = None
     if kb is not None:
         # Through the one resolver, for the caller: an unknown name is 404
@@ -142,13 +157,14 @@ def sync_index(
             result["confirm"] = confirm_entries(index_mgr, resolved, confirm, result)
         # What a network caller gets of the result (#1546, #1552), the confirm
         # block included: one place decides it.
-        shaped = network_shape(result)
+        shaped = network_shape(result, [k.path for k in index_mgr.config.all_kbs()])
         response = SyncResponse(
             synced=True,
             added=result.get("added", 0),
             updated=result.get("updated", 0),
             removed=result.get("removed", 0),
-            skipped=result.get("skipped", []),
+            # Each skipped file named inside its KB (``network_shape``).
+            skipped=shaped.get("skipped", []),
             unreadable_kbs=result.get("unreadable_kbs", []),
             # Unreadable folders and files are reported as counts.
             unreadable_folders=shaped["unreadable_folders"],
@@ -223,9 +239,13 @@ def get_all_usage(
 
 @router.get("/index/embed-status")
 @limiter.limit("100/minute")
-def embed_status(request: Request, worker: EmbeddingWorker = Depends(get_embedding_worker)):
-    """Return embedding queue status."""
-    return worker.get_status()
+def embed_status(
+    request: Request,
+    worker: EmbeddingWorker = Depends(get_embedding_worker),
+    scope: ReadScope = Depends(authorize(Action.KB_READ, AnyKB)),
+):
+    """Return embedding queue status over the KBs the caller may read."""
+    return worker.get_status(kb_names=scope.as_set())
 
 
 # =========================================================================
@@ -254,7 +274,12 @@ def create_kb(
             raise HTTPException(
                 status_code=400, detail={"code": "INVALID_KB_NAME", "message": public_text(e)}
             ) from None
-        return {"created": True, "name": kb.name, "path": str(kb.path), "ephemeral": True}
+        # The root is the local process's to see; REST is never local.
+        return placed(
+            {"created": True, "name": kb.name, "path": None, "ephemeral": True},
+            "path",
+            kb_path_for_caller(kb.path),
+        )
 
     try:
         result = registry.add_kb(name=name, path=path, kb_type=kb_type, description=description)
@@ -302,7 +327,7 @@ def update_kb(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Update a knowledge base's metadata."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     updates = _parse_kb_metadata_update(body)
     try:
         result = registry.update_kb(name, **updates)
@@ -322,7 +347,7 @@ def delete_kb(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Delete a knowledge base from the registry."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     try:
         registry.remove_kb(name)
     except KBNotFoundError:
@@ -352,7 +377,9 @@ def reindex_kb(
         raise HTTPException(
             status_code=404, detail={"code": "NOT_FOUND", "message": f"KB '{name}' not found"}
         )
-    return KBReindexResponse(name=name, **network_shape(result))
+    kb_config = registry.get_kb_config(name)
+    roots = [kb_config.path] if kb_config is not None else []
+    return KBReindexResponse(name=name, **network_shape(result, roots))
 
 
 @router.post("/kbs/gc", dependencies=[Depends(requires_tier("admin"))])
@@ -441,7 +468,7 @@ def list_kb_permissions(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """List permission grants for a KB. Requires global admin or KB admin."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     auth_user = getattr(request.state, "auth_user", None)
     global_role = getattr(request.state, "api_role", None)
 
@@ -470,7 +497,7 @@ def manage_kb_permission(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Grant or revoke a per-KB permission. Requires global admin or KB admin."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     auth_user = getattr(request.state, "auth_user", None)
     global_role = getattr(request.state, "api_role", None)
 
@@ -511,7 +538,7 @@ def update_kb_default_role(
     policy: AccessPolicy = Depends(get_access_policy),
 ):
     """Update a KB's default access role. Requires admin."""
-    _resolve_named_kb(request, policy, name)
+    _resolve_named_kb(request, policy, name, require_folder=False)  # registration only
     try:
         validate_kb_default_role(role, f"KB '{name}'")
     except ConfigError:
@@ -528,6 +555,20 @@ def update_kb_default_role(
 # =============================================================================
 # Plugin UI
 # =============================================================================
+
+
+def _plugin_tools_by_lowest_tier(registry, plugin) -> dict[str, tuple[dict, str]]:
+    """The tools ``plugin`` serves, as ``{name: (tool, lowest tier)}``.
+
+    Reads `PluginRegistry.mcp_tools_by_tier` at the top tier, which holds each
+    tool once under the lowest tier it is registered at, and keeps the tools
+    this plugin owns. A name the registry refused (a core name, or one an
+    earlier plugin owns) is not listed.
+    """
+    if not hasattr(plugin, "get_mcp_tools"):
+        return {}
+    tools: dict[str, tuple[dict, str]] = registry.plugin_mcp_tools_by_tier(plugin.name, ROLES[-1])
+    return tools
 
 
 @router.get("/plugins")
@@ -579,11 +620,7 @@ def list_plugins(request: Request):
         except Exception:
             logger.warning("Failed to get hooks for plugin %s", name, exc_info=True)
         try:
-            for tier in ROLES:
-                if hasattr(plugin, "get_mcp_tools"):
-                    tools = plugin.get_mcp_tools(tier)
-                    if tools:
-                        info["tools"].extend(list(tools.keys()))
+            info["tools"].extend(_plugin_tools_by_lowest_tier(registry, plugin))
         except Exception:
             logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
         plugins.append(info)
@@ -630,15 +667,11 @@ def get_plugin_detail(request: Request, name: str):
 
     tools_all: dict = {}
     try:
-        for tier in ROLES:
-            if hasattr(plugin, "get_mcp_tools"):
-                tools = plugin.get_mcp_tools(tier)
-                if tools:
-                    for tool_name, tool_def in tools.items():
-                        tools_all[tool_name] = {
-                            "tier": tier,
-                            "description": tool_def.get("description", ""),
-                        }
+        for tool_name, (tool_def, tier) in _plugin_tools_by_lowest_tier(registry, plugin).items():
+            tools_all[tool_name] = {
+                "tier": tier,
+                "description": tool_def.get("description", ""),
+            }
     except Exception:
         logger.warning("Failed to get MCP tools for plugin %s", name, exc_info=True)
     info["tools"] = tools_all

@@ -44,7 +44,7 @@ def test_production_never_reads_a_test_cost_switch():
 #
 # pytest-timeout (pyproject) is the backstop: a hung test dies at the ceiling and
 # names itself. These rules keep each wait short of that ceiling and local to
-# the call that waits, so the failure names the call, not the 600 s.
+# the call that waits, so the failure names the call, not the 120 s.
 
 import ast  # noqa: E402
 import subprocess  # noqa: E402
@@ -328,7 +328,7 @@ def test_pytest_config_bounds_every_test_and_dumps_stacks():
     import tomllib
 
     opts = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["pytest"]["ini_options"]
-    assert 0 < opts["timeout"] <= 600
+    assert 0 < opts["timeout"] <= 120
     # fixture setup/teardown stay under the ceiling
     assert opts.get("timeout_func_only", False) is False
     assert 0 < opts["faulthandler_timeout"] < opts["timeout"]

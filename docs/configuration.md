@@ -1,9 +1,18 @@
 # Configuration
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 Pyrite reads `~/.pyrite/config.yaml` (or `$PYRITE_CONFIG_DIR/config.yaml`), then
 applies `PYRITE_*` environment variables on top. An environment variable always
 wins when it is set. Nothing here is required: a fresh install works with no
 config file at all.
+
+Pyrite reads no `.env` file. `PYRITE_*` variables come only from the process's
+own environment, as the operator set it: a file found beside a checkout, an
+install or the working directory may belong to an untrusted tree, so it is never
+a source of operator settings. To keep variables in a file, have
+whatever starts Pyrite export them (a shell profile, systemd `EnvironmentFile=`,
+Compose `env_file:`).
 
 ## Where things live
 
@@ -134,10 +143,13 @@ settings:
   port: 8088
   max_request_body_bytes: 33554432   # 32 MiB, the default
   api_keys:
-    - key_hash: "<sha256 of the key>"
+    - key_hash: "<sha256 of the key>"   # printed by: pyrite-admin api-key create
       role: read          # read | write | admin
       label: "Reader"
 ```
+
+Generate an entry with `pyrite-admin api-key create --role read --label "Reader"`:
+it prints the key once and the `key_hash` to paste here.
 
 ### Fixed bounds on untrusted input
 
@@ -290,9 +302,10 @@ the requested path is resolved too (symbolic links and `..` followed), so
 neither a link nor `..` leads outside a root. `PYRITE_KB_ROOTS` separates
 roots with the platform's path separator (`:` on Linux and macOS, `;` on
 Windows), as `PATH` does. A path outside every root is refused with
-`KB_PATH_NOT_ALLOWED` (HTTP 403), naming the configured roots, and nothing is
-created. An operator API key used over the network is held to the roots too:
-the rule is about where the request comes from, not its role.
+`KB_PATH_NOT_ALLOWED` (HTTP 403), whose message names no folder (the operator
+tells an admin where KBs may go), and nothing is created. An operator API key
+used over the network is held to the roots too: the rule is about where the
+request comes from, not its role.
 
 ### Git hosts Pyrite may clone from and push to
 
@@ -314,10 +327,14 @@ settings:
 ```
 
 An entry is a bare hostname, or `host:port` for a URL that names a port;
-case and surrounding spaces are normalised. The setting is checked when the
+case and surrounding ASCII spaces are normalised. Hosts are written in ASCII, here,
+in `git_credentials` and in a remote's URL: an internationalised name uses its
+punycode `xn--` form (`xn--bcher-kva.example`), and a host with any non-ASCII
+character is refused. The setting is checked when the
 configuration loads: a value that is not a list, or an entry that could never
-match a host (a scheme or path, a wildcard, a space, an empty value), is one
-error naming the setting and the entry. `[]` allows no host, and a refusal
+match a host (a scheme or path, a wildcard, a space, a port outside 1 to
+65535, an empty value), is one error naming the setting, the entry and that
+fault; the `xn--` form is named only when nothing else is wrong with the entry. `[]` allows no host, and a refusal
 then says the setting is empty.
 
 Subscribe and fork work with GitHub repositories only (`https://github.com/<owner>/<repo>`,
@@ -407,11 +424,15 @@ whole path segments: `https://github.com/our-team/` covers
 A prefix without the trailing `/` (`https://github.com/our-team/notes`) also
 covers that one repository. A prefix must name a path: `https://github.com/`
 covers nothing and is refused when the configuration loads (omit
-`url_prefixes` for an entry that serves only KB remotes), as is a prefix with
-a `.`/`..` segment or any `%` in its path. A remote whose path holds any `%`
-is never under a prefix: a server could decode it (once, twice, or as
-overlong UTF-8) into a different path than the one compared, so Pyrite does
-not decode it and does not match it. Write repository paths plainly.
+`url_prefixes` for an entry that serves only KB remotes). A prefix's path,
+and the path of a remote matched against it, must be plain printable ASCII
+with no `%`, `\`, `;` or `.`/`..` segment: a prefix that is not is refused
+when the configuration loads, with an error naming the setting, and a remote
+whose path is not is never under a prefix. Pyrite compares the path exactly as
+written and does not normalise it. Write repository paths in plain ASCII. A prefix's
+host and user name are ASCII too: a non-ASCII character there is refused at
+load with an error saying which part holds it (the host, written in its
+`xn--` form, or the user name before the `@`).
 
 ```yaml
 settings:
@@ -588,6 +609,16 @@ Rate limits use the same syntax as slowapi (`"5/minute"`, several joined by
 - An IPv6 client is keyed by its full address, so one host with many
   addresses in its prefix gets a budget per address.
 
+Every REST route that reaches the network or starts git carries a fixed limit.
+The `/api/repos` routes are counted per principal: a signed-in user has
+one budget whatever address the requests come from, and any other caller (an
+API key, auth off) is keyed by address as above. Subscribe, fork, sync and pull
+request allow 5 a minute, the GitHub repository listing 10, unsubscribe 30, and
+the repository reads 100. `/auth/github` and `/auth/github/connect` allow 20 a
+minute per client, `/auth/github/callback` allows 10 a minute per client, and
+`/auth/github/status` 30. A route registered without a limit fails
+`tests/test_network_routes_are_rate_limited.py`.
+
 **What a self-registered user can read.** Someone who signs up without an
 invite code (or through GitHub without an `allowed_orgs` or `org_tier_map`
 match) can read, and never write, KBs whose `default_role` is set to `read` or
@@ -681,8 +712,14 @@ caller, the local operator included. Refused, with `KB_READ_ONLY`:
 - `pyrite ids pin` (a `--dry-run` still plans), `pyrite sw migrate-standards
   --apply` (each entry of a read-only KB is skipped and said so) and
   `pyrite readme --write`;
-- the admin merge of a user's change set into the KB
-  (`POST /api/admin/merge-queue/{user}/merge`).
+- a change set for the KB: a user's worktree is neither made nor reopened
+  for it (so a granted user's write to a read-only `landing: review` KB is
+  refused before any branch, worktree or record exists), a worktree
+  submission (`POST /api/worktree/submit`) is refused before anything is
+  staged or recorded, and so is the admin merge of a change set into the KB
+  (`POST /api/admin/merge-queue/{user}/merge`). A worktree made before the KB
+  was marked read-only can still be reset, deleted, or its submission
+  rejected: each only discards the user's own unmerged work.
 
 Reading, searching, indexing and exporting a read-only KB are unchanged. A
 link stored in a writable KB may point into a read-only one. To change a
@@ -802,6 +839,12 @@ API keys are the providers' own variables: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`
 and `GEMINI_API_KEY`. Pyrite is bring-your-own-key. It uses the first of those
 three that is set, whatever the provider, so set only the one you need. `ollama`
 needs no key.
+
+When the server records AI usage (`pyrite serve` and the MCP server), a streamed
+chat on a provider that speaks the OpenAI API asks for usage with
+`stream_options: {"include_usage": true}`. Pyrite does not check that the
+provider accepts it. If you point `OPENAI_API_BASE` at a server that refuses
+unknown request options, check that it supports `stream_options`.
 
 ## Output
 

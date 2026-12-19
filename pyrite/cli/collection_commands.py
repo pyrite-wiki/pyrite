@@ -5,7 +5,7 @@ from rich.table import Table
 
 from ..services.access_policy import UNSCOPED
 from .context import cli_context
-from .output import cli_console, validate_output_format
+from .output import cli_console, emit, literal, validate_output_format
 
 collections_app = typer.Typer(help="Collection management")
 console = cli_console()
@@ -33,7 +33,7 @@ def list_collections(
             content, _ = format_response(
                 {"collections": results, "total": len(results)}, output_format
             )
-            typer.echo(content)
+            emit(content, output_format)
             return
 
         if not results:
@@ -55,10 +55,10 @@ def list_collections(
                     meta = {}
             source_type = meta.get("source_type", "folder") if isinstance(meta, dict) else "folder"
             table.add_row(
-                r.get("id", ""),
-                r.get("title", ""),
-                source_type,
-                r.get("kb_name", ""),
+                literal(r.get("id", "")),
+                literal(r.get("title", "")),
+                literal(source_type),
+                literal(r.get("kb_name", "")),
             )
 
         console.print(table)
@@ -106,17 +106,17 @@ def query_entries(
 
         entries, total = evaluate_query(query, db, readable_kbs=UNSCOPED)
 
-        if not entries:
-            console.print("[yellow]No entries matched the query.[/yellow]")
-            return
-
         if output_format != "rich":
             from ..formats import format_response
 
             content, _ = format_response(
                 {"entries": entries, "total": total, "query": query_str}, output_format
             )
-            typer.echo(content)
+            emit(content, output_format)
+            return
+
+        if not entries:
+            console.print("[yellow]No entries matched the query.[/yellow]")
             return
 
         table = Table(title=f"Query Results ({total} total)")
@@ -130,11 +130,11 @@ def query_entries(
             tags = entry.get("tags", [])
             tag_str = ", ".join(tags) if isinstance(tags, list) else str(tags)
             table.add_row(
-                entry.get("id", ""),
-                entry.get("title", ""),
-                entry.get("entry_type", ""),
-                entry.get("kb_name", ""),
-                tag_str,
+                literal(entry.get("id", "")),
+                literal(entry.get("title", "")),
+                literal(entry.get("entry_type", "")),
+                literal(entry.get("kb_name", "")),
+                literal(tag_str),
             )
 
         console.print(table)

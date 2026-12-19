@@ -29,9 +29,9 @@ def pre_1001_engine():
     created before #1001 has. Suffixed with the xdist worker id so workers never
     share it."""
     pytest.importorskip("psycopg2")
-    url = os.environ.get("PYRITE_TEST_PG_URL")
-    if not url:
-        pytest.skip("PYRITE_TEST_PG_URL not set")
+    from .conftest import _require_pg
+
+    url = _require_pg()  # skips when unset or when no server answers (#2166)
     schema = f"pyrite_pre1001_{os.environ.get('PYTEST_XDIST_WORKER', 'serial')}"
 
     admin = create_postgres_engine(url)

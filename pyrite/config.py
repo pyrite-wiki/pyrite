@@ -10,6 +10,7 @@ Configuration is loaded from:
 
 import contextlib
 import copy
+import difflib
 import errno
 import logging
 import os
@@ -22,8 +23,6 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from dotenv import load_dotenv
-
 from pyrite.exceptions import (
     ConfigError,
     ConfigFileUnreadableError,
@@ -35,7 +34,11 @@ from pyrite.utils.yaml import dump_yaml_file, load_yaml_file, read_kb_yaml
 
 logger = logging.getLogger(__name__)
 
-load_dotenv()
+# No ``.env`` is read. Operator settings come only from the operator's
+# environment, the trusted config dir or explicit flags: a ``.env`` found by
+# walking up from the install or the working directory may belong to an
+# untrusted checkout, and its PYRITE_* keys would land as trusted overrides
+# (_apply_env_overrides) that _restrict_untrusted refuses from that same tree.
 
 
 class KBType(StrEnum):
@@ -135,9 +138,13 @@ class KBConfig:
         The one check every writer of a KB's files asks before it writes:
         `KBService` (every entry write), `SchemaService`, `ExportService`'s
         commit and push, `pyrite ids pin`, `sw migrate-standards`, `pyrite
-        readme --write`, the admin merge of a change set, and the MCP
-        dispatcher for a tool above the read tier.
-        `tests/test_read_only_kb_refuses_every_writer.py` drives each.
+        readme --write`, the MCP dispatcher for a tool above the read tier,
+        and, since a read-only KB takes no change set, the making of a
+        user's change set (`WorktreeService.ensure_worktree`, which every
+        review-landing write reaches), its submission and its admin merge.
+        `tests/test_read_only_kb_refuses_every_writer.py` drives each;
+        `tests/test_kb_repository_writes_pass_the_read_only_guard.py` keeps
+        every GitService commit, push, merge and worktree-add behind it.
         """
         if self.read_only:
             from pyrite.exceptions import KBReadOnlyError
@@ -260,12 +267,44 @@ class KBConfig:
         pyrite_dir.mkdir(exist_ok=True)
         return pyrite_dir / "index.db"
 
+    def require_folder(self) -> None:
+        """The one presence check for this KB's folder (#2403): return when
+        the path is a folder, else raise ``KBFolderMissingError``
+        (``KB_UNREADABLE``) when it is missing, is a file, or is a symbolic
+        link to nothing, and ``KBFilesUnreadableError`` (``KB_UNREADABLE``
+        too) when the OS will not say (a parent Pyrite may not search).
+
+        Asked live, never cached: a long-running server whose KB's folder
+        vanishes, or comes back, answers what is on disk now. Only the
+        folder itself: a folder it may not list passes here and is refused by
+        ``check_readable``; a folder with no kb.yaml is not gone.
+
+        ``kb_resolver.resolve_kb`` asks it after the scope check; the commands
+        that report on or remove a KB opt out there (``require_folder=False``).
+        ``tests/test_kb_folder_is_asked_once.py`` lists every other place
+        that asks whether a KB's folder is there.
+        """
+        import os
+        import stat
+
+        from .exceptions import KBFolderMissingError
+        from .utils.kb_files import KBFilesUnreadableError
+
+        try:
+            mode = os.stat(self.path).st_mode  # follows a link: a dangling one is missing
+        except (FileNotFoundError, NotADirectoryError):
+            raise KBFolderMissingError(self.name) from None
+        except OSError as e:
+            raise KBFilesUnreadableError() from e
+        if not stat.S_ISDIR(mode):
+            raise KBFolderMissingError(self.name)
+
     def check_readable(self) -> None:
         """Raise ``KBFilesUnreadableError`` (``KB_UNREADABLE``) when this KB's
         files cannot be read: its folder cannot be listed, whether it has a
         kb.yaml cannot be told, or its kb.yaml is there and cannot be read.
-        A missing folder (or a path that is not one) is not this answer; its
-        callers already handle that. A kb.yaml that leads outside the KB (a
+        A missing folder (or a path that is not one) is not this answer:
+        ``require_folder`` is (#2403). A kb.yaml that leads outside the KB (a
         link out, a second hard link) raises ``KBFileReadOutsideRootError``
         (``OUTSIDE_KB_ROOT``), as ``kb_schema`` does: the reconcile would
         otherwise read every file against a schema it cannot have and
@@ -600,6 +639,16 @@ _GIT_HOST_ENTRY_RE = re.compile(
 )
 
 
+#: The one accepted spelling of a host, said in every refusal of one: a host
+#: compares in one form, so an internationalised name is accepted only as its
+#: punycode A-label, never mapped from Unicode (no table that could disagree
+#: with git's, curl's or ssh's own).
+_ASCII_HOST_FORM = (
+    "hosts are written in ASCII; an internationalised name is written in its "
+    "punycode xn-- form, for example xn--bcher-kva.example"
+)
+
+
 def _kind_of(value: Any) -> str:
     """A YAML reader's word for a value's shape (ruamel's own type names,
     such as CommentedMap, mean nothing to the person editing the file)."""
@@ -641,6 +690,28 @@ def normalize_kb_roots(value: Any, source: str = "settings.kb_roots") -> list[Pa
     return roots
 
 
+def _host_entry_fault(entry: str) -> str | None:
+    """Why a stripped `git_allowed_hosts` / `host` entry is not a host name or
+    host:port, or None. The ASCII form (punycode) is named only when the entry
+    has no other fault, and the ASCII check runs before any lower-casing,
+    which folds some non-ASCII letters into ASCII ("\u212a" to "k")."""
+    not_host = "is not a host name or host:port"
+    if "/" in entry or "@" in entry:
+        return f"{not_host} (write the host alone, without a scheme, user or path: github.com)"
+    if "*" in entry:
+        return f"{not_host} (wildcards are not supported: list each host)"
+    if any(c.isspace() for c in entry):
+        return f"{not_host} (one host per entry; no spaces)"
+    _name, colon, port = entry.rpartition(":")
+    if colon and port.isascii() and port.isdigit() and not 0 < int(port) < 65536:
+        return f"{not_host} (the port must be a number from 1 to 65535)"
+    if not entry.isascii():
+        return f"is not an ASCII host name ({_ASCII_HOST_FORM})"
+    if not _GIT_HOST_ENTRY_RE.fullmatch(entry.lower()):
+        return f"{not_host} ({_ASCII_HOST_FORM})"
+    return None
+
+
 def normalize_git_allowed_hosts(
     value: Any, source: str = "settings.git_allowed_hosts"
 ) -> list[str]:
@@ -665,21 +736,15 @@ def normalize_git_allowed_hosts(
     for item in items:
         if not isinstance(item, str):
             raise ValueError(f"{source} entries must be host names, got {_kind_of(item)}")
-        entry = item.strip().lower()
+        # ASCII whitespace only: str.strip() would also drop Unicode spaces,
+        # letting a non-ASCII spelling of the entry load as the ASCII one.
+        entry = item.strip(" \t\r\n\f\v")
         if not entry and isinstance(value, str):
             continue  # "a.example, b.example," from the environment
-        match = _GIT_HOST_ENTRY_RE.fullmatch(entry)
-        port = match.group(1) if match else None
-        if not match or (port is not None and not 0 < int(port) < 65536):
-            if "/" in entry or "@" in entry:
-                hint = " (write the host alone, without a scheme, user or path: github.com)"
-            elif "*" in entry:
-                hint = " (wildcards are not supported: list each host)"
-            elif any(c.isspace() for c in entry):
-                hint = " (one host per entry; no spaces)"
-            else:
-                hint = ""
-            raise ValueError(f"{source} entry {item!r} is not a host name or host:port{hint}")
+        fault = _host_entry_fault(entry)
+        if fault is not None:
+            raise ValueError(f"{source} entry {item!r} {fault}")
+        entry = entry.lower()
         if entry not in hosts:
             hosts.append(entry)
     return hosts
@@ -771,12 +836,29 @@ def _credential_path(item: dict, key: str, where: str) -> Path | None:
 _ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
+def _url_authority(prefix: str) -> str:
+    """The ``user@host:port`` part of a URL prefix (scp-style: before the
+    first ":"), split on plain characters, never decoded or lower-cased."""
+    if "://" in prefix:
+        return prefix.partition("://")[2].partition("/")[0]
+    return prefix.partition(":")[0]
+
+
 def _url_prefix_host(prefix: str, transport: str) -> str | None:
     """The ``host``/``host:port`` a `git_credentials` URL prefix names over
     `transport`, or None when it is not a plain URL of that transport."""
     if any(c.isspace() or ord(c) < 32 or c in "\\?#" for c in prefix):
         return None
-    if transport == "https" or prefix.startswith("ssh://"):
+    # Any prefix with "://" is a URL and takes the URL branch, which refuses
+    # a scheme other than `transport` before reading a host; only a prefix
+    # without one is read scp-style. So the host is always read from the
+    # text `_url_authority` returns, and the ASCII check covers exactly it.
+    is_url = "://" in prefix
+    if not _url_authority(prefix).isascii():
+        # Before any lower-casing (urlsplit's hostname included), which folds
+        # some non-ASCII letters into ASCII: a host has one spelling.
+        return None
+    if is_url or transport == "https":  # https has no scp-style form
         try:
             parts = urlsplit(prefix)
             port = parts.port
@@ -797,6 +879,27 @@ def _url_prefix_host(prefix: str, transport: str) -> str | None:
     return host or None
 
 
+#: The printable ASCII characters a plain URL path may not hold: "%", a
+#: backslash and ";" (`url_path_is_plain`). A plain path is compared exactly
+#: as written.
+_URL_PATH_REREAD = "%\\;"
+
+
+def _unplain_url_path_char(path: str) -> str | None:
+    """The first character of `path` that is not plain ASCII meaning itself
+    (`url_path_is_plain`), or None."""
+    return next((c for c in path if not " " <= c <= "~" or c in _URL_PATH_REREAD), None)
+
+
+def url_path_is_plain(path: str) -> bool:
+    """Whether a remote URL's path is plain: only printable ASCII, with no
+    "%", backslash or ";". Only a plain path is compared against a
+    credential's url_prefixes, exactly as written. Used at config load
+    (`_url_prefixes`) and when a credential is matched
+    (`GitService._under_prefix`)."""
+    return _unplain_url_path_char(path) is None
+
+
 def _url_prefixes(item: dict, host: str, transport: str, where: str) -> tuple[str, ...]:
     raw = item.get("url_prefixes")
     if raw is None:
@@ -804,17 +907,43 @@ def _url_prefixes(item: dict, host: str, transport: str, where: str) -> tuple[st
     if not isinstance(raw, (list, tuple)) or not all(isinstance(p, str) for p in raw):
         raise ValueError(f"{where}.url_prefixes must be a list of repository URLs")
     for prefix in raw:
+        try:
+            path = urlsplit(prefix).path if "://" in prefix else prefix.partition(":")[2]
+        except ValueError:
+            path = ""  # not a URL: the host rule below names it
+        if "%" in path:
+            raise ValueError(
+                f"{where}.url_prefixes: {prefix!r} has a percent-encoded character ('%') "
+                "in its path; a prefix's path must be plain ASCII: printable, with no "
+                "'%', backslash, ';' or './..' segment"
+            )
+        bad = _unplain_url_path_char(path)
+        if bad is not None:
+            raise ValueError(
+                f"{where}.url_prefixes: {prefix!r} has {bad!r} in its path; a prefix's "
+                "path must be plain ASCII: printable, with no '%', backslash, ';' or "
+                "'./..' segment"
+            )
+        # After the path checks: the path is plain ASCII. Say whether a
+        # non-ASCII character is in the host or the user before it; one
+        # anywhere else (the scheme) gets the host rule's message below.
+        user, _at, authority_host = _url_authority(prefix).rpartition("@")
+        if not authority_host.isascii():
+            raise ValueError(
+                f"{where}.url_prefixes: {prefix!r} has a non-ASCII character in its host; "
+                f"{_ASCII_HOST_FORM}"
+            )
+        if not user.isascii():
+            raise ValueError(
+                f"{where}.url_prefixes: {prefix!r} has a non-ASCII character in its user "
+                "part (before the '@'); write the user name in ASCII"
+            )
+        # The host rule also refuses a backslash, and the operator is told
+        # which character to change.
         if _url_prefix_host(prefix, transport) != host:
             raise ValueError(
                 f"{where}.url_prefixes: {prefix!r} is not an {transport} URL on {host} "
                 "(an entry's prefixes name its own host and transport)"
-            )
-        path = urlsplit(prefix).path if "://" in prefix else prefix.partition(":")[2]
-        if "%" in path:
-            raise ValueError(
-                f"{where}.url_prefixes: {prefix!r} has a percent-encoded character ('%') "
-                "in its path; write the path plainly (a server may decode it into "
-                "another path)"
             )
         segments = [s for s in path.split("/") if s]
         if any(s in (".", "..") for s in segments):
@@ -1162,7 +1291,7 @@ class PyriteConfig:
             return kb
         return self._db_kb_cache.get(name)
 
-    def require_kb(self, name: str, *, db: Any = None) -> KBConfig:
+    def require_kb(self, name: str, *, db: Any = None, require_folder: bool = True) -> KBConfig:
         """The KB a request names, or ``KBNotFoundError`` (``KB_NOT_FOUND``).
 
         For a service read that would otherwise answer an empty result for a
@@ -1174,10 +1303,12 @@ class PyriteConfig:
         found. A blank name names no KB (never "unknown", #846/#528); a
         service that calls this acts on one KB, so a blank is refused as
         ``ValidationError`` (``VALIDATION_FAILED``): the caller named none.
+        A KB whose folder is gone is ``KB_UNREADABLE`` unless
+        ``require_folder=False`` (``resolve_kb``, #2403).
         """
         from .services.kb_resolver import resolve_kb
 
-        kb = resolve_kb(self, name, readable_kbs=None, db=db)
+        kb = resolve_kb(self, name, readable_kbs=None, db=db, require_folder=require_folder)
         if kb is None:
             raise ValidationError("A knowledge base must be named")
         return kb
@@ -1780,9 +1911,12 @@ def resolve_config_source(start: Path | None = None) -> tuple[Path, bool]:
     here = (start or Path.cwd()).resolve()
     for candidate in (here, *here.parents):
         local = candidate / LOCAL_CONFIG_DIRNAME
-        if (local / "config.yaml").is_file():
-            local = local.resolve()
-            return local, local == home
+        try:
+            if (local / "config.yaml").is_file():
+                local = local.resolve()
+                return local, local == home
+        except OSError:
+            continue
     return home, True
 
 
@@ -1941,6 +2075,28 @@ def _apply_env_overrides(config: PyriteConfig) -> None:
 # security decision.
 _UNTRUSTED_TOP_KEYS = frozenset({"version", "knowledge_bases", "settings"})
 _UNTRUSTED_KB_KEYS = frozenset({"name", "path", "kb_type", "description", "read_only", "shortname"})
+# Every key a `knowledge_bases` row takes: what `PyriteConfig.from_dict` reads.
+# A key outside this set is a typo the user cannot see the effect of, so it is
+# named in a warning in any config, trusted or not (#2497).
+_KB_ROW_KEYS = frozenset(
+    {
+        "name",
+        "path",
+        "kb_type",
+        "description",
+        "read_only",
+        "remote",
+        "repo",
+        "repo_subpath",
+        "shortname",
+        "ephemeral",
+        "ttl",
+        "created_at_ts",
+        "default_role",
+        "landing",
+    }
+)
+
 # default_role is an exposure setting: from an untrusted source only "none"
 # (which can only close a KB) is kept.
 _UNTRUSTED_SETTINGS_KEYS = frozenset({"index_path", "auto_embed", "search_mode", "summary_length"})
@@ -1952,6 +2108,37 @@ def _untrusted_settings_defaults() -> dict[str, Any]:
     return PyriteConfig().to_dict()["settings"]
 
 
+def _warn_unknown_kb_row_keys(data: Any, config_file: Path) -> None:
+    """Name every key on a `knowledge_bases` row that Pyrite does not read,
+    and the key it was probably meant to be.
+
+    One path for both config modes: the same row is reported the same way
+    whether the config is trusted or repo-local, so the two cannot drift
+    (#2497). Called before ``_restrict_untrusted``, which would otherwise drop
+    a row's unknown key for its own reason, or silently in a trusted config.
+    """
+    if not isinstance(data, dict):
+        return
+    for kb in data.get("knowledge_bases") or []:
+        if not isinstance(kb, dict):
+            continue
+        for key in kb:
+            if key in _KB_ROW_KEYS:
+                continue
+            # ruamel loads `1: x` as an int key, and difflib needs a string:
+            # without this, a row key that is not a string raised TypeError
+            # where such a file used to load fine.
+            close = difflib.get_close_matches(str(key), sorted(_KB_ROW_KEYS), n=1, cutoff=0.6)
+            logger.warning(
+                "Ignoring knowledge_bases[%s].%s in %s: a knowledge base row has no `%s` key%s",
+                kb.get("name"),
+                key,
+                config_file,
+                key,
+                f"; did you mean `{close[0]}`?" if close else ".",
+            )
+
+
 def _untrusted_kb_entry(kb: dict[str, Any], ignored: list[str] | None = None) -> dict[str, Any]:
     """A KB entry reduced to what an untrusted config may set."""
     kept = {k: v for k, v in kb.items() if k in _UNTRUSTED_KB_KEYS}
@@ -1959,7 +2146,9 @@ def _untrusted_kb_entry(kb: dict[str, Any], ignored: list[str] | None = None) ->
         kept["default_role"] = "none"
     if ignored is not None:
         for key, value in kb.items():
-            if key in kept or value in (None, "", False, []):
+            # A key no KB row takes is reported by _warn_unknown_kb_row_keys,
+            # with the key it was meant to be: not as a security refusal.
+            if key in kept or key not in _KB_ROW_KEYS or value in (None, "", False, []):
                 continue
             ignored.append(f"knowledge_bases[{kb.get('name')}].{key}")
     return kept
@@ -2044,6 +2233,10 @@ def load_config(*, create_dir: bool = True) -> PyriteConfig:
     config_file, trusted = current_config_source()
     if config_file.exists():
         data = load_yaml_file(config_file)
+        # Before the filter below, in every mode: a key on a KB row that
+        # Pyrite does not read is a typo, and it is named with its
+        # suggestion whether or not the config is trusted (#2497).
+        _warn_unknown_kb_row_keys(data, config_file)
         ignored: list[str] = []
         if not trusted:
             data, ignored = _restrict_untrusted(data, config_file)
@@ -2051,7 +2244,7 @@ def load_config(*, create_dir: bool = True) -> PyriteConfig:
         if not trusted:
             root = config_file.parent.parent.resolve()
             config._confine_root = root
-            ignored += _contain_untrusted_paths(config, root)
+            refused = _contain_untrusted_paths(config, root)
             for key in ignored:
                 if key.endswith(".landing"):
                     # Loud on its own line: dropping `landing: review` sends
@@ -2063,13 +2256,24 @@ def load_config(*, create_dir: bool = True) -> PyriteConfig:
                         key,
                         config_file,
                     )
+            # Two reasons, said apart: a key the sandbox does not allow, and a
+            # path that leaves the tree. One message for both told a user with
+            # a typo'd key to move PYRITE_CONFIG_DIR (#2497).
             if ignored:
                 logger.warning(
-                    "Ignoring %s from the untrusted repo-local config %s: a config "
-                    "found by searching up from the working directory may only name "
-                    "paths inside its own tree. To trust it in full, point "
+                    "Ignoring %s from the untrusted repo-local config %s: not a key a "
+                    "repo-local config may set. To trust it in full, point "
                     "PYRITE_CONFIG_DIR at %s.",
                     ", ".join(ignored),
+                    config_file,
+                    config_file.parent,
+                )
+            if refused:
+                logger.warning(
+                    "Ignoring %s from the untrusted repo-local config %s: it names a "
+                    "path outside the tree the config came from. To trust it in full, "
+                    "point PYRITE_CONFIG_DIR at %s.",
+                    ", ".join(refused),
                     config_file,
                     config_file.parent,
                 )

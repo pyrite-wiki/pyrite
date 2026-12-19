@@ -440,3 +440,100 @@ def test_every_request_returns_its_connection_to_the_pool(make_client) -> None:
         "a service cached on app.state holding the shared PyriteDB rather than "
         "the per-request handle."
     )
+
+
+def test_index_mgr_endpoints_return_every_connection_to_the_pool(make_client) -> None:
+    """Endpoints taking `get_index_mgr` (`GET /api/stats`, `POST /api/index/sync`)
+    must bind `IndexManager` to the per-request `PyriteDB` handle rather than
+    a cached app-state `IndexManager` holding the shared `PyriteDB` (#2478).
+    """
+    from sqlalchemy import event
+
+    client, _config, _db = make_client()
+    counts = {"out": 0, "in": 0}
+
+    def _out(*_args: object) -> None:
+        counts["out"] += 1
+
+    def _in(*_args: object) -> None:
+        counts["in"] += 1
+
+    app_db = client.app.state.pyrite_db
+    fallback_before = len(app_db._fallback_sessions)
+    engine = app_db.engine
+    event.listen(engine, "checkout", _out)
+    event.listen(engine, "checkin", _in)
+    try:
+
+        def worker(barrier: threading.Barrier) -> None:
+            try:
+                barrier.wait()
+            except threading.BrokenBarrierError:  # pragma: no cover
+                return
+            for _ in range(3):
+                resp = client.get("/api/stats")
+                assert resp.status_code == 200
+
+        _run_threads(worker, n_threads=8)
+        assert client.post("/api/index/sync?wait=true").status_code == 200
+    finally:
+        event.remove(engine, "checkout", _out)
+        event.remove(engine, "checkin", _in)
+
+    outstanding = counts["out"] - counts["in"]
+    assert outstanding == 0, (
+        f"{outstanding} pooled connection(s) still checked out after concurrent "
+        f"/api/stats + /api/index/sync (checkout={counts['out']}, checkin={counts['in']}). "
+        "get_index_mgr is likely bound to the shared PyriteDB instead of the "
+        "per-request handle."
+    )
+    new_fallbacks = len(app_db._fallback_sessions) - fallback_before
+    assert new_fallbacks == 0, (
+        f"{new_fallbacks} thread-local fallback session(s) opened on the app DB "
+        "during HTTP requests; requests should resolve through request_handle()."
+    )
+
+
+def test_app_startup_returns_every_connection_to_the_pool(tmp_path: Path) -> None:
+    """Startup DB work (`merge_registered_kbs`, `seed_from_config`,
+    `_drain_embed_queue_on_startup`, `_scrub_workspace_remotes`) must run
+    inside `request_handle()` so zero thread-local fallback sessions are
+    opened and zero extra pooled connections stay checked out (#2478).
+    """
+    from fastapi.testclient import TestClient
+
+    from pyrite.config import KBConfig, PyriteConfig, Settings
+    from pyrite.server.api import create_app
+
+    kb_dir = tmp_path / "kb"
+    kb_dir.mkdir()
+    config = PyriteConfig(
+        knowledge_bases=[KBConfig(name="test-kb", path=kb_dir, kb_type="generic")],
+        settings=Settings(index_path=tmp_path / "index.db", prewarm_embeddings=False),
+    )
+    app = create_app(config)
+    try:
+        app_db = app.state.pyrite_db
+        pool = app_db.engine.pool
+        # PyriteDB.__init__ holds 1 persistent `_raw_conn` on SQLite; startup
+        # must not leave any additional ORM session checked out.
+        assert len(app_db._fallback_sessions) == 0, (
+            f"{len(app_db._fallback_sessions)} fallback session(s) opened during "
+            "create_app() (merge_registered_kbs / seed_from_config bypassed request_handle())"
+        )
+        baseline_checked_out = pool.checkedout()
+        with TestClient(app) as client:
+            assert len(app_db._fallback_sessions) == 0, (
+                f"{len(app_db._fallback_sessions)} fallback session(s) opened during "
+                "startup hooks (_drain_embed_queue_on_startup / _scrub_workspace_remotes)"
+            )
+            assert pool.checkedout() == baseline_checked_out
+            assert client.get("/api/stats").status_code == 200
+            assert len(app_db._fallback_sessions) == 0
+            assert pool.checkedout() == baseline_checked_out
+            assert client.post("/api/index/sync?wait=true").status_code == 200
+            assert len(app_db._fallback_sessions) == 0
+            assert pool.checkedout() == baseline_checked_out
+    finally:
+        if getattr(app.state, "pyrite_db", None) is not None:
+            app.state.pyrite_db.close()

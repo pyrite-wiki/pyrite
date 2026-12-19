@@ -47,6 +47,27 @@ afterEach(() => {
 	searchStore.error = null;
 });
 
+describe('a miss on a tag (#2055)', () => {
+	it('links to the entries filtered by that tag', () => {
+		searchStore.query = 'zebrafish';
+		searchStore.results = [];
+		searchStore.tagMatches = [{ tag: 'zebrafish', kb: 'tag kb', count: 1 }];
+		render(SearchPage);
+		const link = screen.getByRole('link', { name: 'Filter by tag zebrafish' });
+		expect(link).toHaveAttribute('href', '/entries?kb=tag+kb&tag=zebrafish');
+		expect(screen.getByTestId('search-tag-hint')).toHaveTextContent('in tag kb (1 entry)');
+	});
+
+	it('shows no link when the query is not a tag', () => {
+		searchStore.query = 'zebrafish';
+		searchStore.results = [];
+		searchStore.tagMatches = [];
+		render(SearchPage);
+		expect(screen.getByTestId('search-empty-state')).toBeInTheDocument();
+		expect(screen.queryByTestId('search-tag-hint')).toBeNull();
+	});
+});
+
 describe('search result dates', () => {
 	it('shows numeric dates as-is and omits empty dates', async () => {
 		const { container } = render(SearchPage);
@@ -57,5 +78,29 @@ describe('search result dates', () => {
 		expect(results[0].querySelector('span.ml-auto')).not.toBeNull();
 		expect(results[1].querySelector('span.ml-auto')).toBeNull();
 		expect(screen.queryByText('Invalid Date')).not.toBeInTheDocument();
+	});
+});
+
+describe('snippet highlighting keeps HTML entities intact (#2151)', () => {
+	function snippetHtml(snippet: string, query: string): string {
+		searchStore.query = query;
+		searchStore.results = [
+			{ id: 'e', kb_name: 'kb', entry_type: 'note', title: 'E', snippet, tags: [] }
+		];
+		const { container } = render(SearchPage);
+		return container.querySelector('mark')?.parentElement?.innerHTML ?? container.innerHTML;
+	}
+
+	it('does not match inside an escaped entity', () => {
+		const html = snippetHtml('Tom & Jerry', 'amp');
+		expect(html).not.toContain('<mark');
+		expect(screen.getByText('Tom & Jerry')).toBeInTheDocument();
+	});
+
+	it('marks a match and still escapes the snippet', () => {
+		const html = snippetHtml('<b>Tom</b> & Jerry', 'jerry');
+		expect(html).toContain('&lt;b&gt;Tom&lt;/b&gt; &amp; <mark');
+		expect(html).toContain('>Jerry</mark>');
+		expect(html).not.toContain('<b>');
 	});
 });

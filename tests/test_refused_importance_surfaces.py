@@ -14,6 +14,7 @@ from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
 from pyrite.read_cli import app as read_app
 from pyrite.server.api import create_app
 from pyrite.server.worktree_resolver import WorktreeResolver
+from pyrite.services.acting import local_process
 from pyrite.services.auth_service import AuthService
 from pyrite.services.kb_service import KBService
 from pyrite.services.search_service import SearchService
@@ -388,7 +389,11 @@ def test_overlay_row_warns_through_owning_kb_files_and_symlink_outside_root_stay
         wt_cfg, wt_db = change_set_target(config, db, 7, KB, diff_cache=cache, username="ann")
         KBService(wt_cfg, wt_db).update(ENTRY, KB, {"body": "zebra overlay edit."})
 
-        ann_get = resolver.get_read_service(KB, ann).get_entry(ENTRY, KB, readable_kbs=None)
+        # The overlay file's absolute path is a server path: only the local
+        # process is told it, so the test finds it as the local process. The
+        # reads below stay network-caller reads (unbound).
+        with local_process(True):
+            ann_get = resolver.get_read_service(KB, ann).get_entry(ENTRY, KB, readable_kbs=None)
         assert ann_get is not None
         ann_file = Path(ann_get["file_path"])
         assert kb_path not in ann_file.parents, "overlay file must live outside main KB root"
@@ -618,7 +623,9 @@ def test_rest_list_entries_endpoint_warns_for_overlay_row(tmp_path):
                 config, db, user["id"], KB, diff_cache=cache, username="ann"
             )
             KBService(wt_cfg, wt_db).update(ENTRY, KB, {"body": "zebra rest overlay edit."})
-            ann_entry = KBService(wt_cfg, wt_db).get_entry(ENTRY, KB, readable_kbs=None)
+            # The overlay file's absolute path is told only to the local process.
+            with local_process(True):
+                ann_entry = KBService(wt_cfg, wt_db).get_entry(ENTRY, KB, readable_kbs=None)
             assert ann_entry is not None
             Path(ann_entry["file_path"]).write_text(_note("7.5"))
         finally:

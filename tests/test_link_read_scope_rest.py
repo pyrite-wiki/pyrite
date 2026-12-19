@@ -350,8 +350,9 @@ def test_discover_neighbors_exclusions_ignore_private_backlinks(w):
     assert ("shared-id", READABLE) in found
 
 
-@pytest.mark.control(reason="unscoped caller: the private backlink excludes the id, as before")
 def test_discover_neighbors_unscoped_unchanged(w):
+    """Unscoped caller: the private backlink excludes (PRIVATE, shared-id)
+    without falsely suppressing the unlinked (READABLE, shared-id) (#2470)."""
     r = _admin(
         w,
         "/api/links/discover-neighbors",
@@ -360,7 +361,8 @@ def test_discover_neighbors_unscoped_unchanged(w):
         mode="keyword",
     )
     found = {(d["id"], d["kb_name"]) for d in r.json()["discoveries"]}
-    assert ("shared-id", READABLE) not in found
+    assert ("shared-id", PRIVATE) not in found
+    assert ("shared-id", READABLE) in found
 
 
 # -- byte equality: the graph node for a private vs a missing target ---------

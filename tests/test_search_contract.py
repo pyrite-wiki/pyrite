@@ -544,7 +544,7 @@ class TestClassification:
         )
         result = mcp_server._dispatch_tool("kb_search", {"query": "hello", "mode": "hybrid"})
         assert result["error_code"] == "STORAGE_ERROR", result
-        assert "legacy_error_code" not in result, result
+        assert result["legacy_error_code"] == "REQUEST_REFUSED", result
         assert result["retryable"] is True
 
 
@@ -557,7 +557,7 @@ def _mcp_retryable(server, monkeypatch, error) -> bool:
     monkeypatch.setattr(server.db, "search", _raise(error))
     result = server._dispatch_tool("kb_search", {"query": "hello", "mode": "keyword"})
     assert result["error_code"] == "STORAGE_ERROR", result
-    assert "legacy_error_code" not in result, result
+    assert result["legacy_error_code"] == "REQUEST_REFUSED", result
     return result["retryable"]
 
 
@@ -620,7 +620,7 @@ class TestMcpContract:
         result = self._search(mcp_server, caplog)
         assert result["retryable"] is True, result
         assert result["error_code"] == "STORAGE_ERROR"
-        assert "legacy_error_code" not in result
+        assert result["legacy_error_code"] == "REQUEST_REFUSED"
         records = _error_records(caplog)
         assert len(records) == 1, [r.getMessage() for r in records]
         assert records[0].exc_info and records[0].exc_info[0] is not None
@@ -632,7 +632,7 @@ class TestMcpContract:
         result = self._search(mcp_server, caplog)
         assert result["retryable"] is False, result
         assert result["error_code"] == "STORAGE_ERROR"
-        assert "legacy_error_code" not in result
+        assert result["legacy_error_code"] == "REQUEST_REFUSED"
         records = _error_records(caplog)
         assert len(records) == 1, [r.getMessage() for r in records]
         assert records[0].exc_info and records[0].exc_info[0] is not None
@@ -646,7 +646,7 @@ class TestMcpContract:
         monkeypatch.setattr(EmbeddingService, "search_similar", _raise(_real_missing_table_error()))
         result = self._search(mcp_server, caplog, mode="semantic")
         assert result["error_code"] == "STORAGE_ERROR", result
-        assert "legacy_error_code" not in result, result
+        assert result["legacy_error_code"] == "REQUEST_REFUSED", result
         assert result["retryable"] is False
         # ADR-0037 theme 2 fix round 1: StorageError has a fixed, safe
         # public_message now (ADR §3) -- the real detail ("no such table")
@@ -692,7 +692,7 @@ class TestMcpContract:
 # 6. The shape of a search response (#668)
 # ---------------------------------------------------------------------------
 
-_ENVELOPE = {"query", "count", "results"}
+_ENVELOPE = {"query", "count", "results", "has_more"}
 _VERDICT = {"match", "match_basis", "legs_run", "searched"}
 
 
@@ -723,7 +723,7 @@ class TestResponseShape:
         rest = rest_api_env["client"].get("/api/search", params={"q": "immigration"}).json()
         assert set(rest) == expected
         mcp = mcp_server._dispatch_tool("kb_search", {"query": "immigration", "mode": "keyword"})
-        assert set(mcp) == expected | {"has_more"}
+        assert set(mcp) == expected
 
     @pytest.mark.cli
     def test_a_semantic_search_with_nothing_embedded(self, rest_api_env, mcp_server):
@@ -740,7 +740,7 @@ class TestResponseShape:
             ),
         }
         for surface, payload in payloads.items():
-            assert set(payload) - {"has_more"} == expected, surface
+            assert set(payload) == expected, surface
             # Not `none`: nothing was searched, and `legs` says so as a fact.
             assert payload["match"] == "weak" and payload["results"] == [], surface
             assert payload["legs_run"] == [], surface
@@ -763,6 +763,7 @@ class TestResponseShape:
         )
         assert set(response) == {
             "results",
+            "has_more",
             "match",
             "match_basis",
             "legs_run",
@@ -827,7 +828,7 @@ class TestResponseShape:
 _OLD_ROW_KEYS = {
     "id", "kb_name", "entry_type", "title", "summary", "file_path", "date",
     "importance", "status", "location", "lifecycle", "metadata", "created_at",
-    "updated_at", "indexed_at", "created_by", "modified_by", "snippet", "rank",
+    "updated_at", "indexed_at", "created_by", "modified_by", "snippet", "rank", "tags",
 }  # fmt: skip
 _LEAN_KEYWORD = {"id", "kb_name", "entry_type", "title", "snippet", "rank"}
 _VERDICT_KEYS = {"query", "count", "match", "match_basis", "legs_run", "searched", "keyword_match"}
@@ -969,6 +970,7 @@ class TestLeanSearchRows:
         out = run_search("immigration", "--format", "json", "--fields", "title,status")
         assert "warning" not in out.stderr
 
+    @pytest.mark.embeddings
     def test_a_variable_key_only_the_rows_carry_is_accepted(self, run_search, vector_leg):
         """Semantic rows from a KB index carry keys (`fips`) no fixed list names."""
         out = run_search(
@@ -1034,6 +1036,7 @@ class TestLeanSearchRows:
 
 
 @pytest.mark.cli
+@pytest.mark.embeddings
 class TestLeanRowsPerMode:
     """The score keys differ per mode; the lean row carries the ones the mode made."""
 
@@ -1060,4 +1063,6 @@ def test_the_rows_fields_are_a_known_set():
     """`PYRITE_SEARCH_FIELDS` is checked against this: it is the keys a row can carry."""
     from pyrite.services.read_shaping import SEARCH_ROW_FIELDS
 
-    assert _OLD_ROW_KEYS | {"body", "similarity", "rrf_score", "legs"} == set(SEARCH_ROW_FIELDS)
+    assert _OLD_ROW_KEYS | {"body", "similarity", "distance", "rrf_score", "legs"} == set(
+        SEARCH_ROW_FIELDS
+    )

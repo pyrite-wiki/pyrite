@@ -16,10 +16,10 @@ Two properties are pinned here.
    ``pyrite/services/kb_registry_service.py``. Three call shapes are seen: the
    attribute call ``x.get_kb(n)``, a bound-method alias (``f = x.get_kb``, or
    the method passed as a value), and ``getattr(x, "get_kb")``. The baseline is
-   per file (``BASELINE``): a count above it is a new call, a count below it is
-   a conversion that must lower its line (the test says which), so two honest
-   pull requests never edit one size line (#1608). T3-3 and later slices lower
-   their group's lines, to zero.
+   per file (``BASELINE``): a count above it is a new call. A count below it is
+   a conversion whose line the weekly tighten job lowers (ADR-0054), so a slice
+   that converts sites need not edit ``BASELINE`` and two honest pull requests
+   never edit one line (#1608). A slice may still lower its own lines.
 
    How the baseline was counted, on ``dev`` at 96bb4936:
 
@@ -75,6 +75,7 @@ from pyrite.config import KBConfig
 from pyrite.exceptions import KBNotFoundError
 from pyrite.services import kb_resolver
 from pyrite.storage.database import PyriteDB
+from tests._ratchet import report_slack
 
 REPO = Path(__file__).resolve().parent.parent
 ROOTS = [REPO / "pyrite", *sorted((REPO / "extensions").glob("*/src"))]
@@ -145,8 +146,8 @@ def _scan_tree() -> dict[str, int]:
 
 #: ``.get_kb(`` sites outside the registry module, per file, on dev at
 #: 96bb4936 (see the module docstring for the command). A slice that converts a
-#: site lowers its file's number here, or deletes the line at zero: a one-line
-#: change. The group comments are the epic's table.
+#: site may lower its file's number here; the weekly tighten job does it
+#: otherwise (ADR-0054). The group comments are the epic's table.
 BASELINE: dict[str, int] = {
     # QA services (T3-2)
     "pyrite/services/qa_service.py": 15,
@@ -209,17 +210,20 @@ def test_no_new_get_kb_outside_the_registry_module():
     )
 
 
-def test_a_converted_site_lowers_its_baseline_line():
-    """The ratchet only shrinks: a file whose count fell, or that has none left,
-    must lower or delete its line in ``BASELINE``."""
+@pytest.mark.ratchet_slack
+def test_a_converted_site_goes_to_the_tighten_job():
+    """A file whose count fell, or that has none left, is slack: the weekly
+    tighten job lowers or deletes its line in ``BASELINE`` (ADR-0054).
+    Skipped unless PYRITE_RATCHET_TIGHTEN is set."""
     found = _scan_tree()
-    shrunk = {
-        f: (allowed, found.get(f, 0))
-        for f, allowed in sorted(BASELINE.items())
-        if found.get(f, 0) < allowed
-    }
-    assert not shrunk, (
-        f"sites were converted; lower these BASELINE lines (file: baseline -> found): {shrunk}"
+    report_slack(
+        "tests/test_kb_names_resolve_once.py",
+        "BASELINE",
+        {
+            f: found.get(f, 0)
+            for f, allowed in sorted(BASELINE.items())
+            if found.get(f, 0) < allowed
+        },
     )
 
 

@@ -9,7 +9,7 @@ dependencies: ["typer", "rich", "pyrite.plugins"]
 tags: [core, cli]
 ---
 
-Typer-based CLI with a root app and eleven domain-specific sub-apps. Commands share infrastructure through context managers that construct PyriteConfig, PyriteDB, and services with guaranteed cleanup. Plugin-provided CLI commands are dynamically registered at startup.
+Typer-based CLI with a root app and 14 domain-specific sub-apps. Commands share infrastructure through context managers that construct PyriteConfig, PyriteDB, and services with guaranteed cleanup. Plugin-provided CLI commands are dynamically registered at startup.
 
 ## Architecture
 
@@ -21,18 +21,22 @@ Typer-based CLI with a root app and eleven domain-specific sub-apps. Commands sh
 
 ## Sub-Apps
 
-- `kb` — list, add, remove, discover, validate knowledge bases
-- `index` — build, sync, stats, embed, health
-- `search` — full-text and semantic search
-- `qa` — rubric-based quality evaluation
-- `repo` — git repository subscribe, fork, sync
-- `collections` — collection management
-- `links` — wikilink graph operations
-- `schema` — schema inspection and migration
-- `task` — task management
-- `db` — database migration and inspection
-- `export` — export entries to various formats
-- `extension` — install, list, enable/disable extensions
+- `kb` - list, add, remove, discover, validate knowledge bases
+- `index` - build, sync, stats, embed, health
+- `qa` - rubric-based quality evaluation
+- `repo` - git repository subscribe, fork, sync
+- `collections` - collection management
+- `links` - wikilink graph operations
+- `schema` - schema inspection and migration
+- `task` - task management
+- `db` - database migration and inspection
+- `export` - export entries to various formats
+- `extension` - install, list, enable/disable extensions
+- `protocol` - plugin protocol inspection
+- `ids` - entry ID utilities
+- `auth` - authentication and token management
+
+The root app also registers `search` and the entry/browse commands directly; they are not sub-apps.
 
 ## Outcomes: one point renders a result, sets the exit code, and is the only way out
 
@@ -50,7 +54,8 @@ is an object that says what happened.
 
 **On the contract** means: declares the shared `--format` option
 (`OUTPUT_FORMAT` in `pyrite/cli/output.py`: `json` default, `yaml`, `rich`;
-`PYRITE_FORMAT`). `declares_shared_format(command)` is the one definition;
+`PYRITE_FORMAT`; plus `LEGACY_FORMAT_SHORT`, a hidden `-f` that warns, for a
+module that had it). `declares_shared_format(command)` is the one definition;
 the root's guard and the tests both ask it.
 
 **How the root enforces it (two hooks, one decision).** The root cannot tell
@@ -96,8 +101,9 @@ question is decided).
 in a body is a `ValidationError` (exit 1), not `typer.BadParameter`: after the
 body starts, a click usage error is `NO_OUTCOME`; so `links asymmetric`'s
 hand-raised `Exit(2)` became a refusal. (2) `-f` means `--field`, `--file` or
-`--force` on commands where those apply (`-f` as `--format` left in 0.27;
-#1901). (3)
+`--force` on some commands: those do not declare `LEGACY_FORMAT_SHORT`, and
+the walk and the hint scan find the format alias by its callback
+(`tests/outcome_walk.py`'s `takes_short_format`), never by `hidden`. (3)
 `delete` stays legacy, exactly as before: it asks, a prompt writes stdout, and
 the rule for prompts is the maintainer's open question (a local stderr prompt
 was tried and withdrawn: it decided that rule in one module). (4) `get` stays

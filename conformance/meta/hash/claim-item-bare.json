@@ -1,0 +1,16 @@
+{
+  "description": "A claims[] item with no check keys.",
+  "input": {
+    "yaml": "value:\n  id: c1\n  assertion: The gauge read 7.\n  value: 7\n",
+    "item_of": "claims"
+  },
+  "expected": {
+    "json": {
+      "assertion": "The gauge read 7.",
+      "id": "c1",
+      "value": 7
+    },
+    "jcs": "{\"assertion\":\"The gauge read 7.\",\"id\":\"c1\",\"value\":7}",
+    "value_hash": "sha256:21c61634f6b87ff46a005aceb09d570f5e89a595aa44551f798c8e440836a0ab"
+  }
+}

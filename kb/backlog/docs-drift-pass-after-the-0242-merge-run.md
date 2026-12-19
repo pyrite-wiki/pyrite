@@ -8,7 +8,7 @@ tags:
 importance: 4
 kind: chore
 status: proposed
-priority: 3
+priority: low
 effort: M
 project: pyrite
 ---

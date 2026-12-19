@@ -13,4 +13,4 @@ effort: S
 rank: 0
 ---
 
-A value in a kb.yaml object-ref field is stored in entry_ref verbatim, so [[x]] and other:x name entries that do not exist and drop out of get_refs_to. Index the value as the entry it names: strip the brackets and resolve the prefix with the wikilink rule.
+A value in a kb.yaml object-ref field is stored in entry_ref verbatim, so `[[x]]` and other:x name entries that do not exist and drop out of get_refs_to. Index the value as the entry it names: strip the brackets and resolve the prefix with the wikilink rule.

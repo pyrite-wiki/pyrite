@@ -1067,6 +1067,7 @@ SAFE = {
     "pyrite task reset": "one transition",
     "pyrite task update": "one entry",
     "pyrite update": "one entry; a refusal exits 1",
+    "pyrite wiki quality": "one field write when a level is given; a refusal exits 1",
     "pyrite wiki review": "one entry",
     "pyrite zettel new": "one entry",
     "pyrite-admin auth login": "one credential store; failure raises",
@@ -1144,19 +1145,21 @@ READ_ONLY = [
     "pyrite sw epics",
     "pyrite sw log",
     "pyrite sw milestones",
+    "pyrite sw relations",
     "pyrite sw review-queue",
     "pyrite sw standards",
     "pyrite sw validations",
     "pyrite tags",
     "pyrite task get",
     "pyrite task list",
+    "pyrite task status",
     "pyrite timeline",
-    "pyrite wiki quality",
     "pyrite wiki stats",
     "pyrite wiki stubs",
     "pyrite zettel inbox",
     "pyrite zettel maturity",
     "pyrite zettel orphans",
+    "pyrite-admin api-key create",
     "pyrite-admin auth whoami",
     "pyrite-admin config show",
     "pyrite-admin index stats",
@@ -1289,7 +1292,7 @@ LEGACY_DIR = Path(__file__).resolve().parent / "legacy_commands"
 # unnoticed. The files are the exact list, so a slice may leave this alone; a
 # reviewer lowers it when a slice migrates commands. Nothing enforces "only
 # goes down" but review.
-LEGACY_COMMANDS_CEILING = 167
+LEGACY_COMMANDS_CEILING = 166
 
 
 def _on_the_contract(cmd) -> bool:
@@ -1491,7 +1494,7 @@ def test_a_command_on_the_contract_is_declared_the_way_the_root_expects():
     """
     from pyrite.cli import output
 
-    shared = {output._record_format}
+    shared = {output._record_format, output._record_short_format}
     offences = []
     for name, cmd in sorted(_commands().items()):
         if not _on_the_contract(cmd):
@@ -1544,8 +1547,13 @@ def test_hint_a_module_on_the_contract_does_nothing_the_root_cannot_see():
     for name, cmd in _commands().items():
         if not _on_the_contract(cmd) or _location(cmd) is None:
             continue
-        # Only --format triggers the shared-option check (#1901); see tests/outcome_walk.py.
+        # `-f` is the deprecated format spelling only where it is the legacy option
+        # (found by its callback); on create/update it is --field.
+        from tests.outcome_walk import takes_short_format
+
         fmt_params = {p.name for p in cmd.params if "--format" in p.opts}
+        if takes_short_format(cmd):
+            fmt_params |= {p.name for p in cmd.params if "-f" in getattr(p, "opts", ())}
         func = ast.parse(textwrap.dedent(inspect.getsource(inspect.unwrap(cmd.callback))))
         for node in ast.walk(func):
             if isinstance(node, ast.Name) and node.id in fmt_params:
@@ -1615,6 +1623,18 @@ EXIT_CALLS = {
 # PRINTS: a printed failure (red text, "failed", "Error") with no exit after it in its block,
 #         which is how a failure inside a result dict hides from the first scan.
 HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
+    ("pyrite/admin_cli.py", "kb_discover"): (
+        "safe",
+        "a refused name is reported per row and the run registers the rest (#2244)",
+    ),
+    ("pyrite/admin_cli.py", "repo_add"): (
+        "safe",
+        "same as kb_discover: reported per row, the repository still registers (#2244)",
+    ),
+    ("pyrite/cli/__init__.py", "repo_add"): (
+        "safe",
+        "same rule on the main CLI: the refused name is printed and the rest registers (#2244)",
+    ),
     ("extensions/encyclopedia/src/pyrite_encyclopedia/cli.py", "wiki_quality"): (
         "safe",
         "bad metadata reads as empty",
@@ -1717,6 +1737,15 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "embedding is owed, not failed (ADR-0035)",
     ),
+    ("pyrite/cli/agent_instructions.py", "_check_agents_md_replaceable"): (
+        "safe",
+        "absent file: nothing to replace",
+    ),
+    ("pyrite/cli/init_command.py", "_apply_agents_md"): (
+        "safe",
+        "converts PyriteError into agents_md status=error; init_kb prints to stderr and "
+        "exits PARTIAL_EXIT (#1903)",
+    ),
     ("pyrite/cli/init_command.py", "available_templates"): (
         "safe",
         "optional plugin preset discovery: built-in templates still resolve if plugin loading fails",
@@ -1726,7 +1755,16 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "optional plugin preset resolution: falls back to built-in templates if plugin loading fails",
     ),
-    ("pyrite/cli/kb_commands.py", "kb_discover"): ("safe", "already registered is not a failure"),
+    ("pyrite/cli/kb_commands.py", "kb_validate"): (
+        "safe",
+        "a kb.yaml that fails to load becomes that KB's KB_CONFIG_INVALID error, "
+        "which exits 1 (#1756)",
+    ),
+    ("pyrite/cli/kb_commands.py", "kb_discover"): (
+        "safe",
+        "already registered is not a failure; a KB registered but not indexed is "
+        "named on stderr and exits PARTIAL_EXIT (#1861)",
+    ),
     ("pyrite/cli/mcp_setup_command.py", "_restore_unavailable_reason"): (
         "safe",
         "a probe: malformed entries become a restoration reason, not a successful effect",
@@ -1776,11 +1814,6 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "returns (ok, detail) to a caller that records it",
     ),
-    ("pyrite/cli/protocol_commands.py", "protocol_check"): (
-        "safe",
-        "a class that cannot be inspected is skipped; failures counted exit 1",
-    ),
-    ("pyrite/cli/protocol_commands.py", "protocol_list"): ("safe", "registry fallback"),
     ("pyrite/cli/schema_commands.py", "detect_id_collisions"): (
         "safe",
         "a title that derives no id (list, mapping, NaN) has nothing to collide; qa reports it (#711)",
@@ -1793,12 +1826,16 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "appends to the errors list the command exits on",
     ),
-    ("pyrite/cli/schema_commands.py", "schema_validate"): (
-        "safe",
-        "path outside the KB is skipped",
-    ),
     ("pyrite/services/file_search.py", "search_kb_files"): ("fixed", "TestSearchFiles"),
     ("pyrite/cli/search_commands.py", "_warn_if_stale"): ("safe", "a probe for a warning"),
+    ("pyrite/cli/context.py", "warn_if_empty_answer_is_stale"): (
+        "safe",
+        "a probe for a warning after an empty answer; the answer is printed already (#1861)",
+    ),
+    ("pyrite/cli/context.py", "_kbs_that_hold"): (
+        "safe",
+        "a KB whose kb.yaml cannot be read is left out of a warning's scope; `kb list` names it",
+    ),
     ("pyrite/cli/search_commands.py", "_run_batch"): (
         "safe",
         "a refused query fills its own slot; exit_unless_whole exits 3 or 1 on any slot",

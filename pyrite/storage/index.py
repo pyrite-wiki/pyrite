@@ -13,7 +13,7 @@ import os
 import re
 import sqlite3
 import stat as stat_module
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +21,7 @@ from typing import Any
 
 from sqlalchemy import exc as sa_exc
 
+from ..arguments import ROW_COUNT_MAX
 from ..config import KBConfig, PyriteConfig, load_config
 from ..exceptions import (
     EntryValueError,
@@ -41,12 +42,14 @@ from ..models.protocols import (
     Temporal,
 )
 from ..schema.field_aliases import (
+    DERIVED_KEY,
     NotAFieldError,
     class_field_aliases,
     field_at,
     lift_declared_fields,
     read_metadata,
     read_view,
+    split_derived,
 )
 from ..utils.kb_files import (
     KB_YAML_REFUSALS,
@@ -55,6 +58,8 @@ from ..utils.kb_files import (
     KBFiles,
     KBFilesUnreadableError,
     KBPresenceUnknownError,
+    kb_path_for_caller,
+    placed,
 )
 from ..utils.metadata import parse_metadata
 from . import entry_paths
@@ -768,7 +773,7 @@ class IndexManager:
 
         # For GenericEntry types: promote protocol fields from metadata to DB columns
         # This handles kb.yaml types that declare protocols: [temporal, assignable, ...]
-        if hasattr(entry, "metadata") and entry.metadata:
+        if isinstance(entry.metadata, Mapping):
             for key in PROTOCOL_COLUMN_KEYS:
                 if key not in data and key in entry.metadata:
                     value = entry.metadata[key]
@@ -778,7 +783,7 @@ class IndexManager:
 
         # Promote fips/state from metadata or entry attributes to DB columns
         # for geographic filtering (cross-KB FIPS queries)
-        if hasattr(entry, "metadata") and entry.metadata:
+        if isinstance(entry.metadata, Mapping):
             if "fips" not in data and "fips" in entry.metadata:
                 data["fips"] = entry.metadata["fips"]
             if "state" not in data and "state" in entry.metadata:
@@ -860,11 +865,16 @@ class IndexManager:
                     note = f"#{heading}"
                 elif block_id:
                     note = f"^{block_id}"
-                if target and _is_valid_link_target(target) and target != entry.id:
+                target_kb = self._link_kb(kb_prefix, kb_name)
+                if (
+                    target
+                    and _is_valid_link_target(target)
+                    and (target, target_kb) != (entry.id, kb_name)
+                ):
                     data["links"].append(
                         {
                             "target": target,
-                            "kb": self._link_kb(kb_prefix, kb_name),
+                            "kb": target_kb,
                             "prefix": kb_prefix or None,
                             "relation": "wikilink",
                             "note": note,
@@ -912,7 +922,7 @@ class IndexManager:
                     ref_kb = self._link_kb(ref_prefix, kb_name)
                 else:
                     ref_kb, ref_id = kb_name, ref_str
-                if ref_id and ref_id != entry.id:
+                if ref_id and (ref_id, ref_kb) != (entry.id, kb_name):
                     data["links"].append(
                         {
                             "target": ref_id,
@@ -935,11 +945,16 @@ class IndexManager:
                     note = f"#{heading}"
                 elif block_id:
                     note = f"^{block_id}"
-                if target and _is_valid_link_target(target) and target != entry.id:
+                target_kb = self._link_kb(kb_prefix, kb_name)
+                if (
+                    target
+                    and _is_valid_link_target(target)
+                    and (target, target_kb) != (entry.id, kb_name)
+                ):
                     data["links"].append(
                         {
                             "target": target,
-                            "kb": self._link_kb(kb_prefix, kb_name),
+                            "kb": target_kb,
                             "prefix": kb_prefix or None,
                             "relation": "transclusion",
                             "note": note,
@@ -1064,8 +1079,9 @@ class IndexManager:
         read: the field it denotes, at every spelling, and the whole
         ``metadata`` when that key itself was refused.
 
-        The same keys, in the same order, with the same values a row indexed
-        from this parse would return (``PyriteDB.get_entry``): the entry is
+        Pyrite's reading first: the same keys, in the same order, with the
+        same values a row indexed from this parse would return
+        (``PyriteDB.get_entry``): the entry is
         projected by ``_entry_to_dict`` -- the index's own projection -- and
         then shaped as the backend shapes a row. Every file-held value comes
         from this one parse, so a read never pairs a new body with an old title.
@@ -1073,9 +1089,14 @@ class IndexManager:
         ``created_by``, ``modified_by``, the derived ``links``, and a
         timestamp the file does not carry (whose value is the time of
         indexing, #670). ``content_hash`` names the bytes the entry was parsed
-        from. ``tests/test_get_reads_the_file.py`` pins that on a fresh index
-        this equals the row, key for key; the backend's shaping is mirrored,
-        not shared, because it reads an ORM row (a finding for #730 P5).
+        from. That reading is mirrored from the backend's shaping, not shared,
+        because it reads an ORM row (a finding for #730 P5).
+
+        The reading is then split by ``split_derived`` (#2402): a key the file
+        writes reads as the file's value (#2376), and the reading of each key
+        the file lacks or spells differently is named under ``derived``.
+        ``tests/test_get_reads_the_file.py`` pins that on a fresh index the
+        read, with ``derived`` laid over it, equals the row, key for key.
         """
         from ..utils.json_utils import SafeEncoder
 
@@ -1146,6 +1167,15 @@ class IndexManager:
         result["content_hash"] = content_hash
         for key in refused:
             _leave_out(result, type(entry), entry.entry_type, key)
+        # Built so far: Pyrite's reading, the row a fresh index would hold.
+        # The file's fields and the reading are split by the one rule
+        # (`split_derived`, #2402). 0.27.1 still shows the reading of a key
+        # the file does not write among the fields; 0.27.2 leaves it out
+        # (the maintainer's decision 2a on #2379, announced in
+        # docs/json-contracts.md).
+        fields, derived = split_derived(result, source, type(entry), entry.entry_type)
+        result = {key: fields.get(key, value) for key, value in result.items()}
+        result[DERIVED_KEY] = derived
         return result
 
     # -----------------------------------------------------------------
@@ -1758,6 +1788,19 @@ class IndexManager:
                 raise EntryValueError(
                     f"{key} is a {type(value).__name__}, not a value the index can store"
                 )
+        # ``importance`` is the row's one INTEGER column, and SQLite's INTEGER is 64
+        # bits: a whole number outside it makes the upsert raise ``OverflowError``
+        # after the file is written (#1584). The bound is the one in ``arguments``.
+        importance = bound.get("importance")
+        if (
+            isinstance(importance, int)
+            and not isinstance(importance, bool)
+            and not -ROW_COUNT_MAX - 1 <= importance <= ROW_COUNT_MAX
+        ):
+            raise EntryValueError(
+                f"importance is {importance}, outside the whole numbers the index can store "
+                f"({-ROW_COUNT_MAX - 1} to {ROW_COUNT_MAX})"
+            )
         for tag in bound.get("tags") or []:
             if not isinstance(tag, str | int | float | bool):
                 raise EntryValueError(
@@ -1811,6 +1854,9 @@ class IndexManager:
                 continue
             kb_stats = self.db.get_kb_stats(kb.name)
             if kb_stats:
+                if "path" in kb_stats:
+                    # The KB record's root: the local process's to see.
+                    kb_stats = placed(dict(kb_stats), "path", kb_path_for_caller(kb_stats["path"]))
                 stats["kbs"][kb.name] = kb_stats
                 stats["total_entries"] += kb_stats.get("actual_count", 0)
 

@@ -14,11 +14,15 @@ on a tree without the change these tests fail on the missing `match`.
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 import pytest
 
-pytest.importorskip("sentence_transformers")
+# find_spec, not importorskip: importing sentence-transformers imports torch
+# in every xdist worker at collection (#2106). The model loads in the fixture.
+if importlib.util.find_spec("sentence_transformers") is None:
+    pytest.skip("sentence-transformers is not installed", allow_module_level=True)
 
 from pyrite.config import KBConfig, PyriteConfig, Settings  # noqa: E402
 from pyrite.server.mcp_server import PyriteMCPServer  # noqa: E402
@@ -71,7 +75,6 @@ def search(tmp_path_factory):
         assert "error" not in result, result
         return result
 
-    _search.db = db
     yield _search
     server.close()
     db.close()
@@ -120,17 +123,10 @@ def test_the_issue_s_report(search):
 
 
 def test_similarity_is_a_cosine_of_unit_vectors(search):
-    import math
-
-    from pyrite.services.embedding_service import _blob_to_embedding
-
     rows = search("Andon cord", "tps", "semantic")["results"]
     assert rows[0]["id"] == "andon"
     assert all(0.155 <= r["similarity"] <= 1.0 for r in rows)
-    assert all("distance" not in r for r in rows)
-
-    vec_rows = search.db._raw_conn.execute("SELECT embedding FROM vec_entry").fetchall()
-    assert len(vec_rows) == 22
-    for (blob,) in vec_rows:
-        norm = math.sqrt(sum(x * x for x in _blob_to_embedding(blob)))
-        assert abs(norm - 1.0) < 0.002
+    # sqlite-vec's `distance` is L2; for unit vectors cos = 1 - d**2 / 2. The
+    # two are computed independently, so this also checks the model normalises.
+    for r in rows:
+        assert abs(r["similarity"] - (1 - r["distance"] ** 2 / 2)) < 0.002

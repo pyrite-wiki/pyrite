@@ -1,0 +1,11 @@
+{
+  "description": "2^53 - 1 is the largest integer that can be hashed.",
+  "input": {
+    "yaml": "value: 9007199254740991\n"
+  },
+  "expected": {
+    "json": 9007199254740991,
+    "jcs": "9007199254740991",
+    "value_hash": "sha256:f40b423c2dd95ff2b2f027e22208f438cf7242862e5e746860e697308c9add26"
+  }
+}

@@ -107,11 +107,6 @@ class World:
         return self._own_db
 
     def _index_mgr(self):
-        if self.app is not None:
-            from pyrite.server.api import get_index_mgr
-
-            # create_app's own accessor, the one the index endpoints use.
-            return self.app.dependency_overrides[get_index_mgr]()
         from pyrite.storage.index import IndexManager
 
         return IndexManager(self.db, self.config)
@@ -161,7 +156,11 @@ class World:
         return pointed(self.config_dir)
 
     def cli(self, *args: str, input: str | None = None, app: Any = None):
-        """Run a `pyrite` command in-process against this world's config dir."""
+        """Run a `pyrite` command in-process against this world's config dir.
+
+        ``CliRunner`` invokes ``app``, not ``pyrite.cli:main``, so the entry
+        point's log handler is not installed: assert on log lines with
+        ``caplog``, not on this result's output."""
         from typer.testing import CliRunner
 
         if app is None:

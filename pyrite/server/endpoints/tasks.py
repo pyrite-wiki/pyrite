@@ -59,7 +59,9 @@ def list_tasks(
         status=status,
         assignee=assignee,
         parent=parent,
-        kb_names=None if kb else scope.as_set(),
+        # The caller's read scope, whether or not a KB is named: it bounds
+        # the listing and every `kb:id` dependency it resolves.
+        readable_kbs=scope.as_set(),
         dispatchable=dispatchable,
         parked=parked,
         fields=parse_fields_param(fields),

@@ -4,7 +4,7 @@ import json
 from typing import Any
 
 from .queries import query_evidence_chain
-from .utils import parse_meta
+from .utils import date_of, importance_of, parse_meta
 
 # Entry types for each section
 ENTITY_TYPES = ["person", "organization", "asset", "account"]
@@ -28,7 +28,7 @@ def build_investigation_pack(
     def _passes_importance(entry: dict) -> bool:
         if not min_importance:
             return True
-        return int(entry.get("importance", 5)) >= min_importance
+        return importance_of(entry) >= min_importance
 
     # --- Collect all entries by type ---
     counts: dict[str, int] = {}
@@ -44,7 +44,7 @@ def build_investigation_pack(
                 "id": r.get("id"),
                 "title": r.get("title"),
                 "type": etype,
-                "importance": int(r.get("importance", 5)),
+                "importance": importance_of(r),
             }
             for r in filtered
         ]
@@ -63,8 +63,8 @@ def build_investigation_pack(
                     "id": r.get("id"),
                     "title": r.get("title"),
                     "type": etype,
-                    "date": str(r.get("date", "")),
-                    "importance": int(r.get("importance", 5)),
+                    "date": date_of(r),
+                    "importance": importance_of(r),
                     "actors": actors,
                 }
             )
@@ -87,7 +87,7 @@ def build_investigation_pack(
                     "id": r.get("id"),
                     "title": r.get("title"),
                     "type": ctype,
-                    "importance": int(r.get("importance", 5)),
+                    "importance": importance_of(r),
                 }
             )
         counts[ctype] = len([c for c in connections if c["type"] == ctype])
@@ -107,7 +107,7 @@ def build_investigation_pack(
                 "assertion": meta.get("assertion", ""),
                 "claim_status": meta.get("claim_status", "unverified"),
                 "confidence": meta.get("confidence", "low"),
-                "importance": int(r.get("importance", 5)),
+                "importance": importance_of(r),
                 "evidence_count": len(evidence_refs),
             }
         )
@@ -162,9 +162,14 @@ def build_investigation_pack(
     }
 
 
-def export_as_json(pack: dict) -> str:
-    """Serialize pack to formatted JSON string."""
-    return json.dumps(pack, indent=2, ensure_ascii=False)
+def export_as_json(pack: dict, *, ascii_only: bool = False) -> str:
+    """Serialize pack to formatted JSON string.
+
+    ``ascii_only`` writes every non-ASCII character and DEL as a ``\\u``
+    escape, as the CLI's ``--format json`` does: for a terminal, where DEL and
+    C1 control characters must not arrive raw. The same document either way.
+    """
+    return json.dumps(pack, indent=2, ensure_ascii=ascii_only)
 
 
 def export_as_markdown(pack: dict) -> str:

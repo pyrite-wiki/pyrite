@@ -1,5 +1,5 @@
 ---
-type: design
+type: design_doc
 id: multi-user-threat-model
 title: "Multi-user threat model: principals, trust boundaries, properties, and the A1–A8 audit briefs"
 status: draft

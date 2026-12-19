@@ -1,8 +1,9 @@
 """The one credential resolver: verified, none, or presented-but-failed (#1754).
 
 Every surface that admits callers (REST's ``verify_api_key``, ``/mcp``'s
-``_resolve_credential``, the live-update socket's ``resolve_socket_scope``)
-asks this module what the request presented and whether it verified. It
+``_resolve_credential``, the live-update socket's ``resolve_socket_scope``,
+and the ``/auth`` routes that need a signed-in user, through
+``resolve_session``) asks this module what the request presented and whether it verified. It
 answers one of three things:
 
 - ``VERIFIED``: a principal, as a ctx dict (an operator key, a session user,
@@ -41,6 +42,7 @@ from enum import Enum
 from typing import Any
 
 from starlette.requests import HTTPConnection
+from starlette.responses import JSONResponse, Response
 
 from ..config import PyriteConfig
 from ..services.access_policy import AccessPolicy, resolve_api_key_role
@@ -84,6 +86,14 @@ class Resolution:
         if self.ctx is None:
             raise ValueError(f"no verified principal: the credential resolved {self.outcome.value}")
         return self.ctx
+
+    @property
+    def session_user(self) -> dict[str, Any] | None:
+        """The user of a verified *session*; None for anything else (no
+        credential, a failed one, an operator key, open access)."""
+        if self.outcome is not Outcome.VERIFIED or self.ctx is None:
+            return None
+        return self.ctx.get("user")
 
     @property
     def failed_cookie(self) -> bool:
@@ -165,6 +175,47 @@ def resolve_credential(
             return Resolution(Outcome.VERIFIED, _session_ctx(*found), presented)
 
     return Resolution(Outcome.FAILED, presented=presented)
+
+
+CREDENTIAL_REFUSED = "The presented credential did not verify"
+
+
+def refusal_headers(resolution: Resolution) -> dict[str, str] | None:
+    """The headers of the 401 for a credential that did not verify: when
+    the session cookie caused it, one clearing that cookie (it is
+    ``httponly``: the web client cannot), so the browser's next request
+    presents none. Anything else leaves the cookie alone."""
+    if not resolution.failed_cookie:
+        return None
+    clear = Response()
+    clear.delete_cookie(key=SESSION_COOKIE, path="/")
+    return {"set-cookie": clear.headers["set-cookie"]}
+
+
+def refusal_response(resolution: Resolution) -> JSONResponse:
+    """That 401 as a response, for a handler that must still finish its own
+    response (the OAuth callback clears its binding cookie whatever the
+    outcome). A handler that can raise raises ``HTTPException`` with
+    ``CREDENTIAL_REFUSED`` and ``refusal_headers`` instead."""
+    return JSONResponse(
+        {"detail": CREDENTIAL_REFUSED}, status_code=401, headers=refusal_headers(resolution)
+    )
+
+
+def resolve_session(conn: HTTPConnection, config: PyriteConfig, policy: AccessPolicy) -> Resolution:
+    """``resolve_credential`` as a route that needs a signed-in user asks it
+    (the ``/auth`` routes, ``auth_endpoints.session_user``): the ``api_key``
+    query parameter is not read there (as ``/mcp``).
+
+    ``FAILED`` is refused with 401 (``refusal_headers``) whatever stands
+    behind the credential; ``Resolution.session_user`` is the user of a
+    verified *session*, and None for no credential or a verified principal
+    that is no session (an operator key, open access): by precedence the key
+    decided, so a cookie behind it is not consulted, and the route gives its
+    no-session answer. Synchronous and may query the DB: call it from a
+    threadpool.
+    """
+    return resolve_credential(conn, config, policy, query_key=False)
 
 
 def _session_ctx(user: dict, session: dict) -> dict[str, Any]:

@@ -43,6 +43,16 @@ def test_empty_timeline_yaml_prints_empty_envelope(cli_world):
     assert yaml.safe_load(_run_pyrite(world, "--format", "yaml")) == {"count": 0, "events": []}
 
 
+def test_empty_timeline_csv_prints_empty_stream(cli_world):
+    world = cli_world()
+    assert _run_pyrite(world, "--format", "csv") == "\n"
+
+
+def test_empty_timeline_markdown_prints_zero_count_heading(cli_world):
+    world = cli_world()
+    assert _run_pyrite(world, "--format", "markdown").strip() == "# Timeline (0 events)"
+
+
 def test_empty_timeline_rich_keeps_sentence(cli_world):
     world = cli_world()
     assert "No timeline events found." in _run_pyrite(world, "--format", "rich")
@@ -51,6 +61,16 @@ def test_empty_timeline_rich_keeps_sentence(cli_world):
 def test_read_cli_empty_timeline_json(cli_world):
     world = cli_world()
     assert json.loads(_run_read(world, "--format", "json")) == {"count": 0, "events": []}
+
+
+def test_read_cli_empty_timeline_csv_prints_empty_stream(cli_world):
+    world = cli_world()
+    assert _run_read(world, "--format", "csv") == "\n"
+
+
+def test_read_cli_empty_timeline_markdown_prints_zero_count_heading(cli_world):
+    world = cli_world()
+    assert _run_read(world, "--format", "markdown").strip() == "# Timeline (0 events)"
 
 
 def test_read_cli_empty_timeline_default_is_rich(cli_world):

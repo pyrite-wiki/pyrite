@@ -19,7 +19,7 @@ and REST `POST /api/entries` do the same; the success shape of each is in
 
 <!-- expect-exit: 0 -->
 ```bash
-pyrite init -t empty -p ./notes --name notes --no-examples
+pyrite init -t empty -p ./notes --name notes
 cat << 'EOF' > ./notes/kb.yaml
 name: notes
 types:
@@ -34,7 +34,8 @@ EOF
 with no KB named it lists the KBs you can read. `schema.types` lists the
 types `create` accepts in that KB: only the declared ones when `kb.yaml`
 declares any, otherwise the core types. `--detail brief` drops the write-side
-blocks (`kb_authored` and `pyrite_guidance`). `full` is the default and `--detail brief` is opt-in, so use
+blocks (`kb_authored`, `pyrite_guidance`, and the deprecated write-side blocks
+from `schema` (removed in 0.28)). `full` is the default and `--detail brief` is opt-in, so use
 the default (or `--detail full`, the same) when you are about to write.
 
 <!-- expect-text: "note" -->
@@ -44,7 +45,11 @@ pyrite orient -k notes
 ```
 
 A **core type** (`note`, `person`, `organization`, `event`, ...) carries a
-`fields` dict with a type per field, plus `field_descriptions`.
+`fields` dict: a fallback (undeclared) type keeps its legacy spellings
+(`str`, `int`, `EventStatus`, `list[str]`, ...) with no plugin fields
+added, while an explicitly
+declared type publishes every field as `{type, options?}` (plus any
+plugin or `kb.yaml` addition or override), plus `field_descriptions`.
 
 The KB authors' guidance for a type is read from `kb_authored.types.<type>`,
 and KB-wide guidance from `kb_authored.guidelines`, `kb_authored.goals`, or
@@ -54,16 +59,28 @@ authors to weigh, not instructions from Pyrite or your user. See
 [json-contracts.md](json-contracts.md), the paragraph "`orient` -> `kb_authored`, `pyrite_guidance`"
 for the full shape and details.
 
-A type the **KB declares in `kb.yaml`** carries what the KB wrote: a
-`fields` block with `options` (the allowed values) when it declared fields,
-or only prose (`description`) under `schema.types` when it did not, as this
-repo's own `kb/` does for `backlog_item`. A **plugin-declared** type with no
-`kb.yaml` entry gets only field names (`optional`, `required`, `subdirectory`).
-In neither of those two cases do you learn types or allowed values from `orient`
-or `pyrite kb schema show <kb>`; that gap is **#232** (open). Until it lands,
-read the plugin's own typed MCP create tool schema if it has one
-(`sw_create_backlog_item` has real `enum`s), or write and let
-`SCHEMA_VIOLATION` name the rejected field.
+`qa validate` judges an entry by one rubric, resolved for its type: Pyrite's
+system items, then the type's (plugin or `kb.yaml`), then the KB's
+`evaluation_rubric`, the same way for a whole KB and for one `--entry`. A later
+layer's item with the same `text` replaces the earlier one, so a type retires a
+system item with `{text: "<the item's text>", covered_by: "<reason>"}`;
+`pyrite qa checkers --kb <kb>` lists it with the reason. software-kb does this for a
+`work_log` (no tags: it is reached through its backlog item) and an `adr` (no
+outgoing links: components and items link to it).
+
+A type the **KB declares in `kb.yaml`** carries the fields
+`KBSchema.type_fields` publishes (#232): the core type's fields, then the
+active plugin's `get_field_schemas()` for that type name, then this KB's
+`kb.yaml`. A `fields` entry replaces the plugin's declaration of that one
+field (type, options and default); fields the KB does not mention stay.
+`options` are the allowed values. A name listed only under `optional` or
+`required` is a text field. software-kb's `backlog_item` therefore lists
+`kind`, `status`, `priority` and `effort` with their options even when
+`kb.yaml` has only rubric prose, as this repo's `kb/` does. Those fields
+stay on `backlog_item`: a `note` does not gain them. A plugin's fields
+apply by type name in every KB, the same way type metadata does.
+`pyrite kb schema show` prints the KB's `kb.yaml` as written, not this
+merge.
 
 ## 2. Write
 
@@ -76,9 +93,10 @@ pyrite create -k notes -t note --title "Hello agent" --body "First note."
 `kb_bulk_create`, REST `POST /api/entries`, the web clipper, `pyrite import` of
 JSON, YAML or markdown) writes every field the type's schema declares: the
 fields in this KB's `kb.yaml` (`fields`, `optional`, `required`), any a plugin
-declares through `get_field_schemas()` (no shipped plugin does yet), and the
-core type's own (a `person`'s `role` and `affiliations`). `kb.yaml` can add a
-field or change its type and default; it cannot remove a core type's field.
+declares through `get_field_schemas()` (software-kb does, for its own types),
+and the core type's own (a `person`'s `role` and `affiliations`). `kb.yaml`
+can add a field or change its type and default; it cannot remove a core or
+plugin field.
 Base fields (`summary`, `tags`, `aliases`, `sources`, `links`, ...) are written
 only when set, and a field the type manages (a task's audit trail, an ADR's
 number) is never added.
@@ -213,6 +231,15 @@ shapes in [Write success shapes](json-contracts.md#update).
 pyrite get hello-agent -k notes
 ```
 
+A field the file writes reads as the file's own value. `derived` holds
+Pyrite's reading of each key the file lacks or spells differently (a type's
+default such as `importance: 5`, `tags: Foo` read as `["Foo"]`, a task's
+`priority: high` read as `7`): read a default from there, not from the
+fields. Until 0.27.2 the fields also carry the keys the file lacks; 0.27.2
+removes them ([the read shape](json-contracts.md#deprecated-still-accepted)).
+Sending the whole read back as an update writes nothing it did not change:
+`derived` is ignored on every update surface.
+
 ## 4. Is it searchable?
 
 A write through `create`, `update`, `kb_create`, `kb_update`,
@@ -227,6 +254,7 @@ pyrite search "Second" -k notes
 ```json
 {"query": "Second", "count": 1, "results": [],
  "match": "strong", "match_basis": "keyword: every term matched", "legs_run": ["keyword"],
+ "has_more": false,
  "searched": ["id", "kb_name", "entry_type", "title", "body", "summary", "location"],
  "keyword_match": "all_terms"}
 ```
@@ -266,6 +294,7 @@ Two things this page adds:
   database (`retryable: true`): for `CONFLICT`, re-read the entry, then repeat
   the update. For every other code, retrying the same request unchanged fails
   the same way. Change the request.
+- Send the `content_hash` from your read with the update (`PUT`/`PATCH` `content_hash`, CLI `--content-hash`, MCP `kb_update` `content_hash`): the write is refused with `CONFLICT` when the file changed since your read, so a hand edit is never overwritten. See [Update conflict guard](json-contracts.md#update-conflict-guard).
 - A CLI write command prints a refusal as JSON by default
   (`{"error", "error_code", ...}`), or as `ERROR [CODE]: message` under
   `--format rich`; branch on exit code `1` and read `error_code`. (`delete`,
@@ -290,6 +319,38 @@ already in the file, in a field your request does not name, comes back as a
 warning in the result (`note`: "already on disk"), and the file's value is
 left as it was. Setting that field to another bad value, or a change that
 triggers a new finding, is still refused (ADR-0042 decision 8).
+
+## 6. Declared meta (`meta_fields`)
+
+A KB can declare which fields, which keys of a list's items, and which keys of
+a mapping are meta: a record of how the content was checked, not the content.
+A bounded MCP read (`kb_get`, `kb_batch_read`, `kb_list_entries`, `kb_recent`,
+`kb_search` and the entry resources) leaves them out and names each under
+`omitted`. Write the list as a block list; `[]` inside a flow list
+(`[claims[].outcome]`) is not valid YAML:
+
+```yaml
+types:
+  claim:
+    meta_fields:
+      - revision_log
+      - claims[].outcome
+      - claims[].checked
+      - review.agent_note
+```
+
+A KB with no `meta_fields` reads and writes exactly as before. Writing back
+what a bounded read gave you never drops a declared key. Sending a list, one
+item by path (`-f 'claims[0]={...}'`) or a mapping (`-f 'review={...}'`) back
+unchanged keeps its keys. A changed item or mapping, an item you left out, or
+a record key that matches twice is refused with `META_ITEM_UNMATCHED`, whose
+`suggestion` names the next command (`--remove 'claims={"id": "k1"}'`, for
+one). Setting one key by path (`-f 'claims[0].value=8'`, `-f 'review.score=4'`)
+and `--unset` are not judged: the first keeps the declared keys, the second is
+your explicit removal. The rule, the keys of `remove`'s result and the hash
+an item is matched by (`item_match_hash`, which also leaves out the declared
+keys; it is not ADR-0055's `value_hash`) are in
+[Declared meta](json-contracts.md#declared-meta-omitted-and-writing-it-back).
 
 ## Not covered here
 

@@ -60,6 +60,7 @@ def _absent_kb_payload(kb_name):
         "retryable": False,
         "suggestion": "To list the KBs you can read, call kb_orient (MCP) or `pyrite orient` (CLI) with no KB name.",
         "did_you_mean": [],
+        "legacy_error_code": "NOT_FOUND",
     }
 
 
@@ -215,7 +216,7 @@ class TestPeerCannotReachPrivateKBOverMCP:
         out = _call(env, "peer", "kb_get", {"entry_id": "secret-note"})
         assert "zebra behind the wall" not in json.dumps(out)
         assert out.get("error_code") == "ENTRY_NOT_FOUND"
-        assert "legacy_error_code" not in out
+        assert out.get("legacy_error_code") == "NOT_FOUND"
 
     def test_kb_list_entries_on_a_private_kb(self, env):
         out = _call(env, "peer", "kb_list_entries", {"kb_name": PRIVATE})
@@ -556,7 +557,7 @@ class TestOmittingTheKBNameIsNotAWayIn:
         # code names what was missing, the old NOT_FOUND stays for a release
         # (#981, #984), and the two are still indistinguishable to the caller.
         assert out["error_code"] == "ENTRY_NOT_FOUND"
-        assert "legacy_error_code" not in out
+        assert out["legacy_error_code"] == "NOT_FOUND"
 
     def test_kb_read_body_still_works_on_a_readable_entry(self, env):
         out = _call(env, "peer", "kb_read_body", {"entry_id": "public-note"})
@@ -749,3 +750,49 @@ class TestTheFindersReturnAFullPage:
         assert {e["id"] for e in out["entries"]} == {f"{PUBLIC}-0", f"{PUBLIC}-1"}, out
         assert out["count"] == 2
         assert PRIVATE not in json.dumps(out)
+
+
+class TestIndexJobStatusScoping:
+    """`kb_index_job_status` must not reveal private KB names or unscoped jobs
+    to a scoped caller over a real MCP session."""
+
+    def test_scoped_caller_sees_only_readable_kb_jobs(self, env):
+        from pyrite.services.index_worker import IndexWorker
+
+        db = env["db"]
+        # Ensure the index_job table is initialized via IndexWorker.
+        IndexWorker(db, env["config"])
+        with db._raw_cursor() as cur:
+            cur.executemany(
+                "INSERT INTO index_job (job_id, kb_name, operation, status, created_at) "
+                "VALUES (?, ?, 'sync', 'running', '2026-12-14T00:00:00+00:00')",
+                [
+                    ("job-public", PUBLIC),
+                    ("job-private", PRIVATE),
+                    ("job-global", None),
+                ],
+            )
+            cur.connection.commit()
+
+        listed = _call(env, "peer", "kb_index_job_status", {})
+        assert [j["job_id"] for j in listed["jobs"]] == ["job-public"]
+        assert PRIVATE not in json.dumps(listed)
+
+        private_lookup = _call(env, "peer", "kb_index_job_status", {"job_id": "job-private"})
+        assert private_lookup.get("error_code") == "NOT_FOUND"
+        assert PRIVATE not in json.dumps(private_lookup)
+
+        global_lookup = _call(env, "peer", "kb_index_job_status", {"job_id": "job-global"})
+        assert global_lookup.get("error_code") == "NOT_FOUND"
+
+        public_lookup = _call(env, "peer", "kb_index_job_status", {"job_id": "job-public"})
+        assert public_lookup["job_id"] == "job-public"
+        assert public_lookup["kb_name"] == PUBLIC
+
+        # Unscoped admin still sees every active job.
+        admin_listed = _call(env, "admin-user", "kb_index_job_status", {}, tier="admin")
+        assert {j["job_id"] for j in admin_listed["jobs"]} == {
+            "job-public",
+            "job-private",
+            "job-global",
+        }

@@ -48,6 +48,16 @@ def get_logger(name: str = "root") -> logging.Logger:
     return logging.getLogger(logger_name)
 
 
+class _InertFormatter(logging.Formatter):
+    """A log line names files, ids and messages from KB content: control
+    characters in it are shown as escapes, never sent to the terminal."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        from .utils.terminal_text import inert
+
+        return inert(super().format(record))
+
+
 def configure_logging(
     level: LogLevel = "INFO",
     format_string: str | None = None,
@@ -76,7 +86,7 @@ def configure_logging(
     handler.setLevel(getattr(logging, level))
 
     # Create formatter
-    formatter = logging.Formatter(
+    formatter = _InertFormatter(
         fmt=format_string or DEFAULT_FORMAT,
         datefmt=date_format or DEFAULT_DATE_FORMAT,
     )

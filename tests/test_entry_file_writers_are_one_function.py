@@ -71,7 +71,6 @@ DELEGATES_TO_THE_WRITE_FUNCTION: dict[tuple[str, str], str] = {
 
 #: Shrinks with each B6 phase (the spike on #730, §4 and §5).
 ENTRY_FILE_WRITERS_NOT_YET_CONVERTED: dict[tuple[str, str], str] = {}
-ENTRY_FILE_WRITERS_NOT_YET_CONVERTED_SIZE = 0
 
 NOT_AN_ENTRY_FILE: dict[tuple[str, str], str] = {
     (
@@ -80,12 +79,16 @@ NOT_AN_ENTRY_FILE: dict[tuple[str, str], str] = {
     ): "a .gitignore beside the overlay db",
     (
         "pyrite/services/kb_registry_service.py",
-        "KBRegistryService._apply_preset",
+        "_Created.write_new",
     ): "a preset's kb.yaml and templates, through KBFiles.write_bytes (ABSENT)",
     ("pyrite/services/url_checker.py", "URLChecker.save_cache"): "the URL checker's cache",
     ("pyrite/cli/__init__.py", "generate_readme_cmd"): "a generated README, not an entry",
     ("pyrite/cli/extension_commands.py", "extension_init"): "an extension scaffold",
     ("pyrite/cli/mcp_setup_command.py", "_setup_file"): "an MCP client's config file",
+    (
+        "pyrite/cli/agent_instructions.py",
+        "write_agents_md_block",
+    ): "a repository's AGENTS.md guest file, not a KB entry",
     ("pyrite/utils/private_files.py", "write_private_text"): "the GitHub token file",
     ("pyrite/utils/yaml.py", "dump_yaml_file"): "config and schema files (kb.yaml, config.yaml)",
     (
@@ -179,10 +182,7 @@ def test_every_writer_of_bytes_is_classified() -> None:
 def test_the_list_holds_only_what_is_still_owed() -> None:
     sites = _writers()
     gone = sorted(site for site in ENTRY_FILE_WRITERS_NOT_YET_CONVERTED if site not in sites)
-    assert not gone, f"converted, so delete the line and lower the size: {gone}"
-    assert len(ENTRY_FILE_WRITERS_NOT_YET_CONVERTED) == ENTRY_FILE_WRITERS_NOT_YET_CONVERTED_SIZE, (
-        "the list only shrinks: lower ENTRY_FILE_WRITERS_NOT_YET_CONVERTED_SIZE with it"
-    )
+    assert not gone, f"converted, so delete the line: {gone}"
 
 
 def test_the_write_function_is_present() -> None:

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .models import EntryVersion, Repo, User, WorkspaceRepo
@@ -155,6 +156,40 @@ class UserOpsMixin:
         repo_obj = self.session.query(Repo).filter_by(name=name).first()
         return self._repo_to_dict(repo_obj) if repo_obj else {}
 
+    def insert_new_repo(
+        self,
+        name: str,
+        local_path: str,
+        remote_url: str | None = None,
+        owner: str | None = None,
+        visibility: str = "public",
+        default_branch: str = "main",
+    ) -> dict[str, Any] | None:
+        """Register a repo only if no row has this name; never overwrite one.
+
+        Returns the new row, or None when the name is already registered. The
+        unique constraint on ``repo.name`` makes this atomic: of two
+        concurrent inserts, one fails. ``register_repo`` is the upsert.
+        """
+        if self.session.query(Repo).filter_by(name=name).first() is not None:
+            return None
+        repo = Repo(
+            name=name,
+            local_path=local_path,
+            remote_url=remote_url,
+            owner=owner,
+            visibility=visibility,
+            default_branch=default_branch,
+            is_fork=0,
+        )
+        self.session.add(repo)
+        try:
+            self.session.commit()
+        except IntegrityError:
+            self.session.rollback()
+            return None
+        return self._repo_to_dict(repo)
+
     def get_repo(
         self,
         name: str | None = None,
@@ -177,6 +212,13 @@ class UserOpsMixin:
     def delete_repo(self, name: str) -> bool:
         """Delete a repo by name. Returns True if deleted."""
         count = self.session.query(Repo).filter_by(name=name).delete()
+        self.session.commit()
+        return count > 0
+
+    def delete_repo_by_id(self, repo_id: int) -> bool:
+        """Delete one repo row by id, with its workspace rows. True if deleted."""
+        self.session.query(WorkspaceRepo).filter_by(repo_id=repo_id).delete()
+        count = self.session.query(Repo).filter_by(id=repo_id).delete()
         self.session.commit()
         return count > 0
 
@@ -341,6 +383,31 @@ class UserOpsMixin:
             .first()
             is not None
         )
+
+    def recorded_version_hashes(self, entry_id: str, kb_name: str, prefix: str) -> list[str]:
+        """This entry's recorded commit hashes that begin with `prefix`, at
+        most two (enough to tell one match from several), sorted.
+
+        `prefix` must be lowercase hex: the caller validates it, so the LIKE
+        pattern holds no wildcard. A version id is matched here, against the
+        recorded versions, before anything reaches git: an id that matches
+        none or several is answered without asking git about it.
+        """
+        if not prefix or any(c not in "0123456789abcdef" for c in prefix):
+            raise ValueError("recorded_version_hashes takes a lowercase hex prefix")
+        rows = (
+            self.session.query(EntryVersion.commit_hash)
+            .filter(
+                EntryVersion.entry_id == entry_id,
+                EntryVersion.kb_name == kb_name,
+                EntryVersion.commit_hash.like(f"{prefix}%"),
+            )
+            .order_by(EntryVersion.commit_hash)
+            .distinct()
+            .limit(2)
+            .all()
+        )
+        return [r[0] for r in rows]
 
     def get_entry_version_file_path(
         self, entry_id: str, kb_name: str, commit_hash: str
