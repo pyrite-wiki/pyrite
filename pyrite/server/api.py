@@ -261,9 +261,7 @@ def get_kb_service(
 def _drain_embed_queue(db: PyriteDB, *, label: str = "", model_name: str | None = None) -> int:
     """Embed everything a write left in `embed_queue`. Blocking; never raises.
 
-    Thin alias for `services.embedding_worker.settle_embed_queue`, which is
-    the single drain implementation the CLI shares. Kept as a name in this
-    module because the endpoints import it from here.
+    The startup drain shares its implementation with foreground syncs.
     """
     from ..services.embedding_worker import settle_embed_queue
 

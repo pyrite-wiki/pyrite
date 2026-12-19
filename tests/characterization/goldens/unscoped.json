@@ -614,7 +614,7 @@
       "location"
     ],
     "warnings": [
-      "semantic leg skipped: no embeddings exist for this index yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+      "semantic leg skipped: no embeddings exist for this index yet, so only the keyword leg ran; run `pyrite index embed` or call `kb_index_sync` (MCP admin tier) to build them. Without admin access, ask the operator to run the CLI command."
     ]
   },
   "kb_search UNSCOPED | anonymous": {
@@ -651,7 +651,7 @@
       "location"
     ],
     "warnings": [
-      "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+      "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` or call `kb_index_sync` (MCP admin tier) to build them. Without admin access, ask the operator to run the CLI command."
     ]
   },
   "kb_search UNSCOPED | global_user": {
@@ -688,7 +688,7 @@
       "location"
     ],
     "warnings": [
-      "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+      "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` or call `kb_index_sync` (MCP admin tier) to build them. Without admin access, ask the operator to run the CLI command."
     ]
   },
   "kb_search UNSCOPED | granted_user": {
@@ -725,7 +725,7 @@
       "location"
     ],
     "warnings": [
-      "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+      "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` or call `kb_index_sync` (MCP admin tier) to build them. Without admin access, ask the operator to run the CLI command."
     ]
   },
   "kb_search UNSCOPED | local_user": {
@@ -758,7 +758,7 @@
       "location"
     ],
     "warnings": [
-      "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+      "semantic leg skipped: no embeddings exist for the KBs searched yet, so only the keyword leg ran; run `pyrite index embed` or call `kb_index_sync` (MCP admin tier) to build them. Without admin access, ask the operator to run the CLI command."
     ]
   },
   "kb_search UNSCOPED | read_key": {
@@ -799,7 +799,7 @@
       "location"
     ],
     "warnings": [
-      "semantic leg skipped: no embeddings exist for this index yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+      "semantic leg skipped: no embeddings exist for this index yet, so only the keyword leg ran; run `pyrite index embed` or call `kb_index_sync` (MCP admin tier) to build them. Without admin access, ask the operator to run the CLI command."
     ]
   },
   "kb_search UNSCOPED | write_key": {
@@ -840,7 +840,7 @@
       "location"
     ],
     "warnings": [
-      "semantic leg skipped: no embeddings exist for this index yet, so only the keyword leg ran; run `pyrite index embed` to build them"
+      "semantic leg skipped: no embeddings exist for this index yet, so only the keyword leg ran; run `pyrite index embed` or call `kb_index_sync` (MCP admin tier) to build them. Without admin access, ask the operator to run the CLI command."
     ]
   }
 }

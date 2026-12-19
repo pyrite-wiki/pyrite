@@ -1411,7 +1411,9 @@ class SearchService:
                 where = "the KBs searched" if scoped else "this index"
                 warnings.append(
                     f"semantic leg skipped: no embeddings exist for {where} yet, so "
-                    f"{outcome}; run `pyrite index embed` to build them"
+                    f"{outcome}; run `pyrite index embed` or call `kb_index_sync` "
+                    "(MCP admin tier) to build them. Without admin access, ask "
+                    "the operator to run the CLI command."
                 )
             return []
 

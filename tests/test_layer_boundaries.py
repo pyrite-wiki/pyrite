@@ -168,10 +168,6 @@ ALLOWLIST: dict[tuple[str, str], tuple[int, str]] = {
     ("pyrite/server/endpoints/admin.py::<module>", "storage"): (1, _INDEX),
     ("pyrite/server/endpoints/admin.py::get_stats", "storage"): (1, _INDEX),
     ("pyrite/server/endpoints/admin.py::sync_index", "storage"): (1, _INDEX),
-    ("pyrite/server/endpoints/admin.py::sync_index", ".db"): (
-        1,
-        "hands index_mgr.db to _drain_embed_queue; " + _FOLLOW,
-    ),
     ("pyrite/server/worktree_resolver.py::<module>", "PyriteDB"): (
         1,
         "a service living in server/ (WorktreeDB overlays); " + _FOLLOW,
@@ -184,7 +180,6 @@ ALLOWLIST: dict[tuple[str, str], tuple[int, str]] = {
     ("pyrite/cli/index_commands.py::index_build", "storage"): (2, _INDEX),
     ("pyrite/cli/index_commands.py::index_build", "db."): (1, "db.vec_available; " + _FOLLOW),
     ("pyrite/cli/index_commands.py::index_sync", "storage"): (2, _INDEX),
-    ("pyrite/cli/index_commands.py::index_sync", "db."): (1, "db.vec_available; " + _FOLLOW),
     ("pyrite/cli/index_commands.py::index_stats", "storage"): (2, _INDEX),
     ("pyrite/cli/index_commands.py::index_health", "storage"): (2, _INDEX),
     ("pyrite/cli/index_commands.py::index_embed", "storage"): (2, _INDEX + " (is_empty, #380)"),

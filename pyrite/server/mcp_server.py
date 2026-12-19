@@ -2642,8 +2642,16 @@ class PyriteMCPServer:
             job_id = worker.submit_sync(kb_name)
             return {"submitted": True, "job_id": job_id}
 
-        results = self.index_mgr.sync_incremental(kb_name)
+        from ..services.embedding_worker import sync_and_settle
         from ..services.index_health import network_shape
+
+        embeddings: dict = {}
+        results = sync_and_settle(
+            self.index_mgr,
+            kb_name,
+            settle=self.config.settings.auto_embed,
+            embedding_report=embeddings,
+        )
 
         if confirm is not None:
             from ..services.index_confirm import confirm_entries
@@ -2662,6 +2670,7 @@ class PyriteMCPServer:
         shaped = network_shape(results, [kb.path for kb in self.config.all_kbs()])
         answer = {
             "synced": True,
+            **embeddings,
             "added": results["added"],
             "updated": results["updated"],
             "removed": results["removed"],
