@@ -239,6 +239,8 @@ NEVER_EXPERIMENTAL: dict[str, str] = {
     # -- authorization --
     "tests/test_access_policy.py": AUTHZ,
     "tests/test_task_dependency_tools.py::test_dependency_tools_do_not_read_other_kb_without_access": AUTHZ,
+    "tests/test_task_dependency_tools.py::test_blockers_match_dispatchable_scope[readable]": AUTHZ,
+    "tests/test_task_dependency_tools.py::test_blockers_match_dispatchable_scope[unreadable]": AUTHZ,
     "tests/test_anonymous_and_missing_kb_writes.py": AUTHZ,
     "tests/test_api_authorization_coverage.py": AUTHZ,
     "tests/test_api_key_role_with_auth_enabled.py": AUTHZ,
@@ -453,6 +455,10 @@ _WRITABLE_MOCK = (
 )
 
 REVIEWED_EXPERIMENTAL: dict[str, str] = {
+    "tests/test_task_dependency_tools.py::test_blockers_match_dispatchable_scope": (
+        "The missing, resolved and cycle cases check graph parity in one KB. "
+        "The readable and unreadable cases are individually gated under AUTHZ."
+    ),
     "tests/test_task_dag.py::TestGetBlockedBy::test_returns_transitive_dependencies": (
         "single-KB scope is required setup, child-2 includes direct blockers and transitive dep-c"
     ),
