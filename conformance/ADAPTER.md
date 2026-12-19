@@ -19,7 +19,9 @@ runs `git init` there and commits the files, and calls the adapter with that
 directory as `<kb-dir>`. It does this twice: as given, and with `.kb/meta/`
 deleted. The second pass's answers must equal the first's, answer against
 answer (`<fixture>/meta-deleted`): a known gap in an aspect excuses that aspect
-against the manifest, never a difference between the passes. Each call is
+against the manifest, never a difference between the passes. The one aspect
+left out of that comparison is `meta` (below), declared meta read from
+`.kb/meta/`, which each pass's manifest grades on its own. Each call is
 
 | Call | Prints |
 |---|---|
@@ -81,6 +83,27 @@ against the manifest, never a difference between the passes. Each call is
   is a body wikilink `[[id]]` or `[[kb:id]]` (`relation` null). `kb` is null
   for a link inside the same KB. Links compare as a set: order and repeats do
   not count.
+- `meta` (optional): the entry's declared meta rebuilt from `.kb/meta/`
+  (ADR-0055 3.2, 3a.4), for a type the KB opts in. Leave it out for a type
+  that has not opted in. Its shape is a `meta/rebuild/` vector's `expected`:
+
+  ```json
+  {"meta": {
+    "fields": {"sources": [{"verified": true, "verified_date": "2026-04-11"}, {}]},
+    "unknown": ["sources[1].verified", "sources[1].verified_date"],
+    "current": [], "history": [], "stale": [], "orphaned": ["s-0002"],
+    "duplicates": [], "both": []
+  }}
+  ```
+
+  `fields` holds only values read from the ledger, never the file's (an item
+  of a list field at its position, `{}` where nothing attached); `unknown`
+  names each declared split sub-key no one has a value for; the other keys
+  list record `id`s (`both`: paths). The runner grades `meta` where the
+  manifest has one, `fields` exactly and the lists as sets. It is the one
+  aspect allowed to differ between the passes: in the `meta-deleted` pass it
+  is graded against the manifest's `meta_deleted` (case
+  `<fixture>/meta-deleted/<path>:meta`), never against the first answer.
 - `{"refuse": "<reason>"}`: the tool will not read this file (a construct it
   does not support). The manifest says whether a refusal is expected, allowed
   (`"may_refuse": true`) or a failure.

@@ -129,7 +129,9 @@ def test_pyrite_passes_l0_on_both_fixtures_with_every_failure_a_known_gap():
 
 
 def test_a_reader_that_does_not_know_meta_fields_reads_the_typed_fixture_the_same(tmp_path):
-    """The `typed` fixture's sub-key declarations change no read (moved here from #2568)."""
+    """The `typed` fixture's sub-key declarations change no content answer (moved
+    here from #2568). Since #2569 an opted-in type's read also answers `meta`,
+    its declared meta rebuilt from `.kb/meta/`; the rest is the same."""
     adapter = [sys.executable, str(SUITE / "adapters" / "pyrite")]
     answers = {}
     for label in ("declared", "undeclared"):
@@ -147,6 +149,8 @@ def test_a_reader_that_does_not_know_meta_fields_reads_the_typed_fixture_the_sam
         for volatile in ("created_at", "updated_at"):  # index times (#2402)
             answer["frontmatter"].pop(volatile, None)
         answers[label] = answer
+    assert "meta" not in answers["undeclared"]
+    assert answers["declared"].pop("meta")["current"] == ["r-0002"]
     assert answers["declared"] == answers["undeclared"]
     assert answers["declared"]["frontmatter"]["claims"][0]["outcome"] == "supported"
 
@@ -1164,3 +1168,168 @@ def test_a_change_under_conformance_runs_the_backend_jobs():
     )
     backend = filters.split("backend:", 1)[1].split("web:", 1)[0]
     assert "'conformance/**'" in backend
+
+
+# --------------------------------------------------------------------------
+# meta/filename/, parse/, rebuild/ (#2569; ADR-0055 3.2, 8.7)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("kind", "vector", "edit", "says"),
+    [
+        ("filename", "slash", _set(["expected", "name"], "notes%2fintro.jsonl"), "ledger name is 'notes%2Fintro.jsonl'"),
+        ("filename", "id-181-bytes", _set(["expected", "name"], "a" * 181 + ".jsonl"), "ledger name is"),
+        ("filename", "decode-lowercase-escape-refused", _set(["expected"], {"id": "notes/intro"}), "reads as {'refuse'"),
+        ("filename", "case-only-pair", _set(["expected", "same_ledger"], False), "same_ledger is True"),
+        ("rebuild", "no-ledger", _set(["expected", "extra"], 1), "not a vector"),
+        ("parse", "blank-lines", _set(["input", "lines"], []), "not a vector"),
+    ],
+)  # fmt: skip
+def test_a_wrong_meta_vector_fails_its_own_case_and_no_gap_excuses_it(
+    tmp_path, kind, vector, edit, says
+):
+    copy = _suite_copy(tmp_path)
+    _edit_json(copy / "meta" / kind / f"{vector}.json", edit)
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text(f"{kind}/{vector}  #2569\n")
+    proc = _stub_run(copy, "--known-gaps", str(gaps))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _case_lines(proc.stdout, "FAIL") == {f"{kind}/{vector}"}, proc.stdout
+    assert says in proc.stdout
+
+
+@pytest.mark.parametrize("kind", ["filename", "parse", "rebuild"])
+def test_every_meta_vector_passes_the_runner(kind):
+    runner = _load_runner()
+    directory = SUITE / "meta" / kind
+    results = (
+        runner.check_filename_vectors(directory)
+        if kind == "filename"
+        else runner.check_tool_vectors(directory, kind)
+    )
+    assert results and all(problem is None for _, problem in results), results
+
+
+# --------------------------------------------------------------------------
+# Declared meta read from `.kb/meta/` (#2569): the optional `meta` aspect
+# --------------------------------------------------------------------------
+
+_SECOND = "notes/second-survey.md"
+
+
+def _edit_entry(copy: Path, path: str, edit) -> None:
+    def apply(data):
+        edit(next(e for e in data["entries"] if e["path"] == path))
+
+    _edit_json(copy / "expected" / "typed" / "read.json", apply)
+
+
+@pytest.mark.parametrize(
+    ("key", "case"),
+    [
+        ("meta", f"typed/{_SECOND}:meta"),
+        ("meta_deleted", f"typed/meta-deleted/{_SECOND}:meta"),
+    ],
+)
+def test_a_wrong_meta_answer_fails_its_own_case(tmp_path, key, case):
+    """The stub answers from an untouched copy; the runner grades the edited one."""
+    copy = _suite_copy(tmp_path)
+    truth = tmp_path / "truth"
+    shutil.copytree(SUITE / "expected", truth)
+    _edit_entry(copy, _SECOND, lambda e: e[key].__setitem__("orphaned", ["s-9999"]))
+    proc = _stub_run(copy, "--no-known-gaps", env_extra={"STUB_MANIFESTS": str(truth)})
+    assert proc.returncode == 1, proc.stdout
+    assert _case_lines(proc.stdout, "FAIL") == {case}, proc.stdout
+
+
+def test_a_tool_that_reads_no_meta_fails_only_the_meta_cases(tmp_path):
+    """An adapter that answers no `meta` fails `:meta` in both passes and nothing
+    else: `meta` is never part of the answer-to-answer `meta-deleted` compare."""
+    copy = _suite_copy(tmp_path)
+    shim = tmp_path / "no_meta_adapter.py"
+    shim.write_text(
+        "import json, subprocess, sys\n"
+        f"out = subprocess.run([sys.executable, '-I', '-S', {str(copy / 'adapters' / 'stub')!r}, *sys.argv[1:]],"
+        " capture_output=True, text=True, check=True).stdout\n"
+        "answer = json.loads(out)\n"
+        "answer.pop('meta', None)\n"
+        "print(json.dumps(answer))\n"
+    )
+    proc = _run(
+        [sys.executable, "-I", "-S", str(copy / "run.py"), "--adapter", f"{sys.executable} -I -S {shim}",
+         "--level", "L0", "--no-known-gaps", "--fixture", "typed"],
+        cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")},
+    )  # fmt: skip
+    assert proc.returncode == 1
+    assert _case_lines(proc.stdout, "FAIL") == {
+        "typed/notes/river-survey.md:meta",
+        f"typed/{_SECOND}:meta",
+        "typed/meta-deleted/notes/river-survey.md:meta",
+        f"typed/meta-deleted/{_SECOND}:meta",
+    }, proc.stdout
+
+
+def test_meta_lists_compare_as_sets_and_fields_exactly():
+    run = _load_runner()
+    want = {"fields": {"sources": [{"verified": True}, {}]}, "unknown": ["a", "b"],
+            "current": [], "history": [], "stale": [], "orphaned": [], "duplicates": [],
+            "both": []}  # fmt: skip
+    assert run.compare_meta(want, {**want, "unknown": ["b", "a"]}) is None
+    assert run.compare_meta(want, {**want, "fields": {"sources": [{}, {"verified": True}]}})
+    assert run.compare_meta(want, {**want, "unknown": ["a"]})
+    assert run.compare_meta(want, None)
+
+
+def test_the_typed_fixtures_item_records_hash_the_item_they_key():
+    """3.2: a record keyed to a list item (`source_ref`) hashes that item, its split
+    keys left out; the orphaned one keys a URL no source in the file has."""
+    fixture = SUITE / "fixtures" / "typed"
+    _, fm, _ = (
+        (fixture / "notes" / "second-survey.md").read_text(encoding="utf-8").split("---\n", 2)
+    )
+    sources = YAML(typ="safe").load(fm)["sources"]
+    by_url = {s.get("url"): s for s in sources}
+    records = [
+        json.loads(line)
+        for line in (fixture / ".kb" / "meta" / "second-survey.jsonl").read_text().splitlines()
+    ]
+    assert [r["source_ref"] in by_url for r in records] == [True, False]
+    item = {
+        k: v
+        for k, v in by_url[records[0]["source_ref"]].items()
+        if k not in _SPLIT_LISTS["sources"]
+    }
+    canonical = json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert records[0]["value_hash"] == "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def test_the_pyrite_adapter_answers_kb_meta_as_meta_never_as_frontmatter():
+    kb_meta = {
+        "ledger": {"name": "second-survey.jsonl", "read": True},
+        "fields": {"sources": [{"verified": True}, {}]},
+        "unknown": ["sources[1].verified"],
+        "records": [
+            {"id": "r-1", "status": "current"},
+            {"id": "r-2", "status": "history"},
+        ],
+        "stale": [{"id": "r-3"}],
+        "orphaned": [{"id": "r-4"}],
+        "duplicates": [{"id": "r-5"}],
+        "both": ["sources[0].verified"],
+        "skipped": [],
+    }
+    adapter = _pyrite_adapter()
+    assert "kb_meta" not in adapter.frontmatter_of(
+        {**_RIVER_SURVEY_READ, "kb_meta": kb_meta}, _RIVER_SURVEY_FILE_KEYS
+    )
+    assert adapter.meta_of(kb_meta) == {
+        "fields": {"sources": [{"verified": True}, {}]},
+        "unknown": ["sources[1].verified"],
+        "current": ["r-1"],
+        "history": ["r-2"],
+        "stale": ["r-3"],
+        "orphaned": ["r-4"],
+        "duplicates": ["r-5"],
+        "both": ["sources[0].verified"],
+    }

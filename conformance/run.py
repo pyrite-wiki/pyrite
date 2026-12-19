@@ -28,10 +28,13 @@ L0 (read), per fixture:
   the manifest expects.
 
 And once per run, ``hash/<vector>``: each ``meta/hash/`` vector's JCS bytes are
-the canonical form of its JSON value and its ``value_hash`` is their SHA-256.
-A file there that is not a vector in README.md's format fails as its own
-``hash/`` case; a dotfile there (``.DS_Store``) is skipped. Neither these nor
-``<fixture>/manifest`` nor ``<fixture>/meta-deleted`` can be a known gap.
+the canonical form of its JSON value and its ``value_hash`` is their SHA-256;
+``filename/<vector>``: each ``meta/filename/`` vector's answer is the one
+ADR-0055 3.2's naming rule gives; ``parse/<vector>`` and ``rebuild/<vector>``:
+each is a vector in README.md's shape (a tool's own tests read them). A file
+there that is not a vector fails as its own case; a dotfile there
+(``.DS_Store``) is skipped. None of these, nor ``<fixture>/manifest`` nor
+``<fixture>/meta-deleted``, can be a known gap.
 
 A failing case named in the known-gaps file (``<case>  #<issue>``) is reported
 as GAP and does not fail the run; a listed case that passes, or that no longer
@@ -60,6 +63,11 @@ LEVELS_HERE = ("L0",)
 LEVELS_LATER = {"L1": "#2580", "L2": "#2581", "L3": "#2582"}
 ADAPTER_TIMEOUT = 120  # seconds, per adapter call
 READ_ASPECTS = ("id", "type", "frontmatter", "body", "links")
+#: A read's optional ``meta`` answer (ADAPTER.md): graded where the manifest
+#: has ``meta`` (and, for the ``meta-deleted`` pass, ``meta_deleted``).
+META_KEYS = ("fields", "unknown", "current", "history", "stale", "orphaned", "duplicates", "both")
+#: The vector classes under ``meta/``: graded once per run, never a known gap.
+VECTOR_CLASSES = ("hash/", "filename/", "parse/", "rebuild/")
 GAP_LINE = re.compile(r"(?P<case>\S+)\s+(?P<issue>#\d+)(?:\s.*)?")
 # A field name is an identifier in any script (a letter or `_`, then letters,
 # digits, `_` or `-`): the contract does not restrict field names to ASCII.
@@ -298,6 +306,133 @@ def check_hash_vectors(directory: Path) -> list[tuple[str, str | None]]:
 
 
 # --------------------------------------------------------------------------
+# filename/, parse/ and rebuild/ (ADR-0055 3.2, 3a.4, 8.7)
+# --------------------------------------------------------------------------
+
+_FNV_OFFSET = 0x6C62272E07BB014262B821756295C58D
+_FNV_PRIME = 0x0000000001000000000000000000013B
+_HASHED_TAIL = re.compile(r"--h[0-9a-fA-F]{32}$")
+
+
+def fnv1a_128(data: bytes) -> str:
+    h = _FNV_OFFSET
+    for byte in data:
+        h = ((h ^ byte) * _FNV_PRIME) % (1 << 128)
+    return format(h, "032x")
+
+
+def ledger_name(entry_id: str) -> str:
+    """ADR-0055 3.2: an id's ledger name under ``.kb/meta/``."""
+    direct = entry_id.replace("%", "%25").replace("/", "%2F")
+    if (
+        len(entry_id.encode("utf-8")) <= 180
+        and len((direct + ".jsonl").encode("utf-8")) <= 240
+        and not _HASHED_TAIL.search(direct)
+    ):
+        return direct + ".jsonl"
+    prefix = re.sub(r"[^A-Za-z0-9._-]", "", entry_id[:96].replace("/", "-")).rstrip("-.")
+    return f"{prefix or 'entry'}--h{fnv1a_128(entry_id.encode('utf-8'))}.jsonl"
+
+
+def read_ledger_name(name: str) -> dict:
+    """``{"id": ...}``, ``{"hashed": True}`` or ``{"refuse": "not_a_ledger_name"}``."""
+    refused = {"refuse": "not_a_ledger_name"}
+    if not name.endswith(".jsonl") or name == ".jsonl":
+        return refused
+    stem = name[: -len(".jsonl")]
+    if _HASHED_TAIL.search(stem):
+        return {"hashed": True}
+    if re.search(r"%(?!25|2F)", stem) or "/" in stem:
+        return refused
+    entry_id = stem.replace("%2F", "/").replace("%25", "%")
+    return {"id": entry_id} if ledger_name(entry_id) == name else refused
+
+
+def _vector_files(directory: Path, kind: str, results: list) -> dict[str, dict]:
+    vectors: dict[str, dict] = {}
+    for path in sorted(directory.iterdir()) if directory.is_dir() else []:
+        if path.name.startswith("."):
+            continue
+        if path.suffix != ".json" or not path.is_file():
+            results.append(
+                (f"{kind}/{path.name}", "not a vector: a vector is a `<name>.json` file")
+            )
+            continue
+        try:
+            vector = json.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            results.append((f"{kind}/{path.stem}", f"not a vector: not a JSON document ({exc})"))
+            continue
+        if not (
+            isinstance(vector, dict)
+            and set(vector) == {"description", "input", "expected"}
+            and isinstance(vector["description"], str)
+            and isinstance(vector["input"], dict)
+            and isinstance(vector["expected"], dict)
+        ):
+            results.append(
+                (f"{kind}/{path.stem}", "not a vector: needs exactly description, input, expected")
+            )
+            continue
+        vectors[path.stem] = vector
+    return vectors
+
+
+def check_filename_vectors(directory: Path) -> list[tuple[str, str | None]]:
+    """(case, failure-or-None) per ``meta/filename/`` vector: its answer is the
+    one ADR-0055 3.2's rule gives (the runner's own stdlib reading of it)."""
+    results: list[tuple[str, str | None]] = []
+    for name, vector in _vector_files(directory, "filename", results).items():
+        given, want = vector["input"], vector["expected"]
+        problem = None
+        if set(given) == {"id"} and set(want) == {"name"}:
+            got = ledger_name(given["id"])
+            if got != want["name"]:
+                problem = f"the id's ledger name is {got!r}, the vector says {want['name']!r}"
+        elif set(given) == {"name"} and len(want) == 1 and set(want) <= {"id", "hashed", "refuse"}:
+            got = read_ledger_name(given["name"])
+            if got != want:
+                problem = f"the name reads as {got}, the vector says {want}"
+        elif (
+            set(given) == {"ids"}
+            and isinstance(given["ids"], list)
+            and len(given["ids"]) == 2
+            and set(want) == {"same_ledger"}
+        ):
+            a, b = (ledger_name(i).casefold() for i in given["ids"])
+            if (a == b) is not want["same_ledger"]:
+                problem = f"same_ledger is {a == b}, the vector says {want['same_ledger']}"
+        else:
+            problem = "not a vector: input/expected is none of id/name, name/{id|hashed|refuse}, ids/same_ledger"
+        results.append((f"filename/{name}", problem))
+    return results
+
+
+def check_tool_vectors(directory: Path, kind: str) -> list[tuple[str, str | None]]:
+    """``parse/`` and ``rebuild/``: the runner reads no YAML and parses no
+    ledger, so it checks each vector's shape; each tool's own tests read them."""
+    results: list[tuple[str, str | None]] = []
+    wanted = {
+        "parse": ({"text"}, {"records", "skipped"}),
+        "rebuild": (
+            {"entry", "declared", "ledger"},
+            {"fields", "unknown", "current", "history", "stale", "orphaned", "duplicates", "both"},
+        ),
+    }[kind]
+    for name, vector in _vector_files(directory, kind, results).items():
+        ok = set(vector["input"]) == wanted[0] and set(vector["expected"]) == wanted[1]
+        results.append(
+            (
+                f"{kind}/{name}",
+                None
+                if ok
+                else f"not a vector: input needs {sorted(wanted[0])}, expected {sorted(wanted[1])}",
+            )
+        )
+    return results
+
+
+# --------------------------------------------------------------------------
 # The adapter
 # --------------------------------------------------------------------------
 
@@ -361,7 +496,8 @@ def compare_read(expected: dict, answer: dict) -> dict[str, str | None]:
     if "refuse" in answer:
         if expected.get("may_refuse"):
             return {"refuse": None}
-        return dict.fromkeys(READ_ASPECTS, f"the tool refused the file: {answer['refuse']!r}")
+        aspects = READ_ASPECTS + (("meta",) if "meta" in expected else ())
+        return dict.fromkeys(aspects, f"the tool refused the file: {answer['refuse']!r}")
     results: dict[str, str | None] = {}
     for aspect in ("id", "type"):
         got, want = answer.get(aspect), expected[aspect]
@@ -401,7 +537,29 @@ def compare_read(expected: dict, answer: dict) -> dict[str, str | None]:
     results["links"] = (
         None if got_links == want_links else f"got {got_links}, expected {want_links}"
     )
+    if "meta" in expected:
+        results["meta"] = compare_meta(expected["meta"], answer.get("meta"))
     return results
+
+
+def compare_meta(want: dict, got) -> str | None:
+    """``got``, a read's ``meta`` answer, against the manifest's ``want``.
+    ``fields`` compare exactly (an item's position is its identity); every
+    other key is a list of record ids or paths that compares as a set."""
+    if not isinstance(got, dict):
+        return f"got {_canonical(got)}, expected a `meta` mapping"
+    diffs = []
+    for key in META_KEYS:
+        have, need = got.get(key), want.get(key, {} if key == "fields" else [])
+        if key == "fields":
+            same = _canonical(have) == _canonical(need)
+        else:
+            same = isinstance(have, list) and sorted(map(_canonical, have)) == sorted(
+                map(_canonical, need)
+            )
+        if not same:
+            diffs.append(f"{key}: got {_canonical(have)}, expected {_canonical(need)}")
+    return "; ".join(diffs) or None
 
 
 def answer_aspects(answer: dict) -> dict[str, str]:
@@ -533,6 +691,7 @@ def run_fixture(
         answer = reads.get(rel, {"_adapter_error": "not read"})
         if "_adapter_error" in answer:
             aspects = ("refuse",) if "refuse" in entries[rel] else READ_ASPECTS
+            aspects += ("meta",) if "meta" in entries[rel] else ()
             results.extend((f"{name}/{rel}:{a}", answer["_adapter_error"]) for a in aspects)
             continue
         for aspect, problem in compare_read(entries[rel], answer).items():
@@ -570,6 +729,20 @@ def run_fixture(
             f"answers differ with .kb/meta/ deleted: {differ}" if differ else None,
         )
     )
+    # The one aspect that may differ between the passes: declared meta read
+    # from `.kb/meta/`, graded in each pass against the manifest (#2569).
+    # Without the ledgers it reads as unknown, never as false.
+    for rel in paths:
+        if "meta_deleted" not in entries[rel]:
+            continue
+        deleted = deleted_reads.get(rel, {"_adapter_error": "not read"})
+        results.append(
+            (
+                f"{name}/meta-deleted/{rel}:meta",
+                deleted.get("_adapter_error")
+                or compare_meta(entries[rel]["meta_deleted"], deleted.get("meta")),
+            )
+        )
 
     # Declarations: the tool reports the manifest's, and answers each as expected.
     answer = passes["declarations"]
@@ -698,6 +871,9 @@ def main(argv: list[str] | None = None) -> int:
 
     env_base = {k: v for k, v in os.environ.items() if not k.startswith("CONFORMANCE_")}
     results = check_hash_vectors(root / "meta" / "hash")
+    results += check_filename_vectors(root / "meta" / "filename")
+    results += check_tool_vectors(root / "meta" / "parse", "parse")
+    results += check_tool_vectors(root / "meta" / "rebuild", "rebuild")
     with tempfile.TemporaryDirectory(prefix="kb-conformance-") as tmp:
         for name in fixtures:
             results.extend(run_fixture(name, root, adapter, lists, Path(tmp), env_base))
@@ -707,7 +883,7 @@ def main(argv: list[str] | None = None) -> int:
     for case, problem in results:
         seen.add(case)
         excusable = not case.endswith(("/manifest", "/meta-deleted")) and not case.startswith(
-            "hash/"
+            VECTOR_CLASSES
         )
         if problem is None and case in gaps:
             status, note = (
@@ -725,7 +901,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{status:4} {case}" + (f"  -- {note}" if note else ""))
     selected = tuple(f"{f}/" for f in fixtures)
     for case in sorted(gaps):
-        in_scope = case.startswith(selected) or (args.fixture is None and case.startswith("hash/"))
+        in_scope = case.startswith(selected) or (
+            args.fixture is None and case.startswith(VECTOR_CLASSES)
+        )
         if case not in seen and in_scope:
             counts["FAIL"] += 1
             print(

@@ -782,6 +782,11 @@ def index_health(
     Exits 1 when the status is `unhealthy`, so a script, CI step or agent can
     gate on this command. `--no-fail` restores the old always-0 behaviour for
     callers that only want to read the report.
+
+    A KB that declares `meta_fields` also gets `checks.kb_meta`: the lists in
+    effect per type and what is wrong under `.kb/meta/` (stale, orphaned or
+    duplicate records, names that are not ledgers, ids that share one by
+    case, an unknown `meta_format_version`). Those rows never change the status.
     """
     from ..storage import IndexManager
 

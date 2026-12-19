@@ -1,0 +1,16 @@
+{
+  "description": "A line that is not a JSON object is skipped and reported, never repaired.",
+  "input": {
+    "text": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"\"}\n{not json\n[1, 2]\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"\"}\n"
+  },
+  "expected": {
+    "records": [
+      "r-1",
+      "r-2"
+    ],
+    "skipped": [
+      2,
+      3
+    ]
+  }
+}
