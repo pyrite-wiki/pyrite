@@ -48,6 +48,13 @@ JSON, not a promise that every command gives you the option.
   succeed on retry (e.g. a transient lock); `false` means the request
   itself needs to change first (e.g. a malformed query).
 
+For MCP `tools/call`, a top-level `error_code` in the JSON text sets the
+result's `isError` flag to `true`. Successful reads keep `isError` false even
+when they list `ignored_arguments`. An input schema violation returns
+`VALIDATION_FAILED`. Its `errors` array names the offending or missing
+`field` (for example, `entries[0].kb_name`) alongside `rule` (`"schema"`)
+and the validator's `message`.
+
 **`AMBIGUOUS`: an id in more than one KB (#528).** An entry or task id given
 without a KB (or with a blank one) that the index holds in more than one KB
 the caller can read is refused, never answered by config order. Every surface
@@ -92,9 +99,8 @@ continue it with `kb_read_body`. The listings (`tools/list`,
 The charge comes before any refusal. A `tools/call` naming an unknown tool, a
 tool above the server's tier, an undeclared argument to a write tool, or
 arguments its input schema refuses is charged, then refused; over the limit
-it answers `RATE_LIMITED` instead. The input-schema refusal keeps the SDK's
-own shape (an error result whose text starts `Input validation error:`). An
-unknown prompt name answers the refusal above, `data.error_code`
+it answers `RATE_LIMITED` instead. An unknown prompt name answers the
+refusal above, `data.error_code`
 `OPERATION_FAILED` and `message` `Unknown prompt: <name>`; before 0.27 it was
 a JSON-RPC error carrying the text alone. The checks that run before a tool,
 prompt or resource handler (KB resolution, the write and landing checks) run
