@@ -162,11 +162,10 @@ predecessor's records.
 - A declared split sub-key with no value anywhere is **unknown**: never
   `false`, never `"unverified"`.
 - **The file wins, null included.** A sub-key the file writes as null
-  (`verified: ~`) is the file's own value: not verified, or cleared. A record
-  attached to that item does not supply that sub-key: its value there is
-  history, and the path is listed under `both` (the record still gives the
-  item's other sub-keys). A null is never `false`, so the path is also listed
-  under `unknown`.
+  (`verified: ~`) is the file's own value: not verified, or cleared. It is
+  not unknown. A record attached to that item does not supply that sub-key:
+  its value there is not taken, and the path is listed under `both` (the
+  record still gives the item's other sub-keys).
 
 The vectors are `conformance/meta/parse/` and `conformance/meta/rebuild/`.
 Pyrite returns the result under `kb_meta` on every single-entry read

@@ -355,23 +355,15 @@ def empty_meta(ledger: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def gives(mapping: Mapping[str, Any], sub: str) -> bool:
-    """Whether the file gives ``sub`` a value: present and not null. A null
-    gives none, so it is listed under ``unknown`` (unknown is never false,
-    3a.4); whether the file *carries* the key is :func:`carries`."""
-    return mapping.get(sub) is not None
-
-
-def carries(mapping: Mapping[str, Any], sub: str) -> bool:
-    """Whether the file carries ``sub``: the key is present, null included.
-    The file wins (ADR-0055 3.5, 3a.6 "takes the file's key when present"):
-    an explicit ``verified: ~`` is the file's own value, not verified or
-    cleared, and a record for that sub-key is history, never current
-    (maintainer decision on #2620, 2026-12-19)."""
+    """Whether the file carries ``sub``: the key present, a null included. A
+    null is the file's own value (not verified, or cleared), so the file wins
+    and a record for it is reported under ``both`` (ADR-0055 3.5, 3a.6;
+    maintainer decision on #2620, 2026-12-19)."""
     return sub in mapping
 
 
 def unknown_paths(fields: Mapping[str, Any], spec: MetaSpec) -> list[str]:
-    """The declared split sub-keys the file gives no value (each a path)."""
+    """The declared split sub-keys the file does not carry (each a path)."""
     out: list[str] = []
     for name, subs in spec.item_subkeys.items():
         value = fields.get(name)
@@ -491,7 +483,7 @@ def rebuild(
             for sub in spec.item_subkeys[source_key]:
                 if sub not in data:
                     continue
-                if isinstance(file_item, Mapping) and carries(file_item, sub):
+                if isinstance(file_item, Mapping) and gives(file_item, sub):
                     path = f"{source_key}[{index}].{sub}"
                     if path not in both:
                         both.append(path)
@@ -511,7 +503,7 @@ def rebuild(
             for sub in spec.map_subkeys[source_key]:
                 if sub not in data:
                     continue
-                if carries(mapping, sub):
+                if gives(mapping, sub):
                     path = f"{source_key}.{sub}"
                     if path not in both:
                         both.append(path)

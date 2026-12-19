@@ -106,7 +106,7 @@ def test_a_null_verified_in_the_file_is_the_files_value(tmp_path):
     file wins (ADR-0055 3.5, 3a.6; maintainer decision on #2620, 2026-12-19;
     vector `rebuild/file-null-wins`). The ledger's record for that sub-key is
     reported under `both` and supplies nothing: not the read, not the index
-    column. A null is never false: it is listed under `unknown`."""
+    column. A null in the file is not unknown."""
     world, kb = _world(tmp_path, DECLARING)
     text = (
         VECTOR["entry"]
@@ -134,8 +134,8 @@ def test_a_null_verified_in_the_file_is_the_files_value(tmp_path):
         assert "verified" not in read["kb_meta"]["fields"]["sources"][0]
         assert read["kb_meta"]["fields"]["sources"][0]["verified_date"] == "2026-02-01"
         assert read["kb_meta"]["both"] == ["sources[0].verified"]
-        assert "sources[0].verified" in read["kb_meta"]["unknown"]
-        assert "sources[1].verified" in read["kb_meta"]["unknown"]
+        assert "sources[0].verified" not in read["kb_meta"]["unknown"]
+        assert "sources[1].verified" not in read["kb_meta"]["unknown"]
 
 
 def test_the_rich_read_prints_unknown_for_an_unknown_verified(tmp_path):
