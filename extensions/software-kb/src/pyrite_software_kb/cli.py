@@ -8,13 +8,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
+from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
 from pyrite.arguments import SW_BACKLOG_GROUP_BY, SW_BACKLOG_SORT
 from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.context import require_entry_kb, require_kb
-from pyrite.cli.output import cli_console, literal, markup_line, output_format_choice, path_line
+from pyrite.cli.outcome import Outcome
+from pyrite.cli.output import (
+    OUTPUT_FORMAT,
+    cli_console,
+    literal,
+    markup_line,
+    output_format_choice,
+    path_line,
+)
 from pyrite.config import load_config
 
 from .adr_listing import (
@@ -31,6 +40,38 @@ if TYPE_CHECKING:
 sw_app = typer.Typer(help="Software KB commands (ADRs, backlog, standards, components)")
 console = cli_console()
 logger = logging.getLogger(__name__)
+
+
+@sw_app.command("relations")
+def relations(output_format: str = OUTPUT_FORMAT) -> Outcome:
+    """List software relations, their inverses and intended entry types."""
+    from pyrite.exceptions import PluginError
+    from pyrite.plugins import get_registry
+    from pyrite.plugins.capabilities import Capability
+
+    from .plugin import SoftwareKBPlugin
+
+    plugin = get_registry().get_plugin(SoftwareKBPlugin.name)
+    if plugin is None:
+        raise PluginError(f"Plugin '{SoftwareKBPlugin.name}' is not registered")
+    capabilities = getattr(plugin, "capabilities", set()) or set()
+    if Capability.DOMAIN in capabilities and hasattr(plugin, "get_relationship_types"):
+        schema = dict(plugin.get_relationship_types() or {})
+    else:
+        schema = {}
+
+    def rich(console: Console, data: dict) -> None:
+        table = Table("Relation", "Inverse", "Source types", "Target types")
+        for name, relation in sorted(data["relations"].items()):
+            table.add_row(
+                literal(name),
+                literal(relation.get("inverse", "")),
+                literal(", ".join(relation.get("source_types", ()))),
+                literal(", ".join(relation.get("target_types", ()))),
+            )
+        console.print(table)
+
+    return Outcome.done({"relations": schema}, rich=rich)
 
 
 def _query_entries(db: PyriteDB, entry_type: str, kb_name: str | None = None) -> list[dict]:
@@ -1366,7 +1407,7 @@ def sw_claim(
     from pyrite.services.kb_service import KBService
     from pyrite.storage.database import PyriteDB
 
-    from .workflows import BACKLOG_WORKFLOW, can_transition, get_allowed_transitions
+    from .workflows import claim_refusal
 
     config = load_config()
 
@@ -1385,16 +1426,9 @@ def sw_claim(
         current_status = row.get("status") or row["_meta"].get("status", "proposed")
         item_kb = row.get("kb_name", kb_name or "")
 
-        if not can_transition(BACKLOG_WORKFLOW, current_status, "in_progress", "write"):
-            allowed = get_allowed_transitions(BACKLOG_WORKFLOW, current_status, "write")
-            targets = [t["to"] for t in allowed]
-            console.print(
-                markup_line(
-                    "[red]Error:[/red] Cannot transition from '{}' to 'in_progress'. Allowed: {}",
-                    current_status,
-                    ", ".join(targets) or "none",
-                )
-            )
+        refusal = claim_refusal(current_status)
+        if refusal:
+            console.print(markup_line("[red]Error:[/red] {}", refusal))
             raise typer.Exit(1)
 
         svc = KBService(config, db)
@@ -1977,17 +2011,40 @@ def sw_context_for_item(
         if items:
             console.print(markup_line("\n[bold]{}:[/bold]", label))
             for entry in items:
-                relation = f" ({entry['relation']})" if entry.get("relation") else ""
+                meta_parts = []
+                if entry.get("relation"):
+                    meta_parts.append(str(entry["relation"]))
+                if entry.get("via"):
+                    meta_parts.append(f"via: {entry['via']}")
+                suffix = f" ({', '.join(meta_parts)})" if meta_parts else ""
                 console.print(
                     markup_line(
                         "  [cyan]{}[/cyan] {}{}",
                         entry.get("id", ""),
                         entry.get("title", ""),
-                        relation,
+                        suffix,
                     )
                 )
+                if key == "work_logs":
+                    for wl_key, wl_label in (
+                        ("date", "Date"),
+                        ("decisions", "Decisions"),
+                        ("rejected", "Rejected"),
+                        ("open_questions", "Open questions"),
+                    ):
+                        if entry.get(wl_key):
+                            console.print(markup_line("    {}: {}", wl_label, str(entry[wl_key])))
                 if entry.get("body_preview"):
-                    console.print(markup_line("    [dim]{}[/dim]", entry["body_preview"]))
+                    if entry.get("body_truncated"):
+                        console.print(
+                            markup_line(
+                                "    [dim]{}... ({} chars)[/dim]",
+                                entry["body_preview"],
+                                entry.get("body_length", len(entry["body_preview"])),
+                            )
+                        )
+                    else:
+                        console.print(markup_line("    [dim]{}[/dim]", entry["body_preview"]))
 
     # Reviews
     reviews = result.get("reviews", [])

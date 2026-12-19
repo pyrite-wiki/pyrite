@@ -50,47 +50,33 @@ def _format_output(data: dict, fmt: str) -> str | None:
 def _kb_error(exc: Exception, fmt: str = "rich", *, suggestion: str | None = None) -> None:
     """Emit a structured error for a caught KB-command exception and exit.
 
-    Maps the exception type to a machine code so scripts/agents get a stable
-    error_code, and routes through the shared cli_error so JSON callers get the
-    canonical shape (cli-error-shape-consistency)."""
-    from ..exceptions import (
-        ConflictError,
-        EntryNotFoundError,
-        KBNotFoundError,
-        KBPresetPathTakenError,
-        KBProtectedError,
-        ValidationError,
-        public_text,
-    )
-    from ..utils.errors import cli_error
-
-    code = "ERROR"
-    message = str(exc)
+    The code is the exception's own, in the CLI's spelling (``cli_error_code``:
+    a duplicate `kb add` is ``CONFLICT``, a bare ``ValueError`` stays
+    ``ERROR``), with one call-site spelling of its own: a config KB `kb remove`
+    refuses is ``PERMISSION_DENIED``, the answer that command has shipped, not
+    the class's ``KB_PROTECTED``. Routes through the shared cli_error so JSON
+    callers get the canonical shape (cli-error-shape-consistency)."""
+    from ..exceptions import KBProtectedError, public_text
+    from ..utils.errors import cli_error, cli_error_code
     from ..utils.kb_files import KB_YAML_REFUSALS
 
+    message = str(exc)
     if isinstance(exc, KB_YAML_REFUSALS):
-        code = exc.error_code  # KB_UNREADABLE, as on every surface (#1542)
         # KB_CONFIG_INVALID's text names the file and the parser's words; it
         # shows its fixed public message, as on every surface (#1547).
         message = public_text(exc)
-    elif isinstance(exc, EntryNotFoundError):
-        code = "NOT_FOUND"
-    elif isinstance(exc, KBNotFoundError):
-        code = "KB_NOT_FOUND"
-    elif isinstance(exc, KBProtectedError):
-        code = "PERMISSION_DENIED"
-    elif isinstance(exc, (KBPresetPathTakenError, ConflictError)):
-        # PATH_EXISTS, and CONFLICT for a write that met a change (retryable),
-        # as on REST and MCP.
-        cli_error(
-            message,
-            fmt,
-            error_code=exc.error_code,
-            retryable=bool(getattr(exc, "retryable", False)),
-        )
-    elif isinstance(exc, ValidationError):
-        code = "VALIDATION_FAILED"
-    cli_error(message, fmt, error_code=code, suggestion=suggestion)
+    # `kb remove` has answered PERMISSION_DENIED since it shipped; #2239 gives
+    # every other refusal the class's own code and leaves this surface alone.
+    code = "PERMISSION_DENIED" if isinstance(exc, KBProtectedError) else cli_error_code(exc)
+    # A write that met a change (CONFLICT) stays retryable, as on REST and MCP;
+    # PATH_EXISTS and the rest carry retryable=False.
+    cli_error(
+        message,
+        fmt,
+        error_code=code,
+        suggestion=suggestion,
+        retryable=bool(getattr(exc, "retryable", False)),
+    )
 
 
 @kb_app.command("list")
@@ -213,7 +199,13 @@ def kb_remove(
     force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation"),
 ):
     """Remove a knowledge base from the registry."""
-    with cli_registry_context(kbs=(name,), output_format="rich") as (config, db, svc, registry):
+    # A KB whose folder is gone is removed too: that is the way out (#2403).
+    with cli_registry_context(kbs=(name,), output_format="rich", require_folder=False) as (
+        config,
+        db,
+        svc,
+        registry,
+    ):
         kb = registry.get_kb(name)
         if not kb:
             from ..utils.errors import cli_error
@@ -426,7 +418,8 @@ def kb_validate(
     from ..utils.kb_files import KB_YAML_REFUSALS
 
     config = load_config()
-    require_kb(config, name, output_format=output_format)
+    # The report says a gone folder is gone (KBConfig.validate), exit 1 (#2403).
+    require_kb(config, name, output_format=output_format, require_folder=False)
 
     def _select_kbs(current_config) -> list[KBConfig]:
         if name:
@@ -748,8 +741,17 @@ def kb_health(
         help="Output format: json, rich, markdown, csv, yaml",
     ),
 ):
-    """Check health of a knowledge base."""
-    with cli_registry_context(kbs=(kb_name,), output_format=output_format) as (
+    """Check health of a knowledge base.
+
+    Exit code: 1 when the KB's folder is gone (``path_exists: false``,
+    #2123) or the name is not a KB; otherwise 0, the report saying whether
+    the KB is healthy.
+    """
+    # The report a gone folder is for (#2403): resolved without the presence
+    # check, then answered with `healthy: false` and exit 1.
+    with cli_registry_context(
+        kbs=(kb_name,), output_format=output_format, require_folder=False
+    ) as (
         config,
         db,
         svc,
@@ -765,6 +767,7 @@ def kb_health(
         formatted = _format_output(result, output_format)
         if formatted is not None:
             emit(formatted, output_format)
+            _exit_if_folder_gone(registry, kb_name)
             return
 
         status = Text.from_markup(
@@ -806,6 +809,26 @@ def kb_health(
                     noun,
                 )
             )
+        _exit_if_folder_gone(registry, kb_name)
+
+
+def _exit_if_folder_gone(registry, kb_name: str) -> None:
+    """`kb health` exits 1 for a KB whose folder is gone, after its report
+    (#2123; the maintainer's decision of 2026-12-14): the check failed, and
+    a script must be able to tell (docs/json-contracts.md, "Check
+    commands"). The report itself is unchanged. "Gone" is decided once, by
+    the one presence check (``KBConfig.require_folder``): missing, a file, or
+    a link to nothing. The report's ``path_exists`` is not asked: it says
+    only the first and the last."""
+    from ..exceptions import KBUnreadableError
+
+    kb = registry.get_kb_config(kb_name)
+    if kb is None:
+        return
+    try:
+        kb.require_folder()
+    except KBUnreadableError:
+        raise typer.Exit(1) from None
 
 
 def _print_left_out(console, skipped: list[dict] | None) -> None:

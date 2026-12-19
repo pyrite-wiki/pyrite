@@ -1,0 +1,1166 @@
+"""The KB format conformance suite, level L0 (#2593; ADR-0055 decision 8).
+
+`conformance/run.py` is the suite: stdlib only, run by any tool through an
+adapter. These tests run it against Pyrite's adapter and against the stub, show
+it fails when a manifest or an answer is wrong, and pin what it must never
+import. Expected values are written here by hand from ADR-0055, never computed
+by the runner under test.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import datetime as dt
+import importlib.util
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from ruamel.yaml import YAML
+from ruamel.yaml.constructor import DuplicateKeyError
+
+ROOT = Path(__file__).resolve().parent.parent
+SUITE = ROOT / "conformance"
+RUN = SUITE / "run.py"
+
+
+def _load_runner():
+    spec = importlib.util.spec_from_file_location("conformance_run", RUN)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _pyrite_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    env["PYRITE_CONFORMANCE_CLI"] = str(Path(sys.executable).parent / "pyrite")
+    return env
+
+
+def _run(
+    args: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None, timeout: int = 300
+):
+    return subprocess.run(
+        args,
+        cwd=cwd,
+        env=env if env is not None else _pyrite_env(),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _suite_copy(tmp_path: Path) -> Path:
+    copy = tmp_path / "suite" / "conformance"
+    shutil.copytree(SUITE, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    return copy
+
+
+def _stub_run(copy: Path, *extra: str, env_extra: dict[str, str] | None = None):
+    env = {"PATH": os.environ.get("PATH", ""), **(env_extra or {})}
+    stub = f"{sys.executable} -I -S {copy / 'adapters' / 'stub'}"
+    return _run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(copy / "run.py"),
+            "--adapter",
+            stub,
+            "--level",
+            "L0",
+            *extra,
+        ],
+        cwd=copy.parent,
+        env=env,
+    )
+
+
+def _edit_json(path: Path, edit) -> None:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    edit(data)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def _case_lines(output: str, status: str) -> set[str]:
+    return {line.split()[1] for line in output.splitlines() if line.startswith(status + " ")}
+
+
+# --------------------------------------------------------------------------
+# Pyrite passes L0, with its known gaps (acceptance 1, 2)
+# --------------------------------------------------------------------------
+
+
+def test_pyrite_passes_l0_on_both_fixtures_with_every_failure_a_known_gap():
+    proc = _run(
+        [
+            sys.executable,
+            str(RUN),
+            "--adapter",
+            f"{sys.executable} {SUITE / 'adapters' / 'pyrite'}",
+            "--level",
+            "L0",
+            "-v",
+        ]
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    passed = _case_lines(proc.stdout, "PASS")
+    gaps = _case_lines(proc.stdout, "GAP")
+    # Both fixtures ran, and the deleted-.kb/meta/ pass is reported as its own case.
+    assert {"hand-written/meta-deleted", "typed/meta-deleted"} <= passed
+    assert {"typed/manifest", "typed/declarations", "hand-written/list", "typed/list"} <= passed
+    # The ids, types, bodies and links of every typed entry are Pyrite's own reading.
+    for path in ("notes/river-survey.md", "notes/second-survey.md", "people/ada-example.md"):
+        assert {f"typed/{path}:{a}" for a in ("id", "type", "body", "links")} <= passed
+    # Every GAP is a line of the known-gaps file, each beside an issue.
+    listed = {
+        line.split()[0]
+        for line in (SUITE / "known-gaps" / "pyrite.txt").read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    assert gaps == listed
+
+
+def test_a_reader_that_does_not_know_meta_fields_reads_the_typed_fixture_the_same(tmp_path):
+    """The `typed` fixture's sub-key declarations change no read (moved here from #2568)."""
+    adapter = [sys.executable, str(SUITE / "adapters" / "pyrite")]
+    answers = {}
+    for label in ("declared", "undeclared"):
+        kb = tmp_path / label / "kb"
+        shutil.copytree(SUITE / "fixtures" / "typed", kb)
+        if label == "undeclared":
+            text = (kb / "kb.yaml").read_text()
+            head, _, _ = text.partition("    meta_fields:\n")
+            (kb / "kb.yaml").write_text(head)
+            assert "meta_fields" not in (kb / "kb.yaml").read_text()
+        env = {**_pyrite_env(), "CONFORMANCE_SCRATCH": str(kb.parent)}
+        proc = _run([*adapter, "read", str(kb), "notes/river-survey.md"], env=env)
+        assert proc.returncode == 0, proc.stderr
+        answer = json.loads(proc.stdout)
+        for volatile in ("created_at", "updated_at"):  # index times (#2402)
+            answer["frontmatter"].pop(volatile, None)
+        answers[label] = answer
+    assert answers["declared"] == answers["undeclared"]
+    assert answers["declared"]["frontmatter"]["claims"][0]["outcome"] == "supported"
+
+
+def test_a_rewrite_of_kb_yaml_keeps_the_meta_fields_declaration(tmp_path):
+    """`kb schema add-type` rewrites kb.yaml; the `meta_fields` it does not know survive."""
+    kb = tmp_path / "kb"
+    shutil.copytree(SUITE / "fixtures" / "typed", kb)
+    env = {
+        **_pyrite_env(),
+        "HOME": str(tmp_path / "home"),
+        "PYRITE_DATA_DIR": str(tmp_path / "data"),
+        "PYRITE_AUTO_EMBED": "0",
+    }
+    cli = env["PYRITE_CONFORMANCE_CLI"]
+    for args in (
+        ["kb", "add", str(kb), "--name", "typed"],
+        ["kb", "schema", "add-type", "typed", "--type", "visit"],
+    ):
+        proc = _run([cli, *args], cwd=tmp_path, env=env)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    rewritten = YAML(typ="safe").load((kb / "kb.yaml").read_text())
+    assert "visit" in rewritten["types"], "the rewrite did not happen, so this test proves nothing"
+    assert rewritten["types"]["source_note"]["meta_fields"] == [
+        "sources[].verified",
+        "sources[].verified_date",
+        "claims[].outcome",
+        "provenance.agent_confidence",
+    ]
+
+
+# --------------------------------------------------------------------------
+# The suite needs nothing of Pyrite's (acceptance: stub, AST)
+# --------------------------------------------------------------------------
+
+
+def test_the_stub_passes_l0_from_a_copy_outside_the_repository_with_only_the_stdlib(tmp_path):
+    copy = _suite_copy(tmp_path)
+    proc = _stub_run(copy, "--no-known-gaps")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert " 0 failed" in proc.stdout and " 0 known gaps" in proc.stdout
+
+
+@pytest.mark.parametrize("script", ["run.py", "adapters/stub"])
+def test_the_suite_imports_only_the_standard_library(script):
+    tree = ast.parse((SUITE / script).read_text(encoding="utf-8"))
+    modules = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"{script} has a relative import"
+            modules.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Call) and getattr(node.func, "attr", "") in {
+            "import_module",
+            "__import__",
+        }:
+            pytest.fail(f"{script} imports dynamically")
+    assert "pyrite" not in modules
+    assert modules - sys.stdlib_module_names <= {"__future__"}, modules - sys.stdlib_module_names
+
+
+def test_meta_lists_json_is_adr_0055s_lists():
+    """3a.2 and 3a.3, written out by hand: the file is the one machine-readable copy."""
+    assert json.loads((SUITE / "meta-lists.json").read_text()) == {
+        "never_meta": [
+            "id", "type", "title", "body", "links", "tags", "date", "status", "summary",
+            "sources", "claims", "corrections", "aliases", "assignee", "assigned_at",
+            "lifecycle", "_schema_version",
+        ],
+        "split_lists": {
+            "sources": ["verified", "verified_date", "verified_by", "archive_url", "confidence"],
+            "claims": ["outcome", "checked", "read", "found_by", "verified_by"],
+        },
+    }  # fmt: skip
+
+
+# --------------------------------------------------------------------------
+# Red cases: a wrong manifest or a wrong answer fails the run (acceptance 3, 6)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "status",
+        "sources[].url",
+        "metadata.status",
+        "sources[0].verified",
+        "claims.outcome",
+        "links[].relation",
+    ],
+)
+def test_a_manifest_that_accepts_what_the_contract_refuses_fails_and_no_gap_excuses_it(
+    tmp_path, declaration
+):
+    copy = _suite_copy(tmp_path)
+    _edit_json(
+        copy / "expected" / "typed" / "declarations.json",
+        lambda d: d["declarations"].append(
+            {"scope": "types.source_note", "declaration": declaration, "expected": "accepted"}
+        ),
+    )
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("typed/manifest  #2593\n")
+    proc = _stub_run(copy, "--known-gaps", str(gaps))
+    assert proc.returncode == 1, proc.stdout
+    assert _case_lines(proc.stdout, "FAIL") == {"typed/manifest"}, proc.stdout
+    assert declaration in proc.stdout
+
+
+def test_a_declaration_the_manifest_refuses_passes_when_refused_and_fails_when_accepted(tmp_path):
+    copy = _suite_copy(tmp_path)
+    _edit_json(
+        copy / "expected" / "typed" / "declarations.json",
+        lambda d: d["declarations"].append(
+            {
+                "scope": "types.source_note",
+                "declaration": "status",
+                "expected": {"refused": "never_meta"},
+            }
+        ),
+    )
+    honest = _stub_run(copy, "--no-known-gaps")
+    assert honest.returncode == 0, honest.stdout
+    accepting = _stub_run(copy, "--no-known-gaps", env_extra={"STUB_ACCEPT_ALL": "1"})
+    assert accepting.returncode == 1
+    assert _case_lines(accepting.stdout, "FAIL") == {"typed/declarations:types.source_note:status"}
+
+
+@pytest.mark.parametrize(
+    ("field", "edit", "case"),
+    [
+        ("id", lambda e: e.__setitem__("id", "river-survey-2"), "typed/notes/river-survey.md:id"),
+        (
+            "type",
+            lambda e: e.__setitem__("type", "source-note"),
+            "typed/notes/river-survey.md:type",
+        ),
+        (
+            "key",
+            lambda e: e["frontmatter"].__setitem__("rating", 3.0),
+            "typed/notes/river-survey.md:frontmatter",
+        ),
+        (
+            "body",
+            lambda e: e.__setitem__("body_sha256", "0" * 64),
+            "typed/notes/river-survey.md:body",
+        ),
+    ],
+)
+def test_an_expected_file_edited_to_a_wrong_answer_fails_the_run(tmp_path, field, edit, case):
+    """The stub answers from an untouched copy, as a correct reader would."""
+    copy = _suite_copy(tmp_path)
+    truth = tmp_path / "truth"
+    shutil.copytree(SUITE / "expected", truth)
+
+    def wrong(data):
+        edit(next(e for e in data["entries"] if e["path"] == "notes/river-survey.md"))
+
+    _edit_json(copy / "expected" / "typed" / "read.json", wrong)
+    proc = _stub_run(copy, "--no-known-gaps", env_extra={"STUB_MANIFESTS": str(truth)})
+    assert proc.returncode == 1, proc.stdout
+    assert _case_lines(proc.stdout, "FAIL") == {case}, proc.stdout
+
+
+def test_a_known_gap_that_passes_fails_the_run_so_the_list_shrinks(tmp_path):
+    copy = _suite_copy(tmp_path)
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("typed/notes/river-survey.md:id  #2593\nhand-written/no-such.md:id  #2593\n")
+    proc = _stub_run(copy, "--known-gaps", str(gaps))
+    assert proc.returncode == 1
+    assert _case_lines(proc.stdout, "FAIL") == {
+        "typed/notes/river-survey.md:id",
+        "hand-written/no-such.md:id",
+    }
+
+
+def test_deleting_kb_meta_is_graded_as_its_own_case(tmp_path):
+    """An adapter whose reading changes when .kb/meta/ is gone fails `<fixture>/meta-deleted`."""
+    copy = _suite_copy(tmp_path)
+    shim = tmp_path / "meta_sensitive_adapter.py"
+    shim.write_text(
+        "import json, os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        f"out = subprocess.run([sys.executable, '-I', '-S', {str(copy / 'adapters' / 'stub')!r}, *sys.argv[1:]],"
+        " capture_output=True, text=True, check=True).stdout\n"
+        "answer = json.loads(out)\n"
+        "if sys.argv[1] == 'read' and not (Path(sys.argv[2]) / '.kb' / 'meta').exists():\n"
+        "    answer['frontmatter'] = dict(answer['frontmatter'], meta_was_here=False)\n"
+        "print(json.dumps(answer))\n"
+    )
+    env = {"PATH": os.environ.get("PATH", "")}
+    proc = _run(
+        [sys.executable, "-I", "-S", str(copy / "run.py"), "--adapter", f"{sys.executable} -I -S {shim}",
+         "--level", "L0", "--no-known-gaps", "--fixture", "typed"],
+        cwd=tmp_path, env=env,
+    )  # fmt: skip
+    assert proc.returncode == 1
+    assert _case_lines(proc.stdout, "FAIL") == {"typed/meta-deleted"}, proc.stdout
+
+
+def test_no_known_gaps_line_excuses_meta_deleted(tmp_path):
+    """Decision 1's invariant is never a known gap, like `<fixture>/manifest` (nit 4)."""
+    copy = _suite_copy(tmp_path)
+    shim = tmp_path / "meta_sensitive_adapter.py"
+    shim.write_text(
+        "import json, subprocess, sys\n"
+        "from pathlib import Path\n"
+        f"out = subprocess.run([sys.executable, '-I', '-S', {str(copy / 'adapters' / 'stub')!r}, *sys.argv[1:]],"
+        " capture_output=True, text=True, check=True).stdout\n"
+        "answer = json.loads(out)\n"
+        "if sys.argv[1] == 'read' and not (Path(sys.argv[2]) / '.kb' / 'meta').exists():\n"
+        "    answer['frontmatter'] = dict(answer['frontmatter'], meta_was_here=False)\n"
+        "print(json.dumps(answer))\n"
+    )
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("typed/meta-deleted  #2593\n")
+    proc = _run(
+        [sys.executable, "-I", "-S", str(copy / "run.py"), "--adapter", f"{sys.executable} -I -S {shim}",
+         "--level", "L0", "--known-gaps", str(gaps), "--fixture", "typed"],
+        cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")},
+    )  # fmt: skip
+    assert proc.returncode == 1, proc.stdout
+    assert _case_lines(proc.stdout, "FAIL") == {"typed/meta-deleted"}, proc.stdout
+    assert not _case_lines(proc.stdout, "GAP"), proc.stdout
+
+
+@pytest.mark.parametrize("name", [".DS_Store", ".notes.json", "._river.json"])
+def test_a_dotfile_in_hash_is_not_graded(tmp_path, name):
+    """Finder's `.DS_Store` and other dotfiles in `meta/hash/` are skipped (nit 5)."""
+    copy = _suite_copy(tmp_path)
+    (copy / "meta" / "hash" / name).write_bytes(b"\x00\x05Bud1 not a vector")
+    proc = _stub_run(copy, "--no-known-gaps")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not any(name in line for line in proc.stdout.splitlines()), proc.stdout
+
+
+def _meta_shim(tmp_path: Path, copy: Path, gap: str, leak: str) -> Path:
+    """An adapter: the stub, with ``gap`` applied to one read always and ``leak`` while .kb/meta/ exists."""
+    shim = tmp_path / "meta_leaking_adapter.py"
+    shim.write_text(
+        "import json, subprocess, sys\n"
+        "from pathlib import Path\n"
+        f"out = subprocess.run([sys.executable, '-I', '-S', {str(copy / 'adapters' / 'stub')!r}, *sys.argv[1:]],"
+        " capture_output=True, text=True, check=True).stdout\n"
+        "answer = json.loads(out)\n"
+        "if sys.argv[1] == 'read' and sys.argv[3] == 'notes/river-survey.md':\n"
+        f"    {gap}\n"
+        "    if (Path(sys.argv[2]) / '.kb' / 'meta').exists():\n"
+        f"        {leak}\n"
+        "print(json.dumps(answer))\n"
+    )
+    return shim
+
+
+@pytest.mark.parametrize(
+    ("aspect", "gap", "leak"),
+    [
+        # The gap: an index time the file does not hold (#2402). The leak: a key
+        # read from the ledger into the entry's fields (decision 1's invariant).
+        ("frontmatter", "answer['frontmatter']['created_at'] = '2026-01-01T00:00:00Z'",
+         "answer['frontmatter']['verified_by_ledger'] = True"),
+        # The same gap; the leak: a value the ledger overwrites.
+        ("frontmatter", "answer['frontmatter']['created_at'] = '2026-01-01T00:00:00Z'",
+         "answer['frontmatter']['rating'] = 4"),
+        ("body", "answer.pop('body_sha256'); answer['body'] = 'Trimmed another way.'",
+         "answer['body'] = 'The ledger says otherwise.'"),
+        ("links", "answer['links'] = [l for l in answer['links'] if l['via'] == 'links']",
+         "answer['links'].append({'via': 'links', 'target': 'checker', 'kb': None, 'relation': 'checked_by'})"),
+        ("type", "answer['type'] = 'note'", "answer['type'] = 'verified_note'"),
+        ("id", "answer['id'] = 'notes/river-survey'", "answer['id'] = 'r-0001'"),
+    ],
+)  # fmt: skip
+def test_an_answer_that_changes_only_while_kb_meta_exists_fails_even_when_its_aspect_is_a_known_gap(
+    tmp_path, aspect, gap, leak
+):
+    """ADR-0055 8.2: the content answers with .kb/meta/ deleted EQUAL those with it.
+
+    The aspect fails against the manifest in both passes, and the known-gaps
+    file excuses that; it must not hide that the two passes answer differently.
+    """
+    copy = _suite_copy(tmp_path)
+    shim = _meta_shim(tmp_path, copy, gap, leak)
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text(f"typed/notes/river-survey.md:{aspect}  #2402\n")
+    proc = _run(
+        [sys.executable, "-I", "-S", str(copy / "run.py"), "--adapter", f"{sys.executable} -I -S {shim}",
+         "--level", "L0", "--known-gaps", str(gaps), "--fixture", "typed"],
+        cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")},
+    )  # fmt: skip
+    assert _case_lines(proc.stdout, "GAP") == {f"typed/notes/river-survey.md:{aspect}"}, proc.stdout
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _case_lines(proc.stdout, "FAIL") == {"typed/meta-deleted"}, proc.stdout
+    assert f"notes/river-survey.md:{aspect}" in proc.stdout.split("FAIL typed/meta-deleted", 1)[1]
+
+
+@pytest.mark.control(reason="a gap the same in both passes is the gap's business, not .kb/meta/'s")
+def test_a_known_gap_that_answers_the_same_in_both_passes_leaves_meta_deleted_passing(tmp_path):
+    copy = _suite_copy(tmp_path)
+    shim = _meta_shim(
+        tmp_path, copy, "answer['frontmatter']['created_at'] = '2026-01-01T00:00:00Z'", "pass"
+    )
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("typed/notes/river-survey.md:frontmatter  #2402\n")
+    proc = _run(
+        [sys.executable, "-I", "-S", str(copy / "run.py"), "--adapter", f"{sys.executable} -I -S {shim}",
+         "--level", "L0", "--known-gaps", str(gaps), "--fixture", "typed"],
+        cwd=tmp_path, env={"PATH": os.environ.get("PATH", "")},
+    )  # fmt: skip
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_a_manifest_naming_a_non_entry_the_fixture_lacks_fails_manifest(tmp_path):
+    copy = _suite_copy(tmp_path)
+    _edit_json(
+        copy / "expected" / "hand-written" / "read.json",
+        lambda d: d["not_entries"].append("notes/no-such-file.md"),
+    )
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("hand-written/manifest  #2593\n")
+    proc = _stub_run(copy, "--known-gaps", str(gaps))
+    assert proc.returncode == 1, proc.stdout
+    assert _case_lines(proc.stdout, "FAIL") == {"hand-written/manifest"}, proc.stdout
+    assert "notes/no-such-file.md" in proc.stdout
+
+
+def test_a_tool_that_lists_a_non_entry_fails_list_and_names_it_as_one(tmp_path):
+    copy = _suite_copy(tmp_path)
+    truth = tmp_path / "truth"
+    shutil.copytree(SUITE / "expected", truth)
+    # The stub lists what its manifest's entries say: give it README.md as an entry.
+    _edit_json(
+        truth / "hand-written" / "read.json",
+        lambda d: d["entries"].append({**d["entries"][0], "path": "README.md"}),
+    )
+    proc = _stub_run(copy, "--no-known-gaps", env_extra={"STUB_MANIFESTS": str(truth)})
+    assert proc.returncode == 1, proc.stdout
+    assert _case_lines(proc.stdout, "FAIL") == {"hand-written/list"}, proc.stdout
+    assert "the manifest says are not entries: ['README.md']" in proc.stdout
+
+
+@pytest.mark.parametrize(
+    ("level", "message"),
+    [
+        ("L1", "is not in this suite yet (#2580)"),
+        ("L4", "unknown level 'L4'"),
+        ("l0", "unknown level 'l0'"),
+    ],
+)
+def test_a_level_the_suite_does_not_run_is_a_usage_error(level, message):
+    proc = _run(
+        [sys.executable, str(RUN), "--adapter", "true", "--level", level], env=dict(os.environ)
+    )
+    assert proc.returncode == 2
+    assert message in proc.stderr
+
+
+# --------------------------------------------------------------------------
+# The declaration check, case by case (ADR-0055 3a.2, 3a.3, 3a.5)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ("sources[].verified", None),
+        ("sources[].verified_date", None),
+        ("sources[].archive_url", None),
+        ("claims[].found_by", None),
+        ("provenance.agent_confidence", None),  # not a never-meta field: the author decides
+        ("agent_context", None),
+        ("defaults", None),
+        ("status", "never_meta"),
+        ("body", "never_meta"),
+        ("_schema_version", "never_meta"),
+        ("sources", "never_meta"),
+        ("sources[]", "never_meta"),
+        ("metadata.status", "never_meta"),  # folded to its canonical key
+        ("sources[].url", "not_on_split_list"),
+        ("sources[].key_facts_confirmed", "not_on_split_list"),
+        ("corrections[].why", "not_on_split_list"),
+        ("corrections[].found_by", "not_on_split_list"),
+        ("links[].relation", "not_on_split_list"),
+        ("tags[]", "never_meta"),
+        ("claims[].outcome.detail", "not_on_split_list"),
+        ("sources[0].verified", "indexed_path"),
+        ("claims.outcome", "needs_brackets"),
+        ("sources[].verified!", "unparsable"),
+        # A field name is any identifier, not only ASCII (the contract does not restrict it).
+        ("provenance.confiança", None),
+        ("título", None),
+        ("évaluation[].note", None),
+        ("sources[].vérifié", "not_on_split_list"),
+        ("2nd_pass", "unparsable"),
+    ],
+)
+def test_the_runner_refuses_declarations_as_adr_0055_does(declaration, expected):
+    runner = _load_runner()
+    never, splits = runner.load_meta_lists(SUITE / "meta-lists.json")
+    assert runner.declaration_refusal(declaration, never, splits) == expected
+
+
+def test_every_fixture_has_both_manifests_and_every_manifest_a_fixture():
+    fixtures = {p.name for p in (SUITE / "fixtures").iterdir() if p.is_dir()}
+    expected = {p.name for p in (SUITE / "expected").iterdir() if p.is_dir()}
+    assert fixtures == expected == {"hand-written", "typed"}
+    for name in fixtures:
+        assert {p.name for p in (SUITE / "expected" / name).iterdir()} == {
+            "read.json",
+            "declarations.json",
+        }
+
+
+# --------------------------------------------------------------------------
+# hash/ vectors: the YAML side against a YAML 1.2 reader (ADR-0055 3.2, 8.7)
+# --------------------------------------------------------------------------
+
+HASH_DIR = SUITE / "meta" / "hash"
+# ADR-0055 3a.2 and 3a.3, by hand (test_meta_lists_json_is_adr_0055s_lists pins the file to them).
+_SPLIT_LISTS = {
+    "sources": ["verified", "verified_date", "verified_by", "archive_url", "confidence"],
+    "claims": ["outcome", "checked", "read", "found_by", "verified_by"],
+}
+_NEVER_META = [
+    "id", "type", "title", "body", "links", "tags", "date", "status", "summary", "sources",
+    "claims", "corrections", "aliases", "assignee", "assigned_at", "lifecycle", "_schema_version",
+]  # fmt: skip
+# Every vector, by name, so a missing file fails its own test rather than vanishing.
+VECTORS = (
+    "anchors-expanded",
+    "bool-on-is-a-string",
+    "bool-true",
+    "bool-yes-is-a-string",
+    "claim-item-bare",
+    "claim-item-value-edited",
+    "claim-item-with-split-keys",
+    "date",
+    "date-quoted",
+    "datetime-offset",
+    "datetime-utc-no-fraction",
+    "datetime-without-offset",
+    "entry-content",
+    "entry-content-body-changed",
+    "entry-content-check-recorded",
+    "entry-content-status-changed",
+    "float-exponent",
+    "float-fraction",
+    "float-huge",
+    "float-inf",
+    "float-large-integral",
+    "float-nan",
+    "float-negative-inf",
+    "float-negative-zero",
+    "float-one",
+    "float-small",
+    "float-tiny",
+    "int-2-pow-53",
+    "int-hex",
+    "int-leading-zero",
+    "int-max-safe",
+    "int-octal",
+    "key-boolean",
+    "key-duplicate",
+    "key-integer",
+    "key-null",
+    "key-order-utf16",
+    "null-empty",
+    "null-tilde",
+    "source-item-bare",
+    "source-item-declared",
+    "source-item-other-passage",
+    "source-item-with-split-keys",
+    "string-escapes",
+)
+_NOT_IN_ENTRY_HASH = {"status", "assignee", "assigned_at", "lifecycle", "_schema_version"}
+
+
+class UnhashableError(Exception):
+    pass
+
+
+def _to_json(value):
+    """ADR-0055 3.2's mapping from a YAML 1.2 core-schema value to JSON."""
+    if isinstance(value, bool) or value is None or isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        if abs(value) > 2**53 - 1:
+            raise UnhashableError("integer_out_of_range")
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise UnhashableError("non_finite")
+        return int(value) if value.is_integer() else value
+    if isinstance(value, dt.datetime):
+        if value.tzinfo is None:
+            raise UnhashableError("datetime_without_offset")
+        text = value.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.%f").rstrip("0").rstrip(".")
+        return text + "Z"
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    if isinstance(value, list):
+        return [_to_json(v) for v in value]
+    if isinstance(value, dict):
+        if not all(isinstance(k, str) for k in value):
+            raise UnhashableError("non_string_key")
+        return {k: _to_json(v) for k, v in value.items()}
+    raise TypeError(type(value))
+
+
+def _checked_value(vector):
+    inp = vector["input"]
+    if "entry" in inp:
+        _, fm, body = inp["entry"].split("---\n", 2)
+        fields = YAML(typ="safe").load(fm)
+        kept = {}
+        for key, value in fields.items():
+            if key in _NEVER_META and key not in _NOT_IN_ENTRY_HASH:
+                if key in _SPLIT_LISTS and isinstance(value, list):
+                    value = [
+                        {k: v for k, v in item.items() if k not in _SPLIT_LISTS[key]}
+                        for item in value
+                    ]
+                kept[key] = value
+        return {"body": body.strip(), "fields": _to_json(kept)}
+    try:
+        loaded = YAML(typ="safe").load(inp["yaml"])
+    except DuplicateKeyError as exc:  # the YAML 1.2 reader refuses it before any mapping exists
+        raise UnhashableError("duplicate_key") from exc
+    value = _to_json(loaded["value"])
+    if "item_of" in inp:
+        value = {k: v for k, v in value.items() if k not in _SPLIT_LISTS[inp["item_of"]]}
+    return value
+
+
+def _same_json(a, b) -> bool:
+    """Equal as JSON values: a number is a number (1000 and 1e3 are one), true is not 1."""
+    if isinstance(a, bool) or isinstance(b, bool) or a is None or b is None:
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return float(a) == float(b)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same_json(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same_json(a[k], b[k]) for k in a)
+    return type(a) is type(b) and a == b
+
+
+@pytest.mark.parametrize("name", VECTORS)
+def test_each_hash_vector_reads_from_yaml_1_2_as_its_json_says(name):
+    vector = json.loads((HASH_DIR / f"{name}.json").read_text(encoding="utf-8"))
+    expected = vector["expected"]
+    if "refuse" in expected:
+        with pytest.raises(UnhashableError) as raised:
+            _checked_value(vector)
+        assert str(raised.value) == expected["refuse"]
+    else:
+        assert _same_json(_checked_value(vector), expected["json"])
+
+
+def test_the_hash_vectors_cover_every_case_adr_0055_names():
+    names = {p.stem for p in HASH_DIR.glob("*.json")}
+    assert names == set(VECTORS), "a vector file was added or removed: list it in VECTORS"
+    assert {
+        "int-leading-zero", "int-octal", "int-hex", "float-exponent", "float-one", "float-negative-zero",
+        "bool-yes-is-a-string", "null-tilde", "date", "datetime-offset", "date-quoted", "key-order-utf16",
+        "string-escapes", "int-2-pow-53", "float-inf", "float-nan", "datetime-without-offset", "key-integer",
+        "key-boolean", "key-null", "key-duplicate", "source-item-with-split-keys", "source-item-declared", "entry-content-status-changed",
+        "entry-content-body-changed",
+    } <= names  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("value", "jcs"),
+    [
+        (1e-7, "1e-7"),
+        (1e21, "1e+21"),
+        (1e20, "100000000000000000000"),
+        (0.000001, "0.000001"),
+        (123.456, "123.456"),
+        (-0.5, "-0.5"),
+        (5e-324, "5e-324"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"),
+        ({"b": [True, None], "a": "\u2028"}, '{"a":"\u2028","b":[true,null]}'),
+    ],
+)
+def test_the_runners_jcs_writes_ecmascript_forms(value, jcs):
+    """Values from RFC 8785's appendix and ECMAScript Number::toString, written by hand."""
+    assert _load_runner().jcs(value) == jcs
+
+
+def _set(path: list, value):
+    def edit(data):
+        for key in path[:-1]:
+            data = data[key]
+        data[path[-1]] = value
+
+    return edit
+
+
+def test_the_typed_fixtures_ledger_records_hash_what_their_target_names():
+    """3.2: a `field:<name>` record's value_hash is the field's value, split keys left out."""
+    fixture = SUITE / "fixtures" / "typed"
+    _, fm, _ = (fixture / "notes" / "river-survey.md").read_text(encoding="utf-8").split("---\n", 2)
+    fields = YAML(typ="safe").load(fm)
+    records = [
+        json.loads(line)
+        for line in (fixture / ".kb" / "meta" / "river-survey.jsonl").read_text().splitlines()
+    ]
+    about_fields = [r for r in records if r["target"].startswith("field:")]
+    assert about_fields, "the fixture has no field record, so this test proves nothing"
+    for record in about_fields:
+        name = record["target"].removeprefix("field:")
+        value = _to_json(fields[name])
+        if name in _SPLIT_LISTS:
+            value = [
+                {k: v for k, v in item.items() if k not in _SPLIT_LISTS[name]} for item in value
+            ]
+        # ASCII strings and no numbers: json.dumps with sorted keys is the JCS form here.
+        canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        assert record["value_hash"] == "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+        assert "source_ref" not in record and "data" not in record, (
+            "an item's key on a field record"
+        )
+
+
+@pytest.mark.parametrize(
+    ("vector", "edit", "says"),
+    [
+        ("float-one", _set(["expected", "value_hash"], "sha256:" + "0" * 64), "value_hash is sha256:000"),
+        ("float-one", _set(["expected", "jcs"], "1.0"), "JCS of expected.json is '1'"),
+        ("key-order-utf16", _set(["expected", "jcs"], '{"\uff61":1,"\U0001f600":2}'), "JCS of expected.json"),
+        ("float-one", _set(["expected", "json"], 2), "JCS of expected.json is '2'"),
+        ("source-item-declared", _set(["same_hash_as"], "source-item-other-passage"), "value_hash differs from source-item-other-passage's"),
+        ("entry-content-body-changed", _set(["differs_from"], "entry-content-body-changed"), "value_hash equals entry-content-body-changed's"),
+        ("source-item-declared", _set(["same_hash_as"], "no-such-vector"), "names 'no-such-vector', which is not a vector"),
+        ("float-nan", _set(["expected", "refuse"], 1), "expected.refuse must name a reason class"),
+    ],
+)  # fmt: skip
+@pytest.mark.control(reason="round-1 cold read 4: the hash/ checks had no red test; this is it")
+def test_a_wrong_hash_vector_fails_its_own_case_and_no_gap_excuses_it(tmp_path, vector, edit, says):
+    copy = _suite_copy(tmp_path)
+    _edit_json(copy / "meta" / "hash" / f"{vector}.json", edit)
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text(f"hash/{vector}  #2593\n")
+    proc = _stub_run(copy, "--known-gaps", str(gaps))
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _case_lines(proc.stdout, "FAIL") == {f"hash/{vector}"}, proc.stdout
+    assert says in proc.stdout
+
+
+# #2601's first shape for the vectors, one file of cases: not this suite's format.
+_A_LIST_OF_CASES = {"about": "value_hash vectors", "cases": [{"yaml": "1", "canonical": "1"}]}
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "case"),
+    [
+        ("vectors.json", json.dumps(_A_LIST_OF_CASES), "hash/vectors"),
+        ("broken.json", "{not json", "hash/broken"),
+        ("list.json", "[]", "hash/list"),
+        ("no-expected.json", json.dumps({"description": "x", "input": {"yaml": "value: 1\n"}}), "hash/no-expected"),
+        ("extra-key.json", json.dumps({"description": "x", "input": {"yaml": "value: 1\n"},
+                                       "expected": {"json": 1, "jcs": "1", "value_hash": "sha256:" + "0" * 64},
+                                       "canonical": "1"}), "hash/extra-key"),
+        ("README.md", "# notes\n", "hash/README.md"),
+    ],
+)  # fmt: skip
+def test_a_file_in_hash_that_is_not_a_vector_is_reported_not_a_crash(tmp_path, name, content, case):
+    copy = _suite_copy(tmp_path)
+    (copy / "meta" / "hash" / name).write_text(content, encoding="utf-8")
+    proc = _stub_run(copy, "--no-known-gaps")
+    assert "Traceback" not in proc.stderr, proc.stderr
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _case_lines(proc.stdout, "FAIL") == {case}, proc.stdout
+    assert "not a vector" in proc.stdout
+
+
+@pytest.mark.control(reason="the README's vector contract, shown to be enough to add a passing one")
+def test_a_vector_written_as_the_readme_says_passes(tmp_path):
+    """The README's contract for adding a vector is enough to add one."""
+    copy = _suite_copy(tmp_path)
+    vector = {
+        "description": "A plain string.",
+        "input": {"yaml": "value: river\n"},
+        "expected": {
+            "json": "river",
+            "jcs": '"river"',
+            # 3.2: sha256 over the JCS bytes, the 7 bytes "river" with its quotes.
+            "value_hash": "sha256:" + hashlib.sha256(b'"river"').hexdigest(),
+        },
+    }
+    (copy / "meta" / "hash" / "string-plain.json").write_text(json.dumps(vector), encoding="utf-8")
+    proc = _stub_run(copy, "--no-known-gaps", "-v")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "hash/string-plain" in _case_lines(proc.stdout, "PASS")
+
+
+# --------------------------------------------------------------------------
+# Pyrite's adapter asks Pyrite (should-fix 3 of the round-1 cold read)
+# --------------------------------------------------------------------------
+
+_FAKE_PYRITE = """#!{python}
+import json, sys
+args = sys.argv[1:]
+if args[:2] == ["kb", "schema"]:
+    print(json.dumps({{"types": {{"source_note": {{"meta_fields": {declared!r}}}}}}}))
+elif args[:2] == ["schema", "validate"]:
+    print("<type:source_note>:")
+    for line in {findings!r}:
+        print("  " + line)
+    print("3 files, 1 errors, 0 warnings")
+    sys.exit(1 if any(l.startswith("x ") for l in {findings!r}) else 0)
+"""
+
+
+def _pyrite_adapter():
+    from importlib.machinery import SourceFileLoader
+
+    loader = SourceFileLoader("pyrite_adapter", str(SUITE / "adapters" / "pyrite"))
+    spec = importlib.util.spec_from_loader("pyrite_adapter", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+_A_READ = {
+    "id": "an-untitled-idea",
+    "entry_type": "note",
+    "title": "An untitled idea",
+    "created_at": "2026-12-18T03:48:17.470130+00:00",
+    "updated_at": "2026-12-18T03:48:17.470136+00:00",
+    "verified_by_ledger": True,
+    "kb_name": "conformance",
+    "body": "x",
+    "links": [],
+}
+
+
+def test_the_pyrite_adapter_answers_frontmatter_without_what_the_read_fills_in():
+    """No default `type`, slug `id` or index time the file does not hold (ADAPTER.md)."""
+    fields = _pyrite_adapter().frontmatter_of(_A_READ, {"title"})
+    assert "created_at" not in fields and "updated_at" not in fields
+    assert "id" not in fields and "type" not in fields
+    assert fields["title"] == "An untitled idea"
+
+
+# What `pyrite get --format json` returns on dev for `typed/notes/river-survey.md`
+# (trimmed of nothing the adapter reads), with one key the file does not hold,
+# `verified_by_ledger`, read from `.kb/meta/`. Pyrite's read rule (`split_derived`,
+# #2402) shows such a key at the top level AND names it under `derived`, as it
+# does `importance` and `sources` (round-3 delta cold read, blocking 2).
+_RIVER_SURVEY_READ = {
+    "id": "river-survey",
+    "kb_name": "conformance",
+    "entry_type": "source_note",
+    "title": "River survey",
+    "summary": "",
+    "file_path": "/kb/notes/river-survey.md",
+    "date": None,
+    "importance": 5,
+    "status": "draft",
+    "lifecycle": "active",
+    "metadata": {
+        "status": "draft",
+        "rating": 3,
+        "claims": [
+            {"id": "c1", "assertion": "The gauge read 7.", "value": 7, "outcome": "supported"}
+        ],
+    },
+    "aliases": [],
+    "created_at": "2026-12-18T05:01:20.493947+00:00",
+    "updated_at": "2026-12-18T05:01:20.493954+00:00",
+    "indexed_at": "2026-12-18T05:01:20.512745+00:00",
+    "tags": ["river", "survey"],
+    "sources": [{"id": 1, "entry_id": "river-survey", "title": "Field report", "verified": 1}],
+    "links": [
+        {
+            "target_id": "ada-example",
+            "target_kb": "conformance",
+            "relation": "authored_by",
+            "note": "",
+        },
+        {
+            "target_id": "ada-example",
+            "target_kb": "conformance",
+            "relation": "wikilink",
+            "note": "",
+        },
+    ],
+    "content_hash": "a43eed3b",
+    "derived": {
+        "importance": 5,
+        "lifecycle": "active",
+        "sources": [{"id": 1, "entry_id": "river-survey", "title": "Field report", "verified": 1}],
+    },
+    "outlinks": [],
+    "backlinks": [],
+    "body": "The river rose in March, as [[ada-example]] recorded.\n",
+}
+_RIVER_SURVEY_FILE_KEYS = {
+    "id",
+    "type",
+    "title",
+    "status",
+    "tags",
+    "rating",
+    "links",
+    "sources",
+    "claims",
+}
+
+
+def _with_a_ledger_key(read: dict) -> dict:
+    leaked = json.loads(json.dumps(read))
+    leaked["verified_by_ledger"] = True
+    leaked["derived"]["verified_by_ledger"] = True
+    return leaked
+
+
+def test_the_pyrite_adapter_shows_a_key_read_only_from_the_ledger_in_pyrites_real_read_shape():
+    """A key present only while `.kb/meta/` exists is in the answer, though `derived` names it.
+
+    Without `.kb/meta/` the read lacks it, so `<fixture>/meta-deleted` sees the two
+    answers differ (ADR-0055 decision 1).
+    """
+    adapter = _pyrite_adapter()
+    given = adapter.frontmatter_of(_with_a_ledger_key(_RIVER_SURVEY_READ), _RIVER_SURVEY_FILE_KEYS)
+    deleted = adapter.frontmatter_of(_RIVER_SURVEY_READ, _RIVER_SURVEY_FILE_KEYS)
+    assert given["verified_by_ledger"] is True
+    assert "verified_by_ledger" not in deleted
+    assert given != deleted
+    # `sources` is always under `derived` (FIELDS_SHOWN_AS_READ): it still shows,
+    # so a ledger-driven change to it would too.
+    assert given["sources"] == _RIVER_SURVEY_READ["sources"]
+
+
+_LEAKING_PYRITE = """#!{python}
+# The real `pyrite`, except that `get` adds a key read from `.kb/meta/` when the
+# KB has one, in the shape dev's read rule gives it (top level and `derived`).
+import json, os, subprocess, sys
+from pathlib import Path
+args = sys.argv[1:]
+real = subprocess.run([{real!r}, *args], capture_output=True, text=True)
+if args[:2] == ["kb", "add"]:
+    Path("kb-path").write_text(args[2])
+if args[:1] == ["get"] and real.returncode == 0:
+    read = json.loads(real.stdout)
+    if (Path(Path("kb-path").read_text()) / ".kb" / "meta").is_dir():
+        read["verified_by_ledger"] = True
+        read.setdefault("derived", {{}})["verified_by_ledger"] = True
+    print(json.dumps(read))
+else:
+    sys.stdout.write(real.stdout)
+sys.stderr.write(real.stderr)
+sys.exit(real.returncode)
+"""
+
+
+def test_meta_deleted_fails_when_pyrite_reads_a_key_only_from_the_ledger(tmp_path):
+    """Decision 1's invariant, run end to end: run.py -> Pyrite's adapter -> real `pyrite get`."""
+    real = _pyrite_env()["PYRITE_CONFORMANCE_CLI"]
+    cli = tmp_path / "bin" / "pyrite"
+    cli.parent.mkdir()
+    cli.write_text(_LEAKING_PYRITE.format(python=sys.executable, real=real))
+    cli.chmod(0o755)
+    env = {**_pyrite_env(), "PYRITE_CONFORMANCE_CLI": str(cli)}
+    proc = _run(
+        [
+            sys.executable,
+            str(RUN),
+            "--adapter",
+            f"{sys.executable} {SUITE / 'adapters' / 'pyrite'}",
+            "--level",
+            "L0",
+            "--fixture",
+            "typed",
+        ],
+        env=env,
+    )
+    assert "typed/meta-deleted" in _case_lines(proc.stdout, "FAIL"), proc.stdout + proc.stderr
+    line = next(x for x in proc.stdout.splitlines() if x.startswith("FAIL typed/meta-deleted"))
+    assert "verified_by_ledger" in line, line
+
+
+def test_the_pyrite_adapter_reads_the_files_keys_with_pyrites_reader(tmp_path, monkeypatch):
+    entry = tmp_path / "a.md"
+    entry.write_text("---\ntitle: A\ncreated_at: 2026-01-02\nmetadata:\n  mood: calm\n---\nbody\n")
+    monkeypatch.setenv("PYRITE_CONFORMANCE_CLI", _pyrite_env()["PYRITE_CONFORMANCE_CLI"])
+    assert _pyrite_adapter().file_keys(tmp_path, "a.md") == {
+        "title",
+        "created_at",
+        "metadata",
+        "mood",
+    }
+
+
+def test_the_pyrite_adapter_answers_a_declaration_from_pyrites_own_check(tmp_path):
+    """A declaration Pyrite's `schema validate` refuses is answered refused, not `accepted`.
+
+    The fake CLI prints #2601's finding shape; this Pyrite has no such check,
+    so the adapter must not answer for it.
+    """
+    declared = [
+        "sources[].verified",
+        "sources[].url",
+        "metadata.status",
+        "provenance.agent_confidence",
+    ]
+    findings = [
+        "x [schema_meta_fields] Type 'source_note': meta_fields: `sources[].url`: `url` is not on "
+        "the split list of `sources`; ignored",
+        "x [schema_meta_fields] Type 'source_note': meta_fields: `status` is never meta; ignored",
+        "! [schema_meta_fields] Type 'source_note': meta_fields: `provenance.agent_confidence` "
+        "is read as a mapping key",
+        "x [protocol_field_type] Type 'source_note': `sources[].verified` should be a bool",
+    ]
+    cli = tmp_path / "pyrite"
+    cli.write_text(_FAKE_PYRITE.format(python=sys.executable, declared=declared, findings=findings))
+    cli.chmod(0o755)
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    env = {
+        **_pyrite_env(),
+        "PYRITE_CONFORMANCE_CLI": str(cli),
+        "CONFORMANCE_SCRATCH": str(tmp_path),
+    }
+    proc = _run(
+        [sys.executable, str(SUITE / "adapters" / "pyrite"), "declarations", str(kb)], env=env
+    )
+    assert proc.returncode == 0, proc.stderr
+    answers = {d["declaration"]: d["answer"] for d in json.loads(proc.stdout)["declarations"]}
+    assert answers["sources[].verified"] == "accepted"  # another check's error is not this one's
+    assert answers["provenance.agent_confidence"] == "accepted"  # a warning is not a refusal
+    assert "not on the split list" in answers["sources[].url"]["refused"]
+    assert "never meta" in answers["metadata.status"]["refused"]  # judged on the folded key
+
+
+def _declarations_from(tmp_path, declared, findings):
+    cli = tmp_path / "pyrite"
+    cli.write_text(_FAKE_PYRITE.format(python=sys.executable, declared=declared, findings=findings))
+    cli.chmod(0o755)
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    env = {
+        **_pyrite_env(),
+        "PYRITE_CONFORMANCE_CLI": str(cli),
+        "CONFORMANCE_SCRATCH": str(tmp_path),
+    }
+    proc = _run(
+        [sys.executable, str(SUITE / "adapters" / "pyrite"), "declarations", str(kb)], env=env
+    )
+    assert proc.returncode == 0, proc.stderr
+    return {d["declaration"]: d["answer"] for d in json.loads(proc.stdout)["declarations"]}
+
+
+def test_a_legal_declaration_named_in_another_ones_refusal_is_accepted(tmp_path):
+    """#2601's real refusal of `sources[].url` lists the split keys, `confidence` among them.
+
+    The text is #2601's (`pyrite/schema/meta_fields.py` `_parse` at 595a8211),
+    as `schema validate` prints it; a whole-field `confidence` beside it is legal.
+    """
+    declared = ["confidence", "sources[].url", "sources[].verified"]
+    findings = [
+        "x [schema_meta_fields] Type 'source_note': meta_fields: `sources[].url` cannot be "
+        "declared meta: `sources` is never meta, and only the keys on its split list may be: "
+        "`verified`, `verified_date`, `verified_by`, `archive_url`, `confidence`; ignored",
+    ]
+    answers = _declarations_from(tmp_path, declared, findings)
+    assert answers["confidence"] == "accepted"
+    assert answers["sources[].verified"] == "accepted"
+    assert "split list" in answers["sources[].url"]["refused"]
+
+
+@pytest.mark.control(
+    reason="the old match also answered this shape; pins it under the anchored one"
+)
+def test_an_unreadable_path_refuses_only_that_declaration(tmp_path):
+    """#2601's other refusal shape names the path after its opening words."""
+    declared = ["confidence", "claims[.outcome"]
+    findings = [
+        "x [schema_meta_fields] Type 'source_note': meta_fields: cannot read the path "
+        "`claims[.outcome`; ignored",
+    ]
+    answers = _declarations_from(tmp_path, declared, findings)
+    assert answers["confidence"] == "accepted"
+    assert "cannot read" in answers["claims[.outcome"]["refused"]
+
+
+# --------------------------------------------------------------------------
+# The CI job (acceptance: format-conformance on every pull request)
+# --------------------------------------------------------------------------
+
+
+def _ci() -> dict:
+    return YAML(typ="safe").load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+
+
+def test_the_ci_job_runs_l0_for_pyrite_and_the_stub_on_every_pull_request():
+    ci = _ci()
+    job = ci["jobs"]["format-conformance"]
+    assert "if" not in job, "format-conformance must not be path-filtered out of a pull request"
+    runs = [str(s.get("run", "")) for s in job["steps"]]
+    assert any(
+        "conformance/run.py --adapter conformance/adapters/pyrite --level L0" in r for r in runs
+    )
+    stub = next(r for r in runs if "adapters/stub" in r)
+    assert "-I -S conformance/run.py" in stub and "--level L0" in stub
+
+
+def test_a_change_under_conformance_runs_the_backend_jobs():
+    steps = _ci()["jobs"]["changes"]["steps"]
+    filters = next(
+        str(s["with"]["filters"]) for s in steps if "paths-filter" in str(s.get("uses", ""))
+    )
+    backend = filters.split("backend:", 1)[1].split("web:", 1)[0]
+    assert "'conformance/**'" in backend

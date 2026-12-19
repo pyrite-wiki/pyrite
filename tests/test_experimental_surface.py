@@ -28,6 +28,11 @@ import sys
 import textwrap
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
+
 import pytest
 
 from tests import experimental_surface as surface
@@ -53,16 +58,14 @@ _DUMP_PLUGIN = textwrap.dedent(
 )
 
 
-@pytest.fixture(scope="module")
-def collected(tmp_path_factory) -> list[dict]:
-    """Every test of the suite as pytest collects it, with its markers."""
-    work = tmp_path_factory.mktemp("marker_dump")
+def _collect_suite(work: Path, out: Path) -> list[dict]:
+    """Run ``pytest --collect-only`` once, atomically write ``out``, and return rows."""
     (work / "pyrite_marker_dump.py").write_text(_DUMP_PLUGIN)
-    out = work / "rows.json"
+    tmp_out = out.with_suffix(f".{os.getpid()}.tmp")
     env = {
         **os.environ,
         "PYTHONPATH": os.pathsep.join([str(work), os.environ.get("PYTHONPATH", "")]),
-        "PYRITE_MARKER_DUMP": str(out),
+        "PYRITE_MARKER_DUMP": str(tmp_out),
     }
     env.pop("PYTEST_ADDOPTS", None)
     proc = subprocess.run(
@@ -87,10 +90,44 @@ def collected(tmp_path_factory) -> list[dict]:
         text=True,
         timeout=600,
     )
-    assert out.exists(), proc.stdout[-3000:] + proc.stderr[-3000:]
-    rows = json.loads(out.read_text())
+    assert tmp_out.exists(), proc.stdout[-3000:] + proc.stderr[-3000:]
+    rows = json.loads(tmp_out.read_text())
     assert len(rows) > 1000, f"collected only {len(rows)} tests"
+    os.replace(tmp_out, out)
     return rows
+
+
+@pytest.fixture(scope="module")
+def collected(tmp_path_factory) -> list[dict]:
+    """Every test of the suite as pytest collects it, with its markers.
+
+    Under pytest-xdist, parametrized tests in this module are split across
+    workers. Share the collected rows across workers of the *same* pytest
+    session via xdist's shared session basetemp parent + file lock (#2509) so
+    full-repo collection runs once per session rather than once per worker.
+    """
+    basetemp = tmp_path_factory.getbasetemp()
+    if (
+        os.environ.get("PYTEST_XDIST_WORKER")
+        and fcntl is not None
+        and basetemp.name.startswith("popen-")
+    ):
+        shared = basetemp.parent / "experimental_surface_collect"
+        shared.mkdir(parents=True, exist_ok=True)
+        cached = shared / "rows.json"
+        if cached.exists():
+            return json.loads(cached.read_text())
+        with (shared / "collect.lock").open("w") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                if cached.exists():
+                    return json.loads(cached.read_text())
+                work = tmp_path_factory.mktemp("marker_dump")
+                return _collect_suite(work, cached)
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+    work = tmp_path_factory.mktemp("marker_dump")
+    return _collect_suite(work, work / "rows.json")
 
 
 # A guard that holds before the marker exists too (see verify-red's control).

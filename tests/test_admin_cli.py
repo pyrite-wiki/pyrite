@@ -1223,6 +1223,38 @@ class TestExtensionInstall:
             assert result.exit_code == 1
             assert "pyproject.toml" in result.output
 
+    def test_extension_install_missing_pyproject_refuses_with_invalid_parameter(self, admin_env):
+        """A folder with no pyproject.toml is a bad parameter, not an unknown code (#2340)."""
+        empty = admin_env["tmpdir"] / "empty-ext"
+        empty.mkdir()
+        with _patch_config(admin_env):
+            result = runner.invoke(
+                app,
+                ["extension", "install", str(empty), "--format", "json"],
+            )
+        assert result.exit_code == 1
+        data = _parse_json(result.output)
+        assert data["error_code"] == "INVALID_PARAMETER"
+        assert "pyproject.toml" in data["error"]
+
+    def test_extension_install_pip_failure_refuses_with_plugin_error(self, admin_env):
+        """A pip that fails is the plugin pipeline failing, not an unknown code (#2340)."""
+        ext_path = admin_env["tmpdir"] / "pip-fail-ext"
+        ext_path.mkdir()
+        (ext_path / "pyproject.toml").write_text(
+            '[project]\nname = "pyrite-pip-fail"\nversion = "0.1.0"\n'
+        )
+        with _patch_config(admin_env):
+            with patch("pyrite.cli.extension_commands.subprocess.run") as mock_run:
+                mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="boom")
+                result = runner.invoke(
+                    app,
+                    ["extension", "install", str(ext_path), "--format", "json"],
+                )
+        assert result.exit_code == 1
+        data = _parse_json(result.output)
+        assert data["error_code"] == "PLUGIN_ERROR"
+
 
 @pytest.mark.cli
 class TestExtensionUninstall:
@@ -1248,6 +1280,19 @@ class TestExtensionUninstall:
                     ["extension", "uninstall", "nonexistent-ext", "--force"],
                 )
                 assert result.exit_code == 1
+
+    def test_extension_uninstall_pip_failure_refuses_with_plugin_error(self, admin_env):
+        """A pip that fails is the plugin pipeline failing, not an unknown code (#2340)."""
+        with _patch_config(admin_env):
+            with patch("pyrite.cli.extension_commands.subprocess.run") as mock_run:
+                mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="No such package")
+                result = runner.invoke(
+                    app,
+                    ["extension", "uninstall", "nonexistent-ext", "--force", "--format", "json"],
+                )
+        assert result.exit_code == 1
+        data = _parse_json(result.output)
+        assert data["error_code"] == "PLUGIN_ERROR"
 
 
 # =========================================================================

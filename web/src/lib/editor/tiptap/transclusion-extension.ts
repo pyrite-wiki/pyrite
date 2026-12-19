@@ -7,13 +7,15 @@
 import { Node, mergeAttributes } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { wsClient } from '$lib/api/websocket';
+import { kbStore } from '$lib/stores/kbs.svelte';
 import { markdownToHtml } from './markdown';
 import {
-	isCircularTransclusion,
-	markTransclusionActive,
-	isDepthExceeded,
-	incrementDepth,
-	CIRCULAR_REF_MESSAGE
+	getAncestorTransclusionChain,
+	getInheritedTransclusionKb,
+	isCircularInChain,
+	isChainDepthExceeded,
+	CIRCULAR_REF_MESSAGE,
+	MAX_DEPTH_MESSAGE
 } from '$lib/editor/transclusion-utils';
 import { entryHref } from '$lib/utils/entry-href';
 
@@ -63,6 +65,7 @@ export const Transclusion = Node.create({
 		const target = node.attrs.target as string;
 		const heading = node.attrs.heading as string | null;
 		const blockId = node.attrs.blockId as string | null;
+		const kb = node.attrs.kb as string | null;
 		const options = node.attrs.options as Record<string, string | number | boolean> | null;
 		const label = heading
 			? `${target} \u00A7 ${heading}`
@@ -75,6 +78,7 @@ export const Transclusion = Node.create({
 				'data-transclusion': target,
 				'data-transclusion-heading': heading || '',
 				'data-transclusion-block': blockId || '',
+				...(kb ? { 'data-transclusion-kb': kb } : {}),
 				'data-transclusion-options': options ? JSON.stringify(options) : '',
 				class: 'transclusion-embed',
 				style:
@@ -93,61 +97,52 @@ export const Transclusion = Node.create({
 		return [
 			new Plugin({
 				key: new PluginKey('transclusion-loader'),
-				view() {
-					// Subscribe to WebSocket updates to refresh transclusions
-					const unsubscribeWs = wsClient.onEvent((event) => {
-						if (event.type !== 'entry_updated') return;
-						const embeds = document.querySelectorAll(
-							`.transclusion-embed[data-transclusion="${event.entry_id}"]`
-						);
-						embeds.forEach((embed) => {
-							const contentEl = embed.querySelector('.transclusion-content') as HTMLElement;
-							if (!contentEl) return;
-							// Reset to trigger reload on next update cycle
-							contentEl.textContent = 'Loading...';
-							delete contentEl.dataset.loaded;
-						});
-					});
+				view(editorView) {
+					let destroyed = false;
 
-					return {
-						update(view) {
-							const nodes = view.dom.querySelectorAll(
-								'.transclusion-embed .transclusion-content'
-							);
-							nodes.forEach(async (node) => {
-								const el = node.closest('[data-transclusion]') as HTMLElement;
-								if (!el) return;
-								const htmlNode = node as HTMLElement;
-								if (htmlNode.dataset.loaded || htmlNode.textContent !== 'Loading...')
-									return;
-								const target = el.dataset.transclusion;
-								if (!target) return;
+					const loadNode = async (htmlNode: HTMLElement) => {
+						const el = htmlNode.closest<HTMLElement>('[data-transclusion]');
+						if (!el) return;
+						if (htmlNode.dataset.loaded || htmlNode.textContent !== 'Loading...') return;
+						const target = el.dataset.transclusion;
+						if (!target) return;
+						const requestedKb = el.dataset.transclusionKb || getInheritedTransclusionKb(el);
+						const effectiveKb = kbStore.resolveName(requestedKb);
 
-								// Cycle detection
-								if (isCircularTransclusion(target)) {
-									htmlNode.textContent = CIRCULAR_REF_MESSAGE;
-									htmlNode.dataset.loaded = 'true';
-									return;
-								}
+						const chain = getAncestorTransclusionChain(el);
 
-								// Depth limit check
-								if (isDepthExceeded()) {
-									htmlNode.textContent = '\u26A0 Maximum transclusion depth exceeded';
-									htmlNode.dataset.loaded = 'true';
-									return;
-								}
+						// Cycle detection against enclosing transclusion ancestors
+						if (isCircularInChain(chain, target, effectiveKb)) {
+							htmlNode.textContent = CIRCULAR_REF_MESSAGE;
+							htmlNode.dataset.loaded = 'true';
+							return;
+						}
 
-								htmlNode.dataset.loaded = 'true';
-								const cleanup = markTransclusionActive(target);
-								const depthCleanup = incrementDepth();
-								try {
-									const { api } = await import('$lib/api/client');
-									const { kbStore } = await import('$lib/stores/kbs.svelte');
-									const res = await api.resolveEntry(
-										target,
-										kbStore.resolveName(el.dataset.transclusionKb || undefined)
-									);
+						// Depth limit check against enclosing transclusion ancestors
+						if (isChainDepthExceeded(chain)) {
+							htmlNode.textContent = MAX_DEPTH_MESSAGE;
+							htmlNode.dataset.loaded = 'true';
+							return;
+						}
+
+						htmlNode.dataset.loaded = 'true';
+						const loadGen = String(Number(htmlNode.dataset.loadGen || '0') + 1);
+						htmlNode.dataset.loadGen = loadGen;
+						const isStale = () =>
+							destroyed || !editorView.dom.contains(htmlNode) || htmlNode.dataset.loadGen !== loadGen;
+
+						try {
+							const { api } = await import('$lib/api/client');
+							if (isStale()) return;
+							const res = await api.resolveEntry(target, kbStore.resolveName(requestedKb));
+							if (isStale()) return;
 									if (res.resolved && res.entry) {
+										if (isCircularInChain(chain, res.entry.id, res.entry.kb_name)) {
+											htmlNode.textContent = CIRCULAR_REF_MESSAGE;
+											return;
+										}
+										el.dataset.transclusionResolvedId = res.entry.id;
+										el.dataset.transclusionResolvedKb = res.entry.kb_name;
 										// Collection transclusion: render compact entry list
 										if (res.entry.entry_type === 'collection') {
 											const collectionId = res.entry.id;
@@ -175,6 +170,7 @@ export const Transclusion = Node.create({
 
 											try {
 												const collRes = await api.getCollectionEntries(collectionId, kb, { limit });
+												if (isStale()) return;
 												htmlNode.textContent = '';
 
 												if (collRes.entries.length === 0) {
@@ -373,6 +369,7 @@ export const Transclusion = Node.create({
 												}
 												htmlNode.appendChild(footer);
 											} catch {
+												if (isStale()) return;
 												htmlNode.textContent = '\u26A0 Failed to load collection entries';
 											}
 											return;
@@ -424,20 +421,71 @@ export const Transclusion = Node.create({
 											});
 											content = entryRes.body || '';
 										}
+										if (isStale()) return;
 										const truncated = content.slice(0, 500) + (content.length > 500 ? '...' : '');
 										htmlNode.innerHTML = markdownToHtml(truncated);
+										loadPending(htmlNode);
 									} else {
+										delete el.dataset.transclusionResolvedId;
+										delete el.dataset.transclusionResolvedKb;
 										htmlNode.textContent = '\u26A0 Entry not found';
 									}
 								} catch {
+									if (isStale()) return;
 									htmlNode.textContent = '\u26A0 Failed to load';
-								} finally {
-									cleanup();
-									depthCleanup();
 								}
-							});
+					};
+
+					const loadPending = (root: ParentNode) => {
+						const nodes = root.querySelectorAll<HTMLElement>(
+							'.transclusion-embed .transclusion-content'
+						);
+						nodes.forEach((node) => {
+							void loadNode(node);
+						});
+					};
+
+					// Subscribe to WebSocket updates to refresh transclusions
+					const unsubscribeWs = wsClient.onEvent((event) => {
+						if (event.type !== 'entry_updated') return;
+						const embeds = editorView.dom.querySelectorAll<HTMLElement>(
+							'.transclusion-embed[data-transclusion]'
+						);
+						embeds.forEach((embed) => {
+							const resolvedId = embed.dataset.transclusionResolvedId;
+							const resolvedKb = embed.dataset.transclusionResolvedKb;
+							let matches: boolean;
+							if (resolvedId && resolvedKb) {
+								matches = resolvedId === event.entry_id && resolvedKb === event.kb_name;
+							} else {
+								const explicitKb = embed.dataset.transclusionKb || undefined;
+								const scopedKb = explicitKb
+									? kbStore.resolveName(explicitKb)
+									: getInheritedTransclusionKb(embed);
+								matches =
+									embed.dataset.transclusion === event.entry_id &&
+									(!scopedKb || scopedKb === event.kb_name);
+							}
+							if (!matches) return;
+							const contentEl = Array.from(embed.children).find((child) =>
+								child.classList.contains('transclusion-content')
+							) as HTMLElement | undefined;
+							if (!contentEl) return;
+							contentEl.textContent = 'Loading...';
+							delete contentEl.dataset.loaded;
+							void loadNode(contentEl);
+						});
+					});
+
+					// Load any transclusions present on initial mount
+					loadPending(editorView.dom);
+
+					return {
+						update(view) {
+							loadPending(view.dom);
 						},
 						destroy() {
+							destroyed = true;
 							unsubscribeWs();
 						}
 					};

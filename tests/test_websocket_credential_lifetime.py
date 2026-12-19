@@ -18,10 +18,12 @@ message is the marker, a revoked socket's next message is its close frame.
 """
 
 import asyncio
+import socket
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -31,10 +33,9 @@ from pyrite.server import websocket as ws_module
 from pyrite.server.api import create_app
 from pyrite.server.websocket import manager
 from pyrite.services.auth_service import AuthService
-from pyrite.services.clipper import ClipperService, ClipResult
 from pyrite.storage.database import PyriteDB
-from tests.ws_helpers import receive_json
 from tests.auth_seed import seed_and_sign_in
+from tests.ws_helpers import receive_json
 
 PUBLIC, PRIVATE = "public-kb", "private-kb"
 MARKER = {"type": "kb_synced", "entry_id": "", "kb_name": ""}
@@ -83,12 +84,29 @@ def _cookie(token):
     return {"cookie": f"pyrite_session={token}"}
 
 
+def _close_app_db(app) -> None:
+    state_db = getattr(app.state, "pyrite_db", None)
+    if state_db is not None:
+        state_db.close()
+
+
 @pytest.fixture
 def stub_clip(monkeypatch):
-    async def fake_clip(self, url, title=None):
-        return ClipResult(title=title or "Clipped", body="clipped body", source_url=url)
+    """Stub only DNS and HTTP transport at the process edge; ClipperService runs for real."""
 
-    monkeypatch.setattr(ClipperService, "clip_url", fake_clip)
+    def page(request):
+        return httpx.Response(200, html="<html><title>Clipped</title><p>clipped body</p></html>")
+
+    class _StubAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(page)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "pyrite.utils.public_destination.socket.getaddrinfo",
+        lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
+    monkeypatch.setattr("pyrite.services.clipper.httpx.AsyncClient", _StubAsyncClient)
 
 
 def _with_auth(config, fn):
@@ -123,7 +141,10 @@ def env(stub_clip):
             return users
 
         users = _with_auth(config, setup)
-        yield {"app": app, "config": config, "tokens": tokens, "users": users}
+        try:
+            yield {"app": app, "config": config, "tokens": tokens, "users": users}
+        finally:
+            _close_app_db(app)
 
 
 def _clip(client, kb, token):
@@ -205,14 +226,17 @@ class TestLogout:
         with tempfile.TemporaryDirectory() as d:
             config = _config(Path(d), max_sessions=1)
             app = create_app(config=config)
-            seed_and_sign_in(TestClient(app), "admin-user", "password123", role="admin")
-            old = _register(app, "alice")
-            with TestClient(app) as c:
-                with c.websocket_connect("/ws", headers=_cookie(old)) as ws:
-                    new = _login(app, "alice")  # evicts `old`
-                    _assert_closed(ws, c)
-                    with c.websocket_connect("/ws", headers=_cookie(new)) as fresh:
-                        _assert_open(fresh, c)
+            try:
+                seed_and_sign_in(TestClient(app), "admin-user", "password123", role="admin")
+                old = _register(app, "alice")
+                with TestClient(app) as c:
+                    with c.websocket_connect("/ws", headers=_cookie(old)) as ws:
+                        new = _login(app, "alice")  # evicts `old`
+                        _assert_closed(ws, c)
+                        with c.websocket_connect("/ws", headers=_cookie(new)) as fresh:
+                            _assert_open(fresh, c)
+            finally:
+                _close_app_db(app)
 
 
 class TestExpiry:
@@ -389,22 +413,28 @@ class TestUnaffectedSockets:
     def test_anonymous_socket_survives_a_users_logout(self, stub_clip):
         with tempfile.TemporaryDirectory() as d:
             app = create_app(config=_config(Path(d), anonymous_tier="read"))
-            admin_client = TestClient(app)
-            seed_and_sign_in(admin_client, "admin-user", "password123", role="admin")
-            token = admin_client.cookies["pyrite_session"]
-            with TestClient(app) as c, c.websocket_connect("/ws") as anon:
-                c.post("/auth/logout", headers=_cookie(token))
-                _assert_open(anon, c)
+            try:
+                admin_client = TestClient(app)
+                seed_and_sign_in(admin_client, "admin-user", "password123", role="admin")
+                token = admin_client.cookies["pyrite_session"]
+                with TestClient(app) as c, c.websocket_connect("/ws") as anon:
+                    c.post("/auth/logout", headers=_cookie(token))
+                    _assert_open(anon, c)
+            finally:
+                _close_app_db(app)
 
     def test_auth_disabled_socket_survives_a_credential_change(self, stub_clip):
         from pyrite.services import credential_events
 
         with tempfile.TemporaryDirectory() as d:
             app = create_app(config=_config(Path(d), auth=False))
-            with TestClient(app) as c, c.websocket_connect("/ws") as ws:
-                credential_events.publish(credential_events.CredentialChange(user_id=1))
-                credential_events.publish(credential_events.CredentialChange(session_hash="x"))
-                _assert_open(ws, c)
+            try:
+                with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+                    credential_events.publish(credential_events.CredentialChange(user_id=1))
+                    credential_events.publish(credential_events.CredentialChange(session_hash="x"))
+                    _assert_open(ws, c)
+            finally:
+                _close_app_db(app)
 
 
 class TestHandshakeRace:

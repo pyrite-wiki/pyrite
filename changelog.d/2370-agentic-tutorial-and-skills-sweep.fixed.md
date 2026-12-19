@@ -1,0 +1,1 @@
+Fixed stale v0.27.0 instructions and relative links in `docs/tutorials/agentic-development.md` and the `software-kb` developer skills (`project-memory-bootstrap`, `session-start`, `session-wrap`), and extended release tag-pin checks to cover the developer skills and shallow tag-clone commands (#2370).

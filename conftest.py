@@ -296,6 +296,62 @@ def _allow_testclient_host(monkeypatch):
     monkeypatch.setattr(request_guard, "LOCAL_HOSTS", request_guard.LOCAL_HOSTS | {"testserver"})
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _session_network_git_homes():
+    """The network-reach git home for the suite's own environment, built once,
+    with the real ``subprocess.run``, before any test can patch it.
+
+    Session-scoped, so it is set up ahead of every function-scoped fixture and
+    ``@patch``. `_own_network_git_homes` seeds each test's cache with it.
+    """
+    from pyrite.utils import git_hardening
+
+    saved = git_hardening._NETWORK_HOMES
+    git_hardening._NETWORK_HOMES = {}
+    try:
+        git_hardening.network_home()
+        built = dict(git_hardening._NETWORK_HOMES)
+    finally:
+        git_hardening._NETWORK_HOMES = saved
+    yield built
+    for home in built.values():
+        shutil.rmtree(home, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _own_network_git_homes(monkeypatch, _session_network_git_homes):
+    """Give each test its own cache of network-reach git homes, starting from
+    the session's correctly built one.
+
+    ``git_hardening.network_home()`` builds Pyrite's HOME for network-reach
+    git once per process, reading the account's ``user.*`` at that moment, and
+    keeps it in the module-global ``_NETWORK_HOMES``. A test that patches
+    ``subprocess.run`` with a stub failing every git command
+    (tests/test_git_error_disclosure.py), when it was the first to reach
+    network git on its xdist worker, built that home with no identity, and the
+    cache outlived its patch: every later network commit on that worker failed
+    "Author identity unknown"
+    (test_kb_export_read_scoping.py::test_admin_can_export_private_kb, PR
+    #2480's CI). Now a stub can only spoil its own test's cache.
+
+    Each test starts warm, as it did on a worker where an earlier test had
+    built the home: tests that count or inspect ``subprocess.run`` calls
+    (test_git_service.py::TestClone::test_clone_success) see only the calls
+    the code under test makes. A home a test builds for another key (its own
+    HOME or identity) is removed after it.
+    tests/test_network_git_identity_isolation.py is the canary.
+    """
+    from pyrite.utils import git_hardening
+
+    homes: dict[tuple, str] = dict(_session_network_git_homes)
+    monkeypatch.setattr(git_hardening, "_NETWORK_HOMES", homes)
+    yield
+    shared = set(_session_network_git_homes.values())
+    for home in homes.values():
+        if home not in shared:
+            shutil.rmtree(home, ignore_errors=True)
+
+
 _TEST_BCRYPT_ROUNDS = 4  # bcrypt's minimum; production uses gensalt()'s default, 12
 _cheap_dummy_hash: str | None = None
 

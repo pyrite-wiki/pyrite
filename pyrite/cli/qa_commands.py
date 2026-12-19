@@ -85,7 +85,13 @@ def qa_validate(
     if entry and not named_kb(kb_name):
         kb_name = require_entry_kb(entry, kb_name, output_format=output_format)
 
-    with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
+    # A check: a KB whose folder is gone is a `kb_unreadable` issue in its
+    # report, as before #2403, not a refusal (like `kb validate`).
+    with cli_context(kbs=(kb_name,), output_format=output_format, require_folder=False) as (
+        config,
+        db,
+        svc,
+    ):
         qa = QAService(config, db)
 
         if entry and kb_name:
@@ -178,7 +184,8 @@ def qa_duplicates(
         0.62,
         "--threshold",
         parser=_unit_interval,
-        help="Minimum score; a pair at or above it is a candidate",
+        metavar="SCORE",
+        help="Minimum score, a number from 0 to 1; a pair at or above it is a candidate",
     ),
     strip_prefix: list[str] | None = typer.Option(
         None,
@@ -641,6 +648,8 @@ def _print_rubric_line(text: str, kind: str, item: str | dict) -> None:
     checker_info = ""
     if isinstance(item, dict) and item.get("checker"):
         checker_info = f" → {item['checker']}"
+    elif isinstance(item, dict) and item.get("covered_by"):
+        checker_info = f" (covered by: {item['covered_by']})"
     console.print(markup_line('  {}  "{}"{}', tag, text, checker_info))
 
 
@@ -675,10 +684,6 @@ def qa_gaps(
     with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
         qa = QAService(config, db)
         result = qa.analyze_gaps(kb_name, threshold=threshold)
-
-        if "error" in result:
-            console.print(markup_line("[red]{}[/red]", result["error"]))
-            raise typer.Exit(1)
 
         if output_format == "json":
             typer.echo(json_mod.dumps(result, indent=2))

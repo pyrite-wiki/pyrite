@@ -25,3 +25,5 @@ How to apply:
 - Tests seed the file with what the docs teach users to write, not only with entries the implementer invented.
 - One property test covers 3: for a set of host files, load then save with no change of Pyrite's own is byte-identical, or the command refuses.
 - Reviews treat "it has our name", "it looks like ours" and "we recorded that we wrote it" as findings.
+
+*Note, 2026-12-18 (ADR-0055 decision 9):* `.kb/meta/` holds records about entries in the KB's own format, and Pyrite never consults one to decide what a file holds or who owns an entry in a host file. Property 1 stands for host files.

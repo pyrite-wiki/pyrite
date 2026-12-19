@@ -1,0 +1,9 @@
+{
+  "description": "A mapping key true: reads as a boolean: refused.",
+  "input": {
+    "yaml": "value:\n  true: yes\n"
+  },
+  "expected": {
+    "refuse": "non_string_key"
+  }
+}

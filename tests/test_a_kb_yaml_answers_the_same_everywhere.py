@@ -52,6 +52,11 @@ import socket
 import sys
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None  # type: ignore[assignment]
+
 import pytest
 
 from pyrite.config import KBConfig, load_config
@@ -432,9 +437,13 @@ def _cli_spanning():
 #: The CLI walk runs in this many fixed slices of the command list, one test
 #: case per (kind, slice): every command runs for every kind, and no case is
 #: as long as the whole walk. A kb.yaml that costs about 1.4 s to refuse on
-#: every load (``deep-flow``: the parser recurses to the limit) made one case
-#: of the whole walk take 170 s here and pass CI's 600 s per-test timeout.
-CLI_SLICES = 4
+#: every load (``deep-flow``: the parser recurses to the limit) pushed a
+#: 4-slice case to ~114 s against pytest's 120 s timeout; 8 slices (~14
+#: commands/slice) keeps every case well under the ceiling (#2509).
+CLI_SLICES = 8
+#: Slices for ``test_every_console_script_prints_the_one_message`` so xdist
+#: parallelizes the ~140 KB-accepting CLI commands across workers (#2509).
+PRINT_SLICES = 4
 
 
 def _walk_cli(world, bad, restore, part: int = 0) -> dict[str, tuple[str | None, bool]]:
@@ -484,26 +493,83 @@ def _walk_mcp(world) -> dict[str, tuple[str | None, bool]]:
 #: The control walk's answers, cached once per slice (CLI) and once per
 #: module (MCP): the control world is built the same way for every case, so
 #: its answers depend only on the slice (``part``), not on the kind (#2119,
-#: part A). The broken walk still runs per case, so a regression in how a
-#: refused kb.yaml is handled still fails the case.
+#: part A). Under pytest-xdist, answers are also shared across workers of the
+#: same pytest session via xdist's basetemp parent + file lock (#2509) so each
+#: slice's control walk runs once per session rather than once per worker. The
+#: broken walk still runs per case, so a regression in how a refused kb.yaml is
+#: handled still fails the case.
 _CONTROL_CLI: dict[int, dict[str, tuple[str | None, bool]]] = {}
 _CONTROL_MCP: dict[str, tuple[str | None, bool]] | None = None
 
 
-def _control_cli_walk(control_factory, part: int) -> dict[str, tuple[str | None, bool]]:
-    """The control side of the CLI walk, run once per slice: every case of a
-    slice shares the same control world, so the answers are the same. The
-    world is built only on the first call for a slice."""
+def _session_cache_dir(tmp_path_factory) -> Path | None:
+    """Shared session directory across xdist workers, or None when single-process."""
+    basetemp = tmp_path_factory.getbasetemp()
+    if (
+        os.environ.get("PYTEST_XDIST_WORKER")
+        and fcntl is not None
+        and basetemp.name.startswith("popen-")
+    ):
+        shared = basetemp.parent / "kb_yaml_control_cache"
+        shared.mkdir(parents=True, exist_ok=True)
+        return shared
+    return None
+
+
+def _load_or_compute_control(
+    cache_dir: Path | None,
+    key: str,
+    compute,
+) -> dict[str, tuple[str | None, bool]]:
+    """Return cached control-walk answers for ``key`` across xdist workers."""
+    if cache_dir is None or fcntl is None:
+        return compute()
+    cached = cache_dir / f"{key}.json"
+    if cached.exists():
+        raw = json.loads(cached.read_text(encoding="utf-8"))
+        return {k: (v[0], bool(v[1])) for k, v in raw.items()}
+    with (cache_dir / f"{key}.lock").open("w") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        try:
+            if cached.exists():
+                raw = json.loads(cached.read_text(encoding="utf-8"))
+                return {k: (v[0], bool(v[1])) for k, v in raw.items()}
+            result = compute()
+            tmp = cached.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(
+                json.dumps({k: [v[0], v[1]] for k, v in result.items()}),
+                encoding="utf-8",
+            )
+            os.replace(tmp, cached)
+            return result
+        finally:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+
+def _control_cli_walk(
+    control_factory, part: int, cache_dir: Path | None = None
+) -> dict[str, tuple[str | None, bool]]:
+    """The control side of the CLI walk, run once per slice per pytest session."""
     if part not in _CONTROL_CLI:
-        _CONTROL_CLI[part] = _walk_cli(control_factory(), None, restore=lambda: None, part=part)
+        _CONTROL_CLI[part] = _load_or_compute_control(
+            cache_dir,
+            f"cli_part_{part}",
+            lambda: _walk_cli(control_factory(), None, restore=lambda: None, part=part),
+        )
     return _CONTROL_CLI[part]
 
 
-def _control_mcp_walk(control_factory) -> dict[str, tuple[str | None, bool]]:
-    """The control side of the MCP walk, run once: it has no slice."""
+def _control_mcp_walk(
+    control_factory, cache_dir: Path | None = None
+) -> dict[str, tuple[str | None, bool]]:
+    """The control side of the MCP walk, run once per pytest session."""
     global _CONTROL_MCP
     if _CONTROL_MCP is None:
-        _CONTROL_MCP = _walk_mcp(control_factory())
+        _CONTROL_MCP = _load_or_compute_control(
+            cache_dir,
+            "mcp",
+            lambda: _walk_mcp(control_factory()),
+        )
     return _CONTROL_MCP
 
 
@@ -555,25 +621,27 @@ def two_worlds(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("part", range(CLI_SLICES))
 @pytest.mark.parametrize("kind", REFUSED_KINDS)
-def test_no_cli_command_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, part, two_worlds):
+def test_no_cli_command_that_spans_kbs_is_stopped_by_one_kb_yaml(
+    kind, part, two_worlds, tmp_path_factory
+):
     """Every CLI command that spans the KBs answers with one KB's kb.yaml
     refused as it answers with that kb.yaml good: the control run is the
     expected side. One slice of the command list per case (``CLI_SLICES``)."""
     control_factory, broken_world, bad = two_worlds
     _make(kind, bad)
-    control = _control_cli_walk(control_factory, part)
+    control = _control_cli_walk(control_factory, part, _session_cache_dir(tmp_path_factory))
     broken = _walk_cli(broken_world, bad, restore=lambda: None, part=part)
-    assert len(control) > 20, sorted(control)  # the slice found its commands
+    assert len(control) >= 10, sorted(control)  # the slice found its commands
     assert _differences(control, broken) == []
     assert _rows(broken_world, "bad") == ["only-in-bad"]
 
 
 @pytest.mark.parametrize("kind", REFUSED_KINDS)
-def test_no_mcp_tool_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, two_worlds):
+def test_no_mcp_tool_that_spans_kbs_is_stopped_by_one_kb_yaml(kind, two_worlds, tmp_path_factory):
     """The same for every MCP tool that does not require ``kb_name``."""
     control_factory, broken_world, bad = two_worlds
     _make(kind, bad)
-    control = _control_mcp_walk(control_factory)
+    control = _control_mcp_walk(control_factory, _session_cache_dir(tmp_path_factory))
     broken = _walk_mcp(broken_world)
     assert len(control) > 50, sorted(control)
     assert _differences(control, broken) == []
@@ -621,16 +689,22 @@ def test_list_edge_types_names_the_kb_and_lists_the_others(one_broken):
 # -- Every print site shows the one message --------------------------------------
 
 
-def test_every_console_script_prints_the_one_message(one_broken):
+@pytest.mark.parametrize("part", range(PRINT_SLICES))
+def test_every_console_script_prints_the_one_message(part, one_broken):
     """Every command of pyrite, pyrite-read and pyrite-admin that names the
     broken KB (``-k bad`` or a KB argument): a ``KB_CONFIG_INVALID`` it prints
-    carries the fixed message, never the file's path or the parser's words."""
+    carries the fixed message, never the file's path or the parser's words.
+    Sliced across ``PRINT_SLICES`` so xdist parallelizes the walk (#2509)."""
     world, bad = one_broken
+    commands = sorted(
+        ((root, path, cmd) for root, path, cmd in _cli_leaves() if any(_kb_params(cmd))),
+        key=lambda c: (c[0], c[1]),
+    )
+    if part == 0:
+        all_names = {" ".join((root, *path)) for root, path, _ in commands}
+        assert {"pyrite-read get", "pyrite get"} <= all_names, all_names
     walked, wrong = [], []
-    for root, path, cmd in _cli_leaves():
-        option, argument = _kb_params(cmd)
-        if not option and not argument:
-            continue
+    for root, path, cmd in commands[part::PRINT_SLICES]:
         result = _run(world, bad, root, path, _args(cmd, kb="bad"))
         walked.append(" ".join((root, *path)))
         out = result.output
@@ -642,7 +716,7 @@ def test_every_console_script_prints_the_one_message(one_broken):
             continue
         if not message.startswith(FIXED_MESSAGE) or str(bad) in message:
             wrong.append((" ".join((root, *path)), message[:120]))
-    assert {"pyrite-read get", "pyrite get"} <= set(walked), walked
+    assert len(walked) >= 20, walked
     assert wrong == [], wrong
 
 

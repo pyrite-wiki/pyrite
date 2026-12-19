@@ -1,0 +1,1 @@
+- `extract_blocks()` now extracts inline `^block-id` markers on paragraphs and lists, and no longer turns an indented standalone marker such as `  ^orphan-id` into an empty-content block (#2525).

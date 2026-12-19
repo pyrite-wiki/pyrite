@@ -485,6 +485,15 @@ def _get_git_changed_md_files(kbs: list | None = None) -> list[Path]:
         return []
 
 
+def _kb_for_files(md_files: list[Path], kbs) -> Any:
+    """Return the first KB whose folder contains any of ``md_files``."""
+    for kb in kbs:
+        kb_root = kb.path.resolve()
+        if any(f.resolve().is_relative_to(kb_root) for f in md_files):
+            return kb
+    return None
+
+
 @schema_app.command("validate")
 def schema_validate(
     files: list[Path] = typer.Argument(None, help="Files or directories to validate"),
@@ -518,28 +527,19 @@ def schema_validate(
         md_files = _collect_md_files([kb_config.path])
         schema = kb_config.kb_schema
     elif changed:
+        config = get_config_with_registered_kbs(config, name=None)
         md_files = _get_git_changed_md_files(config.all_kbs())
-        # Try to find a schema from the first file's KB
         if md_files:
-            for kb in config.all_kbs():
-                try:
-                    for f in md_files:
-                        f.resolve().relative_to(kb.path.resolve())
-                        schema = kb.kb_schema
-                        break
-                except ValueError:
-                    continue
+            matched_kb = _kb_for_files(md_files, config.all_kbs())
+            schema = matched_kb.kb_schema if matched_kb else None
     elif files:
         md_files = _collect_md_files(files)
-        # Try to detect KB for schema
-        for kb in config.all_kbs():
-            try:
-                for f in md_files:
-                    f.resolve().relative_to(kb.path.resolve())
-                    schema = kb.kb_schema
-                    break
-            except ValueError:
-                continue
+        if md_files:
+            matched_kb = _kb_for_files(md_files, config.all_kbs())
+            if matched_kb is None:
+                config = get_config_with_registered_kbs(config, name=None)
+                matched_kb = _kb_for_files(md_files, config.all_kbs())
+            schema = matched_kb.kb_schema if matched_kb else None
     else:
         console.print("[yellow]Specify files, --kb, or --changed[/yellow]")
         raise typer.Exit(1)
@@ -591,6 +591,22 @@ def schema_validate(
                     "check": "schema_field_aliases",
                     "message": w["message"],
                     "severity": "warning",
+                }
+            )
+
+    # Schema-level: `meta_fields` declarations (#2568, ADR-0055 3a): a refused
+    # one (never-meta key, off a split list, an index) is an error, ignored
+    # everywhere else; `defaults` is a warning (defined from 0.28).
+    if schema:
+        from ..schema.meta_fields import meta_fields_findings
+
+        for w in meta_fields_findings(schema):
+            all_errors.append(
+                {
+                    "file": w["where"],
+                    "check": "schema_meta_fields",
+                    "message": w["message"],
+                    "severity": w["severity"],
                 }
             )
 

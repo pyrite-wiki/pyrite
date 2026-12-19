@@ -459,10 +459,6 @@ RESTORE: dict[Site, Entry] = {
         {"rollback": 1},
         "transaction rollback",
     ),
-    ("pyrite/storage/migrations.py", "MigrationManager._apply_migration"): (
-        {"rollback": 1},
-        "transaction rollback",
-    ),
     ("pyrite/storage/user_ops.py", "UserOpsMixin.insert_new_repo"): (
         {"rollback": 1},
         "transaction rollback of the insert-only claim",
@@ -554,7 +550,7 @@ LISTS = {
 SIZES = {
     "UNDO_LOG": 1,
     "NOT_YET": 7,
-    "RESTORE": 14,
+    "RESTORE": 13,
     "SCRATCH": 8,
     "IS_A_DELETE": 3,
     "NOT_STATE": 1,

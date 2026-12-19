@@ -76,7 +76,10 @@ pip constraints on the spot, so two runs a day apart test the same code. Nothing
 derived is committed (it would go stale when Dependabot bumps `uv.lock`). The
 install verb is still `uv pip install -e`; `uv sync` is not used, so the
 extensions (separate packages with no dependencies of their own) and `--system`
-installs work as before. Without `uv` on your PATH, `setup-checkout.sh` puts a
+installs work as before. CI's Linux jobs (every workflow that installs `.[all]` except the deliberately unlocked canary) also set `UV_TORCH_BACKEND=cpu`
+(#2420): torch comes from the PyTorch CPU index at the version the lock pins,
+without the CUDA packages, since no runner has a GPU; `pyproject.toml`, the
+lock and your own installs are unchanged. Without `uv` on your PATH, `setup-checkout.sh` puts a
 private `uv` in the venv with pip and carries on. `pyproject.toml` keeps its
 ranges, they are the contract with people who `pip install pyrite`, and the
 published wheel does not read the lock.
@@ -313,7 +316,7 @@ has built up by that point (which directory the shell is in, which KBs and
 names already exist); otherwise say that the section starts fresh and have it
 do the `cd` or use a new name itself.
 
-Six things to know about an executable page:
+Nine things to know about an executable page:
 
 1. The runner does not compare a page's shown output with what the command
    prints. It checks only what the markers name (the words in `expect-text`,
@@ -341,6 +344,15 @@ Six things to know about an executable page:
    checks output asserts text only the real output carries.
 6. Example or fixture records (ADRs, decisions) cite only rationale that is
    actually recorded; anything else goes under "Open questions".
+7. An output block with no `expect-text` is still checked by the reviewer: derive its
+   counts and lines from the page's state at that step (the fixtures and the
+   steps above it), never write them by hand.
+8. A PR that changes how the runner matches (`scripts/run_tutorial.py`) runs every
+   executable page and fixes the mismatches a stricter matcher reveals; `smoke` is
+   advisory on PRs, so a green `gate` does not show them.
+9. A command that spends money (an agent loop) passes an explicit budget. A cron
+   example sets `PATH` and uses a lock that exists on macOS (the `flock` command does
+   not ship there).
 
 Use `-n 2`, not `-n auto`, on a laptop: `-n auto` starts a worker per core,
 each with its own databases and temp trees, and several worktrees doing that
@@ -481,9 +493,10 @@ carries `Ratchet-raise: <list> <reason>`; the CI step
 `scripts/check_ratchets_only_shrink.py --range` refuses the pull request
 otherwise. The lists it guards are the `REGISTRY` in that script: every
 shrink-only allowlist, baseline and not-yet-migrated list in `tests/`, and the
-two text baselines (`tests/failure_shapes_baseline.txt` and
+text baselines (`tests/failure_shapes_baseline.txt` and
 `tests/production_wiring_baseline.txt`, where a line's count may fall but not
-rise, and a new line is a new row). Name a list in the trailer by its name
+rise, and a new line is a new row; and `conformance/known-gaps/pyrite.txt`,
+whose lines carry no count, so a new line is a new row). Name a list in the trailer by its name
 (`NOT_YET`), or as `<path>:<name>` when several files share it (`ALLOWLIST`,
 `BASELINE`); the failure message prints the exact line to use. A dict's rows are
 its keys, so keys must be literals, and values may be named reasons. A dict
@@ -595,6 +608,30 @@ state, a fixed wall-clock timeout, an unclosed database), not a reason to run
 serially — `tests/test_task_claim_concurrency.py` shows the pattern for
 process-spawning tests.
 
+**Two state machines walk the surfaces for you.** `tests/test_storage_invariants.py`
+(entries: create, update, rename, delete, index runs, hand edits) and
+`tests/test_task_claim_machine.py` (claim, start, finish, park, reset by
+several holders) are Hypothesis `RuleBasedStateMachine`s: each rule performs
+its operation through the service, the CLI, REST or MCP *where that surface has
+a route* (the adapter is `tests/_machine_surfaces.py`), and the invariants (the
+file decides, the index row matches the file, one holder at a time) are checked
+after every step. The gaps: rename and the index runs (sync, build, reindex)
+are service or CLI only; park and unpark have no REST route; reset has neither
+a REST route nor an MCP tool. A new write path is a rule with its own
+per-surface call tuple; a new surface is a new branch in the adapter.
+
+PRs run a pinned seed and a few examples (15 storage, 10 claims). The claims
+machine does **not gate PRs**: `tests/test_task_*.py` is mapped to the
+experimental tasks surface (`tests/experimental_surface.py`), so it runs in the
+`experimental` job, not the gating shards; the weekly run covers it either way.
+The weekly `.github/workflows/state-machines-weekly.yml` runs about 5,000 on a
+fresh seed and opens an issue with the shrunk sequence. Replay one with the
+weekly run's example count, or the replay will not reach the sequence:
+`PYRITE_INVARIANT_EXAMPLES=2500` (storage) or `PYRITE_CLAIM_MACHINE_EXAMPLES=2500`
+(claims), then `PYRITE_MACHINE_SEED=<seed> PYRITE_INVARIANT_SHRINK=1 pytest <test> -p no:randomly --timeout=5000`
+(the default 120 s timeout kills a deep run). A known violation is pinned as a
+strict xfail tied to its issue.
+
 **The runner itself is pinned.** `pytest`, `pytest-cov` and `pytest-xdist`
 are exact `==` pins in the `dev` extra (#128) — not a floor like the rest of
 the project's dependencies — so every worktree venv and every CI leg run the
@@ -645,6 +682,20 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
 - Use pytest fixtures for common setup (`tmp_kb`, isolated plugin registry);
   close any `PyriteDB` you open
 - Use `in` not `len` for registry assertions (see [testing standards](kb/standards/testing-standards.md))
+- Assert the exact shape a read returns. A test that accepts either of two shapes
+  (`a or b`) passes when the code drifts to the other one.
+- A pinned test that fails after your change: first ask whether the change widened
+  behaviour. Special-casing the test so it passes is rewriting it.
+- A `test:` change whose new tests pass on `dev` (the bug was in a test, or they
+  guard behaviour that already holds) says so in the PR body and says what each
+  guards; don't call them reproductions.
+- A new guard test that passes on `dev` is a control to `verify-red`, which cannot
+  show it red. Do a hand mutation check: remove the guard, show the test fail, and
+  paste that output in the PR body.
+- A timing claim in a code comment or PR body cites the CI run id it came from.
+- If you isolate a test (a subprocess, a fresh registry, a reset) to get past state another
+  test leaked, file an issue for the leak and name it in the PR body. The isolation hides the
+  leak from everyone else; the issue is how it gets fixed.
 
 ### Guards
 
@@ -683,7 +734,7 @@ add its path (or node-id pattern for a mixed file) to the right `PinKind` in
 
 ### Regenerating goldens
 
-Characterization goldens (`tests/characterization/goldens/`) pin the response contracts for REST, MCP, and error bodies across all principals. Gating tests compare against these files; they are never regenerated in CI.
+Characterization goldens (`tests/characterization/goldens/`) pin the response contracts for REST, MCP, and error bodies across all principals, and every CLI command's options and usage-error answer (`cli.json`, recorded by one walk in `tests/characterization/cli_calls.py`; `cli_scenarios.json` adds, for a first ten commands, the answer when it succeeds, the KB or entry is not found, or the KB directory is gone). Gating tests compare against these files; they are never regenerated in CI. A test of a property of every CLI command reads `cli.json` (`load_cli_golden()`) instead of walking the command tree again.
 
 A migration PR may not change a golden (ADR-0037). When an intentional behavior change updates responses:
 
@@ -702,10 +753,36 @@ A public-interface change touches more than the code. When you change an MCP arg
 - the tool's description and input schema in `pyrite/server/tool_schemas.py`, so an agent reading the tool list sees the new argument;
 - the same option on the other surfaces (CLI, REST, MCP), or say in the PR why one surface differs;
 - a range, choice set, format, length or item count on the argument: declare it once as an `Arg` in `pyrite/arguments.py` (a per-surface value goes in the same entry, with `why`) and splat its adapter on each surface; `tests/test_argument_bounds_have_one_source.py` refuses a bound written on a surface (see `kb/maps/surfaces-and-output-contracts.md`, "Bounded arguments");
-- `docs/json-contracts.md`, when the change adds an error code or changes a response shape;
+- `docs/json-contracts.md`, when the change adds an error code or changes a response shape (a code cell holds the code only; prose goes in the description column);
+- the prose that describes a REST route, when its status code or who may call it changes:
+  `docs/json-contracts.md` and `docs/web-ui.md`, not only the goldens;
+- the pins of a guard that lists reachable routes: tightening access on a route removes its
+  pin from `OUT_OF_GRANT_REACHED` (`tests/test_no_kb_text_without_a_read_grant.py`) in the
+  same PR. A stale pin there can fail only in the merge queue's interpreter, after PR CI
+  was green;
+- every other place the step is described, including the "MCP equivalent" lines in the
+  skills (`.claude/skills/`, `extensions/*/skills/`): when a CLI step changes shape, its
+  MCP line changes with it. When a claim on a page changes, grep that page and `docs/` for
+  the old wording, and fix the second place a review finding quotes as well as the first;
 - the goldens above, then read `git diff tests/characterization/goldens/`;
-- a `changelog.d/` fragment that names the new option;
+- for a check added to or changed in `scripts/pr-preflight`: its docstring, the "Before a push"
+  row in "Running the tests" and the pyrite-dev skill's push step, which list its checks;
+- a `changelog.d/` fragment that names the new option, and names any error code exactly as the JSON emits it (`STORAGE_BUSY` is not a code because a class is called `StorageBusyError`). A fix round that widens a contract updates the fragment with the docs;
 - `docs/configuration.md`, "Fixed bounds on untrusted input", when the change adds a parser or a size bound on untrusted input: add a row there, and say so in the changelog fragment.
+
+The format conformance suite's manifests (`conformance/expected/`), its lists
+(`conformance/meta-lists.json`) and its vectors (`conformance/meta/hash/`) are
+goldens too, but nothing regenerates them: they are written by hand from
+ADR-0055, and a test may not compute them from the code it checks. A manifest
+changes only with a change to the format, what any tool reads or writes on
+disk, and then in the same pull request as that change (ADR-0055 8.8); a list
+changes only with an amendment to ADR-0055, in the pull request that makes it.
+When Pyrite stops failing a case, delete its line from
+`conformance/known-gaps/pyrite.txt` (the runner fails while it is there); never
+edit a manifest to match Pyrite. The `format-conformance` CI job runs
+`python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0`
+on every pull request, and `gate` needs it, so a failing case blocks the merge;
+`conformance/ADAPTER.md` is the interface.
 
 Run the regenerate serially without `-n`. `golden_io.py` refuses regeneration under pytest-xdist because each worker records only the goldens its own tests observed (#712, fixed by #1225). The per-principal file lock does not make parallel regeneration supported. Review `git diff tests/characterization/goldens/` carefully before committing.
 
@@ -717,7 +794,7 @@ A CLI flag, MCP argument, REST field, error code or command that users and agent
 2. **The release that removes.** Only a release after one that shipped the warning may remove the option. Remove it everywhere at once: the code, the docs row, every test that pins it, and any instruction that names it (`AGENTS.md`, the skills). Grep the whole repo for the old name, then run the full suite.
 3. **Before you push either release's change,** grep the whole repo (`docs/`, `kb/`, `README*`, `AGENTS.md`, `extensions/*/README*`, and the skills under `.claude/`) for the old command or option name and for the release number the deprecation named, and update or date every mention.
 
-Whether to remove a public option at all is the maintainer's decision. An issue that lists removals asks you to carry out decisions already made; if one has no recorded decision, ask on the issue first.
+Whether to remove a public option at all is the maintainer's decision. An issue that lists removals asks you to carry out decisions already made; if one has no recorded decision, ask on the issue first. The removal release is the one the decision names; never take it from a nearby deprecation window.
 
 ## Branches, hooks and pull requests
 
@@ -788,6 +865,8 @@ real failure your change caused, even in a test you did not touch. A failure in
 a test your change touches is a real failure: fix it. File an issue for a flaky
 test only if it fails that way again.
 
+**Before you open a PR**, check it against [REVIEW.md](REVIEW.md): the rules every review applies. `/code-review` in Claude Code reads it, so you can run the same review on your branch first.
+
 **Claiming an issue:** before you spend more than an hour on an issue, say so
 on the issue: two or three lines on how you'll fix it and what test proves
 it. A draft PR with that in the body is even better — we'll steer you there
@@ -799,13 +878,21 @@ test per command").
 An issue assigned to a maintainer is not open for contributors; pick one
 labelled `help wanted` or `good first issue`.
 
+An issue you file yourself and start coding minutes later has no groom, so
+nobody has written what done means. Before you code, write it in the issue:
+the property the fix guarantees and the test that proves it. That is the bar
+the review measures against.
+
+**Three open PRs until your first merge.** Until you have a merged PR here, please keep at most three pull requests open at a time. Get one through review first, then open more; each review teaches you what the next one needs. A fourth gets a pointer back here instead of a review until one of the others lands or closes.
+
 A claim with no PR after 5 days lapses. Two people on one issue is fine — the
 first PR that meets the acceptance criteria merges, and we credit the other
 in the changelog entry for the change.
 
-Before you start on an issue, search its open pull requests
-(`gh pr list --state open --search "<issue number>"`); if one exists, review
-it, extend it or comment there instead of opening another.
+Before you claim an issue, and again before you open a PR, search its open
+pull requests (`gh pr list --state open --search "<issue number>"`); if one
+exists, review it, extend it or comment there instead of opening another. A
+claim posted after a PR already exists makes a duplicate.
 
 A placeholder commit or file is not a claim, and we don't merge placeholders.
 
@@ -823,13 +910,22 @@ and "it's in a local commit" has cost a round trip more than once.
 3. Push; the pre-push hook runs the bounded set — core, pins, and changed tests (PR CI runs the suite minus untouched wide walks, and the merge queue runs the full suite; `--affected` runs import-affected tests locally)
 4. Open the PR against `dev` and fill in the template (`Fixes #N` for bugs).
    Open it as a **draft** right after your first push so CI starts; mark it
-   ready when you think it is done. From a fork, name the upstream:
+   ready when you think it is done. In the body, name any open PR that edits
+   the same files, so the reviewer can order the two. For a bug that is a pattern
+   (a null default, a parse), grep for the pattern and list the other sites in the
+   body, each fixed or out of scope. From a fork, name the upstream:
    `gh pr create --repo pyrite-wiki/pyrite --base dev --draft`. Review and
    merge are the maintainer's; you do not arm auto-merge. See "From a fork"
    below.
-5. Expect a first response **within 72 hours**. If you have heard nothing
+5. A PR open for days falls behind `dev`: merge `dev` into it before you ask
+   for another review. A guard added on `dev` after your base fails only once
+   the two are merged, so a green branch can still go red in the queue.
+6. Expect a first response **within 72 hours**. If you have heard nothing
    after that, comment on the PR — it is a lapse, not a verdict, and saying
    so is doing us a favour.
+7. Answer every review note, a non-blocking one too ("deferred, filed #N" is an
+   answer). When you point at other work, give its number and say whether it has
+   merged.
 
 **From a fork:** `scripts/new-worktree.sh`, `scripts/test-affected` and
 `scripts/verify-red.sh` all read `origin/dev`, so `origin` must be the upstream
@@ -1029,3 +1125,35 @@ Review and include the resulting `.mypy-baseline.json` in the release PR.
 A crash or any per-file rise refuses the update: fix those errors instead of
 using `--allow-increase`. Normal PR/push runs still compare with their actual
 base commit, so refreshing this fallback never hides a regression in a PR.
+
+### Hallway check of the flagship tutorial before each release
+
+`scripts/release.py` runs the deterministic blocks of
+`docs/tutorials/a-wiki-in-20-minutes.md`, but cannot exercise the agent prompts.
+Run the manual hallway check:
+
+- **When:** before each minor release, and on weekly patch trains (such as
+  `0.27.1`, `0.27.2`) whenever `docs/tutorials/a-wiki-in-20-minutes.md` or the
+  research skills under `.claude/skills/kb-research-worker/` and
+  `.claude/skills/kb-research-conductor/` changed since the last record.
+- **Starting state:** a fresh working folder (`wiki-tutorial/`), a fresh Python
+  3.11+ virtual environment installed with the page's own `pip install` line,
+  and an isolated `HOME` (plus `PYRITE_CONFIG_DIR` and `PYRITE_DATA_DIR`),
+  following the page literally from top to bottom.
+- **Agent prompts:** name the coding agent and model used, and paste the page's
+  own `text` prompt blocks in order without hand-tuning them.
+- **Record:** copy `feedback/TEMPLATE-hallway-flagship-tutorial.md` to
+  `feedback/YYYY-MM-DD-hallway-flagship-tutorial-<version>.md`, fill in wall
+  time, attention time, matched/differed, agent tokens/cost, permission prompts,
+  entries written, bounded-loop stats, a redacted transcript summary, and
+  one-line candidate issues for each friction. Commit the record in its own
+  commit (per `feedback/README.md`).
+- **Update the page:** update the **How long it takes** paragraph on
+  `docs/tutorials/a-wiki-in-20-minutes.md` with the measured wall times and cite
+  the new record by date (keep the tutorial page agent-neutral; leave model and
+  token details in the `feedback/` record).
+
+`scripts/release.py --dry-run` checks whether the latest commit touching the
+page or research skills is an ancestor of (or the same commit as) the latest
+dated `feedback/YYYY-MM-DD-hallway-flagship-tutorial*.md` record, and prints a
+reminder (never a gate) when the record is missing, unknown, or stale.

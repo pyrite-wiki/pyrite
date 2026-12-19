@@ -11,7 +11,26 @@ links:
   - target: "adr-0014"
     relation: "refines"
     note: "Concrete implementation of ADR-0014's abstract protocol vision"
+  - target: "adr-0045"
+    relation: "amended_by"
+    kb: pyrite
+    note: "ADR-0045 decision 5 (maintainer, 2026-10-02): where this ADR and ADR-0014 differ, ADR-0014 governs"
 ---
+
+> **Amended by ADR-0045; [[adr-0014]] governs where the two differ (note
+> proposed 2026-12-03).** This ADR "refines" [[adr-0014]] but contradicts it in
+> two places. (1) ADR-0014 decides "structural, not nominal ... no inheritance
+> or explicit declaration needed"; this ADR composes the protocols by
+> inheriting dataclass mixins, and `check_protocol_satisfaction` tries that
+> nominal tier first. (2) ADR-0014 makes the schema the implementation; this
+> ADR puts serialisation on each mixin (`_<protocol>_to_frontmatter`). ADR-0045
+> (accepted 2026-10-03) settled both: decision 5 (maintainer, 2026-10-02,
+> question 1) makes satisfaction structural and checked against the schema,
+> with the mixins kept as in-Python conveniences; decision 6 says no mixin's
+> `_x_to_frontmatter` decides a byte of an existing file. What stands here:
+> the six mixins as conveniences (`Parentable` was added after this ADR), the
+> promoted indexed columns, `importance` on the base entry, and `protocols:` on
+> a `kb.yaml` type.
 
 # ADR-0017: Entry Protocol Mixins
 

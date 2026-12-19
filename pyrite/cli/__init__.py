@@ -30,10 +30,7 @@ from ..config import (
     unauthenticated_bind_warning,
 )
 from ..exceptions import (
-    EntryNotFoundError,
-    KBNotFoundError,
     PyriteError,
-    ValidationError,
 )
 from ..logging import configure_entry_point_logging
 from ..utils.errors import PyriteCLIGroup, cli_error, exit_unless_whole
@@ -213,18 +210,17 @@ def _get_svc():
 
 
 def _cli_err(exc: Exception, fmt: str = "rich") -> None:
-    """Map a caught PyriteError to the right machine code and emit via cli_error.
+    """Emit a caught exception's own code, in the CLI's spelling, and exit.
 
-    Always raises typer.Exit(1).
+    Always raises typer.Exit(1). The lookup is `cli_error_code`, the one
+    table the CLI's refusal helpers read; the `isinstance` chain that used to
+    live here answered a generic `ERROR` for every class it did not name, so
+    `import` into a read-only KB answered `ERROR` instead of `KB_READ_ONLY`
+    (#2239).
     """
-    code = "ERROR"
-    if isinstance(exc, EntryNotFoundError):
-        code = "NOT_FOUND"
-    elif isinstance(exc, KBNotFoundError):
-        code = "KB_NOT_FOUND"
-    elif isinstance(exc, ValidationError):
-        code = "VALIDATION_FAILED"
-    cli_error(str(exc), fmt, error_code=code)
+    from ..utils.errors import cli_error_code
+
+    cli_error(str(exc), fmt, error_code=cli_error_code(exc))
 
 
 # Register sub-apps
@@ -330,6 +326,8 @@ def ci_command(
 
     config = load_config()
 
+    err_format = "rich" if output_format == "text" else output_format
+
     # A tier that cannot run is refused before anything else, even with no
     # KB to validate: `ci` never says "pass" for a tier that did not run (#795).
     llm_service = LLMService(config.settings) if tier >= 2 else None
@@ -338,7 +336,7 @@ def ci_command(
             tier, llm_available=lambda: bool(llm_service and llm_service.status()["configured"])
         )
     except PyriteError as exc:
-        cli_error_from(exc, output_format)
+        cli_error_from(exc, err_format)
     # Resolve KBs as the other commands do, DB-registered ones merged, so a
     # named KB's checks (schema, files, rubric) read its real config. A KB
     # that resolves to nothing is refused: the index alone cannot run them,
@@ -347,7 +345,7 @@ def ci_command(
     try:
         # The one resolver (#952, #924): an unknown name or a shortname is
         # KB_NOT_FOUND with its hint, the same as every other command.
-        require_kb(config, kb, db=db, output_format=output_format)
+        require_kb(config, kb, db=db, output_format=err_format)
 
         # `config.knowledge_bases` is config.yaml only; `all_kbs()` adds the
         # `kb add` ones, the set `validate_all` sweeps. Zero KBs read is not a
@@ -358,7 +356,7 @@ def ci_command(
                     "no KBs configured or registered, nothing was validated "
                     "(add one with `pyrite kb add`)"
                 ),
-                "rich" if output_format == "text" else output_format,
+                err_format,
                 error_code="NO_KBS_TO_VALIDATE",
             )
 
@@ -678,15 +676,30 @@ def repo_add(
     config.add_repo(repo)
 
     if discover and path.exists():
+        from ..exceptions import InvalidKBNameError
+        from ..services.kb_names import refuse_non_plain_kb_name
+
         discovered = auto_discover_kbs([path])
+        refused: list[tuple[str, str]] = []
         for kb in discovered:
-            if not config.get_kb(kb.name):
-                kb.repo = repo_name
-                kb.repo_subpath = str(kb.path.relative_to(path))
-                config.add_kb(kb)
-                console.print(
-                    markup_line("  [green]Discovered KB:[/green] {} ({})", kb.name, kb.kb_type)
-                )
+            if config.get_kb(kb.name):
+                continue
+            try:
+                refuse_non_plain_kb_name(kb.name)
+            except InvalidKBNameError as exc:
+                # A discovered kb.yaml can name a KB the rest of Pyrite
+                # refuses; the repository is still added, and the run carries
+                # on with the KBs it can register.
+                refused.append((kb.name, str(exc)))
+                continue
+            kb.repo = repo_name
+            kb.repo_subpath = str(kb.path.relative_to(path))
+            config.add_kb(kb)
+            console.print(
+                markup_line("  [green]Discovered KB:[/green] {} ({})", kb.name, kb.kb_type)
+            )
+        for kb_name, reason in refused:
+            emit(f"KB '{kb_name}' was not registered: {reason}", err=True)
 
     save_config(config)
     console.print(markup_line("[green]Added repository:[/green] {}", repo_name))
@@ -1019,7 +1032,8 @@ def import_entries(
             r.get("error", "unknown error"),
         )
 
-    with cli_context(kbs=(kb_name,), output_format=fmt) as (config, db, svc):
+    # `--format` (`fmt`) is the input file format, not an output format (#2483).
+    with cli_context(kbs=(kb_name,), output_format="rich") as (config, db, svc):
         try:
             results = svc.bulk_create_entries(
                 kb_name,

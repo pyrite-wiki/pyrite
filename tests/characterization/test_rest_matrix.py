@@ -64,7 +64,7 @@ from tests.characterization.world import MISSING, NO_DEFAULT_ROLE, PRIVATE, READ
 GOLDEN_NAME = "rest"
 KB_STATES = (READABLE, PRIVATE, MISSING, NO_DEFAULT_ROLE)
 PINNED_REST_OPERATION_COUNT = (
-    76  # 75 until #1745 added POST /api/tasks/{task_id}/finish; 74 until #1685
+    77  # 76 until GET /api/index/embed-status moved to authorize(KB_READ, AnyKB); 75 until #1745
 )
 
 

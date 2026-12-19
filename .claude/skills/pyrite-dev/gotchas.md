@@ -19,7 +19,7 @@ class MyPlugin:
         return {"after_save": [self._after_save]}
 
     def _after_save(self, entry, context):
-        self._ctx.db.execute_sql("UPDATE ...")  # Works
+        self._ctx.db.execute_write_sql("UPDATE ...")  # Works (commits DML)
 ```
 
 **Gotcha:** Hooks defined as standalone functions (not methods) still don't have DB access. Always use instance methods that can reach the plugin's stored context.
@@ -209,7 +209,9 @@ A create stores the type named by the caller; nothing is mapped by subclassing. 
 
 ## A new CLI option: the tests that walk every command
 
-When adding or modifying a CLI command or option, several tests walk every registered command and option across Pyrite and all installed extensions. The tests that import `tests/outcome_walk.py` or walk the command registry include:
+When adding or modifying a CLI command or option, regenerate the CLI characterization golden and read its diff: `PYRITE_CHARACTERIZATION_REGENERATE=1 .venv/bin/pytest tests/characterization/test_cli_matrix.py` (serial), then `git diff tests/characterization/goldens/cli.json`. It records every command's options, ranges and usage-error answer in one walk; `tests/test_cli_usage_error_plain.py` reads it instead of walking.
+
+Several tests still walk every registered command and option across Pyrite and all installed extensions themselves, until each migrates to the golden. The tests that import `tests/outcome_walk.py` or walk the command registry include:
 - `tests/test_a_kb_yaml_answers_the_same_everywhere.py`
 - `tests/test_a_kb_yaml_that_does_not_load.py`
 - `tests/test_cli_format_refuses_unknown.py`
@@ -255,12 +257,12 @@ The `build_entry()` factory in `factory.py` introspects the resolved entry class
 # This will NOT see uncommitted ORM writes:
 db._raw_conn.execute("SELECT * FROM entry WHERE id = ?", (entry_id,))
 
-# This WILL see ORM writes (goes through session):
-db.execute_sql("SELECT * FROM entry WHERE id = ?", (entry_id,))
+# This WILL see ORM writes (goes through session; uses SQLAlchemy named :param dict):
+db.execute_sql("SELECT * FROM entry WHERE id = :id", {"id": entry_id})
 ```
 
 **Rules:**
-- Use `db.execute_sql()` for reads that need to see ORM writes
+- Use `db.execute_sql(sql, {"param": value})` for reads that need to see ORM writes, and `db.execute_write_sql(sql, {"param": value})` for committed writes
 - `db.conn` property returns `_raw_conn` — treat it as deprecated
 - In tests, if you must use `_raw_conn`, ensure prior ORM operations are committed first
 

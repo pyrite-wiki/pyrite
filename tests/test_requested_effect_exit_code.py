@@ -1145,6 +1145,7 @@ READ_ONLY = [
     "pyrite sw epics",
     "pyrite sw log",
     "pyrite sw milestones",
+    "pyrite sw relations",
     "pyrite sw review-queue",
     "pyrite sw standards",
     "pyrite sw validations",
@@ -1158,6 +1159,7 @@ READ_ONLY = [
     "pyrite zettel inbox",
     "pyrite zettel maturity",
     "pyrite zettel orphans",
+    "pyrite-admin api-key create",
     "pyrite-admin auth whoami",
     "pyrite-admin config show",
     "pyrite-admin index stats",
@@ -1621,6 +1623,18 @@ EXIT_CALLS = {
 # PRINTS: a printed failure (red text, "failed", "Error") with no exit after it in its block,
 #         which is how a failure inside a result dict hides from the first scan.
 HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
+    ("pyrite/admin_cli.py", "kb_discover"): (
+        "safe",
+        "a refused name is reported per row and the run registers the rest (#2244)",
+    ),
+    ("pyrite/admin_cli.py", "repo_add"): (
+        "safe",
+        "same as kb_discover: reported per row, the repository still registers (#2244)",
+    ),
+    ("pyrite/cli/__init__.py", "repo_add"): (
+        "safe",
+        "same rule on the main CLI: the refused name is printed and the rest registers (#2244)",
+    ),
     ("extensions/encyclopedia/src/pyrite_encyclopedia/cli.py", "wiki_quality"): (
         "safe",
         "bad metadata reads as empty",
@@ -1723,6 +1737,15 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "embedding is owed, not failed (ADR-0035)",
     ),
+    ("pyrite/cli/agent_instructions.py", "_check_agents_md_replaceable"): (
+        "safe",
+        "absent file: nothing to replace",
+    ),
+    ("pyrite/cli/init_command.py", "_apply_agents_md"): (
+        "safe",
+        "converts PyriteError into agents_md status=error; init_kb prints to stderr and "
+        "exits PARTIAL_EXIT (#1903)",
+    ),
     ("pyrite/cli/init_command.py", "available_templates"): (
         "safe",
         "optional plugin preset discovery: built-in templates still resolve if plugin loading fails",
@@ -1791,11 +1814,6 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
         "safe",
         "returns (ok, detail) to a caller that records it",
     ),
-    ("pyrite/cli/protocol_commands.py", "protocol_check"): (
-        "safe",
-        "a class that cannot be inspected is skipped; failures counted exit 1",
-    ),
-    ("pyrite/cli/protocol_commands.py", "protocol_list"): ("safe", "registry fallback"),
     ("pyrite/cli/schema_commands.py", "detect_id_collisions"): (
         "safe",
         "a title that derives no id (list, mapping, NaN) has nothing to collide; qa reports it (#711)",
@@ -1807,10 +1825,6 @@ HANDLERS: dict[tuple[str, str], tuple[str, str]] = {
     ("pyrite/cli/schema_commands.py", "_parse_frontmatter"): (
         "safe",
         "appends to the errors list the command exits on",
-    ),
-    ("pyrite/cli/schema_commands.py", "schema_validate"): (
-        "safe",
-        "path outside the KB is skipped",
     ),
     ("pyrite/services/file_search.py", "search_kb_files"): ("fixed", "TestSearchFiles"),
     ("pyrite/cli/search_commands.py", "_warn_if_stale"): ("safe", "a probe for a warning"),

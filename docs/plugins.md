@@ -25,7 +25,7 @@ Structured knowledge management for software teams -- ADRs, design docs, coding 
 - **CLI commands:** `pyrite sw`
 - **Preset:** `software`
 - **Workflows:** ADR lifecycle, backlog workflow
-- **Relationships:** `implements`, `supersedes`, `documents`, `depends_on`, `tracks` (and inverses)
+- **Relationships:** `affects`, `amends`, `blocks`, `depends_on`, `documents`, `implements`, `session_for`, `subtask_of`, `supersedes`, `tracks` (and inverses; see [software-kb relations](software-kb-relations.md))
 
 **Use case:** Engineering teams that want to keep architecture decisions, coding standards, component docs, and backlogs in version-controlled markdown alongside their code.
 

@@ -15,9 +15,8 @@ class TestVersionHistoryDB:
     def db(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.db"
-            db = PyriteDB(db_path)
-            yield db
-            db.close()
+            with PyriteDB(db_path) as db:
+                yield db
 
     def test_get_empty_versions(self, db):
         """get_entry_versions returns empty list for new entry."""
@@ -321,39 +320,25 @@ class TestVersionHistoryAPI:
     """Test version history REST endpoints."""
 
     @pytest.fixture
-    def client(self):
+    def client(self, tmp_path):
+        """The production app over a one-KB world (#1077): real config and DB
+        wiring, the entry a file the indexer read, and every handle closed at
+        teardown."""
         pytest.importorskip("fastapi")
-        from fastapi.testclient import TestClient
+        from pyrite.config import KBConfig
+        from tests._world import build_world
 
-        from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-        from pyrite.server.api import create_app, get_config, get_db
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmpdir = Path(tmpdir)
-            db_path = tmpdir / "index.db"
-            kb_path = tmpdir / "notes"
-            kb_path.mkdir()
-
-            kb = KBConfig(name="test-kb", path=kb_path, kb_type=KBType.GENERIC)
-            config = PyriteConfig(knowledge_bases=[kb], settings=Settings(index_path=db_path))
-
-            db = PyriteDB(db_path)
-            db.register_kb("test-kb", "generic", str(kb_path), "")
-
-            # Create entry and versions
-            db.upsert_entry(
-                {
-                    "id": "entry-1",
-                    "kb_name": "test-kb",
-                    "entry_type": "note",
-                    "title": "Test Entry",
-                    "body": "Content",
-                    "tags": [],
-                    "sources": [],
-                    "links": [],
-                }
+        root = tmp_path / "world"
+        world = build_world(
+            root,
+            kbs=[KBConfig(name="test-kb", path=root / "notes", kb_type="generic")],
+        )
+        try:
+            world.add_entry(
+                "test-kb",
+                "---\nid: entry-1\ntitle: Test Entry\ntype: note\n---\n\nContent",
             )
-            db.upsert_entry_version(
+            world.db.upsert_entry_version(
                 entry_id="entry-1",
                 kb_name="test-kb",
                 commit_hash="abc123def456789012345678901234567890",
@@ -363,12 +348,9 @@ class TestVersionHistoryAPI:
                 message="Initial",
                 change_type="created",
             )
-
-            app = create_app(config)
-            app.dependency_overrides[get_config] = lambda: config
-            app.dependency_overrides[get_db] = lambda: db
-            yield {"client": TestClient(app), "db": db}
-            db.close()
+            yield {"client": world.client, "db": world.db, "world": world}
+        finally:
+            world.close()
 
     def test_get_versions(self, client):
         """GET /entries/{id}/versions returns version list."""
@@ -382,19 +364,8 @@ class TestVersionHistoryAPI:
 
     def test_get_versions_empty(self, client):
         """GET /entries/{id}/versions returns empty for entry without versions."""
-        db = client["db"]
-
-        db.upsert_entry(
-            {
-                "id": "entry-2",
-                "kb_name": "test-kb",
-                "entry_type": "note",
-                "title": "No Versions",
-                "body": "",
-                "tags": [],
-                "sources": [],
-                "links": [],
-            }
+        client["world"].add_entry(
+            "test-kb", "---\nid: entry-2\ntitle: No Versions\ntype: note\n---\n"
         )
 
         resp = client["client"].get("/api/entries/entry-2/versions?kb=test-kb")

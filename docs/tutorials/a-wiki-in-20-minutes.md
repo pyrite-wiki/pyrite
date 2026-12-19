@@ -14,6 +14,8 @@ In twenty minutes you install Pyrite, clone a collection of 26 knowledge bases a
 
 **Licence.** The demo collection is CC BY-SA 4.0 ([`pyrite-wiki/pyrite-kb-demo`](https://github.com/pyrite-wiki/pyrite-kb-demo)). Quote sources sparingly.
 
+**How long it takes.** Measured on macOS in a fresh Python 3.13 virtual environment on `v0.27.0` (recorded 2026-12-11 in `feedback/2026-12-11-hallway-flagship-tutorial-027.md`): about 2 minutes of shell steps (26 s install, ~53 s for cloning and indexing the 26-KB demo collection, ~28 s for Pyrite CLI and git commands) and about 21 minutes across the three fresh coding-agent sessions (Act 2.2 schema rewrite ~2 min, Act 2.5 first-pass population of 15 sourced entries ~13.5 min, Act 5.1 one worker tick ~6 min; roughly 8 minutes of human attention while the agent works). Exact per-step timings and token counts live in the dated feedback record.
+
 Each step is one command block or one prompt, then what you should see, then what to do if you see something else. Each "Why" line names the principle in [`kb/design.md`](../../kb/design.md), Pyrite's design on one page, that makes the step work.
 
 ---
@@ -765,7 +767,7 @@ The checkpoint is the human note and the evidence; `finish` moves the ticket to 
 
 ```bash
 printf '%s\n' "Find a source for when Extreme Programming first wrote the phrase down as a practice." > scratch/follow-up.md
-pyrite task create "When XP adopted the simplest thing" -k cunningham-queue --link simplest-thing-that-could-possibly-work:follows --field target_kb=cunningham --priority 4 --body-file scratch/follow-up.md
+pyrite task create "When XP adopted the simplest thing" -k cunningham-queue --link simplest-thing-that-could-possibly-work:references --field target_kb=cunningham --priority 4 --body-file scratch/follow-up.md
 ```
 
 <!-- runner: expect-text "entry_id": "when-xp-adopted-the-simplest-thing" -->
@@ -873,15 +875,20 @@ Before you commit what the agent wrote, review it in both repositories: `git -C 
 
 ### 3. Run it in a loop
 
-**Ask your agent:**
-
-<!-- Prompt placeholder: the prompt for this step lands with #1667; the loop how-to is #1668. -->
-
-```text
-(The prompt for this step is added by #1667: use the kb-research-conductor skill on cunningham-queue, with a tick cap, a worker cap, a budget and a stop file.)
+```bash
+.claude/skills/kb-research-conductor/loop.sh --queue cunningham-queue --kb cunningham --ticks 3 --workers 2 --budget 5
 ```
 
-The [`kb-research-conductor`](../../.claude/skills/kb-research-conductor/SKILL.md) skill runs several workers per tick, then syncs, validates and commits, and repeats within a tick cap, a time cap, a budget and a stop file. If the loop runs on after you want it to stop, create its stop file; the skill says where.
+```text
+loop.sh: tick 1 of 3 (2 dispatchable, up to 2 workers)
+loop.sh: tick 1 closed 2 ticket(s)
+...
+loop.sh: tick cap (3) reached; stopping.
+```
+
+This runs at most 3 ticks, 2 workers per tick, and $5 per tick (at most $15 total), stopping early if the queue empties, a tick closes nothing, or `.research-stop` exists. The [`kb-research-conductor`](../../.claude/skills/kb-research-conductor/SKILL.md) skill runs workers in parallel, then syncs, validates, and commits when the KB and queue share a repository, within those caps; see [Run a research queue in a loop](../research-queue-loop.md) for all bounds, cron scheduling, watching progress, stopping, and reviewing runs.
+
+If you have no agent installed, `claude` is not found and `loop.sh` prints `the agent exited 127; stopping.` — skip this step and continue to Act 6. Because `cunningham` and `cunningham-queue` are separate git repositories on this page, `loop.sh` tells the conductor to skip committing and leaves its changes on disk; review them with `git -C cunningham status --short` and `git -C cunningham-queue status --short` (as in step 2). If you want the loop to stop before the next tick, run `touch .research-stop` (or press `Ctrl-C` to stop the current tick uncommitted).
 
 ---
 
@@ -950,7 +957,7 @@ Author: ...
 }
 ```
 
-`git log --stat` is the history of what you and the agents did, one commit per tick. `index health -k cunningham` checks only your new knowledge base (the collection's own health is tracked in #1670). If it says `unhealthy`, its `checks` name the entry and the problem.
+`git log --stat` is the history of what you and the agents did, one commit per tick you committed (the loop's ticks in Act 5.3 stay on disk until you review and commit them, because `cunningham` and `cunningham-queue` are separate repositories). `index health -k cunningham` checks only your new knowledge base (the collection's own health is tracked in #1670). If it says `unhealthy`, its `checks` name the entry and the problem.
 
 **Why this works ([`kb/design.md`](../../kb/design.md), "What Pyrite is not": *not a replacement for git*):** changes are shared as commits, branches and pull requests. Pyrite keeps the files and the index; git keeps the history.
 
@@ -962,3 +969,4 @@ Author: ...
 - **[`kb-lifecycle`](../../.claude/skills/kb-lifecycle/SKILL.md):** building out a knowledge base like `cunningham`, with sources first.
 - **[Tasks](../tasks.md) and [Links](../links.md):** task states, claims, parking and the queue order; cross-KB links and backlinks.
 - **[Pyrite's design, on one page](../../kb/design.md):** the principles this page names.
+- **[Pre-release hallway check procedure](../../CONTRIBUTING.md#hallway-check-of-the-flagship-tutorial-before-each-release):** how to re-run and record this page with a real agent before each minor release (`feedback/TEMPLATE-hallway-flagship-tutorial.md`).

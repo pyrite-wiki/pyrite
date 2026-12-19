@@ -127,6 +127,7 @@ export interface TagMatch {
 
 export interface EntryResponse {
 	id: string;
+	content_hash?: string | null;
 	kb_name: string;
 	entry_type: string;
 	title: string;
@@ -144,6 +145,12 @@ export interface EntryResponse {
 	file_path?: string;
 	created_at?: string;
 	updated_at?: string;
+	/**
+	 * A single read only: Pyrite's reading of each key the file lacks or spells
+	 * differently (a type default, `tags: Foo` read as `["Foo"]`). From 0.27.2 a
+	 * key the file lacks is here and not among the fields (#2379, #2402).
+	 */
+	derived?: Record<string, unknown>;
 }
 
 export interface EntryListResponse {
@@ -200,6 +207,7 @@ export interface CreateEntryRequest {
 
 export interface UpdateEntryRequest {
 	kb: string;
+	content_hash?: string;
 	title?: string;
 	body?: string;
 	importance?: number;

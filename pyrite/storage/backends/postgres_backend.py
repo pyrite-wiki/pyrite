@@ -235,6 +235,9 @@ def ensure_schema(engine) -> None:
 class PostgresBackend(BaseBackend):
     """SearchBackend implementation for PostgreSQL + tsvector + pgvector."""
 
+    # ensure_schema requires pgvector and creates the embedding column.
+    vec_available = True
+
     # Postgres implements the full backend protocol: entity CRUD (BaseBackend),
     # tsvector keyword search, and pgvector embeddings. Declared at the class
     # level; runtime availability of the extensions is a separate gate. See
@@ -706,10 +709,9 @@ class PostgresBackend(BaseBackend):
             "coverage": f"{vec_count / entry_count * 100:.1f}%" if entry_count > 0 else "0%",
         }
 
-    def get_embedded_rowids(self) -> set[int]:
-        rows = self._exec("SELECT id FROM entry WHERE embedding IS NOT NULL")
-        # Return entry IDs as a set (Postgres doesn't use rowids the same way)
-        return {hash(r["id"]) for r in rows}
+    def get_embedded_rowids(self) -> set[tuple[str, str]]:
+        rows = self._exec("SELECT kb_name, id FROM entry WHERE embedding IS NOT NULL")
+        return {(r["kb_name"], r["id"]) for r in rows}
 
     def get_entries_for_embedding(self, kb_name: str | None = None) -> list[dict[str, Any]]:
         sql = "SELECT id, kb_name, title, summary, body FROM entry"
@@ -718,9 +720,8 @@ class PostgresBackend(BaseBackend):
             sql += " WHERE kb_name = :kb_name"
             params["kb_name"] = kb_name
         rows = self._exec(sql, params)
-        # Add a synthetic rowid for protocol compatibility
-        for i, r in enumerate(rows):
-            r["rowid"] = i
+        for r in rows:
+            r["rowid"] = (r["kb_name"], r["id"])
         return rows
 
     def delete_embedding(self, entry_id: str, kb_name: str) -> None:

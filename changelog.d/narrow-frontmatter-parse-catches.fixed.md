@@ -1,0 +1,1 @@
+- **Malformed frontmatter remains a safe no-result in ID lookup and QA fixes (#2298).** The parse handlers now catch only frontmatter and value errors, allowing unexpected programming errors to surface.

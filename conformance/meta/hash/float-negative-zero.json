@@ -1,0 +1,11 @@
+{
+  "description": "-0.0 is written 0 by JCS.",
+  "input": {
+    "yaml": "value: -0.0\n"
+  },
+  "expected": {
+    "json": 0,
+    "jcs": "0",
+    "value_hash": "sha256:5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  }
+}

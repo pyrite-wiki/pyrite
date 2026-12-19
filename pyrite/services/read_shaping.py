@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..schema.field_aliases import DERIVED_KEY
+
 # Always kept, even when the caller's `fields` omits them: a row without an `id`
 # or a `kb_name` cannot be attributed to an entry or to a KB, which is how
 # `found` and `not_found` came to disagree and how the CLI dropped both (#134,
@@ -70,11 +72,22 @@ def project_fields(
     A falsy ``fields`` returns the record unchanged, so callers can pass every
     row through the helper without branching. Keys the record does not have are
     skipped rather than materialised as ``None``.
+
+    A single read's ``derived`` (Pyrite's reading, #2402) is kept to the
+    projected keys: ``fields=["importance"]`` keeps ``derived.importance``
+    and no other reading, and the map is left out when none of its keys was
+    asked for. Naming ``derived`` itself keeps the whole map.
     """
     if not fields:
         return record
     keys = dict.fromkeys((*required, *fields, ENTRY_WARNINGS_KEY))
-    return {key: record[key] for key in keys if key in record}
+    out = {key: record[key] for key in keys if key in record}
+    derived = record.get(DERIVED_KEY)
+    if DERIVED_KEY not in fields and isinstance(derived, dict):
+        kept = {key: derived[key] for key in keys if key in derived}
+        if kept:
+            out[DERIVED_KEY] = kept
+    return out
 
 
 # --- The CLI search row (#54) -------------------------------------------------
@@ -87,7 +100,7 @@ def project_fields(
 SEARCH_ROW_FIELDS: tuple[str, ...] = (
     "id", "kb_name", "entry_type", "title", "body", "summary", "file_path", "date",
     "importance", "status", "location", "lifecycle", "metadata", "created_at",
-    "updated_at", "indexed_at", "created_by", "modified_by", "snippet",
+    "updated_at", "indexed_at", "created_by", "modified_by", "snippet", "tags",
     "rank", "rrf_score", "similarity", "distance", "legs",
 )  # fmt: skip
 

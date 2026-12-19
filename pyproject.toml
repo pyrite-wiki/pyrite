@@ -67,7 +67,7 @@ server = [
     "watchdog>=4.0.1",
     "alembic>=1.13.0",
     "markdownify>=0.14.1",
-    "bcrypt>=4.0.0",
+    "bcrypt>=5",
     "python-multipart>=0.0.31",  # minimum patched version (the import route takes File())
     "cryptography>=50.0.0",  # minimum patched version (auth_service.py imports it)
 ]
@@ -205,6 +205,7 @@ markers = [
     # that asserts the stored hash's format or cost opts out and sees production cost 12.
     "production_bcrypt_cost: opt out of the cheap test bcrypt cost; the test sees the production cost",
     "filesystem: file-operation, path, and case-sensitivity tests run on the advisory macos CI job (#2073)",
+    "pg: tests requiring a PostgreSQL server (PYRITE_TEST_PG_URL)",
     "control(reason): a deliberate negative control; verify-red expects it to pass without the fix",
 ]
 

@@ -1103,6 +1103,9 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
@@ -1139,6 +1142,9 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
@@ -1175,6 +1181,9 @@
       "created_at": "<TIMESTAMP>",
       "created_by": null,
       "date": null,
+      "derived": {
+        "lifecycle": "active"
+      },
       "due_date": null,
       "end_date": null,
       "entry_type": "note",
@@ -1198,6 +1207,18 @@
       "title": "Readable note",
       "updated_at": "<TIMESTAMP>"
     }
+  },
+  "kb_index_job_status | admin_key | missing-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | admin_key | no-default-role-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | admin_key | private-kb": {
+    "jobs": []
+  },
+  "kb_index_job_status | admin_key | readable-kb": {
+    "jobs": []
   },
   "kb_index_sync | admin_key | missing-kb": {
     "did_you_mean": [],
@@ -1473,6 +1494,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -1513,8 +1536,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -1840,6 +1863,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -1880,8 +1905,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -2207,6 +2232,8 @@
       "relationship_types": {
         "advised_by": "Advised by another entity",
         "advises": "Advisory relationship",
+        "affected_by": "Component affected by a backlog item",
+        "affects": "Backlog item affects a component",
         "amended_by": "An ADR is amended by a later one",
         "amends": "A later ADR amends an earlier one",
         "answers_question": "Answers a question",
@@ -2247,8 +2274,8 @@
         "has_party": "Legal action has an entity as a party",
         "has_session": "Backlog item has a work session log",
         "has_subtask": "Epic or large item decomposed into subtasks",
-        "implemented_by": "Component implements a design doc",
-        "implements": "Design doc implemented by a component",
+        "implemented_by": "ADR or design doc implemented by a component",
+        "implements": "Component implements an ADR or design doc",
         "involved_in": "Involved in",
         "involves": "Involvement",
         "is_example_of": "Example of a concept",
@@ -2721,6 +2748,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -2761,8 +2790,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",
@@ -3034,6 +3063,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -3074,8 +3105,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",
@@ -3347,6 +3378,8 @@
     "relationship_types": {
       "advised_by": "Advised by another entity",
       "advises": "Advisory relationship",
+      "affected_by": "Component affected by a backlog item",
+      "affects": "Backlog item affects a component",
       "amended_by": "An ADR is amended by a later one",
       "amends": "A later ADR amends an earlier one",
       "answers_question": "Answers a question",
@@ -3387,8 +3420,8 @@
       "has_party": "Legal action has an entity as a party",
       "has_session": "Backlog item has a work session log",
       "has_subtask": "Epic or large item decomposed into subtasks",
-      "implemented_by": "Component implements a design doc",
-      "implements": "Design doc implemented by a component",
+      "implemented_by": "ADR or design doc implemented by a component",
+      "implements": "Component implements an ADR or design doc",
       "involved_in": "Involved in",
       "involves": "Involvement",
       "is_example_of": "Example of a concept",

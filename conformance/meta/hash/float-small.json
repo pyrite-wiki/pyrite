@@ -1,0 +1,11 @@
+{
+  "description": "0.000001 is written without an exponent (ECMAScript Number form).",
+  "input": {
+    "yaml": "value: 0.000001\n"
+  },
+  "expected": {
+    "json": 1e-06,
+    "jcs": "0.000001",
+    "value_hash": "sha256:159fb29a827ad04b260aa6c8ab6d8637f8f2b38af5c4f3cb49d6a21205e040f8"
+  }
+}

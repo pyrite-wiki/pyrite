@@ -31,8 +31,8 @@ from rich.text import Text
 from ..exceptions import (
     AmbiguousEntryError,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     KBUnreadableError,
     PyriteError,
@@ -49,7 +49,7 @@ from ..services.read_shaping import (
     project_fields,
     unmatched_fields,
 )
-from ..utils.errors import cli_error, cli_error_from
+from ..utils.errors import cli_error, cli_error_code, cli_error_from
 from ..utils.frontmatter import (
     Frontmatter,
     Malformed,
@@ -431,13 +431,14 @@ def register_entry_commands(app: typer.Typer) -> None:
         # with `pyrite-read get` (ADR-0046, slice 3).
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             try:
-                result = svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=UNSCOPED)
+                result = svc.read_entry(entry_id, kb_name=kb_name, readable_kbs=UNSCOPED)
             except (AmbiguousEntryError, ValidationError, KBUnreadableError) as exc:
                 # KBUnreadableError: KB_UNREADABLE, as on every surface (#1542).
                 cli_error_from(exc, output_format)
-
-            if not result:
-                cli_error(f"Entry '{entry_id}' not found", output_format, error_code="NOT_FOUND")
+            except EntryNotFoundError as exc:
+                # The one raising read (#2403); the CLI's spelling, NOT_FOUND,
+                # through the one override table (#610 flips it).
+                cli_error_from(exc, output_format, error_code=cli_error_code(exc))
 
             # Apply field projection. One rule for every read surface (#193):
             # `--fields` keeps the identity pair, like the REST routes and MCP.
@@ -628,9 +629,13 @@ def register_entry_commands(app: typer.Typer) -> None:
             # Add links after creation
             linked: list[dict] = []
             failed_links: list[dict] = []
+            link_warnings: list[dict] = []
             for target, relation in link_specs:
                 try:
-                    svc.add_link(entry.id, kb_name, target, relation)
+                    link_result = svc.add_link(entry.id, kb_name, target, relation)
+                    # A relation nobody declared is reported, not refused
+                    # (#1274): it joins the write's own warnings below.
+                    link_warnings.extend(link_result.get("warnings", []))
                     linked.append({"target": target, "relation": relation})
                 except (PyriteError, ValueError) as e:
                     # The entry is kept (maintainer, 2026-10-02), so a retry of the
@@ -649,8 +654,8 @@ def register_entry_commands(app: typer.Typer) -> None:
             "entry_id": entry.id,
             "entry_type": entry.entry_type,
         }
-        if written.warnings:
-            data["warnings"] = written.warnings
+        if written.warnings or link_warnings:
+            data["warnings"] = list(written.warnings) + link_warnings
         if link:
             data["linked"] = linked
             data["failed_links"] = failed_links
@@ -659,7 +664,17 @@ def register_entry_commands(app: typer.Typer) -> None:
         def rich(console: Console, data: dict) -> None:
             console.print(markup_line("[green]Created:[/green] {}", data["entry_id"]))
             console.print(markup_line("[dim]Type: {}[/dim]", data["entry_type"]))
-            _print_warnings(console, data.get("warnings", []))
+            # Schema warnings keep their stdout line; a link warning is a
+            # diagnostic about the link write, so it goes to stderr, as
+            # `pyrite link` prints it (#1274).
+            _print_warnings(
+                console,
+                [w for w in data.get("warnings", []) if w.get("code") != "UNDECLARED_RELATION"],
+            )
+            _print_warnings(
+                cli_console(stderr=True),
+                [w for w in data.get("warnings", []) if w.get("code") == "UNDECLARED_RELATION"],
+            )
             for done_link in data.get("linked", []):
                 console.print(
                     markup_line(
@@ -787,7 +802,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             None,
             "--remove",
             parser=_item_flag("--remove"),
-            help="Remove one item from a list field, as key=value (a JSON list removes each)",
+            help="Remove one item from a list field, as key=value (a JSON list removes each); on a list with declared meta keys, the value is the item's record key",
         ),
         unset: list[str] | None = typer.Option(
             None, "--unset", help="Remove a key with its own lines (null is a value, not a removal)"
@@ -913,6 +928,25 @@ def register_entry_commands(app: typer.Typer) -> None:
             data["not_moved"] = written.not_moved
         if written.warnings:
             data["warnings"] = written.warnings
+        # A remove from a field with declared meta sub-keys (#2568): what it
+        # removed, or that it found nothing (nothing written, exit 1).
+        if written.removed:
+            data["removed"] = written.removed
+        if written.not_found:
+            data["updated"] = False
+            data["not_found"] = written.not_found
+
+            def none_found(console: Console, data: dict) -> None:
+                for miss in data["not_found"]:
+                    console.print(
+                        markup_line(
+                            "[yellow]Not found:[/yellow] no item of {} has {}; nothing was written",
+                            miss["field"],
+                            _json.dumps(miss["key"]),
+                        )
+                    )
+
+            return Outcome.nothing(data, rich=none_found)
 
         def rich(console: Console, data: dict) -> None:
 
@@ -979,10 +1013,10 @@ def register_entry_commands(app: typer.Typer) -> None:
                 cli_error(str(e), output_format, error_code="NOT_FOUND")
             except KBNotFoundError as e:
                 cli_error(str(e), output_format, error_code="KB_NOT_FOUND")
-            except EntryLoadError as e:
-                # Nothing deleted: a file its type cannot load is written not
-                # at all (ADR-0042 8a).
-                cli_error(str(e), output_format, error_code=e.error_code)
+            except EntryUnreadableError as e:
+                # Nothing deleted: an unreadable file is written not at all
+                # (ADR-0042 8a, #777).
+                cli_error_from(e, output_format)
             except KBUnreadableError as e:
                 cli_error_from(e, output_format)  # KB_UNREADABLE: nothing deleted (#1542)
             except (ConflictError, StorageError) as e:
@@ -992,8 +1026,15 @@ def register_entry_commands(app: typer.Typer) -> None:
                 # code, `retryable` and public text, as on REST and MCP.
                 # Nothing deleted.
                 cli_error_from(e, output_format)
-            except (PyriteError, ValueError) as e:
+            except ValueError as e:
                 cli_error(str(e), output_format, error_code="ERROR")
+            except PyriteError as e:
+                # The class's own code, in the CLI's spelling: a read-only KB
+                # answers KB_READ_ONLY, not the generic ERROR this fallback
+                # used to print (#2239). Nothing deleted.
+                from ..utils.errors import cli_error_code
+
+                cli_error(str(e), output_format, error_code=cli_error_code(e))
 
     @app.command("rename")
     def rename_entry(
@@ -1091,6 +1132,7 @@ def register_entry_commands(app: typer.Typer) -> None:
 
         links: list[dict] = []
         failed: list[dict] = []
+        warnings: list[dict] = []
 
         with cli_context(
             kbs=(
@@ -1107,6 +1149,9 @@ def register_entry_commands(app: typer.Typer) -> None:
                 note=note,
                 allow_dangling=allow_dangling,
             )
+            # A relation nobody declared is reported, not refused (#1274):
+            # the warning rides the result in JSON and goes to stderr in rich.
+            warnings.extend(result.get("warnings", []))
             tkb = target_kb or kb_name
             # `result["relation"]` is what is actually on disk, not the
             # caller's own `relation` argument -- on a no-op (already
@@ -1170,14 +1215,22 @@ def register_entry_commands(app: typer.Typer) -> None:
                             "resolved": inv_result["resolved"],
                         }
                     )
+                    # The inverse is always declared or `related_to` (#527),
+                    # so this is empty in practice; carried generically.
+                    warnings.extend(inv_result.get("warnings", []))
 
         def rich(console: Console, data: dict) -> None:
+            # A diagnostic, not the result: stderr, so stdout holds only the
+            # result lines, as the --bidi notice does (#590).
+            _print_warnings(cli_console(stderr=True), data.get("warnings", []))
             for link in data["links"]:
                 _report_link(console, link)
             for problem in data.get("failed", []):
                 console.print(literal(problem["error"]), soft_wrap=True, style="red")
 
         data: dict[str, Any] = {"links": links}
+        if warnings:
+            data["warnings"] = warnings
         if failed:
             data["failed"] = failed
         return (Outcome.partial if failed else Outcome.done)(data, rich=rich)

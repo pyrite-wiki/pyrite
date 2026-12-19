@@ -114,8 +114,11 @@ def test_csv_accepted_importance_writes_no_note(make_world, value):
 
 @pytest.mark.control(reason="readers keep the legacy reading: a whole number, unchanged")
 def test_readers_keep_the_legacy_reading(make_world):
+    """The legacy reading is Pyrite's, so a single read names it under
+    `derived`; the field is the file's own value (#2376, #2402)."""
     body = json.loads(make_world("7.5").cli("get", "n", "-k", "k").stdout)
-    assert body["importance"] == 7 and isinstance(body["importance"], int)
+    assert body["importance"] == 7.5 and isinstance(body["importance"], float)
+    assert body["derived"]["importance"] == 7 and isinstance(body["derived"]["importance"], int)
 
 
 def test_a_file_linked_out_of_the_kb_root_shows_no_importance_sentence(make_world, tmp_path):
