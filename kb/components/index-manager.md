@@ -40,6 +40,15 @@ files git changed and adds history through its `enrich` hook.
   duplicate. A known path the walk did not meet under a folder whose listing
   worked is gone: its row is retired. A file that reads and does not parse
   holds no id and its row is retired.
+- **Meta re-derive** (`_meta_rederive`, #2569): on a type that declares
+  `sources[].verified` split, a row's source `verified` column is rebuilt
+  from `.kb/meta/` too. The row stores what that was computed from outside
+  its file (`entry.meta_state`: the ledger's stat, the live ids that share
+  the ledger by case, the layout version), and a winner whose file did not
+  change but whose stored inputs differ from today's is read and rewritten,
+  uncounted. So a ledger edit, a case twin or a `kb.yaml` opt-in reaches the
+  column on an incremental sync, as on a rebuild. The pass's live ids are a
+  context variable, one per pass.
 - **Apply**: write a winner whose row is missing, moved or has another content
   hash (`added`/`updated`); rewrite silently when only the stat moved (a touch);
   retire every row no parseable file claims (`removed`); a kept claim is
