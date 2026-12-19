@@ -1,0 +1,1 @@
+- MCP admins can now run `kb_index_sync` after writing entries to make them searchable by meaning. A foreground sync reports how many entries it embedded and how many remain queued. Background jobs still sync files only (#1277).

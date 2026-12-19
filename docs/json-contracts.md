@@ -3323,6 +3323,17 @@ not parse still loses its row, as before.
   and `unreadable_files` as integer counts in its job result (never server
   paths); `pyrite index health` names each folder and file locally.
 
+## Embeddings after MCP `kb_index_sync`
+
+A foreground sync reports `embedded` for the requested KB or all KBs if
+unspecified. It counts both queued writes and newly embedded files.
+`pending` counts pending rows across the shared queue after sync, or is
+`null` if the queue could not be read.
+The file sync can succeed even if the embedding model could not load.
+When present, `embedding_skipped` explains why embedding was skipped
+(`disabled`, `dependency_missing`, or `model_unreachable`).
+With `background: true`, the tool submits a file sync job without embedding.
+
 ## `index sync --confirm`: is each named entry indexed and searchable?
 
 After writing entry files directly, an agent can ask the sync to confirm its

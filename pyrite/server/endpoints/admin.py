@@ -132,18 +132,10 @@ def sync_index(
         if not kb:
             raise ValidationError("confirm needs kb: the KB the entries are in")
     if wait:
-        result = index_mgr.sync_incremental(kb)
+        from ...services.embedding_worker import sync_and_settle
 
-        # ADR-0035: a write enqueues instead of embedding, and this is one of
-        # the two server paths that pay that debt back (the other is the
-        # unconditional startup drain, which since the cold read no longer
-        # rides on `prewarm_embeddings`). `wait=true` is the caller saying they will
-        # block, so the drain is synchronous here; the fire-and-forget branch
-        # below leaves the queue to startup or an explicit `pyrite index
-        # embed`, because there is nobody left to wait for it.
-        from ..api import _drain_embed_queue
-
-        _drain_embed_queue(index_mgr.db, model_name=index_mgr.config.settings.embedding_model)
+        # REST waits for queued writes only. It has never embedded hand-edited files.
+        result = sync_and_settle(index_mgr, kb, embed_changed=False)
 
         # Broadcast WebSocket event
         from ..websocket import broadcast_event
