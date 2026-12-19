@@ -358,6 +358,14 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"KBFiles.read_bytes": 1, "open": 1},
         "with kb_root, KBFiles.read_bytes; the raw `open` branch is operator config, and every raw caller is counted as load_yaml_file(raw) at its own site",
     ),
+    ("pyrite/storage/meta_append.py", "_append_bytes"): (
+        {"path.lstat": 1, "os.open": 1},
+        "the one ledger append (#2571): the folder opened beneath the root by KBFiles.folder (no link followed, a link out refused), then the ledger opened in it O_APPEND|O_NOFOLLOW relative to that folder's descriptor and refused unless a regular file with one name; it writes, and returns nothing read to a caller",
+    ),
+    ("pyrite/storage/meta_append.py", "_last_byte"): (
+        {"os.open": 1},
+        "the append's one-byte look at the ledger's end (#2571), O_NOFOLLOW relative to the folder KBFiles.folder opened; it decides only whether a newline is written first and reaches no caller",
+    ),
     ("pyrite/utils/yaml.py", "read_kb_yaml"): (
         {"KBFiles.present": 2, "load_yaml_file(kb_root)": 1},
         "the one kb.yaml loader (#1547): KBFiles.present, then load_yaml_file(kb_root=); present again when the read finds no regular file (a directory, a FIFO, or gone)",
@@ -374,8 +382,8 @@ SAME_ANSWER: dict[Site, Entry] = {
         "named_exactly's listing of .kb/meta/, kept while the directory's stat is unchanged (#2569): it answers only whether a name is stored in that exact case, which can only turn a ledger read through KBFiles into absent",
     ),
     ("pyrite/schema/meta_ledger.py", "ledger_state"): (
-        {"os.stat": 1, "os.path.islink": 1},
-        "a ledger's stat, stored in the index's meta_state to tell whether a row's rebuilt value must be derived again (#2569); no read returns it, and the value it leads to is read through KBFiles (open_ledger), whose answer, a link out refused, is the same either way",
+        {"os.stat": 1, "os.path.islink": 3},
+        "a ledger's stat, and whether it, .kb or .kb/meta is a link, stored in the index's meta_state to tell whether a row's rebuilt value must be derived again (#2569, #2571); no read returns it, and the value it leads to is read through KBFiles (open_ledger), whose answer, a link out refused, is the same either way",
     ),
     ("pyrite/schema/meta_ledger.py", "ledger_names_in"): (
         {"path.is_dir": 1, "os.listdir": 1},
@@ -800,7 +808,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 65,
+    "DECIDED_INSIDE": 67,
     "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 71,
     "LOCAL_ONLY": 7,

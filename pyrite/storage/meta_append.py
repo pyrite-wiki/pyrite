@@ -150,8 +150,8 @@ def check_record(record: Mapping[str, Any]) -> str | None:
             )
     try:
         json.dumps(record, ensure_ascii=False, allow_nan=False)
-    except (TypeError, ValueError) as e:
-        return f"not JSON: {e}"
+    except (TypeError, ValueError):
+        return "not JSON: a value is not a JSON string, number, boolean, null, list or object"
     return None
 
 

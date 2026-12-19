@@ -179,7 +179,8 @@ def test_appends_from_many_threads_all_land_as_whole_lines(tmp_path):
     for t in threads:
         t.start()
     for t in threads:
-        t.join()
+        t.join(timeout=60)
+    assert not any(t.is_alive() for t in threads)
     records, skipped = parse_ledger(_ledger(tmp_path).read_text(encoding="utf-8"))
     assert skipped == []
     assert sorted(r["id"] for r in records) == sorted(
