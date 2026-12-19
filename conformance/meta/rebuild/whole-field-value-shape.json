@@ -1,0 +1,42 @@
+{
+  "description": "A whole-field record with data.shape \"value\" holds the field's whole value, not one item (ADR-0055 3.2 as extended by #2571): it replaces what the lines before it rebuilt, so a mapping (agent_context) rebuilds as a mapping and an empty list as an empty list; a record without it appends one item to the list, after a value record as before one.",
+  "input": {
+    "entry": "---\nid: t1\ntype: task\ntitle: Survey the river\nstatus: done\n---\nWalk the bank.\n",
+    "declared": [
+      "agent_context",
+      "status_change_log",
+      "evidence"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"moved from the file\",\"data\":{\"source_key\":\"agent_context\",\"shape\":\"value\",\"value\":{\"model\":\"m-1\",\"notes\":\"quoted: yes\"}}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"status_change_log\",\"value\":{\"from\":\"todo\",\"to\":\"in_progress\"}}}\n{\"id\":\"r-3\",\"ts\":\"2026-02-02T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"moved from the file\",\"data\":{\"source_key\":\"status_change_log\",\"shape\":\"value\",\"value\":[{\"from\":\"todo\",\"to\":\"in_progress\"},{\"from\":\"in_progress\",\"to\":\"review\"}]}}\n{\"id\":\"r-4\",\"ts\":\"2026-02-03T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"status_change_log\",\"value\":{\"from\":\"review\",\"to\":\"done\"}}}\n{\"id\":\"r-5\",\"ts\":\"2026-02-03T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"emptied\",\"data\":{\"source_key\":\"evidence\",\"shape\":\"value\",\"value\":[]}}\n"
+  },
+  "expected": {
+    "fields": {
+      "agent_context": {
+        "model": "m-1",
+        "notes": "quoted: yes"
+      },
+      "status_change_log": [
+        {
+          "from": "todo",
+          "to": "in_progress"
+        },
+        {
+          "from": "in_progress",
+          "to": "review"
+        },
+        {
+          "from": "review",
+          "to": "done"
+        }
+      ],
+      "evidence": []
+    },
+    "unknown": [],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

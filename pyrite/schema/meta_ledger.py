@@ -334,12 +334,40 @@ def record_key(field_name: str, record: Mapping[str, Any]) -> str | None:
     return str(value) if not isinstance(value, str) else (value or None)
 
 
-def _summary(record: Mapping[str, Any], status: str) -> dict[str, Any]:
+def _summary(record: Mapping[str, Any], status: str, **extra: Any) -> dict[str, Any]:
     out = {k: record[k] for k in ("id", "ts", "author", "kind", "target", "note")}
     for key in ("verdict", "scope", "resolved", "supersedes"):
         if key in record:
             out[key] = record[key]
     out["status"] = status
+    out.update(extra)
+    return out
+
+
+#: ``data.shape`` of a whole-field record whose ``data.value`` is the
+#: field's whole value, not one item (#2571).
+SHAPE_VALUE = "value"
+#: The ``verdict`` of the record ``pyrite kb meta inline`` appends: its
+#: ``data.inlined`` names the records it wrote back into the file (#2571).
+INLINED = "inlined"
+
+
+def is_inlined_marker(record: Mapping[str, Any]) -> bool:
+    return record.get("kind") == "work_log" and record.get("verdict") == INLINED
+
+
+def inlined_ids(records: list[dict[str, Any]]) -> dict[str, str]:
+    """``{record id: id of the inline record that names it}`` for every
+    record named by an ``inlined`` record later in line order (#2571)."""
+    out: dict[str, str] = {}
+    seen: set[str] = set()
+    for record in records:
+        if is_inlined_marker(record):
+            named = (record.get("data") or {}).get("inlined")
+            for rid in named if isinstance(named, list) else ():
+                if isinstance(rid, str) and rid in seen:
+                    out.setdefault(rid, record["id"])
+        seen.add(record["id"])
     return out
 
 
@@ -404,17 +432,26 @@ def rebuild(
     line order, all of them (the boundary is applied here). ``ledger`` says
     which file was read, or why none was. The rules (ADR-0055 3.2, 3a.4, 3a.6):
 
+    - a record named in ``data.inlined`` by a later ``work_log`` record with
+      ``verdict: "inlined"`` was written back into the file by ``pyrite kb
+      meta inline`` (#2571): it is history (``inlined_by`` names the inline
+      record), attaches to nothing, gives no value, is never under ``both``;
     - a record whose ``data.source_key`` names a field declared meta whole,
       with no ``value_hash``, is history that rebuilds it: its ``data.value``
-      is the next item of the rebuilt list. Where the file carries the field,
-      the file's value is the field's, and the field is named under ``both``;
+      is the next item of the rebuilt list, or, with ``data.shape: "value"``,
+      the field's whole value, replacing what the lines before it rebuilt
+      (#2571). Where the file carries the field, the file's value is the
+      field's, and the field is named under ``both``;
     - a record whose ``data.source_key`` names a field with declared item
       sub-keys, with ``value_hash`` and the item's key, attaches to the one
       item with that key and that hash; its ``data`` gives that item's
       declared sub-keys, a later line winning. No hash: history. Key matched,
       hash another: ``stale``. No item with the key: ``orphaned``. Two items equal in key
       and hash: ``duplicates``, attached to neither. A sub-key the file item
-      carries, null included, is the file's, and named under ``both``;
+      carries, null included, is the file's, and named under ``both``; the
+      record is then listed under ``records`` with status ``history`` and
+      those paths as ``overridden`` (maintainer, 2026-12-19: it reads as
+      history, never current), its other sub-keys still attaching;
     - a record about a declared mapping sub-key attaches when its
       ``value_hash`` is the mapping's;
     - a record whose ``data.source_key`` names a field this type does not
@@ -431,8 +468,9 @@ def rebuild(
     out["skipped"] = list(skipped or [])
     rebuilt_items: dict[str, list[dict[str, Any]]] = {}
     rebuilt_maps: dict[str, dict[str, Any]] = {}
-    whole_values: dict[str, list[Any]] = {}
+    whole_values: dict[str, Any] = {}
     both: list[str] = []
+    retired = inlined_ids(after_boundary(records))
 
     # Index the file's items once: field -> [(key, hash)].
     item_index: dict[str, list[tuple[str | None, str | None]]] = {}
@@ -448,6 +486,9 @@ def rebuild(
     for record in after_boundary(records):
         raw_data = record.get("data")
         data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        if record["id"] in retired:
+            out["records"].append(_summary(record, "history", inlined_by=retired[record["id"]]))
+            continue
         source_key = data.get("source_key")
         has_hash = isinstance(record.get("value_hash"), str)
         if isinstance(source_key, str) and source_key in spec.whole and not has_hash:
@@ -455,7 +496,13 @@ def rebuild(
                 if source_key not in both:
                     both.append(source_key)
             elif "value" in data:
-                whole_values.setdefault(source_key, []).append(data["value"])
+                if data.get("shape") == SHAPE_VALUE:
+                    whole_values[source_key] = data["value"]
+                else:
+                    rebuilt = whole_values.get(source_key)
+                    if not isinstance(rebuilt, list):
+                        rebuilt = whole_values[source_key] = []
+                    rebuilt.append(data["value"])
             else:
                 out["records"].append(_summary(record, "history"))
             continue
@@ -490,15 +537,19 @@ def rebuild(
                 continue
             index = hits[0]
             file_item = fields[source_key][index]
+            overridden: list[str] = []
             for sub in spec.item_subkeys[source_key]:
                 if sub not in data:
                     continue
                 if isinstance(file_item, Mapping) and gives(file_item, sub):
                     path = f"{source_key}[{index}].{sub}"
+                    overridden.append(path)
                     if path not in both:
                         both.append(path)
                     continue
                 rebuilt_items[source_key][index][sub] = data[sub]
+            if overridden:
+                out["records"].append(_summary(record, "history", overridden=overridden))
             continue
         if isinstance(source_key, str) and source_key in spec.map_subkeys:
             mapping = fields.get(source_key)
@@ -510,15 +561,19 @@ def rebuild(
             ):
                 out["stale"].append(_brief(record, field=source_key))
                 continue
+            map_overridden: list[str] = []
             for sub in spec.map_subkeys[source_key]:
                 if sub not in data:
                     continue
                 if gives(mapping, sub):
                     path = f"{source_key}.{sub}"
+                    map_overridden.append(path)
                     if path not in both:
                         both.append(path)
                     continue
                 rebuilt_maps.setdefault(source_key, {})[sub] = data[sub]
+            if map_overridden:
+                out["records"].append(_summary(record, "history", overridden=map_overridden))
             continue
         if isinstance(source_key, str):
             # Names a field this type does not declare (a declaration taken
@@ -552,8 +607,8 @@ def rebuild(
         else:
             out["stale"].append(_brief(record))
 
-    for name, history in whole_values.items():
-        out["fields"][name] = history
+    for name, value in whole_values.items():
+        out["fields"][name] = value
     for name, attached in rebuilt_items.items():
         if any(attached):
             out["fields"][name] = attached
