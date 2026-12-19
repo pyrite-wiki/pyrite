@@ -12,7 +12,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-from ..exceptions import StorageError
+from ..exceptions import StorageError, ValidationError
 from ..storage import connection
 from ..storage.connection import CORRUPT_INDEX_SUGGESTION, index_file_problem, is_index_corruption
 from ..storage.errors import storage_error_from
@@ -135,3 +135,41 @@ def backup_index(db_path: Path, output_path: Path) -> None:
             dest_conn.close()
         if source_conn is not None:
             source_conn.close()
+
+
+def check_restorable(backup_path: Path) -> None:
+    """Verify ``backup_path`` is an intact SQLite database with Pyrite's schema.
+
+    Raises ``ValidationError`` if the path is a directory, empty, not a valid
+    or intact SQLite database, or lacks Pyrite's ``schema_version`` table.
+    """
+    if backup_path.is_dir():
+        raise ValidationError(f"Not a valid SQLite database: {backup_path} (path is a directory)")
+    if backup_path.stat().st_size == 0:
+        raise ValidationError(f"Not a valid Pyrite index: {backup_path} (this file is empty)")
+    problem = index_file_problem(backup_path)
+    if problem:
+        raise ValidationError(f"Not a valid SQLite database: {backup_path} ({problem})")
+
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(str(backup_path))
+        verdict = conn.execute("PRAGMA integrity_check").fetchone()
+        if verdict is None or verdict[0] != "ok":
+            detail = verdict[0] if verdict else "no result"
+            raise ValidationError(
+                f"Not a valid SQLite database: {backup_path} (integrity_check: {detail})"
+            )
+        has_schema = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'"
+        ).fetchone()
+        if has_schema is None:
+            raise ValidationError(
+                f"Not a valid Pyrite index: {backup_path} "
+                "(this is a SQLite database but not a Pyrite index: no schema_version table)"
+            )
+    except sqlite3.DatabaseError as exc:
+        raise ValidationError(f"Not a valid SQLite database: {backup_path} ({exc})") from exc
+    finally:
+        if conn is not None:
+            conn.close()
