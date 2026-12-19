@@ -2922,8 +2922,9 @@ def _validation_fields(
     entry: dict[str, Any], source: dict[str, Any] | None = None
 ) -> tuple[dict[str, Any], int, str | None]:
     """The fields a schema validates for an index row, its schema version, and
-    the problem with that version, if the row's ``_schema_version`` is not an int
-    (the version is then 0; see ``schema_version_problem``).
+    the problem with that version, if the file's ``_schema_version`` is not an int
+    (the version is then 0; see ``schema_version_problem``). Without ``source``
+    there is no problem to report.
 
     The row's own columns, then the custom fields kept in the metadata JSON
     (writing_type, source_type...), which the validator needs to check
@@ -2943,9 +2944,22 @@ def _validation_fields(
     for k in _TYPED_COLUMNS:
         if source is not None and source.get(k) is not None:
             fields[k] = source[k]
-    raw_version = meta_dict.get("_schema_version", 0)
-    version_problem = schema_version_problem(raw_version)
-    schema_version = 0 if version_problem else raw_version
+    version_problem: str | None = None
+    if source is None:
+        # The file did not load: only the index's reading is left, and that is
+        # already an int, so this rule has nothing to report.
+        indexed_version = meta_dict.get("_schema_version", 0)
+        schema_version = (
+            indexed_version
+            if isinstance(indexed_version, int) and not isinstance(indexed_version, bool)
+            else 0
+        )
+    else:
+        # The index coerces the value ("2" -> 2, "abc" -> 0), so the check reads
+        # the file's own frontmatter, as `schema migrate` does.
+        raw_version = source.get("_schema_version", 0)
+        version_problem = schema_version_problem(raw_version)
+        schema_version = 0 if version_problem else raw_version
     for k, v in meta_dict.items():
         if k not in fields and k != "_schema_version" and v is not None:
             fields[k] = v

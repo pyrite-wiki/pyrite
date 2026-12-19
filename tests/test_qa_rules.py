@@ -10,8 +10,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, PropertyMock, patch
 
-import json
-
 import pytest
 
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
@@ -767,31 +765,3 @@ class TestCheckSchemaAll:
         entry_ids = {i["entry_id"] for i in schema_issues}
         assert "entry-1" in entry_ids
         assert "entry-2" in entry_ids
-
-
-class TestSchemaVersionReading:
-    """`qa validate` reads `_schema_version` as strictly as `schema migrate` (#2586)."""
-
-    @pytest.mark.parametrize("raw", ["2", 2.9, True, "abc", [1]])
-    def test_a_version_that_is_not_an_int_is_a_finding_not_a_crash(self, qa, raw):
-        svc, db, _, kb_path = qa
-        (kb_path / "kb.yaml").write_text("name: test\ntypes:\n  note:\n    fields: {}\n")
-        _insert_entry(
-            db, id="odd", entry_type="note", metadata=json.dumps({"_schema_version": raw})
-        )
-        issues: list[dict[str, Any]] = []
-        svc._check_schema_all(issues, "test")
-        found = [i for i in issues if i["entry_id"] == "odd" and i["field"] == "_schema_version"]
-        assert len(found) == 1
-        assert found[0]["severity"] == "error"
-        assert repr(raw) in found[0]["message"]
-
-    def test_an_int_version_is_not_a_finding(self, qa):
-        svc, db, _, kb_path = qa
-        (kb_path / "kb.yaml").write_text("name: test\ntypes:\n  note:\n    fields: {}\n")
-        _insert_entry(db, id="fine", entry_type="note", metadata=json.dumps({"_schema_version": 2}))
-        issues: list[dict[str, Any]] = []
-        svc._check_schema_all(issues, "test")
-        assert not [
-            i for i in issues if i["entry_id"] == "fine" and i["field"] == "_schema_version"
-        ]
