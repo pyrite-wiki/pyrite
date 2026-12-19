@@ -287,6 +287,27 @@ def test_an_echoed_read_writes_no_kb_meta_into_the_file(tmp_path):
     assert (kb / "river-survey.md").read_bytes() == before
 
 
+def test_the_undeclared_argument_check_sets_an_echoed_kb_meta_aside(tmp_path):
+    """#2482 refuses a top-level key the type does not declare; a whole read
+    sent back carries `kb_meta`, which is read transport (#2569), so it is
+    named under `ignored`, not refused. One `kb_meta` sent on its own is no
+    echo of a read and is refused like any undeclared key."""
+    vector = _vector("source-attaches-by-url-and-hash")
+    kb = _kb(tmp_path, vector)
+    world = _world(tmp_path, kb)
+    try:
+        server = world.mcp()
+        entry = server._dispatch_tool("kb_get", {"kb_name": "kb", "entry_id": "river-survey"})
+        echoed = server._dispatch_tool("kb_update", {**entry["entry"], "entry_id": "river-survey"})
+        alone = server._dispatch_tool(
+            "kb_update", {"kb_name": "kb", "entry_id": "river-survey", "kb_meta": {"x": 1}}
+        )
+    finally:
+        world.close()
+    assert "error" not in echoed and "kb_meta" in echoed["ignored"]
+    assert alone["error_code"] == "VALIDATION_FAILED"
+
+
 def test_a_ledger_dir_that_leaves_the_kb_is_not_read(tmp_path):
     """Principle 7: `.kb/meta/` a symlink to a directory outside the KB."""
     vector = _vector("source-attaches-by-url-and-hash")
