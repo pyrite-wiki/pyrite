@@ -38,6 +38,7 @@ from ..models.base import _is_blank_title, lifecycle_validation_error
 from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
 from ..schema.core_types import SYSTEM_INTENT, resolve_type_metadata, settled_statuses
+from ..schema.schema_version import schema_version_problem
 from ..schema.validators import metadata_shape_warning
 from ..storage import effective_status
 from ..storage.backends.base_backend import kb_names_clause
@@ -1564,7 +1565,9 @@ class QAService:
         schema = kb_config.kb_schema
         entry_type = entry.get("entry_type", "")
 
-        fields, schema_version = _validation_fields(entry, source)
+        fields, schema_version, version_problem = _validation_fields(entry, source)
+        if version_problem:
+            issues.append(_schema_version_issue(entry["id"], kb_name, version_problem))
 
         result = schema.validate_entry(
             entry_type,
@@ -2147,7 +2150,11 @@ class QAService:
         for row in rows:
             entry = dict(row)
             entry_type = entry.get("entry_type", "")
-            fields, schema_version = _validation_fields(entry, sources.get(entry["id"]))
+            fields, schema_version, version_problem = _validation_fields(
+                entry, sources.get(entry["id"])
+            )
+            if version_problem:
+                issues.append(_schema_version_issue(entry["id"], kb_name, version_problem))
 
             result = schema.validate_entry(
                 entry_type,
@@ -2897,10 +2904,26 @@ def _schema_violation_issue(
     return issue
 
 
+def _schema_version_issue(entry_id: str, kb_name: str, problem: str) -> dict[str, Any]:
+    """One QA ``schema_violation`` error for an entry whose ``_schema_version`` is not an int."""
+    return _schema_violation_issue(
+        entry_id,
+        kb_name,
+        "error",
+        {
+            "field": "_schema_version",
+            "rule": "schema_version",
+            "message": f"{problem} (it must be an integer)",
+        },
+    )
+
+
 def _validation_fields(
     entry: dict[str, Any], source: dict[str, Any] | None = None
-) -> tuple[dict[str, Any], int]:
-    """The fields a schema validates for an index row, and its schema version.
+) -> tuple[dict[str, Any], int, str | None]:
+    """The fields a schema validates for an index row, its schema version, and
+    the problem with that version, if the row's ``_schema_version`` is not an int
+    (the version is then 0; see ``schema_version_problem``).
 
     The row's own columns, then the custom fields kept in the metadata JSON
     (writing_type, source_type...), which the validator needs to check
@@ -2920,11 +2943,13 @@ def _validation_fields(
     for k in _TYPED_COLUMNS:
         if source is not None and source.get(k) is not None:
             fields[k] = source[k]
-    schema_version = int(meta_dict.get("_schema_version", 0))
+    raw_version = meta_dict.get("_schema_version", 0)
+    version_problem = schema_version_problem(raw_version)
+    schema_version = 0 if version_problem else raw_version
     for k, v in meta_dict.items():
         if k not in fields and k != "_schema_version" and v is not None:
             fields[k] = v
-    return fields, schema_version
+    return fields, schema_version, version_problem
 
 
 def _leaves(value: Any) -> set[str]:
