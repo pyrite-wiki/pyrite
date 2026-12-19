@@ -327,10 +327,25 @@ def test_mcp_kb_update_stores_an_undeclared_key(tmp_path):
 
 
 def test_mcp_kb_update_stores_a_new_undeclared_key(tmp_path):
+    """#455 / #1522: a new undeclared key is refused at top level on MCP
+    `kb_update` and stored when passed under `metadata`."""
     config, kb_path = _env(tmp_path, {"drafts/my-draft.md": DRAFT})
 
-    _update_mcp(config, "my-draft", "editor", "amy")
+    server = _mcp(config)
+    try:
+        refused = server._dispatch_tool(
+            "kb_update", {"entry_id": "my-draft", "kb_name": KB, "editor": "amy"}
+        )
+        assert refused.get("error_code") == "VALIDATION_FAILED", refused
 
+        res = server._dispatch_tool(
+            "kb_update",
+            {"entry_id": "my-draft", "kb_name": KB, "metadata": {"editor": "amy"}},
+        )
+    finally:
+        server.close()
+
+    assert res.get("updated") is True, res
     entry = KBRepository(config.get_kb(KB)).load("my-draft")
     assert entry.to_frontmatter().get("editor") == "amy"
 

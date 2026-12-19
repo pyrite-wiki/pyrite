@@ -250,16 +250,77 @@ def test_known_keys_only_carry_no_report(server):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.control(reason="free-form behaviour that must survive the check")
-def test_kb_update_still_stores_an_undeclared_top_level_key(server):
+def test_kb_update_refuses_undeclared_top_level_key_and_stores_under_metadata(server):
+    """#1522 (Option A): undeclared top-level keys are refused; custom fields go under metadata."""
     made = _call(server, "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Free 1758"})
     assert made.get("created") is True, made
-    upd = _call(
+    refused = _call(
         server, "kb_update", {"kb_name": KB, "entry_id": made["entry_id"], "shoe_size": "42"}
+    )
+    _assert_refused_naming(refused, "shoe_size")
+    assert refused["errors"][0]["did_you_mean"] == ["metadata"], refused
+
+    upd = _call(
+        server,
+        "kb_update",
+        {"kb_name": KB, "entry_id": made["entry_id"], "metadata": {"shoe_size": "42"}},
     )
     assert "error" not in upd, upd
     got = _call(server, "kb_get", {"kb_name": KB, "entry_id": made["entry_id"]})
     assert got["entry"]["metadata"]["shoe_size"] == "42", got
+
+
+def test_kb_update_ignores_a_top_level_derived_and_does_not_refuse_it(server):
+    """A top-level `derived` in a `kb_update` is IGNORED, never refused (#2402).
+
+    The maintainer's decision on #2402 (recorded by the conductor, 2026-12-14):
+    "**Decision 1: a top-level `derived` in an update is ignored.** It is set
+    aside on every update surface, as read-only keys already are via
+    `_INDEX_ONLY_KEYS`, and `derived` is added to `RESERVED_FIELD_NAMES`. It is
+    not refused, so a client that sends a whole read back writes nothing, as
+    #2379's acceptance requires."
+
+    #1522 refuses an undeclared top-level key; `derived` is not one of them.
+    Expected values are written by hand from that decision.
+    """
+    made = _call(
+        server, "kb_create", {"kb_name": KB, "entry_type": "note", "title": "Derived 2402"}
+    )
+    assert made.get("created") is True, made
+    before = _call(server, "kb_get", {"kb_name": KB, "entry_id": made["entry_id"]})
+    upd = _call(
+        server,
+        "kb_update",
+        {
+            "kb_name": KB,
+            "entry_id": made["entry_id"],
+            "derived": {"importance": 9},
+            "title": "Derived 2402 renamed",
+        },
+    )
+    assert "error" not in upd, upd
+    assert upd.get("error_code") != "VALIDATION_FAILED", upd
+    assert "derived" in upd.get("ignored", []), upd
+    after = _call(server, "kb_get", {"kb_name": KB, "entry_id": made["entry_id"]})
+    assert after["entry"]["title"] == "Derived 2402 renamed", after
+    # Nothing was written for `derived`: not at the top level of the file, and
+    # not under `metadata` either.
+    assert "derived" not in after["entry"].get("metadata", {}), after
+    assert after["entry"].get("derived") == before["entry"].get("derived"), (before, after)
+    # A path into `derived` is `derived` too (#2402): set aside, not refused.
+    pathed = _call(
+        server,
+        "kb_update",
+        {"kb_name": KB, "entry_id": made["entry_id"], "derived.importance": 9},
+    )
+    assert "error" not in pathed, pathed
+    # An undeclared key beside it is still refused, naming only that key.
+    both = _call(
+        server,
+        "kb_update",
+        {"kb_name": KB, "entry_id": made["entry_id"], "derived": {"x": 1}, "shoe_size": "42"},
+    )
+    _assert_refused_naming(both, "shoe_size")
 
 
 @pytest.mark.control(reason="nested keys were never checked; must stay so")
@@ -298,16 +359,22 @@ def test_an_unknown_key_is_pointed_at_the_tools_one_free_form_map(server):
 
 @pytest.mark.control(reason="documented kb_create behaviour that must survive the check")
 def test_kb_create_takes_a_types_own_field_at_the_top_level(server):
-    """kb_create is free-form at the top level: a type's own field is an
-    argument (`metadata.k` is only a second spelling of `k`, #994 decision A)."""
+    """kb_create accepts a type's own declared fields at the top level (`metadata.k`
+    is for custom fields or a second spelling of declared field `k`, #994 decision A, #1522)."""
     made = _call(
         server,
         "kb_create",
-        {"kb_name": KB, "entry_type": "note", "title": "Top 1758", "shoe_size": "41"},
+        {
+            "kb_name": KB,
+            "entry_type": "event",
+            "title": "Top 1758",
+            "date": "2026-12-01",
+            "location": "Hall A",
+        },
     )
     assert made.get("created") is True, made
     got = _call(server, "kb_get", {"kb_name": KB, "entry_id": made["entry_id"]})
-    assert got["entry"]["metadata"]["shoe_size"] == "41", got
+    assert got["entry"]["location"] == "Hall A", got
 
 
 @pytest.mark.control(reason="no guess was ever made; must stay so with two maps")
