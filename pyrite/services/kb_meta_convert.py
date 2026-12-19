@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..exceptions import NotAGitRepoError, PyriteError, ValidationError
+from ..exceptions import FrontmatterError, NotAGitRepoError, PyriteError, ValidationError
 from ..schema.meta_fields import (
     MetaSpec,
     UnhashableValueError,
@@ -101,7 +101,7 @@ class MetaConversionRefusedError(ValidationError):
 
 @dataclass
 class _File:
-    path: Path
+    location: Path
     rel: str
     raw: bytes
     text: str
@@ -119,7 +119,7 @@ class EntryPlan:
     file: _File
     new_text: str
     records: list[dict[str, Any]]
-    paths: list[str]  # the field paths converted, as `f`, `f[i].s` or `f.s`
+    converted: list[str]  # the field paths converted, as `f`, `f[i].s` or `f.s`
     declared: list[str]  # the declaration each path counts under: `f`, `f[].s`, `f.s`
     inlined: list[str] = field(default_factory=list)  # inline: the record ids written back
 
@@ -128,8 +128,9 @@ class EntryPlan:
 class Plan:
     action: str  # "move" | "inline"
     kb: str
-    root: Path
+    kb_root: Path
     schema: Any
+    kb_config: Any = None
     entries: list[EntryPlan] = field(default_factory=list)
     skipped: list[dict[str, Any]] = field(default_factory=list)
     kept: list[dict[str, Any]] = field(default_factory=list)
@@ -182,20 +183,22 @@ def _scan(kb_config: Any, schema: Any, types: Iterable[str]) -> tuple[list[_File
     from ..utils.kb_files import KBFiles
 
     repo = KBRepository(kb_config)
-    root = repo.path
-    plan = Plan(action="", kb=kb_config.name, root=root, schema=schema)
+    kb_root = repo.path
+    plan = Plan(action="", kb=kb_config.name, kb_root=kb_root, schema=schema, kb_config=kb_config)
     wanted_types = set(types)
     files: list[_File] = []
     for path in sorted(repo.list_files()):
-        rel = path.relative_to(root).as_posix()
+        rel = path.relative_to(kb_root).as_posix()
         try:
-            raw = KBFiles(root).read_bytes(path)
+            raw = KBFiles(kb_root).read_bytes(path)
             if raw is None:
                 continue
             text = raw.decode("utf-8")
             entry = repo.load_entry_from_bytes(path, raw)
         except (PyriteError, OSError, UnicodeDecodeError, ValueError):
-            plan.skipped.append({"path": rel, "reason": "unreadable", "message": _UNREADABLE})
+            plan.skipped.append(
+                {**_where(None, rel), "reason": "unreadable", "message": _UNREADABLE}
+            )
             continue
         plan.live_ids.add(entry.id)
         spec = meta_spec_for(schema, entry.entry_type)
@@ -226,8 +229,8 @@ def _ledger(plan: Plan, f: _File) -> tuple[list[dict[str, Any]] | None, str | No
     if others:
         return None, "shared_by_case"
     name = ledger_name(entry_id)
-    state, text = open_ledger(plan.root, name)
-    if state == "read" and not named_exactly(plan.root, name):
+    state, text = open_ledger(plan.kb_root, name)
+    if state == "read" and not named_exactly(plan.kb_root, name):
         state, text = "absent", None
     if state == "unreadable":
         return None, "ledger_unreadable"
@@ -235,10 +238,17 @@ def _ledger(plan: Plan, f: _File) -> tuple[list[dict[str, Any]] | None, str | No
     return records, None
 
 
+def _where(entry_id: str | None, rel: str) -> dict[str, Any]:
+    """The one place a report row names its file: the entry's id and its
+    KB-relative name (never a server location)."""
+    row: dict[str, Any] = {"path": rel}
+    return row if entry_id is None else {"id": entry_id, **row}
+
+
 def _skip(
     plan: Plan, f: _File, reason: str, message: str, path: str | None = None, **extra: Any
 ) -> None:
-    row: dict[str, Any] = {"id": f.entry.id, "path": f.rel, "reason": reason, "message": message}
+    row: dict[str, Any] = {**_where(f.entry.id, f.rel), "reason": reason, "message": message}
     if path is not None:
         row["field"] = path
     row.update(extra)
@@ -338,8 +348,7 @@ def _plan_move_entry(
         if name in TIMESTAMPS:
             plan.kept.append(
                 {
-                    "id": f.entry.id,
-                    "path": f.rel,
+                    **_where(f.entry.id, f.rel),
                     "field": name,
                     "reason": "timestamp",
                     "message": "a timestamp stays in the file where present (ADR-0055 "
@@ -601,7 +610,7 @@ def _plan_inline_entry(
     for kind in ("stale", "orphaned"):
         for row in rebuilt[kind]:
             if _about(row.get("field"), field_filter):
-                getattr(plan, kind).append({"id": f.entry.id, "path": f.rel, **row})
+                getattr(plan, kind).append({**_where(f.entry.id, f.rel), **row})
     for path in rebuilt["both"]:
         if not _about(path, field_filter):
             continue
@@ -767,7 +776,7 @@ def _restore(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: Any
         return None
     try:
         got = load_frontmatter(candidate)
-    except Exception:  # noqa: BLE001 - a hint that does not parse is not used
+    except FrontmatterError:  # a hint that does not parse is not used
         return None
     if got is None or got[1] != load_frontmatter(text)[1]:  # type: ignore[index]
         return None
@@ -835,12 +844,13 @@ def execute(
     identity: Any = None,
 ) -> dict[str, Any]:
     """Write the plan (unless ``dry_run``) and say what happened."""
+    plan.kb_config.refuse_writes()  # a read-only KB: before any write or git run
+    from ..storage.entry_writer import publish_entry_text
     from ..storage.meta_append import append_records
-    from ..utils.kb_files import KBFiles
     from .git_service import GitService
 
     written = plan.files_written()
-    dirty = dirty_files(plan.root, written) if written else []
+    dirty = dirty_files(plan.kb_root, written) if written else []
     in_git = dirty is not None
     # A dry run refuses as the real run would (docs/json-contracts.md, "Exit
     # codes (CLI)"), so its answer is what the run will do.
@@ -857,20 +867,22 @@ def execute(
             entry_id = e.file.entry.id
             if plan.action == "move" and e.records:
                 e.records = append_records(
-                    plan.root, plan.schema, entry_id, e.records, live_ids=plan.live_ids
+                    plan.kb_root, plan.schema, entry_id, e.records, live_ids=plan.live_ids
                 )
             if e.new_text != e.file.text:
-                KBFiles(plan.root).write_bytes(
-                    e.file.path, e.new_text.encode("utf-8"), expect=e.file.raw
+                # The one publish of an update: refused, nothing written,
+                # if the file no longer holds the bytes the plan read.
+                publish_entry_text(
+                    e.file.location, e.new_text, expect=e.file.raw, root=plan.kb_root
                 )
             if plan.action == "inline" and e.records:
                 e.records = append_records(
-                    plan.root, plan.schema, entry_id, e.records, live_ids=plan.live_ids
+                    plan.kb_root, plan.schema, entry_id, e.records, live_ids=plan.live_ids
                 )
     committed: dict[str, Any] | None = None
     if not dry_run and written and commit:
         ok, result = GitService.commit(
-            plan.root,
+            plan.kb_root,
             _message(plan),
             paths=written,
             identity=identity,
@@ -914,10 +926,9 @@ def report(
     entries = []
     for e in plan.entries:
         row: dict[str, Any] = {
-            "id": e.file.entry.id,
-            "path": e.file.rel,
+            **_where(e.file.entry.id, e.file.rel),
             "ledger": plan.ledger_rel(e.file.entry.id),
-            "fields": e.paths,
+            "fields": e.converted,
         }
         if plan.action == "move":
             row["records"] = len(e.records) if dry_run else [r["id"] for r in e.records]

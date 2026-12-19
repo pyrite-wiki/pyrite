@@ -54,8 +54,7 @@ def _run(
     from ..services import kb_meta_convert as convert
 
     with cli_context(kbs=(kb_name,)) as (config, _db, svc):
-        kb_config = config.get_kb(kb_name)
-        assert kb_config is not None  # cli_context resolved the name
+        kb_config = config.require_kb(kb_name, db=_db)
         planner = convert.plan_move if action == "move" else convert.plan_inline
         plan = planner(kb_config, types=types or (), fields=fields or ())
         try:
