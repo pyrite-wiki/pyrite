@@ -638,13 +638,13 @@ def register_browse_commands(app: typer.Typer) -> None:
                 sort_order=sort,
             )
 
-            if not results:
-                console.print("[yellow]No timeline events found.[/yellow]")
-                return
-
             formatted = _format_output({"count": len(results), "events": results}, output_format)
             if formatted is not None:
                 emit(formatted, output_format)
+                return
+
+            if not results:
+                console.print("[yellow]No timeline events found.[/yellow]")
                 return
 
             print_timeline(console, results)
