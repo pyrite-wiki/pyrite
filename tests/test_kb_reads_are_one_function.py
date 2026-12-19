@@ -366,8 +366,16 @@ DECIDED_INSIDE: dict[Site, Entry] = {
 
 SAME_ANSWER: dict[Site, Entry] = {
     ("pyrite/schema/meta_ledger.py", "named_exactly"): (
-        {"os.stat": 2, "os.listdir": 1},
-        "asked only after open_ledger read the ledger through KBFiles (#2569): two stats and, on a case-insensitive disk only, the names under .kb/meta/, to tell a file named in another case from this id's; it reads no bytes and can only turn a read into absent, never add to what reaches a caller",
+        {"os.stat": 2},
+        "asked only after open_ledger read the ledger through KBFiles (#2569): two stats and, on a case-insensitive disk only, the names under .kb/meta/ (names_as_stored), to tell a file named in another case from this id's; it reads no bytes and can only turn a read into absent, never add to what reaches a caller",
+    ),
+    ("pyrite/schema/meta_ledger.py", "names_as_stored"): (
+        {"os.stat": 1, "os.listdir": 1},
+        "named_exactly's listing of .kb/meta/, kept while the directory's stat is unchanged (#2569): it answers only whether a name is stored in that exact case, which can only turn a ledger read through KBFiles into absent",
+    ),
+    ("pyrite/schema/meta_ledger.py", "ledger_state"): (
+        {"os.stat": 1, "os.path.islink": 1},
+        "a ledger's stat, stored in the index's meta_state to tell whether a row's rebuilt value must be derived again (#2569); no read returns it, and the value it leads to is read through KBFiles (open_ledger), whose answer, a link out refused, is the same either way",
     ),
     ("pyrite/schema/meta_ledger.py", "ledger_names_in"): (
         {"path.is_dir": 1, "os.listdir": 1},
@@ -793,7 +801,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 
 SIZES = {
     "DECIDED_INSIDE": 65,
-    "SAME_ANSWER": 24,
+    "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 71,
     "LOCAL_ONLY": 7,
 }

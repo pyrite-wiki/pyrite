@@ -40,7 +40,7 @@ files git changed and adds history through its `enrich` hook.
   duplicate. A known path the walk did not meet under a folder whose listing
   worked is gone: its row is retired. A file that reads and does not parse
   holds no id and its row is retired.
-- **Meta re-derive** (`_meta_rederive`, #2569): on a type that declares
+- **Meta re-derive** (`_meta_stale_paths`, #2569): on a type that declares
   `sources[].verified` split, a row's source `verified` column is rebuilt
   from `.kb/meta/` too. The row stores what that was computed from outside
   its file (`entry.meta_state`: the ledger's stat, the live ids that share

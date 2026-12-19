@@ -6,7 +6,6 @@ Supports incremental updates based on file modification times.
 """
 
 import contextvars
-import dataclasses
 import functools
 import hashlib
 import itertools
@@ -746,7 +745,13 @@ class IndexManager:
         )
 
     def _meta_inputs_now(
-        self, kb_name: str, kb: KBConfig | None, entry_type: str, entry_id: str
+        self,
+        kb_name: str,
+        kb: KBConfig | None,
+        entry_type: str,
+        entry_id: str,
+        *,
+        sharing: Iterable[str] | None = None,
     ) -> str | None:
         """What a row's meta-derived columns are computed from outside its own
         file, now (``meta_ledger.meta_inputs``): None on a type that has none.
@@ -755,7 +760,9 @@ class IndexManager:
         kb_schema = self._split_verified_schema_for(entry_type, kb)
         if kb is None or kb_schema is None:
             return None
-        return meta_inputs(kb.path, kb_schema, entry_id, self._ids_folding_like(kb_name, entry_id))
+        if sharing is None:
+            sharing = self._ids_folding_like(kb_name, entry_id)
+        return meta_inputs(kb.path, kb_schema, entry_id, sharing)
 
     def _sources_with_split_verified(
         self, entry: Entry, kb_name: str, kb: KBConfig | None, *, rebuilt: bool = True
@@ -823,6 +830,10 @@ class IndexManager:
                 stat = None
         # Resolved once here and passed down (kb/design.md principle 8).
         kb_config = self.config.get_kb(kb_name)
+        # Stated before the ledger is read below: a ledger written between the
+        # two leaves an older stamp, so the next sync derives the row again
+        # rather than keep a value read from the older ledger as current.
+        meta_state = self._meta_state(entry, kb_name, kb_config) if rebuilt else None
         data: dict[str, Any] = {
             "id": id_text(entry.id),
             "kb_name": kb_name,
@@ -846,7 +857,7 @@ class IndexManager:
             ),
             # What the rebuilt `verified` above was computed from (#2569);
             # a read (rebuilt=False) stores nothing, so computes none.
-            "meta_state": self._meta_state(entry, kb_name, kb_config) if rebuilt else None,
+            "meta_state": meta_state,
             "links": [self._frontmatter_link(l.to_dict(), kb_name) for l in entry.links],
             "lifecycle": getattr(entry, "lifecycle", "active"),
             "created_at": entry.created_at.isoformat() if entry.created_at else None,
@@ -1611,6 +1622,16 @@ class IndexManager:
             plan = self.plan_reconcile(kb_config, force=force, indexed=indexed, verify=True)
         else:
             plan = self.plan_reconcile(kb_config, force=force, indexed=indexed)
+        # Files unchanged whose meta-derived columns are stale (#2569): planned
+        # again with those files read, so they parse, fail or are reported by
+        # the plan's one rule. A second walk only when some meta input moved.
+        stale_meta = self._meta_stale_paths(kb_config, plan, indexed)
+        if stale_meta and force is not True:
+            force = (force or set()) | stale_meta
+            if verify:
+                plan = self.plan_reconcile(kb_config, force=force, indexed=indexed, verify=True)
+            else:
+                plan = self.plan_reconcile(kb_config, force=force, indexed=indexed)
         results["malformed"] = plan.malformed
         results["skipped"] = plan.skipped
         results["duplicates"] = plan.duplicates
@@ -1632,19 +1653,11 @@ class IndexManager:
             }
         )
         try:
-            rederive = self._meta_rederive(kb_config, plan, indexed)
             for done, (entry_id, claim) in enumerate(sorted(plan.winners.items()), start=1):
-                claim = rederive.get(entry_id, claim)
                 if claim.entry is not None:
                     try:
                         self._write_claim(
-                            kb_config.name,
-                            claim,
-                            indexed.get(entry_id),
-                            force,
-                            enrich,
-                            results,
-                            rederive=entry_id in rederive,
+                            kb_config.name, claim, indexed.get(entry_id), force, enrich, results
                         )
                     except _DATABASE_FAULTS as e:
                         # The database refused the write: a column the schema
@@ -1818,14 +1831,14 @@ class IndexManager:
                 rows.append({"name": name, "id": name, "path": None, "status": "not_found"})
         return rows
 
-    def _meta_rederive(
+    def _meta_stale_paths(
         self,
         kb_config: KBConfig,
         plan: ReconcilePlan,
         indexed: dict[str, dict[str, Any]],
-    ) -> dict[str, _Claim]:
-        """The winners whose file did not change and whose meta-derived
-        columns must be derived again, each with its file now read (#2569).
+    ) -> set[Path]:
+        """The files of the winners that were not read and whose meta-derived
+        columns must be derived again (#2569). Reads no entry file.
 
         A row's rebuilt ``verified`` is computed from its file and from
         three things outside it (``meta_ledger.meta_inputs``), any of which
@@ -1838,37 +1851,36 @@ class IndexManager:
         - ``kb.yaml``: the type opting in or out, or ``meta_format_version``.
 
         The row stores what they were when it was written (``meta_state``);
-        a row whose stored inputs differ from today's is re-derived here, so an
-        incremental ``index sync`` gives what a rebuild gives (ADR-0055 3.3).
-        A KB with no meta-derived column and no stored ``meta_state`` pays one
-        dictionary lookup per row and stats nothing."""
-        out: dict[str, _Claim] = {}
-        repo: KBRepository | None = None
+        a row whose stored inputs differ from today's is read again, and
+        rewritten uncounted like a file whose stat moved (``reconcile_kb``),
+        so an incremental ``index sync`` gives what a rebuild gives (ADR-0055
+        3.3). A KB with no meta-derived column and no stored ``meta_state``
+        pays one schema lookup per entry type, a dictionary lookup per row,
+        and stats nothing."""
+        out: set[Path] = set()
+        live = functools.cache(lambda: LiveIds(plan.winners))
+        splits: dict[str, bool] = {}  # entry type -> declares the split, once per pass
         for entry_id, claim in plan.winners.items():
             if claim.entry is not None or claim.unreached or claim.stat is None:
                 continue
             row = indexed.get(entry_id) or {}
             stored_state = row.get("meta_state")
             entry_type = row.get("entry_type") or ""
-            if stored_state is None and (
-                self._split_verified_schema_for(entry_type, kb_config) is None
-            ):
+            if entry_type not in splits:
+                splits[entry_type] = (
+                    self._split_verified_schema_for(entry_type, kb_config) is not None
+                )
+            if stored_state is None and not splits[entry_type]:
                 continue
             try:
                 stored = json.loads(stored_state)["in"] if stored_state else None
             except (ValueError, TypeError, KeyError):
-                stored = None
-            if stored == self._meta_inputs_now(kb_config.name, kb_config, entry_type, entry_id):
-                continue
-            repo = repo or KBRepository(kb_config)
-            try:
-                entry = repo.load_entry_from_file(claim.path)
-            except Exception as e:  # read since the plan: changed or gone
-                logger.warning("Could not re-read %s for its meta: %s", claim.path, e)
-                continue
-            if id_text(entry.id) != entry_id:
-                continue  # changed since the plan; the next pass reads it
-            out[entry_id] = dataclasses.replace(claim, entry=entry)
+                stored = None  # not one this Pyrite wrote: derive it again
+            now = self._meta_inputs_now(
+                kb_config.name, kb_config, entry_type, entry_id, sharing=live().sharing(entry_id)
+            )
+            if stored != now:
+                out.add(claim.path)
         return out
 
     def _write_claim(
@@ -1879,13 +1891,8 @@ class IndexManager:
         force: bool | Iterable[Path],
         enrich,
         results: dict[str, Any],
-        *,
-        rederive: bool = False,
     ) -> None:
-        """Write one winning file's row if the reconcile rule says so.
-        ``rederive``: the file is unchanged but what its meta-derived columns
-        are computed from changed (``_meta_rederive``): the row is rewritten,
-        and not counted, as for a stat that moved."""
+        """Write one winning file's row if the reconcile rule says so."""
         # Only a claim read now is written, and a read claim always has its
         # stat; an unreached claim (stat None) is never passed here (#1546).
         assert claim.stat is not None
@@ -1900,7 +1907,7 @@ class IndexManager:
             # so the next reconcile does not read the file again.
             counter = None
             forced = force is True or (not isinstance(force, bool) and claim.path in force)
-            if not forced and not rederive and not _file_changed(row, claim.stat):
+            if not forced and not _file_changed(row, claim.stat):
                 return
         entry = claim.entry
         assert entry is not None
