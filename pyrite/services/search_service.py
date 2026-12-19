@@ -1409,11 +1409,15 @@ class SearchService:
             if warnings is not None and has_entries:
                 outcome = "only the keyword leg ran" if keyword_leg_ran else "it returned nothing"
                 where = "the KBs searched" if scoped else "this index"
+                remedy = "run `pyrite index embed` to build them"
+                if not keyword_leg_ran:
+                    remedy += (
+                        " or call `kb_index_sync` (MCP admin tier). Without admin access, "
+                        "ask the operator to run the CLI command."
+                    )
                 warnings.append(
                     f"semantic leg skipped: no embeddings exist for {where} yet, so "
-                    f"{outcome}; run `pyrite index embed` or call `kb_index_sync` "
-                    "(MCP admin tier) to build them. Without admin access, ask "
-                    "the operator to run the CLI command."
+                    f"{outcome}; {remedy}"
                 )
             return []
 

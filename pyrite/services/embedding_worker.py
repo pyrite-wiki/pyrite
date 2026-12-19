@@ -147,7 +147,7 @@ def sync_and_settle(
     try:
         if not settle:
             report["embedding_skipped"] = "disabled"
-            report["pending"] = EmbeddingWorker(db).get_status()["pending"]
+            report["pending"] = EmbeddingWorker(db, model_name=model_name).get_status()["pending"]
             return results
 
         # A write is already indexed. Even a no-change sync can owe vectors,
