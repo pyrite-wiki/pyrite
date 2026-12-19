@@ -2844,7 +2844,10 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   (with the value), `shared_by_case` (another live entry's ledger name is equal
   after case folding, decided from the live ids, not the names on disk; `with`
   names it, and records attach to neither) or
-  `unreadable`.
+  `unreadable`. A single read takes the live ids from the index, so a twin
+  file added by hand is seen once `index sync` has indexed it: an id is
+  written in a file's frontmatter, not its name, so seeing twins without the
+  index would mean reading every file of the KB on every read.
 - `fields`: values read from records only, never the file's. A list field is
   a list in the file's item order, each item the sub-keys attached to it (`{}`
   where none did); a mapping field the sub-keys attached to it. A whole field
@@ -2872,14 +2875,25 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   lists lines that are not records (`{line, reason}`). Records before the
   last `work_log` with `verdict: "deleted"` are not read.
 
-**Batch reads carry no rebuilt `verified`.** `kb_batch_read`, REST
-`POST /api/entries/batch` and `pyrite batch-read` answer from the index, whose
-source `verified` column holds the rebuilt value (the ledger's where the file
-has none). On a type that declares `sources[].verified`, every source in a
-batch row leaves `verified` out, the file's own included, so the answer is the
-same with `.kb/meta/` present or deleted; a single-entry read gives the file's
-`verified` under `sources` and the ledger's under `kb_meta`. Every other type's
-batch rows are as before.
+**Batch reads carry the file's own `verified`, never the rebuilt one.**
+`kb_batch_read`, REST `POST /api/entries/batch` and `pyrite batch-read` answer
+from the index, whose source `verified` column holds the rebuilt value (the
+ledger's where the file has none). On a type that declares
+`sources[].verified`, each source in a batch row carries the file's own
+`verified`, and leaves it out where the file gives none, as the single read's
+`sources` do; the answer is the same with `.kb/meta/` present or deleted, and
+the ledger's value is the single read's `kb_meta`. A row indexed before this
+release leaves `verified` out of every source until the next `index sync`.
+Every other type's batch rows are as before.
+
+**`index sync` re-derives the rebuilt column without the entry file
+changing.** The column is computed from the entry file and from its ledger,
+the live ids that share that ledger by case, and `kb.yaml`'s declaration and
+`meta_format_version`. An incremental sync re-derives a row when any of those
+changed since the row was written (a ledger edited, added, deleted or
+renamed; a case twin added or removed; the type opting in or out), so it
+gives what `index build` gives. Such a row is rewritten and not counted as
+`updated`: the entry did not change.
 
 Bounded reads leave `kb_meta.fields` out as they leave the file's declared
 meta out, naming what they left under `omitted`; a field named in `fields`

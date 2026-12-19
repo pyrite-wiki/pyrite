@@ -81,6 +81,12 @@ class SearchBackend(Protocol):
         folding, itself included when live (ADR-0055 3.2)."""
         ...
 
+    def entry_meta_states(self, ids: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """``{(entry_id, kb_name): meta_state}`` for those of ``ids`` whose row
+        has one (#2569): what its meta-derived columns were computed from, and
+        the file's own values (``IndexManager._meta_state``)."""
+        ...
+
     def get_tags_for_entries(
         self, entry_ids: list[tuple[str, str]]
     ) -> dict[tuple[str, str], list[str]]:

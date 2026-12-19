@@ -4634,18 +4634,23 @@ class KBService:
         return self._located_rows(rows)
 
     def _without_split_verified(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """``rows`` with ``verified`` left out of each source, on every row
-        whose KB declares ``sources[].verified`` split for its type (#2569).
+        """``rows`` with each source's ``verified`` the file's own, on every
+        row whose KB declares ``sources[].verified`` split for its type
+        (#2569): what the single read gives under ``sources``.
 
         The index's ``verified`` column holds the rebuilt value, the ledger's
         where the file has none (ADR-0055 3a.4), so that QA and counts see
         it. A row read from it would carry the ledger's value inside
         ``sources``, which is never meta, and the content answer would change
-        when ``.kb/meta/`` is deleted (3.6). A batch read cannot tell the
-        file's value from the ledger's, so on such a type it gives neither:
-        the single read gives the file's under ``sources`` and the ledger's
-        under ``kb_meta``. Every other row is returned as it was."""
+        when ``.kb/meta/`` is deleted (3.6). The row's ``meta_state`` keeps
+        the file's own values (``IndexManager._meta_state``): each source
+        takes its own, and leaves ``verified`` out where the file gives none
+        (unknown). A row with no state (indexed before it was kept, until the
+        next sync) leaves ``verified`` out of every source. The ledger's value
+        is the single read's ``kb_meta``. Every other row is returned as it
+        was."""
         split: dict[tuple[str, str], bool] = {}
+        wanted: list[dict[str, Any]] = []
         for row in rows:
             if not row.get("sources"):
                 continue
@@ -4653,10 +4658,26 @@ class KBService:
             if key not in split:
                 split[key] = self._declares_split_verified(*key)
             if split[key]:
-                row["sources"] = [
-                    {k: v for k, v in source.items() if k != "verified"}
-                    for source in row["sources"]
-                ]
+                wanted.append(row)
+        if not wanted:
+            return rows
+        states = self.db.backend.entry_meta_states(
+            [(row.get("id") or "", row.get("kb_name") or "") for row in wanted]
+        )
+        for row in wanted:
+            own: list[Any] | None = None
+            try:
+                state = json.loads(states[(row.get("id") or "", row.get("kb_name") or "")])
+                own = state["file"] if len(state["file"]) == len(row["sources"]) else None
+            except (KeyError, TypeError, ValueError):
+                own = None
+            shaped = []
+            for i, source in enumerate(row["sources"]):
+                source = {k: v for k, v in source.items() if k != "verified"}
+                if own is not None and own[i] is not None:
+                    source["verified"] = own[i]
+                shaped.append(source)
+            row["sources"] = shaped
         return rows
 
     def _declares_split_verified(self, kb_name: str, entry_type: str) -> bool:

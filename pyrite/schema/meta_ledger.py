@@ -34,6 +34,8 @@ import hashlib
 import json
 import os
 import re
+import threading
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
@@ -636,8 +638,9 @@ def named_exactly(kb_root: Path, name: str) -> bool:
     No listing on a case-sensitive disk: the same name with its suffix in
     upper case (``.JSONL``) is looked up. Absent, or another file, means the
     disk tells case apart, so the open found ``name`` itself. The same file
-    means a case-insensitive disk (the macOS default), and only then is
-    ``.kb/meta/`` listed to see the name as stored."""
+    means a case-insensitive disk (the macOS default), and only then are the
+    names as stored consulted: :func:`names_as_stored`, one listing of
+    ``.kb/meta/`` reused until that directory changes, never one per read."""
     directory = ledger_dir(kb_root)
     variant = name[: -len(LEDGER_SUFFIX)] + LEDGER_SUFFIX.upper()
     try:
@@ -647,10 +650,79 @@ def named_exactly(kb_root: Path, name: str) -> bool:
         return True
     if not os.path.samestat(this, other):
         return True
+    names = names_as_stored(directory)
+    return names is not None and name in names
+
+
+#: A directory changed this recently may change again within its mtime's
+#: granularity (a second on HFS+ and FAT), unseen by its stat: its listing is
+#: not kept (git's "racily clean" rule).
+_RACY_NS = 2_000_000_000
+_LISTINGS_KEPT = 256
+_listings: dict[str, tuple[tuple[int, int, int], frozenset[str]]] = {}
+_listings_lock = threading.Lock()
+
+
+def names_as_stored(directory: Path) -> frozenset[str] | None:
+    """The names in ``directory`` as the disk stores them, or None when it
+    cannot be listed. One listing per directory while its ``(device, inode,
+    mtime)`` is unchanged: adding, removing or renaming a file in it moves its
+    mtime, so a kept listing is the current one. A directory whose mtime is
+    within ``_RACY_NS`` of now is listed again each time (its listing is not
+    kept), since a change in the same clock tick would not move the mtime."""
     try:
-        return name in os.listdir(directory)
+        before = os.stat(directory)
     except OSError:
-        return False
+        return None
+    stamp = (before.st_dev, before.st_ino, before.st_mtime_ns)
+    key = str(directory)
+    with _listings_lock:
+        kept = _listings.get(key)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    try:
+        names = frozenset(os.listdir(directory))
+    except OSError:
+        return None
+    if time.time_ns() - before.st_mtime_ns > _RACY_NS:
+        with _listings_lock:
+            if len(_listings) >= _LISTINGS_KEPT:
+                _listings.clear()
+            _listings[key] = (stamp, names)
+    return names
+
+
+def ledger_state(kb_root: Path, name: str) -> str:
+    """What the ledger ``name`` is on disk, as a short text that changes when
+    its file does: ``absent`` (no file of that exact name, on every disk
+    alike: :func:`named_exactly`), or its stat (mtime, size, inode, links, and
+    whether the name is a link). A stat, never a read: the index compares it
+    with the one it stored to know whether a row's meta must be derived again
+    (``IndexManager``, #2569), as it compares an entry file's stat."""
+    path = ledger_dir(kb_root) / name
+    try:
+        st = os.stat(path)
+        link = os.path.islink(path)
+    except OSError:
+        return "absent"
+    if not named_exactly(kb_root, name):
+        return "absent"
+    return f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_nlink}:{int(link)}"
+
+
+def meta_inputs(kb_root: Path, kb_schema: Any, entry_id: str, sharing: Iterable[str]) -> str:
+    """Everything outside the entry's own file that its rebuilt meta, and so
+    the index's meta-derived columns, are computed from: whether the layout
+    version is one this Pyrite reads, the live ids that share its ledger by
+    case, and its ledger's stat (:func:`ledger_state`). Equal texts mean an
+    unchanged entry file rebuilds to the same meta. ``kb_schema`` is a schema
+    that opted the entry's type in (the caller checks)."""
+    if not meta_format_known(kb_schema):
+        return "v1|format:unknown"
+    others = sorted(sharing)
+    if others:
+        return "v1|shared:" + json.dumps(others, ensure_ascii=False)
+    return "v1|ledger:" + ledger_state(kb_root, ledger_name(entry_id))
 
 
 def ledger_names_in(kb_root: Path) -> list[str] | None:

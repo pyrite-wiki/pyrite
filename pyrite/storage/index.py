@@ -5,6 +5,8 @@ Handles indexing entries from file-based KBs into the SQLite FTS database.
 Supports incremental updates based on file modification times.
 """
 
+import contextvars
+import dataclasses
 import functools
 import hashlib
 import itertools
@@ -54,7 +56,7 @@ from ..schema.field_aliases import (
     split_derived,
 )
 from ..schema.meta_fields import meta_spec_for
-from ..schema.meta_ledger import LiveIds, read_kb_meta, verified_column
+from ..schema.meta_ledger import LiveIds, meta_inputs, read_kb_meta, verified_column
 from ..utils.kb_files import (
     KB_YAML_REFUSALS,
     OUTSIDE_KB_REASON,
@@ -641,9 +643,14 @@ class IndexManager:
     def __init__(self, db: PyriteDB, config: PyriteConfig | None = None):
         self.db = db
         self.config = config or load_config()
-        #: ``{kb_name: LiveIds}`` while ``reconcile_kb`` writes that KB's rows.
-        #: Built on first use, so a pass over a KB that has not opted in pays nothing.
-        self._pass_live_ids: dict[str, Callable[[], LiveIds]] = {}
+        #: ``{kb_name: LiveIds}`` of the pass this context runs, while
+        #: ``reconcile_kb`` writes that KB's rows. Built on first use, so a pass
+        #: over a KB that has not opted in pays nothing. A context variable, so
+        #: each pass sees its own: two passes over one KB (the server's index
+        #: worker and a request's sync) never replace or drop each other's.
+        self._pass_live_ids: contextvars.ContextVar[dict[str, Callable[[], LiveIds]] | None] = (
+            contextvars.ContextVar(f"pyrite_pass_live_ids_{id(self)}", default=None)
+        )
 
     def _link_kb(self, prefix: str | None, kb_name: str) -> str:
         """The KB a link's ``prefix:`` names, as the index stores it
@@ -700,6 +707,13 @@ class IndexManager:
     def _split_verified_schema(entry: Entry, kb: KBConfig | None) -> Any:
         """``kb``'s schema when it declares ``sources[].verified`` split for
         ``entry``'s type, else None."""
+        return IndexManager._split_verified_schema_for(entry.entry_type, kb)
+
+    @staticmethod
+    def _split_verified_schema_for(entry_type: str, kb: KBConfig | None) -> Any:
+        """``kb``'s schema when it declares ``sources[].verified`` split for
+        ``entry_type``, else None. The one test of whether a row carries a
+        meta-derived column (the source ``verified``, #2569)."""
         if kb is None:
             return None
         try:
@@ -709,10 +723,39 @@ class IndexManager:
             # read at all (a socket, a denied file): no split declared, the
             # sources stored as before; health names the kb.yaml.
             return None
-        spec = meta_spec_for(kb_schema, entry.entry_type)
+        spec = meta_spec_for(kb_schema, entry_type)
         if spec is None or "verified" not in spec.item_subkeys.get("sources", ()):
             return None
         return kb_schema
+
+    def _meta_state(self, entry: Entry, kb_name: str, kb: KBConfig | None) -> str | None:
+        """The row's ``meta_state``: None on a type with no meta-derived
+        column, else JSON of ``in``, the meta inputs the row's rebuilt
+        ``verified`` was computed from (``_meta_inputs_now``), and ``file``,
+        each source's ``verified`` column from the file alone (None where the
+        file gives none), which a batch read returns in ``sources`` so that it
+        agrees with the single read (#2569)."""
+        if self._split_verified_schema(entry, kb) is None:
+            return None
+        return json.dumps(
+            {
+                "in": self._meta_inputs_now(kb_name, kb, entry.entry_type, id_text(entry.id)),
+                "file": [verified_column({"verified": s.verified}) for s in entry.sources],
+            },
+            ensure_ascii=False,
+        )
+
+    def _meta_inputs_now(
+        self, kb_name: str, kb: KBConfig | None, entry_type: str, entry_id: str
+    ) -> str | None:
+        """What a row's meta-derived columns are computed from outside its own
+        file, now (``meta_ledger.meta_inputs``): None on a type that has none.
+        An incremental pass compares it with the row's stored ``meta_state``
+        to re-derive a row whose file did not change (``reconcile_kb``)."""
+        kb_schema = self._split_verified_schema_for(entry_type, kb)
+        if kb is None or kb_schema is None:
+            return None
+        return meta_inputs(kb.path, kb_schema, entry_id, self._ids_folding_like(kb_name, entry_id))
 
     def _sources_with_split_verified(
         self, entry: Entry, kb_name: str, kb: KBConfig | None, *, rebuilt: bool = True
@@ -749,7 +792,7 @@ class IndexManager:
         the pass's winners, which are what is live once the pass is done,
         whatever order its rows are written in (the index holds only the rows
         written so far). Otherwise the index's answer."""
-        live = self._pass_live_ids.get(kb_name)
+        live = (self._pass_live_ids.get() or {}).get(kb_name)
         if live is not None:
             return live().sharing(entry_id)
         return self.db.backend.entry_ids_folding_like(entry_id, kb_name)
@@ -801,6 +844,9 @@ class IndexManager:
             "sources": self._sources_with_split_verified(
                 entry, kb_name, kb_config, rebuilt=rebuilt
             ),
+            # What the rebuilt `verified` above was computed from (#2569);
+            # a read (rebuilt=False) stores nothing, so computes none.
+            "meta_state": self._meta_state(entry, kb_name, kb_config) if rebuilt else None,
             "links": [self._frontmatter_link(l.to_dict(), kb_name) for l in entry.links],
             "lifecycle": getattr(entry, "lifecycle", "active"),
             "created_at": entry.created_at.isoformat() if entry.created_at else None,
@@ -1579,13 +1625,26 @@ class IndexManager:
         # read decides "shared by case" from them (ADR-0055 3.2), and the
         # winners are what is live once the pass is done, whatever order
         # the rows are written in.
-        self._pass_live_ids[kb_config.name] = functools.cache(lambda: LiveIds(plan.winners))
+        token = self._pass_live_ids.set(
+            {
+                **(self._pass_live_ids.get() or {}),
+                kb_config.name: functools.cache(lambda: LiveIds(plan.winners)),
+            }
+        )
         try:
+            rederive = self._meta_rederive(kb_config, plan, indexed)
             for done, (entry_id, claim) in enumerate(sorted(plan.winners.items()), start=1):
+                claim = rederive.get(entry_id, claim)
                 if claim.entry is not None:
                     try:
                         self._write_claim(
-                            kb_config.name, claim, indexed.get(entry_id), force, enrich, results
+                            kb_config.name,
+                            claim,
+                            indexed.get(entry_id),
+                            force,
+                            enrich,
+                            results,
+                            rederive=entry_id in rederive,
                         )
                     except _DATABASE_FAULTS as e:
                         # The database refused the write: a column the schema
@@ -1611,7 +1670,7 @@ class IndexManager:
                 if progress_callback and done % 10 == 0 and done < total:
                     progress_callback(done, total)
         finally:
-            self._pass_live_ids.pop(kb_config.name, None)
+            self._pass_live_ids.reset(token)
         if progress_callback:
             # Always once at the end, an empty KB included: the index worker
             # turns this into the job's `index_progress` event.
@@ -1759,6 +1818,59 @@ class IndexManager:
                 rows.append({"name": name, "id": name, "path": None, "status": "not_found"})
         return rows
 
+    def _meta_rederive(
+        self,
+        kb_config: KBConfig,
+        plan: ReconcilePlan,
+        indexed: dict[str, dict[str, Any]],
+    ) -> dict[str, _Claim]:
+        """The winners whose file did not change and whose meta-derived
+        columns must be derived again, each with its file now read (#2569).
+
+        A row's rebuilt ``verified`` is computed from its file and from
+        three things outside it (``meta_ledger.meta_inputs``), any of which
+        can change while the file does not:
+
+        - its ledger: edited (new lines, a deletion boundary), added, deleted,
+          or renamed into or out of its exact name;
+        - the live ids that share its ledger by case: a twin added, by hand or
+          by a create, or one removed;
+        - ``kb.yaml``: the type opting in or out, or ``meta_format_version``.
+
+        The row stores what they were when it was written (``meta_state``);
+        a row whose stored inputs differ from today's is re-derived here, so an
+        incremental ``index sync`` gives what a rebuild gives (ADR-0055 3.3).
+        A KB with no meta-derived column and no stored ``meta_state`` pays one
+        dictionary lookup per row and stats nothing."""
+        out: dict[str, _Claim] = {}
+        repo: KBRepository | None = None
+        for entry_id, claim in plan.winners.items():
+            if claim.entry is not None or claim.unreached or claim.stat is None:
+                continue
+            row = indexed.get(entry_id) or {}
+            stored_state = row.get("meta_state")
+            entry_type = row.get("entry_type") or ""
+            if stored_state is None and (
+                self._split_verified_schema_for(entry_type, kb_config) is None
+            ):
+                continue
+            try:
+                stored = json.loads(stored_state)["in"] if stored_state else None
+            except (ValueError, TypeError, KeyError):
+                stored = None
+            if stored == self._meta_inputs_now(kb_config.name, kb_config, entry_type, entry_id):
+                continue
+            repo = repo or KBRepository(kb_config)
+            try:
+                entry = repo.load_entry_from_file(claim.path)
+            except Exception as e:  # read since the plan: changed or gone
+                logger.warning("Could not re-read %s for its meta: %s", claim.path, e)
+                continue
+            if id_text(entry.id) != entry_id:
+                continue  # changed since the plan; the next pass reads it
+            out[entry_id] = dataclasses.replace(claim, entry=entry)
+        return out
+
     def _write_claim(
         self,
         kb_name: str,
@@ -1767,8 +1879,13 @@ class IndexManager:
         force: bool | Iterable[Path],
         enrich,
         results: dict[str, Any],
+        *,
+        rederive: bool = False,
     ) -> None:
-        """Write one winning file's row if the reconcile rule says so."""
+        """Write one winning file's row if the reconcile rule says so.
+        ``rederive``: the file is unchanged but what its meta-derived columns
+        are computed from changed (``_meta_rederive``): the row is rewritten,
+        and not counted, as for a stat that moved."""
         # Only a claim read now is written, and a read claim always has its
         # stat; an unreached claim (stat None) is never passed here (#1546).
         assert claim.stat is not None
@@ -1783,7 +1900,7 @@ class IndexManager:
             # so the next reconcile does not read the file again.
             counter = None
             forced = force is True or (not isinstance(force, bool) and claim.path in force)
-            if not forced and not _file_changed(row, claim.stat):
+            if not forced and not rederive and not _file_changed(row, claim.stat):
                 return
         entry = claim.entry
         assert entry is not None
@@ -1979,7 +2096,8 @@ class IndexManager:
         """Load indexed entry state from DB for a KB.
 
         Returns dict mapping entry_id -> {"file_path", "indexed_at",
-        "content_hash", "file_mtime_ns", "file_size"}.
+        "content_hash", "file_mtime_ns", "file_size", "entry_type",
+        "meta_state"}.
         """
         indexed = {}
         for row in self.db.get_entries_for_indexing(kb_name):
@@ -1989,6 +2107,8 @@ class IndexManager:
                 "content_hash": row.get("content_hash"),
                 "file_mtime_ns": row.get("file_mtime_ns"),
                 "file_size": row.get("file_size"),
+                "entry_type": row.get("entry_type"),
+                "meta_state": row.get("meta_state"),
             }
         return indexed
 

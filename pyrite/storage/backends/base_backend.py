@@ -471,6 +471,7 @@ class BaseBackend(ABC):
             existing.content_hash = entry_data.get("content_hash")
             existing.file_mtime_ns = entry_data.get("file_mtime_ns")
             existing.file_size = entry_data.get("file_size")
+            existing.meta_state = entry_data.get("meta_state")
             existing.date = entry_data.get("date")
             existing.importance = entry_data.get("importance")
             existing.status = entry_data.get("status")
@@ -509,6 +510,7 @@ class BaseBackend(ABC):
                 content_hash=entry_data.get("content_hash"),
                 file_mtime_ns=entry_data.get("file_mtime_ns"),
                 file_size=entry_data.get("file_size"),
+                meta_state=entry_data.get("meta_state"),
                 date=entry_data.get("date"),
                 importance=entry_data.get("importance"),
                 status=entry_data.get("status"),
@@ -767,6 +769,26 @@ class BaseBackend(ABC):
         )
         folded = entry_id.casefold()
         return sorted(row_id for (row_id,) in rows if row_id.casefold() == folded)
+
+    def entry_meta_states(self, ids: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """``{(entry_id, kb_name): meta_state}`` for those of ``ids`` whose row
+        has one (#2569). One query per KB named."""
+        out: dict[tuple[str, str], str] = {}
+        by_kb: dict[str, set[str]] = {}
+        for entry_id, kb_name in ids:
+            by_kb.setdefault(kb_name, set()).add(entry_id)
+        for kb_name, entry_ids in by_kb.items():
+            rows = (
+                self._session.query(Entry.id, Entry.meta_state)
+                .filter(
+                    Entry.kb_name == kb_name,
+                    Entry.id.in_(sorted(entry_ids)),
+                    Entry.meta_state.isnot(None),
+                )
+                .all()
+            )
+            out.update({(row_id, kb_name): state for row_id, state in rows})
+        return out
 
     def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
         """Batch-get multiple entries by (entry_id, kb_name) pairs."""
@@ -1070,6 +1092,8 @@ class BaseBackend(ABC):
                 Entry.content_hash,
                 Entry.file_mtime_ns,
                 Entry.file_size,
+                Entry.entry_type,
+                Entry.meta_state,
             )
             .filter_by(kb_name=kb_name)
             .all()
@@ -1082,6 +1106,8 @@ class BaseBackend(ABC):
                 "content_hash": r[3],
                 "file_mtime_ns": r[4],
                 "file_size": r[5],
+                "entry_type": r[6],
+                "meta_state": r[7],
             }
             for r in rows
         ]

@@ -84,6 +84,7 @@ def _insert_entry(db: PyriteDB, entry_id: str, kb_name: str, title: str, **extra
         "updated_at": extra.get("updated_at", "2026-01-01T00:00:00"),
         "created_by": None,
         "modified_by": None,
+        "meta_state": extra.get("meta_state"),
     }
     db._backend.upsert_entry(entry_data)
 
@@ -882,6 +883,22 @@ class TestOverlayDeleteTombstone:
         _insert_entry(diff_db, "Gone", "test", "Gone in the change set")
         overlay.delete_entry("gone", "test")
         assert overlay.entry_ids_folding_like("gone", "test") == ["GONE", "Gone"]
+
+    def test_meta_states_are_the_diffs_and_never_a_tombstoned_main_rows(self, dbs):
+        """#2569: a row the change set holds answers with its own state (or
+        none), main's for the rest, and a tombstoned main row has none."""
+        main_db, diff_db, overlay = dbs
+        _insert_entry(main_db, "kept", "test", "Kept", meta_state="main-kept")
+        _insert_entry(main_db, "edited", "test", "Edited", meta_state="main-edited")
+        _insert_entry(diff_db, "edited", "test", "Edited in the change set")
+        _insert_entry(main_db, "dropped", "test", "Dropped", meta_state="main-dropped")
+        _insert_entry(diff_db, "added", "test", "Added", meta_state="diff-added")
+        overlay.delete_entry("dropped", "test")
+        ids = [(i, "test") for i in ("kept", "edited", "dropped", "added", "nope")]
+        assert overlay.entry_meta_states(ids) == {
+            ("kept", "test"): "main-kept",
+            ("added", "test"): "diff-added",
+        }
 
     def test_tombstone_survives_a_new_overlay_over_the_same_diff(self, dbs):
         main_db, diff_db, overlay = dbs

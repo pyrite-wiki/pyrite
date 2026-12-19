@@ -941,6 +941,28 @@ class TestIdsFoldingLike:
         assert sorted(backend.entry_ids_folding_like(asked, "test")) == sorted(expected)
 
 
+class TestEntryMetaStates:
+    """``entry_meta_states``: each asked row's stored ``meta_state`` (#2569),
+    only rows that have one, keyed by ``(id, kb_name)``, never another KB's."""
+
+    def test_the_stored_state_of_each_asked_row(self, backend_with_db):
+        backend, _db = backend_with_db
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": '{"in": "a"}'})
+        backend.upsert_entry(_make_entry("b", kb_name="test"))
+        backend.upsert_entry({**_make_entry("a", kb_name="other"), "meta_state": "other"})
+        backend.upsert_entry({**_make_entry("c", kb_name="test"), "meta_state": "unasked"})
+        asked = [("a", "test"), ("b", "test"), ("missing", "test")]
+        assert backend.entry_meta_states(asked) == {("a", "test"): '{"in": "a"}'}
+
+    def test_a_rewrite_replaces_or_clears_the_state(self, backend_with_db):
+        backend, _db = backend_with_db
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": "first"})
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": "second"})
+        assert backend.entry_meta_states([("a", "test")]) == {("a", "test"): "second"}
+        backend.upsert_entry(_make_entry("a", kb_name="test"))
+        assert backend.entry_meta_states([("a", "test")]) == {}
+
+
 class TestOneRowPerWrittenLink:
     """The link rows a backend stores for an entry's ``links``: one per written
     link, keyed by (target, KB, relation, written prefix) as stored text, the

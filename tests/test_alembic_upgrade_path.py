@@ -980,14 +980,15 @@ def test_the_drop_touches_only_this_instances_schema(vector_schemas):
 
 
 def test_downgrading_the_drop_recreates_the_index_as_dev_defined_it(vector_schemas):
-    """``alembic downgrade -1`` from head puts back idx_entry_embedding:
-    HNSW, cosine operator class, on entry.embedding."""
+    """``alembic downgrade 012`` from head (undoing 013, and any later
+    revision) puts back idx_entry_embedding: HNSW, cosine operator class, on
+    entry.embedding. Named, not ``-1``: 014 (#2569) followed 013."""
     admin, mine, _other, engine_for = vector_schemas
     engine = engine_for(mine)
     _make_pre_1822(engine)
     _upgrade(engine)
     with engine.begin() as conn:
-        command.downgrade(alembic_config(conn), "-1")
+        command.downgrade(alembic_config(conn), "012")
     assert _version(engine) == "012"
     found = _vector_indexes_on_entry(admin, mine)
     assert set(found) == {"idx_entry_embedding"}

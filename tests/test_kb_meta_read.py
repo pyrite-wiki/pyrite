@@ -418,22 +418,75 @@ def test_one_ledger_file_for_two_ids_that_differ_by_case_attaches_to_neither(tmp
     )
 
 
-def test_reads_and_index_passes_never_list_kb_meta(tmp_path, monkeypatch):
-    """A read looks its one ledger up by name, and an index pass builds the
-    live ids once, not once per entry: neither lists ``.kb/meta/`` (O(entries
-    x ledgers) on a large KB). ``index health``, a report over every file,
-    is the one reader that lists it."""
+def _simulate_a_case_insensitive_disk(monkeypatch, directory: Path) -> None:
+    """``os.stat`` answers as a case-insensitive disk (the macOS default) does
+    for ``directory``: any spelling that folds equal to a stored name stats as
+    that file, so ``named_exactly`` takes its listing path, the one the review
+    of 693ce60b found listing on every read. ``os.listdir`` stays real."""
+    real_stat, real_listdir = os.stat, os.listdir
+
+    def stat(path, *a, **k):
+        p = Path(path)
+        if p.parent == directory:
+            stored = {n.casefold(): n for n in real_listdir(directory)}
+            if p.name.casefold() in stored:
+                p = directory / stored[p.name.casefold()]
+        return real_stat(p, *a, **k)
+
+    monkeypatch.setattr(os, "stat", stat)
+
+
+def test_reads_and_index_passes_list_kb_meta_at_most_once(tmp_path, monkeypatch):
+    """On a case-insensitive disk the exact case of a ledger's name can only
+    be seen in a listing (``named_exactly``). That listing is taken once and
+    kept while ``.kb/meta/`` is unchanged, not once per read or per indexed
+    entry (O(entries x ledgers) on a large KB). Counted at ``os.listdir`` and
+    ``os.scandir`` themselves, for ``.kb/meta/`` only: an index build over
+    several entries with ledgers, an incremental sync, and single reads on
+    every surface. The case rule still holds: a ledger stored as
+    ``River-Survey-X.jsonl`` is not ``river-survey-x``'s, while each exactly
+    named ledger is read. ``index health``, a report over every file, lists
+    it on its own."""
+    import time
+    import traceback
+
     from pyrite.schema import meta_ledger
 
     vector = _vector("source-attaches-by-url-and-hash")
     kb = _kb(tmp_path, vector)
+    meta = kb / ".kb" / "meta"
     for n in range(3):
         twin = vector["input"]["entry"].replace("id: river-survey", f"id: river-survey-{n}")
         (kb / f"river-survey-{n}.md").write_text(twin)
-    world = _world(tmp_path, kb)
+        (meta / f"river-survey-{n}.jsonl").write_text(vector["input"]["ledger"])
+    other = vector["input"]["entry"].replace("id: river-survey", "id: river-survey-x")
+    (kb / "river-survey-x.md").write_text(other)
+    (meta / "River-Survey-X.jsonl").write_text(vector["input"]["ledger"])
+    # Older than the racily-clean window, as any directory not written this second.
+    old = time.time() - 3600
+    os.utime(meta, (old, old))
+    _simulate_a_case_insensitive_disk(monkeypatch, meta)
 
-    def no_listing(*_a, **_k):
-        raise AssertionError("listed .kb/meta/")
+    listed: list[str] = []
+    real_listdir, real_scandir = os.listdir, os.scandir
+
+    def by_meta_reader(path) -> bool:
+        """A listing of ``.kb/meta/`` made by the meta reader. The KB's file
+        walk also lists every folder, ``.kb/meta/`` included, once per walk
+        whatever the entries: that is not a per-read listing."""
+        if isinstance(path, int) or Path(path) != meta:
+            return False
+        return any(f.filename == meta_ledger.__file__ for f in traceback.extract_stack())
+
+    def listdir(path=".", *a, **k):
+        if by_meta_reader(path):
+            listed.append("listdir")
+        return real_listdir(path, *a, **k)
+
+    def scandir(path=".", *a, **k):
+        if by_meta_reader(path):
+            listed.append("scandir")
+        return real_scandir(path, *a, **k)
 
     built: list[int] = []
     real_init = meta_ledger.LiveIds.__init__
@@ -442,16 +495,40 @@ def test_reads_and_index_passes_never_list_kb_meta(tmp_path, monkeypatch):
         built.append(1)
         real_init(self, ids)
 
-    monkeypatch.setattr(meta_ledger, "ledger_names_in", no_listing)
+    monkeypatch.setattr(os, "listdir", listdir)
+    monkeypatch.setattr(os, "scandir", scandir)
     monkeypatch.setattr(meta_ledger.LiveIds, "__init__", counting_init)
+    world = _world(tmp_path, kb)
     try:
+        built.clear()
         result = world.cli("index", "build", "-k", "kb", "--no-embed")
         assert result.exit_code == 0, result.output
         assert built == [1], "one LiveIds for the pass, not one per entry"
-        read = json.loads(world.cli("get", "river-survey", "-k", "kb", "--format", "json").stdout)
+        assert world.cli("index", "sync", "-k", "kb", "--no-embed").exit_code == 0
+        reads = {eid: _reads(world, eid) for eid in ("river-survey", "river-survey-0")}
+        stranger = _reads(world, "river-survey-x")
+        column = world.db.execute_sql(
+            "SELECT entry_id, verified FROM source WHERE kb_name = 'kb' ORDER BY entry_id, id"
+        )
     finally:
         world.close()
-    assert _as_vector(read["kb_meta"]) == vector["expected"]
+    # Exactly one: the simulated disk did send `named_exactly` to its listing
+    # (none would mean the test never reached the path it guards).
+    assert listed == ["listdir"], listed
+    for eid, by_surface in reads.items():
+        for surface, read in by_surface.items():
+            assert _as_vector(read["kb_meta"]) == vector["expected"], (eid, surface)
+    for surface, read in stranger.items():
+        assert read["kb_meta"]["ledger"] == {
+            "name": "river-survey-x.jsonl",
+            "read": False,
+            "reason": "absent",
+        }, surface
+    by_id: dict[str, list] = {}
+    for r in column:
+        by_id.setdefault(r["entry_id"], []).append(r["verified"])
+    assert by_id["river-survey-1"] == [1, None, None]
+    assert by_id["river-survey-x"] == [None, None, None]
 
 
 def test_an_index_pass_over_a_kb_that_has_not_opted_in_builds_no_live_ids(tmp_path, monkeypatch):
@@ -482,12 +559,16 @@ def test_an_index_pass_over_a_kb_that_has_not_opted_in_builds_no_live_ids(tmp_pa
 def _batch_reads(world, entry_id: str) -> dict[str, list[dict]]:
     pair = {"entry_id": entry_id, "kb_name": "kb"}
     mcp = world.mcp()._dispatch_tool("kb_batch_read", {"entries": [pair]})
+    mcp_fields = world.mcp()._dispatch_tool(
+        "kb_batch_read", {"entries": [pair], "fields": ["id", "kb_name", "sources"]}
+    )
     rest = world.client.post("/api/entries/batch", json={"entries": [pair]})
     assert rest.status_code == 200, rest.text
     cli = world.cli("batch-read", f"kb:{entry_id}", "--format", "json")
     assert cli.exit_code == 0, cli.output
     return {
         "mcp": mcp["entries"],
+        "mcp_fields": mcp_fields["entries"],
         "rest": rest.json()["entries"],
         "cli": json.loads(cli.stdout)["entries"],
     }
@@ -498,28 +579,46 @@ def _batch_content(rows: list[dict]) -> list[dict]:
     return [{k: v for k, v in row.items() if k not in drop} for row in rows]
 
 
-@pytest.mark.parametrize("file_says", [None, True])
-def test_a_batch_read_never_carries_the_ledgers_verified_in_sources(tmp_path, file_says):
+@pytest.mark.parametrize(
+    "file_says",
+    [
+        pytest.param(
+            None,
+            marks=pytest.mark.control(
+                reason="the file says nothing: no verified, before and after"
+            ),
+        ),
+        True,
+        False,
+    ],
+)
+def test_a_batch_read_carries_the_files_own_verified_never_the_ledgers(tmp_path, file_says):
     """ADR-0055 3.6: ``sources`` is never meta, so a content answer does not
     change when ``.kb/meta/`` is deleted. The index's column holds the rebuilt
-    ``verified`` (3a.4), and a batch read's rows come from the index, so on a
-    type that declares ``sources[].verified`` split the batch leaves
-    ``verified`` out of every source, the file's own included: the single read
-    gives the file's under ``sources`` and the ledger's under ``kb_meta``."""
+    ``verified`` (3a.4), and a batch read's rows come from the index; on a
+    type that declares ``sources[].verified`` split, each batch source carries
+    the file's own ``verified`` (kept in the row's ``meta_state``) and leaves
+    it out where the file gives none, exactly as the single read's
+    ``sources`` do (review nit 7 on 693ce60b: the batch used to drop the
+    file's own value too)."""
     vector = _vector("source-attaches-by-url-and-hash")
     kb = _kb(tmp_path, vector)
     if file_says is not None:
-        # The file's own `verified` on the third source: still left out.
+        # The file's own `verified` on the third source.
         page = kb / "river-survey.md"
         text = page.read_text()
         assert "  - title: Notebook\n" in text
         page.write_text(
-            text.replace("  - title: Notebook\n", "  - title: Notebook\n    verified: true\n")
+            text.replace(
+                "  - title: Notebook\n",
+                f"  - title: Notebook\n    verified: {str(file_says).lower()}\n",
+            )
         )
     world = _world(tmp_path, kb)
     try:
         assert world.cli("index", "sync", "-k", "kb", "--no-embed").exit_code == 0
         with_meta = _batch_reads(world, "river-survey")
+        single = _reads(world, "river-survey")
         import shutil
 
         shutil.rmtree(kb / ".kb")
@@ -527,11 +626,24 @@ def test_a_batch_read_never_carries_the_ledgers_verified_in_sources(tmp_path, fi
         without_meta = _batch_reads(world, "river-survey")
     finally:
         world.close()
-    for surface in ("mcp", "rest", "cli"):
+    # The file's own, as the column stores it: absent where the file says
+    # nothing, never the ledger's `1` on the first source.
+    own = {None: "absent", True: 1, False: 0}[file_says]
+    for surface in ("mcp", "mcp_fields", "rest", "cli"):
         rows = with_meta[surface]
         assert len(rows) == 1 and len(rows[0]["sources"]) == 3, surface
-        assert [s.get("verified", "absent") for s in rows[0]["sources"]] == ["absent"] * 3, surface
+        got = [s.get("verified", "absent") for s in rows[0]["sources"]]
+        # MCP's bounded batch leaves a declared meta field out unless the
+        # call names it (#2568, ADR-0055 3a.8): `mcp_fields` names `sources`.
+        expected = ["absent"] * 3 if surface == "mcp" else ["absent", "absent", own]
+        assert got == expected, surface
         assert _batch_content(rows) == _batch_content(without_meta[surface]), surface
+    for surface, read in single.items():
+        assert [s.get("verified", "absent") for s in read["sources"]] == [
+            "absent",
+            "absent",
+            own,
+        ], surface
 
 
 @pytest.mark.parametrize(

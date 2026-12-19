@@ -220,3 +220,52 @@ def test_a_case_sensitive_disk_needs_no_listing_to_know_the_name(tmp_path, monke
 
     monkeypatch.setattr(meta_ledger.os, "listdir", no_listing)
     assert meta_ledger.named_exactly(tmp_path, "river-survey.jsonl") is True
+
+
+def test_the_kept_listing_follows_the_directory_on_a_case_insensitive_disk(tmp_path, monkeypatch):
+    """``named_exactly`` lists ``.kb/meta/`` once and keeps the listing while
+    the directory's stat is unchanged; a rename moves its mtime, so the next
+    answer sees the new name. A directory changed within the last two seconds
+    is listed again each time (a change in the same clock tick would not move
+    a coarse mtime)."""
+    import os as real_os
+    import sys
+    import time
+
+    directory = tmp_path / ".kb" / "meta"
+    directory.mkdir(parents=True)
+    (directory / "River-Survey.jsonl").write_text("")
+    old = time.time() - 3600
+    real_os.utime(directory, (old, old))
+    calls: list[int] = []
+    real_listdir = real_os.listdir
+
+    def listdir(path, *a, **k):
+        # Counted when the meta reader lists, not when the simulated disk does.
+        if Path(path) == directory and sys._getframe(1).f_code.co_filename == meta_ledger.__file__:
+            calls.append(1)
+        return real_listdir(path, *a, **k)
+
+    monkeypatch.setattr(meta_ledger.os, "listdir", listdir)
+
+    real_stat = real_os.stat
+
+    def stat(path, *a, **k):
+        # A case-insensitive disk, as stored now (the helper above snapshots).
+        p = Path(path)
+        if p.parent == directory:
+            stored = {n.casefold(): n for n in real_listdir(directory)}
+            p = directory / stored.get(p.name.casefold(), p.name)
+        return real_stat(p, *a, **k)
+
+    monkeypatch.setattr(meta_ledger.os, "stat", stat)
+
+    def answer(name: str) -> bool:
+        return meta_ledger.named_exactly(tmp_path, name)
+
+    assert [answer("river-survey.jsonl") for _ in range(3)] == [False] * 3
+    assert len(calls) == 1, "kept while the directory is unchanged"
+    (directory / "River-Survey.jsonl").rename(directory / "river-survey.jsonl")
+    assert answer("river-survey.jsonl") is True  # mtime moved: listed again
+    assert answer("River-Survey.jsonl") is False
+    assert len(calls) == 3, "a directory changed this second is not kept"
