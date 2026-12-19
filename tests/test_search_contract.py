@@ -1,38 +1,25 @@
-"""Search text a caller didn't write as a query always parses, and every search
-failure keeps the error contract (#431).
+"""Search surface contracts over CLI, REST and MCP (#431, #668, #54).
 
-Two halves over the same modules:
-
-- **Query building.** FTS5 operators are uppercase only, so a lowercase
-  ``and``/``or``/``not`` is a plain word and must not switch off auto-quoting.
-  Text a feature *derives* a search from -- an entry title, a chat message --
-  is built into quoted OR terms, so it cannot fail to parse, and the semantic
-  leg is given that text, not the OR string.
-- **Error contract.** Every sqlite failure from either leg is classified: a
-  parse error the caller caused is ``QuerySyntaxError`` (400 / QUERY_SYNTAX);
-  anything else is ``StorageError`` (a logged 500 with a ``{code, message}``
-  body on REST, the structured envelope on MCP). Only a transient fault
-  (locked / busy) is retryable.
-
-Parsing and classification claims run against real SQLite FTS5 and real
-sqlite3 exception instances (with their ``sqlite_errorcode``), not strings in
-a mock.
+Pure `SearchService` / `LinkDiscoveryService` / schema unit tests live in
+`tests/test_search_contract_unit.py`. This file drives the real CLI, REST and
+MCP surfaces against production-wired worlds (`tests._world` / `cli_world`) and
+a process-edge embedding model (`tests/search_verdict_seed.py`).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from typer.testing import CliRunner
 
-from pyrite.exceptions import QuerySyntaxError, StorageError
-from pyrite.services.link_discovery_service import LinkDiscoveryService
-from pyrite.services.search_service import MAX_SEARCH_QUERY_LENGTH, SearchService
-from pyrite.services.access_policy import UNSCOPED
+from pyrite.exceptions import StorageError
+from pyrite.services.search_service import MAX_SEARCH_QUERY_LENGTH
+from tests.search_verdict_seed import FailingModel, FakeModel, install_fake_model, vector_at
 
 ENGLISH = "how do pre-push hooks and CI interact?"
 
@@ -86,16 +73,6 @@ def _real_missing_table_error() -> sqlite3.OperationalError:
     raise AssertionError("the table exists")
 
 
-def _fts_accepts(query: str) -> None:
-    """Run ``query`` through a real FTS5 MATCH; raise if it does not parse."""
-    con = sqlite3.connect(":memory:")
-    try:
-        con.execute("CREATE VIRTUAL TABLE t USING fts5(title, body)")
-        con.execute("SELECT * FROM t WHERE t MATCH ?", (query,)).fetchall()
-    finally:
-        con.close()
-
-
 def _raise(exc):
     def _raiser(*args, **kwargs):
         raise exc
@@ -103,20 +80,54 @@ def _raise(exc):
     return _raiser
 
 
+class _RecordingModel(FakeModel):
+    """FakeModel that records every query string `embed_text` encodes."""
+
+    def __init__(self):
+        self.texts: list[str] = []
+
+    def encode(self, text, **kwargs):
+        # `_get_model` warms the model once with `["warm-up"]` (a list);
+        # `embed_text` passes a single string.
+        if isinstance(text, str):
+            self.texts.append(text)
+        return super().encode(text, **kwargs)
+
+
+def _require_vec(db) -> None:
+    """Skip a vector-leg test locally when sqlite-vec is missing, but fail it in CI.
+
+    Every CI job that runs these tests installs `.[all]`, which pulls sqlite-vec
+    through the `semantic` extra, so a missing extension there is a setup fault,
+    and a silent skip would hide the lost coverage.
+    """
+    if db.vec_available:
+        return
+    reason = "sqlite-vec unavailable; the vector leg cannot run"
+    if os.environ.get("CI"):
+        pytest.fail(f"{reason} (CI installs it through .[all], so this is a setup fault)")
+    pytest.skip(reason)
+
+
+def _seed_vector(db, entry_id="2025-01-10--test-event-0", kb="test-events", cosine=0.5, axis=1):
+    """Store one real sqlite-vec embedding so `has_embeddings()` is True for real."""
+    _require_vec(db)
+    assert db.backend.upsert_embedding(entry_id, kb, vector_at(cosine, axis))
+
+
 @pytest.fixture
-def fake_embeddings(monkeypatch):
-    """Let the semantic leg run without a model: record what it is asked for."""
-    from pyrite.services.embedding_service import EmbeddingService
+def recorded_embeddings(rest_api_env, monkeypatch):
+    """Run the real semantic leg over `rest_api_env` with a recording model at the process edge."""
+    _seed_vector(rest_api_env["db"])
+    model = _RecordingModel()
+    install_fake_model(monkeypatch, model=model)
+    return model.texts
 
-    calls: list[str] = []
 
-    def _search_similar(self, query, **kwargs):
-        calls.append(query)
-        return []
-
-    monkeypatch.setattr(EmbeddingService, "has_embeddings", lambda self, *a, **k: True)
-    monkeypatch.setattr(EmbeddingService, "search_similar", _search_similar)
-    return calls
+@pytest.fixture
+def cli_env(cli_world, kb_configs, sample_events, sample_person):
+    """Production-wired CLI world over the sample events and research KBs."""
+    return cli_world(kbs=[kb_configs["events_kb"], kb_configs["research_kb"]])
 
 
 @pytest.fixture
@@ -129,38 +140,11 @@ def mcp_server(indexed_test_env):
 
 
 # ---------------------------------------------------------------------------
-# 1. Lowercase and/or/not are plain words
+# 1. Lowercase and/or/not are plain words (surface checks)
 # ---------------------------------------------------------------------------
 
 
 class TestLowercaseOperatorsArePlainWords:
-    def test_sanitized_english_parses_in_fts5(self):
-        _fts_accepts(SearchService.sanitize_fts_query(ENGLISH))
-
-    @pytest.mark.parametrize("word", ["and", "or", "not"])
-    def test_a_lowercase_operator_word_does_not_switch_off_quoting(self, word):
-        sanitized = SearchService.sanitize_fts_query(f"pre-push {word} ci")
-        assert '"pre-push"' in sanitized
-        _fts_accepts(sanitized)
-
-    @pytest.mark.control(
-        reason="uppercase operators pass through on dev too; pins that the case-sensitive check keeps them"
-    )
-    @pytest.mark.parametrize("op", ["AND", "OR", "NOT"])
-    def test_an_uppercase_operator_still_passes_through(self, op):
-        query = f'alex {op} "not-here"'
-        assert SearchService.sanitize_fts_query(query) == query
-
-    @pytest.mark.parametrize("word", ["and", "or", "not"])
-    def test_relax_to_or_quotes_terms_next_to_a_lowercase_operator_word(self, word):
-        relaxed = SearchService._relax_to_or(f"pre-push {word} ci")
-        assert relaxed is not None
-        assert '"pre-push"' in relaxed
-        _fts_accepts(relaxed)
-
-    def test_the_service_runs_it_against_the_real_index(self, indexed_test_env):
-        assert isinstance(SearchService(indexed_test_env["db"]).search(ENGLISH), list)
-
     def test_rest(self, rest_api_env):
         resp = rest_api_env["client"].get("/api/search", params={"q": ENGLISH})
         assert resp.status_code == 200, resp.json()
@@ -170,57 +154,14 @@ class TestLowercaseOperatorsArePlainWords:
         assert "error" not in result, result
 
     @pytest.mark.cli
-    def test_cli(self, indexed_test_env):
-        from pyrite.cli import app
-
-        config = indexed_test_env["config"]
-        with (
-            patch("pyrite.cli.context.load_config", return_value=config),
-            patch("pyrite.cli.search_commands.load_config", return_value=config),
-        ):
-            result = CliRunner().invoke(app, ["search", ENGLISH, "--format", "json"])
+    def test_cli(self, cli_env):
+        result = cli_env.cli("search", ENGLISH, "--format", "json")
         assert result.exit_code == 0, result.output
         assert "error_code" not in json.loads(result.output)
 
 
 # ---------------------------------------------------------------------------
-# 2. Derived queries: short words, stop words
-# ---------------------------------------------------------------------------
-
-
-class TestBuildSuggestQuery:
-    def test_two_letter_words_are_kept(self):
-        query = LinkDiscoveryService.build_suggest_query({"title": "AI UX notes"})
-        assert '"AI"' in query
-        assert '"UX"' in query
-
-    def test_lowercase_stop_words_are_dropped(self):
-        query = LinkDiscoveryService.build_suggest_query({"title": "the state of it and AI"})
-        assert query == '"state" OR "AI"'
-
-    def test_an_all_caps_stop_word_is_an_acronym_and_kept(self):
-        query = LinkDiscoveryService.build_suggest_query({"title": "US IT policy"})
-        assert query == '"US" OR "IT" OR "policy"'
-
-    @pytest.mark.control(
-        reason="unchanged behaviour: single characters were already dropped (by the old <=2 rule)"
-    )
-    def test_a_nul_in_a_tag_cannot_break_the_query(self):
-        """FTS5 ends a quoted string at a NUL, so a NUL inside a quoted tag is
-        "unterminated string" (#437 cold read)."""
-        query = LinkDiscoveryService.build_suggest_query({"title": "", "tags": ["a\x00b"]})
-        assert "\x00" not in query
-        _fts_accepts(query)
-
-    def test_a_tag_that_is_only_nul_adds_nothing(self):
-        assert LinkDiscoveryService.build_suggest_query({"title": "", "tags": ["\x00"]}) == ""
-
-    def test_single_letters_are_still_dropped(self):
-        assert LinkDiscoveryService.build_suggest_query({"title": "Q&A"}) == ""
-
-
-# ---------------------------------------------------------------------------
-# 3. Chat retrieval is built from the message's words and cannot fail to parse
+# 2. Chat retrieval is built from the message's words and cannot fail to parse
 # ---------------------------------------------------------------------------
 
 
@@ -318,38 +259,11 @@ class TestChatRetrieval:
 
 
 # ---------------------------------------------------------------------------
-# 4. The semantic leg is given the text, not the OR query
+# 3. The semantic leg is given the text, not the OR query (REST cases)
 # ---------------------------------------------------------------------------
 
 
 class TestSemanticLegText:
-    def test_search_passes_semantic_query_to_the_vector_leg(
-        self, indexed_test_env, fake_embeddings
-    ):
-        svc = SearchService(indexed_test_env["db"])
-        svc.search('"border" OR "policy"', semantic_query="border policy", mode="hybrid")
-        assert fake_embeddings == ["border policy"]
-
-    def test_semantic_mode_uses_it_too(self, indexed_test_env, fake_embeddings):
-        svc = SearchService(indexed_test_env["db"])
-        svc.search('"border" OR "policy"', semantic_query="border policy", mode="semantic")
-        assert fake_embeddings == ["border policy"]
-
-    @pytest.mark.control(
-        reason="the default is unchanged: without semantic_query both legs get the query, as on dev"
-    )
-    def test_without_it_both_legs_get_the_query(self, indexed_test_env, fake_embeddings):
-        SearchService(indexed_test_env["db"]).search("border policy", mode="hybrid")
-        assert fake_embeddings == ["border policy"]
-
-    def test_an_over_long_semantic_query_is_refused(self, indexed_test_env):
-        from pyrite.exceptions import QueryTooLongError
-
-        with pytest.raises(QueryTooLongError):
-            SearchService(indexed_test_env["db"]).search(
-                "x", semantic_query="y" * (MAX_SEARCH_QUERY_LENGTH + 1), mode="hybrid"
-            )
-
     def test_suggest_links_logs_a_fault_before_the_keyword_retry(self, ai_env_real, caplog):
         from pyrite.server.api import get_search_service
 
@@ -367,70 +281,24 @@ class TestSemanticLegText:
         assert len(warned) == 1, [r.getMessage() for r in caplog.records]
         assert isinstance(warned[0].exc_info[1], StorageError)
 
-    def test_suggest_links_embeds_the_title(self, ai_env_real, fake_embeddings):
+    def test_suggest_links_embeds_the_title(self, ai_env_real, recorded_embeddings):
         resp = ai_env_real["client"].post(
             "/api/ai/suggest-links",
             json={"entry_id": "2025-01-10--test-event-0", "kb_name": "test-events"},
         )
         assert resp.status_code == 200, resp.json()
         title = ai_env_real["db"].get_entry("2025-01-10--test-event-0", "test-events")["title"]
-        assert fake_embeddings == [title]
+        assert recorded_embeddings == [title]
 
-    def test_chat_embeds_the_message(self, chat_env, fake_embeddings):
+    def test_chat_embeds_the_message(self, chat_env, recorded_embeddings):
         _chat(chat_env["client"], "what about border AND e-mail policy?")
-        assert fake_embeddings == ["what about border AND e-mail policy?"]
+        assert recorded_embeddings == ["what about border AND e-mail policy?"]
 
-    def test_chat_embeds_a_bounded_prefix_of_a_long_message(self, chat_env, fake_embeddings):
+    def test_chat_embeds_a_bounded_prefix_of_a_long_message(self, chat_env, recorded_embeddings):
         _chat(chat_env["client"], NUMBERED)
-        assert len(fake_embeddings) == 1
-        assert len(fake_embeddings[0]) <= MAX_SEARCH_QUERY_LENGTH
-        assert fake_embeddings[0].startswith("1) first thing 2) second thing")
-
-    @pytest.mark.control(
-        reason="semantic mode already embedded title+summary on dev; pins that the keyword/semantic split keeps it (mutation G11b)"
-    )
-    def test_discover_neighbors_semantic_embeds_title_and_summary(
-        self, indexed_test_env, fake_embeddings
-    ):
-        from pyrite.services.kb_service import KBService
-
-        config, db = indexed_test_env["config"], indexed_test_env["db"]
-        KBService(config, db).create_entry(
-            "test-events", "sem", "Border (policy", "note", body="x", summary="A summary"
-        )
-        LinkDiscoveryService(config, db).discover_neighbors(
-            "sem", "test-events", mode="semantic", readable_kbs=UNSCOPED
-        )
-        assert fake_embeddings == ["Border (policy A summary"]
-
-    def test_discover_neighbors_embeds_tags_as_text_when_there_is_no_title(
-        self, indexed_test_env, fake_embeddings
-    ):
-        """An indexed entry with no title (create_entry refuses one, a file on
-        disk need not) still has tags: the semantic leg embeds them as words,
-        not as the OR-joined keyword query."""
-        from pyrite.services.kb_service import KBService
-
-        config, db = indexed_test_env["config"], indexed_test_env["db"]
-        entry = {"id": "tagged", "title": "", "summary": "", "tags": ["border", "asylum-policy"]}
-        with patch.object(KBService, "get_entry", return_value=entry):
-            LinkDiscoveryService(config, db).discover_neighbors(
-                "tagged", "test-events", mode="hybrid", readable_kbs=UNSCOPED
-            )
-        assert fake_embeddings == ["border asylum-policy"]
-
-    def test_discover_neighbors_hybrid_parses_and_embeds_the_title(
-        self, indexed_test_env, fake_embeddings
-    ):
-        from pyrite.services.kb_service import KBService
-
-        config, db = indexed_test_env["config"], indexed_test_env["db"]
-        title = 'The "Big Lie and e-mail'
-        KBService(config, db).create_entry("test-events", "big-lie", title, "note", body="x")
-        LinkDiscoveryService(config, db).discover_neighbors(
-            "big-lie", "test-events", mode="hybrid", readable_kbs=UNSCOPED
-        )
-        assert fake_embeddings == [title]
+        assert len(recorded_embeddings) == 1
+        assert len(recorded_embeddings[0]) <= MAX_SEARCH_QUERY_LENGTH
+        assert recorded_embeddings[0].startswith("1) first thing 2) second thing")
 
 
 @pytest.fixture
@@ -449,38 +317,15 @@ def ai_env_real(rest_api_env):
 
 
 # ---------------------------------------------------------------------------
-# 5. Classification: whose fault, and is it retryable
+# 4. Classification: whose fault, and is it retryable (REST and MCP cases)
 # ---------------------------------------------------------------------------
 
 
 class TestClassification:
-    def test_a_quoted_dotted_column_filter_is_the_callers_fault(self, indexed_test_env):
-        with pytest.raises(QuerySyntaxError):
-            SearchService(indexed_test_env["db"]).search('x AND "a.b":y')
-
     def test_rest_answers_it_400(self, rest_api_env):
         resp = rest_api_env["client"].get("/api/search", params={"q": 'x AND "a.b":y'})
         assert resp.status_code == 400, resp.json()
         assert resp.json()["detail"]["code"] == "QUERY_SYNTAX"
-
-    def test_a_missing_column_the_query_does_not_name_is_storage(self):
-        from pyrite.services.search_service import _looks_like_query_syntax_error
-
-        assert not _looks_like_query_syntax_error("no such column: e.fips", "fips AND x")
-        assert not _looks_like_query_syntax_error("no such column: fips", "hello AND x")
-        assert _looks_like_query_syntax_error("no such column: party", "a AND third-party")
-        # A whole token or a separator-delimited piece, not any substring.
-        assert not _looks_like_query_syntax_error("no such column: fips", "fipsy AND x")
-        assert not _looks_like_query_syntax_error("no such column: fips", "e.fips AND x")
-        # An empty name would match between any two separators.
-        assert not _looks_like_query_syntax_error("no such column: ", "a  b")
-
-    def test_corruption_is_a_storage_error(self, indexed_test_env, tmp_path, monkeypatch):
-        db = indexed_test_env["db"]
-        monkeypatch.setattr(db, "search", _raise(_real_not_a_database_error(tmp_path)))
-        with pytest.raises(StorageError) as excinfo:
-            SearchService(db).search("hello")
-        assert excinfo.value.retryable is False
 
     # Retryability is judged on MCP's envelope, the surface that reports it.
 
@@ -516,32 +361,10 @@ class TestClassification:
     def test_a_missing_table_is_not_retryable(self, mcp_server, monkeypatch):
         assert _mcp_retryable(mcp_server, monkeypatch, _real_missing_table_error()) is False
 
-    def test_a_semantic_leg_failure_is_a_storage_error(self, indexed_test_env, monkeypatch):
-        from pyrite.services.embedding_service import EmbeddingService
-
-        monkeypatch.setattr(EmbeddingService, "has_embeddings", lambda self, *a, **k: True)
-        monkeypatch.setattr(EmbeddingService, "search_similar", _raise(_real_missing_table_error()))
-        with pytest.raises(StorageError):
-            SearchService(indexed_test_env["db"]).search("hello", mode="semantic")
-
-    def test_a_semantic_leg_lock_is_retryable(self, indexed_test_env, tmp_path, monkeypatch):
-        from pyrite.services.embedding_service import EmbeddingService
-
-        monkeypatch.setattr(
-            EmbeddingService, "has_embeddings", _raise(_real_locked_error(tmp_path))
-        )
-        with pytest.raises(StorageError) as excinfo:
-            SearchService(indexed_test_env["db"]).search("hello", mode="hybrid")
-        assert "database is locked" in str(excinfo.value)
-        assert excinfo.value.retryable is True
-
     def test_a_semantic_leg_lock_is_retryable_on_mcp(self, mcp_server, tmp_path, monkeypatch):
         """On dev this escaped as a non-PyriteError: INTERNAL, retryable by accident."""
-        from pyrite.services.embedding_service import EmbeddingService
-
-        monkeypatch.setattr(
-            EmbeddingService, "has_embeddings", _raise(_real_locked_error(tmp_path))
-        )
+        _seed_vector(mcp_server.db)
+        install_fake_model(monkeypatch, model=FailingModel(_real_locked_error(tmp_path)))
         result = mcp_server._dispatch_tool("kb_search", {"query": "hello", "mode": "hybrid"})
         assert result["error_code"] == "STORAGE_ERROR", result
         assert result["legacy_error_code"] == "REQUEST_REFUSED", result
@@ -549,7 +372,7 @@ class TestClassification:
 
 
 # ---------------------------------------------------------------------------
-# 6. Surfaces: REST body and log, MCP envelope and log
+# 5. Surfaces: REST body and log, MCP envelope and log
 # ---------------------------------------------------------------------------
 
 
@@ -596,10 +419,8 @@ class TestRestContract:
     def test_a_semantic_leg_failure_is_a_json_500_logged_with_a_traceback(
         self, rest_api_env, monkeypatch, caplog
     ):
-        from pyrite.services.embedding_service import EmbeddingService
-
-        monkeypatch.setattr(EmbeddingService, "has_embeddings", lambda self, *a, **k: True)
-        monkeypatch.setattr(EmbeddingService, "search_similar", _raise(_real_missing_table_error()))
+        _seed_vector(rest_api_env["db"])
+        install_fake_model(monkeypatch, model=FailingModel(_real_missing_table_error()))
         resp = self._get(rest_api_env, caplog, mode="semantic")
         assert resp.status_code == 500
         assert set(resp.json()) == {"detail"}
@@ -640,10 +461,8 @@ class TestMcpContract:
     def test_a_semantic_leg_failure_is_the_structured_envelope(
         self, mcp_server, monkeypatch, caplog
     ):
-        from pyrite.services.embedding_service import EmbeddingService
-
-        monkeypatch.setattr(EmbeddingService, "has_embeddings", lambda self, *a, **k: True)
-        monkeypatch.setattr(EmbeddingService, "search_similar", _raise(_real_missing_table_error()))
+        _seed_vector(mcp_server.db)
+        install_fake_model(monkeypatch, model=FailingModel(_real_missing_table_error()))
         result = self._search(mcp_server, caplog, mode="semantic")
         assert result["error_code"] == "STORAGE_ERROR", result
         assert result["legacy_error_code"] == "REQUEST_REFUSED", result
@@ -704,34 +523,27 @@ class TestResponseShape:
     part a client's parser depends on.
     """
 
-    def _cli(self, env, *args):
-        from pyrite.cli import app
-
-        config = env["config"]
-        with (
-            patch("pyrite.cli.context.load_config", return_value=config),
-            patch("pyrite.cli.search_commands.load_config", return_value=config),
-        ):
-            result = CliRunner().invoke(app, ["search", *args, "--format", "json"])
+    def _cli(self, cli_env, *args):
+        result = cli_env.cli("search", *args, "--format", "json")
         assert result.exit_code == 0, result.output
         return json.loads(result.stdout)
 
     @pytest.mark.cli
-    def test_keyword_keys(self, rest_api_env, mcp_server):
+    def test_keyword_keys(self, cli_env, rest_api_env, mcp_server):
         expected = _ENVELOPE | _VERDICT | {"keyword_match"}
-        assert set(self._cli(rest_api_env, "immigration", "--mode", "keyword")) == expected
+        assert set(self._cli(cli_env, "immigration", "--mode", "keyword")) == expected
         rest = rest_api_env["client"].get("/api/search", params={"q": "immigration"}).json()
         assert set(rest) == expected
         mcp = mcp_server._dispatch_tool("kb_search", {"query": "immigration", "mode": "keyword"})
         assert set(mcp) == expected
 
     @pytest.mark.cli
-    def test_a_semantic_search_with_nothing_embedded(self, rest_api_env, mcp_server):
+    def test_a_semantic_search_with_nothing_embedded(self, cli_env, rest_api_env, mcp_server):
         """No keyword leg, so no `keyword_match`; a skipped leg, so `warnings`,
         in the CLI's JSON as on the other two."""
         expected = _ENVELOPE | _VERDICT | {"warnings"}
         payloads = {
-            "cli": self._cli(rest_api_env, "immigration", "--mode", "semantic"),
+            "cli": self._cli(cli_env, "immigration", "--mode", "semantic"),
             "rest": rest_api_env["client"]
             .get("/api/search", params={"q": "immigration", "mode": "semantic"})
             .json(),
@@ -744,80 +556,6 @@ class TestResponseShape:
             # Not `none`: nothing was searched, and `legs` says so as a fact.
             assert payload["match"] == "weak" and payload["results"] == [], surface
             assert payload["legs_run"] == [], surface
-
-    def test_match_is_one_of_three_values(self, indexed_test_env):
-        svc = SearchService(indexed_test_env["db"])
-        seen = {
-            svc.search_response(query, mode="keyword")["match"]
-            for query in ("immigration", "immigration zzzabsent", "zzzabsent qqqabsent")
-        }
-        assert seen == {"strong", "weak", "none"}
-
-    def test_the_rest_schema_declares_every_key_the_assembler_returns(self, indexed_test_env):
-        """`SearchResponse` forbids undeclared keys: a key added to the
-        assembler and not to the schema fails the request, it is not dropped."""
-        from pyrite.server.schemas import SearchResponse, SearchResult
-
-        response = SearchService(indexed_test_env["db"]).search_response(
-            "immigration zzzabsent", mode="hybrid"
-        )
-        assert set(response) == {
-            "results",
-            "has_more",
-            "match",
-            "match_basis",
-            "legs_run",
-            "searched",
-            "keyword_match",
-            "warnings",
-        }
-        assert set(response) <= set(SearchResponse.model_fields)
-        assert SearchResponse.model_config.get("extra") == "forbid"
-        assert {"similarity", "legs"} <= set(SearchResult.model_fields)
-        with pytest.raises(ValueError):
-            SearchResponse(
-                query="q",
-                count=0,
-                results=[],
-                match="none",
-                match_basis="",
-                legs_run=[],
-                searched=[],
-                new_key=1,
-            )
-
-    @pytest.mark.control(reason="search() keeps its return type for the internal callers")
-    def test_search_itself_still_returns_a_list_of_rows(self, indexed_test_env):
-        """The internal callers (chat retrieval, link suggestions, the UI,
-        plugins) read rows; the verdict is `search_response`'s."""
-        rows = SearchService(indexed_test_env["db"]).search("immigration")
-        assert isinstance(rows, list) and rows and "match" not in rows[0]
-
-    def test_link_discovery_scores_a_vector_row_by_its_similarity(
-        self, indexed_test_env, monkeypatch
-    ):
-        """It read `1 - distance / 2`, which is neither backend's cosine."""
-        from pyrite.services.embedding_service import EmbeddingService
-
-        row = {
-            "id": "event-1",
-            "kb_name": "test-events",
-            "title": "t",
-            "entry_type": "event",
-            "snippet": "s",
-            "distance": 1.077,
-            "similarity": 0.42,
-        }
-        monkeypatch.setattr(EmbeddingService, "has_embeddings", lambda self, *a, **k: True)
-        monkeypatch.setattr(EmbeddingService, "search_similar", lambda self, q, **kw: [dict(row)])
-        config, db = indexed_test_env["config"], indexed_test_env["db"]
-        from pyrite.services.kb_service import KBService
-
-        KBService(config, db).create_entry("test-events", "probe", "Probe title", "note", body="x")
-        found = LinkDiscoveryService(config, db).discover_neighbors(
-            "probe", "test-events", mode="semantic", readable_kbs=UNSCOPED
-        )
-        assert [(c["id"], c["score"]) for c in found] == [("event-1", 0.42)]
 
 
 # ---------------------------------------------------------------------------
@@ -835,7 +573,7 @@ _VERDICT_KEYS = {"query", "count", "match", "match_basis", "legs_run", "searched
 
 
 @pytest.fixture(params=["pyrite", "pyrite-read"])
-def run_search(request, indexed_test_env, monkeypatch):
+def run_search(request, cli_env, monkeypatch):
     """Run `search` through the real CLI entry point over the seeded KB.
 
     Both entry points register the same command; each is entered, not assumed.
@@ -847,44 +585,31 @@ def run_search(request, indexed_test_env, monkeypatch):
         from pyrite.read_cli import app
 
     def run(*args, env=None):
-        config = indexed_test_env["config"]
-        with (
-            patch("pyrite.cli.context.load_config", return_value=config),
-            patch("pyrite.cli.search_commands.load_config", return_value=config),
-        ):
+        with cli_env.pointed():
             return CliRunner().invoke(app, ["search", *args], env=env)
 
     return run
 
 
 @pytest.fixture
-def vector_leg(monkeypatch):
-    """Stub only the backend's KNN query; `search_similar` runs for real, so the row's
-    `snippet` is made by the production snippet path from the row's body."""
-    from pyrite.services.embedding_service import EmbeddingService
+def vector_leg(cli_env, monkeypatch):
+    """Seed one real sqlite-vec vector with a fake model at the process edge so
+    `EmbeddingService.search_similar`, the snippet path and sqlite-vec all run for real."""
+    from pyrite.storage.repository import KBRepository, new_entry_text
 
-    row = {
-        "id": "2025-01-11--test-event-1",
-        "kb_name": "test-events",
-        "entry_type": "event",
-        "title": "Test Event 1",
-        "body": "Immigration policy shifted that week.",
-        "file_path": "/x.md",
-        "indexed_at": "t",
-        "distance": 1.0,
-        "similarity": 0.42,
-        "fips": "27053",  # a key no fixed list of row fields names
-    }
-    real = EmbeddingService.search_similar
-
-    def search_similar(self, q, **kw):
-        self.db.backend.vec_available = True
-        self.db.backend.search_semantic = lambda **_: [dict(row)]
-        return real(self, q, **kw)
-
-    monkeypatch.setattr(EmbeddingService, "has_embeddings", lambda self, *a, **k: True)
-    monkeypatch.setattr(EmbeddingService, "embed_text", lambda self, text: [0.0])
-    monkeypatch.setattr(EmbeddingService, "search_similar", search_similar)
+    _require_vec(cli_env.db)
+    repo = KBRepository(cli_env.config.get_kb("test-events"))
+    entry = repo.load("2025-01-11--test-event-1")
+    path = repo.find_file("2025-01-11--test-event-1")
+    assert entry is not None and path is not None
+    entry.body = "Immigration policy shifted that week."
+    entry.metadata["fips"] = "27053"  # promoted to entry.fips, a key no fixed row list names
+    path.write_text(new_entry_text(entry), encoding="utf-8")
+    cli_env.index("test-events")
+    install_fake_model(monkeypatch)
+    assert cli_env.db.backend.upsert_embedding(
+        "2025-01-11--test-event-1", "test-events", vector_at(0.42, 1)
+    )
 
 
 @pytest.mark.cli

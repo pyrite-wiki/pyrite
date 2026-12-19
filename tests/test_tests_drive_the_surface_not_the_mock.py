@@ -230,8 +230,8 @@ ALLOWLIST: dict[str, tuple[int, str]] = {
         "behind CliRunner, TestClient: repo_service.GitService.clone_with_code, repo_service.GitService.fork_repo",
     ),
     "tests/test_search_contract.py": (
-        21,
-        "behind CliRunner, PyriteMCPServer, _dispatch_tool: embedding_service.EmbeddingService.has_embeddings, embedding_service.EmbeddingService.search_similar ...",
+        4,
+        "fault injection behind CliRunner, PyriteMCPServer, _dispatch_tool: injects real/synthetic sqlite3.DatabaseError on db.search to pin REST/MCP error envelopes and retryability",
     ),
     "tests/test_server_write_embedding_debt.py": (
         2,
