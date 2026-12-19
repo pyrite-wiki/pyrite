@@ -22,17 +22,18 @@ visitor sends no credential at all.
 
 import os
 import re
+import socket
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings, _apply_env_overrides
 from pyrite.server.api import create_app
 from pyrite.services.auth_service import AuthService
-from pyrite.services.clipper import ClipperService, ClipResult
 from pyrite.storage.database import PyriteDB
 from tests.auth_seed import seed_user
 
@@ -48,12 +49,29 @@ def _token(db, config, username, password="password123") -> str:
     return AuthService(db, config.settings.auth).login(username, password)[1]
 
 
+def _close_app_db(app) -> None:
+    state_db = getattr(app.state, "pyrite_db", None)
+    if state_db is not None:
+        state_db.close()
+
+
 @pytest.fixture
 def stub_clip(monkeypatch):
-    async def fake_clip(self, url, title=None):
-        return ClipResult(title=title or "Clipped", body="clipped body", source_url=url)
+    """Stub only DNS and HTTP transport at the process edge; ClipperService runs for real."""
 
-    monkeypatch.setattr(ClipperService, "clip_url", fake_clip)
+    def page(request):
+        return httpx.Response(200, html="<html><title>Clipped</title><p>clipped body</p></html>")
+
+    class _StubAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(page)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "pyrite.utils.public_destination.socket.getaddrinfo",
+        lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+    )
+    monkeypatch.setattr("pyrite.services.clipper.httpx.AsyncClient", _StubAsyncClient)
 
 
 def _build(tmp: Path, anonymous_tier: str | None):
@@ -116,6 +134,7 @@ def anon_env(request, stub_clip):
             yield env
         finally:
             env["db"].close()
+            _close_app_db(env["app"])
 
 
 def _anon(env) -> TestClient:
@@ -225,6 +244,7 @@ def write_env(stub_clip):
             yield env
         finally:
             env["db"].close()
+            _close_app_db(env["app"])
 
 
 def _normalised(resp, kb):
@@ -312,7 +332,11 @@ def ceiling_env(request, stub_clip):
                 auth=AuthConfig(enabled=True, anonymous_tier=tier),
             ),
         )
-        yield {"app": create_app(config=config), "tmp": tmp, "config": config}
+        app = create_app(config=config)
+        try:
+            yield {"app": app, "tmp": tmp, "config": config}
+        finally:
+            _close_app_db(app)
 
 
 class TestAnonymousTierIsACeiling:

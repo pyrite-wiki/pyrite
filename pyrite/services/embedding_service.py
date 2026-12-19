@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..exceptions import HeldFault
-from ..storage.backends.protocol import DEFAULT_MIN_SIMILARITY
+from ..storage.backends.protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds
 from ..storage.database import PyriteDB
 from ..utils.install_hints import extra_install_command
 
@@ -616,17 +616,13 @@ class EmbeddingService:
         rows = backend.get_entries_for_embedding(kb_name)
         total = len(rows)
 
-        # Get already-embedded rowids (unless force)
-        embedded_rowids = set()
-        if not force:
-            embedded_rowids = backend.get_embedded_rowids()
+        embedded_rowids: EmbeddedRowIds = set() if force else backend.get_embedded_rowids()
 
         for i, row in enumerate(rows):
             if progress_callback:
                 progress_callback(i, total)
 
-            rowid = row.get("rowid")
-            if not force and rowid in embedded_rowids:
+            if row["rowid"] in embedded_rowids:
                 stats["skipped"] += 1
                 continue
 
@@ -711,7 +707,8 @@ class EmbeddingService:
                 (#200); applied inside the KNN like the others.
 
         Returns list of entry dicts with ``similarity`` (cosine, 3 places, the
-        same on every backend) and ``snippet``.
+        same on every backend), ``snippet``, and ``distance`` (backend-specific:
+        sqlite-vec's L2, pgvector's cosine distance; kept until 0.28; use ``similarity``).
         """
         backend = self.db.backend
         if not backend.vec_available:

@@ -288,6 +288,14 @@ class _SpecialTokenizer:
         return {"input_ids": ["<cls>", *text.split(), "<sep>"]}
 
 
+class _RaisingTokenizer:
+    """A tokenizer that fails, as a real one can from Python or its Rust
+    core."""
+
+    def __call__(self, text):
+        raise ValueError("tokenizer refused")
+
+
 class _WindowedModel(FakeModel):
     """A recording model with a token window, as the bundled local model
     has: a `max_seq_length` the service can read through its tokenizer.
@@ -338,6 +346,15 @@ class TestSemanticSaysWhenTheModelWindowCutTheBody:
         body = " ".join(f"word{i}" for i in range(120))
         add_entry(db, "long", title="the title", body=body, cosine=0.95, axis=1)
         resp = svc.search_response("x", mode="semantic")
+        assert resp["body_prefix_chars"] == 500
+        assert "body_truncated_by_model" not in resp
+
+    def test_a_tokenizer_that_raises_marks_nothing_and_the_search_answers(self, db, monkeypatch):
+        body = " ".join(f"word{i}" for i in range(120))
+        add_entry(db, "long", title="the title", body=body, cosine=0.95, axis=1)
+        resp = self._search(db, monkeypatch, _WindowedModel(8, tokenizer=_RaisingTokenizer()))
+        assert resp["legs_run"] == ["semantic"]
+        assert ids(resp) == ["long"]
         assert resp["body_prefix_chars"] == 500
         assert "body_truncated_by_model" not in resp
 

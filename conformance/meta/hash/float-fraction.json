@@ -1,0 +1,11 @@
+{
+  "description": "1.5 stays 1.5.",
+  "input": {
+    "yaml": "value: 1.5\n"
+  },
+  "expected": {
+    "json": 1.5,
+    "jcs": "1.5",
+    "value_hash": "sha256:9f29a130438b81170b92a42650f9a94291ecad60bd47af2a3886e75f7f728725"
+  }
+}

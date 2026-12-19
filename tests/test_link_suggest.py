@@ -4,44 +4,33 @@ Uses shared fixtures and config patching.
 """
 
 import json
-import tempfile
-from pathlib import Path
-
 import pytest
 from typer.testing import CliRunner
 
+from tests._world import build_world
+
 from pyrite.cli import app
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
 from pyrite.services.kb_service import KBService
-from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 
 runner = CliRunner()
 
 
 @pytest.fixture
-def suggest_env():
+def suggest_env(tmp_path):
     """Environment with multiple related entries for suggestion tests."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
+    notes_path = tmp_path / "notes"
+    notes_path.mkdir()
 
-        notes_path = tmpdir / "notes"
-        notes_path.mkdir()
-
-        notes_kb = KBConfig(
-            name="test-notes",
-            path=notes_path,
-            kb_type=KBType.GENERIC,
-        )
-
-        config = PyriteConfig(
-            knowledge_bases=[notes_kb],
-            settings=Settings(index_path=db_path),
-        )
-
-        db = PyriteDB(db_path)
-        svc = KBService(config, db)
+    notes_kb = KBConfig(
+        name="test-notes",
+        path=notes_path,
+        kb_type=KBType.GENERIC,
+    )
+    world = build_world(tmp_path, kbs=[notes_kb], rest=False)
+    try:
+        svc = KBService(world.config, world.db)
 
         # Create entries with overlapping content for suggestion
         svc.create_entry(
@@ -102,34 +91,25 @@ def suggest_env():
             tags=["capture", "cross-link"],
         )
 
-        IndexManager(db, config).index_all()
-        db.close()
-
-        yield {"config": config, "tmpdir": tmpdir}
+        IndexManager(world.db, world.config).index_all()
+        yield {"config": world.config, "tmpdir": tmp_path, "world": world}
+    finally:
+        world.close()
 
 
 @pytest.fixture
-def cross_kb_env():
+def cross_kb_env(tmp_path):
     """Environment with two KBs for cross-KB suggestion tests."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
+    kb_a_path = tmp_path / "kb-a"
+    kb_a_path.mkdir()
+    kb_b_path = tmp_path / "kb-b"
+    kb_b_path.mkdir()
 
-        kb_a_path = tmpdir / "kb-a"
-        kb_a_path.mkdir()
-        kb_b_path = tmpdir / "kb-b"
-        kb_b_path.mkdir()
-
-        kb_a = KBConfig(name="kb-a", path=kb_a_path, kb_type=KBType.GENERIC)
-        kb_b = KBConfig(name="kb-b", path=kb_b_path, kb_type=KBType.GENERIC)
-
-        config = PyriteConfig(
-            knowledge_bases=[kb_a, kb_b],
-            settings=Settings(index_path=db_path),
-        )
-
-        db = PyriteDB(db_path)
-        svc = KBService(config, db)
+    kb_a = KBConfig(name="kb-a", path=kb_a_path, kb_type=KBType.GENERIC)
+    kb_b = KBConfig(name="kb-b", path=kb_b_path, kb_type=KBType.GENERIC)
+    world = build_world(tmp_path, kbs=[kb_a, kb_b], rest=False)
+    try:
+        svc = KBService(world.config, world.db)
 
         svc.create_entry(
             "kb-a",
@@ -156,24 +136,15 @@ def cross_kb_env():
             tags=["gardening"],
         )
 
-        IndexManager(db, config).index_all()
-        db.close()
-
-        yield {"config": config, "tmpdir": tmpdir}
+        IndexManager(world.db, world.config).index_all()
+        yield {"config": world.config, "tmpdir": tmp_path, "world": world}
+    finally:
+        world.close()
 
 
 def _patch_config(env):
-    """Patch load_config to return test config."""
-    import contextlib
-    from unittest.mock import patch
-
-    @contextlib.contextmanager
-    def _multi_patch():
-        with patch("pyrite.cli.load_config", return_value=env["config"]):
-            with patch("pyrite.cli.context.load_config", return_value=env["config"]):
-                yield
-
-    return _multi_patch()
+    """Point CLI config loading at the real world on disk."""
+    return env["world"].pointed()
 
 
 @pytest.mark.cli

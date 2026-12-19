@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
 from pyrite.models.task import TASK_WORKFLOW
 from pyrite.server.api import create_app
+from pyrite.services.access_policy import Principal
 from pyrite.services.auth_service import AuthService
 from pyrite.services.kb_service import KBService
 from pyrite.storage.database import PyriteDB
@@ -200,8 +201,12 @@ def test_cli_mcp_and_rest_finish_return_one_shape(world):
     cli = json.loads(cli_res.stdout)
     cli.pop("outcome")
 
+    # The local (stdio) session naming the holder, as the CLI does: a caller
+    # with no principal is judged as no one by the write's holder recheck.
     mcp = world.mcp("write")._dispatch_tool(
-        "task_finish", {"task_id": "m", "kb_name": KB, "walk": True, "reason": "done", "by": WHO}
+        "task_finish",
+        {"task_id": "m", "kb_name": KB, "walk": True, "reason": "done", "by": WHO},
+        principal=Principal.local(),
     )
 
     rest_resp = _post_finish(world.client, "r", {"walk": True, "reason": "done", "by": WHO})

@@ -1,0 +1,20 @@
+{
+  "description": "The same item where kb.yaml declares sources[].verified meta: the declaration does not enter the hash.",
+  "input": {
+    "yaml": "value:\n  url: https://example.org/report\n  title: Field report\n  quote: The river rose.\n  verified: false\n",
+    "item_of": "sources",
+    "declared": [
+      "sources[].verified"
+    ]
+  },
+  "expected": {
+    "json": {
+      "quote": "The river rose.",
+      "title": "Field report",
+      "url": "https://example.org/report"
+    },
+    "jcs": "{\"quote\":\"The river rose.\",\"title\":\"Field report\",\"url\":\"https://example.org/report\"}",
+    "value_hash": "sha256:fc6781d571bd2b080175b5af2ce3199b0b44824e061e513f48f0a297f74b574f"
+  },
+  "same_hash_as": "source-item-bare"
+}

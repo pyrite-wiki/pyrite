@@ -1,0 +1,9 @@
+{
+  "description": ".inf has no JSON form: refused.",
+  "input": {
+    "yaml": "value: .inf\n"
+  },
+  "expected": {
+    "refuse": "non_finite"
+  }
+}

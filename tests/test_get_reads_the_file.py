@@ -24,9 +24,12 @@ import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
+
+from pyrite.services.acting import local_process
 
 pytest.importorskip("fastapi", reason="fastapi not installed")
 
@@ -456,10 +459,13 @@ def test_a_row_with_no_file_path_is_returned_as_before(env, svc):
     ids=["bad_yaml", "unterminated", "not_utf8"],
 )
 def test_an_unparseable_file_is_not_found_never_a_traceback(env, svc, raw):
-    """NOT_FOUND until #777 gives it its own error (``_unreadable_entry_file``)."""
+    """ENTRY_UNREADABLE since #777 (never a traceback, never NOT_FOUND)."""
+    from pyrite.exceptions import EntryUnreadableError
+
     env["path"].write_bytes(raw)
-    assert svc.get_entry(ENTRY, KB, readable_kbs=None) is None
-    assert cli_get_status(env) == (1, "NOT_FOUND")
+    with pytest.raises(EntryUnreadableError):
+        svc.get_entry(ENTRY, KB, readable_kbs=None)
+    assert cli_get_status(env) == (1, "ENTRY_UNREADABLE")
 
 
 def cli_get_status(env):
@@ -472,7 +478,8 @@ def test_a_file_moved_by_hand_is_read_where_it_is(env, svc):
     moved.parent.mkdir()
     env["path"].rename(moved)
     got = svc.get_entry(ENTRY, KB, readable_kbs=None)
-    assert got["file_path"] == str(moved)
+    # Not the local process: the location is KB-relative.
+    assert got["file_path"] == moved.relative_to(env["kb_path"]).as_posix()
     assert "### Added by hand" in got["body"]
 
 
@@ -489,7 +496,7 @@ def test_two_files_hold_the_id_the_index_winner_is_read(env, svc):
     copy.parent.mkdir()
     copy.write_text(HAND_EDITED.replace("hand text", "the copy"))
     got = svc.get_entry(ENTRY, KB, readable_kbs=None)
-    assert got["file_path"] == str(env["path"])
+    assert got["file_path"] == env["path"].relative_to(env["kb_path"]).as_posix()
     assert got["body"].endswith("hand text")
 
 
@@ -655,15 +662,27 @@ PIN_FILES = {
 }
 
 
-@pytest.mark.control(
-    reason="the pin held on dev, where the two projections were equal key for key; it is "
-    "loosened on the one key they now differ on by decision (#1025, option B), so it "
-    "passes without the fix and pins that nothing else drifts"
-)
+#: The pin fixtures whose file spells a column as the row does not hold it:
+#: their single read returns the file's value (#2376).
+FILE_SPELLED: dict[str, dict[str, Any]] = {
+    "typed": {"status": True, "priority": 2.5, "end_date": False},
+    "int-priority": {"assignee": 7},
+    "scalars": {"importance": True},
+    "unquoted": {"importance": 7.9},
+}
+
+
 def test_on_a_fresh_index_the_file_read_equals_the_row(tmp_path):
     """``IndexManager.read_fields`` mirrors the backend's row shape; this is
     the test that fails when one changes without the other (a finding for
-    #730 P5: the row's shape has no projection both can share)."""
+    #730 P5: the row's shape has no projection both can share).
+
+    Since #2376 and #2402 a read's field is the file's value and Pyrite's
+    reading of it, where it differs, is under ``derived``: the read with
+    ``derived`` laid over its fields is the row, key for key. Each ``derived``
+    key is one the file lacks or spells differently (``typed``,
+    ``int-priority``, ``scalars`` and ``unquoted`` spell a column the way the
+    row does not hold it)."""
     kb_path = tmp_path / "pin"
     for rel, text in PIN_FILES.items():
         (kb_path / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -681,7 +700,9 @@ def test_on_a_fresh_index_the_file_read_equals_the_row(tmp_path):
         assert len(ids) == len(PIN_FILES) + 1, ids
         for entry_id in ids:
             row = db.get_entry(entry_id, "pin")
-            read = svc.get_entry(entry_id, "pin", readable_kbs=None)
+            # The local process's read: its location is the row's.
+            with local_process(True):
+                read = svc.get_entry(entry_id, "pin", readable_kbs=None)
             assert (
                 read["content_hash"]
                 == hashlib.sha256(Path(row["file_path"]).read_bytes()).hexdigest()
@@ -694,6 +715,16 @@ def test_on_a_fresh_index_the_file_read_equals_the_row(tmp_path):
             # no other file here does, a missing key included.
             flagged = got.pop("entry_warnings", None)
             assert bool(flagged) == (entry_id in ("unquoted", "scalars")), (entry_id, flagged)
+            # Pyrite's reading, named beside the fields (#2402): laid over the
+            # fields, it gives back the row's values.
+            derived = got.pop("derived")
+            assert set(derived) <= set(row), (entry_id, derived)
+            # By hand, the file's own values where the row holds a cast (from
+            # PR #2394, sumitkhond111-del): the read's field is the file's.
+            for key, value in FILE_SPELLED.get(entry_id, {}).items():
+                assert got[key] == value and type(got[key]) is type(value), (entry_id, key)
+                assert key in derived, (entry_id, key, derived)
+            got.update(derived)
             assert list(got) == list(row), entry_id
             # The one key the two projections differ on, by decision (#1025,
             # option B): the read's `metadata` holds the row's bag less every
@@ -750,12 +781,26 @@ def test_the_overlay_reads_the_users_own_file_never_mains_in_its_place(tmp_path)
         main_file.write_text(HAND_EDITED)  # main moves on by hand
 
         def read(user):
-            return resolver.get_read_service(KB, user).get_entry(ENTRY, KB, readable_kbs=None)
+            # The local process's read, so the location names the file.
+            with local_process(True):
+                return resolver.get_read_service(KB, user).get_entry(ENTRY, KB, readable_kbs=None)
 
         mine = read(ann)
         assert mine["body"] == "Ann's pending body."
         ann_file = Path(mine["file_path"])
         assert kb_path not in ann_file.parents, "the read is not the worktree's file"
+
+        # The network cell, beside the local one: the same overlay read for a
+        # network caller reads the same file, and names no server path. The
+        # worktree file is outside the configured KB root, so its location is
+        # absent (a stated limit, docs/json-contracts.md "Server paths");
+        # main's file, read for a user with no worktree, is KB-relative.
+        with local_process(False):
+            net_mine = resolver.get_read_service(KB, ann).get_entry(ENTRY, KB, readable_kbs=None)
+            net_bob = resolver.get_read_service(KB, bob).get_entry(ENTRY, KB, readable_kbs=None)
+        assert net_mine["body"] == "Ann's pending body."
+        assert "file_path" not in net_mine, net_mine.get("file_path")
+        assert net_bob["file_path"] == f"notes/{ENTRY}.md"
 
         ann_file.write_text(ann_file.read_text().replace("pending body", "pending body, by hand"))
         assert read(ann)["body"] == "Ann's pending body, by hand."

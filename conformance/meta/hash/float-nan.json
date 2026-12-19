@@ -1,0 +1,9 @@
+{
+  "description": ".nan has no JSON form: refused.",
+  "input": {
+    "yaml": "value: .nan\n"
+  },
+  "expected": {
+    "refuse": "non_finite"
+  }
+}

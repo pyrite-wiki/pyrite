@@ -25,6 +25,18 @@ from pyrite.services.access_policy import UNSCOPED
 from pyrite.storage.database import PyriteDB
 from pyrite.utils.yaml import load_yaml, load_yaml_file
 
+
+@pytest.fixture(autouse=True)
+def _as_the_operator():
+    """These tests drive the task services in-process as the local operator
+    does (the CLI binds `OPERATOR`); a caller who is not the operator is held
+    to the holder rule (tests/test_holder_rule_holds_on_every_write_path.py)."""
+    from pyrite.services.acting import OPERATOR, acting_as
+
+    with acting_as(OPERATOR):
+        yield
+
+
 REPO = Path(__file__).resolve().parents[1]
 DESK_SCHEMA = REPO / "tests" / "fixtures" / "desk-schema.yaml"
 runner = CliRunner()
@@ -37,8 +49,7 @@ runner = CliRunner()
 
 @pytest.fixture
 def desk(tmp_path):
-    """`pyrite init -t empty -p <dir> -n <name> --schema-file tests/fixtures/desk-schema.yaml
-    --no-examples`, with the config writes kept in tmp_path."""
+    """`pyrite init -t empty -p <dir> -n <name> --schema-file tests/fixtures/desk-schema.yaml`, with the config writes kept in tmp_path."""
     desk_path = tmp_path / "desk"
     config = PyriteConfig(
         knowledge_bases=[], settings=Settings(index_path=tmp_path / "index.db", auto_embed=False)
@@ -64,7 +75,6 @@ def desk(tmp_path):
                 "proj-desk",
                 "--schema-file",
                 str(DESK_SCHEMA),
-                "--no-examples",
             ],
         )
     assert result.exit_code == 0, result.output

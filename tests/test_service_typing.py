@@ -15,9 +15,10 @@ from pyrite.services.kb_service import KBService
 
 
 def test_git_service_get_status_structure_and_types():
-    """GitService.get_status returns a typed GitWorkingTreeStatus dict."""
+    """GitService.get_status returns a typed GitWorkingTreeStatus dict, or
+    None when the status cannot be read (never a clean tree for that)."""
     hints = typing.get_type_hints(GitService.get_status)
-    assert hints.get("return") is GitWorkingTreeStatus
+    assert hints.get("return") == GitWorkingTreeStatus | None
     assert set(GitWorkingTreeStatus.__annotations__) == {
         "clean",
         "staged",

@@ -1,0 +1,1 @@
+`pyrite init -t software --agents-md` creates or atomically appends the delimited Pyrite project-memory block to `./AGENTS.md` while preserving existing bytes and line endings, skipping idempotently when the block is already present, and leaving default `pyrite init -t software` print-only (#1903).

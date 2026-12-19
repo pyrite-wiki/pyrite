@@ -10,7 +10,7 @@ import { E2E_BACKEND_URL } from './global-setup';
  *
  * Panel-toggle tests exercise the UI-only `uiStore` panel state against a
  * seeded entry -- opening/closing a panel never writes to the entry itself.
- * The one test that actually SAVES an edit creates its own uniquely-titled
+ * Each test that saves an edit creates its own uniquely-titled
  * entry first: a seeded entry's body is shared, read-only material other
  * packages' specs may assert on in the same run, so this spec never edits one.
  */
@@ -119,6 +119,51 @@ test.describe('Entry Detail Page: panels', () => {
 });
 
 test.describe('Entry Detail Page: editing', () => {
+	test('a stale save and canceled navigation both keep the draft', async ({ page, context, request }) => {
+		const id = await createEntry(request, uniqueTitle('E2E Concurrent edits'), 'Original');
+		const other = await context.newPage();
+		try {
+			for (const tab of [page, other]) {
+				await tab.goto(`/entries/${id}?kb=${E2E_KB}`);
+				await tab.getByRole('button', { name: 'Edit', exact: true }).click();
+				const editor = tab.locator('.cm-content');
+				await editor.click();
+				await editor.press('ControlOrMeta+a');
+				await tab.keyboard.insertText(tab === page ? 'Local draft' : 'Remote change');
+			}
+			await other.getByRole('button', { name: 'Save', exact: true }).click();
+			const keep = page.getByRole('button', { name: 'Keep editing' });
+			await expect(keep).toBeVisible();
+			await expect(page.locator('.cm-content')).toHaveText('Local draft');
+			await keep.click();
+			const put = page.waitForResponse((r) =>
+				r.request().method() === 'PUT' && new URL(r.url()).pathname === `/api/entries/${id}`
+			);
+			await page.getByRole('button', { name: 'Save', exact: true }).click();
+			expect((await put).status()).toBe(409);
+			await expect(page.getByRole('alert')).toContainText('changed elsewhere');
+			const saved = await request.get(`${API_BASE}/api/entries/${id}?kb=${E2E_KB}`);
+			expect((await saved.json()).body).toBe('Remote change');
+
+			const leave = page.locator('header').getByRole('link', { name: 'Entries' });
+			const dialogs: string[] = [];
+			page.on('dialog', async (dialog) => {
+				dialogs.push(dialog.type());
+				if (dialogs.length === 1) await dialog.dismiss();
+				else await dialog.accept();
+			});
+			await leave.click();
+			await expect.poll(() => dialogs).toEqual(['confirm']);
+			await expect(page.locator('.cm-content')).toHaveText('Local draft');
+			await leave.click();
+			await expect(page).toHaveURL(/\/entries$/);
+			await expect.poll(() => dialogs).toEqual(['confirm', 'confirm']);
+		} finally {
+			await other.close();
+			await deleteEntry(request, id);
+		}
+	});
+
 	test('edit button switches to editor mode and back', async ({ page, request }) => {
 		const title = uniqueTitle('E2E Features Edit Toggle');
 		const id = idForTitle(title);

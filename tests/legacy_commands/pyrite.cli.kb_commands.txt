@@ -1,5 +1,4 @@
 pyrite kb add
-pyrite kb commit
 pyrite kb create
 pyrite kb discover
 pyrite kb gc

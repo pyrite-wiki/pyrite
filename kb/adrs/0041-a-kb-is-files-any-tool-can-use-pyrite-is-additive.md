@@ -104,6 +104,14 @@ nothing. `--force` means one thing: discard what the user wrote.
 it.** No sidecar, no marker inferred from an entry's shape, and no index row
 acting as the tiebreaker.
 
+> **Amendment (2026-12-18, [[adr-0055]] decision 9):** Pyrite keeps no
+> record outside the KB's files about what is *in* an entry or who wrote it.
+> Records *about* an entry, including who did what to it (a review, a
+> transition, a check), are meta records under `.kb/meta/`, which are KB files;
+> they are never the only copy of content, and the index is never the
+> tiebreaker. Authorship that is content (a byline, `author`, `provenance` a
+> person wrote) stays in the entry file.
+
 **6. Spelling is chosen only on create, and in commands whose stated purpose
 is to respell** (a format or migrate command). Those produce their own
 commit and are never the side effect of an unrelated edit.

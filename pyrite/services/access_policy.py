@@ -80,6 +80,16 @@ def lower_role(a: str, b: str) -> str:
 # =============================================================================
 
 
+def hash_api_key(key: str) -> str:
+    """The SHA-256 digest of an API key, as `api_keys[].key_hash` stores it.
+
+    The one constructor of the digest: :func:`resolve_api_key_role` compares
+    against it, and `pyrite-admin api-key create` prints an entry computed
+    with it, so a printed entry cannot drift from what the server accepts.
+    """
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
 def resolve_api_key_role(key: str | None, config: PyriteConfig) -> str | None:
     """Resolve an API key to its role (read/write/admin).
 
@@ -107,7 +117,7 @@ def resolve_api_key_role(key: str | None, config: PyriteConfig) -> str | None:
 
     # Check api_keys list first (takes precedence)
     if has_key_list:
-        key_hash = hashlib.sha256(key.encode()).hexdigest()
+        key_hash = hash_api_key(key)
         for entry in config.settings.api_keys:
             if secrets.compare_digest(key_hash, entry.get("key_hash", "")):
                 return entry.get("role", "read")
@@ -115,8 +125,8 @@ def resolve_api_key_role(key: str | None, config: PyriteConfig) -> str | None:
     # Fall back to legacy single api_key (grants admin)
     # Compare via hash to avoid holding plaintext key in config memory
     if has_single_key:
-        key_hash = hashlib.sha256(key.encode()).hexdigest()
-        stored_hash = hashlib.sha256(config.settings.api_key.encode()).hexdigest()
+        key_hash = hash_api_key(key)
+        stored_hash = hash_api_key(config.settings.api_key)
         if secrets.compare_digest(key_hash, stored_hash):
             return "admin"
 
@@ -469,25 +479,35 @@ class AccessPolicy:
         """Is `kb_name` a KB this instance knows -- in config or the registry?
 
         The one existence lookup, `kb_resolver.resolve_kb` with no scope
-        (#952, #925): a shortname is not a KB here either.
+        (#952, #925): a shortname is not a KB here either. Whether its folder
+        is there is not asked (``require_folder=False``, #2403): a KB whose
+        folder is gone is still a KB.
         """
         from .kb_resolver import resolve_kb
 
         try:
-            return resolve_kb(self.config, kb_name, readable_kbs=UNSCOPED, db=self.db) is not None
+            kb = resolve_kb(
+                self.config, kb_name, readable_kbs=UNSCOPED, db=self.db, require_folder=False
+            )
+            return kb is not None
         except KBNotFoundError:
             return False
 
-    def resolve_kb_for(self, principal: Principal, kb_name: object):
+    def resolve_kb_for(self, principal: Principal, kb_name: object, *, require_folder: bool = True):
         """The KB `kb_name` means for `principal`, or the one refusal
         (`kb_resolver.resolve_kb` with the principal's read scope).
 
-        None when `kb_name` names no KB.
+        None when `kb_name` names no KB. ``require_folder`` as the
+        resolver's (#2403).
         """
         from .kb_resolver import resolve_kb
 
         return resolve_kb(
-            self.config, kb_name, readable_kbs=self.read_scope(principal).as_set(), db=self.db
+            self.config,
+            kb_name,
+            readable_kbs=self.read_scope(principal).as_set(),
+            db=self.db,
+            require_folder=require_folder,
         )
 
     def kb_default_role(self, kb_name: str) -> str | None:
@@ -579,9 +599,18 @@ class AccessPolicy:
     # -- decisions -------------------------------------------------------------
 
     def authorize(
-        self, principal: Principal | None, action: Action, resource: Resource
+        self,
+        principal: Principal | None,
+        action: Action,
+        resource: Resource,
+        *,
+        require_folder: bool = True,
     ) -> Decision:
         """Allow, or deny with UNAUTHENTICATED, FORBIDDEN or NOT_FOUND.
+
+        A KB the principal may read whose folder is gone raises
+        ``KBFolderMissingError`` (``KB_UNREADABLE``, #2403) unless
+        ``require_folder=False``; one it may not read is NOT_FOUND first.
 
         For a KB or a row's KB, existence comes before role (§4): NOT_FOUND
         when the KB does not exist *or* the principal cannot read it -- the
@@ -598,17 +627,22 @@ class AccessPolicy:
             kb_name = resource.name if isinstance(resource, KB) else resource.kb_name
             # The resolver decides existence, readability and the shortname
             # rule in one place (#952); a NOT_FOUND carries its refusal.
+            # Its folder is asked only once the role says the principal may
+            # read the KB (#2403): an unscoped principal below `read` on a
+            # private KB is NOT_FOUND whatever its folder holds (§4).
             try:
-                kb = self.resolve_kb_for(principal, kb_name)
+                kb = self.resolve_kb_for(principal, kb_name, require_folder=False)
             except KBNotFoundError as refusal:
                 return Decision(NOT_FOUND, refusal=refusal)
             if kb is None:
                 return Decision(NOT_FOUND)
             effective = self.effective_kb_role(principal, kb.name)
-            if role_at_least(effective, tier):
-                return ALLOW
             if not role_at_least(effective, "read"):
                 return Decision(NOT_FOUND)
+            if require_folder:
+                kb.require_folder()  # KB_UNREADABLE for a KB whose folder is gone
+            if role_at_least(effective, tier):
+                return ALLOW
             return Decision(FORBIDDEN)
 
         if isinstance(resource, Instance):

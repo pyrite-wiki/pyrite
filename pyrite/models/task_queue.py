@@ -49,10 +49,12 @@ from .task import TASK_RESOLVED_STATUSES
 #:   ``person``; a ``due`` task is listed, marked as a recheck.
 #: - ``blocked``: a dependency is unresolved, or names no task this listing
 #:   can read.
-#: - ``unreadable``: everything else says dispatchable, but the claim's loader
-#:   (``KBRepository.load``) does not load the file: its YAML broke after it
-#:   was indexed, or its type refuses it. Checked last, because it is the one
-#:   reason that reads a file, so only the rows that would be listed are read.
+#: - ``unreadable``: everything else says dispatchable, but the claim cannot be
+#:   promised: the claim's loader (``KBRepository.load``) does not load the
+#:   file (its YAML broke after it was indexed, or its type refuses it), or the
+#:   OS will not say whether the file is there at all (a folder it cannot
+#:   search, #1741). Checked last, because the loader is the one check that
+#:   reads a file, so only the rows that would be listed are read.
 DISPATCH_REASONS: tuple[str, ...] = (
     "not_open",
     "empty_status",
@@ -213,12 +215,13 @@ def dependency_ids(value: Any) -> list[str]:
 def dependency_target(
     dep: str, own_kb: str, derived: dict[str, dict[str, dict[str, Any]]]
 ) -> tuple[str, str, dict[str, Any] | None]:
-    """A dependency is resolved when it names a task this listing reads and
-    that task's effective status resolves it. An id in the task's own KB
-    first; then ``kb:id`` in a KB the listing reads. Anything else -- no such
-    task, a KB the listing does not read -- is not resolved.
+    """Return the KB prefix, id and derived task, or None for a missing task.
 
-    Return the KB, id and derived task (or None for a dangling reference)."""
+    Prefer an exact local id, then ``kb:id`` in a readable KB. ``derived`` holds such
+    a KB under the prefix as written (a full name or a shortname), and holds
+    nothing for a prefix the caller may not resolve. Anything else -- no such
+    task, a KB the caller may not read, a KB that does not exist -- returns no
+    task, so these cases are indistinguishable."""
     target = derived.get(own_kb, {}).get(dep)
     if target is not None:
         return own_kb, dep, target
@@ -247,7 +250,10 @@ def classify_task(
     ``retest_after`` (read by :func:`parked_state` at ``today``),
     ``index_status`` (the index's
     own status column, which the claim compares), ``dependencies``,
-    ``file_present`` and ``file_loads`` (both default true). ``derived`` maps each KB this listing reads to its
+    ``file_present`` and ``file_loads`` (both default true), and
+    ``presence_unknown`` (default false: the OS would not say whether the file
+    is there, so the task is ``unreadable``). ``derived`` maps each listed KB, and
+    each ``kb:`` prefix naming a KB the caller may read, to its
     :func:`~pyrite.models.task_completion.derive_completion` result, which
     is how dependencies are resolved.
     """
@@ -269,7 +275,7 @@ def classify_task(
         dependency_resolved(d, kb, derived) for d in dependency_ids(row.get("dependencies"))
     ):
         return "blocked"
-    if not row.get("file_loads", True):
+    if row.get("presence_unknown") or not row.get("file_loads", True):
         return "unreadable"
     return None
 

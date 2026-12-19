@@ -17,6 +17,7 @@ from ..config import AuthConfig, OAuthProviderConfig
 from ..exceptions import LastAdminError, RefusedValueError
 from ..services.oauth_providers import OAuthProfile
 from ..storage.database import PyriteDB
+from ..utils.kb_files import kb_path_for_caller, placed
 from .access_policy import ROLES, kb_role, role_at_least, role_level
 from .credential_events import CredentialChange, publish
 
@@ -27,6 +28,9 @@ logger = logging.getLogger(__name__)
 BOOTSTRAP_HINT = "pyrite-admin user create <username> --role admin"
 
 VALID_ROLES = ROLES
+
+# Bcrypt accepts at most 72 input bytes (bcrypt 5.0 raises ValueError above that).
+MAX_PASSWORD_BYTES = 72
 
 # A real bcrypt hash of a random password, checked against when a login names
 # no user, so an unknown username costs the same time as a wrong password.
@@ -243,6 +247,8 @@ class AuthService:
             raise RefusedValueError("Username and password are required")
         if len(password) < 8:
             raise RefusedValueError("Password must be at least 8 characters")
+        if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+            raise RefusedValueError(f"Password must be at most {MAX_PASSWORD_BYTES} bytes (UTF-8)")
 
     def _insert_local_user(
         self,
@@ -806,7 +812,12 @@ class AuthService:
 
     def _verify_password(self, password: str, pw_hash: str) -> bool:
         """Verify password against bcrypt hash."""
-        return _bcrypt.checkpw(password.encode(), pw_hash.encode())
+        encoded = password.encode("utf-8")
+        if len(encoded) > MAX_PASSWORD_BYTES:
+            # Keep constant-cost bcrypt timing without letting bcrypt 5.0 raise ValueError.
+            _bcrypt.checkpw(b"oversized-password-rejected", _DUMMY_PASSWORD_HASH.encode())
+            return False
+        return _bcrypt.checkpw(encoded, pw_hash.encode())
 
     def _generate_token(self) -> tuple[str, str]:
         """Generate a session token. Returns (raw_token, sha256_hash)."""
@@ -1165,9 +1176,10 @@ class AuthService:
             raise
         publish(CredentialChange(user_id=user_id))
 
-        return {
-            "name": kb.name,
-            "path": str(kb.path),
-            "ephemeral": True,
-            "ttl": ttl,
-        }
+        # The new KB's root is the local process's to see: a network caller
+        # (every caller of this, ``POST /api/kbs/ephemeral``) gets the name.
+        return placed(
+            {"name": kb.name, "path": None, "ephemeral": True, "ttl": ttl},
+            "path",
+            kb_path_for_caller(kb.path),
+        )

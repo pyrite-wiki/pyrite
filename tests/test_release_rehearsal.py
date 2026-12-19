@@ -203,8 +203,16 @@ def checkout(tmp_path: Path) -> Path:
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(PRE_PUSH)
     hook.chmod(0o755)
-    gh_answers(green(_git(root, "rev-parse", "HEAD").strip()))
+    gh_answers(releasable(_git(root, "rev-parse", "HEAD").strip()))
     return root
+
+
+def releasable(sha: str) -> dict:
+    """What a release needs: the shared `green` answer (`gate`) and the green
+    `smoke` the release script also requires (#1454)."""
+    from tests.verified_commit_cases import answer, run_of
+
+    return {**green(sha), "stdout": answer(run_of(sha), run_of(sha, "smoke"))}
 
 
 def gh_answers(check_runs: dict) -> None:
@@ -254,7 +262,7 @@ def make_stale_date(checkout: Path) -> str:
     (checkout / "CHANGELOG.md").write_text(changelog(prepared))
     _git(checkout, "commit", "-qam", "release: dated yesterday")
     _git(checkout, "push", "-q", "origin", "dev:refs/heads/dev")
-    gh_answers(green(head(checkout)))
+    gh_answers(releasable(head(checkout)))
     return prepared
 
 
@@ -389,6 +397,7 @@ class TestEachPreconditionIsNamed:
         assert code == 1 and planned == []
         assert "is not a GitHub repository URL" in capsys.readouterr().err
 
+    @pytest.mark.control(reason="only its CI answer gained the `smoke` run a release needs")
     def test_a_cancelled_workflow_run_is_named_and_the_remedy_is_to_rerun_it(
         self, checkout, capsys
     ):
@@ -404,6 +413,7 @@ class TestEachPreconditionIsNamed:
                 "stdout": answer(
                     run_of(sha),
                     run_of(sha, conclusion="cancelled", check_suite={"id": 2}, html_url=url),
+                    run_of(sha, "smoke"),
                 )
             }
         )
@@ -453,6 +463,7 @@ class TestEachPreconditionIsNamed:
 
 
 class TestEveryOneIsNamedInOneRun:
+    @pytest.mark.control(reason="only its CI answer gained the `smoke` run a release needs")
     def test_the_0_25_7_release_day_in_one_rehearsal(self, checkout, capsys, monkeypatch):
         """Rehearsed on the prepare branch, with scratch files about, the
         section dated yesterday, CI still running and a venv that cannot
@@ -461,7 +472,11 @@ class TestEveryOneIsNamedInOneRun:
         prepared = make_stale_date(checkout)
         _git(checkout, "checkout", "-q", "-b", "release/prepare-0.1.0")
         make_untracked(checkout)
-        gh_answers(CASES["the check is in progress"][0](head(checkout)))
+        from tests.verified_commit_cases import answer, run_of
+
+        sha = head(checkout)
+        running = run_of(sha, status="in_progress", conclusion=None)
+        gh_answers({"stdout": answer(running, run_of(sha, "smoke"))})
         monkeypatch.setenv("FAKE_COLLECT_EXIT", "2")
 
         code, planned = rehearse(checkout)
@@ -506,6 +521,7 @@ class TestEveryOneIsNamedInOneRun:
 
 
 class TestEachFailureIsNamedOnce:
+    @pytest.mark.control(reason="only its CI answer gained the `smoke` run a release needs")
     def test_the_missing_section_is_named_once_not_twice(self, checkout, capsys):
         """The version mismatch and the missing section are two problems.
 
@@ -518,7 +534,7 @@ class TestEachFailureIsNamedOnce:
         (checkout / "CHANGELOG.md").write_text("# Changelog\n")
         _git(checkout, "commit", "-qam", "prepare: an older version and no section")
         _git(checkout, "push", "-q", "origin", "dev:refs/heads/dev")
-        gh_answers(green(head(checkout)))
+        gh_answers(releasable(head(checkout)))
 
         code, planned = rehearse(checkout)
         captured = capsys.readouterr()
@@ -531,6 +547,7 @@ class TestEachFailureIsNamedOnce:
         assert captured.out.count("!! WOULD STOP --execute:") == 2, captured.out
         assert "release notes for v0.1.0" not in captured.out
 
+    @pytest.mark.control(reason="only its CI answer gained the `smoke` run a release needs")
     def test_a_section_dated_tomorrow_still_prints_the_notes(self, checkout, capsys):
         """Only a missing section leaves the notes with nothing to read.
 
@@ -544,7 +561,7 @@ class TestEachFailureIsNamedOnce:
         (checkout / "CHANGELOG.md").write_text(changelog(tomorrow))
         _git(checkout, "commit", "-qam", f"release: {VERSION}")
         _git(checkout, "push", "-q", "origin", "dev:refs/heads/dev")
-        gh_answers(green(_git(checkout, "rev-parse", "HEAD").strip()))
+        gh_answers(releasable(_git(checkout, "rev-parse", "HEAD").strip()))
 
         code, planned = rehearse(checkout)
         captured = capsys.readouterr()

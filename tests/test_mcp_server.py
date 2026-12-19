@@ -368,7 +368,8 @@ class TestPyriteMCPServer:
 
         result = server._dispatch_tool("kb_index_sync", {})
 
-        assert result["skipped"] == [{"path": str(path), "reason": "not a regular file"}]
+        # Named inside its KB, never absolutely, to a caller not local.
+        assert result["skipped"] == [{"path": "directory.md", "reason": "not a regular file"}]
 
     # ------------------------------------------------------------------
     # Delete handler

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 import yaml as pyyaml  # the YAML 1.1 reader this guards against (safe_load)
@@ -24,6 +23,7 @@ from pyrite.cli import app
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
 from pyrite.services.kb_service import KBService
 from pyrite.storage.database import PyriteDB
+from tests._world import build_world
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 from pyrite.utils.yaml import dump_yaml, load_yaml
@@ -303,13 +303,25 @@ CLI_SURVIVES_AS_STRING = ["yes", "no", "on", "off", "y", "n", "~", "null", "1:30
 
 @pytest.mark.parametrize("value", CLI_SURVIVES_AS_STRING)
 def test_cli_update_writes_an_ambiguous_string_pyyaml_reads_back_identically(tmp_path, value):
-    config, kb_path = _env(tmp_path)
+    kb_path = tmp_path / "kb"
+    kb_path.mkdir()
+    (kb_path / "kb.yaml").write_text(f"name: {KB}\nkb_type: generic\n", encoding="utf-8")
+    (kb_path / "notes").mkdir()
     path = kb_path / "notes" / "n.md"
-
-    with patch("pyrite.cli.context.load_config", return_value=config):
-        result = CliRunner().invoke(
-            app, ["update", "n", "-k", KB, "-f", f"decision={value}", "--format", "json"]
-        )
+    path.write_text("---\nid: n\ntitle: Note\ntype: note\n---\n\nbody\n", encoding="utf-8")
+    world = build_world(
+        tmp_path / "world",
+        kbs=[KBConfig(name=KB, path=kb_path, kb_type=KBType.GENERIC)],
+        rest=False,
+    )
+    try:
+        world.index(KB)
+        with world.pointed():
+            result = CliRunner().invoke(
+                app, ["update", "n", "-k", KB, "-f", f"decision={value}", "--format", "json"]
+            )
+    finally:
+        world.close()
     assert result.exit_code == 0, result.output
 
     text = path.read_text(encoding="utf-8")

@@ -1204,11 +1204,34 @@ class TestTheVerifyRedJob:
         assert upload["with"]["name"] == "test-evidence"
         assert upload["with"]["path"] == "test-evidence.json"
 
-    def test_it_waits_for_diff_coverage_but_not_for_success(self, ci):
+    def test_it_needs_only_changes_so_its_evidence_arrives_before_gate(self, ci):
+        # #2420 T1: it used to wait for the shards and shard-report only to copy
+        # diff-cover's advisory number into its evidence, so its 17 s of work
+        # reported ~100 s after `gate`. Diff coverage stays in shard-report's
+        # summary and its `diff-cover` artifact; verify-red reads nothing the
+        # shards make.
         job = ci["jobs"]["verify-red"]
-        assert "test" in job["needs"]
-        assert "!cancelled()" in job["if"], "a red suite must not hide the evidence"
-        assert "--diff-cover-json" in _runs(job)
+        assert job["needs"] == ["changes"]
+        assert "needs.test" not in job["if"] and "needs.shard-report" not in job["if"]
+        assert "!cancelled()" in job["if"]
+        assert "--diff-cover-json" not in _runs(job)
+        downloads = [s for s in job["steps"] if "download-artifact" in str(s.get("uses", ""))]
+        assert not downloads, "an artifact from another job would make it wait for that job"
+
+    def test_diff_coverage_is_kept_as_long_as_the_evidence(self, ci):
+        # It left test-evidence.json (above); the measurement must not be lost.
+        evidence = next(
+            s
+            for s in ci["jobs"]["verify-red"]["steps"]
+            if s.get("with", {}).get("name") == "test-evidence"
+        )
+        diff_cover = next(
+            s
+            for s in ci["jobs"]["shard-report"]["steps"]
+            if "upload-artifact" in str(s.get("uses", ""))
+            and s.get("with", {}).get("name") == "diff-cover"
+        )
+        assert diff_cover["with"]["retention-days"] >= evidence["with"]["retention-days"]
 
 
 class TestDiffCoverage:
@@ -1233,9 +1256,11 @@ class TestDiffCoverage:
         # runs diff-cover over the three files.
         steps = ci["jobs"]["shard-report"]["steps"]
         step = next(s for s in steps if "diff-cover coverage" in s.get("run", ""))
+        checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout"))
+        depth = checkout["with"]["fetch-depth"]
         assert "--fail-under=80" in step["run"]
-        assert "--compare-branch" in step["run"]
-        assert "github.event.pull_request.base.sha" in step["run"]
+        assert '--compare-branch="HEAD^1"' in step["run"]
+        assert depth == 0 or depth >= 2
         assert step.get("continue-on-error") is True
         assert "GITHUB_STEP_SUMMARY" in step["run"]
 

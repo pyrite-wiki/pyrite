@@ -93,7 +93,7 @@ LLMs trained with RLHF have a strong bias toward producing complete, confident-s
 1. If working from a spec file, read it and extract: Subject, Scope, Connections, kb_type
 2. If working from a freeform description, discuss with the user to establish: the subject, what the KB should cover, and whether it's an `intellectual-biography` or `movement` type
 3. Determine the KB path. Use `pyrite config` to find the configured data directory, or ask the user where KBs live.
-4. When a sibling KB exists in the same collection, start from its `kb.yaml` and rewrite every subject-specific line: name, description, type instructions (`ai_instructions`), guidelines, goals, and evaluation rubric. Set the new KB path and name; do not copy the sibling's entries. Otherwise run `pyrite init --template <kb_type> --path ./<short-name> --name <short-name> --no-examples`
+4. When a sibling KB exists in the same collection, start from its `kb.yaml` and rewrite every subject-specific line: name, description, type instructions (`ai_instructions`), guidelines, goals, and evaluation rubric. Set the new KB path and name; do not copy the sibling's entries. Otherwise run `pyrite init --template <kb_type> --path ./<short-name> --name <short-name>`
 5. Read the starting `kb.yaml` — the template has bare types with optional fields; a sibling schema still needs the subject-specific rewrite
 6. **Rewrite kb.yaml** to match the quality of existing KBs. For detailed guidance, read `references/kb-yaml-exemplar.md`. Key requirements:
    - Promote key optional fields to required (writing_type, date on writings; date_range on eras; source_type, date on sources; role on people; org_type on organizations)
@@ -434,4 +434,5 @@ Agents must NOT run `git add` or `git commit`. The orchestrator commits all chan
 ### Related Skills
 
 - [`kb`](../kb/SKILL.md): entry operations, schema inspection, and KB navigation.
-- Research worker skill: planned in tutorial slice 4 (#1665); add its link once available.
+- [`kb-research-worker`](../kb-research-worker/SKILL.md): work one ticket from a research queue into a KB, with sources.
+- [`kb-research-conductor`](../kb-research-conductor/SKILL.md): run several research workers per tick in a bounded loop (`loop.sh`).

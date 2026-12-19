@@ -665,3 +665,51 @@ def test_index_health_reports_a_renamed_shortname_and_names_the_command_that_cle
     assert "link row" not in " ".join(
         unstyle(run("index", "health", "--format", "rich").output).split()
     )
+
+
+class TestSelfLinkComparesKb:
+    """A link is a self-link only when its id AND its KB are the source's (#2133)."""
+
+    @pytest.mark.parametrize(
+        ("shape", "body", "references", "relation"),
+        [
+            ("wikilink", "See [[{ref}]]", [], "wikilink"),
+            ("references", "", ["{ref}"], "references"),
+            ("transclusion", "See ![[{ref}]]", [], "transclusion"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("ref", "kept"),
+        [
+            ("notes:intro", True),  # same id, other KB: a different entry
+            ("docs:intro", False),  # same id, same KB: a true self-link
+            ("intro", False),  # unprefixed: this KB, a true self-link
+        ],
+    )
+    def test_self_link_needs_same_id_and_kb(
+        self, tmp_path, shape, body, references, relation, ref, kept
+    ):
+        from pyrite.config import KBConfig, PyriteConfig, Settings
+        from pyrite.models import NoteEntry
+        from pyrite.storage.database import PyriteDB
+        from pyrite.storage.index import IndexManager
+
+        config = PyriteConfig(
+            knowledge_bases=[
+                KBConfig(name="docs", path=tmp_path / "docs"),
+                KBConfig(name="notes", path=tmp_path / "notes"),
+            ],
+            settings=Settings(index_path=tmp_path / "index.db"),
+        )
+        mgr = IndexManager(PyriteDB(config.settings.index_path), config)
+
+        entry = NoteEntry(id="intro", title="Intro", body=body.format(ref=ref))
+        if references:
+            entry.metadata["references"] = [r.format(ref=ref) for r in references]
+
+        data = mgr._entry_to_dict(entry, "docs", tmp_path / "docs" / "intro.md")
+        found = [(l["target"], l["kb"]) for l in data["links"] if l["relation"] == relation]
+        if kept:
+            assert found == [("intro", "notes")], shape
+        else:
+            assert found == [], shape

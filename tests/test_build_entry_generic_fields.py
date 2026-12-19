@@ -334,7 +334,9 @@ class TestMCPKBCreateSurface:
             # the unambiguous check that the field itself, not just the
             # write's success flag, survived, and that it landed top-level
             # rather than re-nested under `metadata:` (#149).
-            fm = _parse_frontmatter(Path(result["file_path"]).read_text(encoding="utf-8"))
+            fm = _parse_frontmatter(
+                (kb_config.path / result["file_path"]).read_text(encoding="utf-8")
+            )
             assert fm.get("severity") == "high", fm
             assert "metadata" not in fm, fm
         finally:
@@ -359,7 +361,9 @@ class TestMCPKBCreateSurface:
                 },
             )
             assert result.get("created") is True, result
-            fm = _parse_frontmatter(Path(result["file_path"]).read_text(encoding="utf-8"))
+            fm = _parse_frontmatter(
+                (kb_config.path / result["file_path"]).read_text(encoding="utf-8")
+            )
             assert fm.get("type") == "finding", fm
         finally:
             server.close()

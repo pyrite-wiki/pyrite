@@ -10,10 +10,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..arguments import ROW_COUNT_MAX as _ROW_COUNT_MAX
 from ..config import PyriteConfig, load_config
 from ..exceptions import PyriteError, StorageError
 
 if TYPE_CHECKING:
+    from rich.text import Text
     from sqlalchemy.exc import SQLAlchemyError
 
     from ..services.kb_registry_service import KBRegistryService
@@ -49,7 +51,8 @@ def _ensure_lazy(*names: str) -> None:
 logger = logging.getLogger(__name__)
 
 #: SQLite 64-bit signed integer max (2**63 - 1) — upper bound for CLI limit/offset (#1800).
-ROW_COUNT_MAX: int = 9223372036854775807
+#: Declared once in the argument spec (#2046); re-exported here for its callers.
+ROW_COUNT_MAX: int = _ROW_COUNT_MAX
 
 
 def require_kb(
@@ -58,6 +61,7 @@ def require_kb(
     *,
     db: PyriteDB | None = None,
     output_format: str | None = None,
+    require_folder: bool = True,
 ):
     """The KB a ``-k``/``--kb`` or positional KB names, or None when it names none.
 
@@ -77,6 +81,11 @@ def require_kb(
     renders its own errors, so it passes its format and the refusal is
     printed here in the CLI's error shape (``cli_error_from``), exit 1 --
     the same split ``input_file_or_exit`` makes.
+
+    A KB whose folder is gone is ``KB_UNREADABLE``, exit 1 (#2403). The
+    commands that report on or remove a KB (``kb health``, ``kb validate``,
+    ``kb remove``) pass ``require_folder=False``; the walk's
+    ``FOLDER_NOT_REQUIRED`` table lists them.
     """
     from ..services.access_policy import UNSCOPED
     from ..services.kb_resolver import resolve_kb
@@ -84,7 +93,7 @@ def require_kb(
     if db is None and isinstance(name, str) and name.strip() and config.get_kb(name) is None:
         config = get_config_with_registered_kbs(config, name=name)
     try:
-        return resolve_kb(config, name, readable_kbs=UNSCOPED, db=db)
+        return resolve_kb(config, name, readable_kbs=UNSCOPED, db=db, require_folder=require_folder)
     except PyriteError as exc:
         if output_format is None:
             raise
@@ -135,13 +144,13 @@ def require_entry_kb(
 
 
 def _init_base(
-    kbs: tuple[object, ...], output_format: str | None
+    kbs: tuple[object, ...], output_format: str | None, require_folder: bool = True
 ) -> tuple[PyriteConfig, PyriteDB, KBService]:
     """Shared construction for all CLI context managers."""
     _ensure_lazy("KBService")
     config, db = get_config_and_db()
     try:
-        _require_kbs(config, db, kbs, output_format)
+        _require_kbs(config, db, kbs, output_format, require_folder=require_folder)
     except BaseException:
         db.close()
         raise
@@ -150,16 +159,24 @@ def _init_base(
 
 
 def _require_kbs(
-    config: PyriteConfig, db: PyriteDB, kbs: tuple[object, ...], output_format: str | None
+    config: PyriteConfig,
+    db: PyriteDB,
+    kbs: tuple[object, ...],
+    output_format: str | None,
+    *,
+    require_folder: bool = True,
 ) -> None:
     """Resolve every KB a command named (``cli_context(kbs=...)``) before its body runs."""
     for name in kbs:
-        require_kb(config, name, db=db, output_format=output_format)
+        require_kb(config, name, db=db, output_format=output_format, require_folder=require_folder)
 
 
 @contextmanager
 def cli_context(
-    *, kbs: tuple[object, ...] = (), output_format: str | None = None
+    *,
+    kbs: tuple[object, ...] = (),
+    output_format: str | None = None,
+    require_folder: bool = True,
 ) -> Generator[tuple[PyriteConfig, PyriteDB, KBService], None, None]:
     """Provide config, db, and service for CLI commands.
 
@@ -168,8 +185,10 @@ def cli_context(
     registry is open, so a name that is not a KB is refused before the body
     runs. None and blank names name no KB and pass. ``output_format`` is
     what a legacy command renders in (see :func:`require_kb`).
+    ``require_folder=False`` for a command that reports on a KB whose folder
+    may be gone (#2403).
     """
-    config, db, svc = _init_base(kbs, output_format)
+    config, db, svc = _init_base(kbs, output_format, require_folder)
     try:
         yield config, db, svc
     finally:
@@ -178,15 +197,21 @@ def cli_context(
 
 @contextmanager
 def cli_registry_context(
-    *, kbs: tuple[object, ...] = (), output_format: str | None = None
+    *,
+    kbs: tuple[object, ...] = (),
+    output_format: str | None = None,
+    require_folder: bool = True,
 ) -> Generator[tuple[PyriteConfig, PyriteDB, KBService, KBRegistryService], None, None]:
-    """Provide config, db, service, and registry for CLI commands that need KB management."""
+    """Provide config, db, service, and registry for CLI commands that need KB management.
+
+    ``require_folder=False`` for a command that reports on or removes a KB
+    whose folder may be gone (``require_kb``, #2403)."""
     _ensure_lazy("IndexManager", "KBRegistryService")
-    config, db, svc = _init_base(kbs, output_format)
-    index_mgr = IndexManager(db, config)
-    registry = KBRegistryService(config, db, index_mgr)
-    registry.seed_from_config()
+    config, db, svc = _init_base(kbs, output_format, require_folder)
     try:
+        index_mgr = IndexManager(db, config)
+        registry = KBRegistryService(config, db, index_mgr)
+        registry.seed_from_config()
         yield config, db, svc, registry
     finally:
         db.close()
@@ -203,6 +228,80 @@ def cli_db_context(
         yield config, db
     finally:
         db.close()
+
+
+def stale_kb_names(config: PyriteConfig, db: PyriteDB, kb_names: list[str] | None) -> list[str]:
+    """The KBs, of ``kb_names`` (every KB when None), whose files are newer than the index.
+
+    The one staleness probe the CLI reads before it answers (#1861): `search`
+    and an empty `sw` list both ask here (``KBService.stale_kbs``, a cheap
+    mtime walk). A KB registered and never indexed, with files on disk, is
+    stale; a KB with no files never is. Failures propagate: each caller says
+    what a failed probe means for its answer.
+    """
+    _ensure_lazy("KBService")
+    if kb_names is not None and not kb_names:
+        return []
+    return KBService(config, db).stale_kbs(kb_names=kb_names)
+
+
+def stale_index_message(kb_names: list[str]) -> Text:
+    """The stderr warning for KBs whose index is behind their files. The KB
+    names fill a hole of our markup (``markup_line``), so they print inert."""
+    from .output import markup_line
+
+    return markup_line(
+        "[yellow]Warning:[/yellow] index may be stale for: {} "
+        "(a file on disk is newer than the index). Results could be out "
+        "of date — run [cyan]pyrite index sync[/cyan] to refresh.",
+        ", ".join(kb_names),
+    )
+
+
+def _kbs_that_hold(config: PyriteConfig, entry_types: tuple[str, ...]) -> list[str]:
+    """The KBs an unscoped read of ``entry_types`` reads: those whose kb.yaml
+    declares one of them, or whose KB type's plugins supply one. A KB whose
+    kb.yaml cannot be read is left out (`kb list` names it)."""
+    from ..plugins import get_registry
+
+    registry = get_registry()
+    wanted = set(entry_types)
+    names = []
+    for kb in config.all_kbs():
+        try:
+            schema = kb.kb_schema
+        except PyriteError:
+            continue
+        declared = set(schema.declared_types()) if schema else set()
+        supplied = set(registry.get_all_entry_types_for_kb(kb.kb_type or "generic"))
+        if wanted & (declared | supplied):
+            names.append(kb.name)
+    return names
+
+
+def warn_if_empty_answer_is_stale(kb_name: str | None, entry_types: tuple[str, ...]) -> None:
+    """After a read found nothing, warn on stderr when the index is behind the files.
+
+    An empty answer is a claim that none exist (#1861: a clone registered and
+    never indexed answered `[]` for files on disk). The answer itself is not
+    changed, so stdout keeps its shape (maintainer decision on #2158, option
+    B). Scoped to the KBs the read covered: ``kb_name`` when given, else the
+    KBs that hold ``entry_types``. A probe that cannot run adds no warning.
+    """
+    _ensure_lazy("SQLAlchemyError")
+    try:
+        # The CLI's provider (opens the index, merges DB-registered KBs) and
+        # the service's probe: a surface never reaches the index itself.
+        with cli_context() as (config, _db, svc):
+            scope = [kb_name] if kb_name else _kbs_that_hold(config, entry_types)
+            stale = svc.stale_kbs(kb_names=scope) if scope else []
+    except (OSError, SQLAlchemyError, PyriteError):  # StorageError: a corrupt index
+        logger.debug("Staleness probe failed after an empty answer", exc_info=True)
+        return
+    if stale:
+        from .output import cli_console
+
+        cli_console(stderr=True).print(stale_index_message(stale))
 
 
 def open_index_db(config: PyriteConfig) -> PyriteDB:
@@ -291,16 +390,17 @@ def open_index_for_validation(
 
 
 def get_config_with_registered_kbs(
-    config: PyriteConfig | None = None, *, name: str
+    config: PyriteConfig | None = None, *, name: str | None = None
 ) -> PyriteConfig:
-    """Resolve a KB from YAML first, then the database registry if necessary.
+    """Resolve KBs from YAML first, then the database registry if necessary.
 
-    Avoid opening the index database when the requested KB is already in
-    config.yaml. If registry lookup fails, keep the YAML config usable and let
-    the caller report that the requested KB was not found.
+    When ``name`` is given and already present in ``config.yaml``, avoid
+    opening the index database. When ``name`` is ``None`` (commands that
+    discover KBs from file paths or git changes), merge all DB-registered
+    KBs. If registry lookup fails, keep the YAML config usable.
     """
     config = config or load_config()
-    if config.get_kb(name) is not None:
+    if name is not None and config.get_kb(name) is not None:
         return config
 
     _ensure_lazy("PyriteDB", "SQLAlchemyError")
@@ -315,7 +415,7 @@ def get_config_with_registered_kbs(
             "Could not read KB registry from index database %s while resolving %r; "
             "using YAML config: %s",
             config.settings.index_path,
-            name,
+            name or "*",
             exc,
         )
     return config

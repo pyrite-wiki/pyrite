@@ -140,6 +140,7 @@ def test_an_export_imports_into_another_kb_through_rest(env):
     assert len(keys) == count
     for stem, present in keys.items():
         assert not (present & (DROPPED | TASK_MANAGED)), (stem, present)
+        assert "derived" not in present, (stem, present)
     ignored = {e["title"]: set(e.get("ignored", [])) for e in out["entries"]}
     for title, names in ignored.items():
         assert {"kb_name", "file_path"} <= names, (title, names)
@@ -150,6 +151,9 @@ def test_an_export_imports_into_another_kb_through_rest(env):
     index_keys = {
         "kb_name", "file_path", "indexed_at", "content_hash", "outlinks", "backlinks",
         "created_by", "modified_by", "created_at", "updated_at",
+        # #2402: an export is a read, so it carries `derived` (Pyrite's
+        # reading); a write sets it aside and names it, never writes it.
+        "derived",
     }  # fmt: skip
     for rec in json.loads(exported)["entries"]:
         expected = set(rec) & index_keys

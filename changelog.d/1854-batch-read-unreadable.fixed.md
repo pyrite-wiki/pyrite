@@ -1,0 +1,1 @@
+Batch reads (`POST /api/entries/batch`, MCP `kb_batch_read`, and CLI `pyrite batch-read`) now report files whose declared type cannot load them under `unreadable` (`code: "ENTRY_UNREADABLE"`) instead of `not_found`, omitting the key when empty and preserving read-scope concealment (#1854).

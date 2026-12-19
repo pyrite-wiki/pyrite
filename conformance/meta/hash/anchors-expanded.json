@@ -1,0 +1,20 @@
+{
+  "description": "Anchors and aliases are expanded.",
+  "input": {
+    "yaml": "value:\n  a: &x [1, 2]\n  b: *x\n"
+  },
+  "expected": {
+    "json": {
+      "a": [
+        1,
+        2
+      ],
+      "b": [
+        1,
+        2
+      ]
+    },
+    "jcs": "{\"a\":[1,2],\"b\":[1,2]}",
+    "value_hash": "sha256:035a3e78d4ab5c70fd3fc51ef5e131ddfdd2a3f47b88a35921bd3950728ab6b0"
+  }
+}

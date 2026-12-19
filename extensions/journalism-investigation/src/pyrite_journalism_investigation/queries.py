@@ -21,6 +21,12 @@ ENTITY_TYPE_ALIASES: dict[str, list[str]] = {
 }
 
 
+def _importance_of(row: dict[str, Any], default: int = 5) -> int:
+    """Read importance from a DB row, falling back when the nullable column is None."""
+    raw = row.get("importance")
+    return default if raw is None or raw == "" else int(raw)
+
+
 def query_timeline(
     db: Any,
     kb_name: str,
@@ -43,10 +49,10 @@ def query_timeline(
     for etype in event_types:
         results = db.list_entries(kb_name=kb_name, entry_type=etype, limit=5000)
         for r in results:
-            imp = int(r.get("importance", 5))
+            imp = _importance_of(r)
             if min_importance and imp < min_importance:
                 continue
-            date = str(r.get("date", ""))
+            date = str(r.get("date") or "")
             if from_date and date < from_date:
                 continue
             if to_date and date > to_date:
@@ -65,11 +71,8 @@ def query_timeline(
                     "actors": actors,
                 }
             )
-            if len(events) >= limit:
-                break
-        if len(events) >= limit:
-            break
-    events.sort(key=lambda e: e.get("date", ""))
+    # Undated events sort after every dated one, so a `limit` drops them first.
+    events.sort(key=lambda e: (e["date"] == "", e["date"]))
     trimmed = events[:limit]
     summary = f"Found {len(trimmed)} events between {from_date or 'start'} and {to_date or 'now'}"
     return {"count": len(trimmed), "events": trimmed, "summary": summary}
@@ -100,11 +103,11 @@ def query_entities(
     for etype in db_types:
         results = db.list_entries(kb_name=kb_name, entry_type=etype, limit=5000)
         for r in results:
-            imp = int(r.get("importance", 5))
+            imp = _importance_of(r)
             if min_importance and imp < min_importance:
                 continue
             meta = parse_meta(r)
-            jur = str(meta.get("jurisdiction", "")).lower()
+            jur = str(meta.get("jurisdiction") or "").lower()
             if jurisdiction_filter and jurisdiction_filter not in jur:
                 continue
             entities.append(
@@ -148,7 +151,11 @@ def query_network(
     """
     entry = db.get_entry(entry_id, kb_name)
     if not entry:
-        return {"error": f"Entry '{entry_id}' not found"}
+        return {
+            "error": f"Entry '{entry_id}' not found",
+            "error_code": "ENTRY_NOT_FOUND",
+            "suggestion": "Check the entry ID and KB name, or search the KB for the entry",
+        }
 
     def _ordered(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
         # `or ""`, not `.get("title", "")`: `get_outlinks` LEFT JOINs the target
@@ -200,7 +207,7 @@ def query_sources(
         cls = meta.get("classification", "")
         if classification and cls != classification:
             continue
-        date = str(r.get("date", meta.get("obtained_date", "")))
+        date = str(r.get("date") or meta.get("obtained_date") or "")
         if from_date and date < from_date:
             continue
         if to_date and date > to_date:
@@ -243,7 +250,7 @@ def query_claims(
     results = db.list_entries(kb_name=kb_name, entry_type="claim", limit=5000)
     claims = []
     for r in results:
-        imp = int(r.get("importance", 5))
+        imp = _importance_of(r)
         if min_importance and imp < min_importance:
             continue
         meta = parse_meta(r)
@@ -288,7 +295,11 @@ def query_evidence_chain(
     """Trace evidence chain from claim to source documents."""
     claim = db.get_entry(claim_id, kb_name)
     if not claim:
-        return {"error": f"Claim '{claim_id}' not found"}
+        return {
+            "error": f"Claim '{claim_id}' not found",
+            "error_code": "ENTRY_NOT_FOUND",
+            "suggestion": "Check the claim ID and KB name, or call investigation_claims to list the KB's claims",
+        }
 
     meta = parse_meta(claim)
 

@@ -54,6 +54,9 @@ this one collects the method.
 10. QA reports what Pyrite no longer repairs on save: files with no `id:`,
     aliases, schema-behind files, links to retired derived ids. **decided**
     ADR-0042 decisions 7 and 8.
+11. A ratchet list only shrinks on a pull request; slack is tightened by a weekly
+    job (`@pytest.mark.ratchet_slack`, `scripts/tighten_ratchets.py`). **decided**
+    [[adr-0054]] (file status `accepted`; its status note still says proposed).
 
 ## Invariants a test could check
 
@@ -87,7 +90,9 @@ Components [[qa-service]], [[rubric-checkers]], [[llm-rubric-evaluator]],
 `tests/test_every_entry_point_passes_the_policy.py`,
 `tests/test_read_scoping_is_structural.py`,
 `tests/test_kb_write_guard_is_structural.py`, `tests/test_layer_boundaries.py`,
-`tests/test_storage_invariants.py`, `tests/test_plugin_contract.py`,
+`tests/test_storage_invariants.py` and `tests/test_task_claim_machine.py` (state
+machines over CLI, REST and MCP; a deeper weekly run in
+`.github/workflows/state-machines-weekly.yml`), `tests/test_plugin_contract.py`,
 `tests/test_dev_process_config.py`, `tests/test_enum_enforcement.py`,
 `tests/characterization/`, `tests/e2e/`, `tests/test_gates.py`.
 

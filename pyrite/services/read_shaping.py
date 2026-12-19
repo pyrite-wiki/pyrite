@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..schema.field_aliases import DERIVED_KEY
+
 # Always kept, even when the caller's `fields` omits them: a row without an `id`
 # or a `kb_name` cannot be attributed to an entry or to a KB, which is how
 # `found` and `not_found` came to disagree and how the CLI dropped both (#134,
@@ -70,11 +72,22 @@ def project_fields(
     A falsy ``fields`` returns the record unchanged, so callers can pass every
     row through the helper without branching. Keys the record does not have are
     skipped rather than materialised as ``None``.
+
+    A single read's ``derived`` (Pyrite's reading, #2402) is kept to the
+    projected keys: ``fields=["importance"]`` keeps ``derived.importance``
+    and no other reading, and the map is left out when none of its keys was
+    asked for. Naming ``derived`` itself keeps the whole map.
     """
     if not fields:
         return record
     keys = dict.fromkeys((*required, *fields, ENTRY_WARNINGS_KEY))
-    return {key: record[key] for key in keys if key in record}
+    out = {key: record[key] for key in keys if key in record}
+    derived = record.get(DERIVED_KEY)
+    if DERIVED_KEY not in fields and isinstance(derived, dict):
+        kept = {key: derived[key] for key in keys if key in derived}
+        if kept:
+            out[DERIVED_KEY] = kept
+    return out
 
 
 # --- The CLI search row (#54) -------------------------------------------------
@@ -87,8 +100,8 @@ def project_fields(
 SEARCH_ROW_FIELDS: tuple[str, ...] = (
     "id", "kb_name", "entry_type", "title", "body", "summary", "file_path", "date",
     "importance", "status", "location", "lifecycle", "metadata", "created_at",
-    "updated_at", "indexed_at", "created_by", "modified_by", "snippet",
-    "rank", "rrf_score", "similarity", "legs",
+    "updated_at", "indexed_at", "created_by", "modified_by", "snippet", "tags",
+    "rank", "rrf_score", "similarity", "distance", "legs",
 )  # fmt: skip
 
 #: What a caller needs to choose the next read: which entry (`id` + `kb_name`,
@@ -96,7 +109,8 @@ SEARCH_ROW_FIELDS: tuple[str, ...] = (
 #: the score key the mode produced. `project_fields` skips a key a row lacks,
 #: so a keyword row carries `rank`, a semantic row `similarity`, a hybrid row
 #: `rrf_score` as well. `legs` (hybrid: which legs returned the row) is how an
-#: `rrf_score` is read and #668 made it part of the row's contract.
+#: `rrf_score` is read and #668 made it part of the row's contract. `distance`
+#: (backend-specific, leaving the response) is not here.
 SEARCH_DEFAULT_FIELDS: tuple[str, ...] = (
     "id", "kb_name", "entry_type", "title", "snippet", "rank", "rrf_score", "similarity",
     "legs",
@@ -126,6 +140,19 @@ def resolve_search_fields(
     return list(SEARCH_DEFAULT_FIELDS) + (["body"] if include_body else [])
 
 
+def unmatched_fields(
+    rows: list[dict[str, Any]], named: list[str] | None, known: tuple[str, ...] = SEARCH_ROW_FIELDS
+) -> list[str]:
+    """Requested names no returned row carries and no known column names.
+
+    The lenient rule every ``--fields`` command shares: a name that is neither a
+    known column nor present in any row is a typo or a case slip, skipped and
+    named on stderr; nothing is refused. A known name a row merely lacks
+    (``status`` on an entry with none) is fine.
+    """
+    return [f for f in named or () if f not in known and not any(f in r for r in rows)]
+
+
 def unmatched_search_fields(rows: list[dict[str, Any]], named: list[str] | None) -> list[str]:
     """Requested names no returned row carries and no search row is known to.
 
@@ -133,4 +160,12 @@ def unmatched_search_fields(rows: list[dict[str, Any]], named: list[str] | None)
     row is simply without it. A name that is neither a known column nor present
     in any row is a typo or a case slip (``Title``), and the caller says so.
     """
-    return [f for f in named or () if f not in SEARCH_ROW_FIELDS and not any(f in r for r in rows)]
+    return unmatched_fields(rows, named, SEARCH_ROW_FIELDS)
+
+
+def missing_fields_warning(missing: list[str], what: str = "result") -> str:
+    """The stderr line naming requested fields that no returned row carries."""
+    return (
+        f"warning: no {what} carries: {', '.join(missing)} "
+        "(field names are case-sensitive; '*' returns every field)"
+    )

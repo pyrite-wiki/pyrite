@@ -6,13 +6,13 @@ import datetime as _dt
 import logging
 import re
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from ..config import PyriteConfig
 from ..exceptions import (
     AmbiguousEntryError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     PyriteError,
     ValidationError,
@@ -39,6 +39,7 @@ from ..storage.database import PyriteDB
 from ..utils.metadata import parse_metadata
 from .access_policy import UNSCOPED, named_kb
 from .read_shaping import project_fields
+from .task_holder_rule import holder_rule as _holder_rule  # its old import path (REST finish)
 
 if TYPE_CHECKING:
     from ..models import Entry
@@ -219,16 +220,20 @@ class TaskService:
 
         linked: list[dict[str, Any]] = []
         failed_links: list[dict[str, Any]] = []
+        link_warnings: list[dict[str, Any]] = []
         for l in parsed_links:
             target = l["target"]
             relation = l["relation"]
             try:
-                self.kb_svc.add_link(
+                link_result = self.kb_svc.add_link(
                     entry.id,
                     kb_name,
                     target,
                     relation=relation,
                 )
+                # A relation nobody declared is reported, not refused (#1274):
+                # it joins the write's own warnings below.
+                link_warnings.extend(link_result.get("warnings", []))
                 linked.append({"target": target, "relation": relation})
             except (PyriteError, ValueError) as e:
                 failed_links.append(
@@ -236,6 +241,8 @@ class TaskService:
                         "target": target,
                         "relation": relation,
                         "error": public_text(e),
+                        # #2286: a caller tells failures apart by code, not by English.
+                        "error_code": getattr(e, "error_code", None) or "VALIDATION_FAILED",
                     }
                 )
 
@@ -254,8 +261,8 @@ class TaskService:
         if links is not None:
             result["linked"] = linked
             result["failed_links"] = failed_links
-        if written.warnings:
-            result["warnings"] = written.warnings
+        if written.warnings or link_warnings:
+            result["warnings"] = list(written.warnings) + link_warnings
         return result
 
     def update_task(
@@ -263,10 +270,11 @@ class TaskService:
     ) -> dict[str, Any]:
         """Update task fields.
 
-        ``acting`` is the signed-in caller's key (``user:<id>``) when there is
-        one. A task an account holds can then have its assignee changed --
-        taken or cleared -- only by that account; a label assignee, or
-        no assignee, may be changed as before.
+        The holder rule (``task_holder_rule``) is judged by the write
+        (``KBService._update``) on every surface: a held task's completion,
+        park keys and assignee change only through its holder or the
+        operator. ``acting`` is accepted for the MCP dispatcher's keyword and
+        not consulted: the write reads the caller from ``acting()``.
 
         A ``comment`` (and optional ``by``) records *why* a status transition
         happened: when this update changes ``status`` and a comment is supplied,
@@ -279,17 +287,6 @@ class TaskService:
         """
         comment = updates.pop("comment", "") or ""
         by = updates.pop("by", "") or ""
-
-        if acting is not None and "assignee" in updates:
-            current = self.db.get_entry(task_id, kb_name) or {}
-            holder = current.get("assignee") or ""
-            if holder.startswith("user:") and holder != acting:
-                from ..exceptions import Forbidden
-
-                raise Forbidden(
-                    f"Task '{task_id}' is held by another account; only its holder "
-                    "can change its assignee"
-                )
 
         # Capture the prior status so we can record the transition.
         old_status = ""
@@ -688,9 +685,9 @@ class TaskService:
         status: str | None = None,
         assignee: str | None = None,
         parent: str | None = None,
-        kb_names: set[str] | list[str] | None = None,
         priority: int | None = None,
         *,
+        readable_kbs: set[str] | None,
         dispatchable: bool = False,
         parked: bool | None = None,
         fields: list[str] | None = None,
@@ -701,6 +698,12 @@ class TaskService:
         /tasks`` return this and nothing else. Without ``dispatchable``,
         ``parked`` and ``fields`` it is exactly :meth:`list_tasks` under
         ``tasks``, as before #1686.
+
+        ``readable_kbs`` (required; ``UNSCOPED`` for none) is the caller's
+        read scope, passed whether or not a KB is named: without ``kb_name``
+        the listing spans those KBs, and with ``dispatchable`` it is the only
+        thing that decides which other KB a ``kb:id`` dependency may be
+        resolved in (:meth:`_classify_for_dispatch`).
 
         ``dispatchable`` keeps only the tasks a worker can take now -- each
         one a task ``claim_task`` accepts now -- as
@@ -728,7 +731,13 @@ class TaskService:
             status=status,
             assignee=assignee,
             parent=parent,
-            kb_names=kb_names,
+            # Always the caller's readable set, named KB or not: a named KB
+            # outside it then matches no row, which is exactly what a KB that
+            # is not registered matches, so the whole answer is the same. The
+            # surfaces refuse such a name first; this is the rule in the one
+            # place every listing passes through, so a caller that skips that
+            # refusal still cannot list the KB.
+            kb_names=readable_kbs,
             priority=priority,
             with_park=wants_park,
         )
@@ -753,7 +762,7 @@ class TaskService:
                 tasks = kept
             if dispatchable:
                 classified = self._classify_for_dispatch(
-                    tasks, kb_name, kb_names, extra=extra, park=park, today=today
+                    tasks, readable_kbs=readable_kbs, extra=extra, park=park, today=today
                 )
                 listed = []
                 for row, reason in classified:
@@ -789,6 +798,28 @@ class TaskService:
             tasks = [project_fields(row, fields) for row in tasks]
         return {"count": len(tasks), "tasks": tasks, **out}
 
+    def _dependency_kb(self, prefix: str, readable_kbs: set[str] | None) -> str | None:
+        """The KB a dependency's ``kb:`` prefix names for a caller who may read
+        ``readable_kbs``, or None.
+
+        A prefix is link syntax (ADR-0049 decision 4), so it means what a link
+        prefix means: the KB with that full name, through the one resolver
+        (which also finds a KB registered after this process loaded its
+        config), else the readable KB with that shortname. Both steps consult
+        the readable set only: an unknown KB and one the caller may not read
+        give the same None, so the dependency stays unresolved either way.
+        """
+        from .kb_resolver import readable_kb_with_shortname, resolve_kb
+
+        try:
+            # A link prefix names a KB; it does not read it (#2403).
+            kb = resolve_kb(
+                self.config, prefix, readable_kbs=readable_kbs, db=self.db, require_folder=False
+            )
+        except KBNotFoundError:
+            kb = readable_kb_with_shortname(self.config, prefix, readable_kbs)
+        return kb.name if kb is not None else None
+
     def _index_extras(self, tasks: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
         """One index read of what a ``list_tasks`` row leaves out, for each
         KB the rows name: ``status`` (the column itself), ``created_at``,
@@ -808,9 +839,8 @@ class TaskService:
     def _classify_for_dispatch(
         self,
         tasks: list[dict[str, Any]],
-        kb_name: str | None,
-        kb_names: set[str] | list[str] | None,
         *,
+        readable_kbs: set[str] | None,
         extra: dict[tuple[str, str], dict[str, Any]],
         park: dict[tuple[str, str], dict[str, Any]],
         today: _dt.date,
@@ -823,9 +853,10 @@ class TaskService:
         (``extra``) and its park fields (``park``), a stat of the file of
         each task whose effective status is open, a load through the claim's
         loader of each task every other check lists, and the derived
-        completion of a KB a ``kb:id`` dependency names -- only when this
-        listing reads that KB, so a dependency on a KB the caller may not
-        read stays unresolved (blocked) and reveals nothing.
+        completion of a KB a ``kb:id`` dependency names -- only when that
+        prefix names a KB the caller may read (:meth:`_dependency_kb`), so a
+        dependency on a KB the caller may not read stays unresolved
+        (blocked) and the answer is the one an unregistered KB gives.
 
         That same load is where a park written into the file after the last
         index is seen (#1743). ``parked_state`` stays the only rule, at the
@@ -837,20 +868,23 @@ class TaskService:
         """
         if not tasks:
             return []
-        if kb_name:
-            scope = {kb_name}
-        elif kb_names is not None:
-            scope = set(kb_names)
-        else:
-            scope = {kb.name for kb in self.config.all_kbs()}
         listed_kbs = sorted({t["kb_name"] for t in tasks})
 
+        # Keyed by KB name for each listed KB, and by each `kb:` prefix as
+        # written for a prefix that names a KB the caller may read: the
+        # classifier looks a dependency up by its prefix, and finds nothing
+        # for a prefix the caller may not resolve. A listed KB is readable:
+        # `task_listing` narrows every listing, named KB or not, to
+        # `readable_kbs` before it asks here. So a listed KB's name, as a
+        # prefix, resolves to itself.
         derived = {kb: self.derived_completion(kb) for kb in listed_kbs}
+        prefixes: dict[str, str | None] = {}
         inputs = []
         for task in tasks:
             row = extra.get(_key(task), {})
             deps = parse_metadata(row.get("metadata")).get("dependencies")
             open_now = task["derived"]["effective_status"] == "open"
+            presence = self._file_present(task, row) if open_now else True
             inputs.append(
                 {
                     **task,
@@ -860,13 +894,19 @@ class TaskService:
                     "index_status": row.get("status"),
                     "created_at": row.get("created_at") or "",
                     "dependencies": deps,
-                    "file_present": not open_now or self._file_present(task, row),
+                    "file_present": presence is not False,
+                    # The OS would not say whether the file is there: the task
+                    # is not offered as claimable (#1741).
+                    "presence_unknown": presence is None,
                 }
             )
             for dep in dependency_ids(deps):
-                other, sep, _ = dep.partition(":")
-                if sep and other in scope and other not in derived:
-                    derived[other] = self.derived_completion(other)
+                prefix, sep, _ = dep.partition(":")
+                if not sep or prefix in prefixes:
+                    continue
+                prefixes[prefix] = target = self._dependency_kb(prefix, readable_kbs)
+                if target is not None and prefix not in derived:
+                    derived[prefix] = derived.get(target) or self.derived_completion(target)
 
         # The one check that reads a file runs last and only on the rows every
         # other check lists, so its cost is the listed set: does the claim's
@@ -909,7 +949,11 @@ class TaskService:
         from .kb_resolver import resolve_kb
 
         try:
-            return resolve_kb(self.config, kb_name, readable_kbs=None)
+            # A walk over index rows, not a caller's request: a KB whose
+            # folder is gone keeps its rows in the listing. Reads with no -k
+            # across every KB are outside #2403's core slice (its groom, "Out
+            # of scope"), which closes #2123.
+            return resolve_kb(self.config, kb_name, readable_kbs=None, require_folder=False)
         except KBNotFoundError:
             return None
 
@@ -934,14 +978,16 @@ class TaskService:
             return self._UNCONFIGURED_KB
         try:
             return KBRepository(kb).load(task["id"])
-        except EntryLoadError:  # the claim's load refuses this file's type: leave it out
+        except EntryUnreadableError:  # the claim's load refuses this file: leave it out
             return None
 
-    def _file_present(self, task: dict[str, Any], row: dict[str, Any]) -> bool:
+    def _file_present(self, task: dict[str, Any], row: dict[str, Any]) -> bool | None:
         """Whether the task's file is still there, as its KB answers it
-        (``KBFiles.present``). A row that records no path, a KB no longer
-        configured, or a folder the OS will not answer for cannot be checked,
-        and such a task is not called orphaned: a listing never fails on it."""
+        (``KBFiles.present``). ``None`` when the OS will not say (a folder it
+        cannot search, an I/O error): the listing does not call that task
+        orphaned, and does not offer it either (#1741). A row that records no
+        path, or a KB no longer configured, cannot be checked and is not
+        judged here: ``True``, so a listing never fails on it."""
         from ..utils.kb_files import KBFiles, KBPresenceUnknownError
 
         file_path = row.get("file_path")
@@ -951,11 +997,19 @@ class TaskService:
         try:
             return KBFiles(kb.path).present(file_path)
         except KBPresenceUnknownError:
-            return True
+            return None
 
     # -- Protocol finders (ADR-0017) -------------------------------------
     # Cross-type queries over the protocol columns. The MCP `kb_find_*`
     # tools call these (#380). `kb_names` narrows in SQL, before LIMIT.
+
+    def _located(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Index rows as the caller may see them: each ``file_path`` made by
+        ``kb_files.location_for_caller`` (KB-relative for a network caller).
+        ``_file_present`` and the claim read the index row, never these."""
+        from ..utils.kb_files import config_roots, entries_for_caller
+
+        return entries_for_caller(rows, config_roots(self.config))
 
     def find_by_assignee(
         self,
@@ -967,13 +1021,15 @@ class TaskService:
         kb_names: set[str] | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Entries of any type assigned to ``assignee``, newest first."""
-        return self.db.find_by_assignee(
-            assignee=assignee,
-            kb_name=kb_name,
-            status=status,
-            limit=limit,
-            offset=offset,
-            kb_names=kb_names,
+        return self._located(
+            self.db.find_by_assignee(
+                assignee=assignee,
+                kb_name=kb_name,
+                status=status,
+                limit=limit,
+                offset=offset,
+                kb_names=kb_names,
+            )
         )
 
     def find_overdue(
@@ -985,8 +1041,10 @@ class TaskService:
         kb_names: set[str] | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Entries not done or failed whose ``due_date`` is before ``as_of`` (default today)."""
-        return self.db.find_overdue(
-            as_of=as_of, kb_name=kb_name, limit=limit, offset=offset, kb_names=kb_names
+        return self._located(
+            self.db.find_overdue(
+                as_of=as_of, kb_name=kb_name, limit=limit, offset=offset, kb_names=kb_names
+            )
         )
 
     def find_by_status(
@@ -999,13 +1057,15 @@ class TaskService:
         kb_names: set[str] | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Entries of any type with ``status``, newest first."""
-        return self.db.find_by_status(
-            status=status,
-            kb_name=kb_name,
-            entry_type=entry_type,
-            limit=limit,
-            offset=offset,
-            kb_names=kb_names,
+        return self._located(
+            self.db.find_by_status(
+                status=status,
+                kb_name=kb_name,
+                entry_type=entry_type,
+                limit=limit,
+                offset=offset,
+                kb_names=kb_names,
+            )
         )
 
     def find_by_location(
@@ -1017,8 +1077,10 @@ class TaskService:
         kb_names: set[str] | list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Entries of any type whose ``location`` contains ``location``, newest first."""
-        return self.db.find_by_location(
-            location=location, kb_name=kb_name, limit=limit, offset=offset, kb_names=kb_names
+        return self._located(
+            self.db.find_by_location(
+                location=location, kb_name=kb_name, limit=limit, offset=offset, kb_names=kb_names
+            )
         )
 
     def claim_task(self, task_id: str, kb_name: str, assignee: str) -> dict[str, Any]:
@@ -1186,7 +1248,12 @@ class TaskService:
             for old, new in zip(path, path[1:], strict=False)
         )
         written = self.kb_svc.apply_operations(
-            task_id, kb_name, ops, status_path=path, expect_holder=holder
+            task_id,
+            kb_name,
+            ops,
+            status_path=path,
+            expect_holder=holder,
+            operator_override=operator_override,
         )
         return {
             "finished": True,
@@ -1274,7 +1341,12 @@ class TaskService:
             elif key in present:
                 ops.append(Unset(key))
         written = self.kb_svc.apply_operations(
-            task_id, kb_name, ops, expect_holder=holder, refuse_statuses=TASK_RESOLVED_STATUSES
+            task_id,
+            kb_name,
+            ops,
+            expect_holder=holder,
+            refuse_statuses=TASK_RESOLVED_STATUSES,
+            operator_override=operator_override,
         ).entry
         result = {
             "task_id": task_id,
@@ -1313,6 +1385,7 @@ class TaskService:
                 [Unset(key) for key in removed],
                 drop_emptied_metadata=True,
                 expect_holder=holder,
+                operator_override=operator_override,
             ).entry
             status = getattr(written, "status", status)
         return {"task_id": task_id, "kb_name": kb_name, "status": status, "removed": removed}
@@ -1520,7 +1593,7 @@ class TaskService:
                 """SELECT id, title, status, entry_type,
                           json_extract(metadata, '$.parent') as parent,
                           json_extract(metadata, '$.assignee') as assignee,
-                          importance as priority
+                          priority
                    FROM entry
                    WHERE kb_name = :kb_name AND entry_type = 'task'
                    AND json_extract(metadata, '$.parent') = :parent_id""",
@@ -1537,6 +1610,7 @@ class TaskService:
             if cid in visited:
                 continue
             visited.add(cid)
+            child["priority"] = coerce_task_priority(child.get("priority"), cid)
             result.append(child)
             stack.extend(reversed(_children(cid)))
         derived = self.derived_completion(kb_name) if result else {}
@@ -1584,13 +1658,14 @@ class TaskService:
         return result
 
     def get_blocked_by(
-        self, task_id: str, kb_name: str, *, readable_kbs: set[str] | None = None
+        self, task_id: str, kb_name: str, *, readable_kbs: set[str] | None
     ) -> list[dict[str, Any]]:
         """Get unresolved tasks in the transitive dependency chain."""
         if readable_kbs is not None and kb_name not in readable_kbs:
             return []
         derived = self.derived_completion(kb_name)
         derived_by_kb = {kb_name: derived}
+        prefixes: dict[str, str | None] = {kb_name: kb_name}
         root = self.get_task(task_id, kb_name, readable_kbs=readable_kbs)
         if not root or _effective_status(task_id, derived) in TASK_RESOLVED_STATUSES:
             return []
@@ -1610,7 +1685,11 @@ class TaskService:
                 continue
 
             dep_kb, target_id, dep_derived = self._resolve_dependency(
-                dep_id, current_kb, derived_by_kb, readable_kbs
+                dep_id,
+                current_kb,
+                derived_by_kb,
+                prefixes,
+                readable_kbs=readable_kbs,
             )
             key = (dep_kb, target_id)
             if key in visited:
@@ -1630,7 +1709,7 @@ class TaskService:
         return result
 
     def critical_path(
-        self, task_id: str, kb_name: str, *, readable_kbs: set[str] | None = None
+        self, task_id: str, kb_name: str, *, readable_kbs: set[str] | None
     ) -> list[dict[str, Any]]:
         """Find the longest chain of unresolved dependencies iteratively.
 
@@ -1642,6 +1721,7 @@ class TaskService:
             return []
         derived = self.derived_completion(kb_name)
         derived_by_kb = {kb_name: derived}
+        prefixes: dict[str, str | None] = {kb_name: kb_name}
         root = self.get_task(task_id, kb_name, readable_kbs=readable_kbs)
         if not root or _effective_status(task_id, derived) in TASK_RESOLVED_STATUSES:
             return []
@@ -1663,7 +1743,11 @@ class TaskService:
                 best_length = 0
                 for candidate in dependencies_by_task[current_key]:
                     candidate_kb, candidate_id, _ = self._resolve_dependency(
-                        candidate, current_key[0], derived_by_kb, readable_kbs
+                        candidate,
+                        current_key[0],
+                        derived_by_kb,
+                        prefixes,
+                        readable_kbs=readable_kbs,
                     )
                     candidate_key = (candidate_kb, candidate_id)
                     if candidate_key not in longest_length or dependency_resolved(
@@ -1681,7 +1765,11 @@ class TaskService:
                 continue
 
             dep_kb, target_id, dep_derived = self._resolve_dependency(
-                dep_id, current_key[0], derived_by_kb, readable_kbs
+                dep_id,
+                current_key[0],
+                derived_by_kb,
+                prefixes,
+                readable_kbs=readable_kbs,
             )
             dep_key = (dep_kb, target_id)
             if (
@@ -1722,18 +1810,22 @@ class TaskService:
         dependency: str,
         own_kb: str,
         derived: dict[str, dict[str, dict[str, Any]]],
+        prefixes: dict[str, str | None],
+        *,
         readable_kbs: set[str] | None,
     ) -> tuple[str, str, dict[str, Any] | None]:
-        """Read a referenced KB once; use the queue's dependency identity rule."""
+        """Resolve each prefix within this caller's scope and walk by canonical KB."""
         if dependency not in derived[own_kb] and ":" in dependency:
-            other_kb = dependency.partition(":")[0]
-            if (
-                other_kb not in derived
-                and (readable_kbs is None or other_kb in readable_kbs)
-                and any(kb.name == other_kb for kb in self.config.all_kbs())
-            ):
-                derived[other_kb] = self.derived_completion(other_kb)
-        return dependency_target(dependency, own_kb, derived)
+            prefix = dependency.partition(":")[0]
+            if prefix not in prefixes:
+                target = self._dependency_kb(prefix, readable_kbs=readable_kbs)
+                prefixes[prefix] = target
+                if target is not None:
+                    if target not in derived:
+                        derived[target] = self.derived_completion(target)
+                    derived[prefix] = derived[target]
+        kb, task_id, row = dependency_target(dependency, own_kb, derived)
+        return prefixes.get(kb) or kb, task_id, row
 
 
 #: The one spelling `task park --retest-after` takes.
@@ -1763,54 +1855,6 @@ def _finisher(task_id: str, holder: str, by: str, operator_override: bool) -> tu
     return _holder_rule(task_id, holder, by, operator_override, verb="finish")
 
 
-def _holder_rule(
-    task_id: str,
-    holder: str,
-    by: str,
-    operator_override: bool,
-    *,
-    verb: str,
-    unheld_is_open: bool = False,
-) -> tuple[str, bool]:
-    """The holder rule, one check for every command that follows it (task
-    finish; task park and unpark, #1688): the caller (``by``) must hold the
-    task; the operator has an explicit override (``operator_override``, honoured
-    only when ``acting() is OPERATOR``). Returns who acts and whether by
-    override, or raises ``Forbidden`` before any write.
-
-    ``unheld_is_open``: a task no one holds may be acted on by anyone (park
-    and unpark: the rule is about a task another caller holds). Finish passes
-    false: a task no one holds is not finished."""
-    from ..exceptions import Forbidden
-    from .acting import OPERATOR, acting
-
-    if by and holder and by == holder:
-        return by, False
-    if unheld_is_open and not holder and not operator_override:
-        return by, False
-    if operator_override:
-        if acting() is not OPERATOR:
-            raise Forbidden(
-                f"Task '{task_id}': only the operator may {verb} a task it does not hold "
-                "(the operator override). Nothing was written."
-            )
-        return "operator", True
-    who = f"'{by}'" if by else "a caller with no identity"
-    held = f"held by '{holder}'" if holder else "held by no one"
-    refusal = Forbidden(
-        f"Task '{task_id}' is {held}: {verb} requires the caller to hold the task, "
-        f"and {who} does not. Nothing was written."
-    )
-    # `suggestion` is a public attribute every refusal may carry
-    # (exceptions.PUBLIC_ATTRIBUTES); Forbidden does not declare it.
-    cast(Any, refusal).suggestion = (
-        f"{verb.capitalize()} it as its holder (`--by <holder>`; MCP: sign in as the holder "
-        "or pass `by`), or, as the operator, pass the explicit override "
-        "(`--operator-override`; MCP `operator_override: true`)."
-    )
-    raise refusal
-
-
 def _log_item(old: str, new: str, by: str, comment: str = "", *, override: bool = False):
     """One ``status_change_log`` item for the edge ``old`` -> ``new``, as an
     ``Append`` (the earlier items keep their bytes). ``comment`` only when
@@ -1834,11 +1878,7 @@ def _task_dependency_ids(task: dict[str, Any]) -> list[str]:
     """Return a task's dependency IDs in their stored order."""
     metadata = parse_metadata(task.get("metadata") or {})
     dependencies = metadata.get("dependencies") or task.get("dependencies") or []
-    if isinstance(dependencies, str):
-        return [dependencies] if dependencies else []
-    if not isinstance(dependencies, list | tuple):
-        return []
-    return [dependency for dependency in dependencies if isinstance(dependency, str)]
+    return dependency_ids(dependencies)
 
 
 def _effective_status(task_id: str, derived: dict[str, dict[str, Any]]) -> str:

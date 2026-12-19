@@ -12,8 +12,8 @@ from ...config import PyriteConfig
 from ...exceptions import (
     AccessDenied,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBReadOnlyError,
     KBUnreadableError,
     PyriteError,
@@ -426,7 +426,14 @@ def batch_read_entries(
     if not scope.unscoped:
         # Items in KBs the caller may not read are reported as not found.
         ids = [(eid, kb) for eid, kb in ids if scope.permits(kb)]
-    results = svc.get_entries(ids, include_warnings=True)
+    # The pairs' KBs are nested in the body, where the read guard does not look
+    # (`_resolve_kb_names` reads top-level keys), so each KB the caller may
+    # read goes through the one resolver here. A pair in a KB whose folder is
+    # gone is answered per pair under `unreadable` (code KB_UNREADABLE) and the
+    # other pairs are still read (#2403, maintainer decision 4); one that is
+    # not there stays a plain miss in not_found, as before.
+    ids, unreadable = svc.split_gone_kb_pairs(ids, readable_kbs=scope.as_set())
+    results = svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
     # `[]` is no projection. A non-empty list that cleans to nothing (`[""]`,
     # `[" "]`) is still a projection, as it was before the list went through
@@ -442,12 +449,17 @@ def batch_read_entries(
         results = [project_fields(record, fields_list) for record in results]
 
     found_ids = {(r["id"], r["kb_name"]) for r in results}
+    unreadable_ids = {(u["entry_id"], u["kb_name"]) for u in unreadable}
     requested = [(e["entry_id"], e["kb_name"]) for e in entries_spec]
     not_found = [
-        {"entry_id": eid, "kb_name": kb} for eid, kb in requested if (eid, kb) not in found_ids
+        {"entry_id": eid, "kb_name": kb}
+        for eid, kb in requested
+        if (eid, kb) not in found_ids and (eid, kb) not in unreadable_ids
     ]
 
-    resp_data = {"entries": results, "found": len(results), "not_found": not_found}
+    resp_data: dict = {"entries": results, "found": len(results), "not_found": not_found}
+    if unreadable:
+        resp_data["unreadable"] = unreadable
     neg = negotiate_response(request, resp_data, fields=fields_list)
     if neg is not None:
         return neg
@@ -965,15 +977,23 @@ def update_entry(
         fields["tags"] = req.tags
     if req.metadata is not None:
         fields["metadata"] = req.metadata
+    if "derived" in req.model_fields_set:
+        # A GET's reading, sent back: set aside and named in `ignored` (#2402).
+        fields["derived"] = req.derived
 
     updates, ignored, unchanged = svc.split_echoed_update(entry_id, req.kb, fields)
     # `id` is never something the client sent (see the comment above) -- a
     # detail of how this endpoint drives the echo comparison, not something
     # `ignored` should report back to a caller who never named it.
     ignored = [k for k in ignored if k != "id"]
+    sent_hash = (
+        ""
+        if ("content_hash" in req.model_fields_set and req.content_hash is None)
+        else req.content_hash
+    )
 
     try:
-        written = svc.update(entry_id, req.kb, updates)
+        written = svc.update(entry_id, req.kb, updates, content_hash=sent_hash)
     except EntryNotFoundError as e:
         # A KBNotFoundError is never caught here: the write tier resolves the
         # named KB before the handler runs (#952), and one that still arrives
@@ -1017,6 +1037,23 @@ def update_entry(
     )
 
 
+def _with_meta_remove(response: UpdateResponse, written: Any) -> Any:
+    """``response``, plus what a remove from a field with declared meta
+    sub-keys did (#2568): ``removed``, or ``outcome: "nothing"`` and
+    ``not_found``. The keys are added only then, so every other update
+    answers exactly as before (ADR-0055 recorded decision 29)."""
+    if not written.removed and not written.not_found:
+        return response
+    body = response.model_dump(mode="json")
+    if written.removed:
+        body["removed"] = written.removed
+    if written.not_found:
+        body["updated"] = False
+        body["outcome"] = "nothing"
+        body["not_found"] = written.not_found
+    return JSONResponse(content=body)
+
+
 @router.patch(
     "/entries/{entry_id}",
     response_model=UpdateResponse,
@@ -1035,6 +1072,11 @@ def patch_entry_field(
 ):
     """Update a single field on an entry (used by kanban drag-drop)."""
     updates = {body.field: body.value} if body.op == "set" else {}
+    sent_hash = (
+        ""
+        if ("content_hash" in body.model_fields_set and body.content_hash is None)
+        else body.content_hash
+    )
     try:
         written = svc.update(
             entry_id,
@@ -1043,6 +1085,8 @@ def patch_entry_field(
             append={body.field: body.value} if body.op == "append" else None,
             remove={body.field: body.value} if body.op == "remove" else None,
             unset=[body.field] if body.op == "unset" else None,
+            content_hash=sent_hash,
+            hash_in_updates=False,
         )
     except EntryNotFoundError as e:
         # A KBNotFoundError is never caught here: the write tier resolves the
@@ -1065,7 +1109,7 @@ def patch_entry_field(
             status_code=400, detail={"code": "UPDATE_FAILED", "message": public_text(e, log=logger)}
         )
 
-    return UpdateResponse(
+    response = UpdateResponse(
         updated=True,
         id=entry_id,
         warnings=written.warnings,
@@ -1073,6 +1117,7 @@ def patch_entry_field(
         locked=written.locked,
         not_moved=written.not_moved,
     )
+    return _with_meta_remove(response, written)
 
 
 @router.delete(
@@ -1098,11 +1143,16 @@ def delete_entry(
         # (a blank name is a ValidationError, below) carries the class code
         # through the central handler (#610).
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(e)})
-    except EntryLoadError as e:
-        raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a)
+    except EntryUnreadableError as e:
+        raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a, #777)
     except KBUnreadableError:
         raise  # KB_UNREADABLE from the central handler, as on every verb (#1542)
-    except KBReadOnlyError:
+    except (AccessDenied, ConflictError, StorageError, KBReadOnlyError):
+        # The central handler's 403 FORBIDDEN (the holder rule), 409 CONFLICT
+        # (a file changed between the judgment and the removal),
+        # STORAGE_ERROR (the lock held too long, retryable; the lock
+        # directory; the filesystem) or KB_READ_ONLY, as an update answers
+        # it: nothing deleted.
         raise
     except (ValidationError, PyriteError, ValueError) as e:
         raise HTTPException(

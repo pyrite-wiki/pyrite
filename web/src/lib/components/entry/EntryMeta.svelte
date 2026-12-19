@@ -113,7 +113,9 @@
 	{/if}
 	<div class="text-xs text-zinc-400">
 		<div>ID: {entry.id}</div>
-		<div>File: {entry.file_path}</div>
+		{#if entry.file_path}
+			<div>File: {entry.file_path}</div>
+		{/if}
 		{#if entry.created_at}
 			<div>Created: {new Date(entry.created_at).toLocaleString()}</div>
 		{/if}

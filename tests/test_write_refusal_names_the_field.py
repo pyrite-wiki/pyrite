@@ -110,6 +110,65 @@ class TestPipelineRefusalsCarryRows:
         ]
         assert exc.suggestion == "set title"
 
+    def test_a_create_with_a_whitespace_only_title_names_the_title(self, event_kb):
+        """A title of only spaces, a tab or a newline is refused like an empty one (#2184)."""
+        service = KBService(event_kb.config, event_kb.db)
+
+        for blank in ("   ", "\t", "\n"):
+            with pytest.raises(ValidationError) as caught:
+                service.create_entry("ev", "ws-title", blank, "note", "x")
+
+            exc = caught.value
+            assert exc.errors == [
+                {"field": "title", "rule": "required", "message": "title is required"}
+            ]
+            assert exc.suggestion == "set title"
+
+    def test_a_padded_real_title_is_still_accepted(self, event_kb):
+        """The check refuses blank titles, not real ones with padding (#2184)."""
+        service = KBService(event_kb.config, event_kb.db)
+
+        entry = service.create_entry("ev", "padded", "  Real  ", "note", "x")
+        assert entry.title == "  Real  "
+
+        updated = service.update_entry("padded", "ev", title="  Realer  ")
+        assert updated.title == "  Realer  "
+
+    def test_an_update_of_another_field_keeps_a_whitespace_title_already_on_disk(self, event_kb):
+        """A hand-edited whitespace title stays updatable on other fields (#2184).
+
+        The pairing rule keeps it: the prior row and the new row match on
+        field, rule, message and value, so the update warns
+        ("violation already on disk; kept") instead of refusing, and the file
+        keeps its title.
+        """
+        path = event_kb.add_entry("ev", '---\nid: ws\ntype: note\ntitle: "   "\n---\n\nBody\n')
+        service = KBService(event_kb.config, event_kb.db)
+
+        written = service.update("ws", "ev", {"tags": ["kept"]})
+
+        assert written.entry.tags == ["kept"]
+        assert written.entry.title == "   "
+        assert any(
+            w.get("field") == "title" and w.get("note") == "violation already on disk; kept"
+            for w in written.warnings
+        ), written.warnings
+        assert 'title: "   "' in path.read_text()
+
+    def test_an_update_to_a_whitespace_only_title_names_the_title(self, event_kb):
+        """`update --title "   "` is refused like `update --title ""` (#2184)."""
+        service = KBService(event_kb.config, event_kb.db)
+        service.create_entry("ev", "real", "Real Title", "note", "x")
+
+        with pytest.raises(ValidationError) as caught:
+            service.update_entry("real", "ev", title="   ")
+
+        exc = caught.value
+        assert exc.errors == [
+            {"field": "title", "rule": "required", "message": "Entry must have a title"}
+        ]
+        assert exc.suggestion == "set title"
+
     @pytest.mark.parametrize(
         ("frontmatter", "field"), [("title: Has no type\n", "type"), ("type: note\n", "title")]
     )

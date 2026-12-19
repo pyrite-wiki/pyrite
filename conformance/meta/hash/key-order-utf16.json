@@ -1,0 +1,15 @@
+{
+  "description": "Keys sort by UTF-16 code units: U+1F600 (D83D DE00) sorts before U+FF61, though its code point is higher.",
+  "input": {
+    "yaml": "value:\n  ｡: 1\n  😀: 2\n  a: 0\n"
+  },
+  "expected": {
+    "json": {
+      "a": 0,
+      "😀": 2,
+      "｡": 1
+    },
+    "jcs": "{\"a\":0,\"😀\":2,\"｡\":1}",
+    "value_hash": "sha256:5b7dcd9f3d2c781e71009049e503ae98843c3f3a2c491803192a56cdc0ff5233"
+  }
+}

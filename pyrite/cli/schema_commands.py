@@ -8,8 +8,9 @@ from typing import Any
 
 import typer
 from rich.table import Table
+from rich.text import Text
 
-from pyrite.cli.output import cli_console, path_line
+from pyrite.cli.output import cli_console, literal, markup_line, path_line
 
 from ..exceptions import KBReadOnlyError
 from ..utils.errors import cli_error, cli_error_from, exit_unless_whole
@@ -302,12 +303,12 @@ def schema_diff(
             )
 
         if not kb_config.kb_yaml_path.exists():
-            console.print(f"[yellow]No kb.yaml found for '{kb_name}'[/yellow]")
+            console.print(markup_line("[yellow]No kb.yaml found for '{}'[/yellow]", kb_name))
             raise typer.Exit(1)
 
         schema = kb_config.kb_schema
-        console.print(f"[bold]Schema for KB '{kb_name}'[/bold]")
-        console.print(f"[dim]Schema version: {schema.schema_version}[/dim]\n")
+        console.print(markup_line("[bold]Schema for KB '{}'[/bold]", kb_name))
+        console.print(markup_line("[dim]Schema version: {}[/dim]\n", schema.schema_version))
 
         types_to_show = (
             {entry_type: schema.types[entry_type]}
@@ -316,7 +317,9 @@ def schema_diff(
         )
 
         for type_name, type_schema in types_to_show.items():
-            console.print(f"[bold cyan]{type_name}[/bold cyan] (v{type_schema.version})")
+            console.print(
+                markup_line("[bold cyan]{}[/bold cyan] (v{})", type_name, type_schema.version)
+            )
             if not type_schema.fields:
                 console.print("  [dim]No typed fields defined[/dim]")
                 continue
@@ -334,7 +337,12 @@ def schema_diff(
                     else ""
                 )
                 req = "yes" if field_schema.required else ""
-                table.add_row(field_name, field_schema.field_type, req, since)
+                table.add_row(
+                    literal(field_name),
+                    literal(field_schema.field_type),
+                    literal(req),
+                    literal(since),
+                )
 
             console.print(table)
             console.print()
@@ -353,8 +361,10 @@ def schema_migrate(
     ``SchemaService.migrate_entries`` does the work: each entry whose
     ``_schema_version`` is behind its type's gets the registered migration
     chain's difference written onto the file's own bytes (#955, B6 P4).
-    A file that could not be read, judged or written is an error, logged
-    here, and counts as neither checked nor migrated.
+    A file that could not be read, judged or written, or whose migrated
+    result its type could not load (ADR-0042 8a point 4), is an error,
+    logged here, and counts as neither checked nor migrated; it keeps its
+    bytes, and `--dry-run` reports it too.
     """
     from ..services.schema_service import SchemaService
 
@@ -379,12 +389,12 @@ def schema_migrate(
         migrated = result["migrated"]
         errors = len(result["errors"])
 
-        label = "[dim](dry run)[/dim] " if dry_run else ""
-        console.print(f"\n{label}[bold]Migration results for '{kb_name}':[/bold]")
-        console.print(f"  Checked: {checked}")
-        console.print(f"  Migrated: {migrated}")
+        label = Text.from_markup("[dim](dry run)[/dim] " if dry_run else "")
+        console.print(markup_line("\n{}[bold]Migration results for '{}':[/bold]", label, kb_name))
+        console.print(markup_line("  Checked: {}", checked))
+        console.print(markup_line("  Migrated: {}", migrated))
         if errors:
-            console.print(f"  [red]Errors: {errors}[/red] (files left as they were)")
+            console.print(markup_line("  [red]Errors: {}[/red] (files left as they were)", errors))
         elif migrated == 0:
             console.print("  [green]All entries are up to date.[/green]")
         if migrated and not dry_run:
@@ -475,6 +485,15 @@ def _get_git_changed_md_files(kbs: list | None = None) -> list[Path]:
         return []
 
 
+def _kb_for_files(md_files: list[Path], kbs) -> Any:
+    """Return the first KB whose folder contains any of ``md_files``."""
+    for kb in kbs:
+        kb_root = kb.path.resolve()
+        if any(f.resolve().is_relative_to(kb_root) for f in md_files):
+            return kb
+    return None
+
+
 @schema_app.command("validate")
 def schema_validate(
     files: list[Path] = typer.Argument(None, help="Files or directories to validate"),
@@ -508,28 +527,19 @@ def schema_validate(
         md_files = _collect_md_files([kb_config.path])
         schema = kb_config.kb_schema
     elif changed:
+        config = get_config_with_registered_kbs(config, name=None)
         md_files = _get_git_changed_md_files(config.all_kbs())
-        # Try to find a schema from the first file's KB
         if md_files:
-            for kb in config.all_kbs():
-                try:
-                    for f in md_files:
-                        f.resolve().relative_to(kb.path.resolve())
-                        schema = kb.kb_schema
-                        break
-                except ValueError:
-                    continue
+            matched_kb = _kb_for_files(md_files, config.all_kbs())
+            schema = matched_kb.kb_schema if matched_kb else None
     elif files:
         md_files = _collect_md_files(files)
-        # Try to detect KB for schema
-        for kb in config.all_kbs():
-            try:
-                for f in md_files:
-                    f.resolve().relative_to(kb.path.resolve())
-                    schema = kb.kb_schema
-                    break
-            except ValueError:
-                continue
+        if md_files:
+            matched_kb = _kb_for_files(md_files, config.all_kbs())
+            if matched_kb is None:
+                config = get_config_with_registered_kbs(config, name=None)
+                matched_kb = _kb_for_files(md_files, config.all_kbs())
+            schema = matched_kb.kb_schema if matched_kb else None
     else:
         console.print("[yellow]Specify files, --kb, or --changed[/yellow]")
         raise typer.Exit(1)
@@ -584,6 +594,22 @@ def schema_validate(
                 }
             )
 
+    # Schema-level: `meta_fields` declarations (#2568, ADR-0055 3a): a refused
+    # one (never-meta key, off a split list, an index) is an error, ignored
+    # everywhere else; `defaults` is a warning (defined from 0.28).
+    if schema:
+        from ..schema.meta_fields import meta_fields_findings
+
+        for w in meta_fields_findings(schema):
+            all_errors.append(
+                {
+                    "file": w["where"],
+                    "check": "schema_meta_fields",
+                    "message": w["message"],
+                    "severity": w["severity"],
+                }
+            )
+
     # Phase 3: Protocol satisfaction checking
     if schema:
         from ..models.core_types import get_entry_class
@@ -628,8 +654,10 @@ def schema_validate(
     for file_path_str, file_errors in sorted(by_file.items()):
         console.print(path_line("\n", file_path_str, ":", style="bold"))
         for err in file_errors:
-            icon = "[red]x[/red]" if err["severity"] == "error" else "[yellow]![/yellow]"
-            console.print(f"  {icon} [{err['check']}] {err['message']}")
+            icon = Text.from_markup(
+                "[red]x[/red]" if err["severity"] == "error" else "[yellow]![/yellow]"
+            )
+            console.print(markup_line("  {} \\[{}] {}", icon, err["check"], err["message"]))
 
     # Files with no errors get a checkmark
     clean_files = len(md_files) - len(by_file)

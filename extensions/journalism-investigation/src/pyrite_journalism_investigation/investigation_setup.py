@@ -13,7 +13,7 @@ from pyrite.schema import generate_entry_id
 from .queries import (
     ENTITY_TYPE_ALIASES,
 )
-from .utils import parse_meta, persist_entry
+from .utils import importance_of, parse_meta, persist_entry
 
 
 def create_investigation(
@@ -50,7 +50,11 @@ def create_investigation(
     from pyrite.exceptions import KBNotFoundError, KBReadOnlyError
 
     if not title.strip():
-        return {"error": "Investigation title is required"}
+        return {
+            "error": "Investigation title is required",
+            "error_code": "VALIDATION_FAILED",
+            "suggestion": "Pass a non-blank title for the investigation",
+        }
     db = kb_service.db
     try:
         kb_config = kb_service.config.require_kb(kb_name, db=db)  # the one resolver (#952)
@@ -217,7 +221,7 @@ def build_investigation_status(
                 {
                     "id": r.get("id", ""),
                     "title": r.get("title", ""),
-                    "importance": int(r.get("importance", 5)),
+                    "importance": importance_of(r),
                 }
             )
 

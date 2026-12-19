@@ -737,6 +737,12 @@ def test_a_migration_that_fails_is_a_refusal_not_a_raw_migration_error(tmp_path)
     assert "do not rebuild" in suggestion, suggestion
     assert "move the index file aside" not in suggestion.lower(), suggestion
 
+    with contextlib.closing(sqlite3.connect(db_path)) as reopened:
+        columns = [row[1] for row in reopened.execute("PRAGMA table_info(starred_entry)")]
+        assert columns == ["id", "entry_id", "kb_name", "created_at"]
+        assert reopened.execute("PRAGMA table_info(starred_entry_v24)").fetchall() == []
+        assert reopened.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 23
+
 
 @pytest.mark.cli
 def test_a_failing_migration_reaches_the_cli_structured(make_home):
@@ -1433,6 +1439,12 @@ NOT_THE_CLASSIFIERS_JOB = {
         "a hard-linked entry file is a filesystem fault (ADR-0042 A2) reported by "
         "_storage_error, not a database fault"
     ),
+    "pyrite.services.kb_service:KBService.delete_entry:LockTimeout": (
+        "the entry files' removal lock (utils.file_lock): StorageBusyError, retryable"
+    ),
+    "pyrite.services.kb_service:KBService.delete_entry:OSError": (
+        "the markdown files' removal (the lock directory, the disk)"
+    ),
     "pyrite.services.kb_service:KBService.rename_entry:LockTimeout": (
         "the entry file's rename lock (utils.file_lock): StorageBusyError, retryable"
     ),
@@ -1785,3 +1797,33 @@ def test_openers_that_all_read_the_old_version_never_both_migrate(shape, n, tmp_
             failures.append((p.returncode, (out.strip().splitlines() or [""])[-1]))
     assert failures == []
     assert _missing_after_open(db_path) == []
+
+
+@pytest.mark.skipif(
+    not hasattr(sqlite3.Connection, "autocommit"), reason="autocommit modes require Python 3.12"
+)
+@pytest.mark.parametrize("autocommit", [True, False])
+def test_repair_schema_handles_explicit_autocommit_modes(tmp_path, autocommit):
+    from pyrite.storage.schema_repair import repair_schema
+
+    db_path = tmp_path / f"repair_{autocommit}.db"
+    _load_shape("arch-df6372f2", db_path)
+
+    with contextlib.closing(sqlite3.connect(db_path, autocommit=autocommit)) as direct:  # py311-ok
+        if autocommit:
+            # Explicit caller transaction active in autocommit=True mode:
+            # conn.commit() is a no-op here, so repair_schema must settle via SQL COMMIT.
+            direct.execute("BEGIN")
+            direct.execute("CREATE TABLE caller_pending (x INTEGER)")
+        added = repair_schema(direct, Base.metadata, version_at_open=28)
+        assert added, "arch-df6372f2 should require schema repair"
+        assert direct.in_transaction is (not autocommit)
+
+    with contextlib.closing(sqlite3.connect(db_path)) as other:
+        link_cols = {row[1] for row in other.execute('PRAGMA table_xinfo("link")')}
+        assert "target_prefix" in link_cols
+        if autocommit:
+            tables = {
+                row[0] for row in other.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            assert "caller_pending" in tables

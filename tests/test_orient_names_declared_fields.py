@@ -211,6 +211,97 @@ def test_a_plugin_override_of_a_core_field_does_not_reach_another_core_type(fiel
     assert _published(untouched)["person"]["fields"] == CORE_TYPES["person"]["fields"]
 
 
+@pytest.mark.parametrize(
+    ("entry_type", "declaration", "expected"),
+    [
+        ("paper", {"required": ["title", "source_work"]}, {"source_work"}),
+        pytest.param(
+            "sample",
+            {"fields": {"size": {"type": "number", "required": True}}},
+            {"size"},
+            marks=pytest.mark.control(reason="a typed required field already agreed with create"),
+        ),
+        ("widget", {"description": "Uses the plugin fields"}, {"owner", "name_tag"}),
+        ("widget", {"fields": {"owner": {"type": "text"}}}, {"name_tag"}),
+    ],
+)
+def test_orient_marks_exactly_the_fields_create_requires(
+    field_plugins, entry_type, declaration, expected
+):
+    field_plugins(
+        "required-widget",
+        {
+            "widget": {
+                "owner": {"type": "text", "required": True},
+                "name_tag": {"type": "text", "required": True},
+                "color": {"type": "text"},
+            }
+        },
+    )
+    schema = KBSchema.from_dict({"name": "kb", "types": {entry_type: declaration}})
+    published = _published(schema)[entry_type]
+    fields = published["fields"]
+    required = {name for name, field in fields.items() if field.get("required")}
+    errors = schema.validate_entry(entry_type, {"title": "t"})["errors"]
+    refused = [error["field"] for error in errors if error["rule"] == "required"]
+    assert required == expected == set(refused)
+    assert len(refused) == len(expected)
+    assert set(published.get("optional", [])) == set(fields) - required
+
+
+def test_orient_orders_required_fields_first_and_includes_inherited_optional_fields():
+    from pyrite.cli.init_command import BUILTIN_TEMPLATES
+
+    notes = KBSchema.from_dict(BUILTIN_TEMPLATES["zettelkasten"])
+    fields = _published(notes)["literature_note"]["fields"]
+    assert next(iter(fields)) == "source_work"
+    assert fields["source_work"]["required"] is True
+
+    research = KBSchema.from_dict(BUILTIN_TEMPLATES["research"])
+    organization = _published(research)["organization"]
+    assert "founded" in organization["optional"]
+    assert "founded" not in research.types["organization"].optional
+
+
+def test_listed_required_field_keeps_its_type_without_mutating_kb_yaml(field_plugins):
+    field_plugins("required-widget", {"widget": {"owner": {"type": "text", "required": True}}})
+    schema = KBSchema.from_dict(
+        {
+            "name": "kb",
+            "types": {
+                "widget": {
+                    "required": ["title", "owner", "weight"],
+                    "fields": {"weight": {"type": "number"}},
+                }
+            },
+        }
+    )
+    merged = schema.type_fields("widget")
+    assert merged["weight"].required and merged["weight"].field_type == "number"
+    assert not schema.types["widget"].fields["weight"].required
+    result = schema.validate_entry("widget", {"title": "t"})
+    assert sorted(e["field"] for e in result["errors"] if e["rule"] == "required") == [
+        "owner",
+        "weight",
+    ]
+
+
+@pytest.mark.parametrize(("version", "severity"), [(0, "errors"), (2, "warnings"), (3, "errors")])
+def test_plugin_required_field_respects_since_version(field_plugins, version, severity):
+    field_plugins(
+        "required-widget",
+        {"widget": {"owner": {"type": "text", "required": True, "since_version": 3}}},
+    )
+    schema = KBSchema.from_dict({"name": "kb", "types": {"widget": {"description": "widget"}}})
+    ctx = {"_schema_version": version}
+    result = schema.validate_entry("widget", {"title": "t", "owner": ""}, ctx)
+    assert [k for k in ("errors", "warnings") for e in result[k] if e["rule"] == "required"] == [
+        severity
+    ]
+    filled = schema.validate_entry("widget", {"title": "t", "owner": "Ada"}, ctx)
+    assert not [e for e in filled["errors"] + filled["warnings"] if e["rule"] == "required"]
+
+
 def test_a_bare_kb_yaml_name_is_a_text_field():
     schema = KBSchema.from_dict(
         {"name": "bare", "types": {"widget": {"optional": ["kind"], "required": ["title"]}}}
@@ -377,14 +468,27 @@ def test_orient_surfaces_publish_plugin_fields_for_declared_types(tmp_path: Path
         ]
         for s in schemas:
             types = s["types"]
-            assert set(types) == {"component", "adr", "backlog_item", "standard"}
+            assert set(types) == {
+                "component",
+                "adr",
+                "backlog_item",
+                "standard",
+                "note",
+                "design_doc",
+                "runbook",
+                "task",
+            }
             for name, type_def in types.items():
-                assert type_def.get("fields"), f"{name} missing fields"
+                assert "fields" in type_def, f"{name} missing fields"
             assert set(types["backlog_item"]["fields"]) == {"kind", "status", "priority", "effort"}
             assert types["backlog_item"]["fields"]["status"]["type"] == "select"
             assert types["backlog_item"]["fields"]["status"]["options"]
             assert set(types["adr"]["fields"]) == {"status"}
             assert set(types["component"]["fields"]) == {"kind"}
             assert set(types["standard"]["fields"]) == {"category"}
+            assert set(types["design_doc"]["fields"]) == {"status"}
+            assert set(types["note"]["fields"]) == set()
+            assert set(types["runbook"]["fields"]) == {"runbook_kind"}
+            assert set(types["task"]["fields"]) == {"priority"}
     finally:
         world.close()

@@ -10,10 +10,11 @@ from pyrite.services.version_service import VersionService
 from pyrite.storage.database import PyriteDB
 
 
-@pytest.fixture
-def version_setup(tmp_path):
-    """Set up VersionService with a git-backed KB."""
-    kb_path = tmp_path / "test-kb"
+def _make_git_kb(kb_path):
+    """A git KB at ``kb_path`` holding entry-1 committed twice (v1, v2).
+
+    Returns the hash of the v1 commit.
+    """
     kb_path.mkdir()
 
     # Init git repo
@@ -52,43 +53,85 @@ def version_setup(tmp_path):
     subprocess.run(
         ["git", "commit", "-m", "v2"], cwd=str(kb_path), capture_output=True, timeout=120
     )
+    return commit1
+
+
+@pytest.fixture
+def version_setup(tmp_path):
+    """Set up VersionService with a git-backed KB."""
+    kb_path = tmp_path / "test-kb"
+    commit1 = _make_git_kb(kb_path)
 
     config = PyriteConfig(
         knowledge_bases=[KBConfig(name="test-kb", path=kb_path)],
         settings=Settings(index_path=tmp_path / "index.db"),
     )
-    db = PyriteDB(tmp_path / "index.db")
+    with PyriteDB(tmp_path / "index.db") as db:
+        # Index entries
+        from pyrite.storage.index import IndexManager
 
-    # Index entries
-    from pyrite.storage.index import IndexManager
+        idx = IndexManager(db, config)
+        idx.index_all()
 
-    idx = IndexManager(db, config)
-    idx.index_all()
+        # Record commit1 as one of entry-1's known versions (#415: a version is
+        # only servable when it is a recorded version of the entry, not merely
+        # any commit in the repo).
+        db.upsert_entry_version(
+            entry_id="entry-1",
+            kb_name="test-kb",
+            commit_hash=commit1,
+            author_name="Test",
+            author_email="test@test.com",
+            commit_date="2026-01-01T00:00:00+00:00",
+        )
 
-    # Record commit1 as one of entry-1's known versions (#415: a version is
-    # only servable when it is a recorded version of the entry, not merely
-    # any commit in the repo).
-    db.upsert_entry_version(
-        entry_id="entry-1",
-        kb_name="test-kb",
-        commit_hash=commit1,
-        author_name="Test",
-        author_email="test@test.com",
-        commit_date="2026-01-01T00:00:00+00:00",
-    )
+        svc = VersionService(config, db)
+        yield svc, db, commit1
 
-    svc = VersionService(config, db)
-    yield svc, db, commit1
-    db.close()
+
+@pytest.fixture
+def version_world(tmp_path):
+    """The same git KB as ``version_setup``, served by the production app.
+
+    A `tests._world` world (#1077): the config is read from ``config.yaml``,
+    the app runs create_app's own per-request ``get_db``, and the world closes
+    the client and every database at teardown. Yields
+    ``(client, kb_path, commit1)``; commit1 is recorded as a version of
+    entry-1.
+    """
+    pytest.importorskip("fastapi")
+    from tests._world import build_world
+
+    kb_path = tmp_path / "test-kb"
+    commit1 = _make_git_kb(kb_path)
+    world = build_world(tmp_path / "world", kbs=[KBConfig(name="test-kb", path=kb_path)])
+    try:
+        world.db.upsert_entry_version(
+            entry_id="entry-1",
+            kb_name="test-kb",
+            commit_hash=commit1,
+            author_name="Test",
+            author_email="test@test.com",
+            commit_date="2026-01-01T00:00:00+00:00",
+        )
+        yield world.client, kb_path, commit1
+    finally:
+        world.close()
 
 
 class TestVersionService:
-    def test_get_entry_versions_empty_without_saves(self, version_setup):
+    def test_get_entry_versions_returns_the_recorded_versions(self, version_setup):
+        svc, db, commit1 = version_setup
+        # version_setup recorded commit1 (and only commit1: the v2 commit was
+        # never recorded), so that is exactly what the service returns.
+        versions = svc.get_entry_versions("entry-1", "test-kb")
+        assert [v["commit_hash"] for v in versions] == [commit1]
+
+    def test_get_entry_versions_empty_for_an_entry_with_no_recorded_version(self, version_setup):
         svc, db, commit1 = version_setup
         # Versions are only tracked when entries are saved through KBService,
-        # not from raw git commits, so this returns empty.
-        versions = svc.get_entry_versions("entry-1", "test-kb")
-        assert isinstance(versions, list)
+        # not from raw git commits: an entry nothing recorded has none.
+        assert svc.get_entry_versions("entry-2", "test-kb") == []
 
     def test_get_entry_at_version(self, version_setup):
         svc, db, commit1 = version_setup
@@ -148,8 +191,11 @@ class TestCommitHashValidation:
         assert content is not None
         assert "Version 1" in content
 
-    def test_git_show_ends_options_before_the_object(self, version_setup, monkeypatch):
+    def test_git_reads_the_recorded_full_hash_after_end_of_options(
+        self, version_setup, monkeypatch
+    ):
         svc, db, commit1 = version_setup
+        blob = _git(svc.config.get_kb("test-kb").path, "rev-parse", f"{commit1}:entry-1.md")
         real_run = subprocess.run
         seen = []
 
@@ -158,22 +204,22 @@ class TestCommitHashValidation:
             return real_run(argv, *args, **kwargs)
 
         monkeypatch.setattr(subprocess, "run", _spy)
-        # An abbreviated id: the read must use the peeled full commit id.
+        # An abbreviated id: matched against the recorded versions, and git is
+        # handed the recorded full hash, never asked to resolve the caller's.
         assert svc.get_entry_at_version("entry-1", "test-kb", commit1[:7]) is not None
-        from pyrite.services.git_service import READ_BLOB_ARGV
+        from pyrite.services.git_service import LIST_TREE_ENTRY_ARGV, READ_BLOB_ARGV
 
-        show = [a for a in seen if tuple(a[: len(READ_BLOB_ARGV)]) == READ_BLOB_ARGV]
-        assert len(show) == 1, seen
-        argv = show[0]
-        assert argv.index("--end-of-options") == len(argv) - 2
+        lists = [a for a in seen if tuple(a[: len(LIST_TREE_ENTRY_ARGV)]) == LIST_TREE_ENTRY_ARGV]
+        assert len(lists) == 1, seen
         # `./` anchors the path to cwd (the KB dir) rather than the repo
         # root, so a KB that is a subdirectory of its repo still resolves
         # (#415).
-        assert argv[-1] == f"{commit1}:./entry-1.md"
-        peels = [a for a in seen if a[:2] == ["git", "rev-parse"] and commit1[:7] in a[-1]]
-        assert peels, seen
-        for a in peels:
-            assert a.index("--end-of-options") == len(a) - 2, a
+        assert lists[0][len(LIST_TREE_ENTRY_ARGV) :] == [commit1, "--", "./entry-1.md"]
+        reads = [a for a in seen if tuple(a[: len(READ_BLOB_ARGV)]) == READ_BLOB_ARGV]
+        assert len(reads) == 1, seen
+        assert reads[0].index("--end-of-options") == len(reads[0]) - 2
+        assert reads[0][-1] == blob
+        assert not [a for a in seen if "rev-parse" in a and any(commit1[:7] in x for x in a)]
 
 
 def _git(kb_path, *args):
@@ -187,28 +233,25 @@ def _git(kb_path, *args):
     ).stdout.strip()
 
 
-class TestCommitObjectsOnly:
-    """A hex id must name a commit: a tree or blob id is refused (#333 cold read)."""
+class TestRecordedVersionsOnly:
+    """A hex id must match one of the entry's recorded versions: a tree, a
+    blob or a tag id is not one, and answers as a missing id does."""
 
-    @pytest.mark.parametrize("kind", ["tree", "blob"])
-    def test_non_commit_object_refused(self, version_setup, kind):
+    @pytest.mark.parametrize("kind", ["tree", "blob", "tag"])
+    def test_an_object_that_is_not_a_recorded_version_is_not_found(self, version_setup, kind):
         svc, db, commit1 = version_setup
         kb_path = svc.config.get_kb("test-kb").path
-        obj = _git(kb_path, "rev-parse", f"{commit1}^{{tree}}")
-        if kind == "blob":
+        if kind == "tree":
+            obj = _git(kb_path, "rev-parse", f"{commit1}^{{tree}}")
+        elif kind == "blob":
             obj = _git(kb_path, "rev-parse", f"{commit1}:entry-1.md")
-        with pytest.raises(InvalidGitRefError):
-            svc.get_entry_at_version("entry-1", "test-kb", obj)
+        else:
+            _git(kb_path, "tag", "-a", "v1", "-m", "v1", commit1)
+            obj = _git(kb_path, "rev-parse", "v1")
+            assert obj != commit1
+        assert svc.get_entry_at_version("entry-1", "test-kb", obj) is None
 
-    def test_annotated_tag_peels_to_its_commit(self, version_setup):
-        svc, db, commit1 = version_setup
-        kb_path = svc.config.get_kb("test-kb").path
-        _git(kb_path, "tag", "-a", "v1", "-m", "v1", commit1)
-        tag = _git(kb_path, "rev-parse", "v1")
-        assert tag != commit1
-        content = svc.get_entry_at_version("entry-1", "test-kb", tag)
-        assert content is not None and "Version 1" in content
-
+    @pytest.mark.control(reason="a missing id answered None before the rule too")
     def test_unknown_object_is_not_found_not_refused(self, version_setup):
         svc, db, commit1 = version_setup
         assert svc.get_entry_at_version("entry-1", "test-kb", "0" * 40) is None
@@ -216,17 +259,8 @@ class TestCommitObjectsOnly:
 
 class TestVersionEndpointHash:
     @pytest.fixture
-    def client(self, version_setup):
-        from fastapi.testclient import TestClient
-
-        from pyrite.server.api import create_app, get_config, get_db
-
-        svc, db, commit1 = version_setup
-        application = create_app(config=svc.config)
-        application.dependency_overrides[get_config] = lambda: svc.config
-        application.dependency_overrides[get_db] = lambda: db
-        kb_path = svc.config.get_kb("test-kb").path
-        return TestClient(application), kb_path, commit1
+    def client(self, version_world):
+        return version_world
 
     @staticmethod
     def _tree(kb_path):
@@ -241,12 +275,12 @@ class TestVersionEndpointHash:
         assert r.status_code == 400, r.text
         assert r.json()["detail"]["code"] == "INVALID_REF"
 
-    def test_tree_id_refused_with_400(self, client):
+    def test_tree_id_is_404_like_a_missing_id(self, client):
         c, kb_path, commit1 = client
         tree = _git(kb_path, "rev-parse", f"{commit1}^{{tree}}")
         r = c.get(f"/api/entries/entry-1/versions/{tree}", params={"kb": "test-kb"})
-        assert r.status_code == 400, r.text
-        assert r.json()["detail"]["code"] == "INVALID_REF"
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"]["code"] == "NOT_FOUND"
 
     def test_real_hash_still_served(self, client):
         c, _, commit1 = client
@@ -287,23 +321,14 @@ class TestRecordedVersionMembership:
         # so a naive rev-parse + git-show would happily serve it.
         assert svc.get_entry_at_version("entry-1", "test-kb", foreign) is None
 
-    def test_foreign_commit_is_404_over_http(self, version_setup):
-        from fastapi.testclient import TestClient
-
-        from pyrite.server.api import create_app, get_config, get_db
-
-        svc, db, commit1 = version_setup
-        kb_path = svc.config.get_kb("test-kb").path
+    def test_foreign_commit_is_404_over_http(self, version_world):
+        c, kb_path, commit1 = version_world
         sibling = kb_path / "sibling.md"
         sibling.write_text("---\nid: sibling\ntitle: Sibling\ntype: note\n---\n\nSibling")
         _git(kb_path, "add", ".")
         _git(kb_path, "commit", "-m", "add sibling")
         foreign = _git(kb_path, "rev-parse", "HEAD")
 
-        application = create_app(config=svc.config)
-        application.dependency_overrides[get_config] = lambda: svc.config
-        application.dependency_overrides[get_db] = lambda: db
-        c = TestClient(application)
         r = c.get(f"/api/entries/entry-1/versions/{foreign}", params={"kb": "test-kb"})
         assert r.status_code == 404, r.text
 
@@ -376,25 +401,23 @@ class TestSubdirectoryKB:
             knowledge_bases=[KBConfig(name="sub-kb", path=kb_path)],
             settings=Settings(index_path=tmp_path / "index.db"),
         )
-        db = PyriteDB(tmp_path / "index.db")
+        with PyriteDB(tmp_path / "index.db") as db:
+            from pyrite.storage.index import IndexManager
 
-        from pyrite.storage.index import IndexManager
+            idx = IndexManager(db, config)
+            idx.index_all()
 
-        idx = IndexManager(db, config)
-        idx.index_all()
+            db.upsert_entry_version(
+                entry_id="entry-1",
+                kb_name="sub-kb",
+                commit_hash=commit1,
+                author_name="Test",
+                author_email="test@test.com",
+                commit_date="2026-01-01T00:00:00+00:00",
+            )
 
-        db.upsert_entry_version(
-            entry_id="entry-1",
-            kb_name="sub-kb",
-            commit_hash=commit1,
-            author_name="Test",
-            author_email="test@test.com",
-            commit_date="2026-01-01T00:00:00+00:00",
-        )
-
-        svc = VersionService(config, db)
-        yield svc, db, commit1, kb_path
-        db.close()
+            svc = VersionService(config, db)
+            yield svc, db, commit1, kb_path
 
     def test_subdirectory_kb_serves_recorded_version(self, subdir_setup):
         svc, db, commit1, kb_path = subdir_setup
@@ -447,16 +470,14 @@ class TestRecordCommit:
             knowledge_bases=[KBConfig(name="test-kb", path=kb_path)],
             settings=Settings(index_path=tmp_path / "index.db"),
         )
-        db = PyriteDB(tmp_path / "index.db")
+        with PyriteDB(tmp_path / "index.db") as db:
+            from pyrite.storage.index import IndexManager
 
-        from pyrite.storage.index import IndexManager
+            idx = IndexManager(db, config)
+            idx.index_all()
 
-        idx = IndexManager(db, config)
-        idx.index_all()
-
-        svc = VersionService(config, db)
-        yield svc, db, config, kb_path, commit1
-        db.close()
+            svc = VersionService(config, db)
+            yield svc, db, config, kb_path, commit1
 
     def test_server_commit_recorded_and_readable_immediately(self, kb_setup):
         svc, db, config, kb_path, commit1 = kb_setup
@@ -679,15 +700,13 @@ class TestRecordCommitSubdirectoryKB:
             knowledge_bases=[KBConfig(name="sub-kb", path=kb_path)],
             settings=Settings(index_path=tmp_path / "index.db"),
         )
-        db = PyriteDB(tmp_path / "index.db")
+        with PyriteDB(tmp_path / "index.db") as db:
+            from pyrite.storage.index import IndexManager
 
-        from pyrite.storage.index import IndexManager
+            IndexManager(db, config).index_all()
 
-        IndexManager(db, config).index_all()
-
-        svc = VersionService(config, db)
-        yield svc, db, config, repo_root, kb_path, commit1
-        db.close()
+            svc = VersionService(config, db)
+            yield svc, db, config, repo_root, kb_path, commit1
 
     def test_record_commit_resolves_subdir_entry(self, subdir_kb_setup):
         svc, db, config, repo_root, kb_path, commit1 = subdir_kb_setup
@@ -806,15 +825,14 @@ class TestFilePathStoredKBRelative:
             knowledge_bases=[KBConfig(name="k", path=kb_path)],
             settings=Settings(index_path=tmp_path / "index.db"),
         )
-        db = PyriteDB(tmp_path / "index.db")
-        from pyrite.storage.index import IndexManager
+        with PyriteDB(tmp_path / "index.db") as db:
+            from pyrite.storage.index import IndexManager
 
-        IndexManager(db, config).index_all()
-        VersionService(config, db).record_commit("k", commit1)
+            IndexManager(db, config).index_all()
+            VersionService(config, db).record_commit("k", commit1)
 
-        stored = db.get_entry_version_file_path("entry-1", "k", commit1)
-        assert stored == "a.md", f"expected a KB-relative path, got {stored!r}"
-        db.close()
+            stored = db.get_entry_version_file_path("entry-1", "k", commit1)
+            assert stored == "a.md", f"expected a KB-relative path, got {stored!r}"
 
     def test_reading_a_version_survives_the_kb_directory_moving(self, tmp_path):
         """The reader must be tolerant of a stored path -- KB-relative for
@@ -835,27 +853,26 @@ class TestFilePathStoredKBRelative:
             knowledge_bases=[KBConfig(name="k", path=old_repo)],
             settings=Settings(index_path=tmp_path / "index.db"),
         )
-        db = PyriteDB(tmp_path / "index.db")
-        from pyrite.storage.index import IndexManager
+        with PyriteDB(tmp_path / "index.db") as db:
+            from pyrite.storage.index import IndexManager
 
-        IndexManager(db, config).index_all()
-        VersionService(config, db).record_commit("k", commit1)
+            IndexManager(db, config).index_all()
+            VersionService(config, db).record_commit("k", commit1)
 
-        import shutil
+            import shutil
 
-        new_repo = tmp_path / "new"
-        shutil.move(str(old_repo), str(new_repo))
+            new_repo = tmp_path / "new"
+            shutil.move(str(old_repo), str(new_repo))
 
-        moved_config = PyriteConfig(
-            knowledge_bases=[KBConfig(name="k", path=new_repo)],
-            settings=Settings(index_path=tmp_path / "index.db"),
-        )
-        IndexManager(db, moved_config).index_all()
+            moved_config = PyriteConfig(
+                knowledge_bases=[KBConfig(name="k", path=new_repo)],
+                settings=Settings(index_path=tmp_path / "index.db"),
+            )
+            IndexManager(db, moved_config).index_all()
 
-        content = VersionService(moved_config, db).get_entry_at_version("entry-1", "k", commit1)
-        assert content is not None
-        assert "V1" in content
-        db.close()
+            content = VersionService(moved_config, db).get_entry_at_version("entry-1", "k", commit1)
+            assert content is not None
+            assert "V1" in content
 
     def test_reader_tolerates_a_stored_absolute_path(self, tmp_path):
         """A row whose file_path is still absolute (from before the
@@ -876,28 +893,27 @@ class TestFilePathStoredKBRelative:
             knowledge_bases=[KBConfig(name="k", path=kb_path)],
             settings=Settings(index_path=tmp_path / "index.db"),
         )
-        db = PyriteDB(tmp_path / "index.db")
-        from pyrite.storage.index import IndexManager
+        with PyriteDB(tmp_path / "index.db") as db:
+            from pyrite.storage.index import IndexManager
 
-        IndexManager(db, config).index_all()
-        # Insert the row directly with an absolute path -- what a
-        # pre-normalisation row looks like -- rather than through
-        # record_commit, which always stores KB-relative now.
-        db.upsert_entry_version(
-            entry_id="entry-1",
-            kb_name="k",
-            commit_hash=commit1,
-            author_name="Test",
-            author_email="test@test.com",
-            commit_date="2026-01-01T00:00:00+00:00",
-            change_type="created",
-            file_path=str(kb_path / "a.md"),
-        )
+            IndexManager(db, config).index_all()
+            # Insert the row directly with an absolute path -- what a
+            # pre-normalisation row looks like -- rather than through
+            # record_commit, which always stores KB-relative now.
+            db.upsert_entry_version(
+                entry_id="entry-1",
+                kb_name="k",
+                commit_hash=commit1,
+                author_name="Test",
+                author_email="test@test.com",
+                commit_date="2026-01-01T00:00:00+00:00",
+                change_type="created",
+                file_path=str(kb_path / "a.md"),
+            )
 
-        content = VersionService(config, db).get_entry_at_version("entry-1", "k", commit1)
-        assert content is not None
-        assert "V1" in content
-        db.close()
+            content = VersionService(config, db).get_entry_at_version("entry-1", "k", commit1)
+            assert content is not None
+            assert "V1" in content
 
 
 class TestGitEnvIsolation:

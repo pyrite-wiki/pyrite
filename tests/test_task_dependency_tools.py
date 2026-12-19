@@ -159,4 +159,4 @@ def test_dependency_tools_do_not_read_other_kb_without_access(task_tool_server):
             readable_kbs={TASK_KB},
         )
         assert [row["id"] for row in result[result_key]] == expected_ids
-        assert all(row["dangling"] for row in result[result_key])
+        assert result[result_key] == [{"id": ref, "dangling": True} for ref in expected_ids]

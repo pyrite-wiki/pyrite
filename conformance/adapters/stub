@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""A stub adapter that answers from the manifests, not from the files (ADAPTER.md).
+
+It proves the runner needs nothing but the stdlib and an adapter: run from a
+copy of ``conformance/`` anywhere, ``run.py --adapter <copy>/adapters/stub
+--level L0`` passes. It is not a reader, so it uses ``CONFORMANCE_FIXTURE``
+(which a real adapter must ignore) to know which manifest to answer from.
+
+``STUB_MANIFESTS`` points it at another ``expected/`` directory (default: the
+one beside this file), so a test can edit the runner's manifests and keep the
+stub's answers true. ``STUB_ACCEPT_ALL=1`` makes it accept every declaration,
+the answer of a tool that does not check them.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def main(argv):
+    if len(argv) < 2 or argv[0] not in ("list", "read", "declarations"):
+        print("usage: stub list|declarations <kb-dir> | stub read <kb-dir> <path>", file=sys.stderr)
+        return 64
+    expected = Path(
+        os.environ.get("STUB_MANIFESTS") or Path(__file__).resolve().parent.parent / "expected"
+    )
+    fixture = os.environ["CONFORMANCE_FIXTURE"]
+    read = json.loads((expected / fixture / "read.json").read_text(encoding="utf-8"))
+    entries = {e["path"]: e for e in read["entries"]}
+    command = argv[0]
+    if command == "list":
+        answer = {"paths": sorted(entries)}
+    elif command == "read":
+        entry = entries.get(argv[2]) if len(argv) > 2 else None
+        if entry is None:
+            print(f"not an entry in the manifest: {argv[2:]}", file=sys.stderr)
+            return 1
+        if "refuse" in entry:
+            answer = {"refuse": entry["refuse"]}
+        else:
+            answer = {k: entry[k] for k in ("id", "type", "frontmatter", "links")}
+            answer["body_sha256"] = entry["body_sha256"]
+    else:
+        decls = json.loads((expected / fixture / "declarations.json").read_text(encoding="utf-8"))
+        accept_all = os.environ.get("STUB_ACCEPT_ALL") == "1"
+        answer = {
+            "declarations": [
+                {
+                    "scope": d["scope"],
+                    "declaration": d["declaration"],
+                    "answer": "accepted" if accept_all else d["expected"],
+                }
+                for d in decls["declarations"]
+            ]
+        }
+    print(json.dumps(answer, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

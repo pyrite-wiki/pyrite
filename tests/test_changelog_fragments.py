@@ -17,6 +17,7 @@ fragment rebase onto each other with no conflict. The assembly itself lives in
 tests/test_release_script.py, next to the script that does it.
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -185,6 +186,50 @@ def scratch_repo(tmp_path):
     assert _git("add", "-A", cwd=repo).returncode == 0
     assert _git("commit", "-qm", "base", cwd=repo).returncode == 0
     return repo
+
+
+def _executables_without_shebang(repo: Path) -> list[str]:
+    index = subprocess.run(
+        ["git", "ls-files", "--stage", "-z"],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        timeout=30,
+    ).stdout
+    missing = []
+    for entry in index.split(b"\0"):
+        if not entry.startswith(b"100755 "):
+            continue
+        path = os.fsdecode(entry.split(b"\t", 1)[1])
+        with (repo / path).open("rb") as tracked:
+            if tracked.read(2) != b"#!":
+                missing.append(path)
+    return missing
+
+
+class TestTrackedExecutableFiles:
+    def test_repository_executables_start_with_a_shebang(self):
+        if not (REPO / ".git").exists():
+            pytest.skip("the source archive has no Git index")
+        missing = _executables_without_shebang(REPO)
+        assert not missing, "Executable files without a shebang: " + ", ".join(missing)
+
+    @pytest.mark.control(reason="The scratch repository verifies the checker without the mode fix.")
+    def test_reports_an_executable_without_a_shebang(self, scratch_repo):
+        (scratch_repo / "notes.md").write_text("plain text\n", encoding="utf-8")
+        script = "#!/usr/bin/env python3\n"
+        (scratch_repo / "script with spaces").write_text(script, encoding="utf-8")
+        (scratch_repo / "imported.py").write_text(script, encoding="utf-8")
+        assert (
+            _git(
+                "add", "--chmod=+x", "--", "notes.md", "script with spaces", cwd=scratch_repo
+            ).returncode
+            == 0
+        )
+        assert _git("add", "--chmod=-x", "--", "imported.py", cwd=scratch_repo).returncode == 0
+        assert _git("commit", "-qm", "add sample files", cwd=scratch_repo).returncode == 0
+
+        assert _executables_without_shebang(scratch_repo) == ["notes.md"]
 
 
 class TestTwoBranchesDoNotConflict:

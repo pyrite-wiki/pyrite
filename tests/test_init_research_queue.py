@@ -64,9 +64,7 @@ def test_research_queue_init_lifecycle_and_health(cli_world, tmp_path: Path):
     q_path = tmp_path / "research-tracker"
 
     # 1. Initialize research-queue KB
-    init_res = world.cli(
-        "init", "-t", "research-queue", "-p", str(q_path), "-n", "tracker", "--no-examples"
-    )
+    init_res = world.cli("init", "-t", "research-queue", "-p", str(q_path), "-n", "tracker")
     assert init_res.exit_code == 0, init_res.output
 
     kb_yaml_path = q_path / "kb.yaml"
@@ -142,9 +140,7 @@ def test_research_queue_orient_shows_ticket_fields_with_descriptions(cli_world, 
     world = cli_world()
     q_path = tmp_path / "research-queue-orient"
 
-    init_res = world.cli(
-        "init", "-t", "research-queue", "-p", str(q_path), "-n", "queue-kb", "--no-examples"
-    )
+    init_res = world.cli("init", "-t", "research-queue", "-p", str(q_path), "-n", "queue-kb")
     assert init_res.exit_code == 0, init_res.output
 
     orient_res = world.cli("orient", "-k", "queue-kb", "--format", "json")
@@ -163,11 +159,10 @@ def test_research_queue_orient_shows_ticket_fields_with_descriptions(cli_world, 
     assert "Knowledge base" in field_descs["target_kb"]
     assert "research question" in field_descs["question"]
 
-    authored_task = orient_data.get("kb_authored", {}).get("types", {}).get("task", {})
-    assert "ai_instructions" in authored_task
-    assert "autonomously" in authored_task["ai_instructions"]
-    assert "guidelines" in authored_task
-    assert "lineage" in authored_task["guidelines"]
+    assert "ai_instructions" in task_info
+    assert "autonomously" in task_info["ai_instructions"]
+    assert "guidelines" in task_info
+    assert "lineage" in task_info["guidelines"]
 
 
 def test_task_type_definition_lives_only_in_task_kb_preset():

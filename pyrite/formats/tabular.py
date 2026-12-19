@@ -36,6 +36,14 @@ def cell_text(value: Any) -> str:
     return str(value)
 
 
+def _shown(value: Any) -> str:
+    """A cell as the terminal shows it, control characters escaped, so the
+    widths decided here are the widths printed."""
+    from ..utils.terminal_text import inert
+
+    return inert(cell_text(value))
+
+
 def projected_markdown(rows: list[dict], fields: list[str]) -> str:
     """A Markdown table representing every requested column."""
     if not rows:
@@ -94,12 +102,14 @@ class ProjectedRich:
     like a record boundary). Nothing is elided. Values are rendered literally,
     never as Rich markup.
 
-    The width is the console's, which Rich takes from the terminal even when
-    stdout is piped (any standard stream that is a terminal will do), 80 when no
-    stream is a terminal, and ``COLUMNS`` overrides both. This is for people;
-    scripts take json, yaml or csv. At width 1 a stacked value made of wide
-    characters is dropped (a wide character needs 2 cells); from width 2 no value
-    is cut.
+    The width is the console's, which sizes from the terminal when stdout is a
+    terminal and lets ``COLUMNS`` override that. When stdout is not a terminal
+    and ``COLUMNS`` is unset, Pyrite widens the console past any real table's
+    width (#1866), so the stacked branch below is reached only on a terminal
+    (or an explicit ``COLUMNS``) too narrow for the table, never merely because
+    stdout was piped or captured. This is for people; scripts take json, yaml
+    or csv. At width 1 a stacked value made of wide characters is dropped (a
+    wide character needs 2 cells); from width 2 no value is cut.
     """
 
     def __init__(self, rows: list[dict], fields: list[str], title: str):
@@ -108,7 +118,7 @@ class ProjectedRich:
         self.title = title
 
     def _cells(self, column: str) -> list[str]:
-        return [cell_text(row.get(column)) for row in self.rows]
+        return [_shown(row.get(column)) for row in self.rows]
 
     def _minimum(self, column: str) -> int:
         """The narrowest this column may be, in terminal cells."""
@@ -154,14 +164,14 @@ class ProjectedRich:
             for column, width in zip(self.columns, self._widths(options.max_width), strict=True):
                 table.add_column(Text(column), width=width, overflow="fold")
             for row in self.rows:
-                table.add_row(*(Text(cell_text(row.get(key))) for key in self.columns))
+                table.add_row(*(Text(_shown(row.get(key))) for key in self.columns))
             yield table
             return
         yield Text(self.title, style="bold")
         for row in self.rows:
             yield Text("")
             for key in self.columns:
-                yield Text(f"{key}: {cell_text(row.get(key))}", overflow="fold")
+                yield Text(f"{key}: {_shown(row.get(key))}", overflow="fold")
 
 
 def projected_rich_table(rows: list[dict], fields: list[str], title: str):

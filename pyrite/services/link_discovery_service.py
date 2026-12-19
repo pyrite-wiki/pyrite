@@ -33,6 +33,29 @@ def _validate_mode(mode: str) -> None:
         )
 
 
+def _existing_targets(
+    entry: dict[str, Any],
+    kb_name: str,
+    backlinks: list[dict[str, Any]] | None = None,
+) -> set[tuple[str, str]]:
+    """Collect ``(kb_name, entry_id)`` pairs already linked to or from ``entry``."""
+    targets: set[tuple[str, str]] = set()
+    for link in entry.get("outlinks", []) or []:
+        tid = link.get("id", "")
+        if tid:
+            targets.add((link.get("kb_name") or kb_name, tid))
+    for link in entry.get("links", []) or []:
+        tid = link.get("target_id") or link.get("target", "")
+        if tid:
+            tkb = link.get("target_kb") or link.get("kb") or link.get("kb_name") or kb_name
+            targets.add((tkb, tid))
+    for bl in backlinks or ():
+        bid = bl.get("id", "")
+        if bid:
+            targets.add((bl.get("kb_name") or kb_name, bid))
+    return targets
+
+
 class LinkDiscoveryService:
     """Cross-KB link discovery, suggestion, and gap analysis."""
 
@@ -59,7 +82,7 @@ class LinkDiscoveryService:
         """
         for name in names:
             if kb := named_kb(name):
-                self.config.require_kb(kb)
+                self.config.require_kb(kb, db=self.db)
 
     @staticmethod
     def build_suggest_query(entry: dict) -> str:
@@ -119,24 +142,21 @@ class LinkDiscoveryService:
             mode="keyword",
         )
 
-        # Collect existing link targets to exclude
-        existing_targets = set()
-        for link in entry.get("outlinks", []) or []:
-            existing_targets.add(link.get("id", ""))
-        for link in entry.get("links", []) or []:
-            existing_targets.add(link.get("target_id") or link.get("target", ""))
+        # Collect existing link targets to exclude, qualified by (kb_name, entry_id)
+        existing_targets = _existing_targets(entry, kb_name)
 
         candidates = []
         for r in raw_results:
             rid = r.get("id", "")
-            if rid == entry_id and r.get("kb_name", search_kb) == kb_name:
+            r_kb = r.get("kb_name", search_kb)
+            if rid == entry_id and r_kb == kb_name:
                 continue
-            if rid in existing_targets:
+            if (r_kb, rid) in existing_targets:
                 continue
             candidates.append(
                 {
                     "id": rid,
-                    "kb_name": r.get("kb_name", search_kb),
+                    "kb_name": r_kb,
                     "title": r.get("title", ""),
                     "entry_type": r.get("entry_type", ""),
                     "score": round(r.get("rank", 0.0), 4),
@@ -240,22 +260,18 @@ class LinkDiscoveryService:
         raw_results = search_svc.search(
             query=query,
             kb_name=target_kb,
+            kb_names=readable_kbs,
             limit=limit + 30,
             mode=actual_mode,
             semantic_query=semantic_query or None,
             non_empty=not include_empty,
         )
 
-        # Collect existing link targets to exclude
-        existing_targets: set[str] = set()
+        # Collect existing link targets to exclude, qualified by (kb_name, entry_id)
+        existing_targets: set[tuple[str, str]] = set()
         if exclude_linked:
-            for link in entry.get("outlinks", []) or []:
-                existing_targets.add(link.get("id", ""))
-            for link in entry.get("links", []) or []:
-                existing_targets.add(link.get("target_id") or link.get("target", ""))
             backlinks = self.db.get_backlinks(entry_id, kb_name, readable_kbs=readable_kbs)
-            for bl in backlinks:
-                existing_targets.add(bl.get("id", ""))
+            existing_targets = _existing_targets(entry, kb_name, backlinks)
 
         candidates = []
         for r in raw_results:
@@ -266,7 +282,7 @@ class LinkDiscoveryService:
                 continue
             if rid == entry_id and r_kb == kb_name:
                 continue
-            if exclude_linked and rid in existing_targets:
+            if exclude_linked and (r_kb, rid) in existing_targets:
                 continue
 
             if r.get("similarity") is not None:
@@ -326,7 +342,7 @@ class LinkDiscoveryService:
         source_entries = svc.list_entries(kb_name=source_kb, limit=10000)
 
         all_pairs: list[dict] = []
-        seen_pairs: set[tuple[str, ...]] = set()
+        seen_pairs: set[tuple[tuple[str, str], ...]] = set()
 
         for entry in source_entries:
             eid = entry.get("id", "")
@@ -342,8 +358,8 @@ class LinkDiscoveryService:
             )
 
             for c in candidates:
-                # Deduplicate bidirectional: (A,B) and (B,A) are the same pair
-                pair_key = tuple(sorted([eid, c["id"]]))
+                # Deduplicate bidirectional: (kbA:A, kbB:B) and (kbB:B, kbA:A) are the same pair
+                pair_key = tuple(sorted([(source_kb, eid), (c["kb_name"], c["id"])]))
                 if pair_key in seen_pairs:
                     continue
                 seen_pairs.add(pair_key)

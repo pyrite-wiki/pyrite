@@ -102,6 +102,7 @@ from sqlalchemy.schema import CreateColumn, CreateIndex, DefaultClause
 
 from ..exceptions import IndexSchemaRefusedError, StorageBusyError
 from .errors import INDEX_ONLY_STATE, storage_error_from
+from .migrations import immediate_transaction
 
 try:
     import fcntl
@@ -337,18 +338,13 @@ def repair_schema(
         return []
 
     added = [f"{t}.{c}" for t, c, _ in add_columns] + [f"index {n}" for n, _ in add_indexes]
-    if conn.in_transaction:
-        conn.commit()
     try:
-        conn.execute("BEGIN IMMEDIATE")
-        for table_name, _column, ddl in add_columns:
-            conn.execute(f'ALTER TABLE "{table_name}" ADD COLUMN {ddl}')
-        for _name, ddl in add_indexes:
-            conn.execute(ddl)
-        conn.execute("COMMIT")
+        with immediate_transaction(conn):
+            for table_name, _column, ddl in add_columns:
+                conn.execute(f'ALTER TABLE "{table_name}" ADD COLUMN {ddl}')
+            for _name, ddl in add_indexes:
+                conn.execute(ddl)
     except sqlite3.Error as exc:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
         # The driver's text is logged, not shown: it is not safe by
         # construction (IndexSchemaRefusedError's contract).
         logger.warning("Index schema repair failed adding %s: %s", ", ".join(added), exc)

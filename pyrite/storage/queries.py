@@ -228,10 +228,17 @@ class QueryMixin:
         offset: int = 0,
         prefix: str | None = None,
         kb_names: set[str] | list[str] | None = None,
+        *,
+        literal_prefix: bool = False,
     ) -> list[dict[str, Any]]:
         """Get tags with counts as dicts, optionally filtered by KB and prefix."""
         return self._backend.get_tags_as_dicts(
-            kb_name=kb_name, limit=limit, offset=offset, prefix=prefix, kb_names=kb_names
+            kb_name=kb_name,
+            limit=limit,
+            offset=offset,
+            prefix=prefix,
+            kb_names=kb_names,
+            literal_prefix=literal_prefix,
         )
 
     # =========================================================================

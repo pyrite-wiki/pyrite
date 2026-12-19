@@ -4,7 +4,7 @@ title: "Canonicalize `capture_lanes` taxonomy in cascade-timeline (17 canonical 
 type: backlog_item
 tags: [cascade-timeline, schema, taxonomy, data-quality, enum-enforcement]
 importance: 5
-kind: cleanup
+kind: tech_debt
 status: retired
 priority: medium
 effort: M

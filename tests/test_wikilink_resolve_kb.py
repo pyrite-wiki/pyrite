@@ -6,32 +6,30 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from starlette.testclient import TestClient
+
+from tests._world import build_world
 
 from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
-from pyrite.server.api import create_app, get_config, get_db
 from pyrite.services.kb_service import KBService
 from pyrite.storage.database import PyriteDB
 
 
 @pytest.fixture
-def world():
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        kbs = []
-        for name, short in (("kb-a", "ka"), ("kb-b", "kbb")):
-            (root / name).mkdir()
-            kbs.append(
-                KBConfig(name=name, path=root / name, kb_type=KBType.GENERIC, shortname=short)
-            )
-        config = PyriteConfig(knowledge_bases=kbs, settings=Settings(index_path=root / "i.db"))
-        db = PyriteDB(root / "i.db")
-        svc = KBService(config, db)
+def world(tmp_path):
+    kbs = []
+    for name, short in (("kb-a", "ka"), ("kb-b", "kbb")):
+        (tmp_path / name).mkdir()
+        kbs.append(
+            KBConfig(name=name, path=tmp_path / name, kb_type=KBType.GENERIC, shortname=short)
+        )
+    w = build_world(tmp_path, kbs=kbs)
+    try:
+        svc = KBService(w.config, w.db)
         svc.create_entry("kb-b", "foo", "Foo only in b", "note", "body b")
         for kb in ("kb-a", "kb-b"):
             svc.create_entry(kb, f"meeting-{kb}", "Meeting Notes", "note", kb)
             # The alias pass reads metadata.aliases of the index row.
-            db.upsert_entry(
+            w.db.upsert_entry(
                 {
                     "id": f"minutes-{kb}",
                     "kb_name": kb,
@@ -44,11 +42,9 @@ def world():
                     "links": [],
                 }
             )
-        app = create_app(config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-        yield svc, TestClient(app, base_url="http://localhost")
-        db.close()
+        yield svc, w.client
+    finally:
+        w.close()
 
 
 def _resolve(client, target, **params):

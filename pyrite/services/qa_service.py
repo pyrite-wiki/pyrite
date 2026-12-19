@@ -34,10 +34,11 @@ from ..exceptions import (
     public_attribute,
     public_text,
 )
-from ..models.base import lifecycle_validation_error
+from ..models.base import _is_blank_title, lifecycle_validation_error
 from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
 from ..schema.core_types import SYSTEM_INTENT, resolve_type_metadata, settled_statuses
+from ..schema.validators import metadata_shape_warning
 from ..storage import effective_status
 from ..storage.backends.base_backend import kb_names_clause
 from ..storage.database import PyriteDB
@@ -47,6 +48,7 @@ from ..utils.kb_files import (
     KBFileReadOutsideRootError,
     KBFiles,
     KBFilesUnreadableError,
+    location_for_caller,
 )
 from ..utils.metadata import parse_metadata
 from .importance_reading import row_importance_warning
@@ -119,6 +121,19 @@ def _jaccard(left: set[str], right: set[str]) -> float:
         return 0.0
     union = left | right
     return len(left & right) / len(union)
+
+
+def _shown(root: Path, file_path: Path) -> str | Path:
+    """A QA issue's ``path``: the file relative to its KB root, as every
+    check has always shown it. A file whose path does not start with the
+    root's spelling (a root registered through a link) is placed by
+    ``kb_files.location_for_caller``: absolute for the local process,
+    KB-relative or "" (nothing to name) for a network caller."""
+    try:
+        return file_path.relative_to(root)
+    except ValueError:
+        location = location_for_caller(root, file_path)
+        return location if location is not None else ""
 
 
 class QAService:
@@ -406,7 +421,9 @@ class QAService:
 
         entries: list[dict[str, Any]] = []
         for row in rows:
-            status = (row["status"] or "").lower()
+            # The file's spelling minus the spaces round it, as the settled set and
+            # `--status` are compared (#1572): `status: " done "` is `done`.
+            status = (row["status"] or "").strip().lower()
             lifecycle = (row["lifecycle"] or "active").lower()
             if row["kb_name"] in unreadable_kbs:
                 continue
@@ -1099,16 +1116,19 @@ class QAService:
     def _check_missing_titles(
         self, issues: list[dict[str, Any]], kb_name: str | None = None
     ) -> None:
-        sql = (
-            "SELECT id, kb_name, entry_type FROM entry "
-            f"WHERE (title IS NULL OR title = '') AND {content_only()}"
-        )
+        # The decision is Python's, so the whole-KB run and the single-entry
+        # run share one predicate: SQL's TRIM takes an explicit character set
+        # and would disagree with `str.strip()` on other Unicode whitespace
+        # (#2192).
+        sql = f"SELECT id, kb_name, entry_type, title FROM entry WHERE {content_only()}"
         params: dict[str, Any] = {}
         if kb_name:
             sql += " AND kb_name = :kb_name"
             params["kb_name"] = kb_name
 
         for row in self.db.execute_sql(sql, params):
+            if not _is_blank_title(row["title"]):
+                continue
             issues.append(
                 {
                     "entry_id": row["id"],
@@ -1425,7 +1445,7 @@ class QAService:
         entry_type = entry.get("entry_type", "")
 
         # Missing title
-        if not entry.get("title"):
+        if _is_blank_title(entry.get("title")):
             issues.append(
                 {
                     "entry_id": entry_id,
@@ -1607,7 +1627,10 @@ class QAService:
                     "rule": "frontmatter_unmodellable",
                     "severity": "warning",
                     "field": "frontmatter",
-                    "path": row["path"],
+                    # As the caller may see it: absolute for the local
+                    # process, as before; inside its KB for a network caller
+                    # (the walk never reached here before).
+                    "path": location_for_caller(kb_config.path, row["path"]) or "",
                     "line": row["line"],
                     "message": (
                         f"frontmatter Pyrite cannot model at line {row['line']}: "
@@ -1698,10 +1721,7 @@ class QAService:
                 return sources
 
         for entry, file_path in entries:
-            try:
-                shown = file_path.relative_to(kb_config.path)
-            except ValueError:
-                shown = file_path
+            shown = _shown(kb_config.path, file_path)
             self._check_reserved_key_collisions(issues, kb_name, entry, shown)
             self._check_task_priority(issues, kb_name, entry, shown)
             self._check_task_park(issues, kb_name, entry, shown)
@@ -1722,6 +1742,15 @@ class QAService:
                     }
                 )
             if entry._source_frontmatter is not None:
+                if warning := metadata_shape_warning(entry._source_frontmatter.get("metadata")):
+                    issues.append(
+                        {
+                            **warning,
+                            "entry_id": entry.id,
+                            "kb_name": kb_name,
+                            "message": f"{shown}: {warning['message']}",
+                        }
+                    )
                 leaked = leaked_frontmatter_line(entry._source_frontmatter, entry.body or "")
                 if leaked is not None:
                     key, line = leaked
@@ -1758,6 +1787,7 @@ class QAService:
         kb_config = self.config.get_kb(kb_name)
         if not kb_config or not kb_config.kb_yaml_present:
             return
+        self._check_ignored_declarations(issues, kb_name, kb_config)
         for type_name, field_name, expected in _CORE_TYPED_FIELDS:
             type_schema = kb_config.kb_schema.types.get(type_name)
             field_schema = type_schema.fields.get(field_name) if type_schema else None
@@ -1779,6 +1809,25 @@ class QAService:
                         f"{field_name} is {expected} in Pyrite's model. Remove the "
                         f"field from kb.yaml or declare it a number."
                     ),
+                }
+            )
+
+    def _check_ignored_declarations(
+        self, issues: list[dict[str, Any]], kb_name: str, kb_config: Any
+    ) -> None:
+        """Report any declarations in kb.yaml that Pyrite does not honour because they use reserved names."""
+        schema = kb_config.kb_schema if kb_config else None
+        if schema is None or not getattr(schema, "ignored_declarations", None):
+            return
+        for decl in schema.ignored_declarations:
+            issues.append(
+                {
+                    "entry_id": "",
+                    "kb_name": kb_name,
+                    "rule": "ignored_declaration",
+                    "severity": "error",
+                    "field": decl["field"],
+                    "message": decl["reason"],
                 }
             )
 
@@ -1884,16 +1933,16 @@ class QAService:
     ) -> None:
         """Report a field the type declares a number whose file value is text.
 
-        The message says what a read returns for it, taken from the reader
+        The message says what Pyrite reads it as, taken from the reader
         itself (`IndexManager.read_fields`, the single read every surface
         uses), never from a description of the rule: a kb.yaml number's
         ``"7"`` reads 7 and ``"007"`` reads as text, but a task's ``"007"``
         reads 7, because a task's priority is the model's integer
-        (`coerce_task_priority`). A write of a number read stores that number:
-        the file's text goes (the maintainer's decisions on #1628,
-        2026-11-17). Text that is no number at all (``high``) is the schema
-        pass's ``field_number`` and the task-priority check's, not reported
-        twice here.
+        (`coerce_task_priority`). A read's field is the file's own value
+        (#2376), so the reading is taken from its `derived` (#2402), the
+        value lists, search and sorting use. Text that is no number at all
+        (``high``) is the schema pass's ``field_number`` and the
+        task-priority check's, not reported twice here.
         """
         from ..exceptions import KBConfigInvalidError
 
@@ -1914,16 +1963,20 @@ class QAService:
             texts[name] = value
         if not texts:
             return
+        from ..schema.field_aliases import DERIVED_KEY
         from ..storage.index import IndexManager
 
         read = IndexManager(self.db, self.config).read_fields(
             entry, kb_name, file_path, content_hash="", row=None
         )
+        derived = read.get(DERIVED_KEY) or {}
         for name, value in texts.items():
-            got = read.get(name)
+            # A reading that differs from the file's value is under `derived`;
+            # a key with none there reads as the file's value.
+            got = derived.get(name, read.get(name))
             reading = (
-                f"Pyrite reads it as the number {got}, and an update of the value read "
-                f"writes {got} without the quotes"
+                f"Pyrite reads it as the number {got} (a read shows it under `derived`), "
+                f"and lists, search and sorting use {got}"
                 if isinstance(got, int | float) and not isinstance(got, bool)
                 else "Pyrite reads it as that text"
             )
@@ -1990,10 +2043,7 @@ class QAService:
                 kind = "NaN"
             else:
                 continue
-            try:
-                shown = file_path.relative_to(kb_config.path)
-            except ValueError:
-                shown = file_path
+            shown = _shown(kb_config.path, file_path)
             issues.append(
                 {
                     "entry_id": "",
@@ -2123,7 +2173,9 @@ class QAService:
 
         Items can be plain strings (judgment-only or legacy regex-matched) or
         dicts with {text, checker, params} or {text, covered_by}.
-        Deduplication keys on text content; dict items override string items.
+        Deduplication keys on text content. A later layer's dict replaces the
+        earlier item with the same text, so a type or kb.yaml can retire a
+        system item with ``{text, covered_by: "<reason>"}``.
         """
         items: list[str | dict[str, Any]] = []
         seen: dict[str, int] = {}  # text -> index in items list
@@ -2138,8 +2190,8 @@ class QAService:
             if not key:
                 return
             if key in seen:
-                # Dict items override string items with same text
-                if isinstance(item, dict) and isinstance(items[seen[key]], str):
+                # A later dict replaces the earlier item with the same text
+                if isinstance(item, dict):
                     items[seen[key]] = item
                 return
             seen[key] = len(items)
@@ -2246,21 +2298,28 @@ class QAService:
             if not options:
                 continue
             known = {o.strip().lower() for o in options}
-            for status in declared:
-                if status.strip().lower() not in known:
-                    issues.append(
-                        {
-                            "entry_id": "",
-                            "kb_name": kb_name,
-                            "rule": "config_error",
-                            "severity": "warning",
-                            "field": path,
-                            "message": (
-                                f"kb.yaml {path} names {status!r}, which is not in the type's "
-                                f"status options ({', '.join(options)})"
-                            ),
-                        }
-                    )
+            unknown = [status for status in declared if status.strip().lower() not in known]
+            if not unknown:
+                continue
+            # One warning for the path, not one per name: a list of thousands of
+            # unknown names is one finding (#1572). The first ten are named.
+            shown = ", ".join(repr(status) for status in unknown[:10])
+            if len(unknown) > 10:
+                shown += f" ... and {len(unknown) - 10} more"
+            issues.append(
+                {
+                    "entry_id": "",
+                    "kb_name": kb_name,
+                    "rule": "config_error",
+                    "severity": "warning",
+                    "field": path,
+                    "message": (
+                        f"kb.yaml {path} names {shown}, which "
+                        f"{'is' if len(unknown) == 1 else 'are'} not in the type's "
+                        f"status options ({', '.join(options)})"
+                    ),
+                }
+            )
 
     def _get_rubric_action(self, kb_name: str, item: dict[str, Any] | None = None) -> str:
         """Only a named item action overrides the KB's rubric_action (#1166)."""
@@ -2474,7 +2533,35 @@ class QAService:
                 )
 
     def _check_rubric_all(self, issues: list[dict[str, Any]], kb_name: str) -> None:
-        """Bulk SQL rubric checks across all entries in a KB."""
+        """Bulk SQL rubric checks across all entries in a KB.
+
+        The tag and outlink checks run only for the entry types whose resolved
+        rubric (``_get_rubric_items``) still holds the item, so a type that
+        retires one is not warned about it (#2363).
+        """
+        resolved: dict[str, dict[str, str]] = {}
+
+        def live_item(entry_type: str, checker: str) -> str | None:
+            """Text of the type's live rubric item bound to ``checker``, or None."""
+            if entry_type not in resolved:
+                by_checker: dict[str, str] = {}
+                try:
+                    rubric = self._get_rubric_items(entry_type, kb_name)
+                except KB_YAML_REFUSALS:
+                    # kb.yaml is refused (unreadable, invalid, outside the
+                    # root), which validate_kb reports as kb_unreadable; there
+                    # is no rubric to check against, and none is guessed.
+                    rubric = []
+                for item in rubric:
+                    if (
+                        isinstance(item, dict)
+                        and item.get("checker")
+                        and not item.get("covered_by")
+                    ):
+                        by_checker.setdefault(item["checker"], item.get("text", ""))
+                resolved[entry_type] = by_checker
+            return resolved[entry_type].get(checker)
+
         # 1. Missing tags
         no_tag_rows = self.db.execute_sql(
             "SELECT e.id, e.kb_name, e.entry_type, e.title FROM entry e "
@@ -2483,6 +2570,9 @@ class QAService:
             {"kb_name": kb_name},
         )
         for row in no_tag_rows:
+            text = live_item(row.get("entry_type") or "", "has_tags")
+            if text is None:
+                continue
             issues.append(
                 {
                     "entry_id": row["id"],
@@ -2491,7 +2581,7 @@ class QAService:
                     "severity": "warning",
                     "field": "tags",
                     "message": f"Entry '{row['id']}' has no tags",
-                    "rubric_item": "Entry has at least one tag",
+                    "rubric_item": text,
                 }
             )
 
@@ -2506,7 +2596,8 @@ class QAService:
         )
         for row in no_link_rows:
             body = row.get("body", "") or ""
-            if "stub" not in body.lower():
+            text = live_item(row.get("entry_type") or "", "has_outlinks")
+            if text is not None and "stub" not in body.lower():
                 issues.append(
                     {
                         "entry_id": row["id"],
@@ -2515,7 +2606,7 @@ class QAService:
                         "severity": "warning",
                         "field": "links",
                         "message": f"Entry '{row['id']}' has no outgoing links",
-                        "rubric_item": "Entry links to at least one related entry (unless a stub)",
+                        "rubric_item": text,
                     }
                 )
 

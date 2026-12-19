@@ -30,9 +30,8 @@ import yaml
 from typer.testing import CliRunner
 
 from pyrite.cli import app
-from pyrite.config import KBConfig, PyriteConfig, Settings
-from pyrite.storage.database import PyriteDB
-from tests.search_verdict_seed import cli_world, make_cli_world, seed_entry_world
+from pyrite.config import KBConfig
+from tests.search_verdict_seed import seed_entry_world
 
 ROOT = Path(__file__).resolve().parent.parent
 FIELDS = ["status", "missing"]
@@ -155,9 +154,11 @@ def test_mcp_returns_json_only():
 
 
 @pytest.fixture
-def cli_config(tmp_path):
+def seeded_world(cli_world, tmp_path):
     """A real KB and index holding `entry-1`; the CLI is pointed at it, nothing is mocked."""
-    return make_cli_world(tmp_path)
+    world = cli_world(kbs=[KBConfig(name="kb", path=tmp_path / "kb", kb_type="generic")])
+    seed_entry_world(world.config, world.db)
+    return world
 
 
 CLI_ACCEPTORS = {
@@ -180,11 +181,10 @@ CLI_ACCEPTORS = {
         pytest.param("json", marks=pytest.mark.control(reason="JSON already projected")),
     ],
 )
-def test_cli_acceptor_projects_in_every_format(command, fmt, console_width, cli_config):
+def test_cli_acceptor_projects_in_every_format(command, fmt, console_width, seeded_world):
     args = [*CLI_ACCEPTORS[command], "--fields", ",".join(FIELDS), "--format", fmt]
     console_width(200)
-    with cli_world(cli_config):
-        result = CliRunner().invoke(app, args)
+    result = seeded_world.cli(*args)
     assert result.exit_code == 0, result.exception or result.output
     out = result.stdout
     assert "excluded secret" not in out
@@ -204,12 +204,11 @@ def test_cli_acceptor_projects_in_every_format(command, fmt, console_width, cli_
 
 @pytest.mark.parametrize("command", CLI_ACCEPTORS)
 @pytest.mark.parametrize("fmt", ["json", "yaml"])
-def test_cli_acceptor_star_means_every_field(command, fmt, cli_config):
+def test_cli_acceptor_star_means_every_field(command, fmt, seeded_world):
     """`--fields '*'` is the whole record on every command that takes `--fields`, not
     the identity pair (the parser used to treat `*` as one unknown name)."""
     args = [*CLI_ACCEPTORS[command], "--fields", "*", "--format", fmt]
-    with cli_world(cli_config):
-        result = CliRunner().invoke(app, args)
+    result = seeded_world.cli(*args)
     assert result.exit_code == 0, result.exception or result.output
     data = json.loads(result.stdout) if fmt == "json" else yaml.safe_load(result.stdout)
     record = data.get("results", data.get("entries", [data]))[0]
@@ -220,22 +219,44 @@ def test_cli_acceptor_star_means_every_field(command, fmt, cli_config):
     assert ("body" in record) == (command != "search")
 
 
-def test_search_files_is_not_projected_and_says_so(tmp_path, console_width):
+@pytest.mark.parametrize("command", CLI_ACCEPTORS)
+def test_cli_acceptor_warns_about_a_name_nobody_carries(command, seeded_world):
+    """A typo or a case slip is skipped, not refused, and named on stderr (#2221).
+
+    The same lenient rule `search` had: the rows still come, projected, and the
+    caller is told which requested name no returned entry carries.
+    """
+    args = [*CLI_ACCEPTORS[command], "--fields", "title,Title", "--format", "json"]
+    result = seeded_world.cli(*args)
+    assert result.exit_code == 0, result.exception or result.output
+    assert "carries: Title" in result.stderr and "case-sensitive" in result.stderr
+    data = json.loads(result.stdout)
+    record = data.get("results", data.get("entries", [data]))[0]
+    assert "title" in record and "Title" not in record
+
+
+@pytest.mark.parametrize("command", CLI_ACCEPTORS)
+def test_cli_acceptor_does_not_warn_about_a_known_name_a_row_lacks(command, seeded_world):
+    """`rrf_score` is a known search-row column no entry carries: silent (#2221)."""
+    args = [*CLI_ACCEPTORS[command], "--fields", "title,rrf_score", "--format", "json"]
+    result = seeded_world.cli(*args)
+    assert result.exit_code == 0, result.exception or result.output
+    assert "warning" not in result.stderr.lower()
+    data = json.loads(result.stdout)
+    record = data.get("results", data.get("entries", [data]))[0]
+    assert "rrf_score" not in record  # absent keys are not invented
+
+
+def test_search_files_is_not_projected_and_says_so(tmp_path, console_width, cli_world):
     """`search --files` is the pre-index fallback. It prints its own Rich table
     (KB, Type, Title, ID) whatever `--format` and `--fields` say; it now tells the
     caller on stderr that `--fields` was not applied."""
     kb_path = tmp_path / "kb"
     kb_path.mkdir()
     (kb_path / "a.md").write_text("---\nid: a\ntitle: Needle\ntype: note\n---\nneedle body\n")
-    config = PyriteConfig(
-        knowledge_bases=[KBConfig(name="kb", path=kb_path, kb_type="generic")],
-        settings=Settings(index_path=tmp_path / "index.db"),
-    )
+    world = cli_world(kbs=[KBConfig(name="kb", path=kb_path, kb_type="generic")])
     console_width(100)
-    with cli_world(config):
-        result = CliRunner().invoke(
-            app, ["search", "needle", "--files", "--fields", "status", "--format", "csv"]
-        )
+    result = world.cli("search", "needle", "--files", "--fields", "status", "--format", "csv")
     assert result.exit_code == 0, result.exception or result.output
     assert "Needle" in result.stdout
     assert "status" not in result.stdout.lower()  # no projected column anywhere in the output
@@ -243,19 +264,15 @@ def test_search_files_is_not_projected_and_says_so(tmp_path, console_width):
     assert "(--files)" not in result.stderr
 
 
-def test_search_files_says_so_when_the_variable_is_what_was_ignored(tmp_path):
+def test_search_files_says_so_when_the_variable_is_what_was_ignored(tmp_path, cli_world):
     """`PYRITE_SEARCH_FIELDS` is ignored by file search as `--fields` is: the caller is told."""
     kb_path = tmp_path / "kb"
     kb_path.mkdir()
     (kb_path / "a.md").write_text("---\nid: a\ntitle: Needle\ntype: note\n---\nneedle body\n")
-    config = PyriteConfig(
-        knowledge_bases=[KBConfig(name="kb", path=kb_path, kb_type="generic")],
-        settings=Settings(index_path=tmp_path / "index.db"),
+    cli_world(kbs=[KBConfig(name="kb", path=kb_path, kb_type="generic")])
+    result = CliRunner().invoke(
+        app, ["search", "needle", "--files"], env={"PYRITE_SEARCH_FIELDS": "title"}
     )
-    with cli_world(config):
-        result = CliRunner().invoke(
-            app, ["search", "needle", "--files"], env={"PYRITE_SEARCH_FIELDS": "title"}
-        )
     assert result.exit_code == 0, result.exception or result.output
     assert "PYRITE_SEARCH_FIELDS is not applied by file search" in result.stderr
 
@@ -263,7 +280,7 @@ def test_search_files_says_so_when_the_variable_is_what_was_ignored(tmp_path):
 @pytest.mark.control(
     reason="the Rich fallback already existed; its setup now makes entry a view that overflows, since #922 refuses a non-SQLite file and #1260 repairs a broken table"
 )
-def test_the_rich_fallback_to_file_search_says_so_without_naming_files(tmp_path):
+def test_the_rich_fallback_to_file_search_says_so_without_naming_files(tmp_path, cli_world):
     """When the index search fails in Rich mode the command falls back to file search; a user
     who never passed `--files` must not be told about `--files`.
 
@@ -274,9 +291,11 @@ def test_the_rich_fallback_to_file_search_says_so_without_naming_files(tmp_path)
     them."""
     import sqlite3
 
-    config = make_cli_world(tmp_path)
+    world = cli_world(kbs=[KBConfig(name="kb", path=tmp_path / "kb", kb_type="generic")])
+    seed_entry_world(world.config, world.db)
     assert (tmp_path / "kb" / "notes" / "entry-1.md").exists()  # the fallback has a file to find
-    with sqlite3.connect(tmp_path / "index.db") as conn:
+    world.close()
+    with sqlite3.connect(world.config.settings.index_path) as conn:
         conn.executescript(
             """
             DROP TABLE entry;
@@ -289,10 +308,7 @@ def test_the_rich_fallback_to_file_search_says_so_without_naming_files(tmp_path)
             CREATE TRIGGER entry_au INSTEAD OF UPDATE ON entry BEGIN SELECT 1; END;
             """
         )
-    with cli_world(config):
-        result = CliRunner().invoke(
-            app, ["search", "excluded", "--fields", "status", "--format", "rich"]
-        )
+    result = world.cli("search", "excluded", "--fields", "status", "--format", "rich")
     assert result.exit_code == 0, result.exception or result.output
     assert "--fields is not applied by file search" in result.stderr
     assert "--files" not in result.stderr
@@ -454,28 +470,23 @@ def test_batch_fields_are_not_split_on_commas_in_the_json_body(rest_client):
 
 
 @pytest.fixture
-def task_world(tmp_path):
+def task_world(cli_world, tmp_path):
     """A real KB and index holding one open task, `task-1`, whose body is
     "excluded secret"."""
     from pyrite.services.kb_service import KBService
 
-    config = make_cli_world(tmp_path, entries=0)
-    db = PyriteDB(tmp_path / "index.db")
-    try:
-        KBService(config, db).create_entry(
-            "kb", "task-1", "T", "task", "excluded secret", metadata={"status": "open"}
-        )
-    finally:
-        db.close()
-    return config
+    world = cli_world(kbs=[KBConfig(name="kb", path=tmp_path / "kb", kb_type="generic")])
+    KBService(world.config, world.db).create_entry(
+        "kb", "task-1", "T", "task", "excluded secret", metadata={"status": "open"}
+    )
+    return world
 
 
 @pytest.mark.parametrize("fmt", ["json", "yaml", "rich"])
 def test_task_list_projects_in_every_format_it_has(fmt, console_width, task_world):
     console_width(200)
     args = ["task", "list", "-k", "kb", "--fields", ",".join(FIELDS), "--format", fmt]
-    with cli_world(task_world):
-        result = CliRunner().invoke(app, args)
+    result = task_world.cli(*args)
     assert result.exit_code == 0, result.exception or result.output
     out = result.stdout
     assert "excluded secret" not in out and "task-1" in out
@@ -491,11 +502,8 @@ def test_task_list_projects_in_every_format_it_has(fmt, console_width, task_worl
 @pytest.mark.control(reason="the task group never had csv or markdown; --fields changes nothing")
 @pytest.mark.parametrize("fmt", ["csv", "markdown"])
 def test_task_list_has_no_tabular_format(fmt, task_world):
-    with cli_world(task_world):
-        plain = CliRunner().invoke(app, ["task", "list", "-k", "kb", "--format", fmt])
-        fielded = CliRunner().invoke(
-            app, ["task", "list", "-k", "kb", "--fields", "status", "--format", fmt]
-        )
+    plain = task_world.cli("task", "list", "-k", "kb", "--format", fmt)
+    fielded = task_world.cli("task", "list", "-k", "kb", "--fields", "status", "--format", fmt)
     assert plain.exit_code == fielded.exit_code == 2
     assert "unknown format" in fielded.output
 
@@ -520,3 +528,61 @@ def test_get_tasks_projects_and_answers_json(task_rest_client, accept):
     )
     assert response.status_code == 200, response.text
     assert [list(t) for t in response.json()["tasks"]] == [["id", "kb_name", "status"]]
+
+
+#: The four commands #2221 taught to warn about an unknown `--fields` name.
+#: `search` has its own `asked` guard (and a default field list), so it is not
+#: in this list; its rule is pinned by `tests/test_search_contract.py`.
+WARNED_CLI_ACCEPTORS = ("recent", "list-entries", "batch-read", "get")
+
+
+@pytest.mark.control(
+    reason="the '*' guard is already on dev; this pins it and fails when the guard is removed"
+)
+@pytest.mark.parametrize("command", WARNED_CLI_ACCEPTORS)
+@pytest.mark.parametrize("fields", ["*", "*,title", ""])
+def test_cli_acceptor_is_silent_without_a_projection(command, fields, seeded_world):
+    """`*` and an empty value mean every field, so no name can be missing (#2262).
+
+    The guard for `*` is `parse_cli_fields`: `*` anywhere in the list is "no
+    projection" (`None`). Without it `--fields '*'` became a projection of the
+    literal name `*`, which no row carries, so every caller who asked for every
+    field was warned about the one value that asks for everything.
+
+    The `""` cell is a regression pin for a different guard: `parse_fields_param`
+    already returns `None` for an empty value, before `parse_cli_fields` checks
+    for `*`.
+    """
+    args = [*CLI_ACCEPTORS[command], "--fields", fields, "--format", "json"]
+    result = seeded_world.cli(*args)
+    assert result.exit_code == 0, result.exception or result.output
+    assert "warning" not in result.stderr.lower()
+    data = json.loads(result.stdout)
+    record = data.get("results", data.get("entries", [data]))[0]
+    # The whole record, not the identity pair: `*` is not a projection.
+    assert {"entry_type", "indexed_at", "metadata"} <= set(record), sorted(record)
+
+
+@pytest.mark.control(
+    reason="the empty-page guards are already on dev; this pins them and fails when a guard is removed"
+)
+@pytest.mark.parametrize("command", ["recent", "list-entries", "batch-read"])
+def test_cli_acceptor_is_silent_about_an_unknown_name_with_no_rows(command, cli_world, tmp_path):
+    """No rows means no name can be missing; warning there is a guess (#2262).
+
+    `list-entries --fields nope` on an empty KB has nothing to check the name
+    against, and neither does a `batch-read` whose entries do not exist. The
+    guard is the `if entries else []` at each call site: without it
+    `unmatched_fields` sees an empty page, `any(...)` is `False`, and every
+    unknown name is reported as missing even though nothing was read.
+
+    `get` is not here: a missing entry exits NOT_FOUND before the projection
+    block, so its empty-page guard cannot be reached by this test.
+    """
+    world = cli_world(kbs=[KBConfig(name="kb", path=tmp_path / "kb", kb_type="generic")])
+    args = [*CLI_ACCEPTORS[command], "--fields", "nope", "--format", "json"]
+    result = world.cli(*args)
+    # `batch-read` still exits 1 for a missing entry; the warning is what this
+    # pins, and an empty page must not produce one.
+    assert result.exit_code == (0 if command in {"recent", "list-entries"} else 1)
+    assert "warning" not in result.stderr.lower()

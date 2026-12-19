@@ -79,3 +79,39 @@ def test_agentic_development_tutorial_install_tag_is_the_declared_version():
     assert _no_clone_line("software-kb", version) in tutorial
     tags = re.findall(r"pyrite@v([0-9][^\s\"'#]*)", tutorial)
     assert tags and set(tags) == {version}, tags
+    clone_tags = re.findall(
+        r"github\.com/pyrite-wiki/pyrite(?:\.git)?\s+--branch\s+v([0-9][^\s\"'#]*)",
+        tutorial,
+    )
+    assert clone_tags and set(clone_tags) == {version}, clone_tags
+
+
+def test_developer_skills_pin_the_declared_version_with_absolute_links():
+    """#2370: copied skills live outside the Pyrite repo, so every link and tag pin
+    uses an absolute GitHub URL or pip install line pinned to pyproject's version."""
+    version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
+    skills_dir = REPO / "extensions" / "software-kb" / "skills"
+    for skill in ("project-memory-bootstrap", "session-start", "session-wrap"):
+        text = (skills_dir / skill / "SKILL.md").read_text(encoding="utf-8")
+        assert "](../" not in text, f"{skill}/SKILL.md still contains a relative ../ link"
+        install_tags = re.findall(
+            r"git\+https://github\.com/pyrite-wiki/pyrite@v([0-9][^\s\"'#]*)", text
+        )
+        blob_tags = re.findall(
+            r"https://github\.com/pyrite-wiki/pyrite/blob/v([0-9][^\s\"'#/]*)/", text
+        )
+        all_tags = install_tags + blob_tags
+        assert all_tags, f"{skill}/SKILL.md has no pinned v<version> URL or install line"
+        assert set(all_tags) == {version}, (
+            f"{skill}/SKILL.md pins v{sorted(set(all_tags))}, pyproject declares {version}"
+        )
+
+
+def test_a_wiki_in_20_minutes_tutorial_install_tag_is_the_declared_version():
+    """#1666: the flagship page installs from the README's tag line, no clone."""
+    version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
+    tutorial = (REPO / "docs" / "tutorials" / "a-wiki-in-20-minutes.md").read_text()
+    line = f'pip install "pyrite[cli] @ git+https://github.com/pyrite-wiki/pyrite@v{version}"'
+    assert line in tutorial
+    tags = re.findall(r"pyrite@v([0-9][^\s\"'#]*)", tutorial)
+    assert tags and set(tags) == {version}, tags

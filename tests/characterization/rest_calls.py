@@ -718,6 +718,7 @@ _register(
 # itself does not change with `kb`.
 # ---------------------------------------------------------------------------
 _register("GET", "/api/stats", lambda w, kb, ck: {"url": "/api/stats"})
+_register("GET", "/api/index/embed-status", lambda w, kb, ck: {"url": "/api/index/embed-status"})
 
 # ---------------------------------------------------------------------------
 # Repos: the KB is inside a repository record this world never registers.

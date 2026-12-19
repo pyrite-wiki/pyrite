@@ -1,5 +1,7 @@
 # White-labeling a Pyrite deployment
 
+> **Experimental:** the web UI and `pyrite serve` are experimental in 0.27.
+
 Pyrite ships as "Pyrite" out of the box, but an operator running a
 branded instance (for example, a hostname like `investigate.transparencycascade.org`) can
 re-skin the UI and rendered output under a custom identity. This is
@@ -26,7 +28,7 @@ the web UI footer and in KB export trailers.
    ```
 
 3. The web UI, KB README footer, and MCP
-   research-topic system prompt all render under the new identity.
+   `research_topic` prompt message all render under the new identity.
 
 Unsetting `PYRITE_BRANDING_DIR` restores defaults — no code changes
 needed.
@@ -40,10 +42,10 @@ production-ready example with real assets and an annotated
 ```
 branding/
 ├── branding.yaml          # canonical config (required to brand)
-├── logo.png               # square icon (sidebar, favicon source)
-├── wordmark.png           # horizontal wordmark (login / home)
-├── favicon.ico            # optional; derived from logo if absent
-├── apple-touch-icon.png   # optional; 180×180
+├── logo.png               # square icon (sidebar and home page)
+├── wordmark.png           # horizontal wordmark (login and register)
+├── favicon.ico            # optional; serialized as favicon_url when set (no fallback from logo; not yet wired in web UI)
+├── apple-touch-icon.png   # optional; reserved (parsed-only; omitted from /config/branding and not wired in web UI)
 └── og-image.png           # optional; 1200×630 social-share card
 ```
 
@@ -53,38 +55,48 @@ rendering of the brand name.
 
 ## `branding.yaml` fields
 
-| Field | Purpose |
-|-------|---------|
-| `name` | Display name. Replaces "Pyrite" in the sidebar, page titles, login/register headings, the entry pages' JSON-LD publisher, KB export footer. |
-| `tagline` | Optional subtitle. Surfaced on the landing page. |
-| `primary_color` | Hex color. Drives the `--brand-primary` CSS custom property used for accent coloring. |
-| `site_url` | Canonical URL for `<meta>` / `og:url`. An absolute `http(s)` URL or empty. |
-| `support_url` | Optional support/contact URL shown in the UI. An absolute `http(s)` URL, a `mailto:` URI, or empty. |
-| `footer_credit_url` | Where the "Powered by Pyrite" footer link points. An absolute `http(s)` URL or empty. Default: `https://pyrite.wiki`. |
-| `logo` | Filename of the square icon (relative to the branding folder). |
-| `wordmark` | Filename of the horizontal wordmark. |
-| `favicon` | Filename of the browser-tab favicon. |
-| `apple_touch_icon` | Filename of the iOS home-screen icon. |
-| `invert_on_dark` | When `true`, the UI applies `filter: invert(1)` to logo/wordmark on dark theme. Ship a single black-on-transparent asset and let CSS invert it for dark mode. |
-| `meta.description` | Page-level meta description. |
-| `meta.og_image_path` | Filename of the social-share card. |
-| `mcp.agent_prompt_brand` | Brand name injected into MCP research-topic system prompts. Defaults to `name`. The MCP protocol handshake itself still announces Pyrite. |
+Fields below are marked by their current wiring status:
 
-### Theme variants (optional)
+- **Wired**: serialized by `/config/branding` (or read on the server for `mcp.agent_prompt_brand`) and rendered/applied today.
+- **Serialized only**: parsed, validated, and returned by `/config/branding` (and stored on `brandStore`), but not yet rendered by any component under `web/src/`.
+- **Parsed-only (reserved)**: parsed and validated as a string in `branding.yaml`, omitted from `/config/branding`, and not yet read or rendered by `web/src/`.
 
-If CSS inversion doesn't give you the color you need — e.g. a brand
-that enforces specific hex values that aren't pure black or white —
-ship explicit light/dark variants:
+| Field | Status | Purpose |
+|-------|--------|---------|
+| `name` | Wired | Display name. Replaces "Pyrite" in the sidebar, page titles, home/login/register headings, entry pages' JSON-LD publisher, and KB export footer. |
+| `tagline` | Serialized only | Optional subtitle. Returned by `/config/branding` in `brandStore.tagline`, but not yet rendered in `web/src/` (the landing page currently shows static copy). |
+| `primary_color` | Wired | Hex color. Drives the `--brand-primary` CSS custom property used for accent coloring (such as login/register fallback headings). |
+| `site_url` | Wired | Canonical URL for `<meta property="og:url">` and `<link rel="canonical">` on the home page and entry pages. An absolute `http(s)` URL or empty. |
+| `support_url` | Serialized only | Optional support/contact URL. Validated (`http(s)` URL, `mailto:` URI, or empty) and returned by `/config/branding` in `brandStore.support_url`, but not yet rendered in `web/src/`. |
+| `footer_credit_url` | Wired | Where the "Powered by Pyrite" footer link points. An absolute `http(s)` URL or empty. Default: `https://pyrite.wiki`. |
+| `logo` | Wired | Filename of the square icon (relative to the branding folder). Serialized as `logo_url` and rendered in the sidebar and home page hero. |
+| `wordmark` | Wired | Filename of the horizontal wordmark (relative to the branding folder). Serialized as `wordmark_url` and rendered on the login and register pages. |
+| `favicon` | Serialized only | Filename of the browser-tab favicon (relative to the branding folder). Serialized as `favicon_url` when set (`null` when unset; not derived from `logo`), but no component under `web/src/` binds `brandStore.favicon_url` yet. |
+| `apple_touch_icon` | Parsed-only (reserved) | Filename of the iOS home-screen icon. Validated as a string in `branding.yaml`, but omitted from `/config/branding` and not wired in `web/src/`. |
+| `logo_light`, `logo_dark`, `wordmark_light`, `wordmark_dark` | Parsed-only (reserved) | Theme-specific logo/wordmark filenames. Validated as strings in `branding.yaml`, but omitted from `/config/branding` and not wired in `web/src/`. |
+| `invert_on_dark` | Wired | When `true`, the UI applies `filter: invert(1)` to `logo_url` and `wordmark_url` on dark theme. Ship a single black-on-transparent asset and let CSS invert it for dark mode. |
+| `meta.description` | Wired | Page-level meta description (`description`, `og:description`, and `twitter:description` on the home page). |
+| `meta.og_image_path` | Wired | Filename of the social-share card. Serialized as `og_image_url` and rendered in `og:image` on the home page and entry pages. |
+| `mcp.agent_prompt_brand` | Wired (backend MCP) | Brand name injected into the MCP `research_topic` prompt's `user` message (not exposed on `/config/branding`). Defaults to `name`. The MCP protocol handshake server name stays `pyrite-{tier}`. |
+
+### Theme variants (reserved)
+
+`branding.yaml` parses and validates explicit light/dark asset variant fields,
+but they are **parsed-only / reserved** today:
 
 ```yaml
 logo_light: "logo-black.png"
 logo_dark: "logo-white.png"
 wordmark_light: "wordmark-black.png"
 wordmark_dark: "wordmark-white.png"
-invert_on_dark: false  # disable CSS inversion when variants are set
+invert_on_dark: false
 ```
 
-The frontend picks the variant matching the active theme.
+`/config/branding` (`BrandingConfig.to_public_dict()`) does not serialize
+`logo_light`, `logo_dark`, `wordmark_light`, or `wordmark_dark`, and the web UI
+only reads `logo_url` and `wordmark_url`. Until theme variants are wired in a
+future release, use `logo` / `wordmark` with `invert_on_dark: true` when dark
+mode inversion is needed.
 
 ## What gets branded
 
@@ -94,10 +106,10 @@ The frontend picks the variant matching the active theme.
 | Browser tab title | Yes — updated on hydration (brief "Pyrite" flash before) |
 | Entry page `<title>`, og tags and JSON-LD publisher (the web app) | Yes |
 | KB export (README) footer | Yes — "Generated by {brand} (powered by Pyrite) on DATE" |
-| MCP `research_topic` system prompt | Yes — "access to {brand} knowledge bases (powered by Pyrite)" |
+| MCP `research_topic` prompt (`user` message) | Yes: "access to {brand} knowledge bases (powered by Pyrite)" |
 | `<footer>Powered by Pyrite</footer>` | **Always visible** — cannot be disabled |
 | HTTP User-Agents (clipper, URL checker) | **Stays `Pyrite-*`** — honest on-the-wire identity |
-| MCP protocol handshake software name | **Stays `Pyrite`** — machine identity |
+| MCP protocol handshake server name | **Stays `pyrite-{tier}`** (machine identity) |
 | CLI (`pyrite …`), Python package name, log prefixes | **Unchanged** |
 
 ## Operational notes

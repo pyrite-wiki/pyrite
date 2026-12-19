@@ -12,6 +12,7 @@ from pathlib import Path
 from ..config import KBConfig, PyriteConfig, check_config_save, save_config
 from ..exceptions import RefusedValueError
 from ..storage.database import PyriteDB
+from ..utils.kb_files import kb_path_for_caller, placed
 from .credential_events import announce_kb_policy_change
 from .kb_names import PLAIN_KB_NAME_RULE, is_plain_kb_name, kb_name_in_use
 
@@ -161,16 +162,16 @@ class EphemeralKBService:
             if not kb.ephemeral:
                 continue
             expires_at = (kb.created_at_ts + kb.ttl) if kb.created_at_ts and kb.ttl else None
-            result.append(
-                {
-                    "name": kb.name,
-                    "path": str(kb.path),
-                    "created_at": kb.created_at_ts,
-                    "ttl": kb.ttl,
-                    "expires_at": expires_at,
-                    "expired": expires_at is not None and now > expires_at,
-                }
-            )
+            row = {
+                "name": kb.name,
+                # The KB's root: the local process's to see (placed below).
+                "path": None,
+                "created_at": kb.created_at_ts,
+                "ttl": kb.ttl,
+                "expires_at": expires_at,
+                "expired": expires_at is not None and now > expires_at,
+            }
+            result.append(placed(row, "path", kb_path_for_caller(kb.path)))
         return result
 
     def _remove(self, kb: KBConfig) -> None:
