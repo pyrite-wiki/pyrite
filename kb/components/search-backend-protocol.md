@@ -48,7 +48,7 @@ The pluggable index-layer abstraction. Covers entry CRUD, full-text search, sema
 ## Consumers
 
 - `PyriteDB` (`pyrite/storage/database.py`) — delegates all index reads/writes through this protocol
-- Embedding services — call `upsert_entry` to persist generated vectors
+- Embedding services — call `upsert_embedding` to persist generated vectors
 
 ## Related
 
