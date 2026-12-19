@@ -14,6 +14,7 @@ guides solve a task; references describe contracts; explanations describe why.
 
 ## Organize work
 
+- [`kb.yaml` reference](kb-yaml.md) — reference: which keys can a `kb.yaml` declare?
 - [Tasks](tasks.md) — create, claim, checkpoint and split work.
 - [Run a research queue in a loop](research-queue-loop.md) — how-to: how do I run research workers in a bounded, stoppable loop?
 - [Links](links.md) — connect entries, inspect backlinks and repair broken targets.
