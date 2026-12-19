@@ -682,6 +682,55 @@ class TestKbCommit:
         assert out.returncode == 0, out.stdout + out.stderr
 
 
+class TestKbMeta:
+    """`kb meta move` / `inline` (#2571): a value left where it was makes the
+    run partial (3); none converted and one left is 1."""
+
+    ENTRY = (
+        "---\nid: survey\ntype: source_note\ntitle: Survey\nsources:\n"
+        "  - url: https://example.org/a\n    verified: true\n"
+        "  - quote: no key\n    verified: false\n---\nBody.\n"
+    )
+
+    def _kb(self, cli, entry: str = ENTRY):
+        (cli.kb / "kb.yaml").write_text(
+            "name: demo\ntypes:\n  source_note:\n    meta_fields:\n      - sources[].verified\n"
+        )
+        (cli.kb / "survey.md").write_text(entry)
+        cli.pyrite("index", "sync", "-k", "demo", "--no-embed")
+
+    def test_a_move_that_skips_an_item_exits_partial(self, cli):
+        self._kb(cli)
+        out = cli.pyrite("kb", "meta", "move", "-k", "demo", "--no-commit")
+        assert out.returncode == PARTIAL, out.stdout + out.stderr
+        assert json.loads(out.stdout)["skipped"][0]["reason"] == "no_key"
+
+    def test_a_move_that_only_skips_exits_one(self, cli):
+        self._kb(
+            cli, self.ENTRY.replace("  - url: https://example.org/a\n    verified: true\n", "")
+        )
+        out = cli.pyrite("kb", "meta", "move", "-k", "demo", "--no-commit")
+        assert out.returncode == REFUSED, out.stdout + out.stderr
+
+    def test_an_inline_that_leaves_a_stale_record_exits_partial(self, cli):
+        two = self.ENTRY.replace("  - quote: no key\n", "  - url: https://example.org/b\n")
+        self._kb(cli, two)
+        assert cli.pyrite("kb", "meta", "move", "-k", "demo", "--no-commit").returncode == 0
+        moved = (cli.kb / "survey.md").read_text()
+        (cli.kb / "survey.md").write_text(
+            moved.replace("https://example.org/a", "https://example.org/a\n    title: edited")
+        )
+        out = cli.pyrite("kb", "meta", "inline", "-k", "demo", "--no-commit")
+        assert out.returncode == PARTIAL, out.stdout + out.stderr
+        assert len(json.loads(out.stdout)["stale"]) == 1
+
+    @pytest.mark.control(reason="control: a move that converts everything selected exits 0")
+    def test_a_whole_move_exits_zero(self, cli):
+        self._kb(cli, self.ENTRY.replace("  - quote: no key\n    verified: false\n", ""))
+        out = cli.pyrite("kb", "meta", "move", "-k", "demo", "--no-commit")
+        assert out.returncode == 0, out.stdout + out.stderr
+
+
 class TestTasks:
     def test_a_lost_claim_exits_one_in_json_as_in_rich(self, cli):
         cli.pyrite("task", "create", "T1", "-k", "demo")
@@ -982,6 +1031,8 @@ GUARDED = {
     "pyrite investigation ftm-import": "TestJournalismAndSoftwareResults",
     "pyrite investigation network": "TestJournalismAndSoftwareResults",
     "pyrite kb commit": "TestKbCommit",
+    "pyrite kb meta inline": "TestKbMeta",
+    "pyrite kb meta move": "TestKbMeta",
     "pyrite link": "TestLinkBidi",
     "pyrite links bulk-create": "TestImportAndBulkLinks",
     "pyrite repo sync": "TestRepoSync",
