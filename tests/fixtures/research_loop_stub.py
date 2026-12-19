@@ -21,14 +21,18 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import functools
+import importlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import traceback
 
 REPO = Path(__file__).resolve().parents[2]
 WORKER_SKILL = REPO / ".claude" / "skills" / "kb-research-worker" / "SKILL.md"
@@ -66,29 +70,98 @@ def _worker_tick_lines() -> list[str]:
     return lines
 
 
-def _run_pyrite(args: list[str]) -> subprocess.CompletedProcess[str]:
-    """Run one `pyrite ...` command line inside this stub process.
+#: Seconds one forked `pyrite` command may run before SIGALRM ends it.
+COMMAND_DEADLINE = 120
 
-    In-process, not `subprocess.run(["pyrite", ...])`: a cold `pyrite` start
-    costs about 0.9 CPU-seconds (imports and YAML parsing), and the 3-tick
-    smoke runs about 90 of them, so its wall time scaled with whatever else
-    the CI shard was running and crossed the 120 s ceiling (#2605). One
-    interpreter per stub process pays that cost once. The workers are still
-    separate processes running at the same time, and loop.sh still calls the
-    real `pyrite` on PATH, so the wiring and the concurrent claims under test
-    are unchanged.
+#: Modules every stub command imports lazily (measured for #2605): the
+#: storage stack and the services the CLI context opens.
+_COMMAND_MODULES = (
+    "pyrite.storage.database",
+    "pyrite.services.kb_service",
+    "pyrite.services.kb_registry_service",
+    "pyrite.services.task_service",
+)
+
+
+@functools.cache
+def _preimport_command_modules() -> None:
+    """Import, once, the modules each command would import for itself.
+
+    Imports only: no command code runs here, so a forked child starts as a
+    fresh `pyrite` process would after its imports. (Importing `pyrite.cli`
+    already discovers the plugins, in the stub as in the real entry point.)
+    Each plugin's entry-point module and its `cli` submodule are imported by
+    name.
+    """
+    from importlib.metadata import entry_points
+
+    from pyrite.plugins.registry import PluginRegistry
+
+    names = list(_COMMAND_MODULES)
+    for ep in entry_points(group=PluginRegistry.ENTRY_POINT_GROUP):
+        package = ep.module.split(".", 1)[0]
+        names += [ep.module, f"{package}.cli"]
+    for name in names:
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            pass  # a module this install lacks is imported by no command either
+
+
+def _run_pyrite(args: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run one `pyrite ...` command line in its own process, forked, not exec'd.
+
+    A cold `pyrite` process spends about 0.9 CPU-seconds before and around
+    its work, most of it importing. The 3-tick smoke runs about 90 of these
+    commands, so its wall time scaled with the CI shard's load and crossed
+    the 120 s ceiling (#2605). This stub imports `pyrite.cli` once, then
+    forks a child per command that runs the real entry point
+    (`pyrite.cli:main`) and exits. Each command still gets a fresh process
+    with no state left by the one before, as an agent's shell gives it: one
+    in-process attempt shared caches between commands and failed on CI.
+    The stub is single-threaded when it forks; the conductor's worker
+    threads have been joined by then.
     """
     if not args or args[0] != "pyrite":
         raise ValueError(f"stub runs only pyrite commands, got {args!r}")
-    from typer.testing import CliRunner
+    import pyrite.cli
 
-    from pyrite.cli import app
-
-    result = CliRunner().invoke(app, args[1:])
-    stderr = result.stderr
-    if result.exception is not None and not isinstance(result.exception, SystemExit):
-        stderr += f"\n{type(result.exception).__name__}: {result.exception}"
-    return subprocess.CompletedProcess(args, result.exit_code, result.stdout, stderr)
+    _preimport_command_modules()
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        pid = os.fork()
+        if pid == 0:  # the child: run the command, never return
+            code = 1
+            try:
+                signal.alarm(COMMAND_DEADLINE)
+                os.dup2(out.fileno(), 1)
+                os.dup2(err.fileno(), 2)
+                sys.argv = ["pyrite", *args[1:]]
+                pyrite.cli.main()
+                code = 0
+            except SystemExit as exc:
+                if exc.code is None:
+                    code = 0
+                elif isinstance(exc.code, int):
+                    code = exc.code
+                else:
+                    print(exc.code, file=sys.stderr)
+            except BaseException:  # noqa: BLE001 - reported on stderr, exits 1
+                traceback.print_exc()
+            finally:
+                sys.stdout.flush()
+                sys.stderr.flush()
+                os._exit(code)
+        _, wait_status = os.waitpid(pid, 0)
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(
+            args,
+            os.waitstatus_to_exitcode(wait_status),
+            out.read().decode("utf-8", "replace"),
+            err.read().decode("utf-8", "replace"),
+        )
 
 
 def run_worker(queue: str, kb: str, ticket_id: str, agent_name: str) -> int:
@@ -240,7 +313,11 @@ def run_conductor(prompt: str, extra_args: list[str]) -> int:
         ]
     )
     if listed.returncode != 0:
-        print(f"stub-conductor: task list failed: {listed.stderr}", file=sys.stderr)
+        print(
+            f"stub-conductor: task list failed ({listed.returncode}): "
+            f"{listed.stdout}\n{listed.stderr}",
+            file=sys.stderr,
+        )
         return listed.returncode
 
     tasks = json.loads(listed.stdout).get("tasks", [])
@@ -289,7 +366,10 @@ def run_conductor(prompt: str, extra_args: list[str]) -> int:
 
     sync = _run_pyrite(["pyrite", "index", "sync", "-k", kb, "--no-embed"])
     if sync.returncode != 0:
-        print(f"stub-conductor: index sync failed: {sync.stderr}", file=sys.stderr)
+        print(
+            f"stub-conductor: index sync failed ({sync.returncode}): {sync.stdout}\n{sync.stderr}",
+            file=sys.stderr,
+        )
         return sync.returncode
 
     qa = _run_pyrite(["pyrite", "qa", "validate", kb, "--severity", "error"])
