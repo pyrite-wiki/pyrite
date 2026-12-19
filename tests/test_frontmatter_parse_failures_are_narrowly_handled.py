@@ -39,7 +39,9 @@ def test_explicit_entry_id_does_not_swallow_unexpected_errors(monkeypatch):
 
 
 @pytest.mark.parametrize("index", range(len(BAD_ID_FRONTMATTER) + 1))
-def test_file_value_returns_none_for_frontmatter_parse_failures(tmp_path: Path, index: int, monkeypatch):
+def test_file_value_returns_none_for_frontmatter_parse_failures(
+    tmp_path: Path, index: int, monkeypatch
+):
     kb_path = tmp_path / "kb"
     kb_path.mkdir()
     config = PyriteConfig(
