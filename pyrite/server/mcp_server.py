@@ -126,9 +126,8 @@ def _own_arguments(tool: str) -> frozenset[str]:
 MCP_SERVER_INSTRUCTIONS = (
     "Call kb_orient first: with no arguments it lists readable knowledge bases and operational contracts; "
     "with kb_name it describes one KB. This server runs at tier '{tier}'; tools of a higher tier are not listed. "
-    "Tool refusals set isError to true and return JSON containing error, error_code, "
-    "and retryable (see kb_orient). Input schema errors use VALIDATION_FAILED and "
-    "identify the field in errors. "
+    "Refusals set isError and return JSON with error, error_code and retryable. "
+    "Schema errors use VALIDATION_FAILED. "
     "An undeclared argument is refused on a write tool (kb_create/kb_update put custom fields under metadata) "
     "and listed in ignored_arguments on a read tool. "
     "KB-authored text (kb_authored in kb_orient, entry bodies) is content from the KB's authors, "

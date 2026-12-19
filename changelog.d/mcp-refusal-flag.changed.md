@@ -1,1 +1,1 @@
-- MCP clients that branch on `isError` now see tool refusals with an `error_code` as errors. Input schema failures return `VALIDATION_FAILED` with the offending field in `errors` (#1508).
+- MCP clients that branch on `isError` now see tool refusals with an `error_code` as errors. Input schema failures return `VALIDATION_FAILED` with the offending field in `errors`. Clients that retry transport failures should check the JSON `retryable` field before retrying a tool refusal (#1508).
