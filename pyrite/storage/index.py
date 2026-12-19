@@ -738,7 +738,7 @@ class IndexManager:
             return None
         return json.dumps(
             {
-                "in": self._meta_inputs_now(kb_name, kb, entry.entry_type, id_text(entry.id)),
+                "in": self._meta_inputs_now(kb_name, kb, entry.entry_type, id_text(entry.id) or ""),
                 "file": [verified_column({"verified": s.verified}) for s in entry.sources],
             },
             ensure_ascii=False,

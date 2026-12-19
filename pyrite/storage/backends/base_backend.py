@@ -471,7 +471,7 @@ class BaseBackend(ABC):
             existing.content_hash = entry_data.get("content_hash")
             existing.file_mtime_ns = entry_data.get("file_mtime_ns")
             existing.file_size = entry_data.get("file_size")
-            existing.meta_state = entry_data.get("meta_state")
+            existing.meta_state = entry_data.get("meta_state")  # type: ignore[assignment]
             existing.date = entry_data.get("date")
             existing.importance = entry_data.get("importance")
             existing.status = entry_data.get("status")
@@ -778,7 +778,7 @@ class BaseBackend(ABC):
         for entry_id, kb_name in ids:
             by_kb.setdefault(kb_name, set()).add(entry_id)
         for kb_name, entry_ids in by_kb.items():
-            rows = (
+            rows: list[Any] = (
                 self._session.query(Entry.id, Entry.meta_state)
                 .filter(
                     Entry.kb_name == kb_name,
