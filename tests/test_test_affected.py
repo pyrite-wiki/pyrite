@@ -915,6 +915,8 @@ class TestThisRepository:
     CORE = {
         # storage
         "tests/test_storage.py",
+        "tests/test_storage_health_fields.py",
+        "tests/test_storage_health_types.py",
         "tests/test_entry_lifecycle.py",
         # the KB service
         "tests/test_services.py::TestKBService",
