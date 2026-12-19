@@ -169,6 +169,18 @@ def ledger_key(entry_id: str) -> str:
     return ledger_name(entry_id).casefold()
 
 
+def sharing_ids(entry_id: str, candidates: Iterable[str]) -> list[str]:
+    """The ids among ``candidates``, other than ``entry_id``, whose ledger
+    name folds equal to ``entry_id``'s, sorted: who shares its ledger by case
+    (ADR-0055 3.2). The one filter: the read (:func:`read_kb_meta`), the
+    index's stamp (:func:`meta_inputs`), a pass's :class:`LiveIds` and the
+    writer (``storage.meta_append``) all ask it, so a candidate list that
+    holds the entry itself, or ids that only fold alike by ``lower()``,
+    gives every one of them the same answer."""
+    key = ledger_key(entry_id)
+    return sorted({other for other in candidates if other != entry_id and ledger_key(other) == key})
+
+
 class LiveIds:
     """One index pass's live ids, by ledger key: who shares a ledger by case.
 
@@ -184,9 +196,7 @@ class LiveIds:
 
     def sharing(self, entry_id: str) -> list[str]:
         """The other live ids whose ledger name folds equal to ``entry_id``'s."""
-        return sorted(
-            {other for other in self._by_key.get(ledger_key(entry_id), ()) if other != entry_id}
-        )
+        return sharing_ids(entry_id, self._by_key.get(ledger_key(entry_id), ()))
 
 
 # --- the lines ----------------------------------------------------------------------
@@ -688,30 +698,45 @@ def ledger_state(kb_root: Path, name: str) -> str:
     """What the ledger ``name`` is on disk, as a short text that changes when
     its file does: ``absent`` (no file of that exact name, on every disk
     alike: :func:`named_exactly`), or its stat (mtime, size, inode, links, and
-    whether the name is a link). A stat, never a read: the index compares it
-    with the one it stored to know whether a row's meta must be derived again
+    whether the name is a link), its mode and ctime (a ``chmod`` that makes it
+    unreadable, or readable again, moves only those), and whether ``.kb`` or
+    ``.kb/meta`` is a link (a directory moved out of the KB and linked back
+    keeps every inode and mtime, and the read refuses it; #2571, #2620's last
+    read, nit 2). A stat, never a read: the index compares it with the one it
+    stored to know whether a row's meta must be derived again
     (``IndexManager``, #2569), as it compares an entry file's stat."""
-    path = ledger_dir(kb_root) / name
+    directory = ledger_dir(kb_root)
+    path = directory / name
     try:
         st = os.stat(path)
         link = os.path.islink(path)
+        dir_links = 2 * int(os.path.islink(directory.parent)) + int(os.path.islink(directory))
     except OSError:
         return "absent"
     if not named_exactly(kb_root, name):
         return "absent"
-    return f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_nlink}:{int(link)}"
+    return (
+        f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_nlink}:{int(link)}"
+        f":{st.st_mode:o}:{st.st_ctime_ns}:{dir_links}"
+    )
 
 
-def meta_inputs(kb_root: Path, kb_schema: Any, entry_id: str, sharing: Iterable[str]) -> str:
+def meta_inputs(kb_root: Path, kb_schema: Any, entry_id: str, candidates: Iterable[str]) -> str:
     """Everything outside the entry's own file that its rebuilt meta, and so
     the index's meta-derived columns, are computed from: whether the layout
     version is one this Pyrite reads, the live ids that share its ledger by
     case, and its ledger's stat (:func:`ledger_state`). Equal texts mean an
     unchanged entry file rebuilds to the same meta. ``kb_schema`` is a schema
-    that opted the entry's type in (the caller checks)."""
+    that opted the entry's type in (the caller checks).
+
+    ``candidates`` are ids that may share the ledger (a pass's
+    :class:`LiveIds`, or the index's ``entry_ids_folding_like``, which holds
+    the entry itself); they are filtered here by :func:`sharing_ids`, the
+    read's own filter, so the index pass and a service write store the same
+    text for the same inputs (#2571, #2620's last read, nit 1)."""
     if not meta_format_known(kb_schema):
         return "v1|format:unknown"
-    others = sorted(sharing)
+    others = sharing_ids(entry_id, candidates)
     if others:
         return "v1|shared:" + json.dumps(others, ensure_ascii=False)
     return "v1|ledger:" + ledger_state(kb_root, ledger_name(entry_id))
@@ -881,12 +906,7 @@ def read_kb_meta(
             reason="unknown_meta_format_version",
             meta_format_version=kb_schema.meta_format_version,
         )
-    key = ledger_key(entry.id)
-    sharing = sorted(
-        other
-        for other in ids_folding_like(entry.id)
-        if other != entry.id and ledger_key(other) == key
-    )
+    sharing = sharing_ids(entry.id, ids_folding_like(entry.id))
     if sharing:
         return empty(reason="shared_by_case", **{"with": sharing})
     # Looked up by its name, never by listing `.kb/meta/` on every read. A
