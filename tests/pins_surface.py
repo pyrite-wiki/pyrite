@@ -214,6 +214,7 @@ SOURCE_READING = PinKind(
         "tests/test_doc_white_labeling.py",
         "tests/test_doc_wiki_in_20_minutes_tutorial.py",
         "tests/test_docs_index.py",
+        "tests/test_docs_reference_drift.py",
         "tests/test_frontmatter_splitter.py",
         "tests/test_http_clients_borrow_nothing.py",
         "tests/test_import_cycles.py",

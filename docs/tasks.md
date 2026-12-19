@@ -308,8 +308,11 @@ pyrite task get publish-guide -k test-kb
 
 ## Dependencies and MCP equivalents
 
-Dependency traversal is exposed by MCP; the CLI get result also includes the
-task's dependency IDs. Use full KB names for tool arguments.
+Transitive dependency traversal (`task_blocked_by`, `task_critical_path`) and
+full hierarchy traversal (`task_ancestors`, `task_subtree`) are exposed by MCP.
+The CLI `task get` result returns only the task's immediate `parent`, direct
+`children`, and `dependencies` IDs; full multi-hop traversal from the CLI
+requires repeated `task get` calls. Use full KB names for tool arguments.
 
 | Job | CLI subcommand | MCP tool | Tier |
 |---|---|---|---|
@@ -327,6 +330,8 @@ task's dependency IDs. Use full KB names for tool arguments.
 | Split | task decompose | task_decompose | write |
 | Blocking dependencies | get result | task_blocked_by | read |
 | Critical path | get result | task_critical_path | read |
+| Parent chain (ancestors) | none (MCP only; `task get` has immediate `parent`, repeat for chain) | task_ancestors | read |
+| Descendant subtree | none (MCP only; `task get` has direct `children`, repeat for subtree) | task_subtree | read |
 
 For the model behind these operations, see
 [work coordination](../kb/maps/work-coordination-and-agent-teams.md).
