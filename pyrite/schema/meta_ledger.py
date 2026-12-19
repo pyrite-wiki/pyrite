@@ -354,8 +354,18 @@ def empty_meta(ledger: Mapping[str, Any]) -> dict[str, Any]:
 
 def gives(mapping: Mapping[str, Any], sub: str) -> bool:
     """Whether the file gives ``sub`` a value: present and not null. A null
-    is no value, so it reads as unknown and a record may supply it (3a.4)."""
+    gives none, so it is listed under ``unknown`` (unknown is never false,
+    3a.4); whether the file *carries* the key is :func:`carries`."""
     return mapping.get(sub) is not None
+
+
+def carries(mapping: Mapping[str, Any], sub: str) -> bool:
+    """Whether the file carries ``sub``: the key is present, null included.
+    The file wins (ADR-0055 3.5, 3a.6 "takes the file's key when present"):
+    an explicit ``verified: ~`` is the file's own value, not verified or
+    cleared, and a record for that sub-key is history, never current
+    (maintainer decision on #2620, 2026-12-19)."""
+    return sub in mapping
 
 
 def unknown_paths(fields: Mapping[str, Any], spec: MetaSpec) -> list[str]:
@@ -400,7 +410,7 @@ def rebuild(
       declared sub-keys, a later line winning. No hash: history. Key matched,
       hash another: ``stale``. No item with the key: ``orphaned``. Two items equal in key
       and hash: ``duplicates``, attached to neither. A sub-key the file item
-      carries is the file's, and named under ``both``;
+      carries, null included, is the file's, and named under ``both``;
     - a record about a declared mapping sub-key attaches when its
       ``value_hash`` is the mapping's;
     - a record whose ``data.source_key`` names a field this type does not
@@ -476,7 +486,7 @@ def rebuild(
             for sub in spec.item_subkeys[source_key]:
                 if sub not in data:
                     continue
-                if isinstance(file_item, Mapping) and gives(file_item, sub):
+                if isinstance(file_item, Mapping) and carries(file_item, sub):
                     path = f"{source_key}[{index}].{sub}"
                     if path not in both:
                         both.append(path)
@@ -496,7 +506,7 @@ def rebuild(
             for sub in spec.map_subkeys[source_key]:
                 if sub not in data:
                     continue
-                if gives(mapping, sub):
+                if carries(mapping, sub):
                     path = f"{source_key}.{sub}"
                     if path not in both:
                         both.append(path)

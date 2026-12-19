@@ -101,10 +101,12 @@ def test_the_json_read_shows_no_ledger_value_in_the_sources(tmp_path, surface):
     assert "sources[1].verified" in got["kb_meta"]["unknown"]
 
 
-def test_a_null_verified_in_the_file_is_no_value(tmp_path):
-    """`verified: ~` gives no value (ADR-0055 3a.4; vector
-    `rebuild/file-null-is-no-value`): the ledger's record attaches and is not
-    reported under `both`, and a null with no record is unknown, never false."""
+def test_a_null_verified_in_the_file_is_the_files_value(tmp_path):
+    """`verified: ~` is the file's own value, not verified or cleared, and the
+    file wins (ADR-0055 3.5, 3a.6; maintainer decision on #2620, 2026-12-19;
+    vector `rebuild/file-null-wins`). The ledger's record for that sub-key is
+    reported under `both` and supplies nothing: not the read, not the index
+    column. A null is never false: it is listed under `unknown`."""
     world, kb = _world(tmp_path, DECLARING)
     text = (
         VECTOR["entry"]
@@ -118,15 +120,22 @@ def test_a_null_verified_in_the_file_is_no_value(tmp_path):
     try:
         world.cli("index", "sync", "-k", "kb", "--no-embed")
         got = json.loads(world.cli("get", "river-survey", "-k", "kb", "--format", "json").stdout)
+        mcp = world.mcp()._dispatch_tool(
+            "kb_get", {"kb_name": "kb", "entry_id": "river-survey", "fields": ["sources"]}
+        )["entry"]
+        rest = world.client.get("/api/entries/river-survey", params={"kb": "kb"}).json()
         column = _column(world)
     finally:
         world.close()
-    assert column == [1, None, None]
-    assert [s.get("verified", "absent") for s in got["sources"]] == ["absent"] * 3
-    assert got["kb_meta"]["fields"]["sources"][0]["verified"] is True
-    assert got["kb_meta"]["both"] == []
-    assert "sources[1].verified" in got["kb_meta"]["unknown"]
-    assert "sources[0].verified" not in got["kb_meta"]["unknown"]
+    # Before the decision the ledger's `true` filled the column: [1, None, None].
+    assert column == [None, None, None]
+    for read in (got, mcp, rest):
+        assert [s.get("verified", "absent") for s in read["sources"]] == ["absent"] * 3
+        assert "verified" not in read["kb_meta"]["fields"]["sources"][0]
+        assert read["kb_meta"]["fields"]["sources"][0]["verified_date"] == "2026-02-01"
+        assert read["kb_meta"]["both"] == ["sources[0].verified"]
+        assert "sources[0].verified" in read["kb_meta"]["unknown"]
+        assert "sources[1].verified" in read["kb_meta"]["unknown"]
 
 
 def test_the_rich_read_prints_unknown_for_an_unknown_verified(tmp_path):

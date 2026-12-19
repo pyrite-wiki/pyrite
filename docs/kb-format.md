@@ -157,9 +157,13 @@ predecessor's records.
   (`work_log`, `pass_log`, `comment`, `sweep`, `absorption`) records what
   happened and is history, whatever hash it carries.
 - A declared split sub-key with no value anywhere is **unknown**: never
-  `false`, never `"unverified"`. A sub-key the file writes as null
-  (`verified: ~`) gives no value: it is unknown, and a record attached to that
-  item gives its value (it is not listed under `both`).
+  `false`, never `"unverified"`.
+- **The file wins, null included.** A sub-key the file writes as null
+  (`verified: ~`) is the file's own value: not verified, or cleared. A record
+  attached to that item does not supply that sub-key: its value there is
+  history, and the path is listed under `both` (the record still gives the
+  item's other sub-keys). A null is never `false`, so the path is also listed
+  under `unknown`.
 
 The vectors are `conformance/meta/parse/` and `conformance/meta/rebuild/`.
 Pyrite returns the result under `kb_meta` on every single-entry read

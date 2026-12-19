@@ -31,4 +31,10 @@ INPUTS = {
         "ledger": '{"id":"r-1","ts":"2026-02-01T09:00:00Z","author":"checker","kind":"verification","target":"field:sources","note":"","source_ref":"https://example.org/report","value_hash":"sha256:fc6781d571bd2b080175b5af2ce3199b0b44824e061e513f48f0a297f74b574f","data":{"source_key":"sources","source_index":0,"verified":false,"verified_date":"2026-02-02"}}\n',
         "both": ["sources[0].verified"],
     },
+    "file-null-wins": {
+        "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n    verified: ~\n  - url: https://example.org/report\n    title: Field report\n    quote: The gauge read 7.\n    verified: null\n  - title: Notebook\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    value: 7\n  - id: c2\n    assertion: The bank held.\n---\nThe river rose.\n",
+        "declared": ["sources[].verified", "sources[].verified_date", "claims[].outcome"],
+        "ledger": '{"id":"r-1","ts":"2026-02-01T09:00:00Z","author":"checker","kind":"verification","target":"field:sources","note":"","source_ref":"https://example.org/report","value_hash":"sha256:fc6781d571bd2b080175b5af2ce3199b0b44824e061e513f48f0a297f74b574f","data":{"source_key":"sources","source_index":0,"verified":false,"verified_date":"2026-02-02"}}\n',
+        "both": ["sources[0].verified"],
+    },
 }

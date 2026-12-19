@@ -82,6 +82,7 @@ def _opted(declared: list[str], extra: str = "") -> str:
         ("stale-claim-value-edited", "stale", ["r-1"]),
         ("orphaned-key", "orphaned", ["r-1"]),
         ("file-carries-the-sub-key", "both", None),
+        ("file-null-wins", "both", None),
     ],
 )
 def test_health_reports_each_record_that_is_not_current_once(tmp_path, vector, finding, ids):

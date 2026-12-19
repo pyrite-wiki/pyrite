@@ -2853,7 +2853,9 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   and the record is listed under `both`.
 - `unknown`: each declared split sub-key the entry has an item for and no
   one has a value for, as a path (`sources[1].verified`). A null in the file
-  is no value: it is unknown, and a record may supply it. Unknown is never
+  is the file's own value (not verified, or cleared) and wins: it is listed
+  here, a record for that sub-key is listed under `both` and supplies
+  nothing, and the index column is `NULL`. Unknown is never
   false: the item in the read's `sources` leaves `verified` out, the rich
   read prints `verified: unknown`, and the index's source `verified` column is
   `NULL`. A KB that does not declare the sub-key keeps `0`.
