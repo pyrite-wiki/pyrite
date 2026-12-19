@@ -90,8 +90,8 @@ SURFACE_VECTORS = [
     "merge-after-boundary",
     "entry-records",
     "file-carries-the-sub-key",
-    "non-judging-kinds-are-history",
-    "file-null-sub-key-is-no-value",
+    "entry-records-that-do-not-judge",
+    "file-null-is-no-value",
 ]
 
 
@@ -485,6 +485,43 @@ def test_a_batch_read_never_carries_the_ledgers_verified_in_sources(tmp_path, fi
         assert len(rows) == 1 and len(rows[0]["sources"]) == 3, surface
         assert [s.get("verified", "absent") for s in rows[0]["sources"]] == ["absent"] * 3, surface
         assert _batch_content(rows) == _batch_content(without_meta[surface]), surface
+
+
+@pytest.mark.parametrize(
+    ("lower", "other"),
+    [
+        ("river-survey", "River-Survey"),  # ASCII: lower() already folds them
+        ("ärzte", "ÄRZTE"),  # non-ASCII on both sides
+        ("kelvin", "\u212aelvin"),  # KELVIN SIGN casefolds to an ASCII "k"
+        ("strasse", "STRAßE"),  # casefold lengthens: "ß" is "ss"
+    ],
+)
+def test_ids_that_fold_equal_share_no_ledger_when_only_one_file_exists(tmp_path, lower, other):
+    """ADR-0055 3.2 decides "shared" from the live ids, not from the names on
+    disk: on a case-insensitive disk (the macOS default) two such ids can only
+    ever have one ledger file. Here only `<lower>.jsonl` exists; both reads
+    attach nothing and name the other id."""
+    vector = _vector("source-attaches-by-url-and-hash")
+    kb = _kb(tmp_path, vector, ledger=False)
+    entry = vector["input"]["entry"]
+    (kb / "river-survey.md").unlink()
+    (kb / f"{lower}.md").write_text(entry.replace("id: river-survey", f"id: {lower}"))
+    (kb / f"{other}.md").write_text(entry.replace("id: river-survey", f"id: {other}"))
+    (kb / ".kb" / "meta").mkdir(parents=True)
+    (kb / ".kb" / "meta" / f"{lower}.jsonl").write_text(vector["input"]["ledger"])
+    world = _world(tmp_path, kb)
+    try:
+        reads = {
+            i: json.loads(world.cli("get", i, "-k", "kb", "--format", "json").stdout)
+            for i in (lower, other)
+        }
+    finally:
+        world.close()
+    for read_id, twin in ((lower, other), (other, lower)):
+        ledger = reads[read_id]["kb_meta"]["ledger"]
+        assert ledger["read"] is False and ledger["reason"] == "shared_by_case", read_id
+        assert ledger["with"] == [twin], read_id
+        assert reads[read_id]["kb_meta"]["fields"] == {}, read_id
 
 
 def test_a_kb_that_has_not_opted_in_has_no_kb_meta_key(tmp_path):

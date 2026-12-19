@@ -365,6 +365,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
 }
 
 SAME_ANSWER: dict[Site, Entry] = {
+    ("pyrite/schema/meta_ledger.py", "named_exactly"): (
+        {"os.stat": 2, "os.listdir": 1},
+        "asked only after open_ledger read the ledger through KBFiles (#2569): two stats and, on a case-insensitive disk only, the names under .kb/meta/, to tell a file named in another case from this id's; it reads no bytes and can only turn a read into absent, never add to what reaches a caller",
+    ),
     ("pyrite/schema/meta_ledger.py", "ledger_names_in"): (
         {"path.is_dir": 1, "os.listdir": 1},
         "the names under .kb/meta/, resolved and kept only inside the root: each ledger is then read by open_ledger (KBFiles), whose answer, a link out refused, is the same either way",
@@ -789,7 +793,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 
 SIZES = {
     "DECIDED_INSIDE": 65,
-    "SAME_ANSWER": 23,
+    "SAME_ANSWER": 24,
     "NOT_A_KB_FILE": 71,
     "LOCAL_ONLY": 7,
 }

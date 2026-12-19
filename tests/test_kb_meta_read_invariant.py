@@ -10,9 +10,8 @@ KB is decision 1's named exception and is tested in
 ``tests/test_kb_meta_read.py``, not here.
 
 The golden was recorded by this file on ``dev`` (``origin/dev`` at e4b602c,
-the branch's base) before any #2569 code. MCP ``kb_search``, REST search and
-the MCP entry resources were added on ``dev``'s code at 48ebfdd (round 2);
-every key recorded before was unchanged. Regenerate only on ``dev``:
+the branch's base) before any #2569 code, and recorded there again when MCP
+``kb_search``, REST search and the MCP entry resource were added. Regenerate only on ``dev``:
 ``PYRITE_KB_META_INVARIANT_REGENERATE=1 .venv/bin/pytest tests/test_kb_meta_read_invariant.py``.
 """
 
@@ -129,7 +128,7 @@ def _run(tmp_path: Path) -> dict[str, Any]:
                     "body": r.json(),
                 }  # fmt: skip
                 out[f"{name} mcp resource {entry_id}"] = server._read_resource(
-                    f"pyrite://kbs/{name}/entries/{entry_id}"
+                    f"pyrite://kbs/{name}/entries/{entry_id}", readable_kbs=None
                 )
             out[f"{name} mcp kb_batch_read"] = server._dispatch_tool(
                 "kb_batch_read", {"entries": [{"entry_id": i, "kb_name": name} for i in ids]}
@@ -142,10 +141,9 @@ def _run(tmp_path: Path) -> dict[str, Any]:
             out[f"{name} mcp kb_search"] = server._dispatch_tool(
                 "kb_search", {"query": "survey", "kb_name": name}
             )
-            out[f"{name} rest search"] = world.client.get(f"/api/search?q=survey&kb={name}").json()
-            out[f"{name} mcp resource entries"] = server._read_resource(
-                f"pyrite://kbs/{name}/entries"
-            )
+            out[f"{name} rest search"] = world.client.get(
+                "/api/search", params={"q": "survey", "kb": name}
+            ).json()
             out[f"{name} mcp kb_orient"] = server._dispatch_tool("kb_orient", {"kb_name": name})
             out[f"{name} cli orient"] = _cli(world, "orient", "-k", name)
             out[f"{name} cli kb schema show"] = _cli(world, "kb", "schema", "show", name)

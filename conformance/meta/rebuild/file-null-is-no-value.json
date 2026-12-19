@@ -1,5 +1,5 @@
 {
-  "description": "A file item whose declared split sub-key is written as null (`verified: ~`) gives that sub-key no value (ADR-0055 3a.4: unknown is never false). The sub-key is not one the file carries: a record attached to that item gives its value, and it is not named under `both`; with no attached record the sub-key is unknown. Split-list keys are left out of the item's hash, so writing the null changes no hash.",
+  "description": "A declared sub-key the file sets to null gives no value (ADR-0055 3a.4: a sub-key that neither the file nor an attached record gives a value is unknown). A record for that item attaches, and is not reported under both; with no record, the null sub-key is unknown, never false.",
   "input": {
     "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n    verified: ~\n  - url: https://example.org/report\n    title: Field report\n    quote: The gauge read 7.\n    verified: null\n  - title: Notebook\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    value: 7\n  - id: c2\n    assertion: The bank held.\n---\nThe river rose.\n",
     "declared": [
@@ -7,14 +7,14 @@
       "sources[].verified_date",
       "claims[].outcome"
     ],
-    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"source_ref\":\"https://example.org/report\",\"value_hash\":\"sha256:fc6781d571bd2b080175b5af2ce3199b0b44824e061e513f48f0a297f74b574f\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":true,\"verified_date\":\"2026-02-01\"}}\n"
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"source_ref\":\"https://example.org/report\",\"value_hash\":\"sha256:fc6781d571bd2b080175b5af2ce3199b0b44824e061e513f48f0a297f74b574f\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":false,\"verified_date\":\"2026-02-02\"}}\n"
   },
   "expected": {
     "fields": {
       "sources": [
         {
-          "verified": true,
-          "verified_date": "2026-02-01"
+          "verified": false,
+          "verified_date": "2026-02-02"
         },
         {},
         {}

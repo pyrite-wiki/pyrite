@@ -76,6 +76,11 @@ class SearchBackend(Protocol):
         """Batch-get multiple entries by (entry_id, kb_name) pairs."""
         ...
 
+    def entry_ids_folding_like(self, entry_id: str, kb_name: str) -> list[str]:
+        """Live ids of ``kb_name`` equal to ``entry_id`` after Unicode case
+        folding, itself included when live (ADR-0055 3.2)."""
+        ...
+
     def get_tags_for_entries(
         self, entry_ids: list[tuple[str, str]]
     ) -> dict[tuple[str, str], list[str]]:

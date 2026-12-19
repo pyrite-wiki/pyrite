@@ -727,7 +727,12 @@ class IndexManager:
             return out
         attached: list[Any] = []
         if rebuilt:
-            meta = read_kb_meta(kb.path, kb_schema, entry, live_ids=lambda: self._live_ids(kb_name))
+            meta = read_kb_meta(
+                kb.path,
+                kb_schema,
+                entry,
+                ids_folding_like=lambda i: self._ids_folding_like(kb_name, i),
+            )
             attached = ((meta or {}).get("fields") or {}).get("sources") or []
         for i, (shaped, source) in enumerate(zip(out, entry.sources, strict=True)):
             value = source.verified
@@ -736,14 +741,16 @@ class IndexManager:
             shaped["verified"] = value
         return out
 
-    def _live_ids(self, kb_name: str) -> LiveIds:
-        """``kb_name``'s live ids: the reconcile pass's winners while a pass
-        writes that KB, else the index's rows (one query, per opted-in
-        entry with sources that is written outside a pass)."""
+    def _ids_folding_like(self, kb_name: str, entry_id: str) -> list[str]:
+        """The live ids of ``kb_name`` whose ledger name folds like
+        ``entry_id``'s (ADR-0055 3.2). While ``reconcile_kb`` writes that KB:
+        the pass's winners, which are what is live once the pass is done,
+        whatever order its rows are written in (the index holds only the rows
+        written so far). Otherwise the index's answer."""
         live = self._pass_live_ids.get(kb_name)
         if live is not None:
-            return live
-        return LiveIds(row["id"] for row in self.db.get_entries_for_indexing(kb_name))
+            return live.sharing(entry_id)
+        return self.db.backend.entry_ids_folding_like(entry_id, kb_name)
 
     def _entry_to_dict(
         self,

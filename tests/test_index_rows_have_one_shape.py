@@ -610,6 +610,7 @@ BACKEND_NOT_ROWS = {
     "get_backlinks": "link rows (id, title, relation), no metadata",
     "get_outlinks": "link rows, no metadata",
     "get_kbs_holding": "KB names",
+    "entry_ids_folding_like": "entry ids that fold equal (ADR-0055 3.2), no metadata",
     "get_graph_data": "graph nodes and edges",
     "get_most_linked": "id/title/count rows",
     "get_orphans": "id/title rows",

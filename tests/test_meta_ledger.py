@@ -153,3 +153,70 @@ def test_the_surface_tests_copies_of_the_rebuild_vectors_are_the_vectors():
     for name, copy in INPUTS.items():
         vector = _load("rebuild", name)
         assert copy == {**vector["input"], "both": vector["expected"]["both"]}, name
+
+
+def test_every_link_into_kb_format_names_a_heading_it_has():
+    """A `kb-format.md#anchor` link in the docs lands on a heading (GitHub's
+    slug: lower case, punctuation but `-` and `_` dropped, spaces as `-`)."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    page = (root / "docs" / "kb-format.md").read_text(encoding="utf-8")
+    slugs = {
+        re.sub(r"[^\w\- ]", "", m.group(1).strip().lower()).replace(" ", "-")
+        for m in re.finditer(r"^#{1,6} +(.+)$", page, re.MULTILINE)
+    }
+    links = {
+        (doc.name, anchor)
+        for doc in (root / "docs").rglob("*.md")
+        for anchor in re.findall(r"kb-format\.md#([\w\-]+)", doc.read_text(encoding="utf-8"))
+    }
+    assert links, "no link into kb-format.md to check"
+    assert {(d, a) for d, a in links if a not in slugs} == set()
+
+
+def _case_insensitive_stat(monkeypatch, directory):
+    """Make ``os.stat`` in ``meta_ledger`` answer as a case-insensitive disk
+    (the macOS default) does for ``directory``: any spelling that folds equal
+    to a stored name stats as that file. ``os.listdir`` stays real, and shows
+    each name as stored, as it does on that disk."""
+    import os as real_os
+
+    stored = {n.casefold(): n for n in real_os.listdir(directory)}
+    real_stat = real_os.stat
+
+    def stat(path, *a, **k):
+        path = Path(path)
+        if path.parent == directory and path.name.casefold() in stored:
+            path = directory / stored[path.name.casefold()]
+        return real_stat(path, *a, **k)
+
+    monkeypatch.setattr(meta_ledger.os, "stat", stat)
+
+
+def test_a_ledger_named_in_another_case_is_not_this_ids_on_a_case_insensitive_disk(
+    tmp_path, monkeypatch
+):
+    """ADR-0055 3.2 keeps case in the name: on a case-insensitive disk the
+    name ``river-survey.jsonl`` opens ``River-Survey.jsonl``, which is not
+    this id's ledger. The read looks the name up without listing
+    ``.kb/meta/`` (``named_exactly``), and lists it only on such a disk."""
+    directory = tmp_path / ".kb" / "meta"
+    directory.mkdir(parents=True)
+    (directory / "River-Survey.jsonl").write_text("")
+    _case_insensitive_stat(monkeypatch, directory)
+    assert meta_ledger.named_exactly(tmp_path, "River-Survey.jsonl") is True
+    assert meta_ledger.named_exactly(tmp_path, "river-survey.jsonl") is False
+
+
+def test_a_case_sensitive_disk_needs_no_listing_to_know_the_name(tmp_path, monkeypatch):
+    directory = tmp_path / ".kb" / "meta"
+    directory.mkdir(parents=True)
+    (directory / "river-survey.jsonl").write_text("")
+
+    def no_listing(*_a, **_k):
+        raise AssertionError("listed .kb/meta/")
+
+    monkeypatch.setattr(meta_ledger.os, "listdir", no_listing)
+    assert meta_ledger.named_exactly(tmp_path, "river-survey.jsonl") is True

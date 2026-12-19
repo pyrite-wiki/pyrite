@@ -1630,15 +1630,6 @@
    }
   ]
  },
- "hand-written mcp resource entries": {
-  "contents": [
-   {
-    "mimeType": "application/json",
-    "text": "[{\"id\":\"welcome\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"Welcome to the field notebook\",\"body\":\"This notebook was written by hand in a text editor.\\n\\nStart with [[field-notes]].\",\"summary\":\"\",\"file_path\":\"welcome.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"intro\",\"notebook\"]},{\"id\":\"an-untitled-idea\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"An untitled idea\",\"body\":\"A file with no id: its id is its path, notes/untitled-idea.\",\"summary\":\"\",\"file_path\":\"notes/untitled-idea.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[]},{\"id\":\"field-notes\",\"kb_name\":\"hand-written\",\"entry_type\":\"note\",\"title\":\"Field notes from the lower meadow\",\"body\":\"Three herons stood in the shallows.\\nSee also [[welcome]] and [[atlas:meadow-map]].\",\"summary\":\"\",\"file_path\":\"notes/field-notes.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"date\":\"2026-03-04\",\"status\":\"draft\",\"mood\":\"calm\",\"count\":12,\"reviewed\":\"no\"},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[]}]",
-    "uri": "pyrite://kbs/hand-written/entries"
-   }
-  ]
- },
  "hand-written mcp resource field-notes": {
   "contents": [
    {
@@ -3689,15 +3680,6 @@
     "mimeType": "application/json",
     "text": "{\"id\":\"ada-example\",\"kb_name\":\"typed\",\"entry_type\":\"person\",\"title\":\"Ada Example\",\"body\":\"Ada Example is a synthetic surveyor.\",\"summary\":\"\",\"file_path\":\"people/ada-example.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":\"\",\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":\"\",\"metadata\":{},\"aliases\":[\"A. Example\"],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"research_status\":\"stub\",\"role\":\"surveyor\",\"tags\":[],\"sources\":[],\"links\":[],\"content_hash\":\"8065e56ac52cc95de3fc4f411ceaee0f475d698c659b58286c5e77b0ebd33e8d\",\"derived\":{\"importance\":5,\"lifecycle\":\"active\",\"research_status\":\"stub\"},\"outlinks\":[],\"backlinks\":[{\"id\":\"river-survey\",\"kb_name\":\"typed\",\"title\":\"River survey\",\"entry_type\":\"source_note\",\"relation\":\"authored\",\"forward_relation\":\"authored_by\",\"prefix\":null,\"note\":\"\",\"inverse_relation\":\"authored\",\"resolved\":true},{\"id\":\"river-survey\",\"kb_name\":\"typed\",\"title\":\"River survey\",\"entry_type\":\"source_note\",\"relation\":\"wikilinked_by\",\"forward_relation\":\"wikilink\",\"prefix\":null,\"note\":\"\",\"inverse_relation\":\"wikilinked_by\",\"resolved\":true}]}",
     "uri": "pyrite://kbs/typed/entries/ada-example"
-   }
-  ]
- },
- "typed mcp resource entries": {
-  "contents": [
-   {
-    "mimeType": "application/json",
-    "text": "[{\"id\":\"ada-example\",\"kb_name\":\"typed\",\"entry_type\":\"person\",\"title\":\"Ada Example\",\"body\":\"Ada Example is a synthetic surveyor.\",\"summary\":\"\",\"file_path\":\"people/ada-example.md\",\"date\":null,\"importance\":5,\"status\":null,\"location\":\"\",\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":\"\",\"metadata\":{\"role\":\"surveyor\",\"research_status\":\"stub\"},\"aliases\":[\"A. Example\"],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"research_status\":\"stub\",\"role\":\"surveyor\",\"tags\":[]},{\"id\":\"second-survey\",\"kb_name\":\"typed\",\"entry_type\":\"source_note\",\"title\":\"Second survey\",\"body\":\"A second visit; compare [[river-survey]].\",\"summary\":\"\",\"file_path\":\"notes/second-survey.md\",\"date\":\"2026-04-10\",\"importance\":5,\"status\":null,\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"date\":\"2026-04-10\"},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[]},{\"id\":\"river-survey\",\"kb_name\":\"typed\",\"entry_type\":\"source_note\",\"title\":\"River survey\",\"body\":\"The river rose in March, as [[ada-example]] recorded.\",\"summary\":\"\",\"file_path\":\"notes/river-survey.md\",\"date\":null,\"importance\":5,\"status\":\"draft\",\"location\":null,\"lifecycle\":\"active\",\"assignee\":null,\"assigned_at\":null,\"priority\":null,\"due_date\":null,\"start_date\":null,\"end_date\":null,\"coordinates\":null,\"metadata\":{\"status\":\"draft\",\"rating\":3,\"claims\":[{\"id\":\"c1\",\"assertion\":\"The gauge read 7.\",\"value\":7,\"outcome\":\"supported\"}]},\"aliases\":[],\"created_at\":\"<now>\",\"updated_at\":\"<now>\",\"indexed_at\":\"<now>\",\"created_by\":null,\"modified_by\":null,\"tags\":[\"river\",\"survey\"]}]",
-    "uri": "pyrite://kbs/typed/entries"
    }
   ]
  },

@@ -875,6 +875,14 @@ class TestOverlayDeleteTombstone:
         # Main is untouched.
         assert main_db._backend.get_entry("gone", "test") is not None
 
+    def test_ids_folding_like_sees_the_diff_and_not_a_tombstoned_main_id(self, dbs):
+        """ADR-0055 3.2's live ids (#2569): main's, less the tombstoned, plus the diff's."""
+        main_db, diff_db, overlay = dbs
+        _insert_entry(main_db, "GONE", "test", "Gone upper")
+        _insert_entry(diff_db, "Gone", "test", "Gone in the change set")
+        overlay.delete_entry("gone", "test")
+        assert overlay.entry_ids_folding_like("gone", "test") == ["GONE", "Gone"]
+
     def test_tombstone_survives_a_new_overlay_over_the_same_diff(self, dbs):
         main_db, diff_db, overlay = dbs
         overlay.delete_entry("gone", "test")
