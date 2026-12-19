@@ -17,7 +17,7 @@ import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
 from itertools import combinations
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from ..config import PyriteConfig
@@ -34,6 +34,7 @@ from ..exceptions import (
     public_attribute,
     public_text,
 )
+from ..models import Entry
 from ..models.base import _is_blank_title, lifecycle_validation_error
 from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
@@ -1254,6 +1255,42 @@ class QAService:
             "message": message,
         }
 
+    @staticmethod
+    def _check_asset_embeds(
+        issues: list[dict[str, Any]], kb_name: str, entry: Entry, file_path: Path, files: KBFiles
+    ) -> None:
+        from ..storage.index import asset_embeds
+
+        for target in dict.fromkeys(asset_embeds(entry.body or "")):
+            path = Path(target)
+            folder = file_path.parent.relative_to(files.root)
+            candidates = dict.fromkeys((folder / path, path))
+            try:
+                windows = PureWindowsPath(target)
+                if windows.anchor or ".." in windows.parts:
+                    raise KBFileOutsideRootError()
+                if any(files.asset_exists(candidate) for candidate in candidates):
+                    continue
+            except KBFileOutsideRootError:
+                rule = "asset_outside_kb"
+                message = f"Asset path outside the KB: {target}"
+            except (OSError, ValueError):
+                rule = "missing_asset"
+                message = f"Cannot check asset: {target}"
+            else:
+                rule = "missing_asset"
+                message = "Asset not found. Searched " + ", ".join(p.as_posix() for p in candidates)
+            issues.append(
+                {
+                    "entry_id": entry.id,
+                    "kb_name": kb_name,
+                    "rule": rule,
+                    "severity": "warning",
+                    "field": "links",
+                    "message": message,
+                }
+            )
+
     def _check_broken_links(
         self,
         issues: list[dict[str, Any]],
@@ -1689,6 +1726,7 @@ class QAService:
         if kb_config is None:
             return sources
         repo = KBRepository(kb_config)
+        files = KBFiles(kb_config.path)
         if entry_id is None:
             entries = repo.list_entries()
         else:
@@ -1696,7 +1734,7 @@ class QAService:
             path = row.get("file_path") if row else None
             # The KB's own probe: a link out is there, and refused by the
             # load below, whatever it points at.
-            if not path or not KBFiles(kb_config.path).present(path):
+            if not path or not files.present(path):
                 return sources
             try:
                 entries = [(repo.load_entry_from_file(Path(path)), Path(path))]
@@ -1721,6 +1759,7 @@ class QAService:
                 return sources
 
         for entry, file_path in entries:
+            self._check_asset_embeds(issues, kb_name, entry, file_path, files)
             shown = _shown(kb_config.path, file_path)
             self._check_reserved_key_collisions(issues, kb_name, entry, shown)
             self._check_task_priority(issues, kb_name, entry, shown)

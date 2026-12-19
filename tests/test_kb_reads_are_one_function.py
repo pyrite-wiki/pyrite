@@ -338,14 +338,14 @@ DECIDED_INSIDE: dict[Site, Entry] = {
     ("pyrite/utils/kb_files.py", "*"): (
         {
             "os.access": 2,
-            "os.lstat": 1,
+            "os.lstat": 2,
             "os.mkdir": 1,
             "os.open": 7,
             "os.path.exists": 1,
             "os.path.isdir": 1,
             "os.path.samefile": 1,
             "os.stat": 4,
-            "path.lstat": 9,
+            "path.lstat": 10,
             "path.mkdir": 1,
         },
         "KBFiles itself: the root resolved once, folders opened beneath it O_NOFOLLOW, the file read by descriptor with one name; its probes decide containment",
