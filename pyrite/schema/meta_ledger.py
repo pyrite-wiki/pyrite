@@ -353,13 +353,15 @@ def empty_meta(ledger: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def gives(mapping: Mapping[str, Any], sub: str) -> bool:
-    """Whether the file gives ``sub`` a value: present and not null. A null
-    is no value, so it reads as unknown and a record may supply it (3a.4)."""
-    return mapping.get(sub) is not None
+    """Whether the file carries ``sub``: the key present, a null included. A
+    null is the file's own value (not verified, or cleared), so the file wins
+    and a record for it is reported under ``both`` (ADR-0055 3.5, 3a.6;
+    maintainer decision on #2620, 2026-12-19)."""
+    return sub in mapping
 
 
 def unknown_paths(fields: Mapping[str, Any], spec: MetaSpec) -> list[str]:
-    """The declared split sub-keys the file gives no value (each a path)."""
+    """The declared split sub-keys the file does not carry (each a path)."""
     out: list[str] = []
     for name, subs in spec.item_subkeys.items():
         value = fields.get(name)

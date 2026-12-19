@@ -158,8 +158,9 @@ predecessor's records.
   happened and is history, whatever hash it carries.
 - A declared split sub-key with no value anywhere is **unknown**: never
   `false`, never `"unverified"`. A sub-key the file writes as null
-  (`verified: ~`) gives no value: it is unknown, and a record attached to that
-  item gives its value (it is not listed under `both`).
+  (`verified: ~`) is the file's own value (not verified, or cleared): the file
+  wins, it is not unknown, and a record that also gives it is listed under
+  `both`, its value not taken.
 
 The vectors are `conformance/meta/parse/` and `conformance/meta/rebuild/`.
 Pyrite returns the result under `kb_meta` on every single-entry read

@@ -1,5 +1,5 @@
 {
-  "description": "A declared sub-key the file sets to null gives no value (ADR-0055 3a.4: a sub-key that neither the file nor an attached record gives a value is unknown). A record for that item attaches, and is not reported under both; with no record, the null sub-key is unknown, never false.",
+  "description": "A declared sub-key the file sets to null is the file's own value (not verified, or cleared): the file wins (ADR-0055 3.5, 3a.6; maintainer decision on #2620, 2026-12-19). A record that also gives it is not attached for that sub-key and is reported under both; a null sub-key with no record is not unknown. The record still supplies a sub-key the file item lacks.",
   "input": {
     "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n    verified: ~\n  - url: https://example.org/report\n    title: Field report\n    quote: The gauge read 7.\n    verified: null\n  - title: Notebook\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    value: 7\n  - id: c2\n    assertion: The bank held.\n---\nThe river rose.\n",
     "declared": [
@@ -13,7 +13,6 @@
     "fields": {
       "sources": [
         {
-          "verified": false,
           "verified_date": "2026-02-02"
         },
         {},
@@ -21,7 +20,6 @@
       ]
     },
     "unknown": [
-      "sources[1].verified",
       "sources[1].verified_date",
       "sources[2].verified",
       "sources[2].verified_date",
@@ -33,6 +31,8 @@
     "stale": [],
     "orphaned": [],
     "duplicates": [],
-    "both": []
+    "both": [
+      "sources[0].verified"
+    ]
   }
 }
