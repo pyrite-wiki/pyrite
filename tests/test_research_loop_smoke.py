@@ -266,6 +266,31 @@ def test_stub_loop_failing_worker_leaves_ticket_in_progress_and_loop_continues(l
     assert len(records[1]["closed"]) == 2
 
 
+def test_stub_runs_pyrite_commands_without_starting_a_process(monkeypatch):
+    """The stub's ~80 worker and conductor commands run in its own interpreter.
+
+    A cold `pyrite` process costs about 0.9 CPU-seconds, so one per command
+    made the 3-tick smoke about 100 CPU-seconds and its wall time a function
+    of the shard's load; it crossed the 120 s ceiling on CI (#2605). The work
+    is bounded by the count of processes, not by a clock (#1649).
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("research_loop_stub_under_test", STUB)
+    stub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stub)
+
+    def _no_process(*args, **kwargs):
+        raise AssertionError(f"the stub started a process: {args!r}")
+
+    monkeypatch.setattr(subprocess, "Popen", _no_process)
+    monkeypatch.setattr(subprocess, "run", _no_process)
+
+    proc = stub._run_pyrite(["pyrite", "--version"])
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    assert proc.stdout.strip()
+
+
 # --- loop.sh stop-file permission rule fix ----------------------------------
 
 

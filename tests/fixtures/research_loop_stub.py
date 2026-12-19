@@ -67,13 +67,28 @@ def _worker_tick_lines() -> list[str]:
 
 
 def _run_pyrite(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        args,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
+    """Run one `pyrite ...` command line inside this stub process.
+
+    In-process, not `subprocess.run(["pyrite", ...])`: a cold `pyrite` start
+    costs about 0.9 CPU-seconds (imports and YAML parsing), and the 3-tick
+    smoke runs about 90 of them, so its wall time scaled with whatever else
+    the CI shard was running and crossed the 120 s ceiling (#2605). One
+    interpreter per stub process pays that cost once. The workers are still
+    separate processes running at the same time, and loop.sh still calls the
+    real `pyrite` on PATH, so the wiring and the concurrent claims under test
+    are unchanged.
+    """
+    if not args or args[0] != "pyrite":
+        raise ValueError(f"stub runs only pyrite commands, got {args!r}")
+    from typer.testing import CliRunner
+
+    from pyrite.cli import app
+
+    result = CliRunner().invoke(app, args[1:])
+    stderr = result.stderr
+    if result.exception is not None and not isinstance(result.exception, SystemExit):
+        stderr += f"\n{type(result.exception).__name__}: {result.exception}"
+    return subprocess.CompletedProcess(args, result.exit_code, result.stdout, stderr)
 
 
 def run_worker(queue: str, kb: str, ticket_id: str, agent_name: str) -> int:
