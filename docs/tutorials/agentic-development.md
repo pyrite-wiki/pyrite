@@ -8,7 +8,7 @@ By the end, a fresh agent session with no chat history answers **"why is this mo
 
 **You need:**
 
-- macOS or Linux, `git`, and Python 3.11 or newer.
+- macOS or Linux, `git`, and Python 3.11.5 or newer.
 - Any terminal coding agent (Claude Code is the tested example; the prompts and CLI commands work with any agent that can run shell commands).
 - Your own code repository, or the small BSD-3 Python library [`pallets/itsdangerous`](https://github.com/pallets/itsdangerous) pinned at tag `2.2.0` to follow along verbatim (and which CI runs on `dev`).
 
@@ -384,7 +384,9 @@ pyrite sw claim fallback-signer-verification -k itsdangerous --assignee agent:de
 Error: Cannot transition from 'in_progress' to 'in_progress'. Allowed: review, done, accepted
 ```
 
-**Why this works ([`kb/design.md`](../../kb/design.md), Principle 8 — *Each rule lives in one place*):** `can_transition` rejects the invalid state transition before any write, and `claim_entry` performs the atomic file claim under lock so concurrent agents cannot overwrite each other's claim.
+> **Version note:** On the `v0.27.0` tag installed in Act 1, `can_transition` refuses the claim with the output above. On `dev` (post-`v0.27.0`, #2364), `claim_refusal` limits claims to `accepted` items, and the same command prints `Error: Cannot transition from 'in_progress' to 'in_progress' by a claim; only accepted items can be claimed.` instead. Both exit with code `1`.
+
+**Why this works ([`kb/design.md`](../../kb/design.md), Principle 8: *Each rule lives in one place*):** On `v0.27.0`, `can_transition` rejects the invalid state transition before any write (on `dev`, `claim_refusal` rejects claims for items not in `accepted`), and `claim_entry` performs the atomic file claim under lock so concurrent agents cannot overwrite each other's claim.
 
 ### 5. Log the session, validate, and submit for review
 

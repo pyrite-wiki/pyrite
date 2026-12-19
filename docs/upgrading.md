@@ -709,5 +709,5 @@ a warning once per class.
   as written) and `pyrite_guidance` (Pyrite's defaults) instead; added in
   0.26.4 (#1369).
 
-The table in [JSON contracts](json-contracts.md#format-defaults) says which
+The table in [JSON contracts](json-contracts.md#--format-defaults) says which
 commands take `--format`.
