@@ -135,7 +135,14 @@ The vectors are `conformance/meta/filename/`.
   item's `id:`). `data.source_index` only orders; it is never the key.
 - A record that makes up a whole field (a task's `status_change_log`) is
   history: `target: entry`, the field in `data.source_key`, its value in
-  `data.value`, no hash.
+  `data.value`, no hash. Each such record is the next item of the rebuilt
+  list; with `data.shape: "value"`, `data.value` is the field's whole value
+  instead, replacing what earlier lines rebuilt (what `pyrite kb meta move`
+  writes).
+- **`data.restore`** (optional) is `pyrite kb meta move`'s note of the exact
+  lines it took out of the file and the key they stood before, so `inline`
+  can put them back byte for byte. It is a hint: a reader ignores it, and a
+  writer that does not follow it writes the same value.
 
 ### Rebuilding meta
 
@@ -165,7 +172,12 @@ predecessor's records.
   (`verified: ~`) is the file's own value: not verified, or cleared. It is
   not unknown. A record attached to that item does not supply that sub-key:
   its value there is not taken, and the path is listed under `both` (the
-  record still gives the item's other sub-keys).
+  record still gives the item's other sub-keys). The record is listed under
+  `records` as `history`, with the paths the file overrides as `overridden`.
+- **Inlined.** A record named in `data.inlined` by a later `work_log` record
+  with `verdict: "inlined"` was written back into the file by `pyrite kb meta
+  inline`: it is history (`inlined_by` names the inline record), gives no
+  value and attaches to nothing.
 
 The vectors are `conformance/meta/parse/` and `conformance/meta/rebuild/`.
 Pyrite returns the result under `kb_meta` on every single-entry read
@@ -201,5 +213,58 @@ or keep them local to each clone:
 .kb/meta/
 ```
 
-Pyrite only reads `.kb/meta/` in this release: it writes nothing there, and
-opening a KB leaves `git status` clean (#2569; the writers are #2570).
+Opening, reading or indexing a KB writes nothing under `.kb/meta/` and leaves
+`git status` clean. Only the two commands below write there, and only when
+run; every write is an append through one function
+(`pyrite/storage/meta_append.py`), whole lines, under a lock, flushed to disk.
+
+## Moving meta out of the files, and back
+
+A KB that already keeps declared meta in its entry files can move it into
+`.kb/meta/`, and back, with two explicit commands. Nothing moves on its own:
+no upgrade, sync or other command converts a file.
+
+```bash
+pyrite kb meta move -k my-kb --dry-run    # what would move, per field; writes nothing
+pyrite kb meta move -k my-kb              # move it: one commit
+pyrite kb meta inline -k my-kb --dry-run  # the way back
+pyrite kb meta inline -k my-kb
+```
+
+- **Only what is declared.** `move` moves the fields `meta_fields` declares
+  whole, and the declared sub-keys of items and mappings (a never-meta
+  field's only from its closed split list). A KB that declares none is
+  refused, naming `meta_fields: defaults`. `--type` and `--field` narrow a
+  run.
+- **What stays in the file**, reported with its reason: `created_at` and
+  `updated_at` (kept, ADR-0055 decision 14); an item with no key (`no_key`;
+  give it a `url`, `title` or `id:`); two items equal in key and hash
+  (`duplicate`); a value the ledger already gives (`both`); a value with no
+  canonical JSON (`unhashable`); a value written under another spelling,
+  `metadata.<field>` or an alias (`spelled_otherwise`); every key of a mapping
+  (`empties_mapping`).
+- **The records.** A field declared whole becomes one `work_log` record about
+  the entry, `data.shape: "value"`. An item's moved sub-keys become one
+  `verification` record keyed as above, with the item's hash as the file now
+  holds it. A mapping's become one record with the mapping's hash.
+- **`inline`** writes back only what a read gives as current. Stale and
+  orphaned records stay in the ledger and are reported. A sub-key the file
+  carries, an explicit null included, is kept (the file wins) and reported
+  under `both`. One `work_log` record with `verdict: "inlined"` then names
+  the records written back, so they read as history and the next `move`
+  starts clean.
+- **One commit per run.** A run refuses, naming them, when a file it would
+  rewrite (an entry or a ledger) has uncommitted changes, then commits
+  exactly the files it wrote. `--no-commit` writes them and leaves the commit
+  to you; outside git it is required.
+- **Round trip.** `move` then `inline`, with no edit between, gives the entry
+  files back byte for byte (comments and quoting included). The exceptions:
+  the ledgers keep the records (history now) and the inline record, which is
+  the append-only rule; a value that was edited, or whose `data.restore` no
+  longer fits, is written by a value-level edit at the end of its mapping,
+  and a YAML date or timestamp then comes back as its ISO string; a value
+  `move` skipped never left.
+
+The vectors are `conformance/meta/convert/` and `conformance/meta/inline/`.
+The report is the [KB meta conversion
+answer](json-contracts.md#kb-meta-conversion-answer).

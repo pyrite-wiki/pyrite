@@ -218,6 +218,7 @@ def test_a_kb_with_no_meta_fields_is_refused_and_named_the_opt_in(kb_world):
     result, data = _run(world, "move", "--dry-run")
     assert result.exit_code == 1
     assert "meta_fields: defaults" in data["suggestion"]
+    assert data["error_code"] == "VALIDATION_FAILED"
     assert (kb / "river-survey.md").read_text() == ENTRY
     assert not (kb / ".kb").exists()
 
@@ -243,6 +244,7 @@ def test_a_file_with_uncommitted_changes_refuses_the_run(kb_world):
     (kb / "river-survey.md").write_text(dirty)
     result, data = _run(world, "move")
     assert result.exit_code == 1
+    assert data["error_code"] == "VALIDATION_FAILED"
     assert "river-survey.md" in data["error"]
     assert (kb / "river-survey.md").read_text() == dirty
     assert not (kb / ".kb").exists()
