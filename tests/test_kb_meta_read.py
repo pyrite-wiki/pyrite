@@ -91,6 +91,7 @@ SURFACE_VECTORS = [
     "entry-records",
     "file-carries-the-sub-key",
     "entry-records-that-do-not-judge",
+    "anchored-records-are-history",
     "file-null-wins",
 ]
 

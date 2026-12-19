@@ -418,7 +418,10 @@ def rebuild(
     - every other record after the boundary is about the entry or a field:
       ``current`` when its ``value_hash`` is the content's (the entry's
       content hash, or the field's hash), ``stale`` when it differs, and
-      ``history`` when it has none (never presented as a verdict).
+      ``history`` when it has none (never presented as a verdict). Only a
+      ``review``, ``verification`` or ``challenge`` with ``target: entry``
+      is judged against the entry; any other entry-level kind, and any
+      record anchored to a block, a heading or a quote, is ``history``.
     """
     out = empty_meta(ledger)
     out["skipped"] = list(skipped or [])
@@ -520,11 +523,17 @@ def rebuild(
             continue
         # About the entry, or a field as a whole.
         target = record["target"]
-        judges = target.startswith("field:") or record["kind"] in JUDGING_KINDS
+        judges = target.startswith("field:") or (
+            target == "entry" and record["kind"] in JUDGING_KINDS
+        )
         if not has_hash or not judges:
             # A record without a hash is history; so is an entry-level
             # work_log, comment or sweep, hash or not: it records what
             # happened, never a current verdict (3a.4, "Entry-level records").
+            # So is one anchored to a block, a heading or a quote: the format
+            # defines no hash for those values yet, and the entry's content
+            # hash is not theirs (current or stale against it would be a
+            # verdict on content the record never judged).
             out["records"].append(_summary(record, "history"))
             continue
         if target.startswith("field:"):

@@ -156,6 +156,9 @@ predecessor's records.
   content: `review`, `verification` or `challenge`. Any other kind
   (`work_log`, `pass_log`, `comment`, `sweep`, `absorption`) records what
   happened and is history, whatever hash it carries.
+- A record anchored to a block (`block:^<id>`), a heading (`heading:<slug>`)
+  or a `quote` is history, whatever its kind or hash: this version defines no
+  hash for those values, and the entry's content hash is not theirs.
 - A declared split sub-key with no value anywhere is **unknown**: never
   `false`, never `"unverified"`.
 - **The file wins, null included.** A sub-key the file writes as null

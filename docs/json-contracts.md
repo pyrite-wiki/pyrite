@@ -2863,7 +2863,8 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   `status: current` (a `review`, `verification` or `challenge` of the entry,
   or a record about a field, whose `value_hash` is the content's) or `history`
   (no hash; an entry-level `work_log`, `comment`, `sweep` or other record that
-  judges nothing, hash or not; or a record that makes up a whole field). Item
+  judges nothing, hash or not; a record anchored to a block, a heading or a
+  quote; or a record that makes up a whole field). Item
   records that attach are not listed here: their values are under `fields`,
   and nothing in the read says which record gave a value. `stale` (key matches, hash does not), `orphaned`
   (no item has the key) and `duplicates` (equal key and hash: attached to
