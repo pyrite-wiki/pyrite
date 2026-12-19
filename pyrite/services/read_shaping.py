@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..schema.field_aliases import DERIVED_KEY
+from ..schema.meta_ledger import KB_META_KEY
 
 # Always kept, even when the caller's `fields` omits them: a row without an `id`
 # or a `kb_name` cannot be attributed to an entry or to a KB, which is how
@@ -87,6 +88,14 @@ def project_fields(
         kept = {key: derived[key] for key in keys if key in derived}
         if kept:
             out[DERIVED_KEY] = kept
+    rebuilt = record.get(KB_META_KEY)
+    if KB_META_KEY not in fields and isinstance(rebuilt, dict):
+        # The rebuilt meta (#2569) is kept as `derived` is: its values to the
+        # projected fields, its reports (stale, unknown...) whole.
+        values = rebuilt.get("fields")
+        if isinstance(values, dict):
+            rebuilt = {**rebuilt, "fields": {k: v for k, v in values.items() if k in keys}}
+        out[KB_META_KEY] = rebuilt
     return out
 
 

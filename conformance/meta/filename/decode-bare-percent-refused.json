@@ -1,0 +1,9 @@
+{
+  "description": "A % that starts no escape makes a name that is not a ledger name.",
+  "input": {
+    "name": "100%.jsonl"
+  },
+  "expected": {
+    "refuse": "not_a_ledger_name"
+  }
+}

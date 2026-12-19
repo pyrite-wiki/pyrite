@@ -189,6 +189,29 @@ class OverlaySearchBackend:
             return None
         return self._main.get_entry(entry_id, kb_name)
 
+    def entry_ids_folding_like(self, entry_id: str, kb_name: str) -> list[str]:
+        dead = self._tombstones()
+        ids = {
+            i
+            for i in self._main.entry_ids_folding_like(entry_id, kb_name)
+            if (i, kb_name) not in dead
+        }
+        ids.update(self._diff.entry_ids_folding_like(entry_id, kb_name))
+        return sorted(ids)
+
+    def entry_meta_states(self, ids: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        # A row the diff holds is the diff's, with or without a state; a
+        # tombstoned main row has none.
+        dead = self._tombstones()
+        in_diff = {(e["id"], e["kb_name"]) for e in self._diff.get_entries(ids)}
+        out = {
+            k: v
+            for k, v in self._main.entry_meta_states(ids).items()
+            if k not in dead and k not in in_diff
+        }
+        out.update(self._diff.entry_meta_states(ids))
+        return out
+
     def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
         main_entries = self._without_tombstoned(self._main.get_entries(ids))
         diff_entries = self._diff.get_entries(ids)
@@ -861,6 +884,12 @@ class WorktreeDB:
 
     def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
         return self._overlay.get_entries(ids)
+
+    def entry_ids_folding_like(self, entry_id: str, kb_name: str) -> list[str]:
+        return self._overlay.entry_ids_folding_like(entry_id, kb_name)
+
+    def entry_meta_states(self, ids: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        return self._overlay.entry_meta_states(ids)
 
     def search(self, query: str, **kwargs) -> list[dict[str, Any]]:
         return self._overlay.search(query, **kwargs)

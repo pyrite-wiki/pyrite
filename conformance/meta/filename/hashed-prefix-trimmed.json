@@ -1,0 +1,9 @@
+{
+  "description": "In the hashed prefix / becomes -, characters other than ASCII letters, digits, `.`, `_` and `-` are dropped, and trailing - and . are removed.",
+  "input": {
+    "id": "notes/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+  },
+  "expected": {
+    "name": "notes-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb--he4a2372fee7e7d0c4c7f5ce41fbd7a2a.jsonl"
+  }
+}

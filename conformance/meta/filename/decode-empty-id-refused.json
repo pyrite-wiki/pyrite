@@ -1,0 +1,9 @@
+{
+  "description": "`.jsonl` alone names no id.",
+  "input": {
+    "name": ".jsonl"
+  },
+  "expected": {
+    "refuse": "not_a_ledger_name"
+  }
+}

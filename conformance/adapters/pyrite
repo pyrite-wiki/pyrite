@@ -20,7 +20,7 @@ without embeddings, then translates:
   non-empty key of the read at its top-level value (``split_derived`` gives a
   key the file writes the file's value there), less only the read's own
   bookkeeping (``kb_name``, ``file_path``, ``indexed_at``, ``content_hash``,
-  ``outlinks``, ``backlinks``, ``derived``) and the keys the read fills in
+  ``outlinks``, ``backlinks``, ``derived``, ``kb_meta``) and the keys the read fills in
   when the file has none (``ADDED_BY_THE_READ``: the default ``type``, the
   slug ``id``, the index times). Which keys the file holds is Pyrite's own
   frontmatter reader's answer (``pyrite.utils.frontmatter.load_frontmatter``,
@@ -31,6 +31,9 @@ without embeddings, then translates:
   read shows that the file does not hold (a default such as ``importance``)
   is the gap #2402 slice 2 / #2379 closes, listed in ``known-gaps/pyrite.txt``;
   the adapter does not repair it.
+* ``meta``: the read's ``kb_meta`` (declared meta rebuilt from ``.kb/meta/``,
+  #2569), its records named by id (``meta_of``). A read with no ``kb_meta``
+  (a type that has not opted in) answers no ``meta``.
 * ``declarations``: the ``meta_fields`` lists ``pyrite kb schema show``
   reports for each type, each answered by Pyrite's own check: ``pyrite schema
   validate -k <kb>``. A declaration is refused when that command prints an
@@ -64,6 +67,9 @@ BOOKKEEPING = {
     "outlinks",
     "backlinks",
     "derived",
+    # Declared meta read from `.kb/meta/` (#2569): answered as `meta`, never
+    # as a frontmatter key.
+    "kb_meta",
 }
 NOT_FIELDS = {"id", "entry_type", "body", "metadata", "links"}
 # Keys Pyrite's read fills in when the file does not hold them (#2402, #2579).
@@ -255,6 +261,22 @@ def frontmatter_of(read, in_file):
     return fields
 
 
+def meta_of(kb_meta):
+    """Pyrite's ``kb_meta`` in the suite's ``meta`` shape (ADAPTER.md): the
+    rebuilt fields and unknown paths as they are, records by id."""
+    records = kb_meta.get("records") or []
+    return {
+        "fields": kb_meta.get("fields") or {},
+        "unknown": list(kb_meta.get("unknown") or []),
+        "current": [r["id"] for r in records if r.get("status") == "current"],
+        "history": [r["id"] for r in records if r.get("status") == "history"],
+        "stale": [r["id"] for r in kb_meta.get("stale") or []],
+        "orphaned": [r["id"] for r in kb_meta.get("orphaned") or []],
+        "duplicates": [r["id"] for r in kb_meta.get("duplicates") or []],
+        "both": list(kb_meta.get("both") or []),
+    }
+
+
 def declarations(kb_dir):
     state = opened(kb_dir)
     schema = json.loads(run(state, "kb", "schema", "show", KB_NAME, "--format", "json"))
@@ -320,6 +342,8 @@ def main(argv):
                     "body": read["body"],
                     "links": links_of(read),
                 }
+                if isinstance(read.get("kb_meta"), dict):
+                    answer["meta"] = meta_of(read["kb_meta"])
         else:
             answer = declarations(kb_dir)
     except (CliError, json.JSONDecodeError, KeyError, subprocess.TimeoutExpired) as exc:

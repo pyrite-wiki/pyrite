@@ -1,0 +1,9 @@
+{
+  "description": "An id that already spells %2F keeps it as text: the % is escaped, the slash text is not a slash.",
+  "input": {
+    "id": "a%2Fb"
+  },
+  "expected": {
+    "name": "a%252Fb.jsonl"
+  }
+}

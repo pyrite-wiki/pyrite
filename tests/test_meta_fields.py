@@ -247,11 +247,14 @@ def test_an_empty_list_takes_the_type_out():
     assert meta_spec_for(_schema([]), "claim_note") is None
 
 
-def test_defaults_opts_in_to_nothing_in_this_release():
+def test_defaults_opts_in_to_the_merged_defaults():
+    # Until #2569 `defaults` opted in to nothing, with a warning (0.27.2);
+    # #2569 defines it: the type's merged core and plugin defaults, no warning
+    # (tests/test_meta_fields_defaults.py has the lists).
     schema = _schema("defaults", top="defaults")
-    assert meta_spec_for(schema, "claim_note") is None
-    findings = meta_fields_findings(schema)
-    assert any("defaults" in f["message"] and f["severity"] == "warning" for f in findings)
+    spec = meta_spec_for(schema, "claim_note")
+    assert spec is not None and {"created_at", "updated_at"} <= set(spec.whole)
+    assert not meta_fields_findings(schema)
 
 
 def test_whole_fields_and_split_sub_keys_are_read():
@@ -358,8 +361,9 @@ def test_schema_validate_reports_meta_fields_on_the_cli(tmp_path):
     assert "[schema_meta_fields]" in out
     assert "`title` cannot be declared meta" in out
     assert "declare it as `claims[].outcome`" in out
-    assert "`defaults` is defined from 0.28" in out
-    assert "2 errors, 1 warnings" in out
+    # `defaults` is defined from #2569: no longer a warning.
+    assert "`defaults`" not in out
+    assert "2 errors, 0 warnings" in out
 
 
 @pytest.mark.parametrize(

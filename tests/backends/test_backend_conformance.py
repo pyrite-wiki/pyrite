@@ -900,6 +900,69 @@ class TestMultiKB:
         assert backend.get_entry("e1", "other") is not None
 
 
+class TestIdsFoldingLike:
+    """``entry_ids_folding_like``: the live ids of one KB that equal an id
+    after Unicode case folding (ADR-0055 3.2, #2569). Expected sets are
+    written by hand from str.casefold's documented mappings."""
+
+    IDS = [
+        "river-survey",
+        "River-Survey",
+        "RIVER-SURVEY",
+        "ärzte",
+        "ÄRZTE",
+        "kelvin",
+        "\u212aelvin",
+        "strasse",
+        "STRAßE",
+        "river-surveys",
+        "other",
+    ]
+
+    @pytest.mark.parametrize(
+        ("asked", "expected"),
+        [
+            ("river-survey", ["RIVER-SURVEY", "River-Survey", "river-survey"]),
+            ("ÄRZTE", ["ÄRZTE", "ärzte"]),
+            ("kelvin", ["kelvin", "\u212aelvin"]),
+            ("\u212aelvin", ["kelvin", "\u212aelvin"]),
+            ("strasse", ["STRAßE", "strasse"]),
+            ("STRAßE", ["STRAßE", "strasse"]),
+            ("nobody", []),
+        ],
+    )
+    def test_live_ids_that_fold_equal_and_only_in_the_kb_asked(
+        self, backend_with_db, asked, expected
+    ):
+        backend, db = backend_with_db
+        for entry_id in self.IDS:
+            backend.upsert_entry(_make_entry(entry_id, kb_name="test"))
+        backend.upsert_entry(_make_entry("River-survey", kb_name="other"))
+        assert sorted(backend.entry_ids_folding_like(asked, "test")) == sorted(expected)
+
+
+class TestEntryMetaStates:
+    """``entry_meta_states``: each asked row's stored ``meta_state`` (#2569),
+    only rows that have one, keyed by ``(id, kb_name)``, never another KB's."""
+
+    def test_the_stored_state_of_each_asked_row(self, backend_with_db):
+        backend, _db = backend_with_db
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": '{"in": "a"}'})
+        backend.upsert_entry(_make_entry("b", kb_name="test"))
+        backend.upsert_entry({**_make_entry("a", kb_name="other"), "meta_state": "other"})
+        backend.upsert_entry({**_make_entry("c", kb_name="test"), "meta_state": "unasked"})
+        asked = [("a", "test"), ("b", "test"), ("missing", "test")]
+        assert backend.entry_meta_states(asked) == {("a", "test"): '{"in": "a"}'}
+
+    def test_a_rewrite_replaces_or_clears_the_state(self, backend_with_db):
+        backend, _db = backend_with_db
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": "first"})
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": "second"})
+        assert backend.entry_meta_states([("a", "test")]) == {("a", "test"): "second"}
+        backend.upsert_entry(_make_entry("a", kb_name="test"))
+        assert backend.entry_meta_states([("a", "test")]) == {}
+
+
 class TestOneRowPerWrittenLink:
     """The link rows a backend stores for an entry's ``links``: one per written
     link, keyed by (target, KB, relation, written prefix) as stored text, the

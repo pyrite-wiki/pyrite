@@ -1,0 +1,12 @@
+{
+  "description": "Two ids that differ only in letter case have ledger names equal after case folding: they share no ledger.",
+  "input": {
+    "ids": [
+      "River-Survey",
+      "river-survey"
+    ]
+  },
+  "expected": {
+    "same_ledger": true
+  }
+}

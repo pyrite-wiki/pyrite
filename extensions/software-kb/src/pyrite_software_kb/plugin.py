@@ -114,6 +114,11 @@ class SoftwareKBPlugin:
 
         return load_config()
 
+    def get_meta_field_defaults(self) -> dict[str, list[str]]:
+        """A backlog item's review records are meta (ADR-0055 3a.1, recorded
+        decision 8): taken only by a KB's ``meta_fields: defaults`` (#2569)."""
+        return {"backlog_item": ["reviews"]}
+
     def get_field_schemas(self) -> dict[str, dict[str, dict]]:
         """The preset's typed fields (#232).
 

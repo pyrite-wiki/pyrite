@@ -41,6 +41,10 @@ def main(argv):
         else:
             answer = {k: entry[k] for k in ("id", "type", "frontmatter", "links")}
             answer["body_sha256"] = entry["body_sha256"]
+            if "meta" in entry:
+                # Which pass this is: the one file fact the stub looks at.
+                present = (Path(argv[1]) / ".kb" / "meta").is_dir()
+                answer["meta"] = entry["meta"] if present else entry["meta_deleted"]
     else:
         decls = json.loads((expected / fixture / "declarations.json").read_text(encoding="utf-8"))
         accept_all = os.environ.get("STUB_ACCEPT_ALL") == "1"

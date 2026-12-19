@@ -1,0 +1,9 @@
+{
+  "description": "The encoding keeps letter case.",
+  "input": {
+    "id": "River-Survey"
+  },
+  "expected": {
+    "name": "River-Survey.jsonl"
+  }
+}

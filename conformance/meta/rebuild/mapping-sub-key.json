@@ -1,0 +1,24 @@
+{
+  "description": "A declared mapping sub-key is given by a record carrying the mapping's hash.",
+  "input": {
+    "entry": "---\nid: p1\ntype: note\ntitle: Prov\nprovenance:\n  agent: checker\n---\nBody.\n",
+    "declared": [
+      "provenance.agent_confidence"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:provenance\",\"note\":\"\",\"value_hash\":\"sha256:ca5c630b4bce8c09eb0da0840556b8f03e8ddb0c0f318e4481105969f035c7a9\",\"data\":{\"source_key\":\"provenance\",\"agent_confidence\":\"high\"}}\n"
+  },
+  "expected": {
+    "fields": {
+      "provenance": {
+        "agent_confidence": "high"
+      }
+    },
+    "unknown": [],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

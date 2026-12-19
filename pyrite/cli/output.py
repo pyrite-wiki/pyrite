@@ -439,12 +439,16 @@ def print_entry(console: Console, result: dict) -> None:
     sources = result.get("sources", [])
     if sources:
         console.print(markup_line("\n[bold]Sources ({}):[/bold]", len(sources)))
-        for src in sources:
+        # A sub-key the KB declares split and nothing records reads as
+        # unknown, never as false (ADR-0055 3a.4, #2569).
+        unknown = set((result.get("kb_meta") or {}).get("unknown") or ())
+        for i, src in enumerate(sources):
             if isinstance(src, dict):
                 title, url = src.get("title", ""), src.get("url", "")
             else:
                 title, url = src.title, src.url
-            console.print(literal(f"  • {title}: {url}"))
+            note = " (verified: unknown)" if f"sources[{i}].verified" in unknown else ""
+            console.print(literal(f"  • {title}: {url}{note}"))
 
 
 def print_rich_entry_warnings(console: Console, data: Any) -> None:

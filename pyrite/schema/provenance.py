@@ -21,12 +21,16 @@ class Source:
     date: str | None = None
     author: str = ""
     source_type: str = "news"
-    verified: bool = False
+    # None is unknown (ADR-0055 3a.4, #2569): ``from_dict`` fills neither
+    # ``False`` nor ``"unverified"`` for a key the item does not carry, and
+    # ``to_dict`` writes nothing for it. A reader that needs today's meaning
+    # for a KB that does not declare the sub-key reads None as false.
+    verified: bool | None = False
     verified_date: str | None = None
     verified_by: str = ""
     archive_url: str = ""
     key_facts_confirmed: list[str] = field(default_factory=list)
-    confidence: str = "unverified"  # high, medium, low, unverified
+    confidence: str | None = "unverified"  # high, medium, low, unverified; None unknown
     access: str = "public"  # public, paywalled, restricted, offline
     extra: dict[str, Any] = field(
         default_factory=dict
@@ -53,7 +57,7 @@ class Source:
             result["archive_url"] = self.archive_url
         if self.key_facts_confirmed:
             result["key_facts_confirmed"] = self.key_facts_confirmed
-        if self.confidence != "unverified":
+        if self.confidence not in (None, "unverified"):
             result["confidence"] = self.confidence
         if self.access != "public":
             result["access"] = self.access
@@ -93,12 +97,12 @@ class Source:
             date=data.get("date"),
             author=data.get("author", ""),
             source_type=data.get("type", "news"),
-            verified=data.get("verified", False),
+            verified=data.get("verified"),
             verified_date=data.get("verified_date"),
             verified_by=data.get("verified_by", ""),
             archive_url=data.get("archive_url", ""),
             key_facts_confirmed=data.get("key_facts_confirmed", []),
-            confidence=data.get("confidence", "unverified"),
+            confidence=data.get("confidence"),
             access=data.get("access", "public"),
             extra=extra,
         )
