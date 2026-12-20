@@ -80,10 +80,18 @@ def _plugin_field_schemas() -> dict[str, dict[str, Any]]:
         return {}
 
 
-def _authored_value(data: dict[str, Any], key: str, default: Any) -> Any:
-    """Keep an empty mapping if a merge list anywhere in its sources is tagged (#1636)."""
+def _merge_sources(value: dict) -> collections.abc.Iterator[dict]:
+    """Read merge sources without creating an empty merge attribute on the mapping."""
     from ruamel.yaml.comments import merge_attrib
 
+    for source in getattr(value, merge_attrib, ()):
+        # ruamel.yaml 0.18.0 stores (position, mapping) pairs. Newer versions
+        # iterate the mappings directly.
+        yield source[1] if isinstance(source, tuple) else source
+
+
+def _authored_value(data: dict[str, Any], key: str, default: Any) -> Any:
+    """Keep an empty mapping if a merge list anywhere in its sources is tagged (#1636)."""
     from ..utils.yaml import has_tagged_merge_list
 
     value = data.get(key)
@@ -93,7 +101,7 @@ def _authored_value(data: dict[str, Any], key: str, default: Any) -> Any:
             source = pending.pop()
             if has_tagged_merge_list(source):
                 return value
-            pending.extend(getattr(source, merge_attrib, ()))
+            pending.extend(_merge_sources(source))
     return value or default
 
 
@@ -848,7 +856,7 @@ def _plain_json(value: Any) -> tuple[Any, str | None]:
             return None, "tag"
         # A merge key (`<<`) is already folded into `items()`. Check each
         # source too, including values hidden by the merge.
-        for source in getattr(getattr(value, "merge", None), "value", None) or []:
+        for source in _merge_sources(value):
             _, problem = _plain_json(source)
             if problem is not None:
                 return None, problem
