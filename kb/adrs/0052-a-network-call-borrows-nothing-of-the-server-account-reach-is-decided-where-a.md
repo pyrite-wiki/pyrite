@@ -4,7 +4,7 @@ title: A network call borrows nothing of the server account; reach is decided wh
 type: adr
 importance: 5
 adr_number: 52
-status: proposed
+status: accepted
 date: "2026-11-10"
 ---
 

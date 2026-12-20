@@ -17,8 +17,8 @@ tags:
 
 Answers "how should an update change a file?", "what is an entry's id?",
 "may a hook change an entry?". Layer 2 under [[design]] (principles P2 to P5).
-Marks: **decided** = accepted ADR; **proposed** = ADR-0044 only (all of ADR-0038, 0039 and
-0041 to 0045 but 0044 were accepted 2026-10-03, so their items read **decided**); **not built** = accepted, code absent.
+Marks: **decided** = accepted ADR; **not built** = accepted, code absent. (ADR-0038, 0039 and
+0041 to 0045 but 0044 were accepted 2026-10-03; ADR-0044 was accepted 2026-12-20.)
 
 ## The design today
 

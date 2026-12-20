@@ -128,7 +128,7 @@ contracts are alpha.
 | Who may do what | [[adr-0037]], ADR-0043 (accepted) |
 | CLI outcomes and exit codes | ADR-0046 (accepted) |
 | Types, protocols, plugins | [[adr-0014]], [[adr-0017]], [[adr-0040]], ADR-0045 (accepted) |
-| Review of changes | ADR-0044 (proposed) |
+| Review of changes | ADR-0044 |
 | What the alpha supports | `alpha-supported-surface` (approved 2026-10-02) |
 | Releases | [[roadmap]], "The release line" |
 
