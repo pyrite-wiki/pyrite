@@ -1521,7 +1521,10 @@ class TestMCPPagination:
             ):
                 refused = asyncio.run(call_kb_tags(bad_args))
                 assert refused.isError is True, (bad_args, refused)
-                msg = refused.content[0].text
+                body = json.loads(refused.content[0].text)
+                assert body["error_code"] == "VALIDATION_FAILED"
+                assert body["errors"][0]["field"] == next(iter(bad_args))
+                msg = body["error"]
                 assert "Input validation error:" in msg, (bad_args, msg)
                 assert f"is less than the minimum of {min_val}" in msg, (bad_args, msg)
 

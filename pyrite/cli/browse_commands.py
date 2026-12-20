@@ -697,7 +697,13 @@ def register_browse_commands(app: typer.Typer) -> None:
             help="Output format: json, rich, markdown, csv, yaml",
         ),
     ):
-        """Find entries that link to a given entry."""
+        """Find entries that link to a given entry.
+
+        Backlinks follow links only, including frontmatter `links:`,
+        `[\\[wikilinks]]` and Markdown links to entry files.
+        IDs in fields such as `actors` or `dependencies` are not links.
+        Add a link with `pyrite link` or `pyrite create --link`.
+        """
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             from ..exceptions import PyriteError
             from ..services.graph_service import GraphService
