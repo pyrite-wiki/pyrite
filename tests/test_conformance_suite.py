@@ -1,4 +1,4 @@
-"""The KB format conformance suite, level L0 (#2593; ADR-0055 decision 8).
+"""The KB format conformance suite, L0 and pin (#2593, #2609, ADR-0055 decision 8).
 
 `conformance/run.py` is the suite: stdlib only, run by any tool through an
 adapter. These tests run it against Pyrite's adapter and against the stub, show
@@ -28,6 +28,16 @@ from ruamel.yaml.constructor import DuplicateKeyError
 ROOT = Path(__file__).resolve().parent.parent
 SUITE = ROOT / "conformance"
 RUN = SUITE / "run.py"
+
+# The last line of each pin, written out independently of the adapter and the runner.
+PIN_LINES = {
+    "2026.md": b"id: '2026'\n",
+    "Mixed-Case.md": b"id: Mixed-Case\n",
+    "crlf-note.md": b"id: crlf-note\r\n",
+    "no-title.md": b"id: no-title\n",
+    "notes/untitled-idea.md": b"id: 'notes/untitled-idea'\n",
+}
+PIN_REFUSALS = {"empty-id.md": "empty_id", "no-frontmatter.md": "no_frontmatter"}
 
 
 def _load_runner():
@@ -63,7 +73,7 @@ def _suite_copy(tmp_path: Path) -> Path:
     return copy
 
 
-def _stub_run(copy: Path, *extra: str, env_extra: dict[str, str] | None = None):
+def _stub_run(copy: Path, *extra: str, env_extra: dict[str, str] | None = None, level="L0"):
     env = {"PATH": os.environ.get("PATH", ""), **(env_extra or {})}
     stub = f"{sys.executable} -I -S {copy / 'adapters' / 'stub'}"
     return _run(
@@ -75,7 +85,7 @@ def _stub_run(copy: Path, *extra: str, env_extra: dict[str, str] | None = None):
             "--adapter",
             stub,
             "--level",
-            "L0",
+            level,
             *extra,
         ],
         cwd=copy.parent,
@@ -98,6 +108,15 @@ def _case_lines(output: str, status: str) -> set[str]:
 # --------------------------------------------------------------------------
 
 
+def _pyrite_gaps():
+    return {
+        line.split()[0]
+        for line in (SUITE / "known-gaps" / "pyrite.txt").read_text().splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+
+
+@pytest.mark.timeout(300)  # Two independent indexes and a real CLI get per entry on each KB.
 def test_pyrite_passes_l0_on_both_fixtures_with_every_failure_a_known_gap():
     proc = _run(
         [
@@ -120,12 +139,31 @@ def test_pyrite_passes_l0_on_both_fixtures_with_every_failure_a_known_gap():
     for path in ("notes/river-survey.md", "notes/second-survey.md", "people/ada-example.md"):
         assert {f"typed/{path}:{a}" for a in ("id", "type", "body", "links")} <= passed
     # Every GAP is a line of the known-gaps file, each beside an issue.
-    listed = {
-        line.split()[0]
-        for line in (SUITE / "known-gaps" / "pyrite.txt").read_text().splitlines()
-        if line.strip() and not line.startswith("#")
-    }
-    assert gaps == listed
+    assert not any("/pin/" in case for case in passed | gaps)
+    assert gaps == {case for case in _pyrite_gaps() if "/pin/" not in case}
+
+
+@pytest.mark.timeout(300)  # A real CLI pin and every entry read on both sides of it.
+@pytest.mark.parametrize("name", ["hand-written", "typed"])
+def test_pyrite_pin_matches_its_reader_and_only_known_values_differ(tmp_path, name):
+    # L0+ runs all of L0 above, then this operation. Drive it directly so we
+    # don't register, index and read the same four L0 copies a second time.
+    runner = _load_runner()
+    manifest = json.loads((SUITE / "expected" / name / "read.json").read_text())
+    entries = {e["path"]: e for e in manifest["entries"]}
+    adapter = [sys.executable, str(SUITE / "adapters" / "pyrite")]
+    env = {**_pyrite_env(), "CONFORMANCE_FIXTURE": name}
+    results = runner.run_pin(name, SUITE, adapter, entries, tmp_path, env)
+
+    prefix = f"{name}/pin/"
+    expected = {prefix + "reads", prefix + "files"}
+    if name == "hand-written":
+        expected.update(f"{prefix}{p}:{a}" for p in PIN_LINES for a in ("line", "value"))
+        expected.update(f"{prefix}{p}:refuse" for p in PIN_REFUSALS)
+    assert {case for case, _ in results} == expected, results
+    failed = {case: error for case, error in results if error is not None}
+    assert all(case.endswith(":value") for case in failed), failed
+    assert failed.keys() == {case for case in _pyrite_gaps() if case.startswith(prefix)}, failed
 
 
 def test_a_reader_that_does_not_know_meta_fields_reads_the_typed_fixture_the_same(tmp_path):
@@ -192,6 +230,169 @@ def test_the_stub_passes_l0_from_a_copy_outside_the_repository_with_only_the_std
     proc = _stub_run(copy, "--no-known-gaps")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert " 0 failed" in proc.stdout and " 0 known gaps" in proc.stdout
+
+
+def test_pin_goldens_add_only_the_last_line_and_both_yaml_readers_get_the_manifest_id():
+    fixture = SUITE / "fixtures" / "hand-written"
+    expected = SUITE / "expected" / "hand-written"
+    pin = expected / "pin"
+    manifest = json.loads((expected / "read.json").read_text())
+    entries = {e["path"]: e for e in manifest["entries"] if "id" not in e["frontmatter"]}
+    assert set(entries) == set(PIN_LINES)
+    assert {"sub/README.md", "_templates/x.md"} <= set(manifest["not_entries"])
+    assert {p.relative_to(pin).as_posix() for p in pin.rglob("*.md")} == set(PIN_LINES)
+    for rel, line in PIN_LINES.items():
+        original = (fixture / rel).read_bytes()
+        pinned = (pin / rel).read_bytes()
+        at = original.index(b"\n---") + 1
+        assert pinned == original[:at] + line + original[at:], rel
+        body = original[at + 3 :].strip()
+        assert hashlib.sha256(body).hexdigest() == entries[rel]["body_sha256"], rel
+        if rel == "crlf-note.md":
+            assert b"\n" not in original.replace(b"\r\n", b"")
+        for version in ((1, 1), (1, 2)):
+            reader = YAML(typ="safe", pure=True)
+            reader.version = version
+            assert reader.load(line.decode()) == {"id": entries[rel]["id"]}, rel
+    cases = json.loads((pin / "refusals.json").read_text())
+    assert {p: row["expected"] for p, row in cases.items()} == {
+        p: {"refuse": reason} for p, reason in PIN_REFUSALS.items()
+    }
+    assert "\nid:\n" in cases["empty-id.md"]["input"]
+    assert "---" not in cases["no-frontmatter.md"]["input"]
+
+
+def test_pin_passes_outside_the_repository_and_typed_needs_no_writes(tmp_path):
+    copy = _suite_copy(tmp_path)
+    proc = _stub_run(copy, "--no-known-gaps", "-v", level="L0+")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    passed = _case_lines(proc.stdout, "PASS")
+    assert {"hand-written/pin/reads", "hand-written/pin/files"} <= passed
+    typed = {c for c in passed if c.startswith("typed/pin/")}
+    assert typed == {"typed/pin/reads", "typed/pin/files"}
+    assert {f"hand-written/pin/{p}:{a}" for p in PIN_LINES for a in ("line", "value")} <= passed
+    assert {f"hand-written/pin/{p}:refuse" for p in PIN_REFUSALS} <= passed
+
+
+@pytest.mark.parametrize(
+    ("path", "old", "new", "point"),
+    [
+        ("Mixed-Case.md", b"Mixed-Case", b"mixedcase", "value"),
+        ("Mixed-Case.md", b"Mixed-Case", b"Mixed-Case-2", "collision"),
+        ("2026.md", b"id: '2026'", b"id: 2026", "line"),
+        ("crlf-note.md", b"\r\n", b"\n", "line"),
+        ("notes/untitled-idea.md", b"A file", b"An edited file", "line"),
+        ("sub/README.md", b"\n---", b"\nid: readme\n---", "file set"),
+        ("_templates/x.md", b"\n---", b"\nid: x\n---", "file set"),
+        ("empty-id.md", b"id:\n", b"id: filled\n", "file set"),
+        ("no-frontmatter.md", b"This entry", b"---\nid: added\n---\nThis entry", "file set"),
+    ],
+)
+def test_a_bad_pin_names_the_file_and_point_even_with_a_value_gap(tmp_path, path, old, new, point):
+    copy = _suite_copy(tmp_path)
+    truth = tmp_path / "truth"
+    shutil.copytree(SUITE / "expected", truth)
+    pin = truth / "hand-written" / "pin"
+    target = pin / path
+    if path in PIN_REFUSALS:
+        original = json.loads((pin / "refusals.json").read_text())[path]["input"].encode()
+    elif path in PIN_LINES:
+        original = target.read_bytes()
+    else:
+        original = (SUITE / "fixtures" / "hand-written" / path).read_bytes()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    assert old in original
+    target.write_bytes(original.replace(old, new))
+    gaps = tmp_path / "gaps.txt"
+    if path in PIN_LINES:
+        gaps.write_text(f"hand-written/pin/{path}:value  #2579\n")
+    proc = _stub_run(
+        copy,
+        "--fixture",
+        "hand-written",
+        "--known-gaps",
+        str(gaps),
+        env_extra={"STUB_MANIFESTS": str(truth)},
+        level="L0+",
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    case = f"{path}:line" if path in PIN_LINES else "files"
+    assert _case_lines(proc.stdout, "FAIL") == {f"hand-written/pin/{case}"}, proc.stdout
+    failure = next(line for line in proc.stdout.splitlines() if line.startswith("FAIL "))
+    assert path in failure and point in failure, failure
+
+
+def test_a_pin_matching_the_golden_still_fails_if_the_reader_reported_a_different_id(tmp_path):
+    copy = _suite_copy(tmp_path)
+    truth = tmp_path / "truth"
+    shutil.copytree(SUITE / "expected", truth)
+
+    def change_read(manifest):
+        entry = next(e for e in manifest["entries"] if e["path"] == "Mixed-Case.md")
+        entry["id"] = "untitled-idea"
+
+    _edit_json(truth / "hand-written" / "read.json", change_read)
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("hand-written/Mixed-Case.md:id  #2579\n")
+    proc = _stub_run(
+        copy,
+        "--fixture",
+        "hand-written",
+        "--known-gaps",
+        str(gaps),
+        "-v",
+        env_extra={"STUB_MANIFESTS": str(truth)},
+        level="L0+",
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "hand-written/pin/Mixed-Case.md:value" in _case_lines(proc.stdout, "PASS")
+    assert _case_lines(proc.stdout, "FAIL") == {"hand-written/pin/Mixed-Case.md:line"}, proc.stdout
+    assert "reader's value 'untitled-idea'" in proc.stdout
+
+
+def test_pin_grades_both_refusal_reasons(tmp_path):
+    def change_reasons(cases):
+        for row in cases.values():
+            row["expected"] = {"refuse": "other"}
+
+    copy = _suite_copy(tmp_path)
+    refusals = copy / "expected" / "hand-written" / "pin" / "refusals.json"
+    _edit_json(refusals, change_reasons)
+    proc = _stub_run(
+        copy,
+        "--fixture",
+        "hand-written",
+        level="L0+",
+        env_extra={"STUB_MANIFESTS": str(SUITE / "expected")},
+    )
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    failed = _case_lines(proc.stdout, "FAIL")
+    assert failed == {f"hand-written/pin/{p}:refuse" for p in PIN_REFUSALS}
+
+
+def test_pin_compares_the_actual_reads_even_for_an_entry_it_did_not_write(tmp_path):
+    copy = _suite_copy(tmp_path)
+    stub = copy / "adapters" / "stub"
+    real = stub.with_name("real-stub")
+    stub.rename(real)
+    stub.write_text(
+        "import json, subprocess, sys\n"
+        "from pathlib import Path\n"
+        f"out = subprocess.check_output([sys.executable, '-I', '-S', {str(real)!r}, "
+        "*sys.argv[1:]], timeout=30)\n"
+        "answer = json.loads(out)\n"
+        "note = Path(sys.argv[2]) / 'Mixed-Case.md'\n"
+        "if sys.argv[1] == 'read' and b'id: Mixed-Case' in note.read_bytes():\n"
+        "    if sys.argv[3] == 'Mixed-Case.md': answer['id'] = 'changed'\n"
+        "    if sys.argv[3] == 'welcome.md': answer['links'] = []\n"
+        "print(json.dumps(answer))\n"
+    )
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("hand-written/pin/reads  #2579\n")
+    proc = _stub_run(copy, "--fixture", "hand-written", "--known-gaps", str(gaps), level="L0+")
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _case_lines(proc.stdout, "FAIL") == {"hand-written/pin/reads"}, proc.stdout
+    assert "Mixed-Case.md:id" in proc.stdout and "welcome.md:links" in proc.stdout
 
 
 @pytest.mark.parametrize("script", ["run.py", "adapters/stub"])
@@ -559,10 +760,10 @@ def test_every_fixture_has_both_manifests_and_every_manifest_a_fixture():
     expected = {p.name for p in (SUITE / "expected").iterdir() if p.is_dir()}
     assert fixtures == expected == {"hand-written", "typed"}
     for name in fixtures:
-        assert {p.name for p in (SUITE / "expected" / name).iterdir()} == {
-            "read.json",
-            "declarations.json",
-        }
+        files = {"read.json", "declarations.json"}
+        if name == "hand-written":
+            files.add("pin")
+        assert {p.name for p in (SUITE / "expected" / name).iterdir()} == files
 
 
 # --------------------------------------------------------------------------
