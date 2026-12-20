@@ -532,7 +532,14 @@ class _KBComposer(Composer):
 
 
 class _KBConstructor(RoundTripConstructor):
-    def construct_mapping(self, node: Any, maptyp: Any, deep: bool = False) -> None:
+    # RoundTripConstructor requires a destination mapping (maptyp). Its
+    # BaseConstructor and SafeConstructor ancestors accept only node and deep.
+    def construct_mapping(  # type: ignore[override]
+        self,
+        node: Any,
+        maptyp: Any,
+        deep: bool = False,
+    ) -> None:
         # ruamel removes the merge pair during construction. Mark only its
         # containing mapping, leaving the sources and the merge itself alone.
         tagged = self.composer.tagged_sequences
