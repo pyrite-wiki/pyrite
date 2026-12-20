@@ -69,7 +69,6 @@ record, with what that record still gives restated (``inline``, S-1).
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -86,7 +85,7 @@ from ..exceptions import (
 from ..schema.meta_fields import (
     MetaSpec,
     UnhashableValueError,
-    canonical_json,
+    json_value,
     meta_spec_for,
     opted_in_at_all,
     value_hash,
@@ -295,8 +294,10 @@ def _wanted(declared: str, name: str, field_filter: set[str]) -> bool:
 
 
 def _json(value: Any) -> Any:
-    """``value`` as the JSON a record holds (ADR-0055 3.2's mapping)."""
-    return json.loads(canonical_json(value))
+    """``value`` as the JSON a record holds (ADR-0055 3.2's mapping), its YAML
+    number kind kept (N4, #2653): ``1.0`` is written ``1.0``, never JCS's
+    ``1``. ``value_hash`` is still JCS (``1.0`` hashes as ``1``)."""
+    return json_value(value)
 
 
 _REASONS = {

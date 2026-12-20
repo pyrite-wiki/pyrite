@@ -8,6 +8,7 @@ declares, and "back as it was" is the original file's bytes.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -1018,3 +1019,91 @@ def test_move_under_meta_fields_defaults_moves_exactly_the_conservative_list(kb_
     assert note["sources"][0]["verified"] is True
     assert note["provenance"] == {"by": "ana", "agent_confidence": 0.8}
     assert "reviews" not in note and "qa_assessments" not in note
+
+
+# --- Round 4: the maintainer's rulings on #2653 (N4, N5, N6) ------------------
+
+NUMBERS_YAML = """name: kb
+types:
+  source_note:
+    meta_fields:
+      - count
+      - confidence
+      - code
+      - provenance.agent_confidence
+"""
+
+NUMBERS = """---
+id: river-survey
+type: source_note
+title: River survey
+count: 2
+confidence: 1.0
+code: '1.0'
+provenance:
+  by: ana
+  agent_confidence: 1.0
+---
+The river rose.
+"""
+
+
+def _ledger_text(kb: Path) -> str:
+    return (kb / ".kb" / "meta" / "river-survey.jsonl").read_text()
+
+
+def test_n4_move_keeps_the_yaml_number_kind_in_data_value(kb_world):
+    """N4: an int is written without a fraction, a float with one, and a
+    numeric-looking string as a string. Read from the ledger's own text, as
+    JSON: Python's `1 == 1.0` cannot tell them apart."""
+    world, kb = kb_world(kb_yaml=NUMBERS_YAML, entry=NUMBERS)
+    result, _data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    text = _ledger_text(kb)
+    assert re.search(r'"source_key":"count","shape":"value","value":2[,}]', text)
+    assert re.search(r'"source_key":"confidence","shape":"value","value":1\.0[,}]', text)
+    assert re.search(r'"source_key":"code","shape":"value","value":"1\.0"[,}]', text)
+    assert re.search(r'"agent_confidence":1\.0[,}]', text)
+    values = {r["data"]["source_key"]: r["data"] for r in _ledger(kb)}
+    assert type(values["count"]["value"]) is int
+    assert type(values["confidence"]["value"]) is float
+    assert type(values["code"]["value"]) is str
+    assert type(values["provenance"]["agent_confidence"]) is float
+
+
+def test_n4_value_hash_is_unchanged_by_the_number_kind(kb_world):
+    """N4: value_hash stays JCS, so the mapping's hash is the one a `1`
+    would give: the kind lives in data, never in the hash."""
+    from pyrite.schema.meta_fields import value_hash
+
+    world, kb = kb_world(kb_yaml=NUMBERS_YAML, entry=NUMBERS)
+    _run(world, "move")
+    (record,) = [r for r in _ledger(kb) if r["data"]["source_key"] == "provenance"]
+    assert record["value_hash"] == value_hash("provenance", {"by": "ana"})
+
+
+@pytest.mark.parametrize("keep_hint", [True, False])
+def test_n4_move_then_inline_gives_back_each_number_kind(kb_world, keep_hint):
+    """N4's round trip: int, float and a numeric-looking string come back as
+    the same YAML value, type included (ADR-0051's `values_identical`), with
+    Pyrite's byte hint and without it (a ledger another tool wrote)."""
+    from pyrite.schema.field_aliases import values_identical
+    from pyrite.utils.frontmatter import load_frontmatter
+
+    world, kb = kb_world(kb_yaml=NUMBERS_YAML, entry=NUMBERS)
+    _run(world, "move")
+    if not keep_hint:
+        lines = []
+        for record in _ledger(kb):
+            record["data"].pop("restore", None)
+            lines.append(json.dumps(record, separators=(",", ":")) + "\n")
+        (kb / ".kb" / "meta" / "river-survey.jsonl").write_text("".join(lines))
+        _git(kb, "commit", "-qam", "no hints")
+    result, _data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    if keep_hint:
+        assert (kb / "river-survey.md").read_text() == NUMBERS
+    got = _frontmatter(kb)
+    original = load_frontmatter(NUMBERS)[0]
+    for name in ("count", "confidence", "code", "provenance"):
+        assert values_identical(got[name], original[name]), (name, got[name])

@@ -253,6 +253,16 @@ def _emit(value: Any) -> str:
     return "[" + ",".join(_emit(item) for item in value) + "]"
 
 
+def json_value(value: Any) -> Any:
+    """``value`` (as the YAML 1.2 core loader read it) as the JSON data a
+    ledger record holds in ``data`` (ADR-0055 3.2, N4 of #2653): the YAML
+    number kind kept, an int as an int and a float as a float (``1.0`` stays
+    ``1.0``), where :func:`canonical_json` writes both as ``1``. Raises
+    :class:`UnhashableValueError` for what has no canonical JSON, as the
+    hash does, so a value a record can hold is always one it can hash."""
+    return _to_json(value)
+
+
 def canonical_json(value: Any) -> str:
     """RFC 8785 (JCS) text of ``value`` under ADR-0055 3.2's YAML-to-JSON mapping."""
     return _emit(_to_json(value))
