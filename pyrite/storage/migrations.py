@@ -20,7 +20,16 @@ from ..exceptions import outside_text
 logger = logging.getLogger(__name__)
 
 # Current schema version
-CURRENT_VERSION = 31
+CURRENT_VERSION = 32
+
+# Old indexes stored asset embeds as transclusions. Let the normal parser
+# distinguish assets from entry embeds when sync re-reads their sources.
+ASSET_EMBED_REFRESH = """
+    UPDATE entry SET file_mtime_ns = NULL, file_size = NULL
+    WHERE (id, kb_name) IN (
+        SELECT source_id, source_kb FROM link WHERE relation = 'transclusion'
+    )
+"""
 
 
 @dataclass
@@ -573,6 +582,12 @@ MIGRATIONS: list[Migration] = [
         -- SQLite < 3.35 does not support DROP COLUMN; the column remains but is unused.
         """,
     ),
+    Migration(
+        version=32,
+        description="Re-read entries with possible asset transclusions on sync (#2595)",
+        up="",
+        down="",
+    ),
 ]
 
 
@@ -1069,6 +1084,15 @@ class MigrationManager:
         existing = {row[1] for row in self.conn.execute("PRAGMA table_info(entry)").fetchall()}
         if "meta_state" not in existing:
             self.conn.execute("ALTER TABLE entry ADD COLUMN meta_state TEXT")
+
+    def _apply_v32(self) -> None:
+        # The standalone migration runner can run without the ORM tables.
+        entry = {row[1] for row in self.conn.execute("PRAGMA table_info(entry)")}
+        link = {row[1] for row in self.conn.execute("PRAGMA table_info(link)")}
+        if not {"id", "kb_name", "file_mtime_ns", "file_size"} <= entry:
+            return
+        if {"source_id", "source_kb", "relation"} <= link:
+            self.conn.execute(ASSET_EMBED_REFRESH)
 
     def rollback(self, target_version: int = 0) -> list[Migration]:
         """

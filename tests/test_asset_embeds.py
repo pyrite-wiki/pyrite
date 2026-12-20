@@ -1,6 +1,7 @@
 """Asset embeds are checked against the KB's files, outside the entry graph."""
 
 import os
+import sqlite3
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +10,8 @@ import pytest
 
 from pyrite.services.access_policy import UNSCOPED
 from pyrite.services.qa_service import QAService
+from pyrite.storage.database import PyriteDB
+from pyrite.storage.index import IndexManager
 from pyrite.utils import kb_files
 
 LINK_RULES = {"asset_outside_kb", "missing_asset", "broken_link"}
@@ -57,6 +60,38 @@ def test_asset_embeds_do_not_create_entry_links(kb, pyrite_db):
         assert missing["rule"] == "missing_asset"
         assert missing["severity"] == "warning"
         assert "actors/missing.png, missing.png" in missing["message"]
+
+
+def test_first_open_marks_old_asset_links_for_one_plain_sync(kb_configs, pyrite_config):
+    config = kb_configs["research_kb"]
+    name = config.name
+    path = pyrite_config.settings.index_path
+    write_note(config.path / "source.md", "![[diagram.png]] ![[other]]")
+    write_note(config.path / "other.md", "Other")
+    with PyriteDB(path) as db:
+        IndexManager(db, pyrite_config).index_all()
+
+    # Recreate the v31 link without changing the file, its hash or its stat.
+    with sqlite3.connect(path) as conn:
+        conn.execute("DELETE FROM schema_version WHERE version > 31")
+        conn.execute(
+            "INSERT INTO link (source_id, source_kb, target_id, target_kb,"
+            " relation, inverse_relation)"
+            " VALUES ('source', ?, 'diagram.png', ?, 'transclusion', '')",
+            (name, name),
+        )
+    conn.close()
+
+    with PyriteDB(path) as db:
+        index = IndexManager(db, pyrite_config)
+        assert [e["id"] for e in index.check_health(name)["stale_entries"]] == ["source"]
+        result = index.sync_incremental(name)
+        assert (result["added"], result["updated"], result["removed"]) == (0, 0, 0)
+        rows = db.execute_sql("SELECT target_id FROM link WHERE source_id = 'source'")
+        assert [row["target_id"] for row in rows] == ["other"]
+
+    with PyriteDB(path) as db:
+        assert IndexManager(db, pyrite_config).check_health(name)["stale_entries"] == []
 
 
 @pytest.mark.parametrize("target", ["../outside.png", "/outside.png", "C:/outside.png"])
@@ -156,6 +191,7 @@ def test_asset_path_fallback_rechecks_after_swap(tmp_path, monkeypatch, swap_aft
     (images / "photo.png").touch()
     (tmp_path / "photo.png").touch()
     files = kb_files.KBFiles(root)
+    assert files.asset_exists(Path("images/photo.png"))
     lstat = os.lstat
     swapped = False
 
