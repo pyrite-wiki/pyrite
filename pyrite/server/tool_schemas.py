@@ -1276,6 +1276,7 @@ WRITE_TOOLS = {
         },
     },
     "task_decompose": {
+        "annotations": {"destructiveHint": False},
         "description": "Decompose a parent task into child tasks.",
         "inputSchema": {
             "type": "object",
@@ -1329,6 +1330,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_qa_assess": {
+        "annotations": {"destructiveHint": False},
         "description": "Run QA assessment on an entry or entire KB. Creates qa_assessment entries recording results; a tier that did not run records nothing (an entry is refused with EVALUATION_FAILED, a KB run lists the entry under `failed`). Optionally creates tasks for failures; tasks it could not create are returned under `task_failed` / `tasks_failed`.",
         "inputSchema": {
             "type": "object",

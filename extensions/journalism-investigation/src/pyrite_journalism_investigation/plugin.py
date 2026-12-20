@@ -765,6 +765,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_start"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Start a new investigation — create the investigation entry with scope, key questions, and initial entities to research",
                 "inputSchema": {
                     "type": "object",
@@ -805,6 +806,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_promote_claim"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Promote a corroborated or partially-verified claim to a structured edge-entity (ownership, membership, funding) in the investigation graph",
                 "inputSchema": {
                     "type": "object",
@@ -900,6 +902,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_bulk_edges"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Create multiple connection entries (ownership, membership, funding) at once. Validates all edges before creating, skips duplicates, and auto-generates titles/IDs",
                 "inputSchema": {
                     "type": "object",
@@ -942,6 +945,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_ftm_import"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Import FollowTheMoney (FtM) entities into the investigation KB for Aleph interop",
                 "inputSchema": {
                     "type": "object",

@@ -61,3 +61,34 @@ def test_missing_tier_does_not_advertise_safe_hints():
             "destructiveHint": True,
             "idempotentHint": False,
         }
+
+
+@pytest.mark.parametrize(
+    ("name", "destructive"),
+    [
+        ("task_decompose", False),
+        ("kb_qa_assess", False),
+        ("investigation_start", False),
+        ("investigation_promote_claim", False),
+        ("investigation_bulk_edges", False),
+        ("investigation_ftm_import", False),
+        ("wiki_submit_review", False),
+        ("task_checkpoint", True),
+        ("social_vote", True),
+    ],
+)
+def test_listed_write_annotations_distinguish_additions_from_overwrites(
+    name, destructive, monkeypatch
+):
+    registry = schema_registry("in-tree")
+    monkeypatch.setattr("pyrite.plugins.get_registry", lambda: registry)
+    monkeypatch.setattr("pyrite.plugins.registry.get_registry", lambda: registry)
+    with mcp_server() as server:
+        sdk = server.build_sdk_server()
+        result = asyncio.run(
+            sdk.request_handlers[ListToolsRequest](ListToolsRequest(method="tools/list"))
+        )
+        tool = next(tool for tool in result.root.tools if tool.name == name)
+        assert tool.annotations.readOnlyHint is False
+        assert tool.annotations.destructiveHint is destructive
+        assert tool.annotations.idempotentHint is False
