@@ -523,6 +523,18 @@ ratchet list in a test):
 2. Delete or lower only your own rows in it again, then `git add <file>`.
 3. Never keep your branch's copy: it brings back rows other pull requests removed.
 
+**CLI startup budget.** [tests/test_cli_startup_budget.py](tests/test_cli_startup_budget.py)
+is the CLI startup contract (#2566, #2567). It pins a shrink-only imported-module
+ceiling (`BASELINE`) and forbidden-module rules (`ALLOWLIST` for existing debt)
+per command class in fresh subprocesses under `python -X importtime`, never wall
+clock (#1649). Measure wall time (median of N), module counts and top importers
+with [scripts/startup_profile.py](scripts/startup_profile.py). When a change
+removes eager imports, lower the affected `BASELINE` counts and delete emptied
+`ALLOWLIST` rows in the same PR. When a dependency upgrade moves module counts
+upward, inspect the top importers with `scripts/startup_profile.py` and raise
+`BASELINE` with a commit trailer in the final paragraph:
+`Ratchet-raise: tests/test_cli_startup_budget.py:BASELINE <reason>`.
+
 **Each tree is tested once.** A `--run` that passes on a clean tree (nothing
 uncommitted in tracked files, no untracked `.py` file, and no untracked or
 gitignored file under `pyrite/`, `tests/`, `extensions/`, `kb/` or `scripts/`

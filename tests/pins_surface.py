@@ -96,6 +96,7 @@ RATCHET_TABLES = PinKind(
         "tests/test_a_failure_is_never_a_success.py",
         "tests/test_argument_bounds_have_one_source.py",
         "tests/test_cli_numeric_options_declare_a_range.py",
+        "tests/test_cli_startup_budget.py",
         "tests/test_entry_file_writers_are_one_function.py",
         "tests/test_every_entry_point_passes_the_policy.py",
         "tests/test_experimental_ratchet.py",
