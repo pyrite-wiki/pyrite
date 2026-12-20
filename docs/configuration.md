@@ -703,8 +703,11 @@ knowledge_bases:
 
 ### A read-only KB (`read_only: true`)
 
-A KB marked `read_only` takes no write to its files, from any surface and any
-caller, the local operator included. Refused, with `KB_READ_ONLY`:
+A KB marked `read_only` (in the registry `knowledge_bases[].read_only` or in
+the KB's `kb.yaml`) takes no write to its files, from any surface and any
+caller, the local operator included. `kb.yaml` can only add the restriction: if
+the registry sets `read_only: true`, `read_only: false` in `kb.yaml` never
+lifts it; if either says `true`, the KB is read-only. Refused, with `KB_READ_ONLY`:
 
 - every entry write (create, update, delete, rename, link, import), through
   REST, MCP and the CLI;

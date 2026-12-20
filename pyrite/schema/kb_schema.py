@@ -106,6 +106,9 @@ class KBSchema:
     #: ``version:``. ``None`` when absent, which means 1. Read only on a KB
     #: that opted in; an unknown one skips meta and never refuses content.
     meta_format_version: Any = None
+    #: Top-level ``read_only`` in ``kb.yaml`` (ADR-0055 7.8, #2577): may only
+    #: add to the registry's ``read_only`` flag, never lift it.
+    read_only: bool = False
     #: ``meta_fields.meta_spec_for``'s answers, keyed by type and the
     #: registered plugins (#2568): runtime state, not kb.yaml.
     _meta_spec_cache: dict[Any, Any] = field(
@@ -216,6 +219,7 @@ class KBSchema:
             ignored_declarations=ignored_declarations,
             meta_fields=data.get("meta_fields"),
             meta_format_version=data.get("meta_format_version"),
+            read_only=data.get("read_only") is True,
         )
 
     def get_type_schema(self, entry_type: str) -> TypeSchema | None:
