@@ -1,0 +1,29 @@
+{
+  "description": "An entry {\"id\", \"keys\"} in data.inlined names only the sub-keys an inline wrote back (inline --field). Those are neither given nor overridden: verified, back in the file, is not under both. The record's other sub-key, verified_date, still reads from the ledger; the record is history only once every sub-key it gave is named (#2571 B2).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - url: https://example.org/report\n    verified: true\n---\nThe river rose.\n",
+    "declared": [
+      "sources[].verified",
+      "sources[].verified_date"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"value_hash\":\"sha256:45c459bbfb1aff863b683ecf0eba002a8ef526895db2f14f9ce783f4778b7cbf\",\"source_ref\":\"https://example.org/report\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":true,\"verified_date\":\"2026-02-01\"}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"verdict\":\"inlined\",\"data\":{\"inlined\":[{\"id\":\"r-1\",\"keys\":[\"verified\"]}]}}\n"
+  },
+  "expected": {
+    "fields": {
+      "sources": [
+        {
+          "verified_date": "2026-02-01"
+        }
+      ]
+    },
+    "unknown": [],
+    "current": [],
+    "history": [
+      "r-2"
+    ],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

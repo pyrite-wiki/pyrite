@@ -1,0 +1,41 @@
+{
+  "description": "steps has no closed split list, so an item's value_hash covers every key. An earlier move took steps[0].done out (r-1, hashed with owner still in the item); this move takes owner out, which changes the hash. value_hash stays as ADR-0055 defines it: the move restates r-1 under the new hash, superseding it (it then reads as history, never stale), before its own record (#2571 B3, maintainer option (b)).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsteps:\n  - id: s1\n    text: Measure\n    owner: ana\n---\nThe river rose.\n",
+    "declared": [
+      "steps[].done",
+      "steps[].owner"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:steps\",\"note\":\"\",\"value_hash\":\"sha256:e6a357f8e9d6f481cb6588adcd66361eb6c1b193ed80feda9a53f0267f0ebabb\",\"data\":{\"source_key\":\"steps\",\"item_index\":0,\"item_id\":\"s1\",\"done\":true}}\n"
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsteps:\n  - id: s1\n    text: Measure\n---\nThe river rose.\n",
+    "records": [
+      {
+        "kind": "verification",
+        "target": "field:steps",
+        "value_hash": "sha256:d3c72cb38974f9dec21ae9adcfae78dfac9a7adec4d1f55cb8325d5a9f6eb7ba",
+        "supersedes": "r-1",
+        "data": {
+          "source_key": "steps",
+          "item_index": 0,
+          "item_id": "s1",
+          "done": true
+        }
+      },
+      {
+        "kind": "verification",
+        "target": "field:steps",
+        "value_hash": "sha256:d3c72cb38974f9dec21ae9adcfae78dfac9a7adec4d1f55cb8325d5a9f6eb7ba",
+        "data": {
+          "source_key": "steps",
+          "item_index": 0,
+          "item_id": "s1",
+          "owner": "ana"
+        }
+      }
+    ],
+    "skipped": [],
+    "kept": []
+  }
+}
