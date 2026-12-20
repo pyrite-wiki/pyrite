@@ -515,7 +515,9 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
     )
 
 
-def _opted_in_at_all(kb_schema: KBSchema | None) -> bool:
+def opted_in_at_all(kb_schema: KBSchema | None) -> bool:
+    """Whether the KB declares ``meta_fields`` anywhere: at its top level or
+    under any type. A KB that does not has no meta (ADR-0055 3a.8)."""
     if kb_schema is None:
         return False
     if getattr(kb_schema, "meta_fields", None) is not None:
@@ -554,7 +556,7 @@ def defaults_left_out(kb_schema: KBSchema | None, entry_type: str) -> list[str]:
     ``orient``, ``kb_orient`` and ``index health`` name so that taking one
     back is never silent (ADR-0055 3a.1). Empty for a type that takes
     ``defaults``, and for a KB that has not opted in."""
-    if not _opted_in_at_all(kb_schema):
+    if not opted_in_at_all(kb_schema):
         return []
     assert kb_schema is not None
     raw = _raw_for(kb_schema, entry_type)
@@ -571,7 +573,7 @@ def meta_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | Non
     ``None`` is today's behaviour, every surface (decision 29). The type's
     own list or ``defaults``, else the KB-wide ``defaults``; refused
     declarations are left out (and reported by :func:`meta_fields_findings`)."""
-    if not _opted_in_at_all(kb_schema):
+    if not opted_in_at_all(kb_schema):
         return None
     assert kb_schema is not None
     raw = _raw_for(kb_schema, entry_type)
@@ -642,7 +644,7 @@ def meta_fields_summary(kb_schema: KBSchema | None, types: list[str]) -> dict[st
     3a.1, #2569): per type the KB has opted in, or has taken back out with its
     own list, ``{"in_effect": [...], "defaults_left_out": [...]}``. ``None``
     for a KB that has not opted in: those surfaces show nothing new."""
-    if not _opted_in_at_all(kb_schema):
+    if not opted_in_at_all(kb_schema):
         return None
     assert kb_schema is not None
     out: dict[str, Any] = {}

@@ -463,3 +463,264 @@ def test_a_field_filter_narrows_what_inline_reports(kb_world):
     assert data["orphaned"] == []
     _result, data = _run(world, "inline", "--field", "steps[].done", "--dry-run")
     assert [o["key"] for o in data["orphaned"]] == ["s1"]
+
+
+# --- round 2: an ignored ledger, partial inlines, repeated moves, nulls ----
+
+
+def _read_meta(world) -> dict:
+    got = world.cli("get", "river-survey", "-k", "kb", "--format", "json")
+    assert got.exit_code == 0, got.output
+    return json.loads(got.stdout)["kb_meta"]
+
+
+def _frontmatter(kb: Path) -> dict:
+    from pyrite.utils.frontmatter import load_frontmatter
+
+    return load_frontmatter((kb / "river-survey.md").read_text())[0]
+
+
+def test_a_gitignored_ledger_is_left_out_of_the_commit(kb_world):
+    """ADR-0055 3.3: ignoring `.kb/meta/` is the owner's choice and Pyrite
+    works either way. The commit holds the entry file alone; the ignored
+    ledger is written, named in the answer, and never blocks the commit."""
+    world, kb = kb_world()
+    (kb / ".gitignore").write_text(".kb/meta/\n")
+    _git(kb, "add", ".gitignore")
+    _git(kb, "commit", "-qm", "ignore meta")
+    result, data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    assert data["committed"]["commit"]
+    assert _git(kb, "show", "--name-only", "--format=", "HEAD").split() == ["river-survey.md"]
+    assert _git(kb, "status", "--porcelain") == ""
+    assert data["not_committed"] == [".kb/meta/river-survey.jsonl"]
+    assert (kb / "river-survey.md").read_text() == AFTER_MOVE
+    assert _read_meta(world)["fields"]["review_note"] == "checked twice"
+    # inline appends its marker to the same ignored ledger, and commits too.
+    result, data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    assert (kb / "river-survey.md").read_bytes() == ENTRY.encode()
+    assert _git(kb, "status", "--porcelain") == ""
+    assert data["not_committed"] == [".kb/meta/river-survey.jsonl"]
+
+
+def test_a_commit_git_cannot_make_is_refused_before_any_write(kb_world):
+    """A refused commit never leaves files changed: what would refuse it is
+    checked before the first write (here, a merge in progress)."""
+    world, kb = kb_world()
+    git_dir = kb / ".git"
+    (git_dir / "MERGE_HEAD").write_text(_git(kb, "rev-parse", "HEAD"))
+    result, data = _run(world, "move")
+    assert result.exit_code == 1, result.output
+    assert "merge" in data["error"].lower()
+    assert (kb / "river-survey.md").read_text() == ENTRY
+    assert not (kb / ".kb").exists()
+    assert _commits(kb) == 1
+
+
+def test_a_partial_inline_keeps_the_other_sub_keys_and_a_full_inline_restores_them(kb_world):
+    """`inline --field sources[].verified` writes back `verified` only: the
+    record's `verified_date` still reads from the ledger, and a later full
+    inline writes it back too (B2)."""
+    world, kb = kb_world()
+    _run(world, "move")
+    result, _data = _run(world, "inline", "--field", "sources[].verified")
+    assert result.exit_code == 0, result.output
+    fm = _frontmatter(kb)
+    assert [s.get("verified") for s in fm["sources"]] == [True, False]
+    assert "verified_date" not in fm["sources"][0]
+    meta = _read_meta(world)
+    assert meta["fields"]["sources"] == [{"verified_date": "2026-02-01"}, {}]
+    assert meta["stale"] == [] and meta["both"] == []
+    result, _data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    original, _ = __import__("pyrite.utils.frontmatter", fromlist=["x"]).load_frontmatter(ENTRY)
+    from pyrite.storage.file_operations import values_equal
+
+    assert values_equal(_frontmatter(kb), original)
+    meta = _read_meta(world)
+    assert meta["fields"] == {} and meta["both"] == [] and meta["stale"] == []
+
+
+STEPS_KB = """name: kb
+types:
+  source_note:
+    meta_fields:
+      - steps[].done
+      - steps[].owner
+      - provenance.agent_confidence
+      - provenance.reviewer
+"""
+
+STEPS_ENTRY = """---
+id: river-survey
+type: source_note
+title: River survey
+provenance:
+  by: ana
+  agent_confidence: 0.8
+  reviewer: bo
+steps:
+  - id: s1
+    text: Measure
+    done: true
+    owner: ana
+---
+The river rose.
+"""
+
+
+def test_a_second_move_of_other_sub_keys_keeps_the_first_moves_records_current(kb_world):
+    """On fields with no closed split list the item's hash changes when a
+    second sub-key moves; the second move re-appends the first move's values
+    with the new hash, superseding the old records, so nothing goes stale and
+    inline restores every value (B3, maintainer option (b))."""
+    world, kb = kb_world(kb_yaml=STEPS_KB, entry=STEPS_ENTRY)
+    result, _data = _run(
+        world, "move", "--field", "steps[].done", "--field", "provenance.agent_confidence"
+    )
+    assert result.exit_code == 0, result.output
+    result, _data = _run(
+        world, "move", "--field", "steps[].owner", "--field", "provenance.reviewer"
+    )
+    assert result.exit_code == 0, result.output
+    fm = _frontmatter(kb)
+    assert fm["steps"] == [{"id": "s1", "text": "Measure"}]
+    assert fm["provenance"] == {"by": "ana"}
+    meta = _read_meta(world)
+    assert meta["stale"] == [], meta["stale"]
+    assert meta["fields"]["steps"] == [{"done": True, "owner": "ana"}]
+    assert meta["fields"]["provenance"] == {"agent_confidence": 0.8, "reviewer": "bo"}
+    superseded = [r for r in meta["records"] if r.get("superseded_by")]
+    assert len(superseded) == 2  # the first move's step and mapping records
+    result, data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    assert data["stale"] == [] and data["skipped"] == []
+    assert (kb / "river-survey.md").read_text() == STEPS_ENTRY
+    meta = _read_meta(world)
+    assert meta["fields"] == {} and meta["stale"] == []
+
+
+def test_a_third_move_after_two_keeps_every_record_current(kb_world):
+    """Moving one sub-key at a time, three times over, never stales."""
+    kb_yaml = STEPS_KB + "      - steps[].note\n"
+    entry = STEPS_ENTRY.replace("    owner: ana\n", "    owner: ana\n    note: wet\n")
+    world, kb = kb_world(kb_yaml=kb_yaml, entry=entry)
+    for sub in ("done", "owner", "note"):
+        result, _data = _run(world, "move", "--field", f"steps[].{sub}")
+        assert result.exit_code == 0, result.output
+    meta = _read_meta(world)
+    assert meta["stale"] == []
+    assert meta["fields"]["steps"] == [{"done": True, "owner": "ana", "note": "wet"}]
+    _run(world, "inline", "--field", "steps[].done")
+    _run(world, "inline")
+    assert _frontmatter(kb)["steps"] == [
+        {"id": "s1", "text": "Measure", "done": True, "owner": "ana", "note": "wet"}
+    ]
+
+
+def test_an_explicit_null_is_never_moved_as_a_value(kb_world):
+    """The file wins, null included (maintainer 2026-12-19): a null is the
+    file's own statement, so `move` leaves it in the file and reports it,
+    and no record presents a check that never happened (B4)."""
+    entry = (
+        ENTRY.replace("    verified: false\n", "    verified: null\n")
+        .replace("review_note: 'checked twice'\n", "review_note: ~\n")
+        .replace("  agent_confidence: 0.8\n", "  agent_confidence:\n")
+    )
+    world, kb = kb_world(entry=entry)
+    result, data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    kept = sorted((k["field"], k["reason"]) for k in data["kept"])
+    assert kept == [
+        ("created_at", "timestamp"),
+        ("provenance.agent_confidence", "explicit_null"),
+        ("review_note", "explicit_null"),
+        ("sources[1].verified", "explicit_null"),
+    ]
+    fm = _frontmatter(kb)
+    assert fm["review_note"] is None
+    assert fm["sources"][1] == {"title": "Notebook", "verified": None}
+    assert fm["provenance"] == {"by": "ana", "agent_confidence": None}
+    for record in _ledger(kb):
+        data_ = record["data"]
+        assert data_["source_key"] not in ("review_note", "provenance")
+        assert record.get("source_ref") != "Notebook"
+    meta = _read_meta(world)
+    assert "review_note" not in meta["fields"]
+    assert meta["both"] == []
+
+
+def test_a_run_killed_midway_is_finished_by_a_rerun_after_commit(kb_world, monkeypatch):
+    """S4: a run that dies after its first file names what it wrote; once
+    those files are committed, the same command finishes the job and every
+    value reads as before."""
+    second = ENTRY.replace("id: river-survey", "id: second-survey")
+    world, kb = kb_world()
+    (kb / "second-survey.md").write_text(second)
+    _git(kb, "add", "second-survey.md")
+    _git(kb, "commit", "-qm", "second")
+    world.cli("index", "sync", "-k", "kb", "--no-embed")
+
+    from pyrite.storage import entry_writer
+
+    real = entry_writer.publish_entry_text
+    calls = {"n": 0}
+
+    def dies_on_the_second(path, *a, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError(28, "No space left on device")
+        return real(path, *a, **kw)
+
+    monkeypatch.setattr(entry_writer, "publish_entry_text", dies_on_the_second)
+    result, data = _run(world, "move")
+    assert result.exit_code != 0
+    for name in (".kb/meta/river-survey.jsonl", "river-survey.md", ".kb/meta/second-survey.jsonl"):
+        assert name in data["error"], data["error"]
+    monkeypatch.setattr(entry_writer, "publish_entry_text", real)
+    _git(kb, "add", "-A")
+    _git(kb, "commit", "-qm", "half")
+    result, data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    assert (kb / "river-survey.md").read_text() == AFTER_MOVE
+    assert (kb / "second-survey.md").read_text() == AFTER_MOVE.replace(
+        "id: river-survey", "id: second-survey"
+    )
+    assert _git(kb, "status", "--porcelain") == ""
+    got = world.cli("get", "second-survey", "-k", "kb", "--format", "json")
+    meta = json.loads(got.stdout)["kb_meta"]
+    assert meta["fields"]["review_note"] == "checked twice"
+    assert meta["both"] == [] and meta["stale"] == []
+    # And the round trip still comes back byte for byte.
+    _run(world, "inline")
+    assert (kb / "second-survey.md").read_bytes() == second.encode()
+
+
+def test_ignored_paths_asks_real_git_for_every_kind_of_name(tmp_path):
+    """``GitService.ignored_paths`` against the real binary: plain names, a
+    name git would quote, one with a space at its start, a tracked file the
+    rules match (never ignored), and a name that does not exist yet."""
+    from pyrite.services.git_service import GitService
+
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    _git(kb, "init", "-q")
+    (kb / ".gitignore").write_text(".kb/meta/\n*.tmp\n")
+    (kb / "tracked.tmp").write_text("x")
+    _git(kb, "add", "-f", ".gitignore", "tracked.tmp")
+    _git(kb, "commit", "-qm", "start")
+    names = [
+        "a.md",
+        ".kb/meta/new.jsonl",
+        'odd"name.tmp',
+        " leading.tmp",
+        "tracked.tmp",
+        "kept.md",
+    ]
+    assert GitService.ignored_paths(kb, names) == [
+        ".kb/meta/new.jsonl",
+        'odd"name.tmp',
+        " leading.tmp",
+    ]
+    assert GitService.ignored_paths(kb, ["a.md"]) == []

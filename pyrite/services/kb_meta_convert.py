@@ -61,19 +61,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..exceptions import FrontmatterError, NotAGitRepoError, PyriteError, ValidationError
+from ..exceptions import (
+    FrontmatterError,
+    NotAGitRepoError,
+    PyriteError,
+    ValidationError,
+    public_text,
+)
 from ..schema.meta_fields import (
     MetaSpec,
     UnhashableValueError,
-    _opted_in_at_all,
     canonical_json,
     meta_spec_for,
+    opted_in_at_all,
     value_hash,
 )
 from ..schema.meta_ledger import (
     SHAPE_VALUE,
-    _hash_text,
     after_boundary,
+    field_hash,
     file_meta_fields,
     item_key,
     ledger_name,
@@ -93,6 +99,10 @@ TIMESTAMPS = ("created_at", "updated_at")
 AUTHOR = "pyrite kb meta"
 MOVE_NOTE = "moved out of the entry file by pyrite kb meta move"
 INLINE_NOTE = "written back into the entry file by pyrite kb meta inline"
+RESTATE_NOTE = (
+    "restated by pyrite kb meta under the item's new value_hash, superseding the record that "
+    "gave these values"
+)
 
 
 class MetaConversionRefusedError(ValidationError):
@@ -163,7 +173,7 @@ def check_kb(kb_config: Any) -> Any:
     ``meta_fields``, an unknown ``meta_format_version``."""
     kb_config.refuse_writes()
     schema = kb_config.kb_schema
-    if not _opted_in_at_all(schema):
+    if not opted_in_at_all(schema):
         raise MetaConversionRefusedError(
             f"KB '{kb_config.name}' declares no meta_fields, so nothing in it is meta and "
             "nothing is converted; no file was changed",
@@ -255,6 +265,14 @@ def _skip(
     plan.skipped.append(row)
 
 
+def _keep(plan: Plan, f: _File, path: str, reason: str, message: str) -> None:
+    """A value that stays in the file by rule (a timestamp, an explicit
+    null): reported under ``kept``, never a failure."""
+    plan.kept.append(
+        {**_where(f.entry.id, f.rel), "field": path, "reason": reason, "message": message}
+    )
+
+
 def _wanted(declared: str, name: str, field_filter: set[str]) -> bool:
     """Whether ``--field`` selects a declaration: its name, or its field."""
     return not field_filter or declared in field_filter or name in field_filter
@@ -333,10 +351,19 @@ def _plan_move_entry(
     plan: Plan, f: _File, records: list[dict[str, Any]], field_filter: set[str]
 ) -> None:
     folded = file_meta_fields(f.entry)
-    rebuilt = rebuild(folded, f.body, f.spec, records, ledger={"name": "", "read": True})
+    attached: dict[str, dict[str, Any]] = {}
+    rebuilt = rebuild(
+        folded, f.body, f.spec, records, ledger={"name": "", "read": True}, attachments=attached
+    )
+    by_id = {r["id"]: r for r in after_boundary(records)}
     order = _top_order(f.text)
-    # Each move is (document position, unset paths, record builder, paths, declarations).
-    moves: list[tuple[tuple[int, int], list[tuple[Any, ...]], dict[str, Any], list[str], str]] = []
+
+    # 1. What could move: the values the file carries under their own names,
+    # less timestamps and explicit nulls (kept), and what cannot be keyed or
+    # hashed (skipped). Each is (field, index or None, sub-keys or None, ...).
+    whole: list[tuple[str, Any]] = []
+    items: list[tuple[str, int, list[str], str, str]] = []  # name, i, subs, key, digest
+    maps: list[tuple[str, list[str], str]] = []  # name, subs, digest
 
     for name in sorted(f.spec.whole):
         if not _wanted(name, name, field_filter):
@@ -346,62 +373,53 @@ def _plan_move_entry(
                 _skip(plan, f, "spelled_otherwise", _SPELLED, name)
             continue
         if name in TIMESTAMPS:
-            plan.kept.append(
-                {
-                    **_where(f.entry.id, f.rel),
-                    "field": name,
-                    "reason": "timestamp",
-                    "message": "a timestamp stays in the file where present (ADR-0055 "
-                    "recorded decision 14)",
-                }
-            )
+            _keep(plan, f, name, "timestamp", _TIMESTAMP)
             continue
-        if name in rebuilt["fields"] or name in rebuilt["both"]:
-            _skip(plan, f, "both", _BOTH, name)
+        if f.fm[name] is None:
+            _keep(plan, f, name, "explicit_null", _NULL)
             continue
         try:
             value = _json(folded.get(name, f.fm[name]))
         except UnhashableValueError as e:
             _skip(plan, f, "unhashable", _unhashable(e), name)
             continue
-        record: dict[str, Any] = {
-            "author": AUTHOR,
-            "kind": "work_log",
-            "target": "entry",
-            "note": MOVE_NOTE,
-            "data": {"source_key": name, "shape": SHAPE_VALUE, "value": value},
-        }
-        moves.append(((order.get(name, 0), -1), [(name,)], record, [name], name))
+        whole.append((name, value))
 
     for name, subs in f.spec.item_subkeys.items():
         chosen = [s for s in subs if _wanted(f"{name}[].{s}", name, field_filter)]
         if not chosen:
             continue
-        items = folded.get(name) if name in f.fm else None
-        if not isinstance(items, list):
+        values = folded.get(name) if name in f.fm else None
+        if not isinstance(values, list):
             if name not in f.fm and isinstance(folded.get(name), list):
                 if any(isinstance(i, Mapping) and set(chosen) & set(i) for i in folded[name]):
                     _skip(plan, f, "spelled_otherwise", _SPELLED, name)
             continue
-        # A record's hash is the item's as the file will hold it, the moved
-        # sub-keys gone (the read hashes the item it finds, 3.2).
+        # What leaves each item: the chosen sub-keys it carries with a value
+        # (an explicit null is the file's own statement and stays, B4). A
+        # record's hash is the item's as the file will hold it, those gone
+        # (the read hashes the item it finds, 3.2).
+        leaving = [_leaving(item, chosen) for item in values]
         keyed = [
-            (item_key(name, item), _hash_or_none(name, _without(item, chosen))) for item in items
+            (item_key(name, item), _hash_or_none(name, _without(item, out)))
+            for item, out in zip(values, leaving, strict=True)
         ]
-        for i, item in enumerate(items):
+        for i, item in enumerate(values):
             if not isinstance(item, Mapping):
                 continue
-            present = [s for s in item if s in chosen]  # in the file's order
+            for s in chosen:
+                if s in item and item[s] is None:
+                    _keep(plan, f, f"{name}[{i}].{s}", "explicit_null", _NULL)
+            present = leaving[i]
             if not present:
                 continue
-            paths = [f"{name}[{i}].{s}" for s in present]
             key, digest = keyed[i]
             if key is None:
                 _skip(plan, f, "no_key", _no_key(name), f"{name}[{i}]", suggestion=_pin(name))
                 continue
             if digest is None:
                 try:
-                    value_hash(name, _without(item, chosen))
+                    value_hash(name, _without(item, present))
                 except UnhashableValueError as e:
                     _skip(plan, f, "unhashable", _unhashable(e), f"{name}[{i}]")
                 continue
@@ -411,14 +429,91 @@ def _plan_move_entry(
                     suggestion=_pin(name),
                 )  # fmt: skip
                 continue
-            if any(p in rebuilt["both"] for p in paths) or _attached(rebuilt, name, i, present):
-                _skip(plan, f, "both", _BOTH, f"{name}[{i}]")
-                continue
             try:
-                values = {s: _json(item[s]) for s in present}
+                for s in present:
+                    _json(item[s])
             except UnhashableValueError as e:
                 _skip(plan, f, "unhashable", _unhashable(e), f"{name}[{i}]")
                 continue
+            items.append((name, i, present, key, digest))
+
+    for name, subs in f.spec.map_subkeys.items():
+        chosen = [s for s in subs if _wanted(f"{name}.{s}", name, field_filter)]
+        mapping = folded.get(name) if name in f.fm else None
+        if not chosen or not isinstance(mapping, Mapping):
+            continue
+        for s in chosen:
+            if s in mapping and mapping[s] is None:
+                _keep(plan, f, f"{name}.{s}", "explicit_null", _NULL)
+        present = _leaving(mapping, chosen)
+        if not present:
+            continue
+        if len(present) == len(mapping):
+            _skip(plan, f, "empties_mapping", _EMPTIES, name)
+            continue
+        try:
+            digest = field_hash(name, _without(mapping, present))
+            for s in present:
+                _json(mapping[s])
+        except UnhashableValueError as e:
+            _skip(plan, f, "unhashable", _unhashable(e), name)
+            continue
+        maps.append((name, present, digest))
+
+    if not (whole or items or maps):
+        return
+
+    # 2. What the ledger already holds: the read of the file as this move
+    # leaves it. A value it gives back equal is already moved (a run that
+    # stopped between its append and its rewrite, S4): it only leaves the
+    # file, with no new record. A value the ledger gives otherwise is in
+    # both places (3a.6): skipped, never merged by guess.
+    after = dict(folded)
+    for name, _value in whole:
+        after.pop(name, None)
+    for name, i, present, _key, _digest in items:
+        after[name] = list(after[name]) if after.get(name) is folded.get(name) else after[name]
+        after[name][i] = _without(after[name][i], present)
+    for name, present, _digest in maps:
+        after[name] = _without(after[name], present)
+    gives_back = rebuild(after, f.body, f.spec, records, ledger={"name": "", "read": True})
+
+    def already(path: str, value: Any) -> bool:
+        got = _at(gives_back["fields"], path)
+        return got is not _MISSING and fo.values_equal(got, value)
+
+    # Each move is (document position, unset paths, records to append, paths, declarations).
+    moves: list[
+        tuple[tuple[int, int], list[tuple[Any, ...]], list[dict[str, Any]], list[str], list[str]]
+    ] = []
+
+    for name, value in whole:
+        if already(name, folded[name]):
+            moves.append(((order.get(name, 0), -1), [(name,)], [], [name], [name]))
+            continue
+        if name in rebuilt["fields"] or name in rebuilt["both"]:
+            _skip(plan, f, "both", _BOTH, name)
+            continue
+        record: dict[str, Any] = {
+            "author": AUTHOR,
+            "kind": "work_log",
+            "target": "entry",
+            "note": MOVE_NOTE,
+            "data": {"source_key": name, "shape": SHAPE_VALUE, "value": value},
+        }
+        moves.append(((order.get(name, 0), -1), [(name,)], [record], [name], [name]))
+
+    for name, i, present, key, digest in items:
+        item = folded[name][i]
+        paths = [f"{name}[{i}].{s}" for s in present]
+        new = [s for s, p in zip(present, paths, strict=True) if not already(p, item[s])]
+        if any(f"{name}[{i}].{s}" in rebuilt["both"] for s in new):
+            _skip(plan, f, "both", _BOTH, f"{name}[{i}]")
+            continue
+        out: list[dict[str, Any]] = _restated(
+            by_id, attached, name, i, digest, f.spec.item_subkeys[name]
+        )
+        if new:
             data: dict[str, Any] = {"source_key": name, _index_key(name): i}
             record = {
                 "author": AUTHOR,
@@ -431,74 +526,139 @@ def _plan_move_entry(
                 record["source_ref"] = key
             else:
                 data["item_id"] = key
-            data.update(values)
+            data.update({s: _json(item[s]) for s in new})
             record["data"] = data
-            moves.append(
-                (
-                    (order.get(name, 0), i),
-                    [(name, i, s) for s in present],
-                    record,
-                    paths,
-                    f"{name}[].",
-                )
+            out.append(record)
+        moves.append(
+            (
+                (order.get(name, 0), i),
+                [(name, i, s) for s in present],
+                out,
+                paths,
+                [f"{name}[].{s}" for s in present],
             )
+        )
 
-    for name, subs in f.spec.map_subkeys.items():
-        chosen = [s for s in subs if _wanted(f"{name}.{s}", name, field_filter)]
-        mapping = folded.get(name) if name in f.fm else None
-        if not chosen or not isinstance(mapping, Mapping):
-            continue
-        present = [s for s in mapping if s in chosen]  # in the file's order
-        if not present:
-            continue
-        if len(present) == len(mapping):
-            _skip(plan, f, "empties_mapping", _EMPTIES, name)
-            continue
+    for name, present, digest in maps:
+        mapping = folded[name]
         paths = [f"{name}.{s}" for s in present]
-        if any(p in rebuilt["both"] for p in paths) or name in rebuilt["fields"]:
+        new = [s for s, p in zip(present, paths, strict=True) if not already(p, mapping[s])]
+        if any(f"{name}.{s}" in rebuilt["both"] for s in new):
             _skip(plan, f, "both", _BOTH, name)
             continue
-        try:
-            remaining = {k: v for k, v in mapping.items() if k not in present}
-            digest = _hash_text(remaining)
-            values = {s: _json(mapping[s]) for s in present}
-        except UnhashableValueError as e:
-            _skip(plan, f, "unhashable", _unhashable(e), name)
-            continue
-        record = {
-            "author": AUTHOR,
-            "kind": "verification",
-            "target": f"field:{name}",
-            "note": MOVE_NOTE,
-            "value_hash": digest,
-            "data": {"source_key": name, **values},
-        }
-        moves.append(
-            ((order.get(name, 0), -1), [(name, s) for s in present], record, paths, f"{name}.")
-        )
+        out = _restated(by_id, attached, name, None, digest, f.spec.map_subkeys[name])
+        if new:
+            out.append(
+                {
+                    "author": AUTHOR,
+                    "kind": "verification",
+                    "target": f"field:{name}",
+                    "note": MOVE_NOTE,
+                    "value_hash": digest,
+                    "data": {"source_key": name, **{s: _json(mapping[s]) for s in new}},
+                }
+            )
+        moves.append(((order.get(name, 0), -1), [(name, s) for s in present], out, paths, paths))
 
     if not moves:
         return
     moves.sort(key=lambda m: m[0])
     text = f.text
-    out_records: list[dict[str, Any]] = []
+    restated: list[dict[str, Any]] = []
+    fresh: list[dict[str, Any]] = []
     all_paths: list[str] = []
     declared: list[str] = []
-    for _pos, unsets, record, paths, decl in moves:
-        hints: list[dict[str, Any]] = []
+    for _pos, unsets, out, paths, decls in moves:
+        hints: dict[Any, dict[str, Any]] = {}
         for path in unsets:
             text, hint = _unset_with_hint(text, path)
             if hint is not None:
-                hints.append({"key": path[-1], **hint})
-        if len(unsets) == 1 and len(path) == 1:
-            if hints:
-                record["data"]["restore"] = hints[0]
-        elif hints:
-            record["data"]["restore"] = hints
-        out_records.append(record)
+                hints[path[-1]] = {"key": path[-1], **hint}
+        for record in out:
+            if "supersedes" in record:
+                restated.append(record)
+                continue
+            data = record["data"]
+            if len(unsets[0]) == 1:  # a whole field
+                if hints:
+                    data["restore"] = next(iter(hints.values()))
+            else:
+                mine = [hints[k] for k in hints if k in data]
+                if mine:
+                    data["restore"] = mine
+            fresh.append(record)
         all_paths += paths
-        declared += [_decl(p) if decl.endswith(".") else p for p in paths]
-    plan.entries.append(EntryPlan(f, text, out_records, all_paths, declared))
+        declared += decls
+    # Restated records first: in line order they come before this run's own,
+    # so inline (last in, first out) puts this run's keys back first.
+    plan.entries.append(EntryPlan(f, text, restated + fresh, all_paths, declared))
+
+
+def _leaving(item: Any, chosen: list[str]) -> list[str]:
+    """The chosen sub-keys ``item`` carries with a value, in the file's order
+    (an explicit null stays in the file: the file wins, B4)."""
+    if not isinstance(item, Mapping):
+        return []
+    return [s for s in item if s in chosen and item[s] is not None]
+
+
+def _restated(
+    by_id: Mapping[str, dict[str, Any]],
+    attached: Mapping[str, dict[str, Any]],
+    name: str,
+    index: int | None,
+    digest: str,
+    subs: tuple[str, ...],
+    written_back: Mapping[str, set[str] | None] | None = None,
+) -> list[dict[str, Any]]:
+    """The records that give an item's (or a mapping's) values now, restated
+    under ``digest``, each superseding the one it restates (B3).
+
+    On a field with no closed split list the hash covers every key, so a
+    move that takes another sub-key out changes it (and so does an ``inline
+    --field`` that puts one back), and the records written before would read
+    as stale. Each such record is appended again with the hash the item will
+    have, holding only the sub-keys it still gives (less ``written_back``,
+    the sub-keys this inline puts back) and their ``restore`` hints, its
+    ``supersedes`` naming the old one, which then reads as history.
+    ``value_hash`` stays exactly ADR-0055's."""
+    out: list[dict[str, Any]] = []
+    for rid, got in attached.items():
+        if got.get("field") != name or got.get("index") != index or "subs" not in got:
+            continue
+        old = by_id[rid]
+        if old.get("value_hash") == digest:
+            continue
+        back = (written_back or {}).get(rid, set())
+        if back is None:
+            continue
+        keep = set(got["subs"]) - back
+        if not keep:
+            continue
+        data = {k: v for k, v in old["data"].items() if k not in subs or k in keep}
+        restore = data.get("restore")
+        if isinstance(restore, list):
+            restore = [h for h in restore if isinstance(h, dict) and h.get("key") in keep]
+            if restore:
+                data["restore"] = restore
+            else:
+                data.pop("restore")
+        record = {
+            k: v
+            for k, v in old.items()
+            if k not in ("id", "ts", "author", "note", "value_hash", "supersedes", "data")
+        }
+        record.update(
+            {
+                "author": AUTHOR,
+                "note": f"{RESTATE_NOTE} (record {rid} by {old['author']})",
+                "value_hash": digest,
+                "supersedes": rid,
+                "data": data,
+            }
+        )
+        out.append(record)
+    return out
 
 
 def _about(path: str | None, field_filter: set[str]) -> bool:
@@ -534,11 +694,6 @@ def _hash_or_none(name: str, item: Any) -> str | None:
         return None
 
 
-def _attached(rebuilt: dict[str, Any], name: str, i: int, subs: list[str]) -> bool:
-    items = rebuilt["fields"].get(name)
-    return isinstance(items, list) and i < len(items) and bool(set(items[i]) & set(subs))
-
-
 def _index_key(name: str) -> str:
     return {"sources": "source_index", "claims": "claim_index"}.get(name, "item_index")
 
@@ -561,6 +716,12 @@ def _unhashable(_e: UnhashableValueError) -> str:
     )
 
 
+_TIMESTAMP = "a timestamp stays in the file where present (ADR-0055 recorded decision 14)"
+_NULL = (
+    "the file writes this as null: that is the file's own statement (not verified, or "
+    "cleared), so it stays in the file and is never moved as a value (the file wins, "
+    "maintainer 2026-12-19)"
+)
 _SPELLED = (
     "the file holds this field under another spelling (metadata.<field> or an alias); "
     "move moves only a key written under its own name"
@@ -607,76 +768,84 @@ def _plan_inline_entry(
         folded, f.body, f.spec, records, ledger={"name": "", "read": True}, attachments=attachments
     )
     by_id = {r["id"]: r for r in after_boundary(records)}
+    line = {rid: n for n, rid in enumerate(by_id)}
+
+    # Already back (S4): a value the file carries that the ledger gives equal
+    # once it is taken out of the read, as a run that stopped between its
+    # rewrite and its record leaves it. Nothing is written for it; the inline
+    # record names it, so the record reads as history.
+    after, carried = _without_carried(f, folded, field_filter)
+    back: dict[str, dict[str, Any]] = {}
+    gives_back = rebuild(
+        after, f.body, f.spec, records, ledger={"name": "", "read": True}, attachments=back
+    )
+    done: dict[str, set[str] | None] = {}
+    done_paths: list[str] = []
+    for rid, got in back.items():
+        if "subs" not in got:
+            name = got["field"]
+            if name in carried and fo.values_equal(gives_back["fields"].get(name), folded[name]):
+                done[rid] = None
+                done_paths += [name] if name not in done_paths else []
+            continue
+        for s in got["subs"]:
+            path = _path(got["field"], got.get("index"), s)
+            if path in carried and fo.values_equal(
+                _at(gives_back["fields"], path), _at(folded, path)
+            ):
+                keys = done.setdefault(rid, set())
+                if keys is not None:
+                    keys.add(s)
+                done_paths += [path] if path not in done_paths else []
+
+    def fully_done(rid: str) -> bool:
+        keys = done.get(rid, set())
+        return rid in done and (keys is None or set(back[rid].get("subs", ())) <= keys)
+
     for kind in ("stale", "orphaned"):
         for row in rebuilt[kind]:
-            if _about(row.get("field"), field_filter):
+            if _about(row.get("field"), field_filter) and not fully_done(row["id"]):
                 getattr(plan, kind).append({**_where(f.entry.id, f.rel), **row})
     for path in rebuilt["both"]:
-        if not _about(path, field_filter):
-            continue
-        _skip(plan, f, "both", _BOTH_INLINE, path)
+        if _about(path, field_filter) and path not in done_paths:
+            _skip(plan, f, "both", _BOTH_INLINE, path)
 
     # (line order of the record, its writes): each write is (path of the
-    # mapping, key, value, hint, declaration).
-    writes: list[tuple[int, list[tuple[tuple[Any, ...], str, Any, Any, str]], str]] = []
-    line = {rid: n for n, rid in enumerate(by_id)}
+    # mapping, key, value, hint, declaration, the record that gave it).
+    writes: list[tuple[int, list[tuple[tuple[Any, ...], str, Any, Any, str, str]]]] = []
     whole = rebuilt["fields"]
+    written: dict[str, set[str] | None] = {}
     for name in sorted(f.spec.whole):
         if name not in whole or not _wanted(name, name, field_filter):
             continue
         givers = [rid for rid, a in attachments.items() if a["field"] == name]
+        last = by_id[givers[-1]]
         hint = None
-        last = by_id[givers[-1]] if givers else None
-        if last is not None and (last.get("data") or {}).get("shape") == SHAPE_VALUE:
+        if (last.get("data") or {}).get("shape") == SHAPE_VALUE:
             hint = (last.get("data") or {}).get("restore")
-        writes.append((line[givers[-1]], [((), name, whole[name], hint, name)], ",".join(givers)))
+        for rid in givers:
+            written[rid] = None
+        writes.append((line[givers[-1]], [((), name, whole[name], hint, name, givers[-1])]))
     for name, subs in f.spec.item_subkeys.items():
         items = whole.get(name)
         if not isinstance(items, list) or not isinstance(f.fm.get(name), list):
             continue
         for i, got in enumerate(items):
             chosen = [s for s in subs if s in got and _wanted(f"{name}[].{s}", name, field_filter)]
-            if not chosen:
-                continue
-            # the record that supplied each sub-key last (a later line wins)
-            last_by_sub: dict[str, str] = {}
-            for rid, a in attachments.items():
-                if a["field"] == name and a.get("index") == i:
-                    for s in a["subs"]:
-                        last_by_sub[s] = rid
-            order = sorted(
-                chosen,
-                key=lambda s: (line[last_by_sub[s]], _restore_pos(by_id[last_by_sub[s]], s, subs)),
-            )
-            item_writes = []
-            for s in order:
-                hint = _hint_for(by_id[last_by_sub[s]], s)
-                item_writes.append(((name, i), s, got[s], hint, f"{name}[].{s}"))
-            ids = sorted({last_by_sub[s] for s in chosen}, key=line.__getitem__)
-            writes.append((line[ids[-1]], item_writes, ",".join(ids)))
+            if chosen:
+                writes.append(
+                    _sub_writes(attachments, by_id, line, written, (name, i), name, i, chosen, subs)
+                )
     for name, subs in f.spec.map_subkeys.items():
         got = whole.get(name)
         if not isinstance(got, Mapping) or not isinstance(f.fm.get(name), Mapping):
             continue
         chosen = [s for s in subs if s in got and _wanted(f"{name}.{s}", name, field_filter)]
-        if not chosen:
-            continue
-        ids = sorted(
-            {
-                rid
-                for rid, a in attachments.items()
-                if a["field"] == name and set(a["subs"]) & set(chosen)
-            },
-            key=line.__getitem__,
-        )
-        writes.append(
-            (
-                line[ids[-1]],
-                [((name,), s, got[s], _hint_for(by_id[ids[-1]], s), f"{name}.{s}") for s in chosen],
-                ",".join(ids),
+        if chosen:
+            writes.append(
+                _sub_writes(attachments, by_id, line, written, (name,), name, None, chosen, subs)
             )
-        )
-    if not writes:
+    if not writes and not done:
         return
     # Last in, first out: the keys a move took out last go back first, so
     # each finds the key it was taken from before.
@@ -684,23 +853,179 @@ def _plan_inline_entry(
     text = f.text
     paths: list[str] = []
     declared: list[str] = []
-    retired: list[str] = []
-    for _line, item_writes, joined in writes:
-        for parent, key, value, hint, decl in reversed(item_writes):
+    for _line, item_writes in writes:
+        for parent, key, value, hint, decl, _rid in reversed(item_writes):
             text = _put_back(text, parent, key, value, hint)
             paths.append(_show(parent, key))
             declared.append(decl)
-        retired += [i for i in joined.split(",") if i and i not in retired]
-    retired.sort(key=line.__getitem__)
+    for path in done_paths:
+        paths.append(path)
+        declared.append(_decl(path))
+    retired = sorted({*written, *done}, key=line.__getitem__)
+    entries: list[Any] = []
+    for rid in retired:
+        keys = _union(written.get(rid, set()) if rid in written else set(), done.get(rid, set()))
+        live = set(attachments.get(rid, {}).get("subs", ())) | set(
+            back.get(rid, {}).get("subs", ())
+        )
+        if keys is None or live <= keys:
+            entries.append(rid)
+        else:  # inline --field wrote back only some of its sub-keys (B2)
+            entries.append({"id": rid, "keys": sorted(keys)})
     marker = {
         "author": AUTHOR,
         "kind": "work_log",
         "target": "entry",
         "note": INLINE_NOTE,
         "verdict": "inlined",
-        "data": {"inlined": retired},
+        "data": {"inlined": entries},
     }
-    plan.entries.append(EntryPlan(f, text, [marker], paths, declared, inlined=retired))
+    restated = _restated_after_inline(f, folded, by_id, attachments, written, writes)
+    plan.entries.append(EntryPlan(f, text, [marker, *restated], paths, declared, inlined=retired))
+
+
+def _restated_after_inline(
+    f: _File,
+    folded: Mapping[str, Any],
+    by_id: Mapping[str, dict[str, Any]],
+    attachments: Mapping[str, dict[str, Any]],
+    written: Mapping[str, set[str] | None],
+    writes: list[tuple[int, list[tuple[tuple[Any, ...], str, Any, Any, str, str]]]],
+) -> list[dict[str, Any]]:
+    """After ``inline --field`` puts some sub-keys back, the records that
+    still give an item's (or a mapping's) other sub-keys, restated under the
+    hash the item will have (B3's rule, run the other way)."""
+    touched: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for _line, item_writes in writes:
+        for parent, key, value, _hint, _decl, _rid in item_writes:
+            if parent:
+                touched.setdefault(parent, {})[key] = value
+    out: list[dict[str, Any]] = []
+    for parent, added in touched.items():
+        name = parent[0]
+        if len(parent) == 2:
+            index: int | None = parent[1]
+            item = {**folded[name][parent[1]], **added}
+            digest = _hash_or_none(name, item)
+            subs = f.spec.item_subkeys[name]
+        else:
+            index = None
+            try:
+                digest = field_hash(name, {**folded[name], **added})
+            except UnhashableValueError:
+                digest = None
+            subs = f.spec.map_subkeys[name]
+        if digest is not None:
+            out += _restated(by_id, attachments, name, index, digest, subs, written)
+    return out
+
+
+def _union(a: set[str] | None, b: set[str] | None) -> set[str] | None:
+    return None if a is None or b is None else a | b
+
+
+def _sub_writes(
+    attachments: Mapping[str, dict[str, Any]],
+    by_id: Mapping[str, dict[str, Any]],
+    line: Mapping[str, int],
+    written: dict[str, set[str] | None],
+    parent: tuple[Any, ...],
+    name: str,
+    index: int | None,
+    chosen: list[str],
+    subs: tuple[str, ...],
+) -> tuple[int, list[tuple[tuple[Any, ...], str, Any, Any, str, str]]]:
+    """The writes that put an item's (``index``) or a mapping's chosen
+    sub-keys back, each with the hint of the record that gave it last, in
+    the order the records were written; and what each record had written."""
+    last_by_sub: dict[str, str] = {}
+    for rid, a in attachments.items():
+        if a["field"] == name and a.get("index") == index and "subs" in a:
+            for s in a["subs"]:
+                last_by_sub[s] = rid
+    order = sorted(
+        chosen, key=lambda s: (line[last_by_sub[s]], _restore_pos(by_id[last_by_sub[s]], s, subs))
+    )
+    got = []
+    decl = f"{name}[]." if index is not None else f"{name}."
+    for s in order:
+        rid = last_by_sub[s]
+        keys = written.setdefault(rid, set())
+        if keys is not None:
+            keys.add(s)
+        value = _given(by_id[rid], s)
+        got.append((parent, s, value, _hint_for(by_id[rid], s), decl + s, rid))
+    return max(line[last_by_sub[s]] for s in chosen), got
+
+
+def _given(record: Mapping[str, Any], sub: str) -> Any:
+    return (record.get("data") or {})[sub]
+
+
+def _without_carried(
+    f: _File, folded: dict[str, Any], field_filter: set[str]
+) -> tuple[dict[str, Any], set[str]]:
+    """``folded`` less every declared value the file carries (a null kept),
+    and those values' paths: the read of the file had they not been there."""
+    after = dict(folded)
+    carried: set[str] = set()
+    for name in f.spec.whole:
+        if name in f.fm and f.fm[name] is not None and _wanted(name, name, field_filter):
+            after.pop(name, None)
+            carried.add(name)
+    for name, subs in f.spec.item_subkeys.items():
+        values = folded.get(name) if name in f.fm else None
+        if not isinstance(values, list):
+            continue
+        new = list(values)
+        for i, item in enumerate(values):
+            out = [
+                s
+                for s in _leaving(item, list(subs))
+                if _wanted(f"{name}[].{s}", name, field_filter)
+            ]
+            if out:
+                new[i] = _without(item, out)
+                carried |= {f"{name}[{i}].{s}" for s in out}
+        after[name] = new
+    for name, subs in f.spec.map_subkeys.items():
+        mapping = folded.get(name) if name in f.fm else None
+        if isinstance(mapping, Mapping):
+            out = [
+                s
+                for s in _leaving(mapping, list(subs))
+                if _wanted(f"{name}.{s}", name, field_filter)
+            ]
+            if out:
+                after[name] = _without(mapping, out)
+                carried |= {f"{name}.{s}" for s in out}
+    return after, carried
+
+
+_MISSING = object()
+
+
+def _path(name: str, index: int | None, sub: str) -> str:
+    return f"{name}[{index}].{sub}" if index is not None else f"{name}.{sub}"
+
+
+def _at(fields: Mapping[str, Any], path: str) -> Any:
+    """The value at ``path`` (``f``, ``f[i].s``, ``f.s``) in ``fields``, or
+    ``_MISSING``."""
+    match = re.fullmatch(r"(?P<f>[^.\[]+)(?:\[(?P<i>\d+)\])?(?:\.(?P<s>.+))?", path)
+    if match is None or match["f"] not in fields:
+        return _MISSING
+    value = fields[match["f"]]
+    if match["i"] is not None:
+        i = int(match["i"])
+        if not isinstance(value, list) or i >= len(value):
+            return _MISSING
+        value = value[i]
+    if match["s"] is not None:
+        if not isinstance(value, Mapping) or match["s"] not in value:
+            return _MISSING
+        value = value[match["s"]]
+    return value
 
 
 def _restore_pos(record: Mapping[str, Any], sub: str, subs: tuple[str, ...]) -> int:
@@ -843,7 +1168,24 @@ def execute(
     commit: bool,
     identity: Any = None,
 ) -> dict[str, Any]:
-    """Write the plan (unless ``dry_run``) and say what happened."""
+    """Write the plan (unless ``dry_run``) and say what happened.
+
+    Everything that would refuse the run is decided before the first write:
+    a read-only KB, uncommitted changes in a file it would rewrite, no git
+    repository for a commit, and what would refuse the commit itself (an
+    operation in progress, a path git cannot commit). A ledger git ignores
+    (ADR-0055 3.3, the owner's choice) is written and left out of the
+    commit, and named under ``not_committed``.
+
+    **A run that stops partway** (the disk fails, a file changed after the
+    plan read it, git fails to commit) raises an error naming every file it
+    wrote so far. Each was clean before the run (the dirty check), so the
+    state is defined: either commit those files and run the same command
+    again, which finishes what is left (a value already in the ledger and
+    still in the file leaves the file with no new record; one already back
+    in the file is named by the inline record), or undo with git (``git
+    restore --staged --worktree`` the listed files, and delete a new ledger
+    git does not track)."""
     plan.kb_config.refuse_writes()  # a read-only KB: before any write or git run
     from ..storage.entry_writer import publish_entry_text
     from ..storage.meta_append import append_records
@@ -862,40 +1204,78 @@ def execute(
             f"changes: {', '.join(dirty)}; nothing was written",
             suggestion="Commit or stash those changes first, then run again",
         )
+    ignored: list[str] = []
+    if written and in_git:
+        found = GitService.ignored_paths(plan.kb_root, written)
+        if found is None:
+            raise PyriteError(
+                "Could not ask git which files it ignores, so the commit cannot be "
+                "planned; nothing was written"
+            )
+        ignored = found
+    to_commit = [p for p in written if p not in ignored]
+    if to_commit and commit:
+        blocker = GitService.commit_blocker(plan.kb_root, to_commit)
+        if blocker is not None:
+            raise MetaConversionRefusedError(
+                f"The {plan.action} could not be committed: {blocker}; nothing was written",
+                suggestion="Fix that first, or run with --no-commit and commit the files yourself",
+            )
+    done: list[str] = []
     if not dry_run and written:
-        for e in plan.entries:
-            entry_id = e.file.entry.id
-            if plan.action == "move" and e.records:
-                e.records = append_records(
-                    plan.kb_root, plan.schema, entry_id, e.records, live_ids=plan.live_ids
-                )
-            if e.new_text != e.file.text:
-                # The one publish of an update: refused, nothing written,
-                # if the file no longer holds the bytes the plan read.
-                publish_entry_text(
-                    e.file.location, e.new_text, expect=e.file.raw, root=plan.kb_root
-                )
-            if plan.action == "inline" and e.records:
-                e.records = append_records(
-                    plan.kb_root, plan.schema, entry_id, e.records, live_ids=plan.live_ids
-                )
+        try:
+            for e in plan.entries:
+                entry_id = e.file.entry.id
+                ledger = plan.ledger_rel(entry_id)
+                if plan.action == "move" and e.records:
+                    e.records = append_records(
+                        plan.kb_root, plan.schema, entry_id, e.records, live_ids=plan.live_ids
+                    )
+                    done.append(ledger)
+                if e.new_text != e.file.text:
+                    # The one publish of an update: refused, nothing written,
+                    # if the file no longer holds the bytes the plan read.
+                    publish_entry_text(
+                        e.file.location, e.new_text, expect=e.file.raw, root=plan.kb_root
+                    )
+                    done.append(e.file.rel)
+                if plan.action == "inline" and e.records:
+                    e.records = append_records(
+                        plan.kb_root, plan.schema, entry_id, e.records, live_ids=plan.live_ids
+                    )
+                    done.append(ledger)
+        except (PyriteError, OSError) as exc:
+            raise _stopped(plan, done, exc) from exc
     committed: dict[str, Any] | None = None
-    if not dry_run and written and commit:
+    if not dry_run and to_commit and commit:
         ok, result = GitService.commit(
             plan.kb_root,
             _message(plan),
-            paths=written,
+            paths=to_commit,
             identity=identity,
             all_or_nothing=True,
         )
         if not ok:
-            raise PyriteError(
-                "The files were converted but the commit failed: "
-                + str(result.get("error") or "unknown error")
-                + "; commit them with `pyrite kb commit`"
-            )
+            raise _stopped(plan, done, None, str(result.get("error") or "unknown error"))
         committed = {"commit": result.get("commit_hash"), "files": result.get("files", [])}
-    return report(plan, dry_run=dry_run, committed=committed, dirty=dirty or [])
+    return report(
+        plan, dry_run=dry_run, committed=committed, dirty=dirty or [], not_committed=ignored
+    )
+
+
+def _stopped(
+    plan: Plan, done: list[str], exc: BaseException | None, why: str | None = None
+) -> PyriteError:
+    """The error for a run that stopped after writing ``done``: it names
+    each file, and the two ways back to a clean state (``execute``)."""
+    if why is None:
+        why = public_text(exc) if exc is not None else "unknown error"
+    written = ", ".join(dict.fromkeys(done)) or "none"
+    return PyriteError(
+        f"The {plan.action} stopped partway ({why}). Files written so far: {written}. "
+        f"Commit them (pyrite kb commit, or git) and run pyrite kb meta {plan.action} "
+        "again to finish, or restore them with git to undo"
+    )
 
 
 def _message(plan: Plan) -> str:
@@ -921,7 +1301,12 @@ def _per_field(plan: Plan) -> dict[str, dict[str, int]]:
 
 
 def report(
-    plan: Plan, *, dry_run: bool, committed: dict[str, Any] | None, dirty: list[str]
+    plan: Plan,
+    *,
+    dry_run: bool,
+    committed: dict[str, Any] | None,
+    dirty: list[str],
+    not_committed: list[str] | None = None,
 ) -> dict[str, Any]:
     entries = []
     for e in plan.entries:
@@ -948,4 +1333,5 @@ def report(
         "uncommitted": dirty,
         "files": plan.files_written(),
         "committed": committed,
+        "not_committed": list(not_committed or []),
     }

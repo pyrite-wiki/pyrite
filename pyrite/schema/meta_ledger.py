@@ -47,10 +47,10 @@ from .meta_fields import (
     SPLIT_LISTS,
     MetaSpec,
     UnhashableValueError,
-    _opted_in_at_all,
     canonical_json,
     meta_fields_summary,
     meta_spec_for,
+    opted_in_at_all,
     value_hash,
 )
 
@@ -356,17 +356,66 @@ def is_inlined_marker(record: Mapping[str, Any]) -> bool:
     return record.get("kind") == "work_log" and record.get("verdict") == INLINED
 
 
-def inlined_ids(records: list[dict[str, Any]]) -> dict[str, str]:
-    """``{record id: id of the inline record that names it}`` for every
-    record named by an ``inlined`` record later in line order (#2571)."""
-    out: dict[str, str] = {}
+@dataclass
+class Retired:
+    """What ``inline`` wrote back of one record: ``by``, the first inline
+    record that names it; ``keys``, the sub-keys written back, or None when
+    the whole record was (#2571)."""
+
+    by: str
+    keys: set[str] | None
+
+
+def inlined_ids(records: list[dict[str, Any]]) -> dict[str, Retired]:
+    """``{record id: Retired}`` for every record named by an ``inlined``
+    record later in line order (#2571).
+
+    An entry of ``data.inlined`` is a record id (the whole record was written
+    back) or ``{"id": <record id>, "keys": [<sub-key>, ...]}`` (only those
+    sub-keys were, by ``inline --field``). Two markers naming one record add
+    up: the union of their keys, or the whole record once either names it
+    whole. Anything else in the list is ignored."""
+    out: dict[str, Retired] = {}
     seen: set[str] = set()
     for record in records:
         if is_inlined_marker(record):
             named = (record.get("data") or {}).get("inlined")
-            for rid in named if isinstance(named, list) else ():
-                if isinstance(rid, str) and rid in seen:
-                    out.setdefault(rid, record["id"])
+            for entry in named if isinstance(named, list) else ():
+                rid, keys = _inlined_entry(entry)
+                if rid is None or rid not in seen:
+                    continue
+                got = out.setdefault(rid, Retired(record["id"], set()))
+                if keys is None:
+                    got.keys = None
+                elif got.keys is not None:
+                    got.keys |= keys
+        seen.add(record["id"])
+    return out
+
+
+def _inlined_entry(entry: Any) -> tuple[str | None, set[str] | None]:
+    if isinstance(entry, str):
+        return entry, None
+    if isinstance(entry, Mapping):
+        rid, keys = entry.get("id"), entry.get("keys")
+        if isinstance(rid, str) and isinstance(keys, list):
+            return rid, {k for k in keys if isinstance(k, str)}
+    return None, None
+
+
+def superseded_ids(records: list[dict[str, Any]]) -> dict[str, str]:
+    """``{record id: id of a later record whose supersedes names it}``.
+
+    ADR-0055 3.2: a correction is a new record whose ``supersedes`` names the
+    old one. The old record is history from then on: it attaches to nothing,
+    gives no value and is never stale. Line order decides "later", as for
+    ``inlined``; a record cannot supersede itself."""
+    out: dict[str, str] = {}
+    seen: set[str] = set()
+    for record in records:
+        old = record.get("supersedes")
+        if isinstance(old, str) and old in seen and old != record["id"]:
+            out.setdefault(old, record["id"])
         seen.add(record["id"])
     return out
 
@@ -444,13 +493,23 @@ def rebuild(
     - a record named in ``data.inlined`` by a later ``work_log`` record with
       ``verdict: "inlined"`` was written back into the file by ``pyrite kb
       meta inline`` (#2571): it is history (``inlined_by`` names the inline
-      record), attaches to nothing, gives no value, is never under ``both``;
+      record), attaches to nothing, gives no value, is never under ``both``.
+      An entry ``{"id", "keys"}`` names only the sub-keys ``inline --field``
+      wrote back: those are neither given nor overridden, the record's other
+      sub-keys still read, and once every one is back the record is history;
+    - a record named by a later record's ``supersedes`` is history
+      (``superseded_by`` names that record): attaches to nothing, gives no
+      value, is never stale (ADR-0055 3.2, a correction). ``pyrite kb meta
+      move`` restates an item's moved sub-keys this way when a later move
+      changes the item's hash;
     - a record whose ``data.source_key`` names a field declared meta whole,
       with no ``value_hash``, is history that rebuilds it: its ``data.value``
       is the next item of the rebuilt list, or, with ``data.shape: "value"``,
       the field's whole value, replacing what the lines before it rebuilt
-      (#2571). Where the file carries the field, the file's value is the
-      field's, and the field is named under ``both``;
+      (#2571); an item after a whole value that is not a list is history and
+      changes nothing. Where the file carries the field, the file's value is
+      the field's, the field is named under ``both``, and a record with a
+      value is listed as ``history`` with ``overridden`` naming the field;
     - a record whose ``data.source_key`` names a field with declared item
       sub-keys, with ``value_hash`` and the item's key, attaches to the one
       item with that key and that hash; its ``data`` gives that item's
@@ -480,6 +539,7 @@ def rebuild(
     whole_values: dict[str, Any] = {}
     both: list[str] = []
     retired = inlined_ids(after_boundary(records))
+    superseded = superseded_ids(after_boundary(records))
 
     # Index the file's items once: field -> [(key, hash)].
     item_index: dict[str, list[tuple[str | None, str | None]]] = {}
@@ -495,25 +555,49 @@ def rebuild(
     for record in after_boundary(records):
         raw_data = record.get("data")
         data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
-        if record["id"] in retired:
-            out["records"].append(_summary(record, "history", inlined_by=retired[record["id"]]))
+        gone = retired.get(record["id"])
+        if gone is not None and gone.keys is None:
+            out["records"].append(_summary(record, "history", inlined_by=gone.by))
             continue
+        if record["id"] in superseded:
+            out["records"].append(
+                _summary(record, "history", superseded_by=superseded[record["id"]])
+            )
+            continue
+        # The sub-keys `inline --field` already wrote back: neither given nor
+        # overridden; the record's other sub-keys still read (#2571).
+        written_back = gone.keys if gone is not None and gone.keys is not None else set()
         source_key = data.get("source_key")
         has_hash = isinstance(record.get("value_hash"), str)
+        if gone is not None and isinstance(source_key, str):
+            subs = spec.item_subkeys.get(source_key) or spec.map_subkeys.get(source_key) or ()
+            if not any(s in data and s not in written_back for s in subs):
+                # Every sub-key it gave is back in the file: history, whatever
+                # the item now holds.
+                out["records"].append(_summary(record, "history", inlined_by=gone.by))
+                continue
         if isinstance(source_key, str) and source_key in spec.whole and not has_hash:
             if source_key in fields:
                 if source_key not in both:
                     both.append(source_key)
+                if "value" in data:
+                    # The file wins: the record reads as history, as an
+                    # overridden sub-key's record does (maintainer, 2026-12-19).
+                    out["records"].append(_summary(record, "history", overridden=[source_key]))
+                else:
+                    out["records"].append(_summary(record, "history"))
             elif "value" in data:
-                if attachments is not None:
-                    attachments[record["id"]] = {"field": source_key}
                 if data.get("shape") == SHAPE_VALUE:
                     whole_values[source_key] = data["value"]
+                elif source_key in whole_values and not isinstance(whole_values[source_key], list):
+                    # An item after a whole value that is not a list: nothing
+                    # to append to, and the value is not thrown away for it.
+                    out["records"].append(_summary(record, "history"))
+                    continue
                 else:
-                    rebuilt = whole_values.get(source_key)
-                    if not isinstance(rebuilt, list):
-                        rebuilt = whole_values[source_key] = []
-                    rebuilt.append(data["value"])
+                    whole_values.setdefault(source_key, []).append(data["value"])
+                if attachments is not None:
+                    attachments[record["id"]] = {"field": source_key}
             else:
                 out["records"].append(_summary(record, "history"))
             continue
@@ -550,7 +634,7 @@ def rebuild(
             file_item = fields[source_key][index]
             overridden: list[str] = []
             for sub in spec.item_subkeys[source_key]:
-                if sub not in data:
+                if sub not in data or sub in written_back:
                     continue
                 if isinstance(file_item, Mapping) and gives(file_item, sub):
                     path = f"{source_key}[{index}].{sub}"
@@ -578,7 +662,7 @@ def rebuild(
                 continue
             map_overridden: list[str] = []
             for sub in spec.map_subkeys[source_key]:
-                if sub not in data:
+                if sub not in data or sub in written_back:
                     continue
                 if gives(mapping, sub):
                     path = f"{source_key}.{sub}"
@@ -870,7 +954,7 @@ def kb_meta_health(
     names = ledger_names_in(kb_root)
     present = [n for n in names or () if not n.startswith(".")]
     rows: list[dict[str, Any]] = []
-    if not _opted_in_at_all(kb_schema):
+    if not opted_in_at_all(kb_schema):
         if names is not None:
             rows.append(
                 {
