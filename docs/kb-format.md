@@ -36,13 +36,22 @@ types:
   of a list (`claims[].outcome`) or a key of a mapping
   (`provenance.agent_confidence`). Nothing deeper. Write the list in block
   style.
-- **`defaults`** is the merged defaults for the type: the core model's
-  (`created_at`, `updated_at`, `reviews`, `qa_assessments`; a task adds
-  `status_change_log`, `agent_context`, `evidence`, `checkpoints`) and each
-  installed plugin's `get_meta_field_defaults()` for that type. A type's own
-  list replaces the defaults whole; `[]` takes the type out. `pyrite orient`,
-  `kb_orient` and `pyrite index health` show the list in effect per type and
-  the defaults it left out.
+- **`defaults`** is the merged defaults for the type, and every engine
+  expands it to the same list, published as `defaults` in
+  `conformance/meta-lists.json`. **Core's:** every type takes `created_at`,
+  `updated_at`, `reviews` and `qa_assessments`; a `task` adds
+  `status_change_log`, `agent_context`, `evidence` and `checkpoints`.
+  `checkpoints`, `reviews` and `qa_assessments` are the three writer names
+  (below). **No split sub-key is a default:** `sources[].verified`,
+  `claims[].read` and the rest of the closed lists, and a field such as
+  `revision_log`, are meta only where the KB author declares them in a list.
+  **A plugin's** defaults come from the plugin
+  (`get_meta_field_defaults()`), not from that file: an engine that loads the
+  plugin takes them as well. The one in-tree plugin default, a backlog item's
+  `reviews`, is already on every type's list. A type's own list replaces the
+  defaults whole; `[]` takes the type out. `pyrite orient`, `kb_orient` and
+  `pyrite index health` show the list in effect per type and the defaults it
+  left out.
 - **Never-meta keys** cannot be declared whole: `id`, `type`, `title`, `body`,
   `links`, `tags`, `date`, `status`, `summary`, `sources`, `claims`,
   `corrections`, `aliases`, `assignee`, `assigned_at`, `lifecycle`,
