@@ -277,18 +277,8 @@ def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
         ) from e
     # A folder this call made is an entry in its parent: sync the parent too,
     # or after a crash the new folder (and the ledger in it) may be missing.
+    # The parent is opened beneath the root by KBFiles, as the append's is.
+    files = KBFiles(kb_root)
     for path in made:
-        _fsync_dir(path.parent)
-
-
-def _fsync_dir(path: Path) -> None:
-    """``fsync`` the folder ``path`` (POSIX; elsewhere a folder cannot be
-    opened, and nothing is done)."""
-    try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-    except OSError:  # pragma: no cover - Windows
-        return
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+        with files.folder(path, named=True) as (parent, _name):
+            parent.fsync()

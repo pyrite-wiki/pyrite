@@ -364,11 +364,7 @@ DECIDED_INSIDE: dict[Site, Entry] = {
     ),
     ("pyrite/storage/meta_append.py", "_append_bytes"): (
         {"path.lstat": 1, "os.open": 1},
-        "the one ledger append (#2571): the folder opened beneath the root by KBFiles.folder (no link followed, a link out refused), then the ledger opened in it O_APPEND|O_NOFOLLOW relative to that folder's descriptor and refused unless a regular file with one name; it writes, and returns nothing read to a caller",
-    ),
-    ("pyrite/storage/meta_append.py", "_last_byte"): (
-        {"os.open": 1},
-        "the append's one-byte look at the ledger's end (#2571), O_NOFOLLOW relative to the folder KBFiles.folder opened; it decides only whether a newline is written first and reaches no caller",
+        "the one ledger append (#2571): the folder opened beneath the root by KBFiles.folder (no link followed, a link out refused), then the ledger opened in it O_RDWR|O_APPEND|O_NOFOLLOW relative to that folder's descriptor and refused unless a regular file with one name; its one-byte look at the end (pread on that descriptor) decides only whether a newline is written first; it writes, and returns nothing read to a caller",
     ),
     ("pyrite/utils/yaml.py", "read_kb_yaml"): (
         {"KBFiles.present": 2, "load_yaml_file(kb_root)": 1},
@@ -485,8 +481,12 @@ SAME_ANSWER: dict[Site, Entry] = {
 
 NOT_A_KB_FILE: dict[Site, Entry] = {
     ("pyrite/services/git_service.py", "GitService.commit"): (
-        {"os.path.lexists": 1, "open": 1},
-        "the repository's in-progress markers in its git directory, and the commit's own temporary list of names",
+        {"open": 1},
+        "the commit's own temporary list of names",
+    ),
+    ("pyrite/services/git_service.py", "GitService._operation_in_progress"): (
+        {"os.path.lexists": 1},
+        "the repository's in-progress markers in its git directory (moved out of GitService.commit, #2571, so a caller can ask before it writes)",
     ),
     ("pyrite/__init__.py", "_read_version"): (
         {"path.is_file": 1, "path.read_text": 1},
@@ -812,9 +812,9 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 68,
+    "DECIDED_INSIDE": 67,
     "SAME_ANSWER": 26,
-    "NOT_A_KB_FILE": 71,
+    "NOT_A_KB_FILE": 72,
     "LOCAL_ONLY": 7,
 }
 

@@ -13,11 +13,22 @@ another spelling, ``metadata.k`` or an alias, is reported, not moved). Never:
 
 - a timestamp (``created_at``, ``updated_at``): recorded decision 14 keeps
   them in the file where present; reported under ``kept``, not a failure;
+- an explicit null: the file's own statement (not verified, or cleared),
+  never a value to move (the file wins, maintainer 2026-12-19); ``kept``;
 - an item with no key, two items equal in key and hash, or a value with no
   canonical JSON (ADR-0055 3.2, 3a.4): skipped, reported, the report naming
   ``pin-ids`` for the first two;
-- a value the ledger already gives (3a.6, one home per value): skipped and
-  reported under ``both``.
+- a value the ledger already gives otherwise (3a.6, one home per value):
+  skipped and reported under ``both``. A value it gives equal, once the file
+  no longer carries it, only leaves the file (a run that stopped between its
+  append and its rewrite, finished).
+
+**Restating.** On a field with no closed split list an item's
+``value_hash`` covers every key, so a move that takes another sub-key out
+changes it. The records that still give that item's values are appended
+again under the new hash, each ``supersedes`` the one it restates (which
+then reads as history), so no earlier move goes stale; ``inline --field``
+does the same when it puts some back.
 
 **What inlines.** Only what the rebuild gives as current (3a.4): a whole
 field's rebuilt value, and each item sub-key an attached record supplies.
@@ -25,7 +36,8 @@ Stale and orphaned records stay in the ledger and are reported. A key the
 file carries, an explicit null included, is never overwritten (the file
 wins, maintainer 2026-12-19); it is reported under ``both``. Afterwards one
 ``work_log`` record with ``verdict: "inlined"`` names the records written
-back, so they read as history (``meta_ledger.rebuild``).
+back, so they read as history (``meta_ledger.rebuild``): a record id, or
+``{"id", "keys"}`` when ``--field`` wrote back only some of its sub-keys.
 
 **The records.** A whole field is one ``work_log`` record about the entry,
 ``data.source_key`` the field, ``data.shape: "value"`` and ``data.value``
@@ -46,7 +58,7 @@ edited in between. ``restore`` is Pyrite's hint; another tool may ignore it.
 **One change of its own.** A real run refuses, naming them, when a file it
 would rewrite (an entry or a ledger) has uncommitted changes, then commits
 exactly the files it wrote as one commit (``--no-commit``: the owner
-commits). It appends ledger records before it rewrites a file (``move``),
+commits); a ledger git ignores is left out of it (``execute``). It appends ledger records before it rewrites a file (``move``),
 and rewrites the file before it appends the inline record (``inline``), so a
 crash between the two leaves the value in both places, which the next run
 reports, never in neither.
@@ -77,6 +89,7 @@ from ..schema.meta_fields import (
     value_hash,
 )
 from ..schema.meta_ledger import (
+    RESTORE,
     SHAPE_VALUE,
     after_boundary,
     field_hash,
@@ -581,11 +594,11 @@ def _plan_move_entry(
             data = record["data"]
             if len(unsets[0]) == 1:  # a whole field
                 if hints:
-                    data["restore"] = next(iter(hints.values()))
+                    data[RESTORE] = next(iter(hints.values()))
             else:
                 mine = [hints[k] for k in hints if k in data]
                 if mine:
-                    data["restore"] = mine
+                    data[RESTORE] = mine
             fresh.append(record)
         all_paths += paths
         declared += decls
@@ -636,13 +649,13 @@ def _restated(
         if not keep:
             continue
         data = {k: v for k, v in old["data"].items() if k not in subs or k in keep}
-        restore = data.get("restore")
+        restore = data.get(RESTORE)
         if isinstance(restore, list):
             restore = [h for h in restore if isinstance(h, dict) and h.get("key") in keep]
             if restore:
-                data["restore"] = restore
+                data[RESTORE] = restore
             else:
-                data.pop("restore")
+                data.pop(RESTORE)
         record = {
             k: v
             for k, v in old.items()
@@ -822,7 +835,7 @@ def _plan_inline_entry(
         last = by_id[givers[-1]]
         hint = None
         if (last.get("data") or {}).get("shape") == SHAPE_VALUE:
-            hint = (last.get("data") or {}).get("restore")
+            hint = (last.get("data") or {}).get(RESTORE)
         for rid in givers:
             written[rid] = None
         writes.append((line[givers[-1]], [((), name, whole[name], hint, name, givers[-1])]))
@@ -1031,7 +1044,7 @@ def _at(fields: Mapping[str, Any], path: str) -> Any:
 def _restore_pos(record: Mapping[str, Any], sub: str, subs: tuple[str, ...]) -> int:
     """Where ``move`` took ``sub`` out among the record's keys: its place in
     the record's restore list, so ``inline`` puts them back in reverse."""
-    restore = (record.get("data") or {}).get("restore")
+    restore = (record.get("data") or {}).get(RESTORE)
     if isinstance(restore, list):
         keys = [h.get("key") for h in restore if isinstance(h, dict)]
         if sub in keys:
@@ -1053,7 +1066,7 @@ def _show(parent: tuple[Any, ...], key: str) -> str:
 
 
 def _hint_for(record: Mapping[str, Any], sub: str) -> dict[str, Any] | None:
-    restore = (record.get("data") or {}).get("restore")
+    restore = (record.get("data") or {}).get(RESTORE)
     if isinstance(restore, list):
         return next((h for h in restore if isinstance(h, dict) and h.get("key") == sub), None)
     return restore if isinstance(restore, dict) else None

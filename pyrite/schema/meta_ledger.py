@@ -344,9 +344,19 @@ def _summary(record: Mapping[str, Any], status: str, **extra: Any) -> dict[str, 
     return out
 
 
+# Format extensions #2571 adds under meta_format_version 1, each awaiting the
+# maintainer's ruling (PR #2628, "Format extensions for the maintainer"):
+# ``data.shape: "value"`` (SHAPE_VALUE), the inline record (INLINED, read by
+# ``inlined_ids``) and ``data.restore`` (RESTORE, a writer's hint no reader
+# uses). Each is read or written only through these names, so a ruling either
+# way is a change here and in ``services/kb_meta_convert.py``.
+
 #: ``data.shape`` of a whole-field record whose ``data.value`` is the
 #: field's whole value, not one item (#2571).
 SHAPE_VALUE = "value"
+#: ``data.restore``: ``pyrite kb meta move``'s note of the exact lines it took
+#: out of the file, for ``inline`` to put back byte for byte (#2571).
+RESTORE = "restore"
 #: The ``verdict`` of the record ``pyrite kb meta inline`` appends: its
 #: ``data.inlined`` names the records it wrote back into the file (#2571).
 INLINED = "inlined"
