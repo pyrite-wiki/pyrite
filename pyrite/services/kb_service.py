@@ -1701,6 +1701,8 @@ class KBService:
             return row
         if kb_config is None:
             return None
+        if row is not None:
+            kb_config.require_folder()
         found = self._entry_file(kb_config, entry_id, row, scan=unindexed is None)
         if found is None:
             return None

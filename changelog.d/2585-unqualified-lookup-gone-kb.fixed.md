@@ -1,0 +1,1 @@
+- **Unqualified ID lookups now report `KB_UNREADABLE` when the matching KB's folder is missing (#2585).** `kb_get`, `kb_read_body`, `kb_backlinks`, `pyrite get`, and `locates_entry` tools without a KB name no longer answer `ENTRY_NOT_FOUND` or empty backlinks when the index places the ID in a readable KB whose folder is gone.
