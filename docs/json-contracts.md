@@ -3286,6 +3286,9 @@ the `.csv` extension.
 For negotiated CSV, `csv_safe` accepts `true`/`1`/`yes`/`on` and
 `false`/`0`/`no`/`off`. Other values return HTTP 400 with `VALIDATION_FAILED`.
 The export route uses standard Boolean query validation (HTTP 422 on invalid input).
+On the export route, `csv_safe` applies only to `format=csv`: it is ignored for
+other formats (such as `format=json&csv_safe=true`), and
+`format=csv-safe&csv_safe=false` still returns spreadsheet-safe CSV.
 Commands using the shared format option and `search --batch` refuse both CSV formats.
 
 Empty projected CSV responses retain their column header and contain no data
@@ -3666,7 +3669,8 @@ lists beside `results`:
 
 With `--create-tasks`, a single-entry result carries `task_failed: {entry_id,
 reason}` when its task could not be created. On a KB run, these are listed in
-`tasks_failed`. `--format csv` and `--format markdown` render only `results`,
+`tasks_failed`. `--format csv`, `--format csv-safe` and `--format markdown`
+render only `results`,
 so each entry not assessed (`not assessed: <id>: <code>: <reason>`) and each
 task not created (`task not created: <id>: <reason>`) is also written to
 stderr. The default (json) output carries both lists; `--format rich` prints them as tables. The exit code is still 0 when only some entries failed; ADR-0046
