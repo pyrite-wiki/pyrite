@@ -333,5 +333,7 @@ requires repeated `task get` calls. Use full KB names for tool arguments.
 | Parent chain (ancestors) | none (MCP only; `task get` has immediate `parent`, repeat for chain) | task_ancestors | read |
 | Descendant subtree | none (MCP only; `task get` has direct `children`, repeat for subtree) | task_subtree | read |
 
+Dependency tools include an unresolved reference as `{"id": "<reference>", "dangling": true}` in `blocked_by` or `critical_path`. A task is unblocked only when every referenced task can be read and is done or cancelled. A reference of the form `kb:id` can resolve in another readable KB by name or shortname; an id matching a task in the current KB takes precedence.
+
 For the model behind these operations, see
 [work coordination](../kb/maps/work-coordination-and-agent-teams.md).
