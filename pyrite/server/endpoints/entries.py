@@ -766,7 +766,13 @@ def get_entry(
     resolver=Depends(get_worktree_resolver),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
-    """Get entry by ID."""
+    """Get entry by ID.
+
+    Backlinks follow links only, including frontmatter `links:`, `[[wikilinks]]`
+    and Markdown links to entry files. IDs in fields such as `actors` or
+    `dependencies` are not links. Add a link with `pyrite link` or
+    `pyrite create --link`.
+    """
     # Use overlay so user sees their own edits
     auth_user = getattr(request.state, "auth_user", None)
     if auth_user and kb:
