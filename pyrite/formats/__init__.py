@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from typing import Any
 
+#: Registered CSV format names (raw default and opt-in spreadsheet-safe).
+CSV_FORMATS = frozenset({"csv", "csv-safe"})
+
 
 @dataclass
 class FormatSpec:
@@ -12,6 +15,7 @@ class FormatSpec:
     media_type: str
     file_extension: str
     serializer: Any  # callable: (data: Any, **kwargs) -> str
+    negotiable: bool = True
 
 
 class FormatRegistry:
@@ -28,7 +32,7 @@ class FormatRegistry:
 
     def get_by_media_type(self, media_type: str) -> FormatSpec | None:
         for spec in self._formats.values():
-            if spec.media_type == media_type:
+            if spec.negotiable and spec.media_type == media_type:
                 return spec
         return None
 
@@ -49,7 +53,7 @@ def get_format_registry() -> FormatRegistry:
 
 
 def _register_defaults(registry: FormatRegistry):
-    from .csv_fmt import csv_serialize
+    from .csv_fmt import csv_safe_serialize, csv_serialize
     from .json_fmt import json_serialize
     from .markdown_fmt import markdown_serialize
     from .yaml_fmt import yaml_serialize
@@ -57,6 +61,9 @@ def _register_defaults(registry: FormatRegistry):
     registry.register(FormatSpec("json", "application/json", "json", json_serialize))
     registry.register(FormatSpec("markdown", "text/markdown", "md", markdown_serialize))
     registry.register(FormatSpec("csv", "text/csv", "csv", csv_serialize))
+    registry.register(
+        FormatSpec("csv-safe", "text/csv", "csv", csv_safe_serialize, negotiable=False)
+    )
     registry.register(FormatSpec("yaml", "text/yaml", "yaml", yaml_serialize))
 
 
@@ -91,6 +98,8 @@ def negotiate_format(accept_header: str) -> str | None:
     for name in registry.available_formats():
         spec = registry.get(name)
         assert spec is not None
+        if not spec.negotiable:
+            continue
         media = spec.media_type.lower()
         matches = []
         for pattern, quality, position in ranges:

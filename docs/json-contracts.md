@@ -3264,6 +3264,30 @@ lines) shows a control character from KB content as a visible escape such as
 `\x1b` and Rich markup in it as written. `json`, `yaml` and `csv` are for
 programs and stay byte for byte: `csv` carries content as it is, by design.
 
+#### Spreadsheet-safe CSV (opt-in)
+
+CSV stays raw by default because scripts depend on the original cell values.
+When opening a file in a spreadsheet, choose the spreadsheet-safe form.
+
+| Surface | Raw CSV (default) | Spreadsheet-safe CSV |
+| --- | --- | --- |
+| CSV-capable `pyrite` and `pyrite-read` commands | `--format csv` | `--format csv-safe` |
+| REST routes that negotiate the response format | `Accept: text/csv` | `Accept: text/csv` with the query parameter `csv_safe=true` |
+| `GET /api/entries/export` | `format=csv` | `format=csv-safe` or `format=csv&csv_safe=true` |
+
+Spreadsheet-safe CSV puts a single quote (`'`) before cells beginning with
+`=`, `+`, `-`, `@`, tab (`\t`) or carriage return (`\r`), including column names.
+The quote marks the value as text for the spreadsheet. A CSV parser sees the
+quote as part of the value, so `=1+1` becomes `'=1+1` and signed numbers like
+`-2` and `+1` become `'-2` and `'+1`. Empty cells and JSON cells beginning with
+`[` or `{` stay unchanged. The media type stays `text/csv` and downloads keep
+the `.csv` extension.
+
+For negotiated CSV, `csv_safe` accepts `true`/`1`/`yes`/`on` and
+`false`/`0`/`no`/`off`. Other values return HTTP 400 with `VALIDATION_FAILED`.
+The export route uses standard Boolean query validation (HTTP 422 on invalid input).
+Commands using the shared format option and `search --batch` refuse both CSV formats.
+
 Empty projected CSV responses retain their column header and contain no data
 records. Rich retains each command's existing no-results message. JSON and
 YAML retain their existing empty envelope.
