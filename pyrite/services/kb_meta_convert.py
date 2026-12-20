@@ -382,8 +382,14 @@ def _plan_move_entry(
     items: list[tuple[str, int, list[str], str, str]] = []  # name, i, subs, key, digest
     maps: list[tuple[str, list[str], str]] = []  # name, subs, digest
 
+    # N5 (#2653): a declared field the file spells twice (`k` and
+    # `metadata.k`) is ADR-0051's double spelling. A conversion is a write,
+    # and ADR-0051 refuses a write to such a field: it is reported and left
+    # as it is, both spellings, and the file's other fields still move.
+    twice = _spelled_twice(plan, f, field_filter)
+
     for name in sorted(f.spec.whole):
-        if not _wanted(name, name, field_filter):
+        if not _wanted(name, name, field_filter) or name in twice:
             continue
         if name not in f.fm:
             if name in folded:
@@ -407,7 +413,7 @@ def _plan_move_entry(
 
     for name, subs in f.spec.item_subkeys.items():
         chosen = [s for s in subs if _wanted(f"{name}[].{s}", name, field_filter)]
-        if not chosen:
+        if not chosen or name in twice:
             continue
         values = folded.get(name) if name in f.fm else None
         if not isinstance(values, list):
@@ -460,7 +466,7 @@ def _plan_move_entry(
     for name, subs in f.spec.map_subkeys.items():
         chosen = [s for s in subs if _wanted(f"{name}.{s}", name, field_filter)]
         mapping = folded.get(name) if name in f.fm else None
-        if not chosen or not isinstance(mapping, Mapping):
+        if not chosen or name in twice or not isinstance(mapping, Mapping):
             continue
         for s in chosen:
             if s in mapping and mapping[s] is None:
@@ -619,6 +625,28 @@ def _plan_move_entry(
     plan.entries.append(EntryPlan(f, text, restated + fresh, all_paths, declared))
 
 
+def _spelled_twice(plan: Plan, f: _File, field_filter: set[str]) -> set[str]:
+    """The declared fields (selected by ``--field``) the file spells more
+    than once, each reported once as ``spelled_twice`` (N5, #2653)."""
+    from ..models.core_types import get_entry_class
+    from ..schema.field_aliases import double_spellings
+
+    entry_type = f.entry.entry_type
+    found = double_spellings(f.fm, get_entry_class(entry_type), entry_type)
+    declared = [(n, n) for n in f.spec.whole]
+    declared += [(f"{n}[].{s}", n) for n, subs in f.spec.item_subkeys.items() for s in subs]
+    declared += [(f"{n}.{s}", n) for n, subs in f.spec.map_subkeys.items() for s in subs]
+    twice = {n for d, n in declared if n in found and _wanted(d, n, field_filter)}
+    for name in sorted(twice):
+        spellings = [".".join(p) for p in found[name]]
+        _skip(
+            plan, f, "spelled_twice", _TWICE, name, spellings=spellings,
+            suggestion=f"pyrite qa fix -k {plan.kb} --fix-rule field_spelled_twice merges "
+            "an equal pair; a pair that disagrees is a hand fix: keep one spelling",
+        )  # fmt: skip
+    return twice
+
+
 def _leaving(item: Any, chosen: list[str]) -> list[str]:
     """The chosen sub-keys ``item`` carries with a value, in the file's order
     (an explicit null stays in the file: the file wins, B4)."""
@@ -758,6 +786,10 @@ _EMPTY_LIST = (
 _SPELLED = (
     "the file holds this field under another spelling (metadata.<field> or an alias); "
     "move moves only a key written under its own name"
+)
+_TWICE = (
+    "the file spells this field twice, at top level and under metadata: (ADR-0051); a "
+    "conversion is a write to it, so neither spelling moves until one is left"
 )
 _BOTH = (
     "the ledger already gives a value here and so does the file (ADR-0055 3a.6, one home "

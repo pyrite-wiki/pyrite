@@ -1107,3 +1107,82 @@ def test_n4_move_then_inline_gives_back_each_number_kind(kb_world, keep_hint):
     original = load_frontmatter(NUMBERS)[0]
     for name in ("count", "confidence", "code", "provenance"):
         assert values_identical(got[name], original[name]), (name, got[name])
+
+
+SPELLED_TWICE_YAML = """name: kb
+types:
+  source_note:
+    meta_fields:
+      - review_note
+      - status_change_log
+      - sources[].verified
+"""
+
+SPELLED_TWICE = """---
+id: river-survey
+type: source_note
+title: River survey
+review_note: new
+status_change_log:
+  - to: draft
+sources:
+  - url: https://example.org/report
+    verified: true
+metadata:
+  review_note: old
+  sources:
+    - url: https://example.org/report
+      verified: false
+---
+The river rose.
+"""
+
+#: By hand: only status_change_log leaves; both doubly spelled fields stay.
+SPELLED_TWICE_AFTER = """---
+id: river-survey
+type: source_note
+title: River survey
+review_note: new
+sources:
+  - url: https://example.org/report
+    verified: true
+metadata:
+  review_note: old
+  sources:
+    - url: https://example.org/report
+      verified: false
+---
+The river rose.
+"""
+
+
+def test_n5_a_field_spelled_twice_is_skipped_and_the_others_still_move(kb_world):
+    """N5: a declared field the file spells at top level and under
+    `metadata:` is ADR-0051's double spelling. `move` writes no record for
+    it, leaves both spellings as they were, reports `spelled_twice` with the
+    file and field and points to `qa fix`; the file's other fields move."""
+    world, kb = kb_world(kb_yaml=SPELLED_TWICE_YAML, entry=SPELLED_TWICE)
+    result, data = _run(world, "move")
+    assert result.exit_code == 3, result.output  # some moved, some skipped
+    assert (kb / "river-survey.md").read_text() == SPELLED_TWICE_AFTER
+    assert [r["data"]["source_key"] for r in _ledger(kb)] == ["status_change_log"]
+    twice = sorted(
+        (s["id"], s["path"], s["field"]) for s in data["skipped"] if s["reason"] == "spelled_twice"
+    )
+    assert twice == [
+        ("river-survey", "river-survey.md", "review_note"),
+        ("river-survey", "river-survey.md", "sources"),
+    ]
+    for row in data["skipped"]:
+        assert "qa fix" in row["suggestion"] and "field_spelled_twice" in row["suggestion"]
+    assert data["entries"][0]["fields"] == ["status_change_log"]
+
+
+def test_n5_a_dry_run_reports_spelled_twice_the_same_way(kb_world):
+    world, kb = kb_world(kb_yaml=SPELLED_TWICE_YAML, entry=SPELLED_TWICE)
+    _result, data = _run(world, "move", "--dry-run")
+    assert {s["field"] for s in data["skipped"] if s["reason"] == "spelled_twice"} == {
+        "review_note",
+        "sources",
+    }
+    assert (kb / "river-survey.md").read_text() == SPELLED_TWICE
