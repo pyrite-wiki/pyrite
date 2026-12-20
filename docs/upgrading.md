@@ -66,6 +66,9 @@ repeat.
   call with `KB_UNREADABLE`. A client that reads `found` will now see it drop
   for those pairs; they appear in `unreadable` instead, and CLI `batch-read`
   exits `3` (or `1` when no pair was read). An unknown KB behaves as before.
+- **[Asset embeds](links.md#embed-an-asset) no longer create entry links.**
+  On first open, the index marks entries with transclusions as stale. The
+  next `pyrite index sync` rereads those files and removes old asset links.
 
 ## Upgrading from 0.26.x to 0.27
 

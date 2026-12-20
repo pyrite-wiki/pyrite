@@ -434,9 +434,6 @@ class Folder:
         except FileNotFoundError:
             return None
 
-    def readlink(self, name: str) -> Path:
-        return Path(os.readlink(self._p(name), **self._at(name)))
-
     def read(self, name: str, *, one_name: bool = False) -> bytes | None:
         """The file's bytes, read without following a link; None when absent.
         A link where the file was is a refusal. With ``one_name``, so is a
@@ -928,89 +925,35 @@ class KBFiles:
         except KBFileOutsideRootError as e:
             raise KBFileReadOutsideRootError() from e
 
-    @staticmethod
-    def _asset_lstat(root: Path, candidate: Path, *, last: bool) -> os.stat_result | None:
-        """Pathname fallback. Refuse a changed parent before inspecting its child."""
-
-        def checked_lstat(path: Path) -> os.stat_result:
-            info = os.lstat(path)
-            if getattr(info, "st_file_attributes", 0) & getattr(
-                stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
-            ):
-                raise KBFileOutsideRootError()
-            return info
-
-        if not candidate.is_relative_to(root):
-            raise KBFileOutsideRootError()
-        try:
-            if candidate.parent.resolve(strict=True) != candidate.parent:
-                raise KBFileOutsideRootError()
-            info = checked_lstat(candidate)
-            if not last or not stat.S_ISREG(info.st_mode):
-                return info
-
-            # Only resolve after inspecting every component, including the leaf.
-            resolved = candidate.resolve(strict=True)
-            if not resolved.is_relative_to(root) or resolved != candidate:
-                raise KBFileOutsideRootError()
-            return checked_lstat(resolved)
-        except FileNotFoundError:
-            return None
-        except RuntimeError as exc:  # symlink loop during resolution
-            raise KBFileOutsideRootError() from exc
-
     def asset_exists(self, relative: Path) -> bool:
-        """Check for a regular file, inspecting links before following them.
-
-        Without dir_fd, reject Windows reparse points and recheck containment
-        before testing the resolved path directly. A directory swap during
-        resolution or before lstat can still cause a probe outside the KB.
-        """
+        """Check a regular file through the KB's usual containment and folder rules."""
         if relative.anchor or ".." in relative.parts:
             raise KBFileOutsideRootError()
-        root = Path(self.real_root)
-        parent = root
-        pending = list(reversed(relative.parts))
-        hops = 0
-        while pending:
-            name = pending.pop()
-            if name == "..":
-                if parent == root:
-                    raise KBFileOutsideRootError()
-                parent = parent.parent
-                continue
-            parts = parent.relative_to(root).parts
-            fd = self._open_dir(parts) if _HAS_DIR_FD else None
-            try:
-                folder = Folder(fd, parent, parts)
-                info = (
-                    folder.lstat(name)
-                    if fd is not None
-                    else self._asset_lstat(root, parent / name, last=not pending)
-                )
-                if info is None:
-                    return False
-                if stat.S_ISLNK(info.st_mode):
-                    hops += 1
-                    if hops > 40:
+        try:
+            if not _HAS_DIR_FD:
+                # Inspect the original names before contains() resolves them.
+                # Windows junctions and other reparse points are never assets.
+                candidate = Path(self.real_root)
+                for part in relative.parts:
+                    candidate /= part
+                    info = os.lstat(candidate)
+                    if getattr(info, "st_file_attributes", 0) & getattr(
+                        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
+                    ):
                         raise KBFileOutsideRootError()
-                    link = folder.readlink(name)
-                    if link.anchor:
-                        if not link.is_relative_to(root):
-                            raise KBFileOutsideRootError()
-                        parent = root
-                        link = link.relative_to(root)
-                    pending.extend(reversed(link.parts))
-                elif not pending:
-                    return stat.S_ISREG(info.st_mode)
-                elif stat.S_ISDIR(info.st_mode):
-                    parent /= name
-                else:
-                    return False
-            finally:
-                if fd is not None:
-                    os.close(fd)
-        return False
+                    if not stat.S_ISDIR(info.st_mode):
+                        break
+
+            if not self.contains(relative):
+                raise KBFileOutsideRootError()
+            with self.folder(relative) as (folder, name):
+                found = folder.lstat(name)
+                if found is not None and stat.S_ISLNK(found.st_mode):
+                    # A loop or a name replaced after folder() resolved it.
+                    raise KBFileOutsideRootError()
+                return found is not None and stat.S_ISREG(found.st_mode)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            return False
 
     def present(self, path: str | os.PathLike[str]) -> bool:
         """Whether ``path`` is taken, as this KB answers it: the probe for a

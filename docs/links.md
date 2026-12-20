@@ -68,9 +68,6 @@ resolved path is inside the KB and tests that path directly. If another process
 replaces a directory during resolution or between the check and the test, QA
 can still probe a file outside the KB.
 
-If you indexed the entries with an older version, run
-`pyrite index build --force -k <kb-name>` once to remove old asset link rows.
-
 ## Markdown links to entry files
 
 An ordinary Markdown link to another entry's file is a link too, so a KB
