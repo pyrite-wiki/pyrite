@@ -1,0 +1,19 @@
+{
+  "fixture": "defaults",
+  "declarations": [
+    {
+      "scope": "types.person",
+      "declaration": "defaults",
+      "expected": "accepted"
+    },
+    {
+      "scope": "types.task",
+      "declaration": "defaults",
+      "expected": "accepted"
+    }
+  ],
+  "defaults_types": [
+    "person",
+    "task"
+  ]
+}
