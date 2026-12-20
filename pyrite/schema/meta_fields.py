@@ -24,7 +24,9 @@ leaves out, so taking one back is never silent.
 
 **The three writer names** (:data:`WRITER_NAMES`) name a writer's output, not
 a frontmatter key. A type that declares a field of one of those names and
-also lists the name has the declaration refused as ambiguous.
+also lists the name has the declaration refused as ambiguous. An accepted
+writer name goes to :attr:`MetaSpec.writers`, never ``whole`` (N6, #2653): a
+file key of that name is content to every reader.
 
 **Never-meta keys and closed split lists** (3a.2, 3a.3). A key on
 :data:`NEVER_META` is content in every KB and is refused if declared whole; a
@@ -123,6 +125,10 @@ class MetaSpec:
     item_subkeys: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: ``{field: sub-keys}`` declared on a mapping (``provenance.agent_confidence``).
     map_subkeys: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Writer names declared (:data:`WRITER_NAMES`): a writer's records, never
+    #: a frontmatter key (N6, #2653). Kept apart from ``whole``, so a file's
+    #: own ``reviews:`` key is content to ``move``, a bounded read and a rebuild.
+    writers: frozenset[str] = frozenset()
 
     def item_match_keys(self, field_name: str) -> tuple[str, ...]:
         """The keys :func:`item_match_hash` leaves out of an item of
@@ -468,6 +474,7 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
     known: set[str] | None = None
     declared_fields: set[str] | None = None
     whole: list[str] = []
+    writers: list[str] = []
     items: dict[str, list[str]] = {}
     maps: dict[str, list[str]] = {}
     for declaration in raw:
@@ -487,6 +494,10 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
                     "ignored"
                 )
                 continue
+            # N6 (#2653): a writer name never matches a frontmatter key.
+            if name not in writers:
+                writers.append(name)
+            continue
         if kind is None:
             if name not in whole:
                 whole.append(name)
@@ -513,13 +524,14 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
     for name in whole:
         items.pop(name, None)
         maps.pop(name, None)
-    if not (whole or items or maps):
+    if not (whole or items or maps or writers):
         return _Resolved(None, findings)
     return _Resolved(
         MetaSpec(
             whole=frozenset(whole),
             item_subkeys={k: tuple(v) for k, v in items.items()},
             map_subkeys={k: tuple(v) for k, v in maps.items()},
+            writers=frozenset(writers),
         ),
         findings,
     )
@@ -643,7 +655,7 @@ def meta_fields_findings(kb_schema: KBSchema) -> list[dict[str, str]]:
 def declared_paths(spec: MetaSpec) -> list[str]:
     """A resolved declaration as the paths it declares, sorted: whole fields,
     ``field[].key`` and ``field.key``."""
-    paths = set(spec.whole)
+    paths = set(spec.whole) | set(spec.writers)
     paths |= {f"{f}[].{s}" for f, subs in spec.item_subkeys.items() for s in subs}
     paths |= {f"{f}.{s}" for f, subs in spec.map_subkeys.items() for s in subs}
     return sorted(paths)

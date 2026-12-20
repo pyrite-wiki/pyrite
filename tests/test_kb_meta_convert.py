@@ -983,13 +983,16 @@ Done.
 
 
 def test_move_under_meta_fields_defaults_moves_exactly_the_conservative_list(kb_world):
-    """S-3: with `meta_fields: defaults`, move moves exactly #2640's list:
-    `reviews` and `qa_assessments` on every type, and on a task also
-    `status_change_log`, `agent_context`, `evidence` and `checkpoints`;
-    `created_at` and `updated_at` are declared but stay (decision 14). No
-    split sub-key (`sources[].verified`), no `revision_log`, and not a task
-    extra on another type, moves."""
+    """S-3: with `meta_fields: defaults`, move moves exactly #2640's list,
+    less what is no frontmatter key: on a task `status_change_log`,
+    `agent_context` and `evidence`; `created_at` and `updated_at` are
+    declared but stay (decision 14). The writer names (`reviews`,
+    `qa_assessments`, `checkpoints`) name a writer's records, never a file
+    key, so a file's own key of that name stays as content (N6, #2653;
+    round 3 moved them). No split sub-key (`sources[].verified`), no
+    `revision_log`, and not a task extra on another type, moves."""
     from pyrite.schema.meta_fields import merged_defaults
+    from pyrite.utils.frontmatter import load_frontmatter
 
     # The reader's own expansion is #2640's list (until #2640 merges and
     # publishes it in conformance/meta-lists.json, this is the check).
@@ -1003,10 +1006,7 @@ def test_move_under_meta_fields_defaults_moves_exactly_the_conservative_list(kb_
     result, data = _run(world, "move")
     assert result.exit_code == 0, result.output
     moved = {e["id"]: sorted(e["fields"]) for e in data["entries"]}
-    assert moved == {
-        "river-survey": ["qa_assessments", "reviews"],
-        "survey-task": ["agent_context", "checkpoints", "evidence", "reviews", "status_change_log"],
-    }
+    assert moved == {"survey-task": ["agent_context", "evidence", "status_change_log"]}
     kept = sorted((k["id"], k["field"], k["reason"]) for k in data["kept"])
     assert kept == [
         ("river-survey", "created_at", "timestamp"),
@@ -1018,7 +1018,10 @@ def test_move_under_meta_fields_defaults_moves_exactly_the_conservative_list(kb_
     assert note["revision_log"] and note["status_change_log"] == [{"to": "draft"}]
     assert note["sources"][0]["verified"] is True
     assert note["provenance"] == {"by": "ana", "agent_confidence": 0.8}
-    assert "reviews" not in note and "qa_assessments" not in note
+    assert note["reviews"] == [{"by": "ana", "verdict": "ok"}]
+    assert note["qa_assessments"] == [{"score": 3}]
+    task = load_frontmatter((kb / "survey-task.md").read_text())[0]
+    assert task["checkpoints"] and task["reviews"] == [{"by": "bo", "verdict": "ok"}]
 
 
 # --- Round 4: the maintainer's rulings on #2653 (N4, N5, N6) ------------------
@@ -1186,3 +1189,43 @@ def test_n5_a_dry_run_reports_spelled_twice_the_same_way(kb_world):
         "sources",
     }
     assert (kb / "river-survey.md").read_text() == SPELLED_TWICE
+
+
+WRITER_YAML = """name: kb
+types:
+  source_note:
+    meta_fields:
+      - reviews
+      - review_note
+"""
+
+WRITER_ENTRY = """---
+id: river-survey
+type: source_note
+title: River survey
+reviews:
+  - other-piece-a
+  - other-piece-b
+review_note: checked
+---
+The river rose.
+"""
+
+
+def test_n6_a_writer_name_never_matches_a_frontmatter_key(kb_world):
+    """N6: `reviews` in meta_fields names the review writer's records, not
+    the file's `reviews:` key. The key is content: move leaves it, writes no
+    record for it, and a read shows it in the file's fields; the declared
+    field beside it still moves."""
+    world, kb = kb_world(kb_yaml=WRITER_YAML, entry=WRITER_ENTRY)
+    result, data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    assert [r["data"]["source_key"] for r in _ledger(kb)] == ["review_note"]
+    assert (kb / "river-survey.md").read_text() == WRITER_ENTRY.replace(
+        "review_note: checked\n", ""
+    )
+    assert data["skipped"] == []
+    got = json.loads(world.cli("get", "river-survey", "-k", "kb", "--format", "json").stdout)
+    assert got["metadata"]["reviews"] == ["other-piece-a", "other-piece-b"]
+    assert "reviews" not in got.get("omitted", [])
+    assert "reviews" not in got["kb_meta"]["fields"]
