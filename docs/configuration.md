@@ -33,6 +33,11 @@ A command prints its result and nothing else by default; `-v` or `-vv` (or `PYRI
 3. a `.pyrite/config.yaml` in the current directory or a parent
 4. `~/.pyrite`
 
+When both `PYRITE_DATA_DIR` and `PYRITE_CONFIG_DIR` are set and resolve to
+different directories, Pyrite prints a one-line warning to stderr once per
+process naming the directory `config.yaml` was read from and stating that
+`PYRITE_CONFIG_DIR` was ignored.
+
 **A repo-local `.pyrite/config.yaml` (3) is not trusted.** It may have come with
 a cloned or downloaded tree, so Pyrite reads only what stays inside that tree:
 `knowledge_bases` whose paths resolve inside it (keys `name`, `path`,
