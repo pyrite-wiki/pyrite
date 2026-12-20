@@ -9,7 +9,9 @@ copy of ``conformance/`` anywhere, ``run.py --adapter <copy>/adapters/stub
 ``STUB_MANIFESTS`` points it at another ``expected/`` directory (default: the
 one beside this file), so a test can edit the runner's manifests and keep the
 stub's answers true. ``STUB_ACCEPT_ALL=1`` makes it accept every declaration,
-the answer of a tool that does not check them.
+the answer of a tool that does not check them. ``STUB_EXPAND_EXTRA=a,b`` makes
+``meta_fields: defaults`` expand to those names as well: the answer of a tool
+whose defaults are not the published list.
 """
 
 import json
@@ -48,6 +50,12 @@ def main(argv):
     else:
         decls = json.loads((expected / fixture / "declarations.json").read_text(encoding="utf-8"))
         accept_all = os.environ.get("STUB_ACCEPT_ALL") == "1"
+        beside = expected.parent / "meta-lists.json"
+        if not beside.is_file():  # STUB_MANIFESTS elsewhere: the suite's own list
+            beside = Path(__file__).resolve().parent.parent / "meta-lists.json"
+        lists = json.loads(beside.read_text(encoding="utf-8"))
+        every = lists["defaults"]["every_type"]
+        extra = lists["defaults"]["types"]
         answer = {
             "declarations": [
                 {
@@ -58,6 +66,12 @@ def main(argv):
                 for d in decls["declarations"]
             ]
         }
+        more = [n for n in os.environ.get("STUB_EXPAND_EXTRA", "").split(",") if n]
+        if decls.get("defaults_types"):
+            answer["defaults"] = {
+                t: sorted(set(every) | set(extra.get(t, ())) | set(more))
+                for t in decls["defaults_types"]
+            }
     print(json.dumps(answer, ensure_ascii=False))
     return 0
 

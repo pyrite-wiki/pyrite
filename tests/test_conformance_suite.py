@@ -140,7 +140,8 @@ def test_a_reader_that_does_not_know_meta_fields_reads_the_typed_fixture_the_sam
         if label == "undeclared":
             text = (kb / "kb.yaml").read_text()
             head, _, _ = text.partition("    meta_fields:\n")
-            (kb / "kb.yaml").write_text(head)
+            # A person also takes `defaults` (the `defaults:<type>` cases).
+            (kb / "kb.yaml").write_text(head.replace("    meta_fields: defaults\n", ""))
             assert "meta_fields" not in (kb / "kb.yaml").read_text()
         env = {**_pyrite_env(), "CONFORMANCE_SCRATCH": str(kb.parent)}
         proc = _run([*adapter, "read", str(kb), "notes/river-survey.md"], env=env)
@@ -286,6 +287,45 @@ def test_a_declaration_the_manifest_refuses_passes_when_refused_and_fails_when_a
     accepting = _stub_run(copy, "--no-known-gaps", env_extra={"STUB_ACCEPT_ALL": "1"})
     assert accepting.returncode == 1
     assert _case_lines(accepting.stdout, "FAIL") == {"typed/declarations:types.source_note:status"}
+
+
+def test_a_tool_whose_defaults_expand_to_other_fields_fails_each_type_it_expands(tmp_path):
+    """3a.1: `meta_fields: defaults` expands to meta-lists.json's list, per type.
+    A tool that adds a field (an interop test found one adding `revision_log`
+    and every split sub-key) fails `<fixture>/defaults:<type>`, and only those."""
+    copy = _suite_copy(tmp_path)
+    honest = _stub_run(copy, "--no-known-gaps")
+    assert honest.returncode == 0, honest.stdout
+    wider = _stub_run(
+        copy, "--no-known-gaps", env_extra={"STUB_EXPAND_EXTRA": "revision_log,claims[].read"}
+    )
+    assert wider.returncode == 1
+    assert _case_lines(wider.stdout, "FAIL") == {
+        "typed/defaults:person",
+        "typed/defaults:task",
+    }
+    assert "revision_log" in wider.stdout
+
+
+def test_the_runner_expands_defaults_from_the_lists_file():
+    runner = _load_runner()
+    defaults = runner.load_defaults(SUITE / "meta-lists.json")
+    assert runner.expand_defaults(defaults, "person") == [
+        "created_at",
+        "qa_assessments",
+        "reviews",
+        "updated_at",
+    ]
+    assert runner.expand_defaults(defaults, "task") == [
+        "agent_context",
+        "checkpoints",
+        "created_at",
+        "evidence",
+        "qa_assessments",
+        "reviews",
+        "status_change_log",
+        "updated_at",
+    ]
 
 
 @pytest.mark.parametrize(
