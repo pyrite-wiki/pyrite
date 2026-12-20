@@ -46,6 +46,7 @@ from .ids_commands import ids_app
 from .index_commands import index_app
 from .init_command import init_kb
 from .kb_commands import kb_app
+from .kb_meta_commands import ProposalRenderer, kb_meta_app
 from .link_commands import links_app
 from .mcp_setup_command import MCP_CHECK_OK, mcp_setup, mcp_tool_counts
 from .output import (
@@ -136,8 +137,21 @@ class _LazyPluginTyper(typer.Typer):
             logging.getLogger(__name__).warning("Plugin CLI loading failed", exc_info=True)
 
 
+class _MainCLIGroup(PyriteCLIGroup):
+    """Keep the root's outcome checks and render a successful proposal as pasteable YAML."""
+
+    @staticmethod
+    def _decide(guard, fmt, result, raised, outcome_fmt=None, refusal_fmt=None):
+        answer = PyriteCLIGroup._decide(guard, fmt, result, raised, outcome_fmt, refusal_fmt)
+        # Only a validated success can supply a snippet. Refusals and all other
+        # commands keep the shared machine document, including its outcome.
+        if outcome_fmt == "yaml" and answer.code == 0 and isinstance(result.rich, ProposalRenderer):
+            answer.text = result.rich.yaml_document()
+        return answer
+
+
 app = _LazyPluginTyper(
-    cls=PyriteCLIGroup,
+    cls=_MainCLIGroup,
     name="pyrite",
     help=TAGLINE,
     no_args_is_help=True,
@@ -224,6 +238,7 @@ def _cli_err(exc: Exception, fmt: str = "rich") -> None:
 
 
 # Register sub-apps
+kb_app.add_typer(kb_meta_app, name="meta")
 app.add_typer(kb_app, name="kb")
 app.add_typer(index_app, name="index")
 app.add_typer(collections_app, name="collections")
