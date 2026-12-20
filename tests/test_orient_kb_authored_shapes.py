@@ -1,8 +1,8 @@
 """`kb_authored` returns what a KB's author wrote, as written, for every YAML shape (#1369).
 
 A KB author can write any YAML under the keys `kb_authored` carries. Orient
-must answer for every such kb.yaml (dev's orient does: its schema export sits
-in a `try`), and each value comes back exactly as written or is reported under
+must answer for every kb.yaml the loader accepts. A recursive alias refuses
+the file (#1602). Each readable value comes back as written or is reported under
 `kb_authored.malformed`, never reshaped: a string is not split into characters
 or turned into a mapping, a list is not merged, a date is not stringified one
 way on MCP and another on REST.
@@ -137,9 +137,7 @@ KINDS = {
     "overflow": "1.0e+400",
     "-overflow": "-1.0e+400",
     "overflow-no-dot": "1e400",
-    # A recursive alias (#1602 is the follow-up): the anchor sits on the
-    # field's own value, so it can be written at top, mapping-value and
-    # list-item only.
+    # A recursive alias refuses the whole kb.yaml before orient (#1602).
     "recursive-map": "&a {self: *a}",
     "recursive-list": "&a [x, *a]",
 }
@@ -194,12 +192,7 @@ AUTHORS_TAG_TEXT = ("note", "example.com")
 TAGGED_SCALAR_KINDS = {"local-tag-scalar", "uri-tag"}
 TAGGED_COLLECTION_KINDS = {"local-tag-mapping", "local-tag-list", "str-tag-on-list"}
 
-#: What Pyrite's loader reads for a recursive alias: null where the alias
-#: recurses (ruamel does this; entry frontmatter reads the same). PyYAML builds
-#: a real cycle instead, which no JSON carries; #1602 tracks refusing it.
-#: This records what the loader does today. It is not evidence that null is
-#: the right answer for a recursive alias; #1602 owns that question.
-RECURSIVE_AS_PYRITE_READS = {"recursive-map": {"self": None}, "recursive-list": ["x", None]}
+RECURSIVE_KINDS = {"recursive-map", "recursive-list"}
 RECURSIVE_POSITIONS = ("top", "mapping-value", "list-item")
 
 
@@ -231,19 +224,14 @@ def _same(a, b) -> bool:
 def _expected(field, kind, position):
     """("returned", value) | ("omitted",) | ("withheld", reason).
 
-    Three disagreements between the reference reader (PyYAML) and Pyrite's
+    Two disagreements between the reference reader (PyYAML) and Pyrite's
     loader (ruamel) are decided here by hand, each from the spec, not from the
     code under test; nothing in production bends to match the oracle:
     - a tag PyYAML cannot construct (a local tag, a URI tag, `!!str` on a
       list) raises `ConstructorError`; the answer is the tag reason;
     - `1e400` (no dot) PyYAML reads as the string "1e400"; ruamel reads an
-      infinity, which is too large for JSON;
-    - a recursive alias PyYAML builds as a real cycle; ruamel reads null where
-      it recurses (`RECURSIVE_AS_PYRITE_READS`).
+      infinity, which is too large for JSON.
     """
-    if kind in RECURSIVE_AS_PYRITE_READS:
-        v = RECURSIVE_AS_PYRITE_READS[kind]
-        return ("returned", {"top": v, "mapping-value": {"k": v}, "list-item": [v]}[position])
     if kind in TAGGED_SCALAR_KINDS:
         return ("withheld", TAG_REASON)
     if kind in TAGGED_COLLECTION_KINDS:
@@ -274,7 +262,7 @@ def _cells():
     for field in FIELDS:
         for kind in KINDS:
             for position in POSITIONS:
-                if kind in RECURSIVE_AS_PYRITE_READS and position not in RECURSIVE_POSITIONS:
+                if kind in RECURSIVE_KINDS and position not in RECURSIVE_POSITIONS:
                     continue  # the anchor cannot be written there (as a key it is unhashable)
                 yield pytest.param(field, kind, position, id=f"{'.'.join(field)}-{kind}-{position}")
 
@@ -284,6 +272,10 @@ def test_every_node_kind_in_every_position_is_returned_or_withheld_with_a_true_r
     tmp_path, field, kind, position
 ):
     config = _config(tmp_path, _kb_yaml_text(field, _node_yaml(kind, position)))
+    if kind in RECURSIVE_KINDS:
+        with pytest.raises(KBConfigInvalidError):
+            read_kb_yaml(config.knowledge_bases[0].path)
+        return
     try:
         # The KB's own loader, outside orient: `KBConfig.kb_schema` is
         # `KBSchema.from_dict(read_kb_yaml(kb path))`, so the typed refusal of
@@ -317,11 +309,16 @@ def test_every_node_kind_in_every_position_is_returned_or_withheld_with_a_true_r
 
 @pytest.mark.parametrize("field", FIELDS, ids=".".join)
 def test_orient_answers_for_every_top_level_kind(tmp_path, field):
-    """Orient itself never raises for a value kb_authored reads (dev answers)."""
+    """Orient answers for each readable value and refuses a recursive document."""
     for kind in KINDS:
         sub = tmp_path / kind
         sub.mkdir()
-        result = _orient(sub, _kb_yaml_text(field, _node_yaml(kind, "top")))
+        text = _kb_yaml_text(field, _node_yaml(kind, "top"))
+        if kind in RECURSIVE_KINDS:
+            with pytest.raises(KBConfigInvalidError):
+                _orient(sub, text)
+            continue
+        result = _orient(sub, text)
         assert "schema" in result and "kb_authored" in result
 
 
@@ -409,18 +406,15 @@ COLLISIONS = {
     "merged-tagged-key-and-own-key": "{<<: {!!str a: 1}, a: 2}",
 }
 
-#: A merge key (`<<`) whose source carries a tag: the loaded value still holds
-#: its sources, each with its tag, so the tag is not dropped silently.
+#: A tag on a merge source or on the list of sources itself (#1636).
 TAGGED_MERGES = {
     "local-tag-source": "{<<: !note {a: 1}, b: 2}",
     "str-tag-source": "{<<: !!str {a: 1}, b: 2}",
     "uri-tag-source": "{<<: !<tag:example.com,2026:x> {a: 1}, b: 2}",
     "tagged-source-in-a-list": "{<<: [!note {a: 1}, {c: 2}], b: 2}",
     "tag-on-the-sources-own-merge": "{<<: {<<: !note {a: 1}, c: 1}, b: 2}",
-}
-#: A tag on the LIST of merge sources: not recoverable from the loaded value (#1636).
-LIST_OF_SOURCES_LIMIT = {
     "local-tag": "{<<: !note [{a: 1}], b: 2}",
+    "str-tag": "{<<: !!str [{a: 1}], b: 2}",
     "seq-tag": "{<<: !!seq [{a: 1}], b: 2}",
 }
 GRID_POSITIONS = ("top", "mapping-value", "list-item", "two-down")
@@ -453,6 +447,18 @@ def test_two_keys_that_are_the_same_string_withhold_the_whole_value(
 @pytest.mark.parametrize(("field", "name", "position"), list(_cells_for(TAGGED_MERGES)))
 def test_a_tagged_merge_source_is_withheld_like_any_tagged_mapping(tmp_path, field, name, position):
     _withheld_whole(tmp_path, field, TAGGED_MERGES[name], position, TAG_REASON)
+
+
+@pytest.mark.parametrize("field", FIELDS, ids=".".join)
+def test_a_tagged_merge_list_is_reported_even_when_the_mapping_is_empty(tmp_path, field):
+    _withheld_whole(tmp_path, field, "{<<: !note [{}]}", "top", TAG_REASON)
+
+
+@pytest.mark.control(reason="an untagged merge with no keys is still an empty field")
+def test_an_empty_untagged_merge_is_omitted(tmp_path):
+    authored = _orient(tmp_path, "name: k\nguidelines: {<<: [{}]}\n")["kb_authored"]
+    assert "guidelines" not in authored
+    assert "malformed" not in authored
 
 
 #: A merge source holding a value Pyrite would withhold withholds the whole
@@ -497,30 +503,24 @@ def test_an_own_key_overriding_a_merged_key_is_the_one_value(tmp_path):
     assert "malformed" not in authored
 
 
-@pytest.mark.parametrize(("field", "name", "position"), list(_cells_for(LIST_OF_SOURCES_LIMIT)))
-def test_a_tag_on_a_list_of_merge_sources_is_a_limit_not_a_withhold(
-    tmp_path, field, name, position
-):
-    """LIMIT, not a property (#1636): the loader flattens `<<: !note [{a: 1}]`
-    into plain source mappings and the list's tag is gone from the loaded
-    value, so the value comes back with the tag dropped, as on dev, at every
-    position. Fixing it means the loader. If this starts failing, the loader
-    keeps the tag now: withhold it and move the case into TAGGED_MERGES."""
-    merged = {"b": 2, "a": 1}  # what the loader hands over, by hand
-    expected = {
-        "top": merged,
-        "mapping-value": {"k": merged},
-        "list-item": [merged],
-        "two-down": {"a": [{"b": merged}]},
-    }[position]
-    config = _config(
+@pytest.mark.control(reason="ordinary merge lists keep the first source and own keys win")
+def test_an_untagged_list_of_merge_sources_keeps_yaml_precedence(tmp_path):
+    authored = _orient(
         tmp_path,
-        _kb_yaml_text(field, POSITIONS[position].format(LIST_OF_SOURCES_LIMIT[name])),
-    )
-    read_kb_yaml(config.knowledge_bases[0].path)
-    authored = _orient_config(config)["kb_authored"]
-    assert _at(authored, field) == expected
+        "name: k\nbase: &base [{a: 1, b: 1}, {a: 2, c: 3}]\nguidelines: {<<: *base, b: 2}\n",
+    )["kb_authored"]
+    assert authored["guidelines"] == {"a": 1, "b": 2, "c": 3}
     assert "malformed" not in authored
+
+
+def test_an_explicit_seq_is_returned_as_a_list_but_withheld_as_a_merge_list(tmp_path):
+    authored = _orient(
+        tmp_path,
+        "name: k\ngoals: &base !!seq [{a: 1}]\nguidelines: {<<: *base, b: 2}\n",
+    )["kb_authored"]
+    assert authored["goals"] == [{"a": 1}]
+    assert "guidelines" not in authored
+    assert authored["malformed"] == [{"key": "guidelines", "reason": TAG_REASON}]
 
 
 #: The core tags the loader resolves before orient sees the value. They are

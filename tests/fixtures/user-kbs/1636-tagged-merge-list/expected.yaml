@@ -1,0 +1,10 @@
+entry_count: 1
+ids:
+  - writing-notes
+types:
+  - note
+guideline_keys:
+  - completeness
+  - cross_linking
+  - sourcing
+  - tone

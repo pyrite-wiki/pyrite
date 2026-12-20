@@ -80,6 +80,14 @@ def _plugin_field_schemas() -> dict[str, dict[str, Any]]:
         return {}
 
 
+def _authored_value(data: dict[str, Any], key: str, default: Any) -> Any:
+    """Keep the tag on a merge list even when its sources supply no keys (#1636)."""
+    from ..utils.yaml import has_tagged_merge_list
+
+    value = data.get(key)
+    return value if value or has_tagged_merge_list(value) else default
+
+
 @dataclass
 class KBSchema:
     """Schema for a knowledge base, loaded from kb.yaml."""
@@ -181,13 +189,13 @@ class KBSchema:
                     fields=fields,
                     protocols=type_data.get("protocols") or [],
                     layout=type_data.get("layout") or "",
-                    ai_instructions=type_data.get("ai_instructions") or "",
+                    ai_instructions=_authored_value(type_data, "ai_instructions", ""),
                     field_descriptions=type_data.get("field_descriptions") or {},
                     display=type_data.get("display") or {},
                     version=type_data.get("version") or 0,
-                    guidelines=type_data.get("guidelines") or "",
-                    goals=type_data.get("goals") or "",
-                    evaluation_rubric=type_data.get("evaluation_rubric") or [],
+                    guidelines=_authored_value(type_data, "guidelines", ""),
+                    goals=_authored_value(type_data, "goals", ""),
+                    evaluation_rubric=_authored_value(type_data, "evaluation_rubric", []),
                     settled_statuses=type_data.get("settled_statuses"),
                     edge_type=type_data.get("edge_type", False),
                     endpoints=endpoints,
@@ -209,9 +217,9 @@ class KBSchema:
             policies=data.get("policies") or {},
             validation=validation,
             schema_version=data.get("schema_version") or 0,
-            guidelines=data.get("guidelines") or {},
-            goals=data.get("goals") or {},
-            evaluation_rubric=data.get("evaluation_rubric") or [],
+            guidelines=_authored_value(data, "guidelines", {}),
+            goals=_authored_value(data, "goals", {}),
+            evaluation_rubric=_authored_value(data, "evaluation_rubric", []),
             rubric_action=rubric_action,
             ignored_declarations=ignored_declarations,
             meta_fields=data.get("meta_fields"),
@@ -342,29 +350,26 @@ class KBSchema:
         "12"` is `12`, `!!float 12` is `12.0`, `!!bool yes` is `true`, `!!map`
         and `!!seq` are the plain mapping and list, and a `!!str` scalar, in
         its short or long form, as a value or a mapping key, is the string.
+        A tag on the list of merge sources (`<<: !note [{a: 1}]`, even
+        `<<: !!seq [{a: 1}]`) withholds the whole value with the tag reason.
         A merge key (`<<`) is read through its sources: a source holding any
         value withheld above (a tag, a date, a number too large, a key that is
         not a string) withholds the whole value with that reason, also when an
         own key or an earlier source hides it in the merged result.
-        Limit (#1636): a tag on a LIST of merge sources (`<<: !note [{a: 1}]`) is gone
-        from the loaded value, so it comes back merged with the tag dropped.
-        A recursive alias (`&a {self: *a}`) is not withheld: it comes back
-        with null where the alias recurses, because that is how Pyrite's YAML
-        loader reads it (#1602 tracks refusing it). A field
-        whose value is null or empty is omitted. A kb.yaml the loader cannot
-        read at all (a set or pairs used as a mapping key) fails before this,
-        as on dev. tests/test_orient_kb_authored_shapes.py holds every kind
-        in every position.
+        A field whose value is null or empty is omitted. A kb.yaml with a
+        recursive alias (`&a {self: *a}`) or a set or pairs used as a mapping
+        key fails to load before this method runs.
+        tests/test_orient_kb_authored_shapes.py holds every kind in every position.
         """
         out: dict[str, Any] = {}
         malformed: list[dict[str, str]] = []
 
         def put(target: dict[str, Any], key: str, path: str, value: Any) -> None:
-            if value is None or value == "" or value == {} or value == []:
+            if value is None or value == "" or value == []:
                 return
             plain, problem = _plain_json(value)
             if problem is None:
-                if plain == "":  # a `!!str ''` is as empty as `''`: omitted too
+                if plain == "" or plain == {}:  # check for a tagged merge before omitting {}
                     return
                 target[key] = plain
             else:
@@ -794,12 +799,13 @@ def _plain_json(value: Any) -> tuple[Any, str | None]:
     holding any value withheld above (a tag, a date, a number too large, a key
     that is not a string) withholds the whole value with that reason, also
     when an own key or an earlier source hides that value in the merged
-    result (dev returned such a value without the hidden part). A tag on a
-    LIST of merge sources is gone from the loaded value and is not seen: a
-    limit, #1636. A recursive alias is not seen here: the loader has already
-    put null where it recurses.
+    result (dev returned such a value without the hidden part). An explicit
+    tag on the merge list itself, including `!!seq`, withholds the mapping
+    before its sources are read. The loader refuses recursive aliases.
     """
     from ruamel.yaml.comments import CommentedOrderedMap, TaggedScalar
+
+    from ..utils.yaml import has_tagged_merge_list
 
     def has_tag(node: Any) -> bool:
         # A mapping or list keeps an explicit tag on `.tag.value`; None when
@@ -829,12 +835,10 @@ def _plain_json(value: Any) -> tuple[Any, str | None]:
     if isinstance(value, CommentedOrderedMap | tuple):
         return None, "pairs"
     if isinstance(value, dict):
-        if has_tag(value):
+        if has_tag(value) or has_tagged_merge_list(value):
             return None, "tag"
-        # A merge key (`<<`) is already folded into `items()`, but the loaded
-        # value still holds its sources, each with its own tag: a tagged
-        # source is withheld like any tagged mapping, not merged with the tag
-        # dropped. (A tag on a LIST of sources is gone by then: a limit.)
+        # A merge key (`<<`) is already folded into `items()`. Check each
+        # source too, including values hidden by the merge.
         for source in getattr(getattr(value, "merge", None), "value", None) or []:
             _, problem = _plain_json(source)
             if problem is not None:
