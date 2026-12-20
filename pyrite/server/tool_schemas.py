@@ -214,6 +214,10 @@ READ_TOOLS = {
     "kb_backlinks": {
         "description": (
             "Get all entries that link TO a given entry (reverse link lookup). "
+            "Backlinks follow links only, including frontmatter `links:`, `[[wikilinks]]` "
+            "and Markdown links to entry files. IDs in fields such as `actors` or "
+            "`dependencies` are not links. Add a link with `pyrite link` or "
+            "`pyrite create --link`. "
             "Each row carries three relation fields: `forward_relation` (what the "
             "source's file says, as written), `relation` (this entry's reading: the "
             "stored inverse, `related_to` when none was declared) and "

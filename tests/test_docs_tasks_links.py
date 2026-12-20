@@ -29,10 +29,7 @@ def _blocks(page):
                 "line exits 2"
             ),
         ),
-        pytest.param(
-            "links.md",
-            marks=pytest.mark.control(reason="links.md is not part of the #1686 change"),
-        ),
+        "links.md",
     ],
 )
 def test_howto_commands_run_in_order(page, cli_world, tmp_path, monkeypatch):
@@ -47,6 +44,7 @@ def test_howto_commands_run_in_order(page, cli_world, tmp_path, monkeypatch):
         ticket = re.search(r"`ticket.md`:\n\n```markdown\n(.*?)```", text, re.S)
         if ticket:  # absent when verify-red reverts the page with the code
             (tmp_path / "ticket.md").write_text(ticket.group(1), encoding="utf-8")
+    person_backlinks = []
     last = None
     for expected, block in _blocks(page):
         for line in block.strip().splitlines():
@@ -64,11 +62,49 @@ def test_howto_commands_run_in_order(page, cli_world, tmp_path, monkeypatch):
                 assert last["tasks"] == [{"id": "write-outro", "kb_name": "test-kb", "priority": 8}]
                 assert last["excluded"] == []
                 assert last["counts"]["not_open"] == 1
-            if args[0] == "backlinks":
+            if args[:2] == ["backlinks", "person-a"]:
+                person_backlinks.append([row["id"] for row in last["entries"]])
+            elif args[0] == "backlinks":
                 assert any(row["id"] == "alpha" for row in last["entries"])
+    if page == "links.md":
+        assert person_backlinks == [[], ["bid-opening"]]
     if page == "tasks.md":
         assert last["status"] != "done"
         assert last["derived"]["completion"]["complete"] is True
+
+
+def test_backlinks_help_distinguishes_links_from_field_ids(tmp_path):
+    from contextlib import closing
+
+    from pyrite.cli import app
+    from pyrite.read_cli import app as read_app
+    from tests._world import build_world
+    from tests.cli_help import plain
+
+    with closing(build_world(tmp_path)) as world:
+        entry = world.app.openapi()["paths"]["/api/entries/{entry_id}"]["get"]
+        descriptions = {
+            "REST": entry["description"],
+            "kb_backlinks": world.mcp("read").tools["kb_backlinks"]["description"],
+            "links.md": (ROOT / "docs/links.md").read_text(encoding="utf-8"),
+        }
+        for name, cli in (("pyrite", app), ("pyrite-read", read_app)):
+            result = world.cli("backlinks", "--help", app=cli)
+            assert result.exit_code == 0, result.output
+            descriptions[name] = plain(result.stdout)
+
+    for surface, description in descriptions.items():
+        text = re.sub(r"[│\s]+", " ", description.replace("`", ""))
+        for phrase in (
+            "Backlinks follow links only",
+            "frontmatter links:",
+            "[[wikilinks]]",
+            "Markdown links",
+            "IDs in fields such as actors or dependencies are not links",
+            "pyrite link",
+            "pyrite create --link",
+        ):
+            assert phrase in text, surface
 
 
 def test_task_mcp_table_matches_registered_tools_and_tiers(cli_world):
