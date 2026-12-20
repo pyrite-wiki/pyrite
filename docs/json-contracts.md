@@ -2968,9 +2968,10 @@ answer, with `--dry-run` or not:
   `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `empties_mapping`,
   `shared_by_case`, `ledger_unreadable` or `unreadable` (`field` is absent for
   a whole entry). `kept`: what `move` leaves in place by design, with
-  `reason` `timestamp` (`created_at`, `updated_at`) or `explicit_null` (a
+  `reason` `timestamp` (`created_at`, `updated_at`), `explicit_null` (a
   value the file writes as null is the file's own statement and is never
-  moved); neither counts as a failure.
+  moved) or `empty_list` (a list field with no items: a list is recorded one
+  record per item, so there is nothing to record); none counts as a failure.
   `stale` and `orphaned` (`inline` only): the records not written back, as
   `kb_meta` lists them, with the entry's `id` and `path`.
 - `files`: the KB-relative files the run writes (on a dry run, would write).
@@ -2995,8 +2996,8 @@ answer, with `--dry-run` or not:
   naming every file written so far. Each was clean before the run, so either
   commit them and run the same command again, which finishes what is left
   (a value already in the ledger leaves the file with no new record; one
-  already back in the file is named by the inline record), or restore them
-  with git to undo.
+  already back in the file is named by the inline record, and what that
+  record still gives is restated), or restore them with git to undo.
 
 ### `body_chunk_size: 0` in a multi-entry read
 
