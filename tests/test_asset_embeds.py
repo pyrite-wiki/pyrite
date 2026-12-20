@@ -85,6 +85,29 @@ def test_asset_symlink_cannot_leave_kb(kb):
         assert [i["rule"] for i in issues if i["rule"] in LINK_RULES] == ["asset_outside_kb"]
 
 
+def test_kb_prefix_is_part_of_the_local_asset_name(kb):
+    root, name, index, qa = kb
+    (root / "diagram.png").touch()
+    write_note(root / "source.md", "![[otherkb:diagram.png]]")
+    index.index_all()
+
+    assert index.check_health(name)["broken_links"] == 0
+    issues = qa.validate_kb(name, readable_kbs=UNSCOPED)["issues"]
+    assert [(i["rule"], i["message"]) for i in issues if i["rule"] in LINK_RULES] == [
+        ("missing_asset", "Asset not found. Searched otherkb:diagram.png")
+    ]
+
+
+def test_asset_check_warns_when_entry_path_uses_another_root(tmp_path):
+    files = kb_files.KBFiles(tmp_path.resolve())
+    entry = SimpleNamespace(id="source", body="![[diagram.png]]")
+    issues = []
+    QAService._check_asset_embeds(issues, "test", entry, Path("source.md"), files)
+    assert [(i["rule"], i["severity"], i["message"]) for i in issues] == [
+        ("missing_asset", "warning", "Cannot check asset: diagram.png")
+    ]
+
+
 def test_missing_asset_with_path_and_markdown_transclusion(kb):
     root, name, index, qa = kb
     write_note(root / "source.md", "![[assets/manual.pdf#page=3]] ![[missing.md]]")
