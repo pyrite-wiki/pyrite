@@ -539,7 +539,7 @@ def _plan_move_entry(
         )
         if new:
             data: dict[str, Any] = {"source_key": name, _index_key(name): i}
-            record = {
+            record: dict[str, Any] = {
                 "author": AUTHOR,
                 "kind": "verification",
                 "target": f"field:{name}",
