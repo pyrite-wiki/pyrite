@@ -1333,3 +1333,67 @@ def test_the_pyrite_adapter_answers_kb_meta_as_meta_never_as_frontmatter():
         "duplicates": ["r-5"],
         "both": ["sources[0].verified"],
     }
+
+
+# --------------------------------------------------------------------------
+# Duplicate meta records in the adapter (#2651), rebuild/ graded by value (#2652)
+# --------------------------------------------------------------------------
+
+
+def test_the_pyrite_adapter_reports_duplicate_meta_records_as_a_flat_list_of_ids():
+    """Pyrite's `kb_meta.duplicates` is groups `{field, key, records: [id, ...]}`;
+    ADAPTER.md's `duplicates` is record ids, like `stale` (#2651)."""
+    kb_meta = {
+        "fields": {},
+        "unknown": ["sources[0].verified", "sources[1].verified"],
+        "records": [],
+        "stale": [],
+        "orphaned": [],
+        "both": [],
+        "duplicates": [
+            {"field": "sources", "key": "https://example.org/a", "records": ["r-1", "r-3"]},
+            {"field": "claims", "key": "c1", "records": ["r-2"]},
+        ],
+    }
+    assert _pyrite_adapter().meta_of(kb_meta)["duplicates"] == ["r-1", "r-3", "r-2"]
+
+
+def _rebuild_vector_stub_run(tmp_path: Path, name: str, edit):
+    """The stub answers from untouched vectors; the runner's copy of one is edited."""
+    copy = _suite_copy(tmp_path)
+    truth = tmp_path / "truth"
+    shutil.copytree(SUITE / "meta" / "rebuild", truth)
+    _edit_json(copy / "meta" / "rebuild" / f"{name}.json", edit)
+    return _stub_run(copy, "--no-known-gaps", env_extra={"STUB_VECTORS": str(truth)})
+
+
+@pytest.mark.parametrize(
+    ("name", "edit"),
+    [
+        ("stale-and-current", lambda v: v["expected"].__setitem__("stale", [])),
+        ("stale-and-current", lambda v: v["expected"]["fields"]["claims"][0].update(outcome="refuted")),
+        ("orphaned-key", lambda v: v["expected"].__setitem__("orphaned", ["r-9"])),
+        ("anchored-records-are-history", lambda v: v["expected"].__setitem__("history", [])),
+        ("duplicates-attach-to-neither", lambda v: v["expected"].__setitem__("duplicates", [])),
+        ("file-null-wins", lambda v: v["expected"].__setitem__("both", [])),
+    ],
+)  # fmt: skip
+def test_a_rebuild_vector_is_graded_by_its_values_not_only_its_shape(tmp_path, name, edit):
+    proc = _rebuild_vector_stub_run(tmp_path, name, edit)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _case_lines(proc.stdout, "FAIL") == {f"rebuild/{name}:meta"}, proc.stdout
+
+
+def test_a_rebuild_vector_a_tool_has_a_known_gap_on_is_a_gap_not_a_failure(tmp_path):
+    copy = _suite_copy(tmp_path)
+    truth = tmp_path / "truth"
+    shutil.copytree(SUITE / "meta" / "rebuild", truth)
+    _edit_json(
+        copy / "meta" / "rebuild" / "orphaned-key.json",
+        lambda v: v["expected"].__setitem__("orphaned", ["r-9"]),
+    )
+    gaps = tmp_path / "gaps.txt"
+    gaps.write_text("rebuild/orphaned-key:meta  #2652\n")
+    proc = _stub_run(copy, "--known-gaps", str(gaps), env_extra={"STUB_VECTORS": str(truth)})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _case_lines(proc.stdout, "GAP") == {"rebuild/orphaned-key:meta"}, proc.stdout
