@@ -3178,7 +3178,12 @@ nothing (no `--format`, no `PYRITE_FORMAT`), it answers as it did before it
 joined the contract: its result as text, a refusal as one `ERROR [CODE]` line,
 and a storage fault (`STORAGE_ERROR`) as the JSON error shape. An asked-for
 format applies to the whole answer. For `kb commit`, the default is JSON;
-`--format text` is an alias for `--format rich` on that command.
+`--format text` is an alias for `--format rich` on that command. For `kb meta
+propose`, the default is also JSON and `--format text` is an alias for
+`--format rich`; on success, `--format yaml` (or `PYRITE_FORMAT=yaml`) prints
+only the bare `types:` snippet (no shared `outcome` envelope, and any unknown
+`meta_format_version` message goes to stderr), while refusals stay the shared
+YAML document with `outcome`.
 
 A command with no `--format` prints its refusals as Rich text too, so branch
 on the exit code, not on JSON, until its module takes the shared option.
