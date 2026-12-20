@@ -731,30 +731,54 @@ class OverlaySearchBackend:
         if self._diff.get_entry(entry_id, kb_name) is not None:
             rows = self._diff.get_refs_from(entry_id, kb_name)
             return self._fill_titles(rows, "id", "kb_name")
-        return self._main.get_refs_from(entry_id, kb_name)
+        dead = self._tombstones()
+        if (entry_id, kb_name) in dead:
+            return []
+        rows = self._main.get_refs_from(entry_id, kb_name)
+        return self._fill_titles(rows, "id", "kb_name", from_main=True, tombstones=dead)
 
     def get_refs_to(self, entry_id: str, kb_name: str) -> list[dict[str, Any]]:
         diff_rows = self._diff.get_refs_to(entry_id, kb_name)
         main_rows = [
             row
-            for row in self._main.get_refs_to(entry_id, kb_name)
+            for row in self._without_tombstoned(self._main.get_refs_to(entry_id, kb_name))
             if self._diff.get_entry(row["id"], row["kb_name"]) is None
         ]
         return main_rows + diff_rows
 
     def _fill_titles(
-        self, rows: list[dict[str, Any]], id_field: str, kb_field: str
+        self,
+        rows: list[dict[str, Any]],
+        id_field: str,
+        kb_field: str,
+        *,
+        from_main: bool = False,
+        tombstones: set[tuple[str, str]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Fill ``title``/``entry_type`` on diff rows from main (#1733).
+        """Resolve ``title``/``entry_type`` through the overlay (#1733, #2441).
 
         A ref or endpoint row read from the diff joins its target in the
         diff's own table; a target that exists only in main comes back
-        titleless. The overlay's reader can see main's entry, so the row
-        carries its title, as a read on main would have spelled it.
+        titleless, so it is filled from main unless tombstoned. A row read
+        from main joins main's table, so a target in the diff takes the
+        diff's metadata and a tombstoned target is cleared to ``None``.
         """
+        if not rows:
+            return rows
+        dead = self._tombstones() if tombstones is None else tombstones
         for row in rows:
-            if row.get("title") is None:
-                target = self._main.get_entry(row[id_field], row[kb_field])
+            target_id = row[id_field]
+            target_kb = row[kb_field]
+            if from_main:
+                diff_target = self._diff.get_entry(target_id, target_kb)
+                if diff_target is not None:
+                    row["title"] = diff_target["title"]
+                    row["entry_type"] = diff_target["entry_type"]
+                elif (target_id, target_kb) in dead:
+                    row["title"] = None
+                    row["entry_type"] = None
+            elif row.get("title") is None and (target_id, target_kb) not in dead:
+                target = self._main.get_entry(target_id, target_kb)
                 if target is not None:
                     row["title"] = target["title"]
                     row["entry_type"] = target["entry_type"]
