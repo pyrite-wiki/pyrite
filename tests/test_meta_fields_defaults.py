@@ -85,10 +85,21 @@ def test_no_split_sub_key_is_a_default():
 
 def test_a_plugin_default_in_tree_adds_nothing_the_published_list_lacks():
     """The published list is core's; a plugin's defaults come from the plugin.
-    That is only safe while no in-tree plugin adds a default of its own."""
+    That is only safe while no in-tree plugin adds a default of its own.
+
+    A plugin that declares a default on a type core does not know passes only
+    if the name is on `every_type`: that is intended, since `every_type` is what
+    any type takes. The test must not pass vacuously: it asserts software-kb's
+    `backlog_item` was seen, and fails with a message if the plugin is not loaded."""
     from pyrite.plugins import get_registry
 
-    for type_name, names in get_registry().get_all_meta_field_defaults().items():
+    registry_defaults = get_registry().get_all_meta_field_defaults()
+    assert "backlog_item" in registry_defaults, (
+        "software-kb is not loaded in this environment, so no in-tree plugin default "
+        "was checked; install the extensions (`pip install -e extensions/software-kb`) "
+        f"-- saw only {sorted(registry_defaults)}"
+    )
+    for type_name, names in registry_defaults.items():
         assert set(names) <= _published(type_name), (type_name, set(names) - _published(type_name))
 
 

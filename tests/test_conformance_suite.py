@@ -306,7 +306,63 @@ def test_a_tool_whose_defaults_expand_to_other_fields_fails_each_type_it_expands
     assert "revision_log" in wider.stdout
 
 
+def test_a_tool_whose_defaults_expand_to_less_fails_and_names_the_missing_writer(tmp_path):
+    """The other direction: a tool that drops `reviews` (a writer name) and
+    `created_at` fails each type, and the message names the writer name apart."""
+    copy = _suite_copy(tmp_path)
+    narrower = _stub_run(
+        copy, "--no-known-gaps", env_extra={"STUB_EXPAND_DROP": "reviews,created_at"}
+    )
+    assert narrower.returncode == 1
+    assert _case_lines(narrower.stdout, "FAIL") == {
+        "defaults/defaults:person",
+        "defaults/defaults:task",
+    }
+    assert "missing ['created_at', 'reviews']" in narrower.stdout
+    assert "writer names missing: ['reviews']" in narrower.stdout
+
+
+def test_a_tool_that_reports_no_defaults_fails_each_type_with_the_no_list_message(tmp_path):
+    """The likely first state of another engine: the answer has no `defaults`."""
+    copy = _suite_copy(tmp_path)
+    silent = _stub_run(copy, "--no-known-gaps", env_extra={"STUB_OMIT_DEFAULTS": "1"})
+    assert silent.returncode == 1
+    assert _case_lines(silent.stdout, "FAIL") == {
+        "defaults/defaults:person",
+        "defaults/defaults:task",
+    }
+    assert "the answer has no `defaults` list for this type" in silent.stdout
+
+
+def test_the_runner_refuses_a_lists_file_with_a_bad_defaults_block(tmp_path):
+    """`sub_keys` must be present and empty, `writer_names` a list the lists carry."""
+    runner = _load_runner()
+    good = json.loads((SUITE / "meta-lists.json").read_text(encoding="utf-8"))
+
+    def load(mutate):
+        data = json.loads(json.dumps(good))
+        mutate(data["defaults"])
+        path = tmp_path / "meta-lists.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return runner.load_defaults(path)
+
+    assert load(lambda d: None)["writer_names"] == ["checkpoints", "qa_assessments", "reviews"]
+    with pytest.raises(ValueError, match="sub_keys is missing"):
+        load(lambda d: d.pop("sub_keys"))
+    with pytest.raises(ValueError, match="sub_keys must be empty"):
+        load(lambda d: d.update(sub_keys={"claims": ["read"]}))
+    with pytest.raises(ValueError, match="sub_keys must be an object"):
+        load(lambda d: d.update(sub_keys=[]))
+    with pytest.raises(ValueError, match="writer_names is missing"):
+        load(lambda d: d.pop("writer_names"))
+    with pytest.raises(ValueError, match="writer_names name a field no default list has"):
+        load(lambda d: d.update(writer_names=["checkpoints", "nowhere"]))
+
+
 def test_the_runner_expands_defaults_from_the_lists_file():
+    """Checks the runner's union and sort only: the list itself is pinned to the
+    models by the drift tests in test_meta_fields_defaults.py, which this
+    hand-written expectation would not catch if both drifted together."""
     runner = _load_runner()
     defaults = runner.load_defaults(SUITE / "meta-lists.json")
     assert runner.expand_defaults(defaults, "person") == [

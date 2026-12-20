@@ -29,8 +29,9 @@ Fixtures: `hand-written` (no `kb.yaml`, made in an editor, one file with no
 types, `links:`, `sources:`, `claims:`, a `meta_fields` declaration with
 sub-keys on the split lists, and `.kb/meta/` ledgers beside the entries: one
 with a record about the entry and one about a whole field, one with a record
-that attaches to a source by URL and hash and one orphaned). `defaults` has no entries: a `person` and a `task` type that take `meta_fields: defaults`, which a tool
-expands to `meta-lists.json`'s list (`defaults:<type>`). No
+that attaches to a source by URL and hash and one orphaned). `defaults` has no entries: a `person` and a `task` type that
+take `meta_fields: defaults` (the per-type spelling), which a tool expands to
+`meta-lists.json`'s list (`defaults:<type>`). No
 fixture contains real names or real reporting.
 
 **The expected files are protected goldens** (`tests/pins_surface.py`, kind

@@ -102,19 +102,39 @@ def load_meta_lists(path: Path) -> tuple[frozenset[str], dict[str, frozenset[str
     return frozenset(never), {f: frozenset(k) for f, k in splits.items()}
 
 
-def load_defaults(path: Path) -> dict[str, list[str]]:
+def load_defaults(path: Path) -> dict:
     """``meta_fields: defaults`` expanded per type, from ``meta-lists.json``
     (ADR-0055 3a.1): a function of the type name, every type's list plus the
-    type's own additions. Returns ``{"every_type": [...], "types": {t: [...]}}``
-    as the sorted lists; :func:`expand_defaults` answers for one type."""
+    type's own additions. Returns ``{"every_type": [...], "types": {t: [...]},
+    "writer_names": [...]}`` with sorted lists; :func:`expand_defaults` answers
+    for one type. A file whose ``defaults`` is malformed raises ``ValueError``."""
     data = json.loads(path.read_text(encoding="utf-8"))["defaults"]
-    every, types = data["every_type"], data["types"]
-    for name, keys in (("every_type", every), *((f"types.{t}", k) for t, k in types.items())):
+    for key in ("every_type", "types", "writer_names", "sub_keys"):
+        if key not in data:
+            raise ValueError(f"{path}: defaults.{key} is missing")
+    every, types, writers = data["every_type"], data["types"], data["writer_names"]
+    named = (
+        ("every_type", every),
+        ("writer_names", writers),
+        *((f"types.{t}", k) for t, k in types.items()),
+    )
+    for name, keys in named:
         if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
             raise ValueError(f"{path}: defaults.{name} must be a list of strings")
-    if data["sub_keys"] != {}:
-        raise ValueError(f"{path}: defaults.sub_keys must be empty (core defaults name no sub-key)")
-    return {"every_type": sorted(every), "types": {t: sorted(k) for t, k in types.items()}}
+    sub_keys = data["sub_keys"]
+    if not isinstance(sub_keys, dict):
+        raise ValueError(f"{path}: defaults.sub_keys must be an object")
+    if sub_keys:
+        raise ValueError(
+            f"{path}: defaults.sub_keys must be empty (core defaults name no sub-key),"
+            f" got {sorted(sub_keys)}"
+        )
+    out = {"every_type": sorted(every), "types": {t: sorted(k) for t, k in types.items()}}
+    out["writer_names"] = sorted(writers)
+    # A writer name is a whole field some default list carries.
+    if not set(writers) <= set(every) | {n for k in types.values() for n in k}:
+        raise ValueError(f"{path}: defaults.writer_names name a field no default list has")
+    return out
 
 
 def expand_defaults(defaults: dict, entry_type: str) -> list[str]:
@@ -833,11 +853,17 @@ def _check_defaults(
             results.append((case, "the answer has no `defaults` list for this type"))
         elif sorted(got) != want:
             missing, extra = sorted(set(want) - set(got)), sorted(set(got) - set(want))
+            note = ""
+            # The writer names (automation's three ledgers) are the fields a
+            # tool most often drops: name them apart from the rest.
+            lost = [n for n in defaults["writer_names"] if n in missing]
+            if lost:
+                note = f"; writer names missing: {lost}"
             results.append(
                 (
                     case,
                     f"`defaults` expands to {sorted(got)}, expected {want}"
-                    f" (missing {missing}, extra {extra})",
+                    f" (missing {missing}, extra {extra}{note})",
                 )
             )
         else:

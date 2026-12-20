@@ -11,7 +11,9 @@ one beside this file), so a test can edit the runner's manifests and keep the
 stub's answers true. ``STUB_ACCEPT_ALL=1`` makes it accept every declaration,
 the answer of a tool that does not check them. ``STUB_EXPAND_EXTRA=a,b`` makes
 ``meta_fields: defaults`` expand to those names as well: the answer of a tool
-whose defaults are not the published list.
+whose defaults are not the published list. ``STUB_EXPAND_DROP=a,b`` removes
+those names (a tool that expands to less), and ``STUB_OMIT_DEFAULTS=1`` leaves
+``defaults`` out of the answer (a tool that does not report it yet).
 """
 
 import json
@@ -67,9 +69,10 @@ def main(argv):
             ]
         }
         more = [n for n in os.environ.get("STUB_EXPAND_EXTRA", "").split(",") if n]
-        if decls.get("defaults_types"):
+        less = {n for n in os.environ.get("STUB_EXPAND_DROP", "").split(",") if n}
+        if decls.get("defaults_types") and os.environ.get("STUB_OMIT_DEFAULTS") != "1":
             answer["defaults"] = {
-                t: sorted(set(every) | set(extra.get(t, ())) | set(more))
+                t: sorted((set(every) | set(extra.get(t, ())) | set(more)) - less)
                 for t in decls["defaults_types"]
             }
     print(json.dumps(answer, ensure_ascii=False))
