@@ -39,9 +39,10 @@ wins, maintainer 2026-12-19); it is reported under ``both``. Afterwards one
 ``work_log`` record with ``verdict: "inlined"`` names the records written
 back, by plain id, so they read as history (``meta_ledger.rebuild``).
 
-**The records.** A whole field is one ``work_log`` record about the entry,
-``data.source_key`` the field, ``data.shape: "value"`` and ``data.value``
-its value, no hash (3.2). An item's moved sub-keys are one ``verification``
+**The records.** A whole field is ``work_log`` records about the entry,
+``data.source_key`` the field, no hash (3.2): one per item of a list, each
+item in ``data.value`` (an empty list stays in the file, ``kept``); a value
+that is not a list is one record with ``data.shape: "value"``. An item's moved sub-keys are one ``verification``
 record, ``target: field:<name>``, keyed by ``source_ref`` (a source) or
 ``data.item_id``, with the item's ``value_hash`` and its position
 (``data.source_index``, ``data.claim_index`` or ``data.item_index``).
@@ -398,6 +399,9 @@ def _plan_move_entry(
         except UnhashableValueError as e:
             _skip(plan, f, "unhashable", _unhashable(e), name)
             continue
+        if value == []:
+            _keep(plan, f, name, "empty_list", _EMPTY_LIST)
+            continue
         whole.append((name, value))
 
     for name, subs in f.spec.item_subkeys.items():
@@ -509,14 +513,19 @@ def _plan_move_entry(
         if name in rebuilt["fields"] or name in rebuilt["both"]:
             _skip(plan, f, "both", _BOTH, name)
             continue
-        record: dict[str, Any] = {
-            "author": AUTHOR,
-            "kind": "work_log",
-            "target": "entry",
-            "note": MOVE_NOTE,
-            "data": {"source_key": name, "shape": SHAPE_VALUE, "value": value},
-        }
-        moves.append(((order.get(name, 0), -1), [(name,)], [record], [name], [name]))
+        # ADR-0055 3.2 (ruling 1, 2026-12-20): a list is written one record
+        # per item, the shape a task's status_change_log has (decision 10);
+        # `shape: "value"` holds a whole value only when it is not a list.
+        datas = (
+            [{"source_key": name, "value": item} for item in value]
+            if isinstance(value, list)
+            else [{"source_key": name, "shape": SHAPE_VALUE, "value": value}]
+        )
+        whole_records: list[dict[str, Any]] = [
+            {"author": AUTHOR, "kind": "work_log", "target": "entry", "note": MOVE_NOTE, "data": d}
+            for d in datas
+        ]
+        moves.append(((order.get(name, 0), -1), [(name,)], whole_records, [name], [name]))
 
     for name, i, present, key, digest in items:
         item = folded[name][i]
@@ -594,8 +603,8 @@ def _plan_move_entry(
                 restated.append(record)
                 continue
             data = record["data"]
-            if len(unsets[0]) == 1:  # a whole field
-                if hints:
+            if len(unsets[0]) == 1:  # a whole field: the hint on its first record
+                if hints and record is out[0]:
                     data[RESTORE] = next(iter(hints.values()))
             else:
                 mine = [hints[k] for k in hints if k in data]
@@ -740,6 +749,10 @@ _NULL = (
     "the file writes this as null: that is the file's own statement (not verified, or "
     "cleared), so it stays in the file and is never moved as a value (the file wins, "
     "maintainer 2026-12-19)"
+)
+_EMPTY_LIST = (
+    "an empty list has no items, and a list is recorded one record per item (ADR-0055 3.2), "
+    "so it stays in the file"
 )
 _SPELLED = (
     "the file holds this field under another spelling (metadata.<field> or an alias); "
@@ -1180,7 +1193,7 @@ def _restore(text: str, parent: tuple[Any, ...], key: str, value: Any, hint: Any
         return None
     # ADR-0042 decision 3's equality: a record holds a timestamp as its JSON
     # string, the YAML load gives a datetime; they are the same value.
-    if not fo.values_equal(got[0], expected) or not _same_order(got[0], expected):
+    if not fo.values_equal(got[0], expected) or not _same_order(got[0], expected, parent):
         return None
     return candidate
 
@@ -1205,11 +1218,21 @@ def _expected(
     return data
 
 
-def _same_order(a: Any, b: Any) -> bool:
-    if isinstance(a, Mapping) and isinstance(b, Mapping):
-        return list(a) == list(b) and all(_same_order(a[k], b[k]) for k in a)
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(_same_order(x, y) for x, y in zip(a, b, strict=True))
+def _same_order(a: Any, b: Any, parent: tuple[Any, ...]) -> bool:
+    """Whether the keys of each mapping from the top down to ``parent`` are
+    in the same order in ``a`` and ``b``: the restored key landed where it
+    was. Nothing inside the restored value is compared for order: a record
+    holds it as canonical JSON (keys sorted, ADR-0055 3.2), while the hint's
+    lines keep the file's order, which is the order wanted."""
+    for seg in (*parent, None):
+        if isinstance(a, Mapping) and isinstance(b, Mapping) and list(a) != list(b):
+            return False
+        if seg is None:
+            return True
+        try:
+            a, b = a[seg], b[seg]
+        except (KeyError, IndexError, TypeError):
+            return False
     return True
 
 

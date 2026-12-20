@@ -491,7 +491,8 @@ def rebuild(
       with no ``value_hash``, is history that rebuilds it: its ``data.value``
       is the next item of the rebuilt list, or, with ``data.shape: "value"``,
       the field's whole value, replacing what the lines before it rebuilt
-      (#2571); an item after a whole value that is not a list is history and
+      (#2571; a writer uses it only for a value that is not a list, and
+      writes a list one record per item, ADR-0055 3.2); an item after a whole value that is not a list is history and
       changes nothing. Where the file carries the field, the file's value is
       the field's, the field is named under ``both``, and a record with a
       value is listed as ``history`` with ``overridden`` naming the field;

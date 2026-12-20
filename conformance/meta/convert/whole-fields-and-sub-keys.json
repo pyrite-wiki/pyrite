@@ -1,5 +1,5 @@
 {
-  "description": "Each declared value the file carries under its own name leaves the file with its own lines, and nothing else changes (a comment on a moved line goes with it). A field declared whole is one work_log record about the entry with data.shape \"value\" and the field's value, no value_hash; an item's moved sub-keys are one verification record keyed by source_ref (a source) or data.item_id, with the value_hash of the item as the file now holds it and the item's index; a mapping's are one record with the mapping's value_hash. Records are listed without id, ts, author, note and data.restore, which are the tool's own (ADR-0055 3.2, 3a.4; #2571).",
+  "description": "Each declared value the file carries under its own name leaves the file with its own lines, and nothing else changes (a comment on a moved line goes with it). A field declared whole is work_log records about the entry, no value_hash: one per item of a list, the item in data.value (status_change_log), and for a value that is not a list one record with data.shape \"value\" (review_note; ADR-0055 3.2, ruling 1); an item's moved sub-keys are one verification record keyed by source_ref (a source) or data.item_id, with the value_hash of the item as the file now holds it and the item's index; a mapping's are one record with the mapping's value_hash. Records are listed without id, ts, author, note and data.restore, which are the tool's own (ADR-0055 3.2, 3a.4; #2571).",
   "input": {
     "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: 'checked twice'\nstatus_change_log:\n  - at: '2026-01-02T03:04:05Z'\n    to: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    verified: true  # by hand\n    verified_date: 2026-02-01\n  - title: Notebook\n    verified: false\nprovenance:\n  by: ana\n  agent_confidence: 0.8\nsteps:\n  - id: s1\n    text: Measure\n    done: true\nsummary: kept here\n---\nThe river rose.\n",
     "declared": [
@@ -29,13 +29,10 @@
         "target": "entry",
         "data": {
           "source_key": "status_change_log",
-          "shape": "value",
-          "value": [
-            {
-              "at": "2026-01-02T03:04:05Z",
-              "to": "draft"
-            }
-          ]
+          "value": {
+            "at": "2026-01-02T03:04:05Z",
+            "to": "draft"
+          }
         }
       },
       {

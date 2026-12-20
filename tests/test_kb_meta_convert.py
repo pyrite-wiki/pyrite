@@ -178,9 +178,12 @@ def test_move_takes_the_declared_meta_out_of_the_file_as_one_commit(kb_world):
     by_key = {r["data"]["source_key"]: r for r in records if "source_ref" not in r}
     assert by_key["review_note"]["data"]["value"] == "checked twice"
     assert by_key["review_note"]["data"]["shape"] == "value"
-    assert by_key["status_change_log"]["data"]["value"] == [
-        {"at": "2026-01-02T03:04:05Z", "to": "draft"}
-    ]
+    # A list is one record per item, with no shape (ADR-0055 3.2, ruling 1).
+    assert by_key["status_change_log"]["data"]["value"] == {
+        "at": "2026-01-02T03:04:05Z",
+        "to": "draft",
+    }
+    assert "shape" not in by_key["status_change_log"]["data"]
     sources = [r for r in records if r.get("source_ref")]
     assert [(r["source_ref"], r["data"]["verified"]) for r in sources] == [
         ("https://example.org/report", True),
@@ -204,6 +207,69 @@ def test_after_a_move_a_read_gives_the_moved_values(kb_world):
     assert fields["provenance"] == {"agent_confidence": 0.8}
     assert fields["steps"] == [{"done": True}]
     assert meta["stale"] == [] and meta["orphaned"] == [] and meta["both"] == []
+
+
+TASK_KB = """name: kb
+types:
+  task:
+    meta_fields:
+      - status_change_log
+      - evidence
+      - agent_context
+"""
+
+TASK_ENTRY = """---
+id: river-survey
+type: task
+title: Survey the river
+status: done
+status_change_log:
+  - from: todo
+    to: in_progress
+    at: '2026-01-02T03:04:05Z'
+  - from: in_progress  # picked up
+    to: done
+    at: '2026-01-03T03:04:05Z'
+evidence: []
+agent_context:
+  model: m-1
+---
+Done.
+"""
+
+
+def test_a_list_field_moves_one_record_per_item_and_inlines_in_order(kb_world):
+    """Ruling 1 (2026-12-20) and S-4: a task's status_change_log is written
+    one work_log record per transition, the shape ADR-0055 3.2 and decision 10
+    give it and #2570 appends, never one record holding the list. A value
+    that is not a list keeps `shape: "value"`. An empty list has no items and
+    stays in the file, `kept`. Inline restores the transitions in order, byte
+    for byte."""
+    world, kb = kb_world(kb_yaml=TASK_KB, entry=TASK_ENTRY)
+    result, data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    assert [(k["field"], k["reason"]) for k in data["kept"]] == [("evidence", "empty_list")]
+    log = [r for r in _ledger(kb) if r["data"]["source_key"] == "status_change_log"]
+    assert [r["data"]["value"] for r in log] == [
+        {"from": "todo", "to": "in_progress", "at": "2026-01-02T03:04:05Z"},
+        {"from": "in_progress", "to": "done", "at": "2026-01-03T03:04:05Z"},
+    ]
+    assert all(r["kind"] == "work_log" and r["target"] == "entry" for r in log)
+    assert all("shape" not in r["data"] and "value_hash" not in r for r in log)
+    (context,) = [r for r in _ledger(kb) if r["data"]["source_key"] == "agent_context"]
+    assert context["data"]["shape"] == "value"
+    assert context["data"]["value"] == {"model": "m-1"}
+    fm = _frontmatter(kb)
+    assert "status_change_log" not in fm and "agent_context" not in fm
+    assert fm["evidence"] == []
+    meta = _read_meta(world)
+    assert [t["to"] for t in meta["fields"]["status_change_log"]] == ["in_progress", "done"]
+    result, data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    assert data["stale"] == [] and data["skipped"] == []
+    assert (kb / "river-survey.md").read_text() == TASK_ENTRY
+    marker = _ledger(kb)[-1]
+    assert marker["data"]["inlined"] == [r["id"] for r in _ledger(kb)[:-1]]
 
 
 def test_a_timestamp_stays_in_the_file_and_is_reported_kept(kb_world):

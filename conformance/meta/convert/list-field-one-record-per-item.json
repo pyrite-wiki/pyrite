@@ -1,0 +1,54 @@
+{
+  "description": "A list field declared whole is written one work_log record per item, in order, each item in data.value with no data.shape: status_change_log (on a task) gets one record per transition (ADR-0055 3.2 and recorded decision 10, the maintainer's ruling 1 of 2026-12-20). A value that is not a list (agent_context) is one record with data.shape \"value\". An empty list has no items to record and stays in the file, reported under kept as empty_list. Records are listed without id, ts, author, note and data.restore (#2571).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus_change_log:\n  - from: todo\n    to: in_progress\n  - from: in_progress  # picked up\n    to: done\nevidence: []\nagent_context:\n  model: m-1\n---\nDone.\n",
+    "declared": [
+      "status_change_log",
+      "evidence",
+      "agent_context"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nevidence: []\n---\nDone.\n",
+    "records": [
+      {
+        "kind": "work_log",
+        "target": "entry",
+        "data": {
+          "source_key": "status_change_log",
+          "value": {
+            "from": "todo",
+            "to": "in_progress"
+          }
+        }
+      },
+      {
+        "kind": "work_log",
+        "target": "entry",
+        "data": {
+          "source_key": "status_change_log",
+          "value": {
+            "from": "in_progress",
+            "to": "done"
+          }
+        }
+      },
+      {
+        "kind": "work_log",
+        "target": "entry",
+        "data": {
+          "source_key": "agent_context",
+          "shape": "value",
+          "value": {
+            "model": "m-1"
+          }
+        }
+      }
+    ],
+    "skipped": [],
+    "kept": [
+      "evidence"
+    ]
+  }
+}
