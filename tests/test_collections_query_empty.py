@@ -74,3 +74,20 @@ def test_empty_query_csv_and_markdown_do_not_crash(query_world):
     for fmt in ("csv", "markdown"):
         out = _run(query_world, "type:nosuch", "-k", KB, "--format", fmt)
         assert "No entries matched the query." not in out
+
+
+def test_date_to_query_excludes_undated_entries(cli_world):
+    """`date_to:` never matches an entry with no date (#2456)."""
+    world = cli_world()
+    world.add_entry(
+        KB,
+        '---\nid: dated-a\ntype: event\ntitle: Dated A\ndate: "2025-01-10"\n---\nBody.\n',
+    )
+    world.add_entry(
+        KB,
+        '---\nid: dated-b\ntype: event\ntitle: Dated B\ndate: "2025-03-20"\n---\nBody.\n',
+    )
+    world.add_entry(KB, "---\nid: undated\ntype: note\ntitle: Undated\n---\nBody.\n")
+    payload = json.loads(_run(world, "date_to:2025-02-15", "-k", KB, "--format", "json"))
+    assert payload["total"] == 1
+    assert [entry["id"] for entry in payload["entries"]] == ["dated-a"]
