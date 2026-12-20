@@ -2,11 +2,6 @@
   "fixture": "typed",
   "declarations": [
     {
-      "scope": "types.person",
-      "declaration": "defaults",
-      "expected": "accepted"
-    },
-    {
       "scope": "types.source_note",
       "declaration": "sources[].verified",
       "expected": "accepted"
@@ -25,15 +20,6 @@
       "scope": "types.source_note",
       "declaration": "provenance.agent_confidence",
       "expected": "accepted"
-    },
-    {
-      "scope": "types.task",
-      "declaration": "defaults",
-      "expected": "accepted"
     }
-  ],
-  "defaults_types": [
-    "person",
-    "task"
   ]
 }

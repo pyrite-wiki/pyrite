@@ -140,8 +140,7 @@ def test_a_reader_that_does_not_know_meta_fields_reads_the_typed_fixture_the_sam
         if label == "undeclared":
             text = (kb / "kb.yaml").read_text()
             head, _, _ = text.partition("    meta_fields:\n")
-            # A person also takes `defaults` (the `defaults:<type>` cases).
-            (kb / "kb.yaml").write_text(head.replace("    meta_fields: defaults\n", ""))
+            (kb / "kb.yaml").write_text(head)
             assert "meta_fields" not in (kb / "kb.yaml").read_text()
         env = {**_pyrite_env(), "CONFORMANCE_SCRATCH": str(kb.parent)}
         proc = _run([*adapter, "read", str(kb), "notes/river-survey.md"], env=env)
@@ -301,8 +300,8 @@ def test_a_tool_whose_defaults_expand_to_other_fields_fails_each_type_it_expands
     )
     assert wider.returncode == 1
     assert _case_lines(wider.stdout, "FAIL") == {
-        "typed/defaults:person",
-        "typed/defaults:task",
+        "defaults/defaults:person",
+        "defaults/defaults:task",
     }
     assert "revision_log" in wider.stdout
 
@@ -604,7 +603,7 @@ def test_the_runner_refuses_declarations_as_adr_0055_does(declaration, expected)
 def test_every_fixture_has_both_manifests_and_every_manifest_a_fixture():
     fixtures = {p.name for p in (SUITE / "fixtures").iterdir() if p.is_dir()}
     expected = {p.name for p in (SUITE / "expected").iterdir() if p.is_dir()}
-    assert fixtures == expected == {"hand-written", "typed"}
+    assert fixtures == expected == {"defaults", "hand-written", "typed"}
     for name in fixtures:
         assert {p.name for p in (SUITE / "expected" / name).iterdir()} == {
             "read.json",

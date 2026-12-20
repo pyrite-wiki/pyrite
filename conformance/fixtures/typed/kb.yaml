@@ -6,7 +6,6 @@ types:
     fields:
       role:
         type: text
-    meta_fields: defaults
   source_note:
     description: A note that cites sources and makes claims.
     fields:
@@ -17,6 +16,3 @@ types:
       - sources[].verified_date
       - claims[].outcome
       - provenance.agent_confidence
-  task:
-    description: A task, which has defaults of its own (no entry here).
-    meta_fields: defaults
