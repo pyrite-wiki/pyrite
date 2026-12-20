@@ -1263,9 +1263,9 @@ class QAService:
 
         for target in dict.fromkeys(asset_embeds(entry.body or "")):
             path = Path(target)
-            folder = file_path.parent.relative_to(files.root)
-            candidates = dict.fromkeys((folder / path, path))
             try:
+                folder = file_path.parent.relative_to(files.root)
+                candidates = dict.fromkeys((folder / path, path))
                 windows = PureWindowsPath(target)
                 if windows.anchor or ".." in windows.parts:
                     raise KBFileOutsideRootError()

@@ -3714,6 +3714,10 @@ decide. One failed entry does not
 stop the rest. With `--dry-run`, `fixed` lists what would be attempted and
 `failed` is empty.
 
+**Asset embeds.** `qa validate` reports `missing_asset` when it cannot
+find or check a file and `asset_outside_kb` for a path rejected by the KB boundary
+check (both severity `warning`, field `links`).
+
 **Schema issues name their rule.** A `schema_violation` issue in `qa validate`
 (and in the `issues` a `qa fix` reads), an error or a warning alike, carries
 `schema_rule`: the rule the schema or a plugin validator broke (`required`,

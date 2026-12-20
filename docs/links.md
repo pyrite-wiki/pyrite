@@ -48,6 +48,10 @@ An embed with a file extension other than `.md`, such as `![[diagram.png]]`
 or `![[assets/diagram.png]]`, refers to an asset. It creates no entry link
 and never counts toward `broken_links`. Entry transclusions such as
 `![[some-entry]]` and `![[some-entry#heading]]` still work as before.
+The suffix rule also treats `![[release-0.27]]` as an asset even if
+`release-0.27` is an entry ID.
+In `![[otherkb:diagram.png]]`, QA looks for the literal filename
+`otherkb:diagram.png` in the current KB.
 
 `pyrite qa validate` looks for the file in the entry's folder first, then
 at the KB root. For example, in `notes/intro.md`, `![[diagram.png]]` searches
@@ -65,7 +69,7 @@ replaces a directory during resolution or between the check and the test, QA
 can still probe a file outside the KB.
 
 If you indexed the entries with an older version, run
-`pyrite index build --force -k test-kb` once to remove old asset link rows.
+`pyrite index build --force -k <kb-name>` once to remove old asset link rows.
 
 ## Markdown links to entry files
 
