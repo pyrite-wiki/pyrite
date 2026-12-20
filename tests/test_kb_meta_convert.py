@@ -916,3 +916,105 @@ def test_ignored_paths_asks_real_git_for_every_kind_of_name(tmp_path):
         " leading.tmp",
     ]
     assert GitService.ignored_paths(kb, ["a.md"]) == []
+
+
+#: #2640's conservative `meta_fields: defaults` list (conformance/meta-lists.json
+#: "defaults" at a3620c1e, open when this was written): every type's, and the
+#: task extras. Written by hand, so move and #2640 cannot drift apart.
+DEFAULTS_EVERY_TYPE = ["created_at", "updated_at", "reviews", "qa_assessments"]
+DEFAULTS_TASK_EXTRAS = ["status_change_log", "agent_context", "evidence", "checkpoints"]
+
+DEFAULTS_NOTE = """---
+id: river-survey
+type: source_note
+title: River survey
+created_at: 2026-01-02T03:04:05Z
+updated_at: 2026-01-03T03:04:05Z
+reviews:
+  - by: ana
+    verdict: ok
+qa_assessments:
+  - score: 3
+revision_log:
+  - at: '2026-01-02'
+    what: first draft
+status_change_log:
+  - to: draft
+sources:
+  - url: https://example.org/report
+    verified: true
+    verified_date: 2026-02-01
+provenance:
+  by: ana
+  agent_confidence: 0.8
+summary: kept here
+---
+The river rose.
+"""
+
+DEFAULTS_TASK = """---
+id: survey-task
+type: task
+title: Survey the river
+status: done
+created_at: 2026-01-02T03:04:05Z
+status_change_log:
+  - from: todo
+    to: done
+agent_context:
+  model: m-1
+evidence:
+  - river-survey
+checkpoints:
+  - at: '2026-01-02'
+    note: halfway
+reviews:
+  - by: bo
+    verdict: ok
+revision_log:
+  - at: '2026-01-02'
+sources:
+  - url: https://example.org/report
+    verified: true
+---
+Done.
+"""
+
+
+def test_move_under_meta_fields_defaults_moves_exactly_the_conservative_list(kb_world):
+    """S-3: with `meta_fields: defaults`, move moves exactly #2640's list:
+    `reviews` and `qa_assessments` on every type, and on a task also
+    `status_change_log`, `agent_context`, `evidence` and `checkpoints`;
+    `created_at` and `updated_at` are declared but stay (decision 14). No
+    split sub-key (`sources[].verified`), no `revision_log`, and not a task
+    extra on another type, moves."""
+    from pyrite.schema.meta_fields import merged_defaults
+
+    # The reader's own expansion is #2640's list (until #2640 merges and
+    # publishes it in conformance/meta-lists.json, this is the check).
+    assert merged_defaults(None, "source_note") == sorted(DEFAULTS_EVERY_TYPE)
+    assert merged_defaults(None, "task") == sorted(DEFAULTS_EVERY_TYPE + DEFAULTS_TASK_EXTRAS)
+
+    world, kb = kb_world(kb_yaml="name: kb\nmeta_fields: defaults\n", entry=DEFAULTS_NOTE)
+    (kb / "survey-task.md").write_text(DEFAULTS_TASK)
+    _git(kb, "add", "survey-task.md")
+    _git(kb, "commit", "-qm", "task")
+    result, data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    moved = {e["id"]: sorted(e["fields"]) for e in data["entries"]}
+    assert moved == {
+        "river-survey": ["qa_assessments", "reviews"],
+        "survey-task": ["agent_context", "checkpoints", "evidence", "reviews", "status_change_log"],
+    }
+    kept = sorted((k["id"], k["field"], k["reason"]) for k in data["kept"])
+    assert kept == [
+        ("river-survey", "created_at", "timestamp"),
+        ("river-survey", "updated_at", "timestamp"),
+        ("survey-task", "created_at", "timestamp"),
+    ]
+    assert data["skipped"] == []
+    note = _frontmatter(kb)
+    assert note["revision_log"] and note["status_change_log"] == [{"to": "draft"}]
+    assert note["sources"][0]["verified"] is True
+    assert note["provenance"] == {"by": "ana", "agent_confidence": 0.8}
+    assert "reviews" not in note and "qa_assessments" not in note
