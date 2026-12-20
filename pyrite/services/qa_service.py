@@ -2949,11 +2949,7 @@ def _validation_fields(
         # The file did not load: only the index's reading is left, and that is
         # already an int, so this rule has nothing to report.
         indexed_version = meta_dict.get("_schema_version", 0)
-        schema_version = (
-            indexed_version
-            if isinstance(indexed_version, int) and not isinstance(indexed_version, bool)
-            else 0
-        )
+        schema_version = indexed_version if schema_version_problem(indexed_version) is None else 0
     else:
         # The index coerces the value ("2" -> 2, "abc" -> 0), so the check reads
         # the file's own frontmatter, as `schema migrate` does.
