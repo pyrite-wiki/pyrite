@@ -395,6 +395,48 @@ def test_pin_compares_the_actual_reads_even_for_an_entry_it_did_not_write(tmp_pa
     assert "Mixed-Case.md:id" in proc.stdout and "welcome.md:links" in proc.stdout
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "drop-field",
+        "omit-defaults",
+        pytest.param(
+            "equivalent",
+            marks=pytest.mark.control(reason="order and repeats do not change a set of names"),
+        ),
+    ],
+)
+def test_pin_compares_defaults_as_sets_per_type(tmp_path, change):
+    """Only the declarations response after pin differs, and only in its defaults."""
+    copy = _suite_copy(tmp_path)
+    real = SUITE / "adapters" / "stub"
+    (copy / "adapters" / "stub").write_text(
+        "import json, os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        f"out = subprocess.check_output([sys.executable, '-I', '-S', {str(real)!r}, "
+        "*sys.argv[1:]], timeout=30)\n"
+        "answer = json.loads(out)\n"
+        "pinned = Path(os.environ['CONFORMANCE_SCRATCH']) / 'pinned'\n"
+        "if sys.argv[1] == 'pin': pinned.touch()\n"
+        "if sys.argv[1] == 'declarations' and pinned.exists():\n"
+        f"    change = {change!r}\n"
+        "    names = answer['defaults']['person']\n"
+        "    if change == 'drop-field': names.remove('reviews')\n"
+        "    if change == 'omit-defaults': del answer['defaults']\n"
+        "    if change == 'equivalent': names[:] = [*reversed(names), 'reviews']\n"
+        "print(json.dumps(answer))\n",
+        encoding="utf-8",
+    )
+    proc = _stub_run(copy, "--fixture", "defaults", "--no-known-gaps", "-v", level="L0+")
+    if change == "equivalent":
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "defaults/pin/reads" in _case_lines(proc.stdout, "PASS")
+    else:
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert _case_lines(proc.stdout, "FAIL") == {"defaults/pin/reads"}, proc.stdout
+        assert "pin changed reads: ['defaults']" in proc.stdout
+
+
 @pytest.mark.parametrize("script", ["run.py", "adapters/stub"])
 def test_the_suite_imports_only_the_standard_library(script):
     tree = ast.parse((SUITE / script).read_text(encoding="utf-8"))

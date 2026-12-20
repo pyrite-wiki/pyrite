@@ -703,15 +703,31 @@ def _pin_line_problem(original: bytes, data: bytes, entry_id) -> str | None:
     return f"expected only one last id line with the reader's value {entry_id!r}"
 
 
+def _pin_defaults(answer: dict) -> dict[str, set[str]] | None:
+    """Compare each type's names as a set, keeping an omitted answer distinct."""
+    if "defaults" not in answer:
+        return None
+    defaults = answer["defaults"]
+    if not isinstance(defaults, dict):
+        raise AdapterError("declarations must return defaults as an object")
+    by_type = {}
+    for entry_type, names in defaults.items():
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise AdapterError(f"defaults for {entry_type} must be a list of strings")
+        by_type[entry_type] = set(names)
+    return by_type
+
+
 def _pin_reads(adapter, kb, paths, env):
     listing, reads = _read_all(adapter, kb, paths, env)
     listed = listing.get("paths")
     if not isinstance(listed, list) or not all(isinstance(p, str) for p in listed):
         raise AdapterError("list must return a list of paths")
-    decls = call_adapter(adapter, ["declarations", str(kb)], env).get("declarations")
+    answer = call_adapter(adapter, ["declarations", str(kb)], env)
+    decls = answer.get("declarations")
     if not isinstance(decls, list):
         raise AdapterError("declarations must return a list of declarations")
-    return set(listed), reads, sorted(map(_canonical, decls))
+    return set(listed), reads, sorted(map(_canonical, decls)), _pin_defaults(answer)
 
 
 def run_pin(name, root, adapter, entries, scratch, env) -> list[tuple[str, str | None]]:
@@ -744,10 +760,10 @@ def run_pin(name, root, adapter, entries, scratch, env) -> list[tuple[str, str |
 
     paths = sorted(entries.keys() | refusals.keys())
     try:
-        listed, reads, decls = _pin_reads(adapter, kb, paths, env)
+        listed, reads, decls, defaults = _pin_reads(adapter, kb, paths, env)
         refused = call_adapter(adapter, ["pin", str(kb)], env)
         after = _files(kb)
-        new_listing, rereads, new_decls = _pin_reads(adapter, kb, paths, env)
+        new_listing, rereads, new_decls, new_defaults = _pin_reads(adapter, kb, paths, env)
     except (AdapterError, OSError, ValueError) as exc:
         return [(f"{prefix}/adapter", str(exc))]
 
@@ -767,6 +783,8 @@ def run_pin(name, root, adapter, entries, scratch, env) -> list[tuple[str, str |
         differ.append(f"list: {sorted(listed ^ new_listing)}")
     if decls != new_decls:
         differ.append("declarations")
+    if defaults != new_defaults:
+        differ.append("defaults")
     for rel in paths:
         old, new = reads[rel], rereads[rel]
         if "_adapter_error" in old or "_adapter_error" in new:
