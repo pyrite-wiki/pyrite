@@ -177,7 +177,15 @@ predecessor's records.
 - **Inlined.** A record named in `data.inlined` by a later `work_log` record
   with `verdict: "inlined"` was written back into the file by `pyrite kb meta
   inline`: it is history (`inlined_by` names the inline record), gives no
-  value and attaches to nothing.
+  value and attaches to nothing. An entry `{"id": <record>, "keys": [...]}`
+  names only the sub-keys written back: those are neither given nor
+  overridden, the record's others still read, and once every one is named
+  (two inline records add up) the record is history.
+- **Superseded.** A record named by a later record's `supersedes` is a
+  corrected record (3.2): history (`superseded_by`), gives no value, never
+  stale.
+- **The file wins over a whole field too.** A whole-field record whose field
+  the file carries is history with `overridden`, the field under `both`.
 
 The vectors are `conformance/meta/parse/` and `conformance/meta/rebuild/`.
 Pyrite returns the result under `kb_meta` on every single-entry read
@@ -237,26 +245,46 @@ pyrite kb meta inline -k my-kb
   refused, naming `meta_fields: defaults`. `--type` and `--field` narrow a
   run.
 - **What stays in the file**, reported with its reason: `created_at` and
-  `updated_at` (kept, ADR-0055 decision 14); an item with no key (`no_key`;
+  `updated_at` (kept, ADR-0055 decision 14); a value the file writes as
+  null (kept, `explicit_null`: the file's own statement, never moved as a
+  value); an item with no key (`no_key`;
   give it a `url`, `title` or `id:`); two items equal in key and hash
-  (`duplicate`); a value the ledger already gives (`both`); a value with no
+  (`duplicate`); a value the ledger already gives otherwise (`both`; a value
+  it gives equal only leaves the file, with no new record); a value with no
   canonical JSON (`unhashable`); a value written under another spelling,
   `metadata.<field>` or an alias (`spelled_otherwise`); every key of a mapping
   (`empties_mapping`).
 - **The records.** A field declared whole becomes one `work_log` record about
   the entry, `data.shape: "value"`. An item's moved sub-keys become one
   `verification` record keyed as above, with the item's hash as the file now
-  holds it. A mapping's become one record with the mapping's hash.
+  holds it. A mapping's become one record with the mapping's hash. On a
+  field with no closed split list that hash covers every key, so a later
+  move of another sub-key changes it: that move first appends each record
+  that still gives the item's values again under the new hash, its
+  `supersedes` naming the old one (which then reads as history), so no
+  earlier move goes stale.
 - **`inline`** writes back only what a read gives as current. Stale and
   orphaned records stay in the ledger and are reported. A sub-key the file
   carries, an explicit null included, is kept (the file wins) and reported
   under `both`. One `work_log` record with `verdict: "inlined"` then names
   the records written back, so they read as history and the next `move`
-  starts clean.
+  starts clean. When `--field` writes back only some of a record's
+  sub-keys, the inline record names those (`{"id", "keys"}`) and the
+  record's other sub-keys still read; on a field with no closed split list
+  the records still giving the item's values are restated under its new
+  hash, as `move` does.
 - **One commit per run.** A run refuses, naming them, when a file it would
   rewrite (an entry or a ledger) has uncommitted changes, then commits
-  exactly the files it wrote. `--no-commit` writes them and leaves the commit
-  to you; outside git it is required.
+  exactly the files it wrote. A ledger git ignores (the `.gitignore` line
+  above) is written and left out of the commit, and named under
+  `not_committed`. What would refuse the commit (a merge or rebase in
+  progress, a path git cannot commit) refuses the run before it writes.
+  `--no-commit` writes them and leaves the commit to you; outside git it is
+  required.
+- **A run that stops partway** (a full disk, a file edited after the plan)
+  names every file it wrote. Commit them and run the same command again: it
+  finishes what is left. Or restore them with git to undo (a ledger git
+  ignores cannot be restored this way, but the re-run still finishes).
 - **Round trip.** `move` then `inline`, with no edit between, gives the entry
   files back byte for byte (comments and quoting included). The exceptions:
   the ledgers keep the records (history now) and the inline record, which is

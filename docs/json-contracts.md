@@ -2880,9 +2880,14 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   quote; or a record that makes up a whole field). A record written back by
   `pyrite kb meta inline` is `history` with `inlined_by` (the id of the
   `work_log` record with `verdict: "inlined"` that names it), and gives no
-  value. An item or mapping record that gives a sub-key the file also
-  carries is `history` with `overridden` (those paths, also under `both`):
-  it reads as history, never current, while its other sub-keys still attach.
+  value; one whose sub-keys `inline --field` wrote back only in part still
+  gives the others, and is `history` once every one is back. A record a
+  later record's `supersedes` names is `history` with `superseded_by` (that
+  record's id), gives no value and is never stale. An item or mapping
+  record that gives a sub-key the file also carries, and a whole-field
+  record whose field the file carries, is `history` with `overridden` (those
+  paths, also under `both`): it reads as history, never current, while an
+  item record's other sub-keys still attach.
   Other item
   records that attach are not listed here: their values are under `fields`,
   and nothing in the read says which record gave a value. `stale` (key matches, hash does not), `orphaned`
@@ -2944,7 +2949,8 @@ answer, with `--dry-run` or not:
             "reason": "timestamp", "message": "..."}],
   "stale": [], "orphaned": [], "uncommitted": [],
   "files": [".kb/meta/river-survey.jsonl", "river-survey.md"],
-  "committed": {"commit": "3f2a...", "files": ["..."]}
+  "committed": {"commit": "3f2a...", "files": ["..."]},
+  "not_committed": []
 }
 ```
 
@@ -2955,12 +2961,17 @@ answer, with `--dry-run` or not:
 - `skipped`: each value left where it was, with `reason`: `no_key`,
   `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `empties_mapping`,
   `shared_by_case`, `ledger_unreadable` or `unreadable` (`field` is absent for
-  a whole entry). `kept`: the timestamps `move` leaves in place by design.
+  a whole entry). `kept`: what `move` leaves in place by design, with
+  `reason` `timestamp` (`created_at`, `updated_at`) or `explicit_null` (a
+  value the file writes as null is the file's own statement and is never
+  moved); neither counts as a failure.
   `stale` and `orphaned` (`inline` only): the records not written back, as
   `kb_meta` lists them, with the entry's `id` and `path`.
 - `files`: the KB-relative files the run writes (on a dry run, would write).
   `committed`: the run's one commit, or null (`--dry-run`, `--no-commit`, or
-  nothing to write).
+  nothing to write). `not_committed`: the files written but left out of the
+  commit because git ignores them (a KB that lists `.kb/meta/` in
+  `.gitignore`, ADR-0055 3.3); the commit holds the rest.
 - **Exit codes** ([below](#exit-codes-cli)): 0 when every selected value was
   converted, or there was nothing to convert; 3 (partial) when some were and
   some are listed under `skipped`, `stale` or `orphaned`; 1 when nothing was
@@ -2971,7 +2982,15 @@ answer, with `--dry-run` or not:
   suggestion naming `meta_fields: defaults`); a file the run would rewrite
   with uncommitted changes (`VALIDATION_FAILED`, naming them); a commit asked
   of a KB outside git (`NOT_A_GIT_REPO`, the suggestion naming
-  `--no-commit`).
+  `--no-commit`); a commit git would refuse (a merge, rebase, cherry-pick or
+  revert in progress, a path it cannot commit: `VALIDATION_FAILED`).
+- **A run that stops partway** (the disk fails, a file changed after the
+  plan read it, the commit fails) answers `INTERNAL_ERROR`, its message
+  naming every file written so far. Each was clean before the run, so either
+  commit them and run the same command again, which finishes what is left
+  (a value already in the ledger leaves the file with no new record; one
+  already back in the file is named by the inline record), or restore them
+  with git to undo.
 
 ### `body_chunk_size: 0` in a multi-entry read
 
