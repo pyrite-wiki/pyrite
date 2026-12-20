@@ -262,11 +262,12 @@ def _post_filter(entries: list[dict], query: CollectionQuery) -> list[dict]:
     if query.status:
         result = [e for e in result if _get_metadata_field(e, "status") == query.status]
 
-    # date range filters
+    # date range filters: an entry with no date never matches a bound,
+    # as in SQL, where `date <= :date_to` excludes NULL dates (#2456)
     if query.date_from:
-        result = [e for e in result if (e.get("date") or "") >= query.date_from]
+        result = [e for e in result if (d := e.get("date")) and d >= query.date_from]
     if query.date_to:
-        result = [e for e in result if (e.get("date") or "") <= query.date_to]
+        result = [e for e in result if (d := e.get("date")) and d <= query.date_to]
 
     # Arbitrary field comparisons
     if query.fields:
