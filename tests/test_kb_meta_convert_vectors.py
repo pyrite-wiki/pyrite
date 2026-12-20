@@ -16,6 +16,7 @@ import pytest
 
 from pyrite.config import KBConfig
 from pyrite.schema import meta_ledger
+from pyrite.schema.field_aliases import values_identical
 from pyrite.schema.meta_fields import meta_spec_for
 from pyrite.services import kb_meta_convert as convert
 from pyrite.storage.file_operations import values_equal
@@ -66,7 +67,10 @@ def test_each_convert_vector(name, tmp_path):
     before = len(_ledger(kb))
     report = convert.execute(convert.plan_move(config), dry_run=False, commit=False)
     assert (kb / "river-survey.md").read_text() == want["file"]
-    assert [_norm(r) for r in _ledger(kb)[before:]] == want["records"]
+    got = [_norm(r) for r in _ledger(kb)[before:]]
+    assert got == want["records"]
+    # The number kind too (ADR-0055 3.2 rule 5, #2653 N4): Python's `1 == 1.0`.
+    assert values_identical(got, want["records"])
     assert [{"field": s["field"], "reason": s["reason"]} for s in report["skipped"]] == want[
         "skipped"
     ]
@@ -92,6 +96,25 @@ def test_after_each_convert_vector_the_read_gives_what_was_moved(name, tmp_path)
             assert values_equal(_at(rebuilt["fields"], path), _at(original, path)), path
 
 
+def _number_kinds(value, path: str = "") -> dict[str, str]:
+    """Each number's kind by path, int or float (a bool is no number): what
+    `values_equal` cannot see (ADR-0055 3.2 rule 5, #2653 N4)."""
+    if isinstance(value, dict):
+        out: dict[str, str] = {}
+        for k, v in value.items():
+            out |= _number_kinds(v, f"{path}.{k}")
+        return out
+    if isinstance(value, list):
+        out = {}
+        for i, v in enumerate(value):
+            out |= _number_kinds(v, f"{path}[{i}]")
+        return out
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return {}
+    # The round-trip loader's ScalarFloat is a float: the kind, not the class.
+    return {path: "float" if isinstance(value, float) else "int"}
+
+
 def _at(value, path: str):
     for part in path.replace("[", ".[").split("."):
         value = value[int(part[1:-1])] if part.startswith("[") else value[part]
@@ -108,6 +131,7 @@ def test_each_inline_vector(name, tmp_path):
     assert text == want["file"]
     fields, body = load_frontmatter(text)
     assert values_equal(fields, want["frontmatter"])
+    assert _number_kinds(fields) == _number_kinds(want["frontmatter"])
     assert body == load_frontmatter(given["entry"])[1]
     records = _ledger(kb)
     marker = records[-1] if records[-1]["id"] not in given["ledger"] else None

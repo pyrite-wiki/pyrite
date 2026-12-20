@@ -1074,6 +1074,7 @@ def test_n4_move_keeps_the_yaml_number_kind_in_data_value(kb_world):
     assert type(values["provenance"]["agent_confidence"]) is float
 
 
+@pytest.mark.control(reason="N4 leaves value_hash as it was: this passes before and after")
 def test_n4_value_hash_is_unchanged_by_the_number_kind(kb_world):
     """N4: value_hash stays JCS, so the mapping's hash is the one a `1`
     would give: the kind lives in data, never in the hash."""
@@ -1085,7 +1086,15 @@ def test_n4_value_hash_is_unchanged_by_the_number_kind(kb_world):
     assert record["value_hash"] == value_hash("provenance", {"by": "ana"})
 
 
-@pytest.mark.parametrize("keep_hint", [True, False])
+@pytest.mark.parametrize(
+    "keep_hint",
+    [
+        pytest.param(
+            True, marks=pytest.mark.control(reason="data.restore gave the bytes back before N4")
+        ),
+        False,
+    ],
+)
 def test_n4_move_then_inline_gives_back_each_number_kind(kb_world, keep_hint):
     """N4's round trip: int, float and a numeric-looking string come back as
     the same YAML value, type included (ADR-0051's `values_identical`), with

@@ -64,6 +64,10 @@ types:
   (`schema_meta_fields`) and is ignored everywhere else. A writer name
   (`checkpoints`, `reviews`, `qa_assessments`) that the type also declares as
   a field of its own is refused as ambiguous.
+- **A writer name never matches a frontmatter key** (ADR-0055 3.2, rule 7).
+  It means only "this writer's output is records". A file's own `reviews:`
+  key on an opted-in type is content: `move` leaves it, a bounded read shows
+  it, and a rebuild never takes it as meta.
 
 **One home per field per entry.** Declaring a field meta moves nothing: a
 value the file carries is the value, in any spelling Pyrite reads as that
@@ -151,6 +155,11 @@ The vectors are `conformance/meta/filename/`.
   with `data.shape: "value"`: `data.value` is the field's whole value,
   replacing what earlier lines rebuilt. A writer never puts a list under
   `shape: "value"`.
+- **A value in `data` keeps its YAML number kind** (ADR-0055 3.2, rule 5): a
+  float is written with a fraction or an exponent (`1.0`), an integer without
+  one (`2`), and a numeric-looking string stays a string (`"1.0"`). The record
+  is plain JSON, not JCS; only `value_hash` is JCS, so `1` and `1.0` hash
+  alike.
 - **A reader ignores every `data` key it does not know.** `data.restore`
   (optional) is `pyrite kb meta move`'s note of the exact lines it took out
   of the file and the key they stood before, so `inline` can put them back
@@ -265,8 +274,13 @@ pyrite kb meta inline -k my-kb
   (`duplicate`); a value the ledger already gives otherwise (`both`; a value
   it gives equal only leaves the file, with no new record); a value with no
   canonical JSON (`unhashable`); a value written under another spelling,
-  `metadata.<field>` or an alias (`spelled_otherwise`); every key of a mapping
-  (`empties_mapping`).
+  `metadata.<field>` or an alias (`spelled_otherwise`); a field the file
+  spells twice, at its own name and under `metadata:` (`spelled_twice`:
+  neither spelling moves, the file's other fields do; `pyrite qa fix
+  --fix-rule field_spelled_twice` merges an equal pair, a pair that disagrees
+  is a hand fix); every key of a mapping (`empties_mapping`). A writer name
+  (`reviews`) is never a file key, so a `reviews:` the file carries stays
+  without a report.
 - **The records.** A field declared whole becomes `work_log` records about
   the entry: one per item of a list, in order (a task's `status_change_log`
   gets one per transition), or one record with `data.shape: "value"` for a

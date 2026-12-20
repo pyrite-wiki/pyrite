@@ -2965,7 +2965,9 @@ answer, with `--dry-run` or not:
   `entries[].records`: under `move`, the ids appended (on a dry run, how many
   would be); under `inline`, `records_inlined`, the ids written back.
 - `skipped`: each value left where it was, with `reason`: `no_key`,
-  `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `empties_mapping`,
+  `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `spelled_twice`
+  (a declared field the file spells twice; the row adds `spellings` and a
+  `suggestion` naming `pyrite qa fix`), `empties_mapping`,
   `shared_by_case`, `ledger_unreadable` or `unreadable` (`field` is absent for
   a whole entry). `kept`: what `move` leaves in place by design, with
   `reason` `timestamp` (`created_at`, `updated_at`), `explicit_null` (a

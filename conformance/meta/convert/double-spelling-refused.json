@@ -1,0 +1,21 @@
+{
+  "description": "A declared field the file spells twice, at its own name and under metadata:, is ADR-0051's double spelling (ADR-0055 3.2, rule 6; #2653 N5). Neither spelling moves, no record is written, the file is byte-identical, and the field is skipped as spelled_twice (the way out is qa fix, rule field_spelled_twice).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: new\nmetadata:\n  review_note: old\nsummary: kept here\n---\nThe river rose.\n",
+    "declared": [
+      "review_note"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: new\nmetadata:\n  review_note: old\nsummary: kept here\n---\nThe river rose.\n",
+    "records": [],
+    "skipped": [
+      {
+        "field": "review_note",
+        "reason": "spelled_twice"
+      }
+    ],
+    "kept": []
+  }
+}

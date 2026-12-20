@@ -1,0 +1,21 @@
+{
+  "description": "A declared field written only under metadata: is skipped as spelled_otherwise: move moves only a key written under its own name, because inline writes at that name (ADR-0055 3.2, rule 6; #2653 N5). The file is byte-identical.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nmetadata:\n  review_note: old\nsummary: kept here\n---\nThe river rose.\n",
+    "declared": [
+      "review_note"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nmetadata:\n  review_note: old\nsummary: kept here\n---\nThe river rose.\n",
+    "records": [],
+    "skipped": [
+      {
+        "field": "review_note",
+        "reason": "spelled_otherwise"
+      }
+    ],
+    "kept": []
+  }
+}

@@ -102,7 +102,11 @@ inlined records"), on the maintainer's four rulings for #2571 (PR #2628):
 `data.value` is the whole-field shape and a list is written one record per
 item; the inlined record takes plain ids; readers ignore unknown `data` keys
 (`data.restore` is a writer's hint); a superseded record is history. No
-Pyrite release had written these records.
+Pyrite release had written these records. The same section then took the
+maintainer's three rulings on #2653 (rules 5 to 7): a record's `data` keeps
+the YAML number kind (`value_hash` unchanged); `move` leaves a field spelled
+twice alone and reports `spelled_twice`; a writer name never matches a
+frontmatter key.
 
 ## Context
 
@@ -418,8 +422,9 @@ by name.
      record whose `supersedes` names the old one. A line that does not parse
      is skipped and reported, never repaired.
    - **Whole-field records, corrections and inlined records** (amended
-     2026-12-20, the maintainer's rulings on #2571). Four rules, each with
-     vectors under `rebuild/`, `convert/` and `inline/` (8.7):
+     2026-12-20, the maintainer's rulings on #2571, rules 1 to 4, and on
+     #2653, rules 5 to 7). Seven rules, each with vectors under `rebuild/`,
+     `convert/` and `inline/` (8.7):
      1. **Whole-field records.** A record that makes up a whole field holds
         its value in `data.value`, never in `data` itself. A **list** field is
         written one record per item, in order: each record's `data.value` is
@@ -461,6 +466,38 @@ by name.
         mapping, is not restated and reads as stale after such a change: a
         writer of those records (#2570, #2591) restates them under the same
         rule if it changes an item's hash.
+     5. **A value keeps its number kind** (#2653, N4). The values a record
+        holds in `data` (`data.value`, and a moved sub-key's value) keep the
+        YAML number kind of the value they came from: a writer writes a float
+        as a JSON number with a fraction or an exponent (`1.0`, `2935308.0`)
+        and an integer without one (`2`), and a reader maps them back, so a
+        conversion and its way back give an int as an int and a float as a
+        float (ADR-0051: `1` and `1.0` are two values). A numeric-looking
+        string stays a string (`'1.0'` is written `"1.0"`). The record is
+        not JCS: only `value_hash` is, unchanged, so `1` and `1.0` still hash
+        alike (recorded decision 23, `hash/float-one`). What has no canonical
+        JSON (`.inf`, `.nan`, an integer outside ±(2^53 − 1)) is refused in
+        `data` as in the hash. A YAML core reader keeps no trailing zeros
+        (`2935308.00` reads as `2935308.0`); only a byte hint such as
+        `data.restore` (rule 3) gives them back.
+     6. **A field spelled twice is not converted** (#2653, N5). A declared
+        field a file spells twice, at its own name and as `metadata.<field>`
+        (or an alias), is ADR-0051's double spelling, and a conversion is a
+        write to it. `move` leaves that field on that entry alone: neither
+        spelling moves, no record is written for it, and it is reported as
+        skipped with reason `spelled_twice`, naming the file and the field,
+        and pointing to `qa fix` (rule `field_spelled_twice`), which merges
+        an equal pair; a pair that disagrees is a hand fix. The file's other
+        fields still move. A field spelled only as `metadata.<field>` stays
+        skipped as `spelled_otherwise`. A reader is unchanged.
+     7. **A writer name never matches a frontmatter key** (#2653, N6). In a
+        declaration, `checkpoints`, `reviews` and `qa_assessments` (3a.1)
+        mean only "this writer's output is records": they never select a file
+        key for `move`, a bounded read or a rebuild. A file key of that name
+        on an opted-in type is content, read as any undeclared key is.
+        Pyrite keeps them in a set of their own (`MetaSpec.writers`), apart
+        from the fields declared whole. A type that declares a field of one of
+        these names still has the declaration refused as ambiguous (3a.1).
    - **Order.** A ledger's records are read in line order; "before" and
      "after" in this contract mean line order, never `ts`. A line repeated
      with the same record `id` (as a merge can leave it) is read once.
