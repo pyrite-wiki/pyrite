@@ -54,6 +54,7 @@ Exit status: 0 when no case fails, 1 when one does, 2 on a usage error.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import math
@@ -70,6 +71,7 @@ HERE = Path(__file__).resolve().parent
 LEVELS_HERE = ("L0",)
 LEVELS_LATER = {"L1": "#2580", "L2": "#2581", "L3": "#2582"}
 ADAPTER_TIMEOUT = 120  # seconds, per adapter call
+REBUILD_WORKERS = 4  # rebuild/ vectors read at once (#2652)
 READ_ASPECTS = ("id", "type", "frontmatter", "body", "links")
 #: A read's optional ``meta`` answer (ADAPTER.md): graded where the manifest
 #: has ``meta`` (and, for the ``meta-deleted`` pass, ``meta_deleted``).
@@ -522,43 +524,49 @@ def rebuild_kb(vector: dict, kb_dir: Path) -> str:
     return path
 
 
+def _rebuild_value_case(
+    name: str, vector: dict, adapter: list[str], scratch: Path, env_base: dict[str, str]
+) -> tuple[str, str | None]:
+    case = f"rebuild/{name}:meta"
+    kb_dir = scratch / "rebuild-vectors" / name / "kb"
+    try:
+        path = rebuild_kb(vector, kb_dir)
+        _copy_git(kb_dir)
+    except (KeyError, TypeError, OSError, subprocess.SubprocessError):
+        return case, "cannot build a KB from this vector"
+    env = dict(
+        env_base, CONFORMANCE_FIXTURE=f"rebuild/{name}", CONFORMANCE_SCRATCH=str(kb_dir.parent)
+    )
+    try:
+        answer = call_adapter(adapter, ["read", str(kb_dir), path], env)
+    except AdapterError as exc:
+        return case, str(exc)
+    return case, compare_meta(vector["expected"], answer.get("meta"))
+
+
 def check_rebuild_values(
     directory: Path, adapter: list[str], scratch: Path, env_base: dict[str, str]
 ) -> list[tuple[str, str | None]]:
     """``rebuild/<vector>:meta``: ask the adapter to read a KB built from each
     well-formed vector and compare its ``meta`` with the vector's ``expected``
     (ADR-0055 3a.9: every tool rebuilds the same value; the vectors are the
-    test). A vector that is not in README.md's shape is graded for shape only."""
-    results: list[tuple[str, str | None]] = []
-    for name, vector in _vector_files(directory, "rebuild", []).items():
-        if not isinstance(vector["input"], dict) or set(vector["input"]) != {
-            "entry",
-            "declared",
-            "ledger",
-        }:
-            continue
-        if set(vector["expected"]) != set(META_KEYS):
-            continue
-        case = f"rebuild/{name}:meta"
-        kb_dir = scratch / "rebuild" / name / "kb"
-        try:
-            path = rebuild_kb(vector, kb_dir)
-        except (KeyError, TypeError, OSError):
-            results.append((case, "cannot build a KB from this vector"))
-            continue
-        _copy_git(kb_dir)
-        env = dict(
-            env_base,
-            CONFORMANCE_FIXTURE=f"rebuild/{name}",
-            CONFORMANCE_SCRATCH=str(kb_dir.parent),
+    test). A vector that is not in README.md's shape is graded for shape only.
+    The vectors are independent KBs, so a few are read at once: a tool that
+    starts slowly (Pyrite's CLI indexes each KB) would otherwise take minutes."""
+    graded = {
+        name: vector
+        for name, vector in _vector_files(directory, "rebuild", []).items()
+        if set(vector["input"]) == {"entry", "declared", "ledger"}
+        and set(vector["expected"]) == set(META_KEYS)
+    }
+    workers = max(1, min(REBUILD_WORKERS, len(graded)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(
+            pool.map(
+                lambda item: _rebuild_value_case(item[0], item[1], adapter, scratch, env_base),
+                graded.items(),
+            )
         )
-        try:
-            answer = call_adapter(adapter, ["read", str(kb_dir), path], env)
-        except AdapterError as exc:
-            results.append((case, str(exc)))
-            continue
-        results.append((case, compare_meta(vector["expected"], answer.get("meta"))))
-    return results
 
 
 def call_adapter(adapter: list[str], args: list[str], env: dict[str, str]) -> dict:
