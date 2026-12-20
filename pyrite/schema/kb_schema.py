@@ -81,11 +81,20 @@ def _plugin_field_schemas() -> dict[str, dict[str, Any]]:
 
 
 def _authored_value(data: dict[str, Any], key: str, default: Any) -> Any:
-    """Keep the tag on a merge list even when its sources supply no keys (#1636)."""
+    """Keep an empty mapping if a merge list anywhere in its sources is tagged (#1636)."""
+    from ruamel.yaml.comments import merge_attrib
+
     from ..utils.yaml import has_tagged_merge_list
 
     value = data.get(key)
-    return value if value or has_tagged_merge_list(value) else default
+    if not value and isinstance(value, dict):
+        pending = [value]
+        while pending:
+            source = pending.pop()
+            if has_tagged_merge_list(source):
+                return value
+            pending.extend(getattr(source, merge_attrib, ()))
+    return value or default
 
 
 @dataclass

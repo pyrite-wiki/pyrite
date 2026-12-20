@@ -461,6 +461,49 @@ def test_an_empty_untagged_merge_is_omitted(tmp_path):
     assert "malformed" not in authored
 
 
+@pytest.mark.parametrize("field", FIELDS, ids=".".join)
+def test_a_nested_empty_tagged_merge_withholds_the_field(tmp_path, field):
+    _withheld_whole(tmp_path, field, "{<<: {<<: !note [{}]}}", "top", TAG_REASON)
+
+
+@pytest.mark.control(reason="nesting an ordinary empty merge still supplies no keys")
+@pytest.mark.parametrize("field", FIELDS, ids=".".join)
+def test_a_nested_empty_untagged_merge_is_omitted(tmp_path, field):
+    text = _kb_yaml_text(field, "{<<: {<<: [{}]}}")
+    authored = _orient(tmp_path, text)["kb_authored"]
+    assert _at(authored, field) is _ABSENT
+    assert "malformed" not in authored
+
+
+def _through_nested_aliases(tmp_path, sources):
+    return _orient(
+        tmp_path,
+        "name: k\n"
+        f"sources: &sources {sources}\n"
+        "inner: &inner {<<: *sources}\n"
+        "outer: &outer {<<: [{}, *inner]}\n"
+        "guidelines: {<<: *outer}\n"
+        "goals: {<<: *outer, own: visible}\n",
+    )["kb_authored"]
+
+
+def test_a_nested_empty_tagged_merge_through_aliases_withholds_even_own_keys(tmp_path):
+    authored = _through_nested_aliases(tmp_path, "!!seq [{}]")
+    assert "guidelines" not in authored and "goals" not in authored
+    assert authored["malformed"] == [
+        {"key": "guidelines", "reason": TAG_REASON},
+        {"key": "goals", "reason": TAG_REASON},
+    ]
+
+
+@pytest.mark.control(reason="an ordinary empty merge through aliases leaves own keys intact")
+def test_a_nested_empty_untagged_merge_through_aliases_keeps_only_own_keys(tmp_path):
+    authored = _through_nested_aliases(tmp_path, "[{}]")
+    assert "guidelines" not in authored
+    assert authored["goals"] == {"own": "visible"}
+    assert "malformed" not in authored
+
+
 #: A merge source holding a value Pyrite would withhold withholds the whole
 #: value, also when another key or an earlier source hides that value in the
 #: merged result (the author wrote it; it is listed, never dropped quietly).
