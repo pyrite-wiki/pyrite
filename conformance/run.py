@@ -25,7 +25,10 @@ L0 (read), per fixture:
   not hide a difference between the two passes.
 * ``<fixture>/declarations`` and ``<fixture>/declarations:<scope>:<path>``:
   the tool reports the declarations the manifest lists, and answers each as
-  the manifest expects.
+  the manifest expects. ``<fixture>/defaults:<type>``: for each type the
+  manifest lists in ``defaults_types``, the tool expands ``meta_fields:
+  defaults`` to exactly ``meta-lists.json``'s ``defaults`` for that type
+  (3a.1).
 
 L0+ also runs pin on a fresh copy. Only the pinned bytes against the manifest
 (:value) can be a gap. Writing the reader's own id as one last line, preserving
@@ -101,6 +104,46 @@ def load_meta_lists(path: Path) -> tuple[frozenset[str], dict[str, frozenset[str
         if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
             raise ValueError(f"{path}: split_lists.{field} must be a list of strings")
     return frozenset(never), {f: frozenset(k) for f, k in splits.items()}
+
+
+def load_defaults(path: Path) -> dict:
+    """``meta_fields: defaults`` expanded per type, from ``meta-lists.json``
+    (ADR-0055 3a.1): a function of the type name, every type's list plus the
+    type's own additions. Returns ``{"every_type": [...], "types": {t: [...]},
+    "writer_names": [...]}`` with sorted lists; :func:`expand_defaults` answers
+    for one type. A file whose ``defaults`` is malformed raises ``ValueError``."""
+    data = json.loads(path.read_text(encoding="utf-8"))["defaults"]
+    for key in ("every_type", "types", "writer_names", "sub_keys"):
+        if key not in data:
+            raise ValueError(f"{path}: defaults.{key} is missing")
+    every, types, writers = data["every_type"], data["types"], data["writer_names"]
+    named = (
+        ("every_type", every),
+        ("writer_names", writers),
+        *((f"types.{t}", k) for t, k in types.items()),
+    )
+    for name, keys in named:
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            raise ValueError(f"{path}: defaults.{name} must be a list of strings")
+    sub_keys = data["sub_keys"]
+    if not isinstance(sub_keys, dict):
+        raise ValueError(f"{path}: defaults.sub_keys must be an object")
+    if sub_keys:
+        raise ValueError(
+            f"{path}: defaults.sub_keys must be empty (core defaults name no sub-key),"
+            f" got {sorted(sub_keys)}"
+        )
+    out = {"every_type": sorted(every), "types": {t: sorted(k) for t, k in types.items()}}
+    out["writer_names"] = sorted(writers)
+    # A writer name is a whole field some default list carries.
+    if not set(writers) <= set(every) | {n for k in types.values() for n in k}:
+        raise ValueError(f"{path}: defaults.writer_names name a field no default list has")
+    return out
+
+
+def expand_defaults(defaults: dict, entry_type: str) -> list[str]:
+    """What ``meta_fields: defaults`` takes for ``entry_type``, sorted."""
+    return sorted(set(defaults["every_type"]) | set(defaults["types"].get(entry_type, ())))
 
 
 def declaration_refusal(
@@ -906,6 +949,7 @@ def run_fixture(
         if part
     )
     results.append((f"{name}/declarations", problem or None))
+    results.extend(_check_defaults(name, root, decl_manifest, answer))
     for decl in decl_manifest["declarations"]:
         case = f"{name}/declarations:{decl['scope']}:{decl['declaration']}"
         got = by_key.get((decl["scope"], decl["declaration"]))
@@ -926,6 +970,44 @@ def run_fixture(
                 else f"the tool answered {_canonical(got_answer)}, expected {_canonical(decl['expected'])}",
             )
         )
+    return results
+
+
+def _check_defaults(
+    name: str, root: Path, decl_manifest: dict, answer: dict
+) -> list[tuple[str, str | None]]:
+    """``<fixture>/defaults:<type>``: for each type the manifest names, the
+    tool expands ``meta_fields: defaults`` to exactly ``meta-lists.json``'s
+    list (ADR-0055 3a.1). The answer's ``defaults`` is ``{type: [names]}``."""
+    types = decl_manifest.get("defaults_types")
+    if not types:
+        return []
+    defaults = load_defaults(root / "meta-lists.json")
+    got_all = answer.get("defaults")
+    results: list[tuple[str, str | None]] = []
+    for entry_type in types:
+        case = f"{name}/defaults:{entry_type}"
+        got = got_all.get(entry_type) if isinstance(got_all, dict) else None
+        want = expand_defaults(defaults, entry_type)
+        if not isinstance(got, list) or not all(isinstance(k, str) for k in got):
+            results.append((case, "the answer has no `defaults` list for this type"))
+        elif sorted(got) != want:
+            missing, extra = sorted(set(want) - set(got)), sorted(set(got) - set(want))
+            note = ""
+            # The writer names (automation's three ledgers) are the fields a
+            # tool most often drops: name them apart from the rest.
+            lost = [n for n in defaults["writer_names"] if n in missing]
+            if lost:
+                note = f"; writer names missing: {lost}"
+            results.append(
+                (
+                    case,
+                    f"`defaults` expands to {sorted(got)}, expected {want}"
+                    f" (missing {missing}, extra {extra}{note})",
+                )
+            )
+        else:
+            results.append((case, None))
     return results
 
 

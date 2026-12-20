@@ -35,6 +35,9 @@ without embeddings, then translates:
 * ``meta``: the read's ``kb_meta`` (declared meta rebuilt from ``.kb/meta/``,
   #2569), its records named by id (``meta_of``). A read with no ``kb_meta``
   (a type that has not opted in) answers no ``meta``.
+* ``defaults``, inside ``declarations``: for each type the KB's ``kb.yaml``
+  declares and gives ``meta_fields: defaults`` (the top level's is not in
+  ``pyrite kb schema show``, so a fixture uses the per-type spelling), the list ``pyrite orient`` reports in effect for it (ADR-0055 3a.1).
 * ``declarations``: the ``meta_fields`` lists ``pyrite kb schema show``
   reports for each type, each answered by Pyrite's own check: ``pyrite schema
   validate -k <kb>``. A declaration is refused when that command prints an
@@ -315,7 +318,26 @@ def declarations(kb_dir):
             hits = named[str(item)] or unnamed
             answer = {"refused": "; ".join(hits)} if hits else "accepted"
             out.append({"scope": scope, "declaration": item, "answer": answer})
-    return {"declarations": out}
+    answer = {"declarations": out}
+    expanded = defaults_expansion(kb_dir, schema)
+    if expanded:
+        answer["defaults"] = expanded
+    return answer
+
+
+def defaults_expansion(kb_dir, schema):
+    """``{type: names}`` for each declared type whose ``meta_fields`` is ``defaults``: what
+    ``pyrite orient`` reports in effect for it. Empty when none does."""
+    takers = [
+        name
+        for name, spec in sorted((schema.get("types") or {}).items())
+        if isinstance(spec, dict) and spec.get("meta_fields") == "defaults"
+    ]
+    if not takers:
+        return {}
+    orient = json.loads(run(opened(kb_dir), "orient", "-k", KB_NAME, "--format", "json"))
+    in_effect = orient.get("meta_fields") or {}
+    return {name: list(in_effect.get(name, {}).get("in_effect", [])) for name in takers}
 
 
 def pin(kb_dir):

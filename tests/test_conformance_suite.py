@@ -426,6 +426,13 @@ def test_meta_lists_json_is_adr_0055s_lists():
             "sources": ["verified", "verified_date", "verified_by", "archive_url", "confidence"],
             "claims": ["outcome", "checked", "read", "found_by", "verified_by"],
         },
+        # 3a.1: what `meta_fields: defaults` expands to, core's (a plugin adds its own).
+        "defaults": {
+            "every_type": ["created_at", "updated_at", "reviews", "qa_assessments"],
+            "types": {"task": ["status_change_log", "agent_context", "evidence", "checkpoints"]},
+            "writer_names": ["checkpoints", "reviews", "qa_assessments"],
+            "sub_keys": {},
+        },
     }  # fmt: skip
 
 
@@ -480,6 +487,101 @@ def test_a_declaration_the_manifest_refuses_passes_when_refused_and_fails_when_a
     accepting = _stub_run(copy, "--no-known-gaps", env_extra={"STUB_ACCEPT_ALL": "1"})
     assert accepting.returncode == 1
     assert _case_lines(accepting.stdout, "FAIL") == {"typed/declarations:types.source_note:status"}
+
+
+def test_a_tool_whose_defaults_expand_to_other_fields_fails_each_type_it_expands(tmp_path):
+    """3a.1: `meta_fields: defaults` expands to meta-lists.json's list, per type.
+    A tool that adds a field (an interop test found one adding `revision_log`
+    and every split sub-key) fails `<fixture>/defaults:<type>`, and only those."""
+    copy = _suite_copy(tmp_path)
+    honest = _stub_run(copy, "--no-known-gaps")
+    assert honest.returncode == 0, honest.stdout
+    wider = _stub_run(
+        copy, "--no-known-gaps", env_extra={"STUB_EXPAND_EXTRA": "revision_log,claims[].read"}
+    )
+    assert wider.returncode == 1
+    assert _case_lines(wider.stdout, "FAIL") == {
+        "defaults/defaults:person",
+        "defaults/defaults:task",
+    }
+    assert "revision_log" in wider.stdout
+
+
+def test_a_tool_whose_defaults_expand_to_less_fails_and_names_the_missing_writer(tmp_path):
+    """The other direction: a tool that drops `reviews` (a writer name) and
+    `created_at` fails each type, and the message names the writer name apart."""
+    copy = _suite_copy(tmp_path)
+    narrower = _stub_run(
+        copy, "--no-known-gaps", env_extra={"STUB_EXPAND_DROP": "reviews,created_at"}
+    )
+    assert narrower.returncode == 1
+    assert _case_lines(narrower.stdout, "FAIL") == {
+        "defaults/defaults:person",
+        "defaults/defaults:task",
+    }
+    assert "missing ['created_at', 'reviews']" in narrower.stdout
+    assert "writer names missing: ['reviews']" in narrower.stdout
+
+
+def test_a_tool_that_reports_no_defaults_fails_each_type_with_the_no_list_message(tmp_path):
+    """The likely first state of another engine: the answer has no `defaults`."""
+    copy = _suite_copy(tmp_path)
+    silent = _stub_run(copy, "--no-known-gaps", env_extra={"STUB_OMIT_DEFAULTS": "1"})
+    assert silent.returncode == 1
+    assert _case_lines(silent.stdout, "FAIL") == {
+        "defaults/defaults:person",
+        "defaults/defaults:task",
+    }
+    assert "the answer has no `defaults` list for this type" in silent.stdout
+
+
+def test_the_runner_refuses_a_lists_file_with_a_bad_defaults_block(tmp_path):
+    """`sub_keys` must be present and empty, `writer_names` a list the lists carry."""
+    runner = _load_runner()
+    good = json.loads((SUITE / "meta-lists.json").read_text(encoding="utf-8"))
+
+    def load(mutate):
+        data = json.loads(json.dumps(good))
+        mutate(data["defaults"])
+        path = tmp_path / "meta-lists.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return runner.load_defaults(path)
+
+    assert load(lambda d: None)["writer_names"] == ["checkpoints", "qa_assessments", "reviews"]
+    with pytest.raises(ValueError, match="sub_keys is missing"):
+        load(lambda d: d.pop("sub_keys"))
+    with pytest.raises(ValueError, match="sub_keys must be empty"):
+        load(lambda d: d.update(sub_keys={"claims": ["read"]}))
+    with pytest.raises(ValueError, match="sub_keys must be an object"):
+        load(lambda d: d.update(sub_keys=[]))
+    with pytest.raises(ValueError, match="writer_names is missing"):
+        load(lambda d: d.pop("writer_names"))
+    with pytest.raises(ValueError, match="writer_names name a field no default list has"):
+        load(lambda d: d.update(writer_names=["checkpoints", "nowhere"]))
+
+
+def test_the_runner_expands_defaults_from_the_lists_file():
+    """Checks the runner's union and sort only: the list itself is pinned to the
+    models by the drift tests in test_meta_fields_defaults.py, which this
+    hand-written expectation would not catch if both drifted together."""
+    runner = _load_runner()
+    defaults = runner.load_defaults(SUITE / "meta-lists.json")
+    assert runner.expand_defaults(defaults, "person") == [
+        "created_at",
+        "qa_assessments",
+        "reviews",
+        "updated_at",
+    ]
+    assert runner.expand_defaults(defaults, "task") == [
+        "agent_context",
+        "checkpoints",
+        "created_at",
+        "evidence",
+        "qa_assessments",
+        "reviews",
+        "status_change_log",
+        "updated_at",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -758,7 +860,7 @@ def test_the_runner_refuses_declarations_as_adr_0055_does(declaration, expected)
 def test_every_fixture_has_both_manifests_and_every_manifest_a_fixture():
     fixtures = {p.name for p in (SUITE / "fixtures").iterdir() if p.is_dir()}
     expected = {p.name for p in (SUITE / "expected").iterdir() if p.is_dir()}
-    assert fixtures == expected == {"hand-written", "typed"}
+    assert fixtures == expected == {"defaults", "hand-written", "typed"}
     for name in fixtures:
         files = {"read.json", "declarations.json"}
         if name == "hand-written":

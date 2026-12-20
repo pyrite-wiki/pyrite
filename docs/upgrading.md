@@ -12,6 +12,14 @@ repeat.
 
 ## Upgrading from 0.27.0 to 0.27.1
 
+- **MCP clients can detect refused tool calls (#1508).** A `tools/call`
+  result with a top-level `error_code` now sets `isError: true` and keeps
+  its JSON body. Input schema refusals used to return plain text starting
+  with `Input validation error:` and no error code. They now return JSON
+  with `error_code: VALIDATION_FAILED` and an `errors` array. Each row
+  gives the `field`, `rule: "schema"` and `message`. Check `isError`,
+  decode the JSON and use `retryable` to decide whether to retry. See
+  [the MCP error shape](json-contracts.md#error-shape).
 - **A KB whose folder is gone is refused (#2403, #2123).** When a registered
   KB's folder is missing, is a file, or is a symbolic link to nothing, every
   command, MCP tool and REST route that names it answers `KB_UNREADABLE`
