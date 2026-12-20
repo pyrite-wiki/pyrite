@@ -118,6 +118,8 @@ contracts are alpha.
 
 ## Where to read next
 
+The [architecture tour](../docs/architecture-tour.md) traces a create and a search through the code.
+
 | Topic | Governing ADRs |
 |---|---|
 | Files, index, what is derived | [[adr-0001]], [[adr-0029]] |
