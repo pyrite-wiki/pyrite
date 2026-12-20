@@ -28,7 +28,8 @@ another spelling, ``metadata.k`` or an alias, is reported, not moved). Never:
 changes it. The records that still give that item's values are appended
 again under the new hash, each ``supersedes`` the one it restates (which
 then reads as history), so no earlier move goes stale; ``inline --field``
-does the same when it puts some back.
+does the same when it puts some back, and restates the sub-keys it leaves
+of a record it writes back in part (ADR-0055 3.2, ruling 2 of 2026-12-20).
 
 **What inlines.** Only what the rebuild gives as current (3a.4): a whole
 field's rebuilt value, and each item sub-key an attached record supplies.
@@ -36,8 +37,7 @@ Stale and orphaned records stay in the ledger and are reported. A key the
 file carries, an explicit null included, is never overwritten (the file
 wins, maintainer 2026-12-19); it is reported under ``both``. Afterwards one
 ``work_log`` record with ``verdict: "inlined"`` names the records written
-back, so they read as history (``meta_ledger.rebuild``): a record id, or
-``{"id", "keys"}`` when ``--field`` wrote back only some of its sub-keys.
+back, by plain id, so they read as history (``meta_ledger.rebuild``).
 
 **The records.** A whole field is one ``work_log`` record about the entry,
 ``data.source_key`` the field, ``data.shape: "value"`` and ``data.value``
@@ -60,8 +60,10 @@ would rewrite (an entry or a ledger) has uncommitted changes, then commits
 exactly the files it wrote as one commit (``--no-commit``: the owner
 commits); a ledger git ignores is left out of it (``execute``). It appends ledger records before it rewrites a file (``move``),
 and rewrites the file before it appends the inline record (``inline``), so a
-crash between the two leaves the value in both places, which the next run
-reports, never in neither.
+crash between the two leaves the value in both places, never in neither.
+The next run finishes it: a value in the file that the ledger gives equal
+leaves the file with no new record (``move``), or is named by the inline
+record, with what that record still gives restated (``inline``, S-1).
 """
 
 from __future__ import annotations
@@ -113,8 +115,8 @@ AUTHOR = "pyrite kb meta"
 MOVE_NOTE = "moved out of the entry file by pyrite kb meta move"
 INLINE_NOTE = "written back into the entry file by pyrite kb meta inline"
 RESTATE_NOTE = (
-    "restated by pyrite kb meta under the item's new value_hash, superseding the record that "
-    "gave these values"
+    "restated by pyrite kb meta: the values of the record it supersedes that still read from "
+    "the ledger, under the value_hash of the item as the file now holds it"
 )
 
 
@@ -622,56 +624,60 @@ def _restated(
     index: int | None,
     digest: str,
     subs: tuple[str, ...],
-    written_back: Mapping[str, set[str] | None] | None = None,
 ) -> list[dict[str, Any]]:
     """The records that give an item's (or a mapping's) values now, restated
     under ``digest``, each superseding the one it restates (B3).
 
     On a field with no closed split list the hash covers every key, so a
-    move that takes another sub-key out changes it (and so does an ``inline
-    --field`` that puts one back), and the records written before would read
-    as stale. Each such record is appended again with the hash the item will
-    have, holding only the sub-keys it still gives (less ``written_back``,
-    the sub-keys this inline puts back) and their ``restore`` hints, its
-    ``supersedes`` naming the old one, which then reads as history.
-    ``value_hash`` stays exactly ADR-0055's."""
+    move that takes another sub-key out changes it, and the records written
+    before would read as stale. Each such record is appended again with the
+    hash the item will have (:func:`_restate`). ``value_hash`` stays exactly
+    ADR-0055's."""
     out: list[dict[str, Any]] = []
     for rid, got in attached.items():
         if got.get("field") != name or got.get("index") != index or "subs" not in got:
             continue
-        old = by_id[rid]
-        if old.get("value_hash") == digest:
+        if by_id[rid].get("value_hash") == digest:
             continue
-        back = (written_back or {}).get(rid, set())
-        if back is None:
-            continue
-        keep = set(got["subs"]) - back
-        if not keep:
-            continue
-        data = {k: v for k, v in old["data"].items() if k not in subs or k in keep}
-        restore = data.get(RESTORE)
-        if isinstance(restore, list):
-            restore = [h for h in restore if isinstance(h, dict) and h.get("key") in keep]
-            if restore:
-                data[RESTORE] = restore
-            else:
-                data.pop(RESTORE)
-        record = {
-            k: v
-            for k, v in old.items()
-            if k not in ("id", "ts", "author", "note", "value_hash", "supersedes", "data")
-        }
-        record.update(
-            {
-                "author": AUTHOR,
-                "note": f"{RESTATE_NOTE} (record {rid} by {old['author']})",
-                "value_hash": digest,
-                "supersedes": rid,
-                "data": data,
-            }
-        )
-        out.append(record)
+        out.append(_restate(by_id[rid], set(got["subs"]), digest, subs))
     return out
+
+
+def _restate(
+    old: Mapping[str, Any], keep: set[str], digest: str, subs: tuple[str, ...]
+) -> dict[str, Any]:
+    """``old`` appended again under ``digest``, holding of the declared
+    sub-keys ``subs`` only ``keep`` (and their ``restore`` hints), its
+    ``supersedes`` naming ``old``, which then reads as history (ADR-0055 3.2:
+    a correction is a new record whose ``supersedes`` names the old one).
+
+    ``author`` stays the old record's: it says who checked the value, and a
+    restatement is a copy, not a new check (a QA count by author must not
+    credit this tool). The note says it is a restatement, and of what."""
+    rid = old["id"]
+    data = {k: v for k, v in old["data"].items() if k not in subs or k in keep}
+    restore = data.get(RESTORE)
+    if isinstance(restore, list):
+        restore = [h for h in restore if isinstance(h, dict) and h.get("key") in keep]
+        if restore:
+            data[RESTORE] = restore
+        else:
+            data.pop(RESTORE)
+    record = {
+        k: v
+        for k, v in old.items()
+        if k not in ("id", "ts", "note", "value_hash", "supersedes", "data")
+    }
+    was = f": {old['note']}" if old.get("note") else ""
+    record.update(
+        {
+            "note": f"{RESTATE_NOTE} (record {rid}{was})",
+            "value_hash": digest,
+            "supersedes": rid,
+            "data": data,
+        }
+    )
+    return record
 
 
 def _about(path: str | None, field_filter: set[str]) -> bool:
@@ -811,18 +817,6 @@ def _plan_inline_entry(
                     keys.add(s)
                 done_paths += [path] if path not in done_paths else []
 
-    def fully_done(rid: str) -> bool:
-        keys = done.get(rid, set())
-        return rid in done and (keys is None or set(back[rid].get("subs", ())) <= keys)
-
-    for kind in ("stale", "orphaned"):
-        for row in rebuilt[kind]:
-            if _about(row.get("field"), field_filter) and not fully_done(row["id"]):
-                getattr(plan, kind).append({**_where(f.entry.id, f.rel), **row})
-    for path in rebuilt["both"]:
-        if _about(path, field_filter) and path not in done_paths:
-            _skip(plan, f, "both", _BOTH_INLINE, path)
-
     # (line order of the record, its writes): each write is (path of the
     # mapping, key, value, hint, declaration, the record that gave it).
     writes: list[tuple[int, list[tuple[tuple[Any, ...], str, Any, Any, str, str]]]] = []
@@ -832,12 +826,9 @@ def _plan_inline_entry(
         if name not in whole or not _wanted(name, name, field_filter):
             continue
         givers = [rid for rid, a in attachments.items() if a["field"] == name]
-        last = by_id[givers[-1]]
-        hint = None
-        if (last.get("data") or {}).get("shape") == SHAPE_VALUE:
-            hint = (last.get("data") or {}).get(RESTORE)
         for rid in givers:
             written[rid] = None
+        hint = _whole_hint(by_id, givers)
         writes.append((line[givers[-1]], [((), name, whole[name], hint, name, givers[-1])]))
     for name, subs in f.spec.item_subkeys.items():
         items = whole.get(name)
@@ -858,7 +849,29 @@ def _plan_inline_entry(
             writes.append(
                 _sub_writes(attachments, by_id, line, written, (name,), name, None, chosen, subs)
             )
-    if not writes and not done:
+
+    # What this run retires: each record some of whose keys it writes back,
+    # or finds already back. The inline record names each by its plain id
+    # (ADR-0055 3.2); the sub-keys such a record still gives, and those of a
+    # record whose item's hash this run changes, are restated (S-1, ruling 2).
+    retired: dict[str, set[str] | None] = {}
+    for rid in {*written, *done}:
+        retired[rid] = _union(written.get(rid, set()), done.get(rid, set()))
+    restated = _restated_after_inline(
+        f, folded, by_id, attachments, back, retired, writes, carried, done_paths
+    )
+    again = {r["supersedes"] for r in restated}
+    for kind in ("stale", "orphaned"):
+        for row in rebuilt[kind]:
+            if row["id"] in retired or row["id"] in again:
+                continue
+            if _about(row.get("field"), field_filter):
+                getattr(plan, kind).append({**_where(f.entry.id, f.rel), **row})
+    for path in rebuilt["both"]:
+        if _about(path, field_filter) and path not in done_paths:
+            _skip(plan, f, "both", _BOTH_INLINE, path)
+
+    if not writes and not retired:
         return
     # Last in, first out: the keys a move took out last go back first, so
     # each finds the key it was taken from before.
@@ -874,27 +887,28 @@ def _plan_inline_entry(
     for path in done_paths:
         paths.append(path)
         declared.append(_decl(path))
-    retired = sorted({*written, *done}, key=line.__getitem__)
-    entries: list[Any] = []
-    for rid in retired:
-        keys = _union(written.get(rid, set()) if rid in written else set(), done.get(rid, set()))
-        live = set(attachments.get(rid, {}).get("subs", ())) | set(
-            back.get(rid, {}).get("subs", ())
-        )
-        if keys is None or live <= keys:
-            entries.append(rid)
-        else:  # inline --field wrote back only some of its sub-keys (B2)
-            entries.append({"id": rid, "keys": sorted(keys)})
+    named = sorted(retired, key=line.__getitem__)
     marker = {
         "author": AUTHOR,
         "kind": "work_log",
         "target": "entry",
         "note": INLINE_NOTE,
         "verdict": "inlined",
-        "data": {"inlined": entries},
+        "data": {"inlined": named},
     }
-    restated = _restated_after_inline(f, folded, by_id, attachments, written, writes)
-    plan.entries.append(EntryPlan(f, text, [marker, *restated], paths, declared, inlined=retired))
+    plan.entries.append(EntryPlan(f, text, [marker, *restated], paths, declared, inlined=named))
+
+
+def _whole_hint(by_id: Mapping[str, dict[str, Any]], givers: list[str]) -> Any:
+    """The ``restore`` hint for a whole field rebuilt from ``givers``: the
+    last giver's, or for a list (one record per item, ADR-0055 3.2) the one
+    ``move`` put on the first item it wrote; ``_put_back`` uses it only when
+    the lines parse to exactly the value meant."""
+    for rid in reversed(givers):
+        hint = (by_id[rid].get("data") or {}).get(RESTORE)
+        if isinstance(hint, Mapping):
+            return hint
+    return None
 
 
 def _restated_after_inline(
@@ -902,35 +916,81 @@ def _restated_after_inline(
     folded: Mapping[str, Any],
     by_id: Mapping[str, dict[str, Any]],
     attachments: Mapping[str, dict[str, Any]],
-    written: Mapping[str, set[str] | None],
+    back: Mapping[str, dict[str, Any]],
+    retired: Mapping[str, set[str] | None],
     writes: list[tuple[int, list[tuple[tuple[Any, ...], str, Any, Any, str, str]]]],
+    carried: set[str],
+    done_paths: list[str],
 ) -> list[dict[str, Any]]:
-    """After ``inline --field`` puts some sub-keys back, the records that
-    still give an item's (or a mapping's) other sub-keys, restated under the
-    hash the item will have (B3's rule, run the other way)."""
-    touched: dict[tuple[Any, ...], dict[str, Any]] = {}
+    """The records that must be appended again after this inline, each
+    superseding the one it restates (:func:`_restate`), under the hash the
+    item (or mapping) will have once this run's writes are in the file:
+
+    - a record this run retires that still gives sub-keys it does not write
+      back (``inline --field``): the rest, as a new record (ruling 2);
+    - on a field with no closed split list, a record that gives another
+      sub-key of an item this run writes to: the item's hash changes (B3's
+      rule, run the other way).
+
+    A run that stopped after rewriting the file and before appending (S-1)
+    left the file holding values the ledger gives equal (``done_paths``), and
+    on such a field every record about that item reads as stale. For an item
+    with such a value, the records that attach once the values back are
+    taken out of the read (``back``) count as giving it, so the re-run
+    restates them and the item's other values read again. A sub-key the file
+    carries otherwise is the file's and is never restated."""
+    added: dict[tuple[Any, ...], dict[str, Any]] = {}
     for _line, item_writes in writes:
         for parent, key, value, _hint, _decl, _rid in item_writes:
             if parent:
-                touched.setdefault(parent, {})[key] = value
+                added.setdefault(parent, {})[key] = value
+    recovered = {_parent_of(p) for p in done_paths}
+    gives: dict[tuple[Any, ...], dict[str, set[str]]] = {}
+    for source, use in ((attachments, None), (back, recovered)):
+        for rid, got in source.items():
+            if "subs" not in got:
+                continue
+            parent = (got["field"],) if got.get("index") is None else (got["field"], got["index"])
+            if use is not None and parent not in use:
+                continue
+            gives.setdefault(parent, {}).setdefault(rid, set()).update(got["subs"])
     out: list[dict[str, Any]] = []
-    for parent, added in touched.items():
+    for parent, by_record in gives.items():
+        if parent not in added and not any(rid in retired for rid in by_record):
+            continue
         name = parent[0]
         if len(parent) == 2:
-            index: int | None = parent[1]
-            item = {**folded[name][parent[1]], **added}
+            item: Any = {**folded[name][parent[1]], **added.get(parent, {})}
             digest = _hash_or_none(name, item)
             subs = f.spec.item_subkeys[name]
         else:
-            index = None
             try:
-                digest = field_hash(name, {**folded[name], **added})
+                digest = field_hash(name, {**folded[name], **added.get(parent, {})})
             except UnhashableValueError:
                 digest = None
             subs = f.spec.map_subkeys[name]
-        if digest is not None:
-            out += _restated(by_id, attachments, name, index, digest, subs, written)
+        if digest is None:
+            continue
+        in_file = {p.rsplit(".", 1)[1] for p in carried if _parent_of(p) == parent}
+        for rid in sorted(by_record, key=list(by_id).index):
+            back_keys = retired.get(rid, set())
+            if back_keys is None:
+                continue
+            keep = by_record[rid] - back_keys - set(added.get(parent, {})) - in_file
+            if not keep:
+                continue
+            if rid not in retired and by_id[rid].get("value_hash") == digest:
+                continue
+            out.append(_restate(by_id[rid], keep, digest, subs))
     return out
+
+
+def _parent_of(path: str) -> tuple[Any, ...]:
+    """``f[i].s`` -> ``(f, i)``; ``f.s`` -> ``(f,)``."""
+    match = re.fullmatch(r"(?P<f>[^.\[]+)(?:\[(?P<i>\d+)\])?\..+", path)
+    if match is None:
+        return (path,)
+    return (match["f"],) if match["i"] is None else (match["f"], int(match["i"]))
 
 
 def _union(a: set[str] | None, b: set[str] | None) -> set[str] | None:

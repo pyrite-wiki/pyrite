@@ -532,6 +532,18 @@ def test_a_partial_inline_keeps_the_other_sub_keys_and_a_full_inline_restores_th
     meta = _read_meta(world)
     assert meta["fields"]["sources"] == [{"verified_date": "2026-02-01"}, {}]
     assert meta["stale"] == [] and meta["both"] == []
+    # Ruling 2 (2026-12-20): the inline record names whole records by plain
+    # id, and the sub-key left is restated in a record that supersedes it.
+    ledger = _ledger(kb)
+    first = next(r for r in ledger if r.get("source_ref") == "https://example.org/report")
+    marker = ledger[-2]
+    assert marker["verdict"] == "inlined"
+    assert all(isinstance(i, str) for i in marker["data"]["inlined"])
+    assert first["id"] in marker["data"]["inlined"]
+    again = ledger[-1]
+    assert again["supersedes"] == first["id"]
+    assert again["author"] == first["author"]
+    assert {k for k in again["data"] if k in ("verified", "verified_date")} == {"verified_date"}
     result, _data = _run(world, "inline")
     assert result.exit_code == 0, result.output
     original, _ = __import__("pyrite.utils.frontmatter", fromlist=["x"]).load_frontmatter(ENTRY)
@@ -612,11 +624,125 @@ def test_a_third_move_after_two_keeps_every_record_current(kb_world):
     meta = _read_meta(world)
     assert meta["stale"] == []
     assert meta["fields"]["steps"] == [{"done": True, "owner": "ana", "note": "wet"}]
-    _run(world, "inline", "--field", "steps[].done")
-    _run(world, "inline")
-    assert _frontmatter(kb)["steps"] == [
-        {"id": "s1", "text": "Measure", "done": True, "owner": "ana", "note": "wet"}
-    ]
+    result, data = _run(world, "inline", "--field", "steps[].done")
+    assert result.exit_code == 0, result.output
+    assert data["stale"] == [] and data["skipped"] == []
+    meta = _read_meta(world)
+    assert meta["stale"] == []
+    assert meta["fields"]["steps"] == [{"owner": "ana", "note": "wet"}]
+    result, data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    assert data["stale"] == [] and data["skipped"] == []
+    assert (kb / "river-survey.md").read_text() == entry
+    assert _read_meta(world)["fields"] == {}
+
+
+def test_a_partial_inline_of_a_mapping_restates_the_other_sub_key(kb_world):
+    """`inline --field provenance.reviewer` puts `reviewer` back: the mapping's
+    hash changes, so the record that still gives `agent_confidence` is
+    restated under it, superseding the one it copies, and nothing is stale
+    (ruling 2; review N5)."""
+    world, kb = kb_world(kb_yaml=STEPS_KB, entry=STEPS_ENTRY)
+    result, _data = _run(world, "move", "--field", "provenance.agent_confidence")
+    assert result.exit_code == 0, result.output
+    result, _data = _run(world, "move", "--field", "provenance.reviewer")
+    assert result.exit_code == 0, result.output
+    assert _frontmatter(kb)["provenance"] == {"by": "ana"}
+    result, data = _run(world, "inline", "--field", "provenance.reviewer")
+    assert result.exit_code == 0, result.output
+    assert data["stale"] == [] and data["skipped"] == []
+    assert _frontmatter(kb)["provenance"] == {"by": "ana", "reviewer": "bo"}
+    meta = _read_meta(world)
+    assert meta["stale"] == [] and meta["both"] == []
+    assert meta["fields"]["provenance"] == {"agent_confidence": 0.8}
+    result, data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    assert (kb / "river-survey.md").read_text() == STEPS_ENTRY
+    assert _read_meta(world)["fields"] == {}
+
+
+def _kill_the_append(monkeypatch):
+    """Make the next ledger append fail as a full disk would; return the undo."""
+    from pyrite.storage import meta_append
+
+    real = meta_append.append_records
+
+    def dies(*_a, **_kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(meta_append, "append_records", dies)
+    return lambda: monkeypatch.setattr(meta_append, "append_records", real)
+
+
+@pytest.mark.parametrize(
+    ("kb_yaml", "entry", "fields", "left", "bytes_back"),
+    [
+        # A field with no closed split list: writing `owner` back changes the
+        # item's hash, so the record that gave it reads as stale on the re-run.
+        (
+            STEPS_KB,
+            STEPS_ENTRY,
+            ("steps[].owner", "provenance.reviewer"),
+            {"steps": [{"done": True}], "provenance": {"agent_confidence": 0.8}},
+            True,
+        ),
+        # A closed split list: the hash leaves `verified` out, so the record
+        # still attaches; the file's `verified` overrides its own.
+        (
+            DECLARING,
+            ENTRY,
+            ("sources[].verified",),
+            {"sources": [{"verified_date": "2026-02-01"}, {}]},
+            # `verified` went back before `verified_date`, the key its
+            # restore hint names, so it was written by value (docs/kb-format.md,
+            # "Round trip"): the values come back, not the comment.
+            False,
+        ),
+    ],
+    ids=["no-split-list", "split-list"],
+)
+def test_a_partial_inline_killed_before_its_record_is_finished_by_a_rerun(
+    kb_world, monkeypatch, kb_yaml, entry, fields, left, bytes_back
+):
+    """S-1: inline rewrites the file, then appends. A run that dies between
+    the two names the file; once it is committed, the same command finishes:
+    the inline record names what is back, the sub-keys left are restated, and
+    they read as before, nothing stale. A full inline then gives the original
+    file back byte for byte."""
+    world, kb = kb_world(kb_yaml=kb_yaml, entry=entry)
+    result, _data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    args = [a for f in fields for a in ("--field", f)]
+    revive = _kill_the_append(monkeypatch)
+    result, data = _run(world, "inline", *args)
+    assert result.exit_code != 0
+    assert "river-survey.md" in data["error"], data["error"]
+    assert ".kb/meta/" not in data["error"], data["error"]
+    revive()
+    before = len(_ledger(kb))
+    _git(kb, "add", "river-survey.md")
+    _git(kb, "commit", "-qm", "half")
+    result, data = _run(world, "inline", *args)
+    assert result.exit_code == 0, result.output
+    assert data["stale"] == [] and data["skipped"] == [], data
+    written = _ledger(kb)[before:]
+    assert written[0]["verdict"] == "inlined"
+    assert all(isinstance(i, str) for i in written[0]["data"]["inlined"])
+    assert all(r.get("supersedes") for r in written[1:]) and written[1:]
+    meta = _read_meta(world)
+    assert meta["stale"] == [] and meta["both"] == []
+    assert {k: meta["fields"].get(k) for k in left} == left
+    result, data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    assert data["stale"] == [] and data["skipped"] == []
+    if bytes_back:
+        assert (kb / "river-survey.md").read_text() == entry
+    else:
+        from pyrite.storage.file_operations import values_equal
+        from pyrite.utils.frontmatter import load_frontmatter
+
+        assert values_equal(_frontmatter(kb), load_frontmatter(entry)[0])
+    assert _read_meta(world)["fields"] == {}
 
 
 def test_an_explicit_null_is_never_moved_as_a_value(kb_world):

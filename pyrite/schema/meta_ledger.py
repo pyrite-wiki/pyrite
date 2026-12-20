@@ -344,15 +344,17 @@ def _summary(record: Mapping[str, Any], status: str, **extra: Any) -> dict[str, 
     return out
 
 
-# Format extensions #2571 adds under meta_format_version 1, each awaiting the
-# maintainer's ruling (PR #2628, "Format extensions for the maintainer"):
-# ``data.shape: "value"`` (SHAPE_VALUE), the inline record (INLINED, read by
-# ``inlined_ids``) and ``data.restore`` (RESTORE, a writer's hint no reader
-# uses). Each is read or written only through these names, so a ruling either
-# way is a change here and in ``services/kb_meta_convert.py``.
+# What #2571 adds to ADR-0055 3.2 under meta_format_version 1, as the
+# maintainer ruled on 2026-12-20 (PR #2628): ``data.shape: "value"``
+# (SHAPE_VALUE) for a whole field whose value is not a list, the inline record
+# (INLINED, read by ``inlined_ids``: plain record ids only) and
+# ``data.restore`` (RESTORE, a writer's hint no reader uses; a reader ignores
+# every ``data`` key it does not know). Each is read or written only through
+# these names, here and in ``services/kb_meta_convert.py``.
 
 #: ``data.shape`` of a whole-field record whose ``data.value`` is the
-#: field's whole value, not one item (#2571).
+#: field's whole value, not one item: only for a value that is not a list (a
+#: list is written one record per item; ADR-0055 3.2, #2571).
 SHAPE_VALUE = "value"
 #: ``data.restore``: ``pyrite kb meta move``'s note of the exact lines it took
 #: out of the file, for ``inline`` to put back byte for byte (#2571).
@@ -366,51 +368,25 @@ def is_inlined_marker(record: Mapping[str, Any]) -> bool:
     return record.get("kind") == "work_log" and record.get("verdict") == INLINED
 
 
-@dataclass
-class Retired:
-    """What ``inline`` wrote back of one record: ``by``, the first inline
-    record that names it; ``keys``, the sub-keys written back, or None when
-    the whole record was (#2571)."""
+def inlined_ids(records: list[dict[str, Any]]) -> dict[str, str]:
+    """``{record id: id of the first inline record that names it}`` for every
+    record named by an ``inlined`` record later in line order (#2571).
 
-    by: str
-    keys: set[str] | None
-
-
-def inlined_ids(records: list[dict[str, Any]]) -> dict[str, Retired]:
-    """``{record id: Retired}`` for every record named by an ``inlined``
-    record later in line order (#2571).
-
-    An entry of ``data.inlined`` is a record id (the whole record was written
-    back) or ``{"id": <record id>, "keys": [<sub-key>, ...]}`` (only those
-    sub-keys were, by ``inline --field``). Two markers naming one record add
-    up: the union of their keys, or the whole record once either names it
-    whole. Anything else in the list is ignored."""
-    out: dict[str, Retired] = {}
+    ``data.inlined`` is a list of record ids (ADR-0055 3.2): the records an
+    inline wrote back. Anything else in the list (an object, a number) is
+    ignored. A partial inline does not name sub-keys: it names the whole
+    record and restates the sub-keys it left in a new record whose
+    ``supersedes`` names the old one (:func:`superseded_ids`)."""
+    out: dict[str, str] = {}
     seen: set[str] = set()
     for record in records:
         if is_inlined_marker(record):
             named = (record.get("data") or {}).get("inlined")
-            for entry in named if isinstance(named, list) else ():
-                rid, keys = _inlined_entry(entry)
-                if rid is None or rid not in seen:
-                    continue
-                got = out.setdefault(rid, Retired(record["id"], set()))
-                if keys is None:
-                    got.keys = None
-                elif got.keys is not None:
-                    got.keys |= keys
+            for rid in named if isinstance(named, list) else ():
+                if isinstance(rid, str) and rid in seen:
+                    out.setdefault(rid, record["id"])
         seen.add(record["id"])
     return out
-
-
-def _inlined_entry(entry: Any) -> tuple[str | None, set[str] | None]:
-    if isinstance(entry, str):
-        return entry, None
-    if isinstance(entry, Mapping):
-        rid, keys = entry.get("id"), entry.get("keys")
-        if isinstance(rid, str) and isinstance(keys, list):
-            return rid, {k for k in keys if isinstance(k, str)}
-    return None, None
 
 
 def superseded_ids(records: list[dict[str, Any]]) -> dict[str, str]:
@@ -504,14 +480,13 @@ def rebuild(
       ``verdict: "inlined"`` was written back into the file by ``pyrite kb
       meta inline`` (#2571): it is history (``inlined_by`` names the inline
       record), attaches to nothing, gives no value, is never under ``both``.
-      An entry ``{"id", "keys"}`` names only the sub-keys ``inline --field``
-      wrote back: those are neither given nor overridden, the record's other
-      sub-keys still read, and once every one is back the record is history;
+      ``data.inlined`` holds plain record ids; any other entry is ignored;
     - a record named by a later record's ``supersedes`` is history
       (``superseded_by`` names that record): attaches to nothing, gives no
       value, is never stale (ADR-0055 3.2, a correction). ``pyrite kb meta
       move`` restates an item's moved sub-keys this way when a later move
-      changes the item's hash;
+      changes the item's hash, and ``inline --field`` restates the sub-keys
+      it left;
     - a record whose ``data.source_key`` names a field declared meta whole,
       with no ``value_hash``, is history that rebuilds it: its ``data.value``
       is the next item of the rebuilt list, or, with ``data.shape: "value"``,
@@ -565,27 +540,16 @@ def rebuild(
     for record in after_boundary(records):
         raw_data = record.get("data")
         data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
-        gone = retired.get(record["id"])
-        if gone is not None and gone.keys is None:
-            out["records"].append(_summary(record, "history", inlined_by=gone.by))
+        if record["id"] in retired:
+            out["records"].append(_summary(record, "history", inlined_by=retired[record["id"]]))
             continue
         if record["id"] in superseded:
             out["records"].append(
                 _summary(record, "history", superseded_by=superseded[record["id"]])
             )
             continue
-        # The sub-keys `inline --field` already wrote back: neither given nor
-        # overridden; the record's other sub-keys still read (#2571).
-        written_back = gone.keys if gone is not None and gone.keys is not None else set()
         source_key = data.get("source_key")
         has_hash = isinstance(record.get("value_hash"), str)
-        if gone is not None and isinstance(source_key, str):
-            subs = spec.item_subkeys.get(source_key) or spec.map_subkeys.get(source_key) or ()
-            if not any(s in data and s not in written_back for s in subs):
-                # Every sub-key it gave is back in the file: history, whatever
-                # the item now holds.
-                out["records"].append(_summary(record, "history", inlined_by=gone.by))
-                continue
         if isinstance(source_key, str) and source_key in spec.whole and not has_hash:
             if source_key in fields:
                 if source_key not in both:
@@ -644,7 +608,7 @@ def rebuild(
             file_item = fields[source_key][index]
             overridden: list[str] = []
             for sub in spec.item_subkeys[source_key]:
-                if sub not in data or sub in written_back:
+                if sub not in data:
                     continue
                 if isinstance(file_item, Mapping) and gives(file_item, sub):
                     path = f"{source_key}[{index}].{sub}"
@@ -672,7 +636,7 @@ def rebuild(
                 continue
             map_overridden: list[str] = []
             for sub in spec.map_subkeys[source_key]:
-                if sub not in data or sub in written_back:
+                if sub not in data:
                     continue
                 if gives(mapping, sub):
                     path = f"{source_key}.{sub}"
