@@ -225,6 +225,13 @@ def test_meta_lists_json_is_adr_0055s_lists():
             "sources": ["verified", "verified_date", "verified_by", "archive_url", "confidence"],
             "claims": ["outcome", "checked", "read", "found_by", "verified_by"],
         },
+        # 3a.1: what `meta_fields: defaults` expands to, core's (a plugin adds its own).
+        "defaults": {
+            "every_type": ["created_at", "updated_at", "reviews", "qa_assessments"],
+            "types": {"task": ["status_change_log", "agent_context", "evidence", "checkpoints"]},
+            "writer_names": ["checkpoints", "reviews", "qa_assessments"],
+            "sub_keys": {},
+        },
     }  # fmt: skip
 
 
