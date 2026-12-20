@@ -30,11 +30,16 @@ L0 (read), per fixture:
 And once per run, ``hash/<vector>``: each ``meta/hash/`` vector's JCS bytes are
 the canonical form of its JSON value and its ``value_hash`` is their SHA-256;
 ``filename/<vector>``: each ``meta/filename/`` vector's answer is the one
-ADR-0055 3.2's naming rule gives; ``parse/<vector>`` and ``rebuild/<vector>``:
-each is a vector in README.md's shape (a tool's own tests read them). A file
-there that is not a vector fails as its own case; a dotfile there
-(``.DS_Store``) is skipped. None of these, nor ``<fixture>/manifest`` nor
-``<fixture>/meta-deleted``, can be a known gap.
+ADR-0055 3.2's naming rule gives; ``parse/<vector>``: a vector in README.md's
+shape (a tool's own tests read it); ``rebuild/<vector>``: the same, and
+``rebuild/<vector>:meta``: the tool's ``meta`` for a one-entry KB built from
+the vector (its entry, a ``kb.yaml`` declaring its ``declared`` list, its
+ledger under ``.kb/meta/``) equals the vector's ``expected``, ``fields``
+exactly and the lists as sets (ADR-0055 3a.9, #2652). A file there that is not
+a vector fails as its own case; a dotfile there (``.DS_Store``) is skipped.
+None of these, nor ``<fixture>/manifest`` nor ``<fixture>/meta-deleted``, can
+be a known gap, except ``rebuild/<vector>:meta``: a tool's disagreement with a
+vector's values.
 
 A failing case named in the known-gaps file (``<case>  #<issue>``) is reported
 as GAP and does not fail the run; a listed case that passes, or that no longer
@@ -437,6 +442,82 @@ def check_tool_vectors(directory: Path, kind: str) -> list[tuple[str, str | None
 # --------------------------------------------------------------------------
 
 
+_ENTRY_KEY = re.compile(r"^(id|type):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+
+
+def _plain_scalar(text: str) -> str:
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1]
+    return text
+
+
+def rebuild_kb(vector: dict, kb_dir: Path) -> str:
+    """Write ``vector``'s one-entry KB to ``kb_dir`` and return the entry's path.
+
+    The runner parses no YAML: the entry's ``id`` and ``type`` are its first
+    ``id:`` and ``type:`` lines, and ``kb.yaml`` is written as JSON, which YAML
+    reads. The ledger is written under ``.kb/meta/`` when the vector has one."""
+    given = vector["input"]
+    head = given["entry"].split("\n---", 1)[0]
+    keys = {k: _plain_scalar(v) for k, v in reversed(_ENTRY_KEY.findall(head))}
+    entry_id, entry_type = keys["id"], keys.get("type", "note")
+    path = f"entries/{entry_id.replace('/', '-')}.md"
+    (kb_dir / "entries").mkdir(parents=True)
+    (kb_dir / path).write_text(given["entry"], encoding="utf-8")
+    spec = {
+        "name": "rebuild",
+        "description": "A one-entry KB built from a meta/rebuild/ vector (synthetic).",
+        "types": {entry_type: {"meta_fields": given["declared"]}},
+    }
+    (kb_dir / "kb.yaml").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+    if given["ledger"]:
+        (kb_dir / ".kb" / "meta").mkdir(parents=True)
+        (kb_dir / ".kb" / "meta" / ledger_name(entry_id)).write_text(
+            given["ledger"], encoding="utf-8"
+        )
+    return path
+
+
+def check_rebuild_values(
+    directory: Path, adapter: list[str], scratch: Path, env_base: dict[str, str]
+) -> list[tuple[str, str | None]]:
+    """``rebuild/<vector>:meta``: ask the adapter to read a KB built from each
+    well-formed vector and compare its ``meta`` with the vector's ``expected``
+    (ADR-0055 3a.9: every tool rebuilds the same value; the vectors are the
+    test). A vector that is not in README.md's shape is graded for shape only."""
+    results: list[tuple[str, str | None]] = []
+    for name, vector in _vector_files(directory, "rebuild", []).items():
+        if not isinstance(vector["input"], dict) or set(vector["input"]) != {
+            "entry",
+            "declared",
+            "ledger",
+        }:
+            continue
+        if set(vector["expected"]) != set(META_KEYS):
+            continue
+        case = f"rebuild/{name}:meta"
+        kb_dir = scratch / "rebuild" / name / "kb"
+        try:
+            path = rebuild_kb(vector, kb_dir)
+        except (KeyError, TypeError, OSError):
+            results.append((case, "cannot build a KB from this vector"))
+            continue
+        _copy_git(kb_dir)
+        env = dict(
+            env_base,
+            CONFORMANCE_FIXTURE=f"rebuild/{name}",
+            CONFORMANCE_SCRATCH=str(kb_dir.parent),
+        )
+        try:
+            answer = call_adapter(adapter, ["read", str(kb_dir), path], env)
+        except AdapterError as exc:
+            results.append((case, str(exc)))
+            continue
+        results.append((case, compare_meta(vector["expected"], answer.get("meta"))))
+    return results
+
+
 def call_adapter(adapter: list[str], args: list[str], env: dict[str, str]) -> dict:
     try:
         proc = subprocess.run(
@@ -589,6 +670,11 @@ def _copy_fixture(src: Path, dest: Path, *, without_meta: bool) -> None:
     shutil.copytree(src, dest, symlinks=True)
     if without_meta:
         shutil.rmtree(dest / ".kb" / "meta", ignore_errors=True)
+    _copy_git(dest)
+
+
+def _copy_git(dest: Path) -> None:
+    """``git init`` ``dest`` and commit what is in it."""
     git = [
         "git",
         "-c",
@@ -877,13 +963,17 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix="kb-conformance-") as tmp:
         for name in fixtures:
             results.extend(run_fixture(name, root, adapter, lists, Path(tmp), env_base))
+        if args.fixture is None:
+            results += check_rebuild_values(root / "meta" / "rebuild", adapter, Path(tmp), env_base)
 
     counts = {"PASS": 0, "FAIL": 0, "GAP": 0}
     seen = set()
     for case, problem in results:
         seen.add(case)
-        excusable = not case.endswith(("/manifest", "/meta-deleted")) and not case.startswith(
-            VECTOR_CLASSES
+        excusable = not case.endswith(("/manifest", "/meta-deleted")) and (
+            not case.startswith(VECTOR_CLASSES)
+            or case.startswith("rebuild/")
+            and case.endswith(":meta")
         )
         if problem is None and case in gaps:
             status, note = (

@@ -1315,7 +1315,8 @@ def test_the_pyrite_adapter_answers_kb_meta_as_meta_never_as_frontmatter():
         ],
         "stale": [{"id": "r-3"}],
         "orphaned": [{"id": "r-4"}],
-        "duplicates": [{"id": "r-5"}],
+        # Pyrite's real shape: groups of record ids, never records (#2651).
+        "duplicates": [{"field": "sources", "key": "https://example.org/a", "records": ["r-5"]}],
         "both": ["sources[0].verified"],
         "skipped": [],
     }
