@@ -12,6 +12,15 @@ repeat.
 
 ## Upgrading from 0.27.0 to 0.27.1
 
+- **MCP clients can detect refused tool calls (#1508).** A `tools/call`
+  result with a top-level `error_code` now sets `isError: true` and keeps
+  its JSON body. Input schema refusals used to return plain text starting
+  with `Input validation error:` and no error code. They now return JSON
+  with `error_code: VALIDATION_FAILED` and an `errors` array. Each row
+  gives the `field`, `rule: "schema"` and `message`. Check `isError`,
+  decode the JSON and use `retryable` to decide whether to retry. See
+  [the MCP error shape](json-contracts.md#error-shape).
+
 - **Pyrite refuses recursive YAML aliases (#1602).** A file containing
   `extra: &a {self: *a}` used to load with `null` in place of the reference.
   Pyrite now refuses the document, including cycles through a list or a merge.

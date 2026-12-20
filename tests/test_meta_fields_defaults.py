@@ -37,6 +37,72 @@ def _schema(data: dict) -> KBSchema:
     return KBSchema.from_dict(data)
 
 
+# --- the published copy: conformance/meta-lists.json `defaults` --------------
+#
+# The one machine-readable list every engine expands `meta_fields: defaults`
+# to (an interop test found two engines expanding it to different fields).
+# Pyrite's models stay the code's home for it; these pin the file to them.
+
+import json
+from pathlib import Path
+
+_LISTS = json.loads(
+    (Path(__file__).resolve().parents[1] / "conformance" / "meta-lists.json").read_text("utf-8")
+)
+
+
+def _published(entry_type: str) -> set[str]:
+    d = _LISTS["defaults"]
+    return set(d["every_type"]) | set(d["types"].get(entry_type, ()))
+
+
+def test_the_published_defaults_are_the_models_core_defaults():
+    from pyrite.models.core_types import ENTRY_TYPE_REGISTRY
+
+    d = _LISTS["defaults"]
+    assert set(d["every_type"]) == set(Entry.meta_field_defaults)
+    # Every core type, and every type the file singles out, expands as published.
+    for type_name in sorted(set(ENTRY_TYPE_REGISTRY) | set(d["types"]) | {"task"}):
+        cls = get_entry_class(type_name)
+        assert _published(type_name) == set(cls.meta_field_defaults), type_name
+
+
+def test_the_published_writer_names_are_the_code_s():
+    from pyrite.schema.meta_fields import WRITER_NAMES
+
+    d = _LISTS["defaults"]
+    assert tuple(d["writer_names"]) == WRITER_NAMES
+    assert set(d["writer_names"]) <= set(d["every_type"]) | {
+        n for names in d["types"].values() for n in names
+    }
+
+
+def test_no_split_sub_key_is_a_default():
+    """Core's defaults name whole fields and writers; a `sources[].verified`
+    or `claims[].read` is declared by the KB author, never taken by `defaults`."""
+    assert _LISTS["defaults"]["sub_keys"] == {}
+
+
+def test_a_plugin_default_in_tree_adds_nothing_the_published_list_lacks():
+    """The published list is core's; a plugin's defaults come from the plugin.
+    That is only safe while no in-tree plugin adds a default of its own.
+
+    A plugin that declares a default on a type core does not know passes only
+    if the name is on `every_type`: that is intended, since `every_type` is what
+    any type takes. The test must not pass vacuously: it asserts software-kb's
+    `backlog_item` was seen, and fails with a message if the plugin is not loaded."""
+    from pyrite.plugins import get_registry
+
+    registry_defaults = get_registry().get_all_meta_field_defaults()
+    assert "backlog_item" in registry_defaults, (
+        "software-kb is not loaded in this environment, so no in-tree plugin default "
+        "was checked; install the extensions (`pip install -e extensions/software-kb`) "
+        f"-- saw only {sorted(registry_defaults)}"
+    )
+    for type_name, names in registry_defaults.items():
+        assert set(names) <= _published(type_name), (type_name, set(names) - _published(type_name))
+
+
 def test_the_writer_names_are_adr_0055s_three():
     from pyrite.schema.meta_fields import WRITER_NAMES
 

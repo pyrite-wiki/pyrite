@@ -42,7 +42,7 @@ from ..models.core_types import (
     raw_yaml_ids,
     read_entry_id,
 )
-from ..schema import CORE_TYPES, expand_subdirectory_template
+from ..schema import CORE_TYPES, expand_subdirectory_template, non_slug_id_warning
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT
 from ..utils.frontmatter import (
@@ -2027,7 +2027,7 @@ class KBRepository:
         partial: dict[str, str],
         dry_run: bool,
     ) -> dict:
-        return {
+        result = {
             "renamed": not dry_run,
             "old_id": old_id,
             "new_id": new_id,
@@ -2037,6 +2037,12 @@ class KBRepository:
             "files_partial": [{"path": p, "reason": r} for p, r in partial.items()],
             "dry_run": dry_run,
         }
+        # Caller-supplied ids that are not their own slug are still written
+        # (principle 3) and reported with the slug (#1271 Theme 2).
+        warning = non_slug_id_warning(new_id)
+        if warning is not None:
+            result["warnings"] = [warning]
+        return result
 
     def _rel(self, path: Path) -> str:
         try:

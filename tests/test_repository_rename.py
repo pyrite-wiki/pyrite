@@ -110,6 +110,24 @@ class TestRename:
         assert result["files_rewritten"] == 2
         assert result["links_rewritten"] >= 3
 
+    def test_non_slug_new_id_is_written_and_warned(self, repo_with_links):
+        # #1271: accept the id, keep the path, report NON_SLUG_ID with the slug.
+        result = repo_with_links.rename("entry-a", "Note On Skimming")
+        assert result["renamed"] is True
+        assert result["new_id"] == "Note On Skimming"
+        assert result["warnings"] == [
+            {
+                "code": "NON_SLUG_ID",
+                "id": "Note On Skimming",
+                "slug": "note-on-skimming",
+            }
+        ]
+        loaded = repo_with_links.load("Note On Skimming")
+        assert loaded is not None and loaded.id == "Note On Skimming"
+        assert (repo_with_links.path / "notes" / "entry-a.md").exists()
+        b = repo_with_links.load("entry-b")
+        assert "[[Note On Skimming]]" in b.body
+
 
 class TestRenameDryRun:
     """Dry-run mode: surface the plan, change nothing."""
@@ -129,6 +147,25 @@ class TestRenameDryRun:
         assert result["old_id"] == "entry-a"
         assert result["new_id"] == "renamed-a"
         assert result["files_rewritten"] == 2  # planned, not actual
+        assert "warnings" not in result
+
+    def test_dry_run_non_slug_reports_warning_id_and_path(self, repo_with_links):
+        # #1271: dry-run prints the final id and retained path, with NON_SLUG_ID.
+        result = repo_with_links.rename("entry-a", "Note On Skimming", dry_run=True)
+        assert result["dry_run"] is True
+        assert result["renamed"] is False
+        assert result["new_id"] == "Note On Skimming"
+        assert result["file_path"] == str(Path("notes") / "entry-a.md")
+        assert result["warnings"] == [
+            {
+                "code": "NON_SLUG_ID",
+                "id": "Note On Skimming",
+                "slug": "note-on-skimming",
+            }
+        ]
+        assert (repo_with_links.path / "notes" / "entry-a.md").exists()
+        text = (repo_with_links.path / "notes" / "entry-a.md").read_text(encoding="utf-8")
+        assert "id: entry-a" in text
 
 
 class TestRenameNoUpdateLinks:

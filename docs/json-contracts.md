@@ -48,6 +48,13 @@ JSON, not a promise that every command gives you the option.
   succeed on retry (e.g. a transient lock); `false` means the request
   itself needs to change first (e.g. a malformed query).
 
+For MCP `tools/call`, a top-level `error_code` in the JSON text sets the
+result's `isError` flag to `true`. Successful reads keep `isError` false even
+when they list `ignored_arguments`. An input schema violation returns
+`VALIDATION_FAILED`. Its `errors` array names the offending or missing
+`field` (for example, `entries[0].kb_name`) alongside `rule` (`"schema"`)
+and the validator's `message`.
+
 **`AMBIGUOUS`: an id in more than one KB (#528).** An entry or task id given
 without a KB (or with a blank one) that the index holds in more than one KB
 the caller can read is refused, never answered by config order. Every surface
@@ -92,9 +99,8 @@ continue it with `kb_read_body`. The listings (`tools/list`,
 The charge comes before any refusal. A `tools/call` naming an unknown tool, a
 tool above the server's tier, an undeclared argument to a write tool, or
 arguments its input schema refuses is charged, then refused; over the limit
-it answers `RATE_LIMITED` instead. The input-schema refusal keeps the SDK's
-own shape (an error result whose text starts `Input validation error:`). An
-unknown prompt name answers the refusal above, `data.error_code`
+it answers `RATE_LIMITED` instead. An unknown prompt name answers the
+refusal above, `data.error_code`
 `OPERATION_FAILED` and `message` `Unknown prompt: <name>`; before 0.27 it was
 a JSON-RPC error carrying the text alone. The checks that run before a tool,
 prompt or resource handler (KB resolution, the write and landing checks) run
@@ -692,6 +698,15 @@ duplicate). Appending to `links` through MCP `kb_update`, CLI
 writes the link without this warning yet. Matching is exact and case-sensitive: `Implements` is not
 `implements`. The `related` alias resolves to `related_to` and draws no
 warning, and neither does a relation left out (the `related_to` default).
+A caller-supplied entry id that is not a slug of itself (spaces, capitals,
+underscores, non-ASCII, longer than 80 characters after slugging) is still
+written as asked, on `create` (explicit `id`), `add` / `bulk-create` (an `id`
+the file or item names) and `rename` (`new_id`), and reported as `{"code": "NON_SLUG_ID", "id": "<as written>", "slug":
+"<generate_entry_id(id)>"}` in that write's `warnings` (#1271). A derived
+create id never warns, including the
+`<date>--<slug>` form an event derives. Path-unsafe ids (`a/b`, leading `.`) stay refused.
+`pyrite rename` prints the same `Warning:` lines in rich output; JSON omits
+`warnings` when empty.
 
 **`index health` → `off_list_values`.** One row per off-list value of a
 declared enum: `{kb, id, type, field, value, allowed, origin, severity}`.
@@ -3561,7 +3576,10 @@ Renaming an entry changes its id while preserving its filename and folder.
 A subsequent update or delete resolves the new id in the existing file.
 A `pyrite rename --dry-run` preview reports the requested `new_id` and the
 retained `file_path` relative to the KB. Its JSON result has `dry_run: true`
-and `renamed: false`, and its rich output shows the retained path.
+and `renamed: false`, and its rich output shows the retained path. When
+`new_id` is not a slug of itself, both the dry-run preview and the real
+rename include the `NON_SLUG_ID` warning above and still use the requested
+id.
 Updates preserve deliberate placement, including the KB root; a schema with
 a templated subdirectory may still move the file when its folder fields change.
 The `file_path` reported by writes (in create replies, index rows, and update

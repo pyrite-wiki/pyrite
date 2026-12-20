@@ -132,6 +132,30 @@ tool's answer to it:
 The adapter reports every declaration the file makes, so a manifest whose JSON
 copy has drifted from its `kb.yaml` fails `<fixture>/declarations`.
 
+### `defaults`: what `meta_fields: defaults` expands to
+
+When a fixture's manifest has `defaults_types`, the answer also carries
+`defaults`, an object from each of those types to the list of names `defaults`
+takes for it in your tool, as your tool expands it (not read from
+`meta-lists.json`):
+
+```json
+{"declarations": [...], "defaults": {"person": ["created_at", "qa_assessments", "reviews", "updated_at"]}}
+```
+
+The runner compares each list, as a set, with `meta-lists.json`'s `defaults`
+(ADR-0055 3a.1): `every_type`, plus the type's own entry in `types`. Core's
+expansion has no split sub-key (`sources[].verified`, `claims[].read`) and no
+field such as `revision_log`; a tool that expands further fails
+`<fixture>/defaults:<type>`, as does one that expands to less. A plugin's
+defaults come from the plugin, not from that file, so a fixture names no
+plugin type. The fixture uses the per-type spelling (`types.<name>.meta_fields:
+defaults`); the top-level `meta_fields: defaults` is not covered yet (#2641), so
+do not assume a fixture can use it. `writer_names` in the file is read by the
+runner: it must be a list that some default list carries, and an answer that
+drops one is reported by name. A tool that does not yet expand as published lists
+`<fixture>/defaults:<type>` in its known-gaps file, beside an open issue.
+
 ## What the runner checks on its own
 
 - `<fixture>/manifest`: every declaration a manifest marks `accepted` keeps to
