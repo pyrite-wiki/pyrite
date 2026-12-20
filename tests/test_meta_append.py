@@ -124,6 +124,16 @@ def test_the_entry_itself_among_the_live_ids_is_not_a_twin(tmp_path):
         ),
         ({**WORK, "kind": "review", "data": {}}, "carries `value_hash`"),
         ({**WORK, "value_hash": "md5:00"}, "`sha256:`"),
+        ({**WORK, "value_hash": "sha256:00"}, "64 lowercase hex digits"),
+        ({**WORK, "value_hash": "sha256:" + "A" * 64}, "64 lowercase hex digits"),
+        # `data.value` exempts only a whole-field record (S1): about the
+        # entry, a kind that does not judge, naming its field.
+        ({**WORK, "kind": "review", "data": {"value": 1}}, "carries `value_hash`"),
+        ({**WORK, "target": "field:title", "data": {"value": "x"}}, "carries `value_hash`"),
+        (
+            {**WORK, "target": "field:title", "data": {"source_key": "title", "value": "x"}},
+            "carries `value_hash`",
+        ),
         ({**WORK, "data": {"x": float("nan")}}, "not JSON"),
     ],
 )
@@ -191,8 +201,13 @@ def test_appends_from_many_threads_all_land_as_whole_lines(tmp_path):
 # --- the guard: append_records is the only writer under .kb/meta/ -------------------
 
 #: Modules that may name the ledger directory at all: the reader (which
-#: writes nothing; checked below) and the writer.
-_MAY_NAME_THE_DIR = {"pyrite/schema/meta_ledger.py", "pyrite/storage/meta_append.py"}
+#: writes nothing; checked below), the writer, and ``KBFiles``, which names it
+#: only to refuse every other write there (the runtime guard, tested below).
+_MAY_NAME_THE_DIR = {
+    "pyrite/schema/meta_ledger.py",
+    "pyrite/storage/meta_append.py",
+    "pyrite/utils/kb_files.py",
+}
 _WRITE_CALLS = {
     "write_text",
     "write_bytes",
@@ -216,10 +231,35 @@ def _sources() -> list[Path]:
     return out
 
 
+def _path_constants(node: ast.AST) -> list[str]:
+    """The string constants of a ``/`` chain (``root / ".kb" / "meta"``) or a
+    ``+`` chain, in order."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div | ast.Add):
+        return _path_constants(node.left) + _path_constants(node.right)
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    return []
+
+
 def _names_the_meta_dir(tree: ast.AST) -> bool:
-    """A string ``".kb/meta"``, the pair ``".kb", "meta"`` in one call or
-    tuple, or a use of ``META_DIR`` / ``ledger_dir``."""
+    """A string ``".kb/meta"``, the pair ``".kb", "meta"`` in one call,
+    tuple or ``/`` chain, an f-string that builds ``.kb/meta``, or a use of
+    ``META_DIR`` / ``ledger_dir``."""
     for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp):
+            texts = [t.strip("/\\") for t in _path_constants(node)]
+            if ".kb" in texts and "meta" in texts:
+                return True
+            if any(t.startswith((".kb/meta", ".kb\\meta")) for t in texts):
+                return True
+        if isinstance(node, ast.JoinedStr):
+            literal = "".join(
+                v.value
+                for v in node.values
+                if isinstance(v, ast.Constant) and isinstance(v.value, str)
+            )
+            if "/.kb/meta" in literal or literal.startswith(".kb/meta"):
+                return True
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             # a path built from it, not prose that mentions it
             if node.value.startswith((".kb/meta", ".kb\\meta")):
@@ -234,6 +274,121 @@ def _names_the_meta_dir(tree: ast.AST) -> bool:
             if ".kb" in texts and "meta" in texts:
                 return True
     return False
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'p = root / ".kb" / "meta" / name',
+        'p = root / ".kb/meta" / name',
+        'p = os.path.join(root, ".kb", "meta", name)',
+        'p = Path(root, ".kb", "meta")',
+        'p = f"{root}/.kb/meta/{name}"',
+        'p = root + "/.kb" + "/meta"',
+        'p = (".kb", "meta")',
+    ],
+)
+def test_the_source_guard_catches_each_spelling(source):
+    """S3: every ordinary way to build a path into the ledger folder."""
+    assert _names_the_meta_dir(ast.parse(source))
+
+
+def test_no_module_but_the_writer_passes_ledger_true():
+    """``KBFiles.folder(..., ledger=True)`` is the runtime guard's one way
+    through; only the ledger writer takes it."""
+    offenders = []
+    for path in _sources():
+        rel = path.relative_to(REPO).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and any(k.arg == "ledger" for k in node.keywords):
+                fn = node.func
+                if isinstance(fn, ast.Attribute) and fn.attr == "folder":
+                    offenders.append(rel)
+    assert offenders == ["pyrite/storage/meta_append.py"]
+
+
+@pytest.mark.parametrize(
+    "spell",
+    [
+        lambda kb: kb / ".kb" / "meta" / "t1.jsonl",
+        lambda kb: os.path.join(str(kb), ".kb", "meta", "t1.jsonl"),
+        lambda kb: ".kb/meta/t1.jsonl",
+        lambda kb: kb / ".kb" / "alias" / "t1.jsonl",  # a folder linked to meta
+        lambda kb: kb / ".kb" / "meta" / ".." / "meta" / "t1.jsonl",
+    ],
+)
+def test_kb_files_refuses_every_write_that_resolves_under_the_ledger_dir(tmp_path, spell):
+    """S3, the guard on the resolved path: a write through ``KBFiles`` that
+    lands under ``.kb/meta/`` is refused, however the path was spelled."""
+    from pyrite.utils.kb_files import ABSENT, KBFiles, KBLedgerDirWriteError
+
+    append_records(tmp_path, SCHEMA, "t1", [WORK])
+    os.symlink("meta", tmp_path / ".kb" / "alias")
+    before = _ledger(tmp_path).read_bytes()
+    files = KBFiles(tmp_path)
+    path = spell(tmp_path)
+    for attempt in (
+        lambda: files.write_bytes(path, b"x", expect=before),
+        lambda: files.write_bytes(Path(str(path)).with_name("new.jsonl"), b"x", expect=ABSENT),
+        lambda: files.unlink(path),
+        lambda: files.require_writable(path),
+        lambda: files.require_removable(path),
+        lambda: files.make_dirs(Path(str(path)).parent / "sub"),
+        lambda: files.move(path, tmp_path / "out.jsonl"),
+        lambda: files.move(tmp_path / ".kb" / "nothing", path),
+    ):
+        with pytest.raises(KBLedgerDirWriteError):
+            attempt()
+    assert _ledger(tmp_path).read_bytes() == before
+    assert not (tmp_path / "out.jsonl").exists()
+
+
+@pytest.mark.control(reason="reads and writes beside the ledger folder stay allowed")
+def test_kb_files_still_reads_the_ledger_and_writes_beside_it(tmp_path):
+    from pyrite.utils.kb_files import ABSENT, KBFiles
+
+    append_records(tmp_path, SCHEMA, "t1", [WORK])
+    files = KBFiles(tmp_path)
+    assert files.read_bytes(_ledger(tmp_path)) == _ledger(tmp_path).read_bytes()
+    files.write_bytes(tmp_path / ".kb" / "other.txt", b"x", expect=ABSENT)
+    assert (tmp_path / ".kb" / "other.txt").read_bytes() == b"x"
+
+
+def test_an_append_opens_the_ledger_once(tmp_path, monkeypatch):
+    """N2: the torn-line check reads through the descriptor the append
+    writes through, so no other file can be swapped in between."""
+    append_records(tmp_path, SCHEMA, "t1", [WORK])
+    real_open = os.open
+    opened: list[str] = []
+
+    def counting(path, *a, **kw):
+        if str(path).endswith("t1.jsonl"):
+            opened.append(str(path))
+        return real_open(path, *a, **kw)
+
+    monkeypatch.setattr(os, "open", counting)
+    append_records(tmp_path, SCHEMA, "t1", [WORK])
+    assert len(opened) == 1
+
+
+def test_a_new_ledger_folder_is_synced_into_its_parent(tmp_path, monkeypatch):
+    """N3: when the append makes ``.kb`` and ``.kb/meta``, each new folder's
+    parent is fsynced too, so the folders survive a crash."""
+    real_fsync = os.fsync
+    synced: list[str] = []
+
+    def recording(fd):
+        synced.append(os.path.realpath(f"/proc/self/fd/{fd}"))
+        return real_fsync(fd)
+
+    if not os.path.isdir("/proc/self/fd"):
+        pytest.skip("needs /proc to name a descriptor")
+    monkeypatch.setattr(os, "fsync", recording)
+    append_records(tmp_path, SCHEMA, "t1", [WORK])
+    root = os.path.realpath(tmp_path)
+    assert root in synced
+    assert os.path.join(root, ".kb") in synced
+    assert os.path.join(root, ".kb", "meta") in synced
 
 
 def test_no_other_module_names_the_meta_dir():
