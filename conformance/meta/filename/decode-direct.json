@@ -1,0 +1,9 @@
+{
+  "description": "A direct name decodes to its id: %2F to /, then %25 to %.",
+  "input": {
+    "name": "notes%2Fintro.jsonl"
+  },
+  "expected": {
+    "id": "notes/intro"
+  }
+}

@@ -22,8 +22,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import null
 from sqlalchemy.orm import Session
 
+from ...schema.meta_ledger import verified_column
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
@@ -54,6 +56,11 @@ def kb_names_clause(
         params[key] = name
         keys.append(f":{key}")
     return f"{column} IN ({', '.join(keys)})"
+
+
+def escape_like(value: str) -> str:
+    """Escape SQL ``LIKE`` metacharacters (``\\``, ``%``, ``_``) for ``ESCAPE '\\'``."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 #: A link row's identity: (target, target_kb, relation, target_prefix,
@@ -469,6 +476,7 @@ class BaseBackend(ABC):
             existing.content_hash = entry_data.get("content_hash")
             existing.file_mtime_ns = entry_data.get("file_mtime_ns")
             existing.file_size = entry_data.get("file_size")
+            existing.meta_state = entry_data.get("meta_state")  # type: ignore[assignment]
             existing.date = entry_data.get("date")
             existing.importance = entry_data.get("importance")
             existing.status = entry_data.get("status")
@@ -507,6 +515,7 @@ class BaseBackend(ABC):
                 content_hash=entry_data.get("content_hash"),
                 file_mtime_ns=entry_data.get("file_mtime_ns"),
                 file_size=entry_data.get("file_size"),
+                meta_state=entry_data.get("meta_state"),
                 date=entry_data.get("date"),
                 importance=entry_data.get("importance"),
                 status=entry_data.get("status"),
@@ -558,6 +567,7 @@ class BaseBackend(ABC):
     def _sync_sources(self, entry_id: str, kb_name: str, sources: list[dict[str, Any]]) -> None:
         self._session.query(Source).filter_by(entry_id=entry_id, kb_name=kb_name).delete()
         for src in sources:
+            column = verified_column(src)
             self._session.add(
                 Source(
                     entry_id=entry_id,
@@ -566,7 +576,9 @@ class BaseBackend(ABC):
                     url=src.get("url", ""),
                     outlet=src.get("outlet", ""),
                     date=src.get("date", ""),
-                    verified=1 if src.get("verified") else 0,
+                    # NULL is unknown (#2569); a bare None would take the
+                    # column's default, 0, at insert.
+                    verified=null() if column is None else column,
                 )
             )
 
@@ -735,6 +747,54 @@ class BaseBackend(ABC):
         result["links"] = self._get_entry_links(entry_id, kb_name)
         return result
 
+    def entry_ids_folding_like(self, entry_id: str, kb_name: str) -> list[str]:
+        """The live ids of ``kb_name`` equal to ``entry_id`` after Unicode case
+        folding, ``entry_id`` itself included when live (ADR-0055 3.2, #2569).
+
+        SQL narrows the rows to ASCII ids whose ASCII ``lower()`` is the id's
+        lower or casefold form, plus every id with a non-ASCII character (the
+        databases' ``lower()`` cannot fold those); Python's ``casefold``
+        decides. So "kelvin" finds "\u212aelvin" and "strasse" finds "STRAßE"."""
+        from sqlalchemy import LargeBinary, cast, func, or_
+
+        if self._session.get_bind().dialect.name == "postgresql":
+            non_ascii = func.octet_length(Entry.id) != func.char_length(Entry.id)
+        else:
+            non_ascii = func.length(cast(Entry.id, LargeBinary)) != func.length(Entry.id)
+        rows: list[tuple[str]] = (
+            self._session.query(Entry.id)
+            .filter(
+                Entry.kb_name == kb_name,
+                or_(
+                    func.lower(Entry.id).in_({entry_id.lower(), entry_id.casefold()}),
+                    non_ascii,
+                ),
+            )
+            .all()
+        )
+        folded = entry_id.casefold()
+        return sorted(row_id for (row_id,) in rows if row_id.casefold() == folded)
+
+    def entry_meta_states(self, ids: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """``{(entry_id, kb_name): meta_state}`` for those of ``ids`` whose row
+        has one (#2569). One query per KB named."""
+        out: dict[tuple[str, str], str] = {}
+        by_kb: dict[str, set[str]] = {}
+        for entry_id, kb_name in ids:
+            by_kb.setdefault(kb_name, set()).add(entry_id)
+        for kb_name, entry_ids in by_kb.items():
+            rows: list[Any] = (
+                self._session.query(Entry.id, Entry.meta_state)
+                .filter(
+                    Entry.kb_name == kb_name,
+                    Entry.id.in_(sorted(entry_ids)),
+                    Entry.meta_state.isnot(None),
+                )
+                .all()
+            )
+            out.update({(row_id, kb_name): state for row_id, state in rows})
+        return out
+
     def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
         """Batch-get multiple entries by (entry_id, kb_name) pairs."""
         if not ids:
@@ -862,7 +922,7 @@ class BaseBackend(ABC):
                 "url": s.url,
                 "outlet": s.outlet,
                 "date": s.date,
-                "verified": s.verified,
+                **({} if s.verified is None else {"verified": s.verified}),
             }
             for s in sources
         ]
@@ -1037,6 +1097,8 @@ class BaseBackend(ABC):
                 Entry.content_hash,
                 Entry.file_mtime_ns,
                 Entry.file_size,
+                Entry.entry_type,
+                Entry.meta_state,
             )
             .filter_by(kb_name=kb_name)
             .all()
@@ -1049,6 +1111,8 @@ class BaseBackend(ABC):
                 "content_hash": r[3],
                 "file_mtime_ns": r[4],
                 "file_size": r[5],
+                "entry_type": r[6],
+                "meta_state": r[7],
             }
             for r in rows
         ]
@@ -1668,10 +1732,10 @@ class BaseBackend(ABC):
             sort_by = "title"
         if sort_order not in ("asc", "desc"):
             sort_order = "asc"
-        folder_prefix = folder_path.rstrip("/") + "/"
+        folder_prefix = escape_like(folder_path.rstrip("/") + "/")
         sql = f"""
             SELECT * FROM entry
-            WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix
+            WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix ESCAPE '\\'
               AND entry_type != 'collection'
             ORDER BY {sort_by} {sort_order}
             LIMIT :limit OFFSET :offset
@@ -1688,11 +1752,11 @@ class BaseBackend(ABC):
         return shape_entry_rows(rows, self._session)
 
     def count_entries_in_folder(self, kb_name: str, folder_path: str) -> int:
-        folder_prefix = folder_path.rstrip("/") + "/"
+        folder_prefix = escape_like(folder_path.rstrip("/") + "/")
         return (
             self._exec_scalar(
                 """SELECT COUNT(*) FROM entry
-               WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix
+               WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix ESCAPE '\\'
                  AND entry_type != 'collection'""",
                 {"kb_name": kb_name, "folder_prefix": folder_prefix + "%"},
             )

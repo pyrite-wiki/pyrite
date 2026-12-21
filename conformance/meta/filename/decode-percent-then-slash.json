@@ -1,0 +1,9 @@
+{
+  "description": "%252F decodes to the text %2F, not a slash.",
+  "input": {
+    "name": "a%252Fb.jsonl"
+  },
+  "expected": {
+    "id": "a%2Fb"
+  }
+}

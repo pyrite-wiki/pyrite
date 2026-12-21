@@ -1,0 +1,39 @@
+{
+  "description": "A check of the old entry that a merge put after the boundary is judged by its hash: stale unless the content is what it checked.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n  - url: https://example.org/report\n    title: Field report\n    quote: The gauge read 7.\n  - title: Notebook\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    value: 7\n  - id: c2\n    assertion: The bank held.\n---\nThe river rose.\n",
+    "declared": [
+      "sources[].verified",
+      "sources[].verified_date",
+      "claims[].outcome"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"entry deleted\",\"verdict\":\"deleted\"}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"sha256:29bb1c2620b6057aa10f4bc826316313d99cade4c04cb4cf2d079901d37fb5c3\",\"data\":{\"source_key\":\"claims\",\"item_id\":\"c1\",\"outcome\":\"refuted\"}}\n{\"id\":\"r-3\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"sha256:9c195851a15d72207e3c47e6fb3556cc58e0e54e6554392650fe4d5438971f7d\",\"data\":{\"source_key\":\"claims\",\"item_id\":\"c2\",\"outcome\":\"supported\"}}\n"
+  },
+  "expected": {
+    "fields": {
+      "claims": [
+        {},
+        {
+          "outcome": "supported"
+        }
+      ]
+    },
+    "unknown": [
+      "sources[0].verified",
+      "sources[0].verified_date",
+      "sources[1].verified",
+      "sources[1].verified_date",
+      "sources[2].verified",
+      "sources[2].verified_date",
+      "claims[0].outcome"
+    ],
+    "current": [],
+    "history": [],
+    "stale": [
+      "r-2"
+    ],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

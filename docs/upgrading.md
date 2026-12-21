@@ -12,6 +12,24 @@ repeat.
 
 ## Upgrading from 0.27.0 to 0.27.1
 
+- **MCP clients can detect refused tool calls (#1508).** A `tools/call`
+  result with a top-level `error_code` now sets `isError: true` and keeps
+  its JSON body. Input schema refusals used to return plain text starting
+  with `Input validation error:` and no error code. They now return JSON
+  with `error_code: VALIDATION_FAILED` and an `errors` array. Each row
+  gives the `field`, `rule: "schema"` and `message`. Check `isError`,
+  decode the JSON and use `retryable` to decide whether to retry. See
+  [the MCP error shape](json-contracts.md#error-shape).
+
+- **Pyrite refuses recursive YAML aliases (#1602).** A file containing
+  `extra: &a {self: *a}` used to load with `null` in place of the reference.
+  Pyrite now refuses the document, including cycles through a list or a merge.
+  Run `pyrite index health --format json` locally. Look for the entry path
+  and key in `malformed_frontmatter`, or `KB_CONFIG_INVALID` in
+  `schema_errors` for a broken `kb.yaml`. In frontmatter, YAML line 1 is
+  the line after the opening `---`. Replace the recursive reference with the
+  intended value, then run `pyrite index sync` and check health again.
+  Aliases to completed values, including shared defaults, still work.
 - **A KB whose folder is gone is refused (#2403, #2123).** When a registered
   KB's folder is missing, is a file, or is a symbolic link to nothing, every
   command, MCP tool and REST route that names it answers `KB_UNREADABLE`
@@ -709,5 +727,5 @@ a warning once per class.
   as written) and `pyrite_guidance` (Pyrite's defaults) instead; added in
   0.26.4 (#1369).
 
-The table in [JSON contracts](json-contracts.md#format-defaults) says which
+The table in [JSON contracts](json-contracts.md#--format-defaults) says which
 commands take `--format`.

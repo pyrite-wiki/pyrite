@@ -1,0 +1,9 @@
+{
+  "description": "A file whose name does not end in .jsonl is not a ledger.",
+  "input": {
+    "name": "river-survey.json"
+  },
+  "expected": {
+    "refuse": "not_a_ledger_name"
+  }
+}

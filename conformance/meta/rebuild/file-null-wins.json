@@ -1,0 +1,38 @@
+{
+  "description": "A declared sub-key the file sets to null is the file's own value: not verified, or cleared (ADR-0055 3.5 \"the file wins\", 3a.6 \"takes the file's key when present\"; maintainer decision on #2620, 2026-12-19). It is not unknown. A record that also gives it does not supply it: the path is reported under both and the record's value for that sub-key is not taken, while the record still gives the item's other sub-keys.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n    verified: ~\n  - url: https://example.org/report\n    title: Field report\n    quote: The gauge read 7.\n    verified: null\n  - title: Notebook\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    value: 7\n  - id: c2\n    assertion: The bank held.\n---\nThe river rose.\n",
+    "declared": [
+      "sources[].verified",
+      "sources[].verified_date",
+      "claims[].outcome"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"source_ref\":\"https://example.org/report\",\"value_hash\":\"sha256:fc6781d571bd2b080175b5af2ce3199b0b44824e061e513f48f0a297f74b574f\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":false,\"verified_date\":\"2026-02-02\"}}\n"
+  },
+  "expected": {
+    "fields": {
+      "sources": [
+        {
+          "verified_date": "2026-02-02"
+        },
+        {},
+        {}
+      ]
+    },
+    "unknown": [
+      "sources[1].verified_date",
+      "sources[2].verified",
+      "sources[2].verified_date",
+      "claims[0].outcome",
+      "claims[1].outcome"
+    ],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": [
+      "sources[0].verified"
+    ]
+  }
+}

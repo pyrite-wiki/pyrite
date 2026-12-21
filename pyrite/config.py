@@ -15,6 +15,7 @@ import errno
 import logging
 import os
 import re
+import sys
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -30,6 +31,7 @@ from pyrite.exceptions import (
     ValidationError,
 )
 from pyrite.utils.private_files import create_private_file
+from pyrite.utils.terminal_text import inert
 from pyrite.utils.yaml import dump_yaml_file, load_yaml_file, read_kb_yaml
 
 logger = logging.getLogger(__name__)
@@ -1891,11 +1893,42 @@ def _home_config_dir() -> Path:
     return Path("~/.pyrite").expanduser().resolve()
 
 
+_warned_config_dir_ignored: bool = False
+_CONFIG_DIR_WARN_LOCK = threading.Lock()
+
+
+def _warn_config_dir_ignored(data_path: Path) -> None:
+    """Warn once per process when PYRITE_DATA_DIR overrides PYRITE_CONFIG_DIR (#602)."""
+    global _warned_config_dir_ignored
+    with _CONFIG_DIR_WARN_LOCK:
+        if _warned_config_dir_ignored:
+            return
+        _warned_config_dir_ignored = True
+    err = sys.stderr
+    if err is None:
+        return  # print(file=None) would send the warning to stdout.
+    message = inert(
+        f"pyrite: warning: reading config.yaml from {data_path} (PYRITE_DATA_DIR); "
+        "PYRITE_CONFIG_DIR was ignored."
+    ).replace("\n", "\\n")
+    try:
+        encoding = getattr(err, "encoding", None)
+        if encoding:
+            message = message.encode(encoding, "backslashreplace").decode(encoding)
+        err.write(message + "\n")
+        err.flush()
+    except (AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError):
+        # A closed or incompatible stderr must not break config resolution at import.
+        return
+
+
 def resolve_config_source(start: Path | None = None) -> tuple[Path, bool]:
     """Where this process reads its config from, and whether it is trusted.
 
     1. ``PYRITE_DATA_DIR`` or ``PYRITE_CONFIG_DIR`` when set -- explicit wins,
-       and is trusted: the user named it.
+       and is trusted: the user named it. When both are set and resolve to
+       different directories, ``PYRITE_DATA_DIR`` wins and a one-line warning
+       is printed to stderr once per process (#602).
     2. A repo-local ``.pyrite/config.yaml``, searched upward from ``start``
        (the cwd). A worktree per session (ADR-0032) needs a KB registry that
        points at *that* checkout's ``kb/``; through ``~/.pyrite`` every
@@ -1904,9 +1937,21 @@ def resolve_config_source(start: Path | None = None) -> tuple[Path, bool]:
        the keys :func:`_restrict_untrusted` lets through are used.
     3. ``~/.pyrite``, trusted.
     """
-    explicit = os.environ.get("PYRITE_DATA_DIR") or os.environ.get("PYRITE_CONFIG_DIR")
-    if explicit:
-        return Path(explicit).expanduser().resolve(), True
+    data_dir = os.environ.get("PYRITE_DATA_DIR")
+    config_dir = os.environ.get("PYRITE_CONFIG_DIR")
+    if data_dir:
+        data_path = Path(data_dir).expanduser().resolve()
+        if config_dir:
+            try:
+                config_path = Path(config_dir).expanduser().resolve()
+            except (OSError, RuntimeError):
+                # The ignored path is only for comparison. It cannot veto the data dir.
+                config_path = None
+            if config_path != data_path:
+                _warn_config_dir_ignored(data_path)
+        return data_path, True
+    if config_dir:
+        return Path(config_dir).expanduser().resolve(), True
     home = _home_config_dir()
     here = (start or Path.cwd()).resolve()
     for candidate in (here, *here.parents):

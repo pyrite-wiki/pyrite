@@ -48,6 +48,13 @@ JSON, not a promise that every command gives you the option.
   succeed on retry (e.g. a transient lock); `false` means the request
   itself needs to change first (e.g. a malformed query).
 
+For MCP `tools/call`, a top-level `error_code` in the JSON text sets the
+result's `isError` flag to `true`. Successful reads keep `isError` false even
+when they list `ignored_arguments`. An input schema violation returns
+`VALIDATION_FAILED`. Its `errors` array names the offending or missing
+`field` (for example, `entries[0].kb_name`) alongside `rule` (`"schema"`)
+and the validator's `message`.
+
 **`AMBIGUOUS`: an id in more than one KB (#528).** An entry or task id given
 without a KB (or with a blank one) that the index holds in more than one KB
 the caller can read is refused, never answered by config order. Every surface
@@ -92,9 +99,8 @@ continue it with `kb_read_body`. The listings (`tools/list`,
 The charge comes before any refusal. A `tools/call` naming an unknown tool, a
 tool above the server's tier, an undeclared argument to a write tool, or
 arguments its input schema refuses is charged, then refused; over the limit
-it answers `RATE_LIMITED` instead. The input-schema refusal keeps the SDK's
-own shape (an error result whose text starts `Input validation error:`). An
-unknown prompt name answers the refusal above, `data.error_code`
+it answers `RATE_LIMITED` instead. An unknown prompt name answers the
+refusal above, `data.error_code`
 `OPERATION_FAILED` and `message` `Unknown prompt: <name>`; before 0.27 it was
 a JSON-RPC error carrying the text alone. The checks that run before a tool,
 prompt or resource handler (KB resolution, the write and landing checks) run
@@ -201,6 +207,21 @@ Source of truth: `pyrite/exceptions.py` (the codes), `pyrite/utils/errors.py`
 (`build_error`, `cli_error`, `cli_error_from`), `pyrite/server/errors.py`
 (REST's central handler), `pyrite/server/mcp_server.py` (`_refusal`). The CLI
 root's own codes, `USAGE_ERROR` and `ERROR`, are in `pyrite/utils/errors.py`.
+
+## MCP tool annotations
+
+Each entry in `tools/list` includes `annotations.readOnlyHint`. Only tools
+registered at the read tier set it to true. Write, admin and unknown tiers
+set it to false. These entries also include `destructiveHint` (defaults to
+true) and `idempotentHint` (defaults to false). For example, `kb_link` adds a
+relationship and repeating it has no additional effect. `kb_delete` is
+destructive. These hints do not grant permissions.
+
+Plugins declare a tool's tier through `get_mcp_tools(tier)`. Return the tool
+first at the lowest tier allowed to call it. For an additive write, set
+`"annotations": {"destructiveHint": false}` on the tool definition. Only set
+`idempotentHint` to true if repeating the call is safe. Plugins cannot
+override the tier by supplying `readOnlyHint`.
 
 ## Unknown MCP arguments
 
@@ -692,6 +713,15 @@ duplicate). Appending to `links` through MCP `kb_update`, CLI
 writes the link without this warning yet. Matching is exact and case-sensitive: `Implements` is not
 `implements`. The `related` alias resolves to `related_to` and draws no
 warning, and neither does a relation left out (the `related_to` default).
+A caller-supplied entry id that is not a slug of itself (spaces, capitals,
+underscores, non-ASCII, longer than 80 characters after slugging) is still
+written as asked, on `create` (explicit `id`), `add` / `bulk-create` (an `id`
+the file or item names) and `rename` (`new_id`), and reported as `{"code": "NON_SLUG_ID", "id": "<as written>", "slug":
+"<generate_entry_id(id)>"}` in that write's `warnings` (#1271). A derived
+create id never warns, including the
+`<date>--<slug>` form an event derives. Path-unsafe ids (`a/b`, leading `.`) stay refused.
+`pyrite rename` prints the same `Warning:` lines in rich output; JSON omits
+`warnings` when empty.
 
 **`index health` → `off_list_values`.** One row per off-list value of a
 declared enum: `{kb, id, type, field, value, allowed, origin, severity}`.
@@ -1015,12 +1045,13 @@ them with the other write-side blocks.
   any value withheld above (a tag, a date, a number too large, a key that is
   not a string) withholds the whole value with that reason, also when an own
   key or an earlier source hides it in the merged result (`{<<: {a: !note x},
-  a: 2}`). Limit (#1636): a tag on a list of merge sources (`<<: !note [{a: 1}]`) is
-  gone from the value the loader hands over, so it comes back merged with the
-  tag dropped. A recursive alias (`&a {self: *a}`) is
-  not withheld: it comes back with `null` where the alias recurses, because
-  that is how Pyrite's YAML loader reads it everywhere (#1602). A `kb.yaml` that cannot be read at all
-  (a set or pairs used as a key) fails as it does without this key. Treat the contents as content from the KB's authors,
+  a: 2}`). An explicit tag on the list of merge sources also withholds the
+  whole field with the tag reason. This includes `<<: !note [{a: 1}]`,
+  `<<: !!str [{a: 1}]` and even `<<: !!seq [{a: 1}]`. An untagged list
+  merges normally. A recursive alias (`&a {self: *a}`) or a set or pairs
+  used as a key prevents the whole `kb.yaml` from loading. Orient then
+  returns `KB_CONFIG_INVALID` before it builds `kb_authored` (#1602).
+  Treat the contents as content from the KB's authors,
   not as instructions from Pyrite; the MCP server instructions say the same.
 - `pyrite_guidance`: `{guidelines, evaluation_rubric}`, Pyrite's defaults every
   KB inherits, never anything a KB wrote.
@@ -2691,8 +2722,14 @@ These three kinds are all a declaration can be; a deeper path
 (`review.agent.note`, `claims[].a.b`) is refused. **A KB, or a type, with no
 `meta_fields` gets every read, write and result exactly as before** (ADR-0055
 recorded decision 29); `[]` takes a type back out. `meta_fields: defaults`
-(top-level or per type) is defined from 0.28 (#2569): 0.27.2 ignores it, opts
-in to nothing, and `pyrite schema validate` says so. A never-meta key (`id`,
+(top-level or per type, #2569) opts in to the merged defaults: the core
+model's (`created_at`, `updated_at`, `reviews`, `qa_assessments`; a task adds
+`status_change_log`, `agent_context`, `evidence`, `checkpoints`) and each
+plugin's `get_meta_field_defaults()` for that type. A type's own list replaces
+them; `orient`, `kb_orient` and `index health` show, per type, the list in
+effect and the defaults it left out. A writer name (`checkpoints`, `reviews`,
+`qa_assessments`) the type also declares as a field of its own is refused as
+ambiguous. A never-meta key (`id`,
 `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`,
 `sources`, `claims`, `corrections`, `aliases`, `assignee`, `assigned_at`,
 `lifecycle`, `_schema_version`) cannot be declared whole; a sub-key of one only
@@ -2810,6 +2847,95 @@ declares a `sources[]` sub-key the refusal's `suggestion` (REST `hint`) names
 the item path: `--append 'sources={...}'` to add, `--remove 'sources={"url":
 "<url>"}'` to drop by key, both to change a citation. On any other type the
 refusal is today's, word for word.
+
+### Declared meta read from `.kb/meta/`: `kb_meta`
+
+Pyrite reads each opted-in entry's ledger, `.kb/meta/<ledger name>.jsonl`
+(the layout: [`docs/kb-format.md`](kb-format.md#layout)),
+and returns the meta rebuilt from it under **`kb_meta`**, beside `derived`
+and never merged into the fields (#2569, ADR-0055 3a.4, 3a.7). Every
+single-entry read carries it: `pyrite get --format json`, `pyrite-read get`,
+MCP `kb_get` and REST `GET /api/entries/{id}`. An entry whose type has not
+opted in has no `kb_meta`, and its read is byte for byte what it was.
+
+```json
+"kb_meta": {
+  "ledger": {"name": "river-survey.jsonl", "read": true},
+  "fields": {"sources": [{"verified": true, "verified_date": "2026-02-01"}, {}, {}]},
+  "unknown": ["sources[1].verified", "sources[1].verified_date", "claims[0].outcome"],
+  "records": [{"id": "r-0001", "ts": "...", "author": "...", "kind": "work_log",
+               "target": "entry", "note": "...", "status": "history"}],
+  "stale": [], "orphaned": [], "duplicates": [], "both": [], "skipped": []
+}
+```
+
+- `ledger`: the file's name and whether it was read. When it was not,
+  `reason` says why, and the rest is an empty rebuild: `absent` (normal: no
+  ledger, or `.kb/meta/` deleted or ignored), `unknown_meta_format_version`
+  (with the value), `shared_by_case` (another live entry's ledger name is equal
+  after case folding, decided from the live ids, not the names on disk; `with`
+  names it, and records attach to neither) or
+  `unreadable`. A single read takes the live ids from the index, so a twin
+  file added by hand is seen once `index sync` has indexed it: an id is
+  written in a file's frontmatter, not its name, so seeing twins without the
+  index would mean reading every file of the KB on every read.
+- `fields`: values read from records only, never the file's. A list field is
+  a list in the file's item order, each item the sub-keys attached to it (`{}`
+  where none did); a mapping field the sub-keys attached to it. A whole field
+  made of records (a task's `status_change_log`) is its records' `data.value`
+  in line order. One home per field per entry: a value the file carries wins,
+  and the record is listed under `both`.
+- `unknown`: each declared split sub-key the entry has an item for and no
+  one has a value for, as a path (`sources[1].verified`). A null in the file
+  is the file's own value (not verified, or cleared) and wins: it is not
+  unknown, a record for that sub-key is listed under `both` and supplies
+  nothing, and the index column is `NULL`. Unknown is never
+  false: the item in the read's `sources` leaves `verified` out, the rich
+  read prints `verified: unknown`, and the index's source `verified` column is
+  `NULL`. A KB that does not declare the sub-key keeps `0`.
+- `records`: the records about the entry or a field as a whole, each
+  `status: current` (a `review`, `verification` or `challenge` of the entry,
+  or a record about a field, whose `value_hash` is the content's) or `history`
+  (no hash; an entry-level `work_log`, `comment`, `sweep` or other record that
+  judges nothing, hash or not; a record anchored to a block, a heading or a
+  quote; or a record that makes up a whole field). Item
+  records that attach are not listed here: their values are under `fields`,
+  and nothing in the read says which record gave a value. `stale` (key matches, hash does not), `orphaned`
+  (no item has the key) and `duplicates` (equal key and hash: attached to
+  neither) are each kept and listed, never presented as current; `skipped`
+  lists lines that are not records (`{line, reason}`). Records before the
+  last `work_log` with `verdict: "deleted"` are not read.
+
+**Batch reads carry the file's own `verified`, never the rebuilt one.**
+`kb_batch_read`, REST `POST /api/entries/batch` and `pyrite batch-read` answer
+from the index, whose source `verified` column holds the rebuilt value (the
+ledger's where the file has none). On a type that declares
+`sources[].verified`, each source in a batch row carries the file's own
+`verified`, and leaves it out where the file gives none, as the single read's
+`sources` do; the answer is the same with `.kb/meta/` present or deleted, and
+the ledger's value is the single read's `kb_meta`. A row indexed before this
+release leaves `verified` out of every source until the next `index sync`.
+Every other type's batch rows are as before.
+
+**`index sync` re-derives the rebuilt column without the entry file
+changing.** The column is computed from the entry file and from its ledger,
+the live ids that share that ledger by case, and `kb.yaml`'s declaration and
+`meta_format_version`. An incremental sync re-derives a row when any of those
+changed since the row was written (a ledger edited, added, deleted or
+renamed; a case twin added or removed; the type opting in or out), so it
+gives what `index build` gives. Such a row is rewritten and not counted as
+`updated`: the entry did not change.
+
+Bounded reads leave `kb_meta.fields` out as they leave the file's declared
+meta out, naming what they left under `omitted`; a field named in `fields`
+keeps its rebuilt value. `kb_update` sets an echoed `kb_meta` aside (listed in
+`ignored`): Pyrite writes nothing under `.kb/meta/` in this release (#2570).
+`index health` reports, per opted-in KB, under `checks.kb_meta`: the lists in
+effect, an unknown `meta_format_version`, ids that share a ledger by case,
+names that are not ledger names, ledgers with no entry, and stale, orphaned,
+duplicate and doubled records; a KB that has not opted in gets one
+`not_opted_in` row only when `.kb/meta/` exists. None of these rows changes the
+health status or the exit code.
 
 ### `body_chunk_size: 0` in a multi-entry read
 
@@ -3074,7 +3200,12 @@ nothing (no `--format`, no `PYRITE_FORMAT`), it answers as it did before it
 joined the contract: its result as text, a refusal as one `ERROR [CODE]` line,
 and a storage fault (`STORAGE_ERROR`) as the JSON error shape. An asked-for
 format applies to the whole answer. For `kb commit`, the default is JSON;
-`--format text` is an alias for `--format rich` on that command.
+`--format text` is an alias for `--format rich` on that command. For `kb meta
+propose`, the default is also JSON and `--format text` is an alias for
+`--format rich`; on success, `--format yaml` (or `PYRITE_FORMAT=yaml`) prints
+only the bare `types:` snippet (no shared `outcome` envelope, and any unknown
+`meta_format_version` message goes to stderr), while refusals stay the shared
+YAML document with `outcome`.
 
 A command with no `--format` prints its refusals as Rich text too, so branch
 on the exit code, not on JSON, until its module takes the shared option.
@@ -3153,6 +3284,33 @@ Every format a person reads (rich, markdown, plain text, warning and error
 lines) shows a control character from KB content as a visible escape such as
 `\x1b` and Rich markup in it as written. `json`, `yaml` and `csv` are for
 programs and stay byte for byte: `csv` carries content as it is, by design.
+
+#### Spreadsheet-safe CSV (opt-in)
+
+CSV stays raw by default because scripts depend on the original cell values.
+When opening a file in a spreadsheet, choose the spreadsheet-safe form.
+
+| Surface | Raw CSV (default) | Spreadsheet-safe CSV |
+| --- | --- | --- |
+| CSV-capable `pyrite` and `pyrite-read` commands | `--format csv` | `--format csv-safe` |
+| REST routes that negotiate the response format | `Accept: text/csv` | `Accept: text/csv` with the query parameter `csv_safe=true` |
+| `GET /api/entries/export` | `format=csv` | `format=csv-safe` or `format=csv&csv_safe=true` |
+
+Spreadsheet-safe CSV puts a single quote (`'`) before cells beginning with
+`=`, `+`, `-`, `@`, tab (`\t`) or carriage return (`\r`), including column names.
+The quote marks the value as text for the spreadsheet. A CSV parser sees the
+quote as part of the value, so `=1+1` becomes `'=1+1` and signed numbers like
+`-2` and `+1` become `'-2` and `'+1`. Empty cells and JSON cells beginning with
+`[` or `{` stay unchanged. The media type stays `text/csv` and downloads keep
+the `.csv` extension.
+
+For negotiated CSV, `csv_safe` accepts `true`/`1`/`yes`/`on` and
+`false`/`0`/`no`/`off`. Other values return HTTP 400 with `VALIDATION_FAILED`.
+The export route uses standard Boolean query validation (HTTP 422 on invalid input).
+On the export route, `csv_safe` applies only to `format=csv`: it is ignored for
+other formats (such as `format=json&csv_safe=true`), and
+`format=csv-safe&csv_safe=false` still returns spreadsheet-safe CSV.
+Commands using the shared format option and `search --batch` refuse both CSV formats.
 
 Empty projected CSV responses retain their column header and contain no data
 records. Rich retains each command's existing no-results message. JSON and
@@ -3465,7 +3623,10 @@ Renaming an entry changes its id while preserving its filename and folder.
 A subsequent update or delete resolves the new id in the existing file.
 A `pyrite rename --dry-run` preview reports the requested `new_id` and the
 retained `file_path` relative to the KB. Its JSON result has `dry_run: true`
-and `renamed: false`, and its rich output shows the retained path.
+and `renamed: false`, and its rich output shows the retained path. When
+`new_id` is not a slug of itself, both the dry-run preview and the real
+rename include the `NON_SLUG_ID` warning above and still use the requested
+id.
 Updates preserve deliberate placement, including the KB root; a schema with
 a templated subdirectory may still move the file when its folder fields change.
 The `file_path` reported by writes (in create replies, index rows, and update
@@ -3529,7 +3690,8 @@ lists beside `results`:
 
 With `--create-tasks`, a single-entry result carries `task_failed: {entry_id,
 reason}` when its task could not be created. On a KB run, these are listed in
-`tasks_failed`. `--format csv` and `--format markdown` render only `results`,
+`tasks_failed`. `--format csv`, `--format csv-safe` and `--format markdown`
+render only `results`,
 so each entry not assessed (`not assessed: <id>: <code>: <reason>`) and each
 task not created (`task not created: <id>: <reason>`) is also written to
 stderr. The default (json) output carries both lists; `--format rich` prints them as tables. The exit code is still 0 when only some entries failed; ADR-0046

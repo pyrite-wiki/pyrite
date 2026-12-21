@@ -266,6 +266,63 @@ def test_stub_loop_failing_worker_leaves_ticket_in_progress_and_loop_continues(l
     assert len(records[1]["closed"]) == 2
 
 
+_STUB_RUNNER_PROBE = """
+import importlib.util, json, os, subprocess, sys
+
+spec = importlib.util.spec_from_file_location("stub", sys.argv[1])
+stub = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(stub)
+
+def _no_new_interpreter(*args, **kwargs):
+    raise AssertionError(f"the stub started a new interpreter: {args!r}")
+
+subprocess.Popen = _no_new_interpreter
+subprocess.run = _no_new_interpreter
+forks = []
+real_fork = os.fork
+def _counting_fork():
+    pid = real_fork()
+    if pid:
+        forks.append(pid)
+    return pid
+os.fork = _counting_fork
+
+runs = [stub._run_pyrite(["pyrite", "--version"]) for _ in range(2)]
+print(json.dumps({
+    "codes": [r.returncode for r in runs],
+    "stdout": [r.stdout.strip() for r in runs],
+    "stderr": [r.stderr for r in runs],
+    "forks": len(set(forks)),
+    "parent": os.getpid(),
+}))
+"""
+
+
+def test_stub_forks_one_fresh_process_per_pyrite_command_without_reimporting():
+    """Each stub command runs in its own forked process; none execs a new interpreter.
+
+    A cold `pyrite` process costs about 0.9 CPU-seconds, mostly imports, so
+    one exec per command made the 3-tick smoke about 100 CPU-seconds and its
+    wall time a function of the shard's load: it crossed the 120 s ceiling on
+    CI (#2605). Forking from an interpreter that has imported `pyrite` pays
+    the import once; a process per command keeps commands from sharing state,
+    as they would not under an agent. Bounded by process count, not a clock
+    (#1649). Run in a child interpreter: the pytest worker has threads and
+    must not fork.
+    """
+    probe = subprocess.run(
+        [sys.executable, "-c", _STUB_RUNNER_PROBE, str(STUB)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert probe.returncode == 0, (probe.stdout, probe.stderr)
+    seen = json.loads(probe.stdout.splitlines()[-1])
+    assert seen["codes"] == [0, 0], seen
+    assert all(seen["stdout"]), seen
+    assert seen["forks"] == 2, seen
+
+
 # --- loop.sh stop-file permission rule fix ----------------------------------
 
 

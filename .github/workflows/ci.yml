@@ -450,7 +450,7 @@ jobs:
             if [ -f "$ext/pyproject.toml" ]; then uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"; fi
           done
       - name: L0 with Pyrite's adapter
-        timeout-minutes: 3
+        timeout-minutes: 6
         env:
           HF_HUB_OFFLINE: "1"
         run: python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0

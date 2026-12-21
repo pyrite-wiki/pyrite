@@ -2,125 +2,87 @@
 
 import csv
 import io
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from .tabular import cell_text, projected_columns, projected_rows
 
+SPREADSHEET_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
-def csv_serialize(data: Any, **kwargs) -> str:
-    """Serialize tabular data to CSV.
+# The first matching envelope selects the table, even when its list is empty.
+_FIXED_COLUMNS = {
+    "results": ("id", "kb_name", "entry_type", "title", "date", "importance", "snippet"),
+    "entries": ("id", "kb_name", "entry_type", "title", "date", "importance"),
+    "events": ("id", "date", "title", "importance", "kb_name"),
+    "tags": ("tag", "count"),
+    "kbs": ("name", "type", "path", "entries"),
+}
 
-    Works with list-type responses: search results, entries, timeline, tags.
-    For non-tabular data, falls back to a simple key-value format.
-    """
-    if isinstance(data, dict):
-        fields = kwargs.get("fields")
-        rows = projected_rows(data, single=kwargs.get("single_entry", False)) if fields else None
+
+def _spreadsheet_safe_cell(value: Any) -> str:
+    """Use the same text as csv.writer, prefixing formula-like cells once."""
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(SPREADSHEET_FORMULA_PREFIXES) else text
+
+
+def _csv_rows(data: dict, fields: list[str] | None, single_entry: bool) -> Iterator[Iterable[Any]]:
+    """Yield the header and records in the same order for both CSV formats."""
+    if fields:
+        rows = projected_rows(data, single=single_entry)
         if rows is not None:
-            output = io.StringIO()
             columns = projected_columns(fields)
-            writer = csv.DictWriter(output, fieldnames=columns)
-            writer.writeheader()
+            yield columns
             for row in rows:
-                writer.writerow({key: cell_text(row.get(key)) for key in columns})
-            return output.getvalue()
-        if kwargs.get("single_entry", False):
-            # A single entry is not an envelope: render its own keys as one
-            # header row plus exactly one data row, whatever keys it has.
-            # (Without this, an entry's `tags` list matched the tag-count
-            # table and the entry itself never printed.)
-            output = io.StringIO()
-            basic = csv.writer(output)
-            basic.writerow(list(data.keys()))
-            basic.writerow([cell_text(data.get(key)) for key in data])
-            return output.getvalue()
-        if "results" in data:
-            return _results_to_csv(data["results"])
-        if "entries" in data:
-            return _entries_to_csv(data["entries"])
-        if "events" in data:
-            return _events_to_csv(data["events"])
-        if "tags" in data:
-            return _tags_to_csv(data["tags"])
-        if "kbs" in data:
-            return _kbs_to_csv(data["kbs"])
+                yield [cell_text(row.get(key)) for key in columns]
+            return
 
-    # Fallback: single row of key-value pairs
+    if single_entry:
+        # An entry's own tags are not the tag-count envelope (#1234).
+        yield data.keys()
+        yield [cell_text(value) for value in data.values()]
+        return
+
+    for key, names in _FIXED_COLUMNS.items():
+        if key not in data:
+            continue
+        records = data[key]
+        if not records:
+            return
+        yield names
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            if key == "tags":
+                yield [record.get("tag", record.get("name", "")), record.get("count", 0)]
+            else:
+                yield [record.get(name, "") for name in names]
+        return
+
+    # The key-value fallback historically uses csv.writer's native conversion.
+    yield data.keys()
+    yield data.values()
+
+
+def csv_serialize(data: Any, *, spreadsheet_safe: bool = False, **kwargs) -> str:
+    """Serialize tabular data to CSV, preserving raw cells by default."""
     if isinstance(data, dict):
-        output = io.StringIO()
-        basic = csv.writer(output)
-        basic.writerow(list(data.keys()))
-        basic.writerow(list(data.values()))
-        return output.getvalue()
+        rows = _csv_rows(data, kwargs.get("fields"), kwargs.get("single_entry", False))
+    elif spreadsheet_safe:
+        # A scalar is one cell. Quote embedded delimiters and line breaks so
+        # they cannot create additional cells outside the guard.
+        rows = iter([[str(data)]])
+    else:
+        return str(data)
 
-    return str(data)
-
-
-def _results_to_csv(results: list) -> str:
-    if not results:
-        return ""
     output = io.StringIO()
-    writer = csv.DictWriter(
-        output,
-        fieldnames=["id", "kb_name", "entry_type", "title", "date", "importance", "snippet"],
-    )
-    writer.writeheader()
-    for r in results:
-        if isinstance(r, dict):
-            writer.writerow({k: r.get(k, "") for k in writer.fieldnames})
-    return output.getvalue()
+    writer = csv.writer(output)
+    for row in rows:
+        writer.writerow(map(_spreadsheet_safe_cell, row) if spreadsheet_safe else row)
+    text = output.getvalue()
+    return text if isinstance(data, dict) else text.removesuffix("\r\n")
 
 
-def _entries_to_csv(entries: list) -> str:
-    if not entries:
-        return ""
-    output = io.StringIO()
-    writer = csv.DictWriter(
-        output,
-        fieldnames=["id", "kb_name", "entry_type", "title", "date", "importance"],
-    )
-    writer.writeheader()
-    for e in entries:
-        if isinstance(e, dict):
-            writer.writerow({k: e.get(k, "") for k in writer.fieldnames})
-    return output.getvalue()
-
-
-def _events_to_csv(events: list) -> str:
-    if not events:
-        return ""
-    output = io.StringIO()
-    writer = csv.DictWriter(
-        output,
-        fieldnames=["id", "date", "title", "importance", "kb_name"],
-    )
-    writer.writeheader()
-    for e in events:
-        if isinstance(e, dict):
-            writer.writerow({k: e.get(k, "") for k in writer.fieldnames})
-    return output.getvalue()
-
-
-def _tags_to_csv(tags: list) -> str:
-    if not tags:
-        return ""
-    output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=["tag", "count"])
-    writer.writeheader()
-    for t in tags:
-        if isinstance(t, dict):
-            row = {"tag": t.get("tag", t.get("name", "")), "count": t.get("count", 0)}
-            writer.writerow(row)
-    return output.getvalue()
-
-
-def _kbs_to_csv(kbs: list) -> str:
-    if not kbs:
-        return ""
-    output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=["name", "type", "path", "entries"])
-    writer.writeheader()
-    for kb in kbs:
-        if isinstance(kb, dict):
-            writer.writerow({k: kb.get(k, "") for k in writer.fieldnames})
-    return output.getvalue()
+def csv_safe_serialize(data: Any, **kwargs) -> str:
+    """Serialize CSV with the spreadsheet guard applied to headers and data."""
+    kwargs["spreadsheet_safe"] = True
+    return csv_serialize(data, **kwargs)

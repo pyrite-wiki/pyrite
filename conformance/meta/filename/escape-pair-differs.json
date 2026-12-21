@@ -1,0 +1,12 @@
+{
+  "description": "An id with / and one that spells %2F as text have different ledger names.",
+  "input": {
+    "ids": [
+      "a/b",
+      "a%2Fb"
+    ]
+  },
+  "expected": {
+    "same_ledger": false
+  }
+}

@@ -52,6 +52,7 @@ SHAPES: dict[str, bytes] = {
     "top-level-list": b"- a\n- b\n",
     "top-level-scalar": b"just a string\n",
     "yaml-1.3": b"%YAML 1.3\n---\nname: bad\n",
+    "recursive-alias": b"name: bad\nguidelines: &loop {self: *loop}\n",
     "too-many-aliases": b"a: &a [x, x, x]\n"
     + b"".join(b"k%d: [*a, *a, *a, *a, *a]\n" % i for i in range(250)),
     "types-scalar-float": b"name: bad\ntypes: 3.5\n",
@@ -78,7 +79,7 @@ PARSER_MARKERS = ("<unicode string>", "codec", "line 1", "line 2", "line 3", "co
 
 #: Shapes Pyrite refuses before any parser runs (``YamlLimitError``, its own
 #: text): no parser's words exist for them.
-LIMIT_SHAPES = {"yaml-1.3", "too-many-aliases"}
+LIMIT_SHAPES = {"yaml-1.3", "recursive-alias", "too-many-aliases"}
 
 
 def _parser_words(raw: bytes) -> str:

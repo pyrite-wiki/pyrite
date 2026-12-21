@@ -1110,6 +1110,7 @@ READ_ONLY = [
     "pyrite investigation timeline",
     "pyrite kb health",
     "pyrite kb list",
+    "pyrite kb meta propose",
     "pyrite kb schema show",
     "pyrite links asymmetric",
     "pyrite links batch-suggest",

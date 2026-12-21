@@ -87,6 +87,10 @@ WHOLE_MODULES = frozenset(
 )
 
 DECIDED_INSIDE: dict[Site, Entry] = {
+    ("pyrite/schema/meta_ledger.py", "open_ledger"): (
+        {"KBFiles.read_bytes": 1},
+        "a ledger's records reach a caller under kb_meta (#2569): KBFiles.read_bytes within .kb/meta, a link out or a second hard link refused; looked up by its one name, never by a listing",
+    ),
     ("pyrite/services/git_service.py", "GitService._kb_commit_candidates"): (
         {"KBFiles.resolved": 1, "path.is_symlink": 1, "os.path.lexists": 1},
         "a commit's caller paths, refused unless KBFiles.resolved lands inside; the kind (link, file, gone) of a name _kb_commit_reason already accepted, under the root",
@@ -168,6 +172,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         "KBFiles.present, bound once",
     ),
     ("pyrite/services/kb_service.py", "_read_kb_file"): (
+        {"KBFiles.read_bytes": 1},
+        "KBFiles.read_bytes",
+    ),
+    ("pyrite/services/meta_propose.py", "_read_entry_bytes"): (
         {"KBFiles.read_bytes": 1},
         "KBFiles.read_bytes",
     ),
@@ -361,6 +369,22 @@ DECIDED_INSIDE: dict[Site, Entry] = {
 }
 
 SAME_ANSWER: dict[Site, Entry] = {
+    ("pyrite/schema/meta_ledger.py", "named_exactly"): (
+        {"os.stat": 2},
+        "asked only after open_ledger read the ledger through KBFiles (#2569): two stats and, on a case-insensitive disk only, the names under .kb/meta/ (names_as_stored), to tell a file named in another case from this id's; it reads no bytes and can only turn a read into absent, never add to what reaches a caller",
+    ),
+    ("pyrite/schema/meta_ledger.py", "names_as_stored"): (
+        {"os.stat": 1, "os.listdir": 1},
+        "named_exactly's listing of .kb/meta/, kept while the directory's stat is unchanged (#2569): it answers only whether a name is stored in that exact case, which can only turn a ledger read through KBFiles into absent",
+    ),
+    ("pyrite/schema/meta_ledger.py", "ledger_state"): (
+        {"os.stat": 1, "os.path.islink": 1},
+        "a ledger's stat, stored in the index's meta_state to tell whether a row's rebuilt value must be derived again (#2569); no read returns it, and the value it leads to is read through KBFiles (open_ledger), whose answer, a link out refused, is the same either way",
+    ),
+    ("pyrite/schema/meta_ledger.py", "ledger_names_in"): (
+        {"path.is_dir": 1, "os.listdir": 1},
+        "the names under .kb/meta/, resolved and kept only inside the root: each ledger is then read by open_ledger (KBFiles), whose answer, a link out refused, is the same either way",
+    ),
     ("pyrite/config.py", "KBConfig._kb_yaml_stamp"): (
         {"os.stat": 1},
         "the schema cache's key only (#1547): any change reads kb.yaml again through read_kb_yaml (KBFiles), whose answer, a link out refused, is the same either way",
@@ -780,8 +804,8 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 64,
-    "SAME_ANSWER": 22,
+    "DECIDED_INSIDE": 66,
+    "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 71,
     "LOCAL_ONLY": 7,
 }

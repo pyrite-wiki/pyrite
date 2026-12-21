@@ -1,0 +1,10 @@
+{
+  "empty-id.md": {
+    "input": "---\ntitle: Empty id\nid:\n---\nKeep this line.\n",
+    "expected": {"refuse": "empty_id"}
+  },
+  "no-frontmatter.md": {
+    "input": "This entry has no frontmatter.\n",
+    "expected": {"refuse": "no_frontmatter"}
+  }
+}

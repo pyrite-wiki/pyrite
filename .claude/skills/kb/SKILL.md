@@ -10,7 +10,7 @@ One entry point: `pyrite`. Most commands print JSON; `--format rich` prints a ta
 pyrite --help                                   # All commands + plugin sub-apps
 pyrite search "plugin system"                   # Full-text search (FTS5)
 pyrite get <entry-id>                           # Retrieve entry by ID
-pyrite list                                     # Table of KBs with entry counts
+pyrite list                                     # JSON list of KBs with entry counts (--format rich for a table)
 pyrite create --kb=pyrite --type=note --title="My Note" --body="Content"
 pyrite sw adrs                                  # List ADRs (software KB plugin)
 ```
@@ -33,14 +33,14 @@ pyrite search "storage" --tag=architecture      # Tag filter
 pyrite search "query" --expand                  # AI-powered query expansion
 ```
 
-FTS5 syntax: simple terms, `"exact phrase"`, `auth*` prefix, `storage -legacy` exclusion, `AND` boolean.
+FTS5 syntax: simple terms, `"exact phrase"`, `auth*` prefix, `storage NOT legacy` exclusion, `AND` / `OR` boolean (operators must be uppercase; quote hyphenated terms like `"cross-link"` when mixing with operators or quotes).
 
 ### Get, list, timeline, tags, backlinks
 
 ```bash
 pyrite get <entry-id>                           # Any KB; AMBIGUOUS if two hold it
 pyrite get <entry-id> --kb=pyrite               # Specific KB
-pyrite list                                     # All KBs with entry counts
+pyrite list                                     # All KBs with entry counts (JSON; --format rich for a table)
 pyrite timeline                                 # All events
 pyrite timeline --from=2025-01-01 --to=2025-12-31 --min-importance=7 --limit=20
 pyrite tags                                     # All tags with counts
@@ -169,19 +169,23 @@ kb/
 
 | Type | Key Fields | Subdirectory |
 |------|-----------|--------------|
-| `adr` | adr_number, status, deciders, date | `adrs/` |
-| `design_doc` | status, reviewers, date, author | `designs/` |
+| `adr` | adr_number, status, deciders, date, superseded_by | `adrs/` |
+| `design_doc` | status, reviewers, date, author, url | `designs/` |
 | `standard` | category, enforced | `standards/` |
+| `programmatic_validation` | category, check_command, pass_criteria | `validations/` |
+| `development_convention` | category | `conventions/` |
 | `component` | kind, path, owner, dependencies | `components/` |
-| `backlog_item` | kind, status, priority, assignee, effort | `backlog/` |
+| `backlog_item` | kind, status, priority, assignee, effort, rank | `backlog/` |
 | `runbook` | runbook_kind, audience | `runbooks/` |
+| `milestone` | status | `milestones/` |
+| `work_log` | item_id, date, decisions, rejected, open_questions | `work-logs/` |
 
-Core types also available: `note`, `person`, `organization`, `event`, `document`, `topic`, `relationship`, `timeline`.
+Core types also available: `note`, `person`, `organization`, `event`, `document`, `topic`, `relationship`, `timeline`, `collection`, `qa_assessment`, `task`.
 
 ### Status enums
 
-- **ADR**: `proposed` -> `accepted` -> `deprecated` | `superseded`
-- **Backlog**: `proposed` -> `accepted` -> `in_progress` -> `done` | `wont_do`
+- **ADR**: `proposed` -> `accepted` -> `deprecated` | `superseded` (or `rejected`)
+- **Backlog**: `proposed` -> `planned` -> `accepted` -> `in_progress` -> `review` -> `done` -> `retired` (also `deferred`, `superseded`, `wont_do`)
 - **Backlog priority**: `critical`, `high`, `medium`, `low`
 - **Backlog effort**: `XS`, `S`, `M`, `L`, `XL`
 
@@ -199,8 +203,9 @@ The backlog lives in `kb/backlog/` with three zones:
 | `kb/backlog/done/` | Completed items |
 | `kb/backlog/future-ideas/` | Lower-priority items for later |
 
-**The backlog has no index file.** `pyrite sw backlog` reads frontmatter
-directly and is the source of truth — there is no `BACKLOG.md` to keep in sync.
+**The backlog has no `BACKLOG.md` index file.** The Markdown files in `kb/backlog/`
+are the source of truth, and `pyrite sw backlog` queries the derived SQLite index
+(run `pyrite index sync` after moving files or hand-editing).
 
 ### When completing a feature:
 
@@ -234,8 +239,8 @@ type: backlog_item
 title: "Human-readable title"
 kind: feature | bug | tech_debt | improvement | spike | enhancement | documentation | docs | task | epic | refactor | chore | process
 status: proposed | planned | accepted | in_progress | review | done | retired | deferred | superseded | wont_do
-priority: high | medium | low
-effort: S | M | L | XL
+priority: critical | high | medium | low
+effort: XS | S | M | L | XL
 tags: [relevant, tags]
 ---
 

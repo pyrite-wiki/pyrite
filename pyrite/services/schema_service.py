@@ -7,6 +7,7 @@ from typing import Any
 from pyrite.config import KBConfig, PyriteConfig
 from pyrite.exceptions import KBNotFoundError, ValidationError, outside_text
 from pyrite.schema.reserved import RESERVED_FIELD_NAMES, reserved_field_error_message
+from pyrite.schema.schema_version import schema_version_problem
 from pyrite.utils.yaml import read_kb_yaml
 
 
@@ -91,6 +92,7 @@ class SchemaService:
         data = self._load_kb_yaml(kb)
         return {
             "kb_name": kb_name,
+            **({"meta_fields": data["meta_fields"]} if "meta_fields" in data else {}),
             "types": (data.get("types") or {}),
             "policies": data.get("policies", {}),
             "validation": data.get("validation", {}),
@@ -259,8 +261,9 @@ class SchemaService:
                 type_schema = kb.kb_schema.get_type_schema(type_name)
                 target = type_schema.version if type_schema else 0
                 raw_sv = values.get("_schema_version", 0)
-                if isinstance(raw_sv, bool) or not isinstance(raw_sv, int):
-                    raise ValidationError(f"invalid _schema_version: {raw_sv!r}")
+                problem = schema_version_problem(raw_sv)
+                if problem:
+                    raise ValidationError(problem)
                 entry_sv = raw_sv
                 if target > 0 and entry_sv > target:
                     raise ValidationError(

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Run the KB format conformance suite against one tool's adapter (ADR-0055 decision 8).
 
-    python3 conformance/run.py --adapter <executable> --level L0 [--fixture NAME]
+    python3 conformance/run.py --adapter <executable> --level L0|L0+ [--fixture NAME]
                                [--known-gaps FILE] [--verbose]
 
 Stdlib only. It imports nothing from Pyrite and parses no YAML: it compares the
-JSON an adapter prints with the JSON manifests under ``expected/``.
+adapter's answers and the bytes it writes with the goldens under ``expected/``.
 ``ADAPTER.md`` specifies the adapter protocol and ``README.md`` the layout.
 
 L0 (read), per fixture:
@@ -25,13 +25,28 @@ L0 (read), per fixture:
   not hide a difference between the two passes.
 * ``<fixture>/declarations`` and ``<fixture>/declarations:<scope>:<path>``:
   the tool reports the declarations the manifest lists, and answers each as
-  the manifest expects.
+  the manifest expects. ``<fixture>/defaults:<type>``: for each type the
+  manifest lists in ``defaults_types``, the tool expands ``meta_fields:
+  defaults`` to exactly ``meta-lists.json``'s ``defaults`` for that type
+  (3a.1).
+
+L0+ also runs pin on a fresh copy. Only the pinned bytes against the manifest
+(:value) can be a gap. Writing the reader's own id as one last line, preserving
+all reads, and leaving every other file alone are unconditional.
 
 And once per run, ``hash/<vector>``: each ``meta/hash/`` vector's JCS bytes are
-the canonical form of its JSON value and its ``value_hash`` is their SHA-256.
-A file there that is not a vector in README.md's format fails as its own
-``hash/`` case; a dotfile there (``.DS_Store``) is skipped. Neither these nor
-``<fixture>/manifest`` nor ``<fixture>/meta-deleted`` can be a known gap.
+the canonical form of its JSON value and its ``value_hash`` is their SHA-256;
+``filename/<vector>``: each ``meta/filename/`` vector's answer is the one
+ADR-0055 3.2's naming rule gives; ``parse/<vector>``: a vector in README.md's
+shape (a tool's own tests read it); ``rebuild/<vector>``: the same, and
+``rebuild/<vector>:meta``: the tool's ``meta`` for a one-entry KB built from
+the vector (its entry, a ``kb.yaml`` declaring its ``declared`` list, its
+ledger under ``.kb/meta/``) equals the vector's ``expected``, ``fields``
+exactly and the lists as sets (ADR-0055 3a.9, #2652). A file there that is not
+a vector fails as its own case; a dotfile there (``.DS_Store``) is skipped.
+None of these, nor ``<fixture>/manifest`` nor ``<fixture>/meta-deleted``, can
+be a known gap, except ``rebuild/<vector>:meta``: a tool's disagreement with a
+vector's values.
 
 A failing case named in the known-gaps file (``<case>  #<issue>``) is reported
 as GAP and does not fail the run; a listed case that passes, or that no longer
@@ -43,6 +58,7 @@ Exit status: 0 when no case fails, 1 when one does, 2 on a usage error.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import math
@@ -56,10 +72,16 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LEVELS_HERE = ("L0",)
+LEVELS_HERE = ("L0", "L0+")
 LEVELS_LATER = {"L1": "#2580", "L2": "#2581", "L3": "#2582"}
 ADAPTER_TIMEOUT = 120  # seconds, per adapter call
+REBUILD_WORKERS = 4  # rebuild/ vectors read at once (#2652)
 READ_ASPECTS = ("id", "type", "frontmatter", "body", "links")
+#: A read's optional ``meta`` answer (ADAPTER.md): graded where the manifest
+#: has ``meta`` (and, for the ``meta-deleted`` pass, ``meta_deleted``).
+META_KEYS = ("fields", "unknown", "current", "history", "stale", "orphaned", "duplicates", "both")
+#: The vector classes under ``meta/``: graded once per run, never a known gap.
+VECTOR_CLASSES = ("hash/", "filename/", "parse/", "rebuild/")
 GAP_LINE = re.compile(r"(?P<case>\S+)\s+(?P<issue>#\d+)(?:\s.*)?")
 # A field name is an identifier in any script (a letter or `_`, then letters,
 # digits, `_` or `-`): the contract does not restrict field names to ASCII.
@@ -89,6 +111,46 @@ def load_meta_lists(path: Path) -> tuple[frozenset[str], dict[str, frozenset[str
         if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
             raise ValueError(f"{path}: split_lists.{field} must be a list of strings")
     return frozenset(never), {f: frozenset(k) for f, k in splits.items()}
+
+
+def load_defaults(path: Path) -> dict:
+    """``meta_fields: defaults`` expanded per type, from ``meta-lists.json``
+    (ADR-0055 3a.1): a function of the type name, every type's list plus the
+    type's own additions. Returns ``{"every_type": [...], "types": {t: [...]},
+    "writer_names": [...]}`` with sorted lists; :func:`expand_defaults` answers
+    for one type. A file whose ``defaults`` is malformed raises ``ValueError``."""
+    data = json.loads(path.read_text(encoding="utf-8"))["defaults"]
+    for key in ("every_type", "types", "writer_names", "sub_keys"):
+        if key not in data:
+            raise ValueError(f"{path}: defaults.{key} is missing")
+    every, types, writers = data["every_type"], data["types"], data["writer_names"]
+    named = (
+        ("every_type", every),
+        ("writer_names", writers),
+        *((f"types.{t}", k) for t, k in types.items()),
+    )
+    for name, keys in named:
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            raise ValueError(f"{path}: defaults.{name} must be a list of strings")
+    sub_keys = data["sub_keys"]
+    if not isinstance(sub_keys, dict):
+        raise ValueError(f"{path}: defaults.sub_keys must be an object")
+    if sub_keys:
+        raise ValueError(
+            f"{path}: defaults.sub_keys must be empty (core defaults name no sub-key),"
+            f" got {sorted(sub_keys)}"
+        )
+    out = {"every_type": sorted(every), "types": {t: sorted(k) for t, k in types.items()}}
+    out["writer_names"] = sorted(writers)
+    # A writer name is a whole field some default list carries.
+    if not set(writers) <= set(every) | {n for k in types.values() for n in k}:
+        raise ValueError(f"{path}: defaults.writer_names name a field no default list has")
+    return out
+
+
+def expand_defaults(defaults: dict, entry_type: str) -> list[str]:
+    """What ``meta_fields: defaults`` takes for ``entry_type``, sorted."""
+    return sorted(set(defaults["every_type"]) | set(defaults["types"].get(entry_type, ())))
 
 
 def declaration_refusal(
@@ -298,8 +360,217 @@ def check_hash_vectors(directory: Path) -> list[tuple[str, str | None]]:
 
 
 # --------------------------------------------------------------------------
+# filename/, parse/ and rebuild/ (ADR-0055 3.2, 3a.4, 8.7)
+# --------------------------------------------------------------------------
+
+_FNV_OFFSET = 0x6C62272E07BB014262B821756295C58D
+_FNV_PRIME = 0x0000000001000000000000000000013B
+_HASHED_TAIL = re.compile(r"--h[0-9a-fA-F]{32}$")
+
+
+def fnv1a_128(data: bytes) -> str:
+    h = _FNV_OFFSET
+    for byte in data:
+        h = ((h ^ byte) * _FNV_PRIME) % (1 << 128)
+    return format(h, "032x")
+
+
+def ledger_name(entry_id: str) -> str:
+    """ADR-0055 3.2: an id's ledger name under ``.kb/meta/``."""
+    direct = entry_id.replace("%", "%25").replace("/", "%2F")
+    if (
+        len(entry_id.encode("utf-8")) <= 180
+        and len((direct + ".jsonl").encode("utf-8")) <= 240
+        and not _HASHED_TAIL.search(direct)
+    ):
+        return direct + ".jsonl"
+    prefix = re.sub(r"[^A-Za-z0-9._-]", "", entry_id[:96].replace("/", "-")).rstrip("-.")
+    return f"{prefix or 'entry'}--h{fnv1a_128(entry_id.encode('utf-8'))}.jsonl"
+
+
+def read_ledger_name(name: str) -> dict:
+    """``{"id": ...}``, ``{"hashed": True}`` or ``{"refuse": "not_a_ledger_name"}``."""
+    refused = {"refuse": "not_a_ledger_name"}
+    if not name.endswith(".jsonl") or name == ".jsonl":
+        return refused
+    stem = name[: -len(".jsonl")]
+    if _HASHED_TAIL.search(stem):
+        return {"hashed": True}
+    if re.search(r"%(?!25|2F)", stem) or "/" in stem:
+        return refused
+    entry_id = stem.replace("%2F", "/").replace("%25", "%")
+    return {"id": entry_id} if ledger_name(entry_id) == name else refused
+
+
+def _vector_files(directory: Path, kind: str, results: list) -> dict[str, dict]:
+    vectors: dict[str, dict] = {}
+    for path in sorted(directory.iterdir()) if directory.is_dir() else []:
+        if path.name.startswith("."):
+            continue
+        if path.suffix != ".json" or not path.is_file():
+            results.append(
+                (f"{kind}/{path.name}", "not a vector: a vector is a `<name>.json` file")
+            )
+            continue
+        try:
+            vector = json.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            results.append((f"{kind}/{path.stem}", f"not a vector: not a JSON document ({exc})"))
+            continue
+        if not (
+            isinstance(vector, dict)
+            and set(vector) == {"description", "input", "expected"}
+            and isinstance(vector["description"], str)
+            and isinstance(vector["input"], dict)
+            and isinstance(vector["expected"], dict)
+        ):
+            results.append(
+                (f"{kind}/{path.stem}", "not a vector: needs exactly description, input, expected")
+            )
+            continue
+        vectors[path.stem] = vector
+    return vectors
+
+
+def check_filename_vectors(directory: Path) -> list[tuple[str, str | None]]:
+    """(case, failure-or-None) per ``meta/filename/`` vector: its answer is the
+    one ADR-0055 3.2's rule gives (the runner's own stdlib reading of it)."""
+    results: list[tuple[str, str | None]] = []
+    for name, vector in _vector_files(directory, "filename", results).items():
+        given, want = vector["input"], vector["expected"]
+        problem = None
+        if set(given) == {"id"} and set(want) == {"name"}:
+            got = ledger_name(given["id"])
+            if got != want["name"]:
+                problem = f"the id's ledger name is {got!r}, the vector says {want['name']!r}"
+        elif set(given) == {"name"} and len(want) == 1 and set(want) <= {"id", "hashed", "refuse"}:
+            got = read_ledger_name(given["name"])
+            if got != want:
+                problem = f"the name reads as {got}, the vector says {want}"
+        elif (
+            set(given) == {"ids"}
+            and isinstance(given["ids"], list)
+            and len(given["ids"]) == 2
+            and set(want) == {"same_ledger"}
+        ):
+            a, b = (ledger_name(i).casefold() for i in given["ids"])
+            if (a == b) is not want["same_ledger"]:
+                problem = f"same_ledger is {a == b}, the vector says {want['same_ledger']}"
+        else:
+            problem = "not a vector: input/expected is none of id/name, name/{id|hashed|refuse}, ids/same_ledger"
+        results.append((f"filename/{name}", problem))
+    return results
+
+
+def check_tool_vectors(directory: Path, kind: str) -> list[tuple[str, str | None]]:
+    """``parse/`` and ``rebuild/``: the runner reads no YAML and parses no
+    ledger, so it checks each vector's shape; each tool's own tests read them."""
+    results: list[tuple[str, str | None]] = []
+    wanted = {
+        "parse": ({"text"}, {"records", "skipped"}),
+        "rebuild": (
+            {"entry", "declared", "ledger"},
+            {"fields", "unknown", "current", "history", "stale", "orphaned", "duplicates", "both"},
+        ),
+    }[kind]
+    for name, vector in _vector_files(directory, kind, results).items():
+        ok = set(vector["input"]) == wanted[0] and set(vector["expected"]) == wanted[1]
+        results.append(
+            (
+                f"{kind}/{name}",
+                None
+                if ok
+                else f"not a vector: input needs {sorted(wanted[0])}, expected {sorted(wanted[1])}",
+            )
+        )
+    return results
+
+
+# --------------------------------------------------------------------------
 # The adapter
 # --------------------------------------------------------------------------
+
+
+_ENTRY_KEY = re.compile(r"^(id|type):[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+
+
+def _plain_scalar(text: str) -> str:
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1]
+    return text
+
+
+def rebuild_kb(vector: dict, kb_dir: Path) -> str:
+    """Write ``vector``'s one-entry KB to ``kb_dir`` and return the entry's path.
+
+    The runner parses no YAML: the entry's ``id`` and ``type`` are its first
+    ``id:`` and ``type:`` lines, and ``kb.yaml`` is written as JSON, which YAML
+    reads. The ledger is written under ``.kb/meta/`` when the vector has one."""
+    given = vector["input"]
+    head = given["entry"].split("\n---", 1)[0]
+    keys = {k: _plain_scalar(v) for k, v in reversed(_ENTRY_KEY.findall(head))}
+    entry_id, entry_type = keys["id"], keys.get("type", "note")
+    path = f"entries/{entry_id.replace('/', '-')}.md"
+    (kb_dir / "entries").mkdir(parents=True)
+    (kb_dir / path).write_text(given["entry"], encoding="utf-8")
+    spec = {
+        "name": "rebuild",
+        "description": "A one-entry KB built from a meta/rebuild/ vector (synthetic).",
+        "types": {entry_type: {"meta_fields": given["declared"]}},
+    }
+    (kb_dir / "kb.yaml").write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")
+    if given["ledger"]:
+        (kb_dir / ".kb" / "meta").mkdir(parents=True)
+        (kb_dir / ".kb" / "meta" / ledger_name(entry_id)).write_text(
+            given["ledger"], encoding="utf-8"
+        )
+    return path
+
+
+def _rebuild_value_case(
+    name: str, vector: dict, adapter: list[str], scratch: Path, env_base: dict[str, str]
+) -> tuple[str, str | None]:
+    case = f"rebuild/{name}:meta"
+    kb_dir = scratch / "rebuild-vectors" / name / "kb"
+    try:
+        path = rebuild_kb(vector, kb_dir)
+        _copy_git(kb_dir)
+    except (KeyError, TypeError, OSError, subprocess.SubprocessError):
+        return case, "cannot build a KB from this vector"
+    env = dict(
+        env_base, CONFORMANCE_FIXTURE=f"rebuild/{name}", CONFORMANCE_SCRATCH=str(kb_dir.parent)
+    )
+    try:
+        answer = call_adapter(adapter, ["read", str(kb_dir), path], env)
+    except AdapterError as exc:
+        return case, str(exc)
+    return case, compare_meta(vector["expected"], answer.get("meta"))
+
+
+def check_rebuild_values(
+    directory: Path, adapter: list[str], scratch: Path, env_base: dict[str, str]
+) -> list[tuple[str, str | None]]:
+    """``rebuild/<vector>:meta``: ask the adapter to read a KB built from each
+    well-formed vector and compare its ``meta`` with the vector's ``expected``
+    (ADR-0055 3a.9: every tool rebuilds the same value; the vectors are the
+    test). A vector that is not in README.md's shape is graded for shape only.
+    The vectors are independent KBs, so a few are read at once: a tool that
+    starts slowly (Pyrite's CLI indexes each KB) would otherwise take minutes."""
+    graded = {
+        name: vector
+        for name, vector in _vector_files(directory, "rebuild", []).items()
+        if set(vector["input"]) == {"entry", "declared", "ledger"}
+        and set(vector["expected"]) == set(META_KEYS)
+    }
+    workers = max(1, min(REBUILD_WORKERS, len(graded)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(
+            pool.map(
+                lambda item: _rebuild_value_case(item[0], item[1], adapter, scratch, env_base),
+                graded.items(),
+            )
+        )
 
 
 def call_adapter(adapter: list[str], args: list[str], env: dict[str, str]) -> dict:
@@ -361,7 +632,8 @@ def compare_read(expected: dict, answer: dict) -> dict[str, str | None]:
     if "refuse" in answer:
         if expected.get("may_refuse"):
             return {"refuse": None}
-        return dict.fromkeys(READ_ASPECTS, f"the tool refused the file: {answer['refuse']!r}")
+        aspects = READ_ASPECTS + (("meta",) if "meta" in expected else ())
+        return dict.fromkeys(aspects, f"the tool refused the file: {answer['refuse']!r}")
     results: dict[str, str | None] = {}
     for aspect in ("id", "type"):
         got, want = answer.get(aspect), expected[aspect]
@@ -401,7 +673,29 @@ def compare_read(expected: dict, answer: dict) -> dict[str, str | None]:
     results["links"] = (
         None if got_links == want_links else f"got {got_links}, expected {want_links}"
     )
+    if "meta" in expected:
+        results["meta"] = compare_meta(expected["meta"], answer.get("meta"))
     return results
+
+
+def compare_meta(want: dict, got) -> str | None:
+    """``got``, a read's ``meta`` answer, against the manifest's ``want``.
+    ``fields`` compare exactly (an item's position is its identity); every
+    other key is a list of record ids or paths that compares as a set."""
+    if not isinstance(got, dict):
+        return f"got {_canonical(got)}, expected a `meta` mapping"
+    diffs = []
+    for key in META_KEYS:
+        have, need = got.get(key), want.get(key, {} if key == "fields" else [])
+        if key == "fields":
+            same = _canonical(have) == _canonical(need)
+        else:
+            same = isinstance(have, list) and sorted(map(_canonical, have)) == sorted(
+                map(_canonical, need)
+            )
+        if not same:
+            diffs.append(f"{key}: got {_canonical(have)}, expected {_canonical(need)}")
+    return "; ".join(diffs) or None
 
 
 def answer_aspects(answer: dict) -> dict[str, str]:
@@ -427,10 +721,20 @@ def answer_aspects(answer: dict) -> dict[str, str]:
 # --------------------------------------------------------------------------
 
 
-def _copy_fixture(src: Path, dest: Path, *, without_meta: bool) -> None:
+def _copy_fixture(src: Path, dest: Path, *, without_meta: bool, refusals=None) -> None:
     shutil.copytree(src, dest, symlinks=True)
     if without_meta:
         shutil.rmtree(dest / ".kb" / "meta", ignore_errors=True)
+    for rel, case in (refusals or {}).items():
+        if Path(rel).name != rel or not rel.endswith(".md"):
+            raise ValueError(f"expected a Markdown file name for a pin refusal, got {rel!r}")
+        with (dest / rel).open("xb") as f:
+            f.write(case["input"].encode("utf-8"))
+    _copy_git(dest)
+
+
+def _copy_git(dest: Path) -> None:
+    """``git init`` ``dest`` and commit what is in it."""
     git = [
         "git",
         "-c",
@@ -459,8 +763,154 @@ def _read_all(adapter, kb_dir: Path, paths: list[str], env) -> tuple[dict, dict[
     return listing, reads
 
 
+def _files(kb: Path) -> dict[str, bytes]:
+    """All KB bytes, including files the adapter doesn't list."""
+    files = {}
+    for path in kb.rglob("*"):
+        rel = path.relative_to(kb)
+        if rel.parts[0] == ".git":
+            continue
+        if path.is_symlink():
+            raise ValueError(f"{rel}: unexpected symlink in the pin fixture")
+        if path.is_file():
+            files[rel.as_posix()] = path.read_bytes()
+    return files
+
+
+def _pinned(original: bytes, entry_id: str) -> bytes:
+    """The one allowed insertion in these block-frontmatter fixtures. No YAML reader."""
+    at = original.index(b"\n---") + 1
+    eol = b"\r\n" if original[:at].endswith(b"\r\n") else b"\n"
+    words = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*", entry_id) or entry_id.lower() in words:
+        entry_id = "'" + entry_id.replace("'", "''") + "'"
+    return original[:at] + b"id: " + entry_id.encode() + eol + original[at:]
+
+
+def _pin_line_problem(original: bytes, data: bytes, entry_id) -> str | None:
+    if not isinstance(entry_id, str) or entry_id.splitlines() != [entry_id]:
+        return "no single-line id from the pre-pin read"
+    if data == _pinned(original, entry_id):
+        return None
+    if re.search(rb"(?m)^id: '?" + re.escape(entry_id.encode()) + rb"-\d+'?\r?$", data):
+        return "collision: pin must not add a numeric suffix"
+    return f"expected only one last id line with the reader's value {entry_id!r}"
+
+
+def _pin_defaults(answer: dict) -> dict[str, set[str]] | None:
+    """Compare each type's names as a set, keeping an omitted answer distinct."""
+    if "defaults" not in answer:
+        return None
+    defaults = answer["defaults"]
+    if not isinstance(defaults, dict):
+        raise AdapterError("declarations must return defaults as an object")
+    by_type = {}
+    for entry_type, names in defaults.items():
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise AdapterError(f"defaults for {entry_type} must be a list of strings")
+        by_type[entry_type] = set(names)
+    return by_type
+
+
+def _pin_reads(adapter, kb, paths, env):
+    listing, reads = _read_all(adapter, kb, paths, env)
+    listed = listing.get("paths")
+    if not isinstance(listed, list) or not all(isinstance(p, str) for p in listed):
+        raise AdapterError("list must return a list of paths")
+    answer = call_adapter(adapter, ["declarations", str(kb)], env)
+    decls = answer.get("declarations")
+    if not isinstance(decls, list):
+        raise AdapterError("declarations must return a list of declarations")
+    return set(listed), reads, sorted(map(_canonical, decls)), _pin_defaults(answer)
+
+
+def run_pin(name, root, adapter, entries, scratch, env) -> list[tuple[str, str | None]]:
+    """Grade the tool against its own reader and independently against the byte goldens."""
+    prefix = f"{name}/pin"
+    expected = root / "expected" / name / "pin"
+    kb = scratch / name / "pin" / "kb"
+    env = dict(env, CONFORMANCE_SCRATCH=str(kb.parent))
+    targets = {
+        rel: e["id"]
+        for rel, e in entries.items()
+        if "frontmatter" in e and "id" not in e["frontmatter"]
+    }
+    try:
+        vectors = expected / "refusals.json"
+        refusals = json.loads(vectors.read_text(encoding="utf-8")) if vectors.exists() else {}
+        _copy_fixture(root / "fixtures" / name, kb, without_meta=False, refusals=refusals)
+        before = _files(kb)
+        goldens = {
+            p.relative_to(expected).as_posix(): p.read_bytes() for p in expected.rglob("*.md")
+        }
+        missing_or_extra = goldens.keys() ^ targets.keys()
+        if missing_or_extra:
+            raise ValueError(f"pin goldens differ from id-less entries: {sorted(missing_or_extra)}")
+        for rel, entry_id in targets.items():
+            if goldens[rel] != _pinned(before[rel], entry_id):
+                raise ValueError(f"{rel}: golden must add only the last line for {entry_id!r}")
+    except (OSError, ValueError, KeyError) as exc:
+        return [(f"{prefix}/manifest", str(exc))]
+
+    paths = sorted(entries.keys() | refusals.keys())
+    try:
+        listed, reads, decls, defaults = _pin_reads(adapter, kb, paths, env)
+        refused = call_adapter(adapter, ["pin", str(kb)], env)
+        after = _files(kb)
+        new_listing, rereads, new_decls, new_defaults = _pin_reads(adapter, kb, paths, env)
+    except (AdapterError, OSError, ValueError) as exc:
+        return [(f"{prefix}/adapter", str(exc))]
+
+    # A refusal, an existing id and a non-entry all mean no write. Inspect
+    # the tree, not the adapter's account of which files it changed.
+    changed = {rel for rel in before.keys() | after.keys() if before.get(rel) != after.get(rel)}
+    wrong = (changed ^ targets.keys()) | (before.keys() ^ after.keys())
+    wrong |= (entries.keys() - listed) | (listed - set(paths)) | (refused.keys() - refusals.keys())
+    results = [(f"{prefix}/files", f"wrong file set: {sorted(wrong)}" if wrong else None)]
+    for rel, case in refusals.items():
+        want, got = case["expected"], refused.get(rel)
+        problem = None if got == want else f"got {got!r}, expected {want!r}"
+        results.append((f"{prefix}/{rel}:refuse", problem))
+
+    differ = []
+    if listed != new_listing:
+        differ.append(f"list: {sorted(listed ^ new_listing)}")
+    if decls != new_decls:
+        differ.append("declarations")
+    if defaults != new_defaults:
+        differ.append("defaults")
+    for rel in paths:
+        old, new = reads[rel], rereads[rel]
+        if "_adapter_error" in old or "_adapter_error" in new:
+            differ.append(f"{rel}: {old.get('_adapter_error') or new.get('_adapter_error')}")
+            continue
+        if rel in targets:
+            data = after.get(rel, b"")
+            entry_id = old.get("id")
+            problem = _pin_line_problem(before[rel], data, entry_id)
+            results.append((f"{prefix}/{rel}:line", problem))
+            mismatch = None if data == goldens[rel] else f"expected the pin for {targets[rel]!r}"
+            results.append((f"{prefix}/{rel}:value", mismatch))
+            # Only the explicit id is new. Compare every other answer to
+            # this tool's own pre-pin answer, even for a known manifest gap.
+            fm = old.get("frontmatter")
+            if not isinstance(fm, dict) or "id" in fm:
+                differ.append(f"{rel}:frontmatter before pin")
+            else:
+                old = dict(old, frontmatter={**fm, "id": entry_id})
+        left, right = answer_aspects(old), answer_aspects(new)
+        for key in sorted(left.keys() | right.keys()):
+            if left.get(key) != right.get(key):
+                differ.append(f"{rel}:{key}")
+        if "meta" in old or "meta" in new:
+            if not isinstance(old.get("meta"), dict) or compare_meta(old["meta"], new.get("meta")):
+                differ.append(f"{rel}:meta")
+    results.append((f"{prefix}/reads", f"pin changed reads: {differ}" if differ else None))
+    return results
+
+
 def run_fixture(
-    name: str, root: Path, adapter: list[str], lists, scratch: Path, env_base
+    name: str, root: Path, adapter: list[str], lists, scratch: Path, env_base, *, pin=False
 ) -> list[tuple[str, str | None]]:
     results: list[tuple[str, str | None]] = []
     manifest = json.loads((root / "expected" / name / "read.json").read_text(encoding="utf-8"))
@@ -533,6 +983,7 @@ def run_fixture(
         answer = reads.get(rel, {"_adapter_error": "not read"})
         if "_adapter_error" in answer:
             aspects = ("refuse",) if "refuse" in entries[rel] else READ_ASPECTS
+            aspects += ("meta",) if "meta" in entries[rel] else ()
             results.extend((f"{name}/{rel}:{a}", answer["_adapter_error"]) for a in aspects)
             continue
         for aspect, problem in compare_read(entries[rel], answer).items():
@@ -570,6 +1021,23 @@ def run_fixture(
             f"answers differ with .kb/meta/ deleted: {differ}" if differ else None,
         )
     )
+    # The one aspect that may differ between the passes: declared meta read
+    # from `.kb/meta/`, graded in each pass against the manifest (#2569).
+    # Without the ledgers it reads as unknown, never as false.
+    for rel in paths:
+        if "meta_deleted" not in entries[rel]:
+            continue
+        deleted = deleted_reads.get(rel, {"_adapter_error": "not read"})
+        results.append(
+            (
+                f"{name}/meta-deleted/{rel}:meta",
+                deleted.get("_adapter_error")
+                or compare_meta(entries[rel]["meta_deleted"], deleted.get("meta")),
+            )
+        )
+
+    if pin:
+        results.extend(run_pin(name, root, adapter, entries, scratch, env))
 
     # Declarations: the tool reports the manifest's, and answers each as expected.
     answer = passes["declarations"]
@@ -593,6 +1061,7 @@ def run_fixture(
         if part
     )
     results.append((f"{name}/declarations", problem or None))
+    results.extend(_check_defaults(name, root, decl_manifest, answer))
     for decl in decl_manifest["declarations"]:
         case = f"{name}/declarations:{decl['scope']}:{decl['declaration']}"
         got = by_key.get((decl["scope"], decl["declaration"]))
@@ -613,6 +1082,44 @@ def run_fixture(
                 else f"the tool answered {_canonical(got_answer)}, expected {_canonical(decl['expected'])}",
             )
         )
+    return results
+
+
+def _check_defaults(
+    name: str, root: Path, decl_manifest: dict, answer: dict
+) -> list[tuple[str, str | None]]:
+    """``<fixture>/defaults:<type>``: for each type the manifest names, the
+    tool expands ``meta_fields: defaults`` to exactly ``meta-lists.json``'s
+    list (ADR-0055 3a.1). The answer's ``defaults`` is ``{type: [names]}``."""
+    types = decl_manifest.get("defaults_types")
+    if not types:
+        return []
+    defaults = load_defaults(root / "meta-lists.json")
+    got_all = answer.get("defaults")
+    results: list[tuple[str, str | None]] = []
+    for entry_type in types:
+        case = f"{name}/defaults:{entry_type}"
+        got = got_all.get(entry_type) if isinstance(got_all, dict) else None
+        want = expand_defaults(defaults, entry_type)
+        if not isinstance(got, list) or not all(isinstance(k, str) for k in got):
+            results.append((case, "the answer has no `defaults` list for this type"))
+        elif sorted(got) != want:
+            missing, extra = sorted(set(want) - set(got)), sorted(set(got) - set(want))
+            note = ""
+            # The writer names (automation's three ledgers) are the fields a
+            # tool most often drops: name them apart from the rest.
+            lost = [n for n in defaults["writer_names"] if n in missing]
+            if lost:
+                note = f"; writer names missing: {lost}"
+            results.append(
+                (
+                    case,
+                    f"`defaults` expands to {sorted(got)}, expected {want}"
+                    f" (missing {missing}, extra {extra}{note})",
+                )
+            )
+        else:
+            results.append((case, None))
     return results
 
 
@@ -642,7 +1149,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--adapter", required=True, help="the adapter executable, with any arguments (shell-split)"
     )
-    parser.add_argument("--level", required=True, help="the level to run: L0")
+    parser.add_argument("--level", required=True, help="L0 (read) or L0+ (read and pin)")
     parser.add_argument("--fixture", action="append", help="run only this fixture (repeatable)")
     parser.add_argument(
         "--known-gaps",
@@ -698,17 +1205,27 @@ def main(argv: list[str] | None = None) -> int:
 
     env_base = {k: v for k, v in os.environ.items() if not k.startswith("CONFORMANCE_")}
     results = check_hash_vectors(root / "meta" / "hash")
+    results += check_filename_vectors(root / "meta" / "filename")
+    results += check_tool_vectors(root / "meta" / "parse", "parse")
+    results += check_tool_vectors(root / "meta" / "rebuild", "rebuild")
+    pin = args.level == "L0+"
     with tempfile.TemporaryDirectory(prefix="kb-conformance-") as tmp:
         for name in fixtures:
-            results.extend(run_fixture(name, root, adapter, lists, Path(tmp), env_base))
+            results.extend(run_fixture(name, root, adapter, lists, Path(tmp), env_base, pin=pin))
+        if args.fixture is None:
+            results += check_rebuild_values(root / "meta" / "rebuild", adapter, Path(tmp), env_base)
 
     counts = {"PASS": 0, "FAIL": 0, "GAP": 0}
     seen = set()
     for case, problem in results:
         seen.add(case)
-        excusable = not case.endswith(("/manifest", "/meta-deleted")) and not case.startswith(
-            "hash/"
+        excusable = not case.endswith(("/manifest", "/meta-deleted")) and (
+            not case.startswith(VECTOR_CLASSES)
+            or case.startswith("rebuild/")
+            and case.endswith(":meta")
         )
+        if case.partition("/")[2].startswith("pin/"):
+            excusable = case.endswith(":value")
         if problem is None and case in gaps:
             status, note = (
                 "FAIL",
@@ -725,7 +1242,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{status:4} {case}" + (f"  -- {note}" if note else ""))
     selected = tuple(f"{f}/" for f in fixtures)
     for case in sorted(gaps):
-        in_scope = case.startswith(selected) or (args.fixture is None and case.startswith("hash/"))
+        if not pin and case.partition("/")[2].startswith("pin/"):
+            continue
+        in_scope = case.startswith(selected) or (
+            args.fixture is None and case.startswith(VECTOR_CLASSES)
+        )
         if case not in seen and in_scope:
             counts["FAIL"] += 1
             print(

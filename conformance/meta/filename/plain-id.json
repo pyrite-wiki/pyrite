@@ -1,0 +1,9 @@
+{
+  "description": "An id with nothing to escape is its own name, with .jsonl appended.",
+  "input": {
+    "id": "river-survey"
+  },
+  "expected": {
+    "name": "river-survey.jsonl"
+  }
+}

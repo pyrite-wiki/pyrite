@@ -3,6 +3,61 @@
   "level": "L0",
   "entries": [
     {
+      "path": "2026.md",
+      "id": "2026",
+      "type": "note",
+      "frontmatter": {
+        "title": "2026",
+        "importance": 5,
+        "lifecycle": "active"
+      },
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "links": []
+    },
+    {
+      "path": "Mixed-Case.md",
+      "id": "Mixed-Case",
+      "type": "note",
+      "frontmatter": {
+        "title": "Untitled Idea",
+        "importance": 5,
+        "lifecycle": "active"
+      },
+      "body_sha256": "f3f6fb02a930536f8d3fdc64c3fd9a3a581b60b40a8aa3b91cc166b9037a96eb",
+      "links": [
+        {
+          "via": "body",
+          "target": "field-notes",
+          "kb": null,
+          "relation": null
+        }
+      ]
+    },
+    {
+      "path": "crlf-note.md",
+      "id": "crlf-note",
+      "type": "note",
+      "frontmatter": {
+        "title": "CRLF note",
+        "importance": 5,
+        "lifecycle": "active"
+      },
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "links": []
+    },
+    {
+      "path": "no-title.md",
+      "id": "no-title",
+      "type": "note",
+      "frontmatter": {
+        "type": "note",
+        "importance": 5,
+        "lifecycle": "active"
+      },
+      "body_sha256": "315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3",
+      "links": []
+    },
+    {
       "path": "notes/field-notes.md",
       "id": "field-notes",
       "type": "note",
@@ -71,6 +126,8 @@
   ],
   "not_entries": [
     "README.md",
-    "_templates/note.md"
+    "_templates/note.md",
+    "_templates/x.md",
+    "sub/README.md"
   ]
 }

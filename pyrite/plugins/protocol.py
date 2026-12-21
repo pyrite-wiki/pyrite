@@ -118,6 +118,12 @@ class PyritePlugin(Protocol):
         """
         Return MCP tools for the given tier.
 
+        Declare a tool at its lowest permitted tier by returning it from
+        get_mcp_tools(tier) there. The server derives readOnlyHint from that
+        tier. For writes, the definition may include an "annotations" dict
+        with destructiveHint=False for additive operations or
+        idempotentHint=True when repeating the call has no additional effect.
+
         Args:
             tier: "read", "write", or "admin"
 
@@ -311,6 +317,23 @@ class PyritePlugin(Protocol):
                         },
                     }
                 }
+        """
+        ...
+
+    def get_meta_field_defaults(self) -> dict[str, list[str]]:
+        """
+        Return, per type name, the keys this plugin's automation writes that a
+        KB's ``meta_fields: defaults`` takes as meta (ADR-0055 3a.1, #2569).
+
+        The same merge as ``get_field_schemas()``: by type name, beside core's
+        defaults (``Entry.meta_field_defaults``), the union of every plugin's.
+        A menu, not a behaviour: nothing moves until a KB opts in with
+        ``defaults``, and a KB's own list replaces the merged one. Never a
+        never-meta key (ADR-0055 3a.2): such a name is refused like any
+        declaration of it.
+
+        Returns:
+            Dict mapping type name to the names, e.g. ``{"backlog_item": ["reviews"]}``.
         """
         ...
 

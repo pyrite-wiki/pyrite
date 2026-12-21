@@ -655,6 +655,7 @@ class JournalismInvestigationPlugin:
             }
         if tier in ("write", "admin"):
             tools["investigation_create_entity"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Add a new person, organization, or asset to your investigation. Provide a type and title at minimum",
                 "inputSchema": {
                     "type": "object",
@@ -690,6 +691,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_create_event"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Record a new event or incident in your investigation timeline. Specify a type, title, and date",
                 "inputSchema": {
                     "type": "object",
@@ -726,6 +728,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_create_claim"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Document a claim or allegation that needs verification. Provide the assertion text and optionally link evidence",
                 "inputSchema": {
                     "type": "object",
@@ -762,6 +765,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_start"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Start a new investigation — create the investigation entry with scope, key questions, and initial entities to research",
                 "inputSchema": {
                     "type": "object",
@@ -802,6 +806,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_promote_claim"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Promote a corroborated or partially-verified claim to a structured edge-entity (ownership, membership, funding) in the investigation graph",
                 "inputSchema": {
                     "type": "object",
@@ -856,6 +861,7 @@ class JournalismInvestigationPlugin:
                 "handler": self._mcp_promote_claim,
             }
             tools["investigation_log_source"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Log a source document (news article, court filing, leak, etc.) with reliability assessment and classification",
                 "inputSchema": {
                     "type": "object",
@@ -896,6 +902,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_bulk_edges"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Create multiple connection entries (ownership, membership, funding) at once. Validates all edges before creating, skips duplicates, and auto-generates titles/IDs",
                 "inputSchema": {
                     "type": "object",
@@ -938,6 +945,7 @@ class JournalismInvestigationPlugin:
                 "default_kb": self._default_write_kb,
             }
             tools["investigation_ftm_import"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Import FollowTheMoney (FtM) entities into the investigation KB for Aleph interop",
                 "inputSchema": {
                     "type": "object",

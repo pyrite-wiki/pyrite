@@ -12,20 +12,21 @@ tags:
 - service
 ---
 
-Wikilink resolution, autocomplete, and wanted-page queries. Extracted from KBService to keep it focused on CRUD. All methods are read-only and use `PyriteDB.execute_sql()` for queries.
+Wikilink resolution, autocomplete, wanted-page queries, and link checking. Extracted from KBService to keep it focused on CRUD. All methods are read-only and use `PyriteDB.execute_sql()` for queries. Read scoping follows ADR-0037 (see `kb/maps/who-can-do-what.md`).
 
 ## Key Methods
 
-- `resolve_wikilink(text, kb_name)` — resolves a wikilink target (by ID or alias)
-- `resolve_batch(texts, kb_name)` — batch resolution for multiple wikilinks
-- `autocomplete(prefix, kb_name, limit)` — title/alias prefix search for editor autocomplete
-- `wanted_pages(kb_name)` — entries referenced by wikilinks but not yet created
+- `list_entry_titles(kb_name=None, query=None, limit=500, *, readable_kbs)` — entry IDs and titles for editor autocomplete
+- `resolve_entry(target, kb_name=None, *, readable_kbs)` — resolves a wikilink target (by ID, title, or alias; supports `kb:id` cross-KB form)
+- `resolve_batch(targets, kb_name=None, *, readable_kbs)` — batch resolution for multiple wikilinks
+- `get_wanted_pages(kb_name=None, limit=100, *, readable_kbs)` — entries referenced by wikilinks but not yet created
+- `check_links(kb_name=None, limit=500)` — broken links, grouped by missing target
 
 ## Consumers
 
-- REST API: `/api/entries/resolve`, `/api/entries/resolve-batch`, `/api/entries/wanted`, `/api/entries/titles`
+- REST API: `/api/entries/resolve`, `/api/entries/resolve-batch`, `/api/entries/wanted`, `/api/entries/titles`, reached through `KBService` (`pyrite/server/endpoints/entries.py`)
+- CLI: `pyrite links check` (`pyrite/cli/link_commands.py`, calls `check_links`)
 - Web UI: editor autocomplete, wikilink pills
-- MCP: `kb_backlinks` tool
 
 ## Related
 

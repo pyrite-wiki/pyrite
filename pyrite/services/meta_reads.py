@@ -26,6 +26,7 @@ from typing import Any
 
 from ..schema.field_aliases import DERIVED_KEY
 from ..schema.meta_fields import MetaSpec, meta_spec_for
+from ..schema.meta_ledger import KB_META_KEY
 
 #: The key a bounded read names the meta it left out under.
 OMITTED_KEY = "omitted"
@@ -100,6 +101,26 @@ def shape(record: dict[str, Any], spec: MetaSpec, asked: Iterable[str] = ()) -> 
                     if box is not out.get(DERIVED_KEY):
                         found |= hit
             omitted += [spelled.format(name, s) for s in subs if s in found]
+    rebuilt = out.get(KB_META_KEY)
+    if isinstance(rebuilt, dict) and isinstance(rebuilt.get("fields"), dict):
+        # Rebuilt meta is declared meta too (#2569): left out unless named.
+        kept: dict[str, Any] = {}
+        for name, value in rebuilt["fields"].items():
+            if name in asked:
+                kept[name] = value
+                continue
+            if name in spec.whole:
+                names = [name]
+            elif name in spec.item_subkeys and isinstance(value, list):
+                found = {k for item in value if isinstance(item, dict) for k in item}
+                names = [f"{name}[].{s}" for s in spec.item_subkeys[name] if s in found]
+            elif isinstance(value, dict):
+                names = [f"{name}.{s}" for s in spec.map_subkeys.get(name, ()) if s in value]
+            else:
+                names = [name]
+            omitted += [n for n in names if n not in omitted]
+        if kept != rebuilt["fields"]:
+            out[KB_META_KEY] = {**rebuilt, "fields": kept}
     if not omitted:
         return record
     out[OMITTED_KEY] = omitted
@@ -154,3 +175,14 @@ def project_omitted(original: dict[str, Any], projected: dict[str, Any]) -> dict
     if kept:
         projected[OMITTED_KEY] = kept
     return projected
+
+
+# --- Reading `.kb/meta/` (#2569, ADR-0055 3a.7 phase 1) ----------------------
+
+
+def is_kb_meta_echo(value: Any) -> bool:
+    """Whether ``value`` is a ``kb_meta`` a read could have written (the
+    shape :func:`read_kb_meta` gives): read transport, set aside on update."""
+    from ..schema.meta_ledger import empty_meta
+
+    return isinstance(value, dict) and "ledger" in value and set(value) <= set(empty_meta({}))

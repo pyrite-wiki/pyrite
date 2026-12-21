@@ -809,6 +809,10 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "written; a file that did not load never reaches a save",
     ),
     "pyrite/cli/__init__.py::generate_readme_cmd": (NOT_ENTRY, "writes the KB's README.md"),
+    "pyrite/cli/agent_instructions.py::_install_pi_skill": (
+        NOT_ENTRY,
+        "writes the Pi skill's SKILL.md",
+    ),
     "pyrite/services/kb_registry_service.py::_Created.write_new": (
         NOT_ENTRY,
         "creates a new KB's kb.yaml and _templates files for _apply_preset (expect=ABSENT)",

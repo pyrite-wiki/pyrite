@@ -422,10 +422,15 @@ def register_entry_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
-        """Get a specific entry by ID."""
+        """Get a specific entry by ID.
+
+        For a type whose `kb.yaml` declares `meta_fields`, the JSON read also
+        carries `kb_meta`: the meta rebuilt from the entry's ledger under
+        `.kb/meta/`, never merged into the fields.
+        """
         # Not on the outcome contract yet: `--format markdown` and `csv` are taught for
         # this command and the shared option offers json, yaml and rich only. It moves
         # with `pyrite-read get` (ADR-0046, slice 3).
@@ -966,7 +971,10 @@ def register_entry_commands(app: typer.Typer) -> None:
         kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
         force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation"),
         output_format: str = typer.Option(
-            "rich", "--format", callback=validate_output_format, help="Output format"
+            "rich",
+            "--format",
+            callback=validate_output_format,
+            help="Output format: rich, json, markdown, csv, csv-safe, yaml",
         ),
     ):
         """Delete an entry from a knowledge base."""
@@ -1102,6 +1110,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             if dry_run:
                 console.print(markup_line("  File: {}", result["file_path"]))
                 console.print("[yellow]Dry run — no files modified.[/yellow]")
+            _print_warnings(console, result.get("warnings") or [])
 
         if skipped or partial:
             return Outcome.partial(result, rich=rich)
