@@ -222,6 +222,7 @@ Several tests still walk every registered command and option across Pyrite and a
 - `tests/test_doc_kb_lifecycle_skill.py`
 - `tests/test_doc_research_skills.py`
 - `tests/test_help_texts_render.py`
+- `tests/test_kb_meta_propose.py`
 - `tests/test_kb_walk_cli.py`
 - `tests/test_outcome_boundaries.py`
 - `tests/test_outcome_walk_params.py`

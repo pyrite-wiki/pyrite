@@ -58,6 +58,11 @@ def kb_names_clause(
     return f"{column} IN ({', '.join(keys)})"
 
 
+def escape_like(value: str) -> str:
+    """Escape SQL ``LIKE`` metacharacters (``\\``, ``%``, ``_``) for ``ESCAPE '\\'``."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 #: A link row's identity: (target, target_kb, relation, target_prefix,
 #: target_path). For a link that names an id, ``target`` is that id and
 #: ``target_path`` is None; for a Markdown link to an entry file (#1723) both
@@ -1727,10 +1732,10 @@ class BaseBackend(ABC):
             sort_by = "title"
         if sort_order not in ("asc", "desc"):
             sort_order = "asc"
-        folder_prefix = folder_path.rstrip("/") + "/"
+        folder_prefix = escape_like(folder_path.rstrip("/") + "/")
         sql = f"""
             SELECT * FROM entry
-            WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix
+            WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix ESCAPE '\\'
               AND entry_type != 'collection'
             ORDER BY {sort_by} {sort_order}
             LIMIT :limit OFFSET :offset
@@ -1747,11 +1752,11 @@ class BaseBackend(ABC):
         return shape_entry_rows(rows, self._session)
 
     def count_entries_in_folder(self, kb_name: str, folder_path: str) -> int:
-        folder_prefix = folder_path.rstrip("/") + "/"
+        folder_prefix = escape_like(folder_path.rstrip("/") + "/")
         return (
             self._exec_scalar(
                 """SELECT COUNT(*) FROM entry
-               WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix
+               WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix ESCAPE '\\'
                  AND entry_type != 'collection'""",
                 {"kb_name": kb_name, "folder_prefix": folder_prefix + "%"},
             )

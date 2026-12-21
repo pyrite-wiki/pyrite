@@ -3483,10 +3483,30 @@ class PyriteMCPServer:
         """Does this tool's handler opt in to receiving the readable set?"""
         return self._handler_takes(name, READABLE_KBS_KWARG)
 
+    def _tool_annotations(self, name: str, meta: dict[str, Any]) -> dict[str, bool]:
+        """Use the registered tier, never a plugin's self-reported readOnlyHint."""
+        tier = self._tool_tiers.get(name)
+        if tier == "read":
+            return {"readOnlyHint": True}
+        # Unknown tools must not invite clients to auto-approve or retry writes.
+        hints = meta.get("annotations", {}) if tier in ("write", "admin") else {}
+        if not isinstance(hints, dict):
+            hints = {}
+        return {
+            "readOnlyHint": False,
+            "destructiveHint": hints.get("destructiveHint") is not False,
+            "idempotentHint": hints.get("idempotentHint") is True,
+        }
+
     def get_tools_list(self) -> list[dict[str, Any]]:
         """Return list of available tools in MCP format."""
         return [
-            {"name": name, "description": meta["description"], "inputSchema": meta["inputSchema"]}
+            {
+                "name": name,
+                "description": meta["description"],
+                "inputSchema": meta["inputSchema"],
+                "annotations": self._tool_annotations(name, meta),
+            }
             for name, meta in self.tools.items()
         ]
 
@@ -4333,14 +4353,7 @@ class PyriteMCPServer:
         async def _list_tools():
             return _listing(
                 "tools/list",
-                lambda: [
-                    Tool(
-                        name=name,
-                        description=meta["description"],
-                        inputSchema=meta["inputSchema"],
-                    )
-                    for name, meta in mcp_server.tools.items()
-                ],
+                lambda: [Tool(**item) for item in mcp_server.get_tools_list()],
             )
 
         # validate_input=False: the SDK's input check runs behind the rate

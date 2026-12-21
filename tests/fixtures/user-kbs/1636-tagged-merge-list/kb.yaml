@@ -1,0 +1,8 @@
+name: tagged-merge-list
+kb_type: generic
+guidelines:
+  <<: !note [{tone: Be concise.}]
+  sourcing: Cite a source.
+types:
+  note:
+    description: General knowledge note

@@ -49,6 +49,8 @@ from pathlib import Path
 REGISTRY: list[tuple[str, str]] = [
     ("tests/test_argument_bounds_have_one_source.py", "ALLOWLIST"),
     ("tests/test_cli_numeric_options_declare_a_range.py", "NOT_YET"),
+    ("tests/test_cli_startup_budget.py", "ALLOWLIST"),
+    ("tests/test_cli_startup_budget.py", "BASELINE"),
     ("tests/test_entry_file_writers_are_one_function.py", "ENTRY_FILE_WRITERS_NOT_YET_CONVERTED"),
     ("tests/test_every_entry_point_passes_the_policy.py", "PUBLIC_ENTRY_POINTS"),
     ("tests/test_every_entry_point_passes_the_policy.py", "PUBLIC_API_OPERATIONS"),

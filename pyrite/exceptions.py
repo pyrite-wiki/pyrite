@@ -818,10 +818,10 @@ class UpdateWouldNotLoadError(ValidationError):
 
 
 class YamlLimitError(FrontmatterError):
-    """A YAML document passes a fixed bound on aliases or expanded size.
+    """A YAML document has a recursive alias or exceeds a loader bound.
 
-    Raised at load, before an entry is built, by ``pyrite.utils.yaml``. The
-    message is Pyrite's own and names only the bound, so it is safe to show.
+    Raised at load, before an entry is built, by ``pyrite.utils.yaml``. Only
+    the local operator sees the filename and key of a recursive alias.
     """
 
 

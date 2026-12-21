@@ -6,14 +6,19 @@ git diffs when only a single field changes.
 
 import re
 from collections.abc import Iterable, Mapping, MutableMapping, MutableSequence
+from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 from typing import Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import merge_attrib
+from ruamel.yaml.composer import Composer
+from ruamel.yaml.constructor import RoundTripConstructor
 from ruamel.yaml.error import YAMLError
+from ruamel.yaml.nodes import MappingNode, SequenceNode
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
+from yaml import events as pyyaml_events
 from yaml.resolver import Resolver as _PyYAMLResolver
 
 from ..exceptions import FrontmatterError, TextOrigin, YamlLimitError, outside_text, with_origin
@@ -261,7 +266,15 @@ def _dumper_for(data: Any) -> YAML:
     return y
 
 
-def _measure_events(events: Any, ev: Any) -> None:
+@dataclass
+class _OpenCollection:
+    anchor: str | None
+    mapping: bool
+    size: int = 1
+    key: str | None = None  # None while expecting a key, "" for a non-scalar key
+
+
+def _measure_events(events: Any, ev: Any, filename: str | None = None) -> None:
     """Refuse a document whose events pass the bounds. ``ev`` is the events
     module of the parser that made them (ruamel's or PyYAML's): the two have
     the same event classes, and a bound holds only when it is measured on
@@ -272,16 +285,21 @@ def _measure_events(events: Any, ev: Any) -> None:
     nine levels deep is measured in a few hundred events, never expanded.
     """
     cap = MAX_YAML_EXPANDED_NODES
-    sizes: dict[str, int] = {}
-    stack: list[list[Any]] = []  # [anchor, size so far] per open collection
+    # Each completed anchor carries its expanded size and its scalar text
+    # for aliases used as mapping keys. None marks a still-open collection.
+    anchors: dict[str, tuple[int, str] | None] = {}
+    stack: list[_OpenCollection] = []
     root = 0
     aliases = 0
 
-    def add(n: int) -> None:
+    def add(n: int, scalar: str = "") -> None:
         nonlocal root
         if stack:
-            stack[-1][1] = min(cap + 1, stack[-1][1] + n)
-            total = stack[-1][1]
+            parent = stack[-1]
+            if parent.mapping:
+                parent.key = scalar if parent.key is None else None
+            parent.size = min(cap + 1, parent.size + n)
+            total = parent.size
         else:
             root = min(cap + 1, root + n)
             total = root
@@ -297,20 +315,44 @@ def _measure_events(events: Any, ev: Any) -> None:
                 raise YamlLimitError(
                     f"YAML document refused: more than {MAX_YAML_ALIASES:,} aliases"
                 )
-            add(sizes.get(event.anchor, 1))
+            target = anchors.get(event.anchor, (1, ""))
+            if target is None:
+                from ..services.acting import is_local_process
+
+                message = "YAML document refused: recursive alias"
+                # The key and filename are the operator's text (ADR-0052 N3).
+                if is_local_process():
+                    if filename:
+                        message += f" in {filename!r}"
+                    key = ".".join(frame.key for frame in stack if frame.key)
+                    if key:
+                        message += f" at key {key!r}"
+                    mark = event.start_mark
+                    message += f" (YAML line {mark.line + 1}, column {mark.column + 1})"
+                raise YamlLimitError(message)
+            add(*target)
         elif isinstance(event, ev.ScalarEvent):
             if event.anchor:
-                sizes[event.anchor] = 1
-            add(1)
+                anchors[event.anchor] = (1, event.value)
+            add(1, event.value)
         elif isinstance(event, ev.CollectionStartEvent):
-            stack.append([event.anchor, 1])
+            if event.anchor:
+                if ev is pyyaml_events and event.anchor in anchors:
+                    # SafeLoader rejects the duplicate before resolving aliases.
+                    # Keep counting with the prior size, or one for an unknown size.
+                    anchors[event.anchor] = anchors[event.anchor] or (1, "")
+                else:
+                    # ruamel binds an alias to the most recent definition.
+                    anchors[event.anchor] = None
+            stack.append(_OpenCollection(event.anchor, isinstance(event, ev.MappingStartEvent)))
             if len(stack) > MAX_YAML_DEPTH:
                 raise RecursionError(f"YAML nesting exceeds {MAX_YAML_DEPTH:,} levels")
         elif isinstance(event, ev.CollectionEndEvent) and stack:
-            anchor, size = stack.pop()
-            if anchor:
-                sizes[anchor] = size
-            add(size)
+            frame = stack.pop()
+            # A later definition inside this collection may have replaced it.
+            if frame.anchor and anchors[frame.anchor] is None:
+                anchors[frame.anchor] = (frame.size, "")
+            add(frame.size)
 
 
 def _max_block_nesting_prefix(text: str) -> int:
@@ -318,7 +360,9 @@ def _max_block_nesting_prefix(text: str) -> int:
     return max((len(line) - len(line.lstrip(" \t-?")) for line in text.splitlines()), default=0)
 
 
-def _check(text: str, events_of: Any, ev: Any, parse_error: type[Exception]) -> None:
+def _check(
+    text: str, events_of: Any, ev: Any, parse_error: type[Exception], filename: str | None = None
+) -> None:
     """The bound on ``text``, measured by one parser (``events_of``, its
     event stream; ``parse_error``, its own error for malformed YAML).
 
@@ -339,7 +383,7 @@ def _check(text: str, events_of: Any, ev: Any, parse_error: type[Exception]) -> 
     ):
         return
     try:
-        _measure_events(events_of(text), ev)
+        _measure_events(events_of(text), ev, filename)
     except (YamlLimitError, RecursionError):
         raise
     except parse_error:
@@ -350,8 +394,8 @@ def _check(text: str, events_of: Any, ev: Any, parse_error: type[Exception]) -> 
         ) from e
 
 
-def check_yaml_limits(text: str) -> None:
-    """Refuse a document whose aliases pass the bounds, without building it,
+def check_yaml_limits(text: str, *, filename: str | None = None) -> None:
+    """Refuse a document whose aliases recurse or pass the bounds, without building it,
     measured on ruamel's parse events: for the loads ruamel makes
     (``load_yaml``, ``load_yaml_document``, ``load_yaml_file`` and the
     ``compose`` of ``storage.file_operations``). A PyYAML load is measured by
@@ -366,7 +410,7 @@ def check_yaml_limits(text: str) -> None:
     """
     from ruamel.yaml import events
 
-    _check(text, _get_yaml().parse, events, YAMLError)
+    _check(text, _get_yaml().parse, events, YAMLError, filename)
 
 
 def safe_load_bounded(text: str) -> Any:
@@ -376,15 +420,14 @@ def safe_load_bounded(text: str) -> Any:
     round-trip types (templates, alias lists, bulk spec files). The bound is
     measured on PyYAML's own event stream, the parser that then loads, so
     text ruamel would refuse to parse is measured too. Raises
-    ``YamlLimitError`` before anything is built when the bounds are passed or
-    the text cannot be measured, ``yaml.YAMLError`` for malformed input,
+    ``YamlLimitError`` before anything is built when an alias recurses, the bounds
+    are passed or the text cannot be measured, ``yaml.YAMLError`` for malformed input,
     ``RecursionError`` for nesting past the depth bound, and ``ValueError``
     for a timestamp that does not exist (such as ``2024-02-30``).
     """
     import yaml
-    from yaml import events
 
-    _check(text, lambda t: yaml.parse(t, Loader=yaml.SafeLoader), events, yaml.YAMLError)
+    _check(text, lambda t: yaml.parse(t, Loader=yaml.SafeLoader), pyyaml_events, yaml.YAMLError)
     return yaml.safe_load(text)
 
 
@@ -469,6 +512,50 @@ def dump_yaml(data: Any) -> str:
     return stream.getvalue().rstrip("\n")
 
 
+class _KBComposer(Composer):
+    """Remember which sequences had an explicit tag in kb.yaml (#1636).
+
+    After resolution an untagged list and an explicit ``!!seq`` have the same tag.
+    An alias refers to the same node, wherever the list was written.
+    """
+
+    def __init__(self, loader: Any = None) -> None:
+        super().__init__(loader=loader)
+        self.tagged_sequences: set[SequenceNode] = set()
+
+    def compose_sequence_node(self, anchor: Any) -> Any:
+        tagged = self.parser.peek_event().tag is not None
+        node = super().compose_sequence_node(anchor)
+        if tagged:
+            self.tagged_sequences.add(node)
+        return node
+
+
+class _KBConstructor(RoundTripConstructor):
+    # RoundTripConstructor requires a destination mapping (maptyp). Its
+    # BaseConstructor and SafeConstructor ancestors accept only node and deep.
+    def construct_mapping(  # type: ignore[override]
+        self,
+        node: Any,
+        maptyp: Any,
+        deep: bool = False,
+    ) -> None:
+        # ruamel removes the merge pair during construction. Mark only its
+        # containing mapping, leaving the sources and the merge itself alone.
+        tagged = self.composer.tagged_sequences
+        if tagged and isinstance(node, MappingNode):
+            for key, value in node.value:
+                if key.tag == "tag:yaml.org,2002:merge" and value in tagged:
+                    maptyp._pyrite_tagged_merge_list = True
+                    break
+        super().construct_mapping(node, maptyp, deep=deep)
+
+
+def has_tagged_merge_list(mapping: Any) -> bool:
+    """Whether a mapping in ``kb.yaml`` merged an explicitly tagged list."""
+    return getattr(mapping, "_pyrite_tagged_merge_list", False) is True
+
+
 def load_yaml_file(path: str | Path, *, kb_root: str | Path | None = None) -> dict[str, Any]:
     """Load YAML from a file path.
 
@@ -487,6 +574,10 @@ def load_yaml_file(path: str | Path, *, kb_root: str | Path | None = None) -> di
     if kb_root is not None:
         from .kb_files import KBFiles
 
+        if p.name == "kb.yaml":
+            y.Composer = _KBComposer
+            y.Constructor = _KBConstructor
+
         try:
             raw = KBFiles(kb_root).read_bytes(p)
         except OSError as e:
@@ -501,7 +592,7 @@ def load_yaml_file(path: str | Path, *, kb_root: str | Path | None = None) -> di
     else:
         with open(p) as f:
             text = f.read()
-    check_yaml_limits(text)
+    check_yaml_limits(text, filename=p.name)
     result = y.load(text)
     return result if result is not None else {}
 
@@ -522,9 +613,9 @@ def read_kb_yaml(kb_root: str | Path) -> dict[str, Any]:
     Nothing but a mapping or a typed Pyrite error leaves here. Never writes
     the file.
 
-    Every reader of a kb.yaml calls this; ``load_yaml_file`` itself is left
-    as it is, since a plugin's own YAML (``board.yaml``) is read through it
-    and is not a kb.yaml. ``tests/test_a_kb_yaml_that_does_not_load.py``
+    Every reader of a kb.yaml calls this. Only kb.yaml retains the presence
+    of a tag on a merge list for orient. A plugin's own YAML (``board.yaml``)
+    uses the ordinary loader. ``tests/test_a_kb_yaml_that_does_not_load.py``
     fails on a new ``load_yaml_file(kb_root=...)`` elsewhere.
     """
     from ..exceptions import KBConfigInvalidError, PyriteError

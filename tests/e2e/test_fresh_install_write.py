@@ -1,50 +1,70 @@
-"""#13's acceptance criterion, against a real `pyrite-server` on a real socket.
+"""A fresh install enqueues the first write without importing a model (ADR-0035).
 
-> With an empty HF cache and the network blocked, `POST /api/entries` returns
-> in < 2 s and the entry is keyword-searchable (live-server test).
-
-The three other test surfaces for ADR-0035 (module-level, TestClient, and the
-cold subprocess probe in `tests/test_writes_never_block_on_embedding.py`) all
-run pyrite's code inside the pytest process, where the suite's autouse fixture
-has a hand on the embedding switch. This file is the one that runs the
-*assembled artifact*: the `pyrite-server` console script, a config file on
-disk with `auto_embed: true`, an HTTP client over a socket, and an empty
-`HF_HOME` with `HF_HUB_OFFLINE=1` — which is what a fresh install looks like
-before anyone has downloaded the model.
-
-Deliberately not asserted here: "the server imported no torch". A live server
-is a separate process whose `sys.modules` this test cannot read, and adding a
-test-only probe endpoint to read it would be a production surface existing
-only for a test. The module assertion lives in the cold subprocess probe,
-where it is free; here the wall-clock bound plus a *pending* row in
-`embed-status` is the observable evidence that the model was never touched.
+Run the installed pyrite-server on a real socket with auto_embed enabled, an
+empty Hugging Face cache and offline mode. A temporary sitecustomize observes
+imports inside the server, including failed attempts. The two-second target
+from #13 is diagnostic because the runner can stall during a healthy write (#1251).
 """
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import time
+import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
+import httpx
 import pytest
 
-from .conftest import seed_kb, start_server, stop_server
+from .conftest import LiveServer, seed_kb, start_server, stop_server
 
 pytestmark = pytest.mark.e2e
 
-# #13's number. A write that has to load a model cannot make this even with a
-# warm cache (~3 s measured in the issue); with a cold one it is >60 s.
 WRITE_BUDGET_SECS = 2.0
 
+# Send the sentinel through the hook so a failure to register it cannot pass.
+_AUDIT_HOOK = """\
+import sys
+from pathlib import Path
 
-@pytest.fixture(scope="module")
-def fresh_install_server(tmp_path_factory):
-    """A server with `auto_embed: true`, an empty HF cache and no network.
+def audit(event, args):
+    if event == "pyrite.hook_live":
+        name = "live"
+    elif event == "import" and args[0].partition(".")[0] in ("torch", "sentence_transformers"):
+        name = args[0]
+    else:
+        return
+    with Path(__file__).with_name("imports.log").open("a", encoding="utf-8") as log:
+        print(name, file=log)
 
-    `smoke_env` sets `PYRITE_AUTO_EMBED=0` for the smoke layer at large; this
-    fixture opts back in, because "does a write block on the model" is a
-    question only `auto_embed: true` can answer.
-    """
-    data_dir: Path = tmp_path_factory.mktemp("pyrite-fresh-install")
+sys.addaudithook(audit)
+sys.audit("pyrite.hook_live")
+"""
+
+
+def _audit_env(data_dir: Path) -> dict[str, str]:
+    (data_dir / "sitecustomize.py").write_text(_AUDIT_HOOK, encoding="utf-8")
+    existing = os.environ.get("PYTHONPATH")
+    return {"PYTHONPATH": f"{data_dir}{os.pathsep}{existing}" if existing else str(data_dir)}
+
+
+def _assert_no_embedding_imports(data_dir: Path, record_property=None) -> None:
+    log = data_dir / "imports.log"
+    events = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    assert "live" in events, f"import audit hook not entered ({log})"
+    imports = [name for name in events if name != "live"]
+    if record_property is not None:
+        record_property("embedding_imports_count", len(imports))
+    assert not imports, f"server imported {imports[0]} (ADR-0035, see {log})"
+
+
+@contextmanager
+def _fresh_server(data_dir: Path, *, prewarm: bool = False) -> Iterator[LiveServer]:
     kb_dir = data_dir / "smoke-kb"
     seed_kb(kb_dir, "smoke", title="Analytical Engine", body="A mechanical computer.")
 
@@ -63,9 +83,8 @@ def fresh_install_server(tmp_path_factory):
             "TRANSFORMERS_CACHE": str(hf_home / "hub"),
             "HF_HUB_OFFLINE": "1",
             "TRANSFORMERS_OFFLINE": "1",
-            # Startup prewarm would load the model before the write and mask
-            # the very thing under test.
-            "PYRITE_PREWARM_EMBEDDINGS": "false",
+            "PYRITE_PREWARM_EMBEDDINGS": "true" if prewarm else "false",
+            **_audit_env(data_dir),
         },
     )
     try:
@@ -75,31 +94,153 @@ def fresh_install_server(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def first_write(fresh_install_server):
-    """The first `POST /api/entries` this server has ever seen, timed."""
+def fresh_install_server(tmp_path_factory):
+    with _fresh_server(tmp_path_factory.mktemp("pyrite-fresh-install")) as server:
+        yield server
+
+
+def _post_first_entry(server: LiveServer, *, stall: bool = False) -> tuple[httpx.Response, float]:
+    entry = {
+        "kb": "smoke",
+        "title": "Kestrel Notes",
+        "entry_type": "note",
+        "body": "Field notes on falcons.",
+    }
+
+    def delayed_body() -> Iterator[bytes]:
+        # Hold the real request open mid-body on every platform, inside the timed POST.
+        body = json.dumps(entry).encode()
+        yield body[:1]
+        time.sleep(3)
+        yield body[1:]
+
     started = time.monotonic()
-    resp = fresh_install_server.client.post(
-        "/api/entries",
-        json={
-            "kb": "smoke",
-            "title": "Kestrel Notes",
-            "entry_type": "note",
-            "body": "Field notes on falcons.",
-        },
-    )
-    elapsed = time.monotonic() - started
-    return resp, elapsed
+    if stall:
+        resp = server.client.post(
+            "/api/entries", content=delayed_body(), headers={"Content-Type": "application/json"}
+        )
+    else:
+        resp = server.client.post("/api/entries", json=entry)
+    return resp, time.monotonic() - started
 
 
-def test_the_first_write_returns_in_under_two_seconds(fresh_install_server, first_write):
+@pytest.fixture(scope="module")
+def first_write(fresh_install_server):
+    """The first POST this server has ever seen, shared with the search and queue checks."""
+    return _post_first_entry(fresh_install_server)
+
+
+def _check_first_write(server: LiveServer, first_write, record_property) -> None:
     resp, elapsed = first_write
     assert resp.status_code in (200, 201), (resp.status_code, resp.text)
-    assert elapsed < WRITE_BUDGET_SECS, (
-        f"POST /api/entries took {elapsed:.1f}s on a server with an empty HF "
-        f"cache and no network. That is #13: the write is loading the "
-        f"embedding model inline. ADR-0035 says a write enqueues.\n"
-        f"Server output:\n{fresh_install_server.output()}"
+    record_property("first_write_elapsed_secs", round(elapsed, 3))
+    record_property("first_write_budget_secs", WRITE_BUDGET_SECS)
+    print(f"first POST /api/entries elapsed={elapsed:.3f}s (budget={WRITE_BUDGET_SECS:.1f}s)")
+    _assert_no_embedding_imports(server.data_dir, record_property)
+    if elapsed >= WRITE_BUDGET_SECS:
+        msg = (
+            f"POST /api/entries took {elapsed:.2f}s (budget {WRITE_BUDGET_SECS:.1f}s) "
+            "with no model imports. Possible host stall."
+        )
+        record_property("host_stall_elapsed_secs", round(elapsed, 3))
+        record_property("host_stall_note", msg)
+        warnings.warn(msg, UserWarning, stacklevel=2)
+
+
+def test_the_first_write_returns_in_under_two_seconds(
+    fresh_install_server, first_write, record_property
+):
+    """A slow runner can exceed the budget. Only an embedding import breaks ADR-0035."""
+    _check_first_write(fresh_install_server, first_write, record_property)
+
+
+@pytest.mark.control(reason="A delayed first POST still succeeds and reports the measured stall.")
+def test_a_runner_stall_during_first_write_passes_and_reports_a_host_stall(
+    tmp_path, record_property
+):
+    with _fresh_server(tmp_path) as server:
+        result = _post_first_entry(server, stall=True)
+        elapsed = result[1]
+        assert elapsed >= WRITE_BUDGET_SECS
+        with pytest.warns(UserWarning, match="host stall") as caught:
+            _check_first_write(server, result, record_property)
+        message = str(caught[0].message)
+        assert f"{elapsed:.2f}s" in message
+        assert "#13" not in message
+
+
+@pytest.mark.control(reason="Startup prewarm must trip the same import check as a write.")
+def test_prewarm_loading_the_model_fails_the_import_invariant(tmp_path, record_property):
+    # Supply only the third-party model and progress bar API. Pyrite still discovers,
+    # imports, constructs and warms the model through the real server startup hook.
+    (tmp_path / "sentence_transformers.py").write_text(
+        "class SentenceTransformer:\n"
+        "    def __init__(self, name, *, trust_remote_code): pass\n"
+        "    def encode(self, texts, *, show_progress_bar): return [[0.0] for _ in texts]\n",
+        encoding="utf-8",
     )
+    utils = tmp_path / "transformers" / "utils"
+    utils.mkdir(parents=True)
+    (utils.parent / "__init__.py").touch()
+    (utils / "__init__.py").touch()
+    (utils / "logging.py").write_text(
+        "def disable_progress_bar(): pass\ndef enable_progress_bar(): pass\n", encoding="utf-8"
+    )
+    with _fresh_server(tmp_path, prewarm=True) as server:
+        health = server.client.get("/health")
+        assert health.status_code == 200, health.text
+        assert health.json()["embeddings"]["ready"] is True, server.output()
+        result = _post_first_entry(server)
+        with pytest.raises(AssertionError, match="^server imported sentence_transformers"):
+            _check_first_write(server, result, record_property)
+
+
+@pytest.mark.control(reason="Missing, empty or otherwise unmarked logs cannot establish coverage.")
+def test_missing_audit_hook_live_line_fails_as_not_entered(tmp_path):
+    for contents in (None, "", "torch\n"):
+        if contents is not None:
+            (tmp_path / "imports.log").write_text(contents, encoding="utf-8")
+        with pytest.raises(AssertionError, match="not entered"):
+            _assert_no_embedding_imports(tmp_path)
+
+
+@pytest.mark.control(reason="Discovery is harmless, but even an unsuccessful import must register.")
+def test_audit_hook_ignores_find_spec_and_flags_failed_import_attempt(tmp_path):
+    def probe(directory: Path, code: str) -> None:
+        directory.mkdir()
+        subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=directory,
+            env={**os.environ, **_audit_env(directory)},
+            check=True,
+            timeout=30,
+        )
+
+    discovery = tmp_path / "discovery"
+    probe(
+        discovery,
+        "from importlib.util import find_spec\n"
+        "find_spec('sentence_transformers')\n"
+        "find_spec('torch')",
+    )
+    _assert_no_embedding_imports(discovery)
+
+    # Empty the child interpreter's finders so installed extras cannot satisfy the import.
+    for name in ("sentence_transformers", "torch"):
+        directory = tmp_path / name
+        probe(
+            directory,
+            "import sys\n"
+            "sys.meta_path.clear()\n"
+            "try:\n"
+            f"    import {name}\n"
+            "except ModuleNotFoundError as exc:\n"
+            f"    assert exc.name == {name!r}\n"
+            "else:\n"
+            "    raise AssertionError('expected a missing package')",
+        )
+        with pytest.raises(AssertionError, match=f"^server imported {name}"):
+            _assert_no_embedding_imports(directory)
 
 
 def test_the_new_entry_is_keyword_searchable(fresh_install_server, first_write):

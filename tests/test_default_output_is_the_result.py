@@ -34,7 +34,6 @@ def _env(tmp_path, **extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYRITE_")}
     env.update(
         HOME=str(tmp_path / "home"),
-        PYRITE_CONFIG_DIR=str(tmp_path / "config"),
         PYRITE_DATA_DIR=str(tmp_path / "data"),
     )
     env.update(extra)
@@ -770,7 +769,7 @@ class TestPyriteServerSaysItsOwnWarning:
     """Review item 3: the reason the entry point was touched at all."""
 
     def test_open_registration_warning_is_formatted_on_stderr(self, tmp_path):
-        cfg = tmp_path / "data"  # PYRITE_DATA_DIR wins over PYRITE_CONFIG_DIR
+        cfg = tmp_path / "data"  # PYRITE_DATA_DIR holds config.yaml
         cfg.mkdir(exist_ok=True)
         (cfg / "config.yaml").write_text(
             "settings:\n  auth:\n    enabled: true\n    allow_registration: true\n"

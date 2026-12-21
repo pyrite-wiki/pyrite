@@ -96,6 +96,7 @@ RATCHET_TABLES = PinKind(
         "tests/test_a_failure_is_never_a_success.py",
         "tests/test_argument_bounds_have_one_source.py",
         "tests/test_cli_numeric_options_declare_a_range.py",
+        "tests/test_cli_startup_budget.py",
         "tests/test_entry_file_writers_are_one_function.py",
         "tests/test_every_entry_point_passes_the_policy.py",
         "tests/test_experimental_ratchet.py",
@@ -169,7 +170,10 @@ GOLDENS = PinKind(
         # Mixed file: the runs of the format conformance suite against its
         # manifests, and the lists' snapshot; the red cases stay in `test`.
         "tests/test_conformance_suite.py::test_pyrite_passes_l0_on_both_fixtures_with_every_failure_a_known_gap",
+        "tests/test_conformance_suite.py::test_pyrite_pin_matches_its_reader_and_only_known_values_differ[*]",
         "tests/test_conformance_suite.py::test_the_stub_passes_l0_from_a_copy_outside_the_repository_with_only_the_stdlib",
+        "tests/test_conformance_suite.py::test_pin_passes_outside_the_repository_and_typed_needs_no_writes",
+        "tests/test_conformance_suite.py::test_pin_goldens_add_only_the_last_line_and_both_yaml_readers_get_the_manifest_id",
         "tests/test_conformance_suite.py::test_meta_lists_json_is_adr_0055s_lists",
     ),
     data_paths=(
@@ -177,6 +181,7 @@ GOLDENS = PinKind(
         "tests/characterization/mcp-input-schemas.md",
         # A manifest changes only with a format change, in the same PR (ADR-0055 8.8).
         "conformance/expected",
+        "conformance/expected/hand-written/pin",
         "conformance/meta-lists.json",
         "conformance/meta/hash",
         "conformance/meta/filename",

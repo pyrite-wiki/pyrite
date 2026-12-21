@@ -108,6 +108,7 @@ class EncyclopediaPlugin:
         # Write-tier tools
         if tier in ("write", "admin"):
             tools["wiki_submit_review"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Submit a review for an article (approve, reject, or comment)",
                 "inputSchema": {
                     "type": "object",

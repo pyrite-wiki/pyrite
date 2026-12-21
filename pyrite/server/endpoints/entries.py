@@ -561,10 +561,14 @@ def resolve_entry(
 def export_entries(
     request: Request,
     kb: str = Query(..., description="KB to export"),
-    format: str = Query("json", description="Export format: json, markdown, csv"),
+    format: str = Query("json", description="Export format: json, markdown, csv, csv-safe"),
     entry_type: str | None = Query(None, description="Filter by entry type"),
     tag: str | None = Query(None, description="Filter by tag"),
     limit: int = Query(10000, ge=1, le=50000),
+    csv_safe: bool = Query(
+        False,
+        description="Prefix CSV cells starting with spreadsheet formula characters",
+    ),
     svc: KBService = Depends(get_kb_service),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
@@ -587,7 +591,8 @@ def export_entries(
             full_entries.append(full)
 
     registry = get_format_registry()
-    fmt_spec = registry.get(format)
+    resolved_format = "csv-safe" if (format == "csv" and csv_safe) else format
+    fmt_spec = registry.get(resolved_format)
     if not fmt_spec:
         raise HTTPException(
             status_code=400,

@@ -3,6 +3,7 @@
 Thank you for considering contributing to Pyrite! This guide will help you get started.
 
 Before a change, read [Pyrite's design principles](kb/design.md).
+New to the code? The [architecture tour](docs/architecture-tour.md) follows one note from creation to its first search result.
 
 If you find Pyrite valuable, please also [star the repository](https://github.com/pyrite-wiki/pyrite).
 It costs nothing, and it is one of the signals people use to decide whether a
@@ -523,6 +524,18 @@ ratchet list in a test):
 2. Delete or lower only your own rows in it again, then `git add <file>`.
 3. Never keep your branch's copy: it brings back rows other pull requests removed.
 
+**CLI startup budget.** [tests/test_cli_startup_budget.py](tests/test_cli_startup_budget.py)
+is the CLI startup contract (#2566, #2567). It pins a shrink-only imported-module
+ceiling (`BASELINE`) and forbidden-module rules (`ALLOWLIST` for existing debt)
+per command class in fresh subprocesses under `python -X importtime`, never wall
+clock (#1649). Measure wall time (median of N), module counts and top importers
+with [scripts/startup_profile.py](scripts/startup_profile.py). When a change
+removes eager imports, lower the affected `BASELINE` counts and delete emptied
+`ALLOWLIST` rows in the same PR. When a dependency upgrade moves module counts
+upward, inspect the top importers with `scripts/startup_profile.py` and raise
+`BASELINE` with a commit trailer in the final paragraph:
+`Ratchet-raise: tests/test_cli_startup_budget.py:BASELINE <reason>`.
+
 **Each tree is tested once.** A `--run` that passes on a clean tree (nothing
 uncommitted in tracked files, no untracked `.py` file, and no untracked or
 gitignored file under `pyrite/`, `tests/`, `extensions/`, `kb/` or `scripts/`
@@ -783,6 +796,21 @@ edit a manifest to match Pyrite. The `format-conformance` CI job runs
 `python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0`
 on every pull request, and `gate` needs it, so a failing case blocks the merge;
 `conformance/ADAPTER.md` is the interface.
+
+For the L0+ pin case (#2609), write each complete file under
+`conformance/expected/hand-written/pin/` by hand from its fixture and
+`read.json`. Insert just the final `id:` line, keeping the previous line's
+ending, including CRLF in `crlf-note.md`. The same directory's
+`refusals.json` pairs each additional input with its expected refusal.
+Run `python3 conformance/run.py --adapter conformance/adapters/stub --level L0+`
+and repeat with `conformance/adapters/pyrite`. Only the manifest value can
+be a known pin gap. A pin must always keep the id its own reader reported.
+
+When these fixtures change, refresh Pyrite's separate read snapshot on a
+clean `dev` checkout with only the fixture changes copied in. Run
+`PYRITE_KB_META_INVARIANT_REGENERATE=1 .venv/bin/pytest tests/test_kb_meta_read_invariant.py`
+serially. Review `tests/golden_kb_meta_read_invariant.json`, copy just that
+file back to the branch and rerun the test with the variable unset.
 
 Run the regenerate serially without `-n`. `golden_io.py` refuses regeneration under pytest-xdist because each worker records only the goldens its own tests observed (#712, fixed by #1225). The per-principal file lock does not make parallel regeneration supported. Review `git diff tests/characterization/goldens/` carefully before committing.
 
