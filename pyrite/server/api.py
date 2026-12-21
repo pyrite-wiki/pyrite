@@ -22,7 +22,7 @@ from slowapi.errors import RateLimitExceeded
 
 from .. import __version__
 from ..config import PyriteConfig, Settings, load_config
-from ..exceptions import KBNotFoundError
+from ..exceptions import KBNotFoundError, ValidationError
 from ..services import access_policy
 from ..services.access_policy import (
     FORBIDDEN,
@@ -69,7 +69,7 @@ logger = logging.getLogger(__name__)
 # each"). Re-exported here for existing importers
 # (`from pyrite.server.api import register_pyrite_exception_handler`);
 # server/errors.py is the source of truth.
-from .errors import register_pyrite_exception_handler  # noqa: E402  # isort:skip
+from .errors import error_response, register_pyrite_exception_handler  # noqa: E402  # isort:skip
 
 
 def _anonymized_key_func(request: Request) -> str:
@@ -1165,6 +1165,24 @@ def requires_kb_tier(tier: str, *, resolve_kb=None, record_landing: bool = True)
 # Content Negotiation
 # =============================================================================
 
+_CSV_SAFE_TRUE = frozenset({"1", "true", "yes", "on"})
+_CSV_SAFE_FALSE = frozenset({"0", "false", "no", "off"})
+
+
+def _parse_csv_safe_query(request: Request) -> bool:
+    """Parse the optional ``csv_safe`` boolean query parameter for CSV responses."""
+    if "query_string" not in request.scope:
+        return False
+    raw = request.query_params.get("csv_safe")
+    if raw is None:
+        return False
+    normalised = raw.strip().lower()
+    if normalised in _CSV_SAFE_TRUE:
+        return True
+    if normalised in _CSV_SAFE_FALSE:
+        return False
+    raise ValidationError(f"Invalid csv_safe value {raw!r}: expected true or false")
+
 
 def negotiate_response(request: Request, data: Any, **kwargs) -> Response | None:
     """Check Accept header and return formatted response, or None for default JSON.
@@ -1173,6 +1191,9 @@ def negotiate_response(request: Request, data: Any, **kwargs) -> Response | None
     requested a non-JSON format via the Accept header, returns a Response
     with the serialized content. Returns None when JSON is acceptable so
     the endpoint can use its normal Pydantic response model.
+
+    For ``Accept: text/csv``, ``?csv_safe=true`` opts in to spreadsheet-safe
+    CSV (``csv-safe``); without it, raw CSV is emitted unchanged.
     """
     accept = request.headers.get("accept", "application/json")
 
@@ -1195,6 +1216,14 @@ def negotiate_response(request: Request, data: Any, **kwargs) -> Response | None
 
     if fmt == "json":
         return None  # Use default
+
+    try:
+        if fmt == "csv" and _parse_csv_safe_query(request):
+            fmt = "csv-safe"
+    except ValidationError as exc:
+        # Match search's 400 for invalid query parameters. ValidationError defaults to 422.
+        _, body = error_response(exc)
+        return JSONResponse(status_code=400, content=body)
 
     content, media_type = format_response(data, fmt, **kwargs)
     return Response(content=content, media_type=media_type)

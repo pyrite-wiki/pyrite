@@ -422,7 +422,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
         """Get a specific entry by ID.
@@ -971,7 +971,10 @@ def register_entry_commands(app: typer.Typer) -> None:
         kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
         force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation"),
         output_format: str = typer.Option(
-            "rich", "--format", callback=validate_output_format, help="Output format"
+            "rich",
+            "--format",
+            callback=validate_output_format,
+            help="Output format: rich, json, markdown, csv, csv-safe, yaml",
         ),
     ):
         """Delete an entry from a knowledge base."""

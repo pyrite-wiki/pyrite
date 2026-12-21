@@ -169,7 +169,7 @@ def register_search_command(app: typer.Typer):
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
         """
@@ -407,11 +407,11 @@ def register_search_command(app: typer.Typer):
                 typer.echo(_missing_fields_warning(missing), err=True)
 
             if output_format != "rich":
-                from ..formats import format_response
+                from ..formats import CSV_FORMATS, format_response
 
                 resp_data = {"query": query, "count": len(results), "results": results, **response}
                 table_fields = fields_list
-                if table_fields is None and output_format == "csv" and row_fields:
+                if table_fields is None and output_format in CSV_FORMATS and row_fields:
                     # The columns the lean row has: a score column no row of this
                     # mode carries would be an empty column that looks like data.
                     table_fields = [
@@ -420,7 +420,7 @@ def register_search_command(app: typer.Typer):
                         if f not in IDENTITY_FIELDS and any(f in r for r in results)
                     ]
                 content, _ = format_response(resp_data, output_format, fields=table_fields)
-                if output_format == "csv":
+                if output_format in CSV_FORMATS:
                     from .output import note_entry_warnings
 
                     note_entry_warnings(resp_data)

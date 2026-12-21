@@ -709,7 +709,7 @@ def test_ci_on_a_named_kb_with_none_configured_is_not_a_pass(tmp_path):
 # =========================================================================
 
 #: Every `--format` `qa assess` takes (`validate_output_format`).
-ASSESS_FORMATS = ["json", "yaml", "rich", "csv", "markdown"]
+ASSESS_FORMATS = ["json", "yaml", "rich", "csv", "csv-safe", "markdown"]
 
 
 @pytest.mark.parametrize("fmt", ASSESS_FORMATS)
@@ -723,6 +723,11 @@ def test_every_assess_output_mode_shows_the_entries_not_assessed(with_model, fmt
     for eid in TITLES:
         assert eid in shown, (fmt, shown)
     assert "provider unreachable" in shown, (fmt, shown)
+    if fmt == "csv-safe":
+        assert result.exit_code == 0, shown
+        assert not result.stdout.strip()  # No entries were assessed.
+        for eid in TITLES:
+            assert f"not assessed: {eid}: EVALUATION_FAILED:" in result.stderr
 
 
 @pytest.mark.parametrize("fmt", ASSESS_FORMATS)
@@ -739,6 +744,11 @@ def test_every_assess_output_mode_shows_the_task_not_created(no_model, fmt):
         result = _invoke(no_model, run)
         shown = result.stdout + result.stderr
         assert "already exists" in shown, (fmt, run, shown)  # the refusal's own words
+        if fmt == "csv-safe" and "--entry" not in run:
+            assert result.exit_code == 0, shown
+            assert "task not created: beta:" in result.stderr
+            assert "task not created:" not in result.stdout
+            assert "already exists" not in result.stdout
 
 
 @needs_permissions
