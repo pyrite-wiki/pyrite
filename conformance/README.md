@@ -11,6 +11,11 @@ python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0+
 python3 -I -S conformance/run.py --adapter "python3 -I -S conformance/adapters/stub" --level L0+
 ```
 
+The Pyrite adapter runs as `#!/usr/bin/env python3` and drives the `pyrite`
+beside that interpreter, else the first on `PATH`: often another checkout's.
+In a worktree, name this tree's CLI, or you grade some other Pyrite:
+`PYRITE_CONFORMANCE_CLI=$PWD/.venv/bin/pyrite python3 conformance/run.py ...`.
+
 | Path | What it is |
 |---|---|
 | `run.py` | the runner (L0 reads, L0+ also pins ids, L1–L3 are #2580–#2582) |

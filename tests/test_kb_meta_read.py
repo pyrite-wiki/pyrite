@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -69,11 +70,13 @@ def _as_vector(kb_meta: dict) -> dict:
     }
 
 
-def _reads(world, entry_id: str) -> dict[str, dict]:
+def _reads(
+    world, entry_id: str, *, fields: tuple[str, ...] | list[str] = ("sources", "claims")
+) -> dict[str, dict]:
     cli = world.cli("get", entry_id, "-k", "kb", "--format", "json")
     assert cli.exit_code == 0, cli.output
     mcp = world.mcp()._dispatch_tool(
-        "kb_get", {"kb_name": "kb", "entry_id": entry_id, "fields": ["sources", "claims"]}
+        "kb_get", {"kb_name": "kb", "entry_id": entry_id, "fields": list(fields)}
     )
     rest = world.client.get(f"/api/entries/{entry_id}?kb=kb")
     assert rest.status_code == 200, rest.text
@@ -94,6 +97,39 @@ SURFACE_VECTORS = [
     "anchored-records-are-history",
     "file-null-wins",
 ]
+
+
+#: Every rebuild vector, found on disk, never a hand list: a vector added
+#: with a new rule (supersedes, ``inlined``, ``shape: value``, #2571) is read
+#: through every surface the day it lands (PR #2628 round 5).
+ALL_VECTORS = sorted(p.stem for p in REBUILD.glob("*.json"))
+
+
+def test_the_vector_list_is_the_directory():
+    # A glob that found nothing would pass every test below vacuously.
+    assert len(ALL_VECTORS) >= 31
+    assert {"superseded-is-history", "file-null-wins"} <= set(ALL_VECTORS)
+
+
+@pytest.mark.parametrize("name", ALL_VECTORS)
+def test_every_rebuild_vector_reads_as_expected_through_every_surface(tmp_path, name):
+    """The single-entry read (CLI ``get``, MCP ``kb_get``, REST) answers each
+    vector's ``expected`` under ``kb_meta``: one definition of an entry's meta,
+    the one ``conformance/meta/rebuild/`` states."""
+    vector = _vector(name)
+    kb = _kb(tmp_path, vector)
+    # MCP's `kb_get` bounds its read to the fields it names and leaves the
+    # rebuilt meta of the others out (the bounded-read test below), so it
+    # names every field the vector declares.
+    named = sorted({re.split(r"[.\[]", d)[0] for d in vector["input"]["declared"]})
+    world = _world(tmp_path, kb)
+    try:
+        reads = _reads(world, _entry_id(vector["input"]["entry"]), fields=named)
+    finally:
+        world.close()
+    assert set(reads) == {"cli", "mcp", "rest"}
+    for surface, read in reads.items():
+        assert _as_vector(read["kb_meta"]) == vector["expected"], surface
 
 
 @pytest.mark.parametrize("name", SURFACE_VECTORS)
