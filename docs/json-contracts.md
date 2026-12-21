@@ -558,7 +558,7 @@ is reproduced by a command in "Reproduce the codes" below, which CI runs.
 | `STORAGE_ERROR` | a storage fault on the write (REST `500`). The message is fixed text; the cause is in the server log. One exception: an index Pyrite cannot bring to its schema when it opens it (a column that cannot be added in place, a migration that failed) is refused with a message naming only schema versions and `table.column`, plus a `suggestion` (#1260); a lock met while opening, upgrading or writing the index is the retryable one. | Read `retryable`: `true` only for a locked database, so wait and repeat; `false` needs an administrator. |
 | `OUTSIDE_KB_ROOT` | a commit's caller `paths` entry that leaves the KB ([KB commit answer](#kb-commit-answer)); a write to a KB entry whose path leaves the KB root: the entry file, or a folder on its path, is a symbolic link to somewhere outside the KB's folder, or a configured path (a type's `subdirectory`, a `file_pattern`) leads outside it. The writer opens each folder beneath the KB root without following a link, so a folder swapped for a link while the write runs is refused the same way. Every write refuses it before anything is written: `create`, `update` (including `qa fix`'s), `rename`, `delete`, `schema migrate`, the reconcile move, software-kb's `migrate-standards`. A write **by id** (`update`, `rename`, `delete`) never reaches such a file: a file that is a link out of the KB, or has a second hard link, is not the KB's, so an id it holds matches nothing and the answer is `NOT_FOUND`, the same as for an id nothing holds, whatever that file holds. `OUTSIDE_KB_ROOT` is the answer where the path itself is the KB's name for the file (a `create` at that path, a folder on the way swapped for a link while the write runs). An update used to write through such a link to its target. A link whose target is inside the KB is still written through, and stays a link. The message names no path; the server log does. One neighbour keeps its code: a write whose own path is a file with more than one hard link (a write that does not look the file up by id) is `STORAGE_ERROR` (its other name may be outside the KB; the message names the KB-relative path only), in a KB under git or not; and `migrate-standards`, which moves the file, refuses an entry whose file is a symbolic link with `VALIDATION_FAILED` and the reason (the link's target is never removed). A `rename` moves nothing, so it is written through a link whose target is inside the KB, as an update is. | Replace the link with the file or folder it points to, inside the KB, then retry. |
 | `LANDING_REFUSED` | a write with no place to land under the KB's `landing` (ADR-0044 §1): the KB is `landing: review` and the writer's change set cannot be made (no git repository, no user to own it), a write that names several KBs one of which lands in a change set, or a database-only record asked of a change set (a review verdict: `sw_review`, `POST`/`DELETE /api/reviews` on a `landing: review` KB), which the change set could not carry through its merge; that one is available to the operator, or after the merge. Nothing is written to the KB's files or its index, and a write never falls back to them. The refusals above come before the working copy is made, so none leaves a worktree or branch behind. Two refusals after it is made are possible in principle (its config or its index cannot be opened); they leave the new working copy, unused, at main's commit. | Write to one KB at a time, or ask the operator about the KB's landing. |
-| `UNSAFE_DESTINATION` | export to a repository: a directory or file the export would create or write in its temporary clone does not resolve inside that clone (a link in the cloned repository, or a name leading out of it). Nothing is committed or pushed. | Remove the link from the target repository, or export to another one. |
+| `UNSAFE_DESTINATION` | export to a repository: a directory or file the export would create or write in its temporary clone does not resolve inside that clone (a link in the cloned repository, or a name leading out of it). Nothing is committed or pushed. `skill install` also refuses a symlink at any component of the project skill path. | For export, remove the link from the target repository or export to another one. For `skill install`, inspect the link before retrying. |
 | `QUERY_SYNTAX` | An indexed search query is empty or whitespace-only, or the search parser rejects it. A common parse error is an unquoted token containing `-`, `:` or `.` used with `AND`/`OR`/`NOT` or a phrase quote. | Provide at least one search term for a blank query. For an unquoted token, quote it as in `"bar-baz"`. |
 
 All are `retryable: false` except `CONFLICT` (always `true`) and `STORAGE_ERROR`
@@ -3873,3 +3873,33 @@ already holds `kb.yaml`, it returns `status: "exists"` with `name`, `path`, and
   Under `--agents-md`, a rerun over a `kb.yaml` that does not load exits `1` with
   that file's error code and writes no `AGENTS.md`; without the flag the
   existing `kb.yaml` is not read.
+
+## `skill install` result
+
+`pyrite skill install --target pi` installs the skill in the current project.
+The JSON result includes the target, the absolute path and the installation status.
+
+```json
+{
+  "target": "pi",
+  "path": "/abs/path/to/project/.pi/skills/pyrite/SKILL.md",
+  "status": "created"
+}
+```
+
+Both `"created"` and `"unchanged"` exit `0`. The latter means the file already
+had identical contents and was left untouched.
+
+A missing or unknown `--target` exits `2` with `error_code` set to
+`USAGE_ERROR`.
+
+Installation refusals exit `1` and leave existing files untouched. The JSON
+`error_code` tells the caller why the command stopped.
+
+- `VALIDATION_FAILED` for local edits, a file in place of a directory, a
+  non-regular destination, or an I/O error reading or creating the file.
+  This includes another writer creating the file during installation.
+- `UNSAFE_DESTINATION` if the initial path check finds a symlink at the
+  destination or in a parent directory, including `.pi` itself.
+- `OUTSIDE_KB_ROOT` if the subsequent file read or write detects a path
+  outside the project root, for example after a link changes.

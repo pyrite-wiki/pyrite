@@ -327,8 +327,8 @@ UNBOUNDED: dict[tuple[str, str], str] = {}
 #: ``parser=`` option) and why that is safe. Rows: `qa duplicates --threshold`, and
 #: `create`/`update --field`, `update --append`/`--remove`, `kb meta propose --format`,
 #: `task list --status`, `sw backlog --sort`/`--group-by`, `wiki review <action>`,
-#: `social vote <direction>`, `export collection --bundle`/`--sources` and
-#: `qa validate`/`ci --severity`, which are text, never a number.
+#: `social vote <direction>`, `export collection --bundle`/`--sources`, `skill install --target`
+#: and `qa validate`/`ci --severity`, which are text, never a number.
 _FIELD_TEXT = (
     "a key=value text option, never a number; its ``parser=`` function returns the "
     "text unchanged and refuses `tags=...` at parse time (usage error, exit 2, #1502)"
@@ -355,6 +355,10 @@ UNCLASSIFIED: dict[tuple[str, str], str] = {
     ("pyrite update", "remove"): _ITEM_TEXT,
     ("pyrite kb meta propose", "output_format"): (
         "a text format name. The parser maps text to rich before the shared format check."
+    ),
+    ("pyrite skill install", "target"): (
+        "a coding agent name, text, never a number; ``typer_bounds(SKILL_TARGET)`` "
+        "accepts pi and refuses any other value at parse time (usage error, exit 2, #2613)"
     ),
     ("pyrite task list", "status"): (
         "a task status, text, never a number; its ``parser=`` function returns a status "
