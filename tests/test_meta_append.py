@@ -181,9 +181,19 @@ def test_a_ledger_with_a_second_hard_link_is_refused(tmp_path):
 
 
 def test_appends_from_many_threads_all_land_as_whole_lines(tmp_path):
+    # The barrier lines the four first appends up, so they race to make
+    # .kb, .kb/meta and the ledger itself (#2663: on macOS the losers of the
+    # ledger's create used to fail with ENOENT, in every run).
+    start = threading.Barrier(4)
+    errors: list[BaseException] = []
+
     def worker(n: int) -> None:
-        for i in range(25):
-            append_records(tmp_path, SCHEMA, "t1", [{**WORK, "id": f"r-{n}-{i}"}] * 1)
+        start.wait()
+        try:
+            for i in range(25):
+                append_records(tmp_path, SCHEMA, "t1", [{**WORK, "id": f"r-{n}-{i}"}] * 1)
+        except BaseException as e:  # reported below, not lost in the thread
+            errors.append(e)
 
     threads = [threading.Thread(target=worker, args=(n,)) for n in range(4)]
     for t in threads:
@@ -191,11 +201,42 @@ def test_appends_from_many_threads_all_land_as_whole_lines(tmp_path):
     for t in threads:
         t.join(timeout=60)
     assert not any(t.is_alive() for t in threads)
+    assert errors == []
     records, skipped = parse_ledger(_ledger(tmp_path).read_text(encoding="utf-8"))
     assert skipped == []
     assert sorted(r["id"] for r in records) == sorted(
         f"r-{n}-{i}" for n in range(4) for i in range(25)
     )
+
+
+def test_a_ledger_another_writer_creates_first_still_takes_this_append(tmp_path, monkeypatch):
+    """#2663: two writers making one entry's first append race to create its
+    ledger. On macOS (APFS), a non-exclusive ``O_CREAT`` open through a
+    folder descriptor that loses that race fails with ENOENT, though the
+    file now exists (checked 2026-12-21: 4 threads or 4 processes, every
+    trial; never with ``O_EXCL``, never for a file that already exists).
+    This test plays the kernel on any OS: whenever the append asks to
+    create the ledger, another writer has just made it, and a
+    non-exclusive create fails as macOS fails it. The append must still
+    land, whole, after the other writer's line."""
+    append_records(tmp_path, SCHEMA, "t0", [WORK])  # .kb/meta exists already
+    real_open = os.open
+    other = json.dumps({**WORK, "id": "r-other", "ts": "2026-12-21T00:00:00Z"}) + "\n"
+
+    def losing_the_race(path, flags, *a, **kw):
+        if str(path).endswith("t1.jsonl") and flags & os.O_CREAT:
+            if not _ledger(tmp_path).exists():
+                _ledger(tmp_path).write_text(other, encoding="utf-8")
+                if not flags & os.O_EXCL:
+                    raise FileNotFoundError(2, "No such file or directory", str(path))
+        return real_open(path, flags, *a, **kw)
+
+    monkeypatch.setattr(os, "open", losing_the_race)
+    append_records(tmp_path, SCHEMA, "t1", [{**WORK, "id": "r-mine"}])
+    monkeypatch.undo()
+    records, skipped = parse_ledger(_ledger(tmp_path).read_text(encoding="utf-8"))
+    assert skipped == []
+    assert [r["id"] for r in records] == ["r-other", "r-mine"]
 
 
 # --- the guard: append_records is the only writer under .kb/meta/ -------------------

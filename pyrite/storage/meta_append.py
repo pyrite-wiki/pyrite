@@ -218,13 +218,42 @@ def append_records(
     return written
 
 
+#: How often an append re-tries a ledger that another writer made, or
+#: removed, between this append's open and its create.
+_OPEN_TRIES = 8
+
+
+def _open_ledger(folder: Any, leaf: str, flags: int) -> tuple[int, bool]:
+    """Open the ledger ``leaf`` in ``folder``, making it if absent; return the
+    descriptor and whether this call made the file.
+
+    Never a non-exclusive ``O_CREAT``: on macOS (APFS), when several writers
+    create one absent file through a folder descriptor at once, every one but
+    the winner gets ENOENT, though the file exists (#2663; threads and
+    processes alike). So an open that finds no file creates it with
+    ``O_EXCL``, and one that finds it made meanwhile (EEXIST) opens it again.
+    A ledger that keeps appearing and vanishing raises the last error."""
+    last: OSError = FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), leaf)
+    for _ in range(_OPEN_TRIES):
+        try:
+            return os.open(folder._p(leaf), flags, **folder._at(leaf)), False
+        except FileNotFoundError as e:
+            last = e
+        try:
+            fd = os.open(folder._p(leaf), flags | os.O_CREAT | os.O_EXCL, 0o666, **folder._at(leaf))
+            return fd, True
+        except FileExistsError as e:
+            last = e  # another writer made it: open what it made
+    raise last
+
+
 def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
     from ..utils.kb_files import KBFileOutsideRootError, KBFiles
 
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     # Read and write through one descriptor: the last byte checked is the
     # last byte of the file appended to, never of a name reopened meanwhile.
-    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | nofollow
+    flags = os.O_RDWR | os.O_APPEND | nofollow
     made: list[Path] = []  # the folders this call made (.kb, .kb/meta)
     try:
         with KBFiles(kb_root).folder(
@@ -234,9 +263,8 @@ def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
             on_create=lambda path, _kind: made.append(path),
             ledger=True,
         ) as (folder, leaf):
-            existed = folder.lstat(leaf) is not None
             try:
-                fd = os.open(folder._p(leaf), flags, 0o666, **folder._at(leaf))
+                fd, created = _open_ledger(folder, leaf, flags)
             except OSError as e:
                 if e.errno == errno.ELOOP:
                     raise MetaWriteRefusedError(
@@ -268,7 +296,7 @@ def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
                         fcntl.flock(fd, fcntl.LOCK_UN)
             finally:
                 os.close(fd)
-            if not existed:
+            if created:
                 folder.fsync()
     except KBFileOutsideRootError as e:
         raise MetaWriteRefusedError(
