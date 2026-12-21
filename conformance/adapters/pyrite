@@ -33,7 +33,8 @@ without embeddings, then translates:
   is the gap #2402 slice 2 / #2379 closes, listed in ``known-gaps/pyrite.txt``;
   the adapter does not repair it.
 * ``meta``: the read's ``kb_meta`` (declared meta rebuilt from ``.kb/meta/``,
-  #2569), its records named by id (``meta_of``). A read with no ``kb_meta``
+  #2569), its records named by id (``meta_of``; ``duplicates``, which Pyrite
+  answers as groups, flattened to the ids they hold, #2651). A read with no ``kb_meta``
   (a type that has not opted in) answers no ``meta``.
 * ``defaults``, inside ``declarations``: for each type the KB's ``kb.yaml``
   declares and gives ``meta_fields: defaults`` at the type level, the list
@@ -267,6 +268,16 @@ def frontmatter_of(read, in_file):
     return fields
 
 
+def duplicate_ids(groups):
+    """The record ids in Pyrite's ``duplicates``: groups ``{field, key, records}``
+    whose ``records`` are ids (a record's mapping is read as its ``id``)."""
+    ids = []
+    for group in groups or []:
+        for record in group.get("records") or []:
+            ids.append(record["id"] if isinstance(record, dict) else record)
+    return ids
+
+
 def meta_of(kb_meta):
     """Pyrite's ``kb_meta`` in the suite's ``meta`` shape (ADAPTER.md): the
     rebuilt fields and unknown paths as they are, records by id."""
@@ -278,7 +289,7 @@ def meta_of(kb_meta):
         "history": [r["id"] for r in records if r.get("status") == "history"],
         "stale": [r["id"] for r in kb_meta.get("stale") or []],
         "orphaned": [r["id"] for r in kb_meta.get("orphaned") or []],
-        "duplicates": [r["id"] for r in kb_meta.get("duplicates") or []],
+        "duplicates": duplicate_ids(kb_meta.get("duplicates")),
         "both": list(kb_meta.get("both") or []),
     }
 

@@ -8,8 +8,10 @@ copy of ``conformance/`` anywhere, ``run.py --adapter <copy>/adapters/stub
 
 ``STUB_MANIFESTS`` points it at another ``expected/`` directory (default: the
 one beside this file), so a test can edit the runner's manifests and keep the
-stub's answers true. ``STUB_ACCEPT_ALL=1`` makes it accept every declaration,
-the answer of a tool that does not check them. ``STUB_EXPAND_EXTRA=a,b`` makes
+stub's answers true. ``STUB_VECTORS`` likewise points it at another
+``meta/rebuild/`` directory, for a ``rebuild/<vector>:meta`` case (#2652).
+``STUB_ACCEPT_ALL=1`` makes it accept every declaration, the answer of a tool
+that does not check them. ``STUB_EXPAND_EXTRA=a,b`` makes
 ``meta_fields: defaults`` expand to those names as well: the answer of a tool
 whose defaults are not the published list. ``STUB_EXPAND_DROP=a,b`` removes
 those names (a tool that expands to less), and ``STUB_OMIT_DEFAULTS=1`` leaves
@@ -18,14 +20,39 @@ those names (a tool that expands to less), and ``STUB_OMIT_DEFAULTS=1`` leaves
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
+
+
+def rebuild_vector(argv):
+    """``CONFORMANCE_FIXTURE=rebuild/<vector>``: answer from that vector's ``expected``."""
+    vectors = Path(
+        os.environ.get("STUB_VECTORS")
+        or Path(__file__).resolve().parent.parent / "meta" / "rebuild"
+    )
+    name = os.environ["CONFORMANCE_FIXTURE"].split("/", 1)[1]
+    vector = json.loads((vectors / f"{name}.json").read_text(encoding="utf-8"))
+    kb_dir = Path(argv[1])
+    paths = sorted(p.relative_to(kb_dir).as_posix() for p in (kb_dir / "entries").glob("*.md"))
+    if argv[0] == "list":
+        answer = {"paths": paths}
+    elif argv[0] == "read":
+        head = vector["input"]["entry"].split("\n---", 1)[0]
+        found = dict(re.findall(r"^(id|type):[ \t]*(.*?)[ \t]*$", head, re.MULTILINE))
+        answer = {"id": found["id"], "type": found.get("type", "note"), "meta": vector["expected"]}
+    else:
+        answer = {"declarations": []}
+    print(json.dumps(answer, ensure_ascii=False))
+    return 0
 
 
 def main(argv):
     if len(argv) < 2 or argv[0] not in ("list", "read", "declarations", "pin"):
         print("usage: stub list|declarations|pin <kb-dir> | read <kb-dir> <path>", file=sys.stderr)
         return 64
+    if os.environ.get("CONFORMANCE_FIXTURE", "").startswith("rebuild/"):
+        return rebuild_vector(argv)
     expected = Path(
         os.environ.get("STUB_MANIFESTS") or Path(__file__).resolve().parent.parent / "expected"
     )

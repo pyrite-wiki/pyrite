@@ -100,14 +100,31 @@ left out of that comparison is `meta` (below), declared meta read from
   `fields` holds only values read from the ledger, never the file's (an item
   of a list field at its position, `{}` where nothing attached); `unknown`
   names each declared split sub-key no one has a value for; the other keys
-  list record `id`s (`both`: paths). The runner grades `meta` where the
-  manifest has one, `fields` exactly and the lists as sets. It is the one
+  list record `id`s (`both`: paths). `duplicates` is a flat list of the ids of
+  the records that attach to neither of two items equal in key and hash, never
+  groups: a tool that finds them in groups (Pyrite does) flattens them. The
+  runner grades `meta` where the manifest has one, `fields` exactly and the lists as sets. It is the one
   aspect allowed to differ between the passes: in the `meta-deleted` pass it
   is graded against the manifest's `meta_deleted` (case
   `<fixture>/meta-deleted/<path>:meta`), never against the first answer.
 - `{"refuse": "<reason>"}`: the tool will not read this file (a construct it
   does not support). The manifest says whether a refusal is expected, allowed
   (`"may_refuse": true`) or a failure.
+
+### `meta/rebuild/` vectors are read through `read`
+
+The runner also grades each `meta/rebuild/` vector by value (ADR-0055 3a.9,
+#2652), through the interface above and nothing more. For each vector it builds
+a one-entry KB in a temporary directory (`entries/<id>.md` holding the
+vector's `entry`; a `kb.yaml` declaring the vector's `declared` list for the
+entry's type; the vector's `ledger`, when it has one, under `.kb/meta/`),
+runs `git init` there, and calls `read` on the entry. The answer's `meta` must
+equal the vector's `expected`: `fields` and `unknown` as in a fixture's `meta`,
+every list as a set. The case is `rebuild/<vector>:meta`; a tool that does not
+pass one yet lists it in its known-gaps file, beside an issue. The vector's
+shape is a separate case, `rebuild/<vector>`, which no line excuses. The
+`CONFORMANCE_FIXTURE` an adapter must not use is `rebuild/<vector>` on these
+calls. Values are graded on a full run, not with `--fixture`.
 
 ## `declarations`
 
