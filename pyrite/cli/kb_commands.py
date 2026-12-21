@@ -116,14 +116,17 @@ def kb_list(
                     # operator's own process (ADR-0052 N3).
                     kb["error_detail"] = outside_text(exc.__cause__)
 
-        if not kbs:
-            console.print("[yellow]No knowledge bases configured.[/yellow]")
-            console.print("Add a KB with: pyrite kb add <path> --name <name>")
-            return
-
         formatted = _format_output({"kbs": kbs}, output_format)
         if formatted is not None:
             emit(formatted, output_format)
+            return
+
+        if not kbs:
+            if kb_type and registry.list_kbs():
+                console.print(markup_line("[yellow]No KBs of type '{}'.[/yellow]", kb_type))
+            else:
+                console.print("[yellow]No knowledge bases configured.[/yellow]")
+                console.print("Add a KB with: pyrite kb add <path> --name <name>")
             return
 
         table = Table(title="Knowledge Bases")
@@ -259,6 +262,10 @@ def kb_discover(
     discovered = auto_discover_kbs(search_paths)
 
     if not discovered:
+        formatted = _format_output({"discovered": []}, output_format)
+        if formatted is not None:
+            emit(formatted, output_format)
+            return
         console.print("[yellow]No KB configurations found.[/yellow]")
         return
 

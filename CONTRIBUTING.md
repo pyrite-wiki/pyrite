@@ -476,6 +476,12 @@ experimental tests it left out. A new test of an experimental surface needs
 no marker if its path is mapped; a new file for one needs a line in
 `tests/experimental_surface.py`.
 
+**Call-site tables.** Some guards classify every call site rather than shrink a
+list. A new `KBFiles` write or entry-file load needs its row in `CALL_SITES` in
+`tests/test_unloadable_file_is_never_written.py` (a writer, a loader, or
+`NOT_ENTRY` with what it writes); run that test before pushing, since the
+bounded pre-push set may not select it.
+
 **Ratchets.** A pull request is held to an upper bound (ADR-0054, proposed):
 every site must be covered by its list, and the list may not gain a row or a
 higher count than at the merge base. A pull request that removes sites need not

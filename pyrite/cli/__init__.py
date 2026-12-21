@@ -34,6 +34,7 @@ from ..exceptions import (
 )
 from ..logging import configure_entry_point_logging
 from ..utils.errors import PyriteCLIGroup, cli_error, exit_unless_whole
+from .agent_instructions import skill_app
 from .arguments import typer_bounds
 from .browse_commands import register_browse_commands
 from .collection_commands import collections_app
@@ -258,6 +259,9 @@ app.add_typer(protocol_app, name="protocol")
 
 # Entry ids: list id-less files and pin them (#700, ADR-0042 decision 5)
 app.add_typer(ids_app, name="ids")
+
+# CLI-first agent skill installation (#2613)
+app.add_typer(skill_app, name="skill")
 
 # Init command (headless KB init)
 app.command("init")(init_kb)
@@ -519,13 +523,13 @@ def list_kbs(
     with cli_context() as (config, db, svc):
         kbs = svc.list_kbs()
 
-        if not kbs:
-            console.print("[yellow]No knowledge bases configured.[/yellow]")
-            return
-
         formatted = _format_output({"kbs": kbs, "total": len(kbs)}, output_format)
         if formatted is not None:
             emit(formatted, output_format)
+            return
+
+        if not kbs:
+            console.print("[yellow]No knowledge bases configured.[/yellow]")
             return
 
         table = Table(title="Knowledge Bases")
