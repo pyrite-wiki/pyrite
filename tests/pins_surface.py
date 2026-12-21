@@ -73,6 +73,7 @@ GUARDS = PinKind(
     ),
     paths=(
         "tests/test_changelog_fragments.py",
+        "tests/test_cli_duplicate_names_guard.py",
         "tests/test_cli_help_assertions_are_plain.py",
         "tests/test_experimental_surface.py",
         "tests/test_production_wiring_guard.py",
