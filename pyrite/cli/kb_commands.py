@@ -985,10 +985,6 @@ def kb_gc():
 schema_app = typer.Typer(help="Schema provisioning — manage kb.yaml types programmatically")
 kb_app.add_typer(schema_app, name="schema")
 
-from .kb_meta_commands import meta_app  # noqa: E402
-
-kb_app.add_typer(meta_app, name="meta")
-
 
 @schema_app.command("show")
 def schema_show(

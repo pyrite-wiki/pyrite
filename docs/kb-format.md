@@ -73,6 +73,21 @@ types:
 value the file carries is the value, in any spelling Pyrite reads as that
 key. Only where the file has none is the ledger's value read.
 
+**Starting from an existing KB.** Run `pyrite kb meta propose -k <kb>` (with
+optional `--type <type>` and `--format json|text|yaml`) to walk the KB's entry
+files without writing anything anywhere. It counts each observed key per type
+and sorts it into `default` (on the type's merged default menu), `declared`
+(already in `meta_fields`), `split` (on a never-meta field's closed split list,
+commented out for the owner to decide), `refused` (never-meta or off a split
+list, with the refusal text), and `undecided` (everything else, never proposed
+by frequency alone). JSON is the default and includes the report, the snippet
+and the command's `outcome`. Use `--format text` (or `rich`) for a readable
+report. On success, `--format yaml` prints only the `types:` block, including
+the commented choices. You can paste its `meta_fields` lists into `kb.yaml`
+without introducing `pyrite schema validate` findings. A refusal exits with
+code 1 and uses the selected format's standard error output. An explicit
+`--format` overrides `PYRITE_FORMAT`.
+
 ## Layout
 
 ```
