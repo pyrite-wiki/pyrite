@@ -1319,7 +1319,7 @@ def mcp_setup(
         "--format",
         envvar="PYRITE_FORMAT",
         callback=validate_output_format,
-        help="Output format: json (default), rich for text, or another registered format.",
+        help="Output format: json (default), rich for text, markdown, csv, csv-safe, yaml.",
     ),
 ):
     """

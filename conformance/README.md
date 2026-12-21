@@ -7,16 +7,19 @@ nothing from Pyrite, so this directory can be copied out and run on its own.
 ```
 python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0
 python3 conformance/run.py --adapter conformance/adapters/stub --level L0
+python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0+
+python3 -I -S conformance/run.py --adapter "python3 -I -S conformance/adapters/stub" --level L0+
 ```
 
 | Path | What it is |
 |---|---|
-| `run.py` | the runner (L0 today; L1–L3 are #2580–#2582) |
+| `run.py` | the runner (L0 reads, L0+ also pins ids, L1–L3 are #2580–#2582) |
 | `ADAPTER.md` | the adapter interface |
 | `meta-lists.json` | the never-meta keys and the closed split lists (ADR-0055 3a.2, 3a.3), and what `meta_fields: defaults` expands to, per type, in core (3a.1): the one machine-readable copy |
 | `fixtures/<name>/` | a small synthetic KB, as files on disk |
 | `expected/<name>/read.json` | per entry file: `path`, `id`, `type`, `frontmatter` (as written, YAML 1.2), `body_sha256`, `links`, or `refuse`; for an opted-in type, `meta` and `meta_deleted` (the declared meta a read rebuilds from `.kb/meta/`, and with it deleted; ADAPTER.md); `not_entries` lists files in the fixture that are not entries (a tool that lists one fails `<name>/list`; one the fixture lacks fails `<name>/manifest`) |
 | `expected/<name>/declarations.json` | the `meta_fields` declarations the fixture's `kb.yaml` makes, each `accepted` or `{"refused": "<reason class>"}`; optionally `defaults_types`, the types whose `meta_fields` is `defaults`, each of which a tool must expand to `meta-lists.json`'s list (case `<name>/defaults:<type>`) |
+| `expected/<name>/pin/` | one complete file per expected write at its KB-relative path, plus `refusals.json` with each additional input and expected refusal. All other files must stay byte-identical. An absent directory means no writes. |
 | `meta/hash/` | `value_hash` vectors, one file per vector (below): the one copy every tool's tests read (ADR-0055 8.7) |
 | `meta/filename/` | an entry id's ledger name under `.kb/meta/`, a name read back, and ids that share a ledger by case (ADR-0055 3.2), one file per vector (below) |
 | `meta/parse/` | ledger text to the records read, in line order, and the lines skipped (3.2) |
@@ -26,12 +29,13 @@ python3 conformance/run.py --adapter conformance/adapters/stub --level L0
 | `adapters/` | `pyrite` (Pyrite's CLI) and `stub` (answers from the manifests) |
 | `known-gaps/<adapter>.txt` | cases an adapter does not pass yet, each beside an open issue; shrink-only. `<name>/manifest`, `<name>/meta-deleted` and `hash/` cases cannot be listed: a line for one excuses nothing |
 
-Fixtures: `hand-written` (no `kb.yaml`, made in an editor, one file with no
-`id:`, a README and a template that are not entries) and `typed` (declared
+The `hand-written` fixture has no `kb.yaml`. Five entries need pins, covering
+a nested path, mixed case, a numeric id, CRLF and a missing title. READMEs
+and templates stay untouched. The `typed` fixture needs no pins. It has declared
 types, `links:`, `sources:`, `claims:`, a `meta_fields` declaration with
 sub-keys on the split lists, and `.kb/meta/` ledgers beside the entries: one
 with a record about the entry and one about a whole field, one with a record
-that attaches to a source by URL and hash and one orphaned). `defaults` has no entries: a `person` and a `task` type that
+that attaches to a source by URL and hash and one orphaned. `defaults` has no entries: a `person` and a `task` type that
 take `meta_fields: defaults` (the per-type spelling), which a tool expands to
 `meta-lists.json`'s list (`defaults:<type>`). No
 fixture contains real names or real reporting.

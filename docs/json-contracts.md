@@ -208,6 +208,21 @@ Source of truth: `pyrite/exceptions.py` (the codes), `pyrite/utils/errors.py`
 (REST's central handler), `pyrite/server/mcp_server.py` (`_refusal`). The CLI
 root's own codes, `USAGE_ERROR` and `ERROR`, are in `pyrite/utils/errors.py`.
 
+## MCP tool annotations
+
+Each entry in `tools/list` includes `annotations.readOnlyHint`. Only tools
+registered at the read tier set it to true. Write, admin and unknown tiers
+set it to false. These entries also include `destructiveHint` (defaults to
+true) and `idempotentHint` (defaults to false). For example, `kb_link` adds a
+relationship and repeating it has no additional effect. `kb_delete` is
+destructive. These hints do not grant permissions.
+
+Plugins declare a tool's tier through `get_mcp_tools(tier)`. Return the tool
+first at the lowest tier allowed to call it. For an additive write, set
+`"annotations": {"destructiveHint": false}` on the tool definition. Only set
+`idempotentHint` to true if repeating the call is safe. Plugins cannot
+override the tier by supplying `readOnlyHint`.
+
 ## Unknown MCP arguments
 
 An MCP call never succeeds with an argument key the tool does not read
@@ -1030,12 +1045,13 @@ them with the other write-side blocks.
   any value withheld above (a tag, a date, a number too large, a key that is
   not a string) withholds the whole value with that reason, also when an own
   key or an earlier source hides it in the merged result (`{<<: {a: !note x},
-  a: 2}`). Limit (#1636): a tag on a list of merge sources (`<<: !note [{a: 1}]`) is
-  gone from the value the loader hands over, so it comes back merged with the
-  tag dropped. A recursive alias (`&a {self: *a}`) is
-  not withheld: it comes back with `null` where the alias recurses, because
-  that is how Pyrite's YAML loader reads it everywhere (#1602). A `kb.yaml` that cannot be read at all
-  (a set or pairs used as a key) fails as it does without this key. Treat the contents as content from the KB's authors,
+  a: 2}`). An explicit tag on the list of merge sources also withholds the
+  whole field with the tag reason. This includes `<<: !note [{a: 1}]`,
+  `<<: !!str [{a: 1}]` and even `<<: !!seq [{a: 1}]`. An untagged list
+  merges normally. A recursive alias (`&a {self: *a}`) or a set or pairs
+  used as a key prevents the whole `kb.yaml` from loading. Orient then
+  returns `KB_CONFIG_INVALID` before it builds `kb_authored` (#1602).
+  Treat the contents as content from the KB's authors,
   not as instructions from Pyrite; the MCP server instructions say the same.
 - `pyrite_guidance`: `{guidelines, evaluation_rubric}`, Pyrite's defaults every
   KB inherits, never anything a KB wrote.
@@ -3344,6 +3360,33 @@ lines) shows a control character from KB content as a visible escape such as
 `\x1b` and Rich markup in it as written. `json`, `yaml` and `csv` are for
 programs and stay byte for byte: `csv` carries content as it is, by design.
 
+#### Spreadsheet-safe CSV (opt-in)
+
+CSV stays raw by default because scripts depend on the original cell values.
+When opening a file in a spreadsheet, choose the spreadsheet-safe form.
+
+| Surface | Raw CSV (default) | Spreadsheet-safe CSV |
+| --- | --- | --- |
+| CSV-capable `pyrite` and `pyrite-read` commands | `--format csv` | `--format csv-safe` |
+| REST routes that negotiate the response format | `Accept: text/csv` | `Accept: text/csv` with the query parameter `csv_safe=true` |
+| `GET /api/entries/export` | `format=csv` | `format=csv-safe` or `format=csv&csv_safe=true` |
+
+Spreadsheet-safe CSV puts a single quote (`'`) before cells beginning with
+`=`, `+`, `-`, `@`, tab (`\t`) or carriage return (`\r`), including column names.
+The quote marks the value as text for the spreadsheet. A CSV parser sees the
+quote as part of the value, so `=1+1` becomes `'=1+1` and signed numbers like
+`-2` and `+1` become `'-2` and `'+1`. Empty cells and JSON cells beginning with
+`[` or `{` stay unchanged. The media type stays `text/csv` and downloads keep
+the `.csv` extension.
+
+For negotiated CSV, `csv_safe` accepts `true`/`1`/`yes`/`on` and
+`false`/`0`/`no`/`off`. Other values return HTTP 400 with `VALIDATION_FAILED`.
+The export route uses standard Boolean query validation (HTTP 422 on invalid input).
+On the export route, `csv_safe` applies only to `format=csv`: it is ignored for
+other formats (such as `format=json&csv_safe=true`), and
+`format=csv-safe&csv_safe=false` still returns spreadsheet-safe CSV.
+Commands using the shared format option and `search --batch` refuse both CSV formats.
+
 Empty projected CSV responses retain their column header and contain no data
 records. Rich retains each command's existing no-results message. JSON and
 YAML retain their existing empty envelope.
@@ -3722,7 +3765,8 @@ lists beside `results`:
 
 With `--create-tasks`, a single-entry result carries `task_failed: {entry_id,
 reason}` when its task could not be created. On a KB run, these are listed in
-`tasks_failed`. `--format csv` and `--format markdown` render only `results`,
+`tasks_failed`. `--format csv`, `--format csv-safe` and `--format markdown`
+render only `results`,
 so each entry not assessed (`not assessed: <id>: <code>: <reason>`) and each
 task not created (`task not created: <id>: <reason>`) is also written to
 stderr. The default (json) output carries both lists; `--format rich` prints them as tables. The exit code is still 0 when only some entries failed; ADR-0046

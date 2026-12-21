@@ -27,6 +27,7 @@ from rich.console import Console
 from rich.segment import Segment
 from rich.text import Text
 
+from ..formats import CSV_FORMATS
 from ..utils.terminal_text import CONTROL as _CONTROL
 from ..utils.terminal_text import inert
 
@@ -57,8 +58,8 @@ def _use_unbounded_width(*, stderr: bool) -> bool:
 
 
 #: Formats a program reads. Printed byte for byte: json and yaml escape
-#: control characters themselves, and csv is content as it is.
-MACHINE_FORMATS = frozenset({"json", "yaml", "csv"})
+#: control characters themselves, and csv / csv-safe emit CSV as serialized.
+MACHINE_FORMATS = frozenset({"json", "yaml", *CSV_FORMATS})
 
 
 class _InertConsole(Console):
@@ -390,7 +391,7 @@ def format_output(data: dict, fmt: str, **kwargs) -> str | None:
     from ..formats import format_response
 
     content, _ = format_response(data, fmt, **kwargs)
-    if fmt == "csv":
+    if fmt in CSV_FORMATS:
         note_entry_warnings(data)
     return content
 

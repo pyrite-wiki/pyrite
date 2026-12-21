@@ -530,6 +530,7 @@ class SoftwareKBPlugin:
                 "handler": self._mcp_prioritize,
             }
             tools["sw_create_adr"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Create a new ADR with auto-numbered ID and structured body",
                 "inputSchema": {
                     "type": "object",
@@ -624,6 +625,7 @@ class SoftwareKBPlugin:
                 "handler": self._mcp_submit,
             }
             tools["sw_create_backlog_item"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Create a new backlog item (feature, bug, tech debt). Persists the entry to the KB.",
                 "inputSchema": {
                     "type": "object",
@@ -677,6 +679,7 @@ class SoftwareKBPlugin:
                 "handler": self._mcp_transition,
             }
             tools["sw_log"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Log a work session for a backlog item: decisions, rejected approaches, open questions",
                 "inputSchema": {
                     "type": "object",

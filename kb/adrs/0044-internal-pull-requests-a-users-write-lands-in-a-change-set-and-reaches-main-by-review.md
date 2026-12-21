@@ -3,7 +3,7 @@ id: adr-0044
 type: adr
 title: "Internal pull requests: a user's write lands in a change set and reaches main by review"
 adr_number: 44
-status: proposed
+status: accepted
 date: 2026-10-02
 tags: [architecture, multi-user, git, collaboration, write-path, invariants]
 links:
@@ -675,6 +675,8 @@ coordination KB.
 ## Questions for the maintainer
 
 None blocks the current state (routing off, every write canonical). Questions 1, 2 and 8 shape step 1; 3 to 7 and 9 to 11 are settled by the build or later.
+
+**Answered at acceptance (maintainer, 2026-12-20):** questions 1, 2 and 8 as recommended: a change set per piece of work with a default one per user and KB; `refs/pyrite/`, not ordinary branches; one KB per change set. Questions 3 to 7 and 9 to 11 stay open, to be settled by the build.
 
 1. **Is a change set per piece of work, or per user?** Your words were "their
    worktree". This ADR reads that as: each user has a current change set per

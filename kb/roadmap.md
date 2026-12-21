@@ -86,7 +86,7 @@ milestones carry the issues; this table carries the promise and the gate.
 - **0.26.3 (shipped).** Security fixes continuing 0.26.2: network git
   borrows no credential or configuration of the server account, reads come
   only from files inside the KB, and parser text is shown only to a caller
-  who may read it (ADR-0052, proposed). Release notes in `CHANGELOG.md`.
+  who may read it (ADR-0052, accepted 2026-12-20). Release notes in `CHANGELOG.md`.
 - **0.26.4 (shipped 2026-11-18).** What slipped from 0.26.1: #468 (a create
   stores the type the caller named) and #1262 (a link to another entry file of
   the same KB is an alias, indexed once), with the milestone's bugs as a short

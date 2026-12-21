@@ -17,4 +17,12 @@ typed/notes/second-survey.md:frontmatter  #2402
 typed/people/ada-example.md:frontmatter  #2402
 
 # An id-less file's id is its path, not its title slug (ADR-0055 4.4, #2579).
+hand-written/Mixed-Case.md:id  #2579
+hand-written/no-title.md:id  #2579
 hand-written/notes/untitled-idea.md:id  #2579
+
+# Pin keeps the reader's id. Only the value against the format differs until
+# the path rule lands (the nested path also needs slash ids, #2578).
+hand-written/pin/Mixed-Case.md:value  #2579
+hand-written/pin/no-title.md:value  #2579
+hand-written/pin/notes/untitled-idea.md:value  #2579

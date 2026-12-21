@@ -14,6 +14,7 @@ In `.claude/skills/`, `pyrite-dev` is for contributing to this repository; `kb`,
 
 1. Read `kb/design.md`: Pyrite's design on one page, eleven principles and the
    questions to ask of any ticket or change. Judge your work against it.
+   The [architecture tour](docs/architecture-tour.md) follows a note from creation to search.
 2. Read [CONTRIBUTING.md](CONTRIBUTING.md), "Branches, hooks and pull
    requests" and "Running the tests". They are the only statement of the
    process.

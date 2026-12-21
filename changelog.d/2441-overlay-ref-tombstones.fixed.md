@@ -1,0 +1,1 @@
+- **Overlay object-reference reads now honor change-set tombstones (#2441).** Deleting a main-index entry in a worktree change set now hides its outgoing refs from `get_refs_from`, excludes it as a referrer in `get_refs_to`, and clears tombstoned target titles and types in ref and title enrichment instead of returning deleted main metadata.

@@ -36,3 +36,6 @@ reports derived IDs and normalized schema values for older file shapes.
 - `1498-guidelines-non-mapping/` — KB-level `guidelines:` as a YAML list and
   `goals:` as a scalar integer (#1498), paired with hand-written entry shapes
   (no explicit `id:` in frontmatter, unquoted YAML dates).
+- `1636-tagged-merge-list/` — a tag on the list of merge sources in
+  `guidelines`. Schema export still includes the merged keys when `orient`
+  withholds the field from `kb_authored` (#1636).
