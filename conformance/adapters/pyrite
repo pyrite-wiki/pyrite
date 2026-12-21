@@ -35,8 +35,8 @@ without embeddings, then translates:
   #2569), its records named by id (``meta_of``). A read with no ``kb_meta``
   (a type that has not opted in) answers no ``meta``.
 * ``defaults``, inside ``declarations``: for each type the KB's ``kb.yaml``
-  declares and gives ``meta_fields: defaults`` (the top level's is not in
-  ``pyrite kb schema show``, so a fixture uses the per-type spelling), the list ``pyrite orient`` reports in effect for it (ADR-0055 3a.1).
+  declares and gives ``meta_fields: defaults`` at the type level, the list
+  ``pyrite orient`` reports in effect for it (ADR-0055 3a.1).
 * ``declarations``: the ``meta_fields`` lists ``pyrite kb schema show``
   reports for each type, each answered by Pyrite's own check: ``pyrite schema
   validate -k <kb>``. A declaration is refused when that command prints an

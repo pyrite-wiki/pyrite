@@ -91,6 +91,7 @@ class SchemaService:
         data = self._load_kb_yaml(kb)
         return {
             "kb_name": kb_name,
+            **({"meta_fields": data["meta_fields"]} if "meta_fields" in data else {}),
             "types": (data.get("types") or {}),
             "policies": data.get("policies", {}),
             "validation": data.get("validation", {}),
