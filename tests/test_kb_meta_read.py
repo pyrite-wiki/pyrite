@@ -352,8 +352,21 @@ def test_a_ledger_file_that_links_out_of_the_kb_is_not_read(tmp_path):
     assert '"r-1"' not in health
 
 
+def _is_case_insensitive_fs(directory: Path) -> bool:
+    """True when `directory` resides on a case-insensitive filesystem."""
+    lower = directory / ".case-probe"
+    upper = directory / ".CASE-PROBE"
+    lower.write_text("", encoding="utf-8")
+    try:
+        return upper.exists() and os.path.samestat(os.stat(lower), os.stat(upper))
+    finally:
+        lower.unlink(missing_ok=True)
+
+
 def test_two_entries_whose_ledger_names_fold_equal_read_neither_ledger(tmp_path):
     """ADR-0055 3.2: ids that differ only in letter case share no ledger."""
+    if _is_case_insensitive_fs(tmp_path):
+        pytest.skip("requires a case-sensitive filesystem to hold two case-twin ledger files")
     vector = _vector("source-attaches-by-url-and-hash")
     kb = _kb(tmp_path, vector)
     upper = vector["input"]["entry"].replace("id: river-survey", "id: River-Survey")
@@ -665,7 +678,7 @@ def test_ids_that_fold_equal_share_no_ledger_when_only_one_file_exists(tmp_path,
     entry = vector["input"]["entry"]
     (kb / "river-survey.md").unlink()
     (kb / f"{lower}.md").write_text(entry.replace("id: river-survey", f"id: {lower}"))
-    (kb / f"{other}.md").write_text(entry.replace("id: river-survey", f"id: {other}"))
+    (kb / f"{lower}-twin.md").write_text(entry.replace("id: river-survey", f"id: {other}"))
     (kb / ".kb" / "meta").mkdir(parents=True)
     (kb / ".kb" / "meta" / f"{lower}.jsonl").write_text(vector["input"]["ledger"])
     world = _world(tmp_path, kb)
