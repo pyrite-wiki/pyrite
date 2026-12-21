@@ -9,6 +9,7 @@ onto the vector's ``expected``; it computes no expected value itself.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -211,6 +212,15 @@ def test_a_ledger_named_in_another_case_is_not_this_ids_on_a_case_insensitive_di
 
 
 def test_a_case_sensitive_disk_needs_no_listing_to_know_the_name(tmp_path, monkeypatch):
+    probe_lower = tmp_path / ".case-probe"
+    probe_upper = tmp_path / ".CASE-PROBE"
+    probe_lower.write_text("", encoding="utf-8")
+    try:
+        if probe_upper.exists() and os.path.samestat(os.stat(probe_lower), os.stat(probe_upper)):
+            pytest.skip("requires a case-sensitive filesystem")
+    finally:
+        probe_lower.unlink(missing_ok=True)
+
     directory = tmp_path / ".kb" / "meta"
     directory.mkdir(parents=True)
     (directory / "river-survey.jsonl").write_text("")
