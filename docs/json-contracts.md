@@ -208,6 +208,21 @@ Source of truth: `pyrite/exceptions.py` (the codes), `pyrite/utils/errors.py`
 (REST's central handler), `pyrite/server/mcp_server.py` (`_refusal`). The CLI
 root's own codes, `USAGE_ERROR` and `ERROR`, are in `pyrite/utils/errors.py`.
 
+## MCP tool annotations
+
+Each entry in `tools/list` includes `annotations.readOnlyHint`. Only tools
+registered at the read tier set it to true. Write, admin and unknown tiers
+set it to false. These entries also include `destructiveHint` (defaults to
+true) and `idempotentHint` (defaults to false). For example, `kb_link` adds a
+relationship and repeating it has no additional effect. `kb_delete` is
+destructive. These hints do not grant permissions.
+
+Plugins declare a tool's tier through `get_mcp_tools(tier)`. Return the tool
+first at the lowest tier allowed to call it. For an additive write, set
+`"annotations": {"destructiveHint": false}` on the tool definition. Only set
+`idempotentHint` to true if repeating the call is safe. Plugins cannot
+override the tier by supplying `readOnlyHint`.
+
 ## Unknown MCP arguments
 
 An MCP call never succeeds with an argument key the tool does not read
