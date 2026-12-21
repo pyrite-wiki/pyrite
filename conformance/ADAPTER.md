@@ -1,12 +1,13 @@
 # The conformance adapter
 
-The runner (`run.py`) never reads a KB itself. It drives a tool through an
-**adapter**: an executable that answers questions about a KB directory with one
-JSON document on stdout. This page is the whole interface at level L0
-(ADR-0055 decision 8.4). `open` and `apply` join at L1 and L2 (#2580, #2581).
+The runner (`run.py`) drives a tool through an **adapter**, an executable that
+answers each call with one JSON document on stdout. L0 reads a KB. L0+ adds
+the pin case on a separate copy until the L2 write table lands (#2581,
+ADR-0055 decision 8.4). An L0 adapter needs only the three read calls.
 
 ```
 python3 conformance/run.py --adapter <executable> --level L0 [--fixture NAME]
+python3 conformance/run.py --adapter <executable> --level L0+ [--fixture NAME]
 ```
 
 `--adapter` is split like a shell command line, so `--adapter "python3 my_adapter.py"`
@@ -16,7 +17,7 @@ works. The runner needs Python 3.11+ and its standard library only.
 
 For each fixture the runner copies `fixtures/<name>/` to a temporary directory,
 runs `git init` there and commits the files, and calls the adapter with that
-directory as `<kb-dir>`. It does this twice: as given, and with `.kb/meta/`
+directory as `<kb-dir>`. L0 does this twice, as given and with `.kb/meta/`
 deleted. The second pass's answers must equal the first's, answer against
 answer (`<fixture>/meta-deleted`): a known gap in an aspect excuses that aspect
 against the manifest, never a difference between the passes. The one aspect
@@ -28,6 +29,7 @@ left out of that comparison is `meta` (below), declared meta read from
 | `<adapter> list <kb-dir>` | `{"paths": ["notes/a.md", ...]}`: every entry file the tool finds, KB-relative, `/`-separated |
 | `<adapter> read <kb-dir> <path>` | the tool's reading of one entry file (below), or `{"refuse": "<reason>"}` |
 | `<adapter> declarations <kb-dir>` | `{"declarations": [{"scope", "declaration", "answer"}, ...]}` (below) |
+| `<adapter> pin <kb-dir>` (L0+ only) | A mapping of refused paths to `{"refuse": "<reason>"}` on a fresh third copy (below) |
 
 - **Exit status.** 0 with a JSON object on stdout is an answer, including a
   refusal. Any other exit is an adapter failure: every case that needed the
@@ -36,8 +38,7 @@ left out of that comparison is `meta` (below), declared meta read from
   the KB that lasts for one pass over one fixture, where an adapter may keep
   state (a registry, an index). It also sets `CONFORMANCE_FIXTURE` to the
   fixture's name, for the stub; a real adapter must not use it to answer.
-- **Opening is not writing.** An adapter leaves `<kb-dir>` as it found it
-  (ADR-0055 6.3; checked at L1).
+- **Read calls** leave `<kb-dir>` as they found it (ADR-0055 6.3, checked at L1).
 
 ## `read`
 
@@ -155,6 +156,42 @@ do not assume a fixture can use it. `writer_names` in the file is read by the
 runner: it must be a list that some default list carries, and an answer that
 drops one is reported by name. A tool that does not yet expand as published lists
 `<fixture>/defaults:<type>` in its known-gaps file, beside an open issue.
+
+## `pin` (L0+)
+
+Run `<adapter> pin <kb-dir>` once for the whole KB. For each listed entry
+with frontmatter and no `id` key, insert the exact string its `read` just
+returned as `id`. Add one last line before the closing `---`, with the
+preceding line's ending. Use a plain scalar for `[A-Za-z][A-Za-z0-9._-]*`
+except for YAML 1.1 words (`y`, `n`, `yes`, `no`, `on`, `off`, `true`, `false`,
+`null`, in any case). Otherwise single-quote it, doubling embedded quotes.
+For example, `2026.md` gains `id: '2026'`. Keep all other bytes. A collision
+requires an operator's choice. Never append a numeric suffix.
+
+Print an object keyed by refused paths only, or `{}` if none. Leave each
+refused file untouched. An empty `id:` stays empty and a file without
+frontmatter stays without it. The hand-written case expects
+
+```json
+{
+  "empty-id.md": {"refuse": "empty_id"},
+  "no-frontmatter.md": {"refuse": "no_frontmatter"}
+}
+```
+
+The runner adds the inputs in `expected/<fixture>/pin/refusals.json` to the
+pin copy before the first read. It checks each reason and every file's bytes,
+including unlisted paths and `.kb/`. It calls `list`, `read` and `declarations`
+again using the same scratch directory, so refresh any cached listing or
+index. Every answer must agree, including links and declared meta. Only the
+new `frontmatter.id` may differ, and it must equal the pre-pin `id`.
+
+The `<fixture>/pin/<path>:line` case checks the tool's own pre-pin id.
+`:value` separately compares the file to the byte golden under
+`expected/<fixture>/pin/`. Only `:value` can be a known pin gap. For example,
+Pyrite currently reads `notes/untitled-idea.md` as `an-untitled-idea`. It
+must pin that id even while the format expects `'notes/untitled-idea'`.
+L0 skips pin cases and their gap lines.
 
 ## What the runner checks on its own
 

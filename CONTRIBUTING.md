@@ -797,6 +797,21 @@ edit a manifest to match Pyrite. The `format-conformance` CI job runs
 on every pull request, and `gate` needs it, so a failing case blocks the merge;
 `conformance/ADAPTER.md` is the interface.
 
+For the L0+ pin case (#2609), write each complete file under
+`conformance/expected/hand-written/pin/` by hand from its fixture and
+`read.json`. Insert just the final `id:` line, keeping the previous line's
+ending, including CRLF in `crlf-note.md`. The same directory's
+`refusals.json` pairs each additional input with its expected refusal.
+Run `python3 conformance/run.py --adapter conformance/adapters/stub --level L0+`
+and repeat with `conformance/adapters/pyrite`. Only the manifest value can
+be a known pin gap. A pin must always keep the id its own reader reported.
+
+When these fixtures change, refresh Pyrite's separate read snapshot on a
+clean `dev` checkout with only the fixture changes copied in. Run
+`PYRITE_KB_META_INVARIANT_REGENERATE=1 .venv/bin/pytest tests/test_kb_meta_read_invariant.py`
+serially. Review `tests/golden_kb_meta_read_invariant.json`, copy just that
+file back to the branch and rerun the test with the variable unset.
+
 Run the regenerate serially without `-n`. `golden_io.py` refuses regeneration under pytest-xdist because each worker records only the goldens its own tests observed (#712, fixed by #1225). The per-principal file lock does not make parallel regeneration supported. Review `git diff tests/characterization/goldens/` carefully before committing.
 
 ### Removing or renaming a public option

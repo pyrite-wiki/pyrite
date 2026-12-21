@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Run the KB format conformance suite against one tool's adapter (ADR-0055 decision 8).
 
-    python3 conformance/run.py --adapter <executable> --level L0 [--fixture NAME]
+    python3 conformance/run.py --adapter <executable> --level L0|L0+ [--fixture NAME]
                                [--known-gaps FILE] [--verbose]
 
 Stdlib only. It imports nothing from Pyrite and parses no YAML: it compares the
-JSON an adapter prints with the JSON manifests under ``expected/``.
+adapter's answers and the bytes it writes with the goldens under ``expected/``.
 ``ADAPTER.md`` specifies the adapter protocol and ``README.md`` the layout.
 
 L0 (read), per fixture:
@@ -29,6 +29,10 @@ L0 (read), per fixture:
   manifest lists in ``defaults_types``, the tool expands ``meta_fields:
   defaults`` to exactly ``meta-lists.json``'s ``defaults`` for that type
   (3a.1).
+
+L0+ also runs pin on a fresh copy. Only the pinned bytes against the manifest
+(:value) can be a gap. Writing the reader's own id as one last line, preserving
+all reads, and leaving every other file alone are unconditional.
 
 And once per run, ``hash/<vector>``: each ``meta/hash/`` vector's JCS bytes are
 the canonical form of its JSON value and its ``value_hash`` is their SHA-256;
@@ -62,7 +66,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-LEVELS_HERE = ("L0",)
+LEVELS_HERE = ("L0", "L0+")
 LEVELS_LATER = {"L1": "#2580", "L2": "#2581", "L3": "#2582"}
 ADAPTER_TIMEOUT = 120  # seconds, per adapter call
 READ_ASPECTS = ("id", "type", "frontmatter", "body", "links")
@@ -628,10 +632,15 @@ def answer_aspects(answer: dict) -> dict[str, str]:
 # --------------------------------------------------------------------------
 
 
-def _copy_fixture(src: Path, dest: Path, *, without_meta: bool) -> None:
+def _copy_fixture(src: Path, dest: Path, *, without_meta: bool, refusals=None) -> None:
     shutil.copytree(src, dest, symlinks=True)
     if without_meta:
         shutil.rmtree(dest / ".kb" / "meta", ignore_errors=True)
+    for rel, case in (refusals or {}).items():
+        if Path(rel).name != rel or not rel.endswith(".md"):
+            raise ValueError(f"expected a Markdown file name for a pin refusal, got {rel!r}")
+        with (dest / rel).open("xb") as f:
+            f.write(case["input"].encode("utf-8"))
     git = [
         "git",
         "-c",
@@ -660,8 +669,154 @@ def _read_all(adapter, kb_dir: Path, paths: list[str], env) -> tuple[dict, dict[
     return listing, reads
 
 
+def _files(kb: Path) -> dict[str, bytes]:
+    """All KB bytes, including files the adapter doesn't list."""
+    files = {}
+    for path in kb.rglob("*"):
+        rel = path.relative_to(kb)
+        if rel.parts[0] == ".git":
+            continue
+        if path.is_symlink():
+            raise ValueError(f"{rel}: unexpected symlink in the pin fixture")
+        if path.is_file():
+            files[rel.as_posix()] = path.read_bytes()
+    return files
+
+
+def _pinned(original: bytes, entry_id: str) -> bytes:
+    """The one allowed insertion in these block-frontmatter fixtures. No YAML reader."""
+    at = original.index(b"\n---") + 1
+    eol = b"\r\n" if original[:at].endswith(b"\r\n") else b"\n"
+    words = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*", entry_id) or entry_id.lower() in words:
+        entry_id = "'" + entry_id.replace("'", "''") + "'"
+    return original[:at] + b"id: " + entry_id.encode() + eol + original[at:]
+
+
+def _pin_line_problem(original: bytes, data: bytes, entry_id) -> str | None:
+    if not isinstance(entry_id, str) or entry_id.splitlines() != [entry_id]:
+        return "no single-line id from the pre-pin read"
+    if data == _pinned(original, entry_id):
+        return None
+    if re.search(rb"(?m)^id: '?" + re.escape(entry_id.encode()) + rb"-\d+'?\r?$", data):
+        return "collision: pin must not add a numeric suffix"
+    return f"expected only one last id line with the reader's value {entry_id!r}"
+
+
+def _pin_defaults(answer: dict) -> dict[str, set[str]] | None:
+    """Compare each type's names as a set, keeping an omitted answer distinct."""
+    if "defaults" not in answer:
+        return None
+    defaults = answer["defaults"]
+    if not isinstance(defaults, dict):
+        raise AdapterError("declarations must return defaults as an object")
+    by_type = {}
+    for entry_type, names in defaults.items():
+        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+            raise AdapterError(f"defaults for {entry_type} must be a list of strings")
+        by_type[entry_type] = set(names)
+    return by_type
+
+
+def _pin_reads(adapter, kb, paths, env):
+    listing, reads = _read_all(adapter, kb, paths, env)
+    listed = listing.get("paths")
+    if not isinstance(listed, list) or not all(isinstance(p, str) for p in listed):
+        raise AdapterError("list must return a list of paths")
+    answer = call_adapter(adapter, ["declarations", str(kb)], env)
+    decls = answer.get("declarations")
+    if not isinstance(decls, list):
+        raise AdapterError("declarations must return a list of declarations")
+    return set(listed), reads, sorted(map(_canonical, decls)), _pin_defaults(answer)
+
+
+def run_pin(name, root, adapter, entries, scratch, env) -> list[tuple[str, str | None]]:
+    """Grade the tool against its own reader and independently against the byte goldens."""
+    prefix = f"{name}/pin"
+    expected = root / "expected" / name / "pin"
+    kb = scratch / name / "pin" / "kb"
+    env = dict(env, CONFORMANCE_SCRATCH=str(kb.parent))
+    targets = {
+        rel: e["id"]
+        for rel, e in entries.items()
+        if "frontmatter" in e and "id" not in e["frontmatter"]
+    }
+    try:
+        vectors = expected / "refusals.json"
+        refusals = json.loads(vectors.read_text(encoding="utf-8")) if vectors.exists() else {}
+        _copy_fixture(root / "fixtures" / name, kb, without_meta=False, refusals=refusals)
+        before = _files(kb)
+        goldens = {
+            p.relative_to(expected).as_posix(): p.read_bytes() for p in expected.rglob("*.md")
+        }
+        missing_or_extra = goldens.keys() ^ targets.keys()
+        if missing_or_extra:
+            raise ValueError(f"pin goldens differ from id-less entries: {sorted(missing_or_extra)}")
+        for rel, entry_id in targets.items():
+            if goldens[rel] != _pinned(before[rel], entry_id):
+                raise ValueError(f"{rel}: golden must add only the last line for {entry_id!r}")
+    except (OSError, ValueError, KeyError) as exc:
+        return [(f"{prefix}/manifest", str(exc))]
+
+    paths = sorted(entries.keys() | refusals.keys())
+    try:
+        listed, reads, decls, defaults = _pin_reads(adapter, kb, paths, env)
+        refused = call_adapter(adapter, ["pin", str(kb)], env)
+        after = _files(kb)
+        new_listing, rereads, new_decls, new_defaults = _pin_reads(adapter, kb, paths, env)
+    except (AdapterError, OSError, ValueError) as exc:
+        return [(f"{prefix}/adapter", str(exc))]
+
+    # A refusal, an existing id and a non-entry all mean no write. Inspect
+    # the tree, not the adapter's account of which files it changed.
+    changed = {rel for rel in before.keys() | after.keys() if before.get(rel) != after.get(rel)}
+    wrong = (changed ^ targets.keys()) | (before.keys() ^ after.keys())
+    wrong |= (entries.keys() - listed) | (listed - set(paths)) | (refused.keys() - refusals.keys())
+    results = [(f"{prefix}/files", f"wrong file set: {sorted(wrong)}" if wrong else None)]
+    for rel, case in refusals.items():
+        want, got = case["expected"], refused.get(rel)
+        problem = None if got == want else f"got {got!r}, expected {want!r}"
+        results.append((f"{prefix}/{rel}:refuse", problem))
+
+    differ = []
+    if listed != new_listing:
+        differ.append(f"list: {sorted(listed ^ new_listing)}")
+    if decls != new_decls:
+        differ.append("declarations")
+    if defaults != new_defaults:
+        differ.append("defaults")
+    for rel in paths:
+        old, new = reads[rel], rereads[rel]
+        if "_adapter_error" in old or "_adapter_error" in new:
+            differ.append(f"{rel}: {old.get('_adapter_error') or new.get('_adapter_error')}")
+            continue
+        if rel in targets:
+            data = after.get(rel, b"")
+            entry_id = old.get("id")
+            problem = _pin_line_problem(before[rel], data, entry_id)
+            results.append((f"{prefix}/{rel}:line", problem))
+            mismatch = None if data == goldens[rel] else f"expected the pin for {targets[rel]!r}"
+            results.append((f"{prefix}/{rel}:value", mismatch))
+            # Only the explicit id is new. Compare every other answer to
+            # this tool's own pre-pin answer, even for a known manifest gap.
+            fm = old.get("frontmatter")
+            if not isinstance(fm, dict) or "id" in fm:
+                differ.append(f"{rel}:frontmatter before pin")
+            else:
+                old = dict(old, frontmatter={**fm, "id": entry_id})
+        left, right = answer_aspects(old), answer_aspects(new)
+        for key in sorted(left.keys() | right.keys()):
+            if left.get(key) != right.get(key):
+                differ.append(f"{rel}:{key}")
+        if "meta" in old or "meta" in new:
+            if not isinstance(old.get("meta"), dict) or compare_meta(old["meta"], new.get("meta")):
+                differ.append(f"{rel}:meta")
+    results.append((f"{prefix}/reads", f"pin changed reads: {differ}" if differ else None))
+    return results
+
+
 def run_fixture(
-    name: str, root: Path, adapter: list[str], lists, scratch: Path, env_base
+    name: str, root: Path, adapter: list[str], lists, scratch: Path, env_base, *, pin=False
 ) -> list[tuple[str, str | None]]:
     results: list[tuple[str, str | None]] = []
     manifest = json.loads((root / "expected" / name / "read.json").read_text(encoding="utf-8"))
@@ -787,6 +942,9 @@ def run_fixture(
             )
         )
 
+    if pin:
+        results.extend(run_pin(name, root, adapter, entries, scratch, env))
+
     # Declarations: the tool reports the manifest's, and answers each as expected.
     answer = passes["declarations"]
     if "_adapter_error" in answer:
@@ -897,7 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--adapter", required=True, help="the adapter executable, with any arguments (shell-split)"
     )
-    parser.add_argument("--level", required=True, help="the level to run: L0")
+    parser.add_argument("--level", required=True, help="L0 (read) or L0+ (read and pin)")
     parser.add_argument("--fixture", action="append", help="run only this fixture (repeatable)")
     parser.add_argument(
         "--known-gaps",
@@ -956,9 +1114,10 @@ def main(argv: list[str] | None = None) -> int:
     results += check_filename_vectors(root / "meta" / "filename")
     results += check_tool_vectors(root / "meta" / "parse", "parse")
     results += check_tool_vectors(root / "meta" / "rebuild", "rebuild")
+    pin = args.level == "L0+"
     with tempfile.TemporaryDirectory(prefix="kb-conformance-") as tmp:
         for name in fixtures:
-            results.extend(run_fixture(name, root, adapter, lists, Path(tmp), env_base))
+            results.extend(run_fixture(name, root, adapter, lists, Path(tmp), env_base, pin=pin))
 
     counts = {"PASS": 0, "FAIL": 0, "GAP": 0}
     seen = set()
@@ -967,6 +1126,8 @@ def main(argv: list[str] | None = None) -> int:
         excusable = not case.endswith(("/manifest", "/meta-deleted")) and not case.startswith(
             VECTOR_CLASSES
         )
+        if case.partition("/")[2].startswith("pin/"):
+            excusable = case.endswith(":value")
         if problem is None and case in gaps:
             status, note = (
                 "FAIL",
@@ -983,6 +1144,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{status:4} {case}" + (f"  -- {note}" if note else ""))
     selected = tuple(f"{f}/" for f in fixtures)
     for case in sorted(gaps):
+        if not pin and case.partition("/")[2].startswith("pin/"):
+            continue
         in_scope = case.startswith(selected) or (
             args.fixture is None and case.startswith(VECTOR_CLASSES)
         )
