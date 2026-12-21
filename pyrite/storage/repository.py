@@ -43,6 +43,7 @@ from ..models.core_types import (
     read_entry_id,
 )
 from ..schema import CORE_TYPES, expand_subdirectory_template, non_slug_id_warning
+from ..schema.provenance import loading_file
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT
 from ..utils.frontmatter import (
@@ -496,7 +497,10 @@ class KBRepository:
         try:
             fm, body = self._frontmatter_of(text)
             try:
-                entry = entry_from_frontmatter(fm, body)
+                # A warning raised while the entry is built (a `type:` it lacks,
+                # a `provenance:` it cannot read) names this file (#2498).
+                with loading_file(Path(self._rel(file_path)).as_posix()):
+                    entry = entry_from_frontmatter(fm, body)
             except FrontmatterError:
                 raise
             except Exception as e:
@@ -591,7 +595,8 @@ class KBRepository:
                 raise
             fm, body = self._frontmatter_of(_text_of(raw))
             try:
-                entry = entry_from_frontmatter(_without(fm, error.fields), body)
+                with loading_file(Path(self._rel(file_path)).as_posix()):
+                    entry = entry_from_frontmatter(_without(fm, error.fields), body)
             except Exception:
                 raise error from None
             entry = self._with_references(entry, fm)
