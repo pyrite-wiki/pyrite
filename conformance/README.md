@@ -80,7 +80,7 @@ the same pull request.
 
 Written once from ADR-0055 and shared like `meta/hash/` (8.7): one vector per
 file, `<name>.json` holding exactly `description`, `input` and `expected`. The
-runner grades each as `<class>/<name>`, and no known-gaps line excuses one.
+runner grades each as `<class>/<name>`, and no known-gaps line excuses one, except `rebuild/<name>:meta` (below).
 
 | Class | `input` | `expected` | What the runner checks |
 |---|---|---|---|
@@ -88,9 +88,12 @@ runner grades each as `<class>/<name>`, and no known-gaps line excuses one.
 | | `{"name"}` | `{"id"}` (a direct name), `{"hashed": true}` (resolved through the index, never decoded) or `{"refuse": "not_a_ledger_name"}` | the same |
 | | `{"ids": [a, b]}` | `{"same_ledger"}`: whether the two names are equal after Unicode case folding | the same |
 | `parse/` | `{"text"}`: a ledger file's text | `{"records"}`: the record ids read, in order; `{"skipped"}`: the 1-based line numbers reported and skipped | the shape only |
-| `rebuild/` | `{"entry", "declared", "ledger"}`: an entry file, its type's `meta_fields` list, the ledger's text | `fields` (the rebuilt values), `unknown` (the declared split sub-keys with no value, as paths), and the record ids that are `current`, `history`, `stale`, `orphaned`, `duplicates`, and the paths under `both` | the shape only |
+| `rebuild/` | `{"entry", "declared", "ledger"}`: an entry file, its type's `meta_fields` list, the ledger's text | `fields` (the rebuilt values), `unknown` (the declared split sub-keys with no value, as paths), and the record ids that are `current`, `history`, `stale`, `orphaned`, `duplicates`, and the paths under `both` | the shape (`rebuild/<name>`), and the values: the adapter's `meta` for a KB built from the vector equals `expected` (`rebuild/<name>:meta`, ADAPTER.md; the one vector case a known-gaps line may excuse) |
 
-`parse/` and `rebuild/` need a JSON and a YAML reader, which the runner does
-not have; each tool's own tests read them (Pyrite's: `tests/test_meta_ledger.py`).
+`parse/` needs a JSON and a YAML reader, which the runner does not have; each
+tool's own tests read it (Pyrite's: `tests/test_meta_ledger.py`). The runner
+grades `rebuild/` by value through the adapter's `read` of a KB it builds from
+the vector, which needs no YAML reader (#2652); each tool's own tests may read
+the vectors too.
 The value hashes inside a `rebuild/` ledger were computed with a YAML 1.2
 reader and sorted-key JSON, independently of any tool under test.
