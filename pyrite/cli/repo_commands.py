@@ -236,6 +236,11 @@ def repo_list_extended(
     try:
         repos = repo_service.list_repos()
 
+        formatted = _format_output({"repos": repos}, output_format)
+        if formatted is not None:
+            emit(formatted, output_format)
+            return
+
         if not repos:
             # Fall back to config-based listing
             config = load_config()
@@ -243,11 +248,6 @@ def repo_list_extended(
                 console.print("[yellow]No repositories configured.[/yellow]")
                 console.print("Subscribe with: pyrite repo subscribe <url>")
                 return
-
-        formatted = _format_output({"repos": repos}, output_format)
-        if formatted is not None:
-            emit(formatted, output_format)
-            return
 
         table = Table(title="Repositories")
         table.add_column("Name", style="cyan")
