@@ -17,6 +17,7 @@ from pyrite.services.index_confirm import confirm_entries
 from pyrite.storage.backends import sqlite_backend
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
+from pyrite.storage.queries import QueryMixin
 
 from tests.search_verdict_seed import QUERY_VECTOR, install_fake_model
 
@@ -271,6 +272,22 @@ class TestTags:
         backend.upsert_entry(_make_entry("e3", tags=["other"]))
         results = backend.search_by_tag_prefix("topic", kb_name="test")
         assert len(results) == 2
+
+    def test_search_by_tag_prefix_treats_like_wildcards_as_literal(self, backend):
+        backend.upsert_entry(_make_entry("exact", tags=["a_b"]))
+        backend.upsert_entry(_make_entry("child", tags=["a_b/child"]))
+        backend.upsert_entry(_make_entry("sibling", tags=["axb/child"]))
+        backend.upsert_entry(_make_entry("pct", tags=["100%/done"]))
+        backend.upsert_entry(_make_entry("pct-sibling", tags=["1000/done"]))
+        backend.upsert_entry(_make_entry("bs", tags=[r"a\b/child"]))
+        backend.upsert_entry(_make_entry("bs-sibling", tags=["ab/child"]))
+
+        ids = {r["id"] for r in backend.search_by_tag_prefix("a_b", kb_name="test")}
+        assert ids == {"exact", "child"}
+        pct_ids = {r["id"] for r in backend.search_by_tag_prefix("100%", kb_name="test")}
+        assert pct_ids == {"pct"}
+        bs_ids = {r["id"] for r in backend.search_by_tag_prefix(r"a\b", kb_name="test")}
+        assert bs_ids == {"bs"}
 
     def test_empty_tags_ignored(self, backend):
         backend.upsert_entry(_make_entry("e1", tags=["alpha", "", "beta"]))
@@ -836,6 +853,63 @@ class TestFolderQueries:
         backend.upsert_entry(_make_entry("c1", file_path="notes/c1.md", entry_type="collection"))
         results = backend.list_entries_in_folder("test", "notes")
         assert len(results) == 1
+
+    def test_folder_queries_treat_like_wildcards_as_literal(self, backend):
+        backend.upsert_entry(_make_entry("c1", file_path="notes_1/c1.md"))
+        backend.upsert_entry(_make_entry("c2", file_path="notesX1/c2.md"))
+        backend.upsert_entry(_make_entry("p1", file_path="100%/p1.md"))
+        backend.upsert_entry(_make_entry("p2", file_path="1000/p2.md"))
+        backend.upsert_entry(_make_entry("b1", file_path=r"dir\sub/b1.md"))
+        backend.upsert_entry(_make_entry("b2", file_path="dirsub/b2.md"))
+
+        for folder in ("notes_1", "notes_1/"):
+            rows = backend.list_entries_in_folder("test", folder)
+            assert [r["id"] for r in rows] == ["c1"]
+            assert backend.count_entries_in_folder("test", folder) == 1
+
+        rows = backend.list_entries_in_folder("test", "100%")
+        assert [r["id"] for r in rows] == ["p1"]
+        assert backend.count_entries_in_folder("test", "100%") == 1
+
+        for folder in (r"dir\sub", r"dir\sub/"):
+            rows = backend.list_entries_in_folder("test", folder)
+            assert [r["id"] for r in rows] == ["b1"]
+            assert backend.count_entries_in_folder("test", folder) == 1
+
+
+# =========================================================================
+# Location queries
+# =========================================================================
+
+
+class _SessionQuery(QueryMixin):
+    """Minimal QueryMixin adapter for conformance backends without PyriteDB."""
+
+    def __init__(self, session):
+        self.session = session
+
+
+class TestLocationQueries:
+    def test_find_by_location_treats_like_wildcards_as_literal(self, backend_with_db):
+        backend, db = backend_with_db
+        query = db if db is not None else _SessionQuery(backend._session)
+        backend.upsert_entry(_make_entry("alpha", title="Alpha", location="100% Real"))
+        backend.upsert_entry(_make_entry("beta", title="Beta", location="Paris"))
+        backend.upsert_entry(_make_entry("gamma", title="Gamma", location=r"C:\vault\notes"))
+        backend.upsert_entry(_make_entry("delta", title="Delta", location="C:vaultnotes"))
+        backend.upsert_entry(_make_entry("under", title="Under", location="Bay_Area"))
+        backend.upsert_entry(_make_entry("under-x", title="Under X", location="BayXArea"))
+
+        pct_rows = query.find_by_location("%", kb_name="test")
+        assert [r["id"] for r in pct_rows] == ["alpha"]
+
+        assert query.find_by_location("P_ris", kb_name="test") == []
+
+        under_rows = query.find_by_location("Bay_Area", kb_name="test")
+        assert [r["id"] for r in under_rows] == ["under"]
+
+        bs_rows = query.find_by_location(r"C:\vault", kb_name="test")
+        assert [r["id"] for r in bs_rows] == ["gamma"]
 
 
 # =========================================================================

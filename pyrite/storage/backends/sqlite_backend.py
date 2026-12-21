@@ -22,6 +22,7 @@ from .base_backend import (
     LinkKey,
     _link_rows,
     _row_key,
+    escape_like,
     shape_entry_row,
     shape_entry_rows,
 )
@@ -417,9 +418,9 @@ class SQLiteBackend(BaseBackend):
             SELECT DISTINCT e.* FROM entry e
             JOIN entry_tag et ON e.id = et.entry_id AND e.kb_name = et.kb_name
             JOIN tag t ON et.tag_id = t.id
-            WHERE (t.name = ? OR t.name LIKE ?)
+            WHERE (t.name = ? OR t.name LIKE ? ESCAPE '\\')
         """
-        params: list[Any] = [prefix, prefix + "/%"]
+        params: list[Any] = [prefix, escape_like(prefix) + "/%"]
         if kb_name:
             sql += " AND e.kb_name = ?"
             params.append(kb_name)

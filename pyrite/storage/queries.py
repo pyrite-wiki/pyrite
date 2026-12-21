@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from . import effective_status
-from .backends.base_backend import kb_names_clause, shape_entry_rows
+from .backends.base_backend import escape_like, kb_names_clause, shape_entry_rows
 from .models import Setting
 
 
@@ -500,8 +500,8 @@ class QueryMixin:
         """
         from sqlalchemy import text
 
-        sql = "SELECT * FROM entry WHERE location LIKE :location"
-        params: dict[str, Any] = {"location": f"%{location}%"}
+        sql = "SELECT * FROM entry WHERE location LIKE :location ESCAPE '\\'"
+        params: dict[str, Any] = {"location": f"%{escape_like(location)}%"}
         if kb_name:
             sql += " AND kb_name = :kb_name"
             params["kb_name"] = kb_name

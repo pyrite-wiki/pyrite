@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from ...exceptions import StorageError
 from ..models import Link
 from ..virtual_tables import KEYWORD_SEARCHED_PARTS, postgres_fts_vector_expression
-from .base_backend import BaseBackend, _link_rows, shape_entry_rows
+from .base_backend import BaseBackend, _link_rows, escape_like, shape_entry_rows
 from .capabilities import BackendCapability
 from .protocol import DEFAULT_MIN_SIMILARITY, similarity_from
 
@@ -520,9 +520,9 @@ class PostgresBackend(BaseBackend):
             SELECT DISTINCT e.* FROM entry e
             JOIN entry_tag et ON e.id = et.entry_id AND e.kb_name = et.kb_name
             JOIN tag t ON et.tag_id = t.id
-            WHERE (t.name = :prefix OR t.name LIKE :prefix_like)
+            WHERE (t.name = :prefix OR t.name LIKE :prefix_like ESCAPE '\\')
         """
-        params: dict[str, Any] = {"prefix": prefix, "prefix_like": prefix + "/%"}
+        params: dict[str, Any] = {"prefix": prefix, "prefix_like": escape_like(prefix) + "/%"}
         if kb_name:
             sql += " AND e.kb_name = :kb_name"
             params["kb_name"] = kb_name
