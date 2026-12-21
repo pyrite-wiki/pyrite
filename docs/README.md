@@ -44,6 +44,7 @@ guides solve a task; references describe contracts; explanations describe why.
 
 ## Contributors
 
+- [Architecture tour](architecture-tour.md) — explanation: how does a note get from a command to a file and into search results?
 - [How Pyrite edits your files](how-pyrite-edits-your-files.md) — explanation: what does Pyrite promise when it writes an entry?
 - [Testing](testing.md) — reference: which tests should I run for a change?
 - [Design principles](../kb/design.md) — explanation: which principles should guide a contribution?
