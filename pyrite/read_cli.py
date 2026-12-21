@@ -190,13 +190,13 @@ def list_kbs(
     try:
         kbs = svc.list_kbs()
 
-        if not kbs:
-            console.print("[yellow]No knowledge bases configured.[/yellow]")
-            return
-
         formatted = _format_output({"kbs": kbs, "total": len(kbs)}, output_format)
         if formatted is not None:
             _emit(formatted, output_format)
+            return
+
+        if not kbs:
+            console.print("[yellow]No knowledge bases configured.[/yellow]")
             return
 
         table = Table(title="Knowledge Bases")

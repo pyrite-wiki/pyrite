@@ -348,7 +348,7 @@ def test_cli_kb_list_reported_path_warns_once_and_keeps_precedence(tmp_path: Pat
         args=("kb", "list", "--format", "json"),
     )
     assert both.returncode == 0, both.stdout + both.stderr
-    assert "No knowledge bases configured." in both.stdout
+    assert json.loads(both.stdout) == {"kbs": []}
     assert "mine" not in both.stdout
     _assert_single_conflict_warning(both.stderr, data_dir.resolve())
 
