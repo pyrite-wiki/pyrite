@@ -26,6 +26,8 @@ The format system provides pluggable serialization (export) and deserialization 
 | `pyrite/formats/importers/json_importer.py` | JSON importer (`import_json`) |
 | `pyrite/formats/importers/markdown_importer.py` | Markdown importer (`import_markdown`) |
 | `pyrite/formats/importers/csv_importer.py` | CSV importer (`import_csv`) |
+| `pyrite/formats/importers/yaml_importer.py` | YAML importer (`import_yaml`) |
+| `pyrite/formats/tabular.py` | Projected columns and rows shared by the CSV and Markdown serializers |
 
 ## Export: `FormatRegistry`
 
@@ -61,12 +63,13 @@ Parses the HTTP `Accept` header, sorts by quality factor (`q=`), and returns the
 | Name | Importer |
 |------|----------|
 | `json` | `import_json` |
+| `yaml` | `import_yaml` |
 | `markdown` | `import_markdown` |
 | `csv` | `import_csv` |
 
 ### Key Functions
 
-- **`get_importer_registry()`** -- Returns the global singleton `ImporterRegistry`, lazily registering the three default importers on first call.
+- **`get_importer_registry()`** -- Returns the global singleton `ImporterRegistry`, lazily registering the four default importers on first call.
 - **`registry.get(name)`** -- Returns the importer callable for a given format name.
 - **`registry.available_formats()`** -- Lists registered importer names.
 
