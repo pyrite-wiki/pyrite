@@ -806,6 +806,201 @@ class TestOverlayRefsAndEdges:
             main_db.close()
             diff_db.close()
 
+    @staticmethod
+    def _upsert_overlay(
+        overlay: OverlaySearchBackend,
+        diff_db: PyriteDB,
+        entry_id: str,
+        kb_name: str,
+        title: str,
+        **extra,
+    ) -> None:
+        _ensure_kb(diff_db, kb_name)
+        entry_data = {
+            "id": entry_id,
+            "kb_name": kb_name,
+            "entry_type": extra.get("entry_type", "note"),
+            "title": title,
+            "body": "",
+            "summary": "",
+            "file_path": f"/test/{entry_id}.md",
+            "date": None,
+            "importance": 5,
+            "status": None,
+            "location": None,
+            "assignee": None,
+            "assigned_at": None,
+            "priority": None,
+            "due_date": None,
+            "start_date": None,
+            "end_date": None,
+            "coordinates": None,
+            "lifecycle": "active",
+            "metadata": {},
+            "tags": [],
+            "sources": [],
+            "links": [],
+            "created_at": "2026-01-01T00:00:00",
+            "updated_at": "2026-01-01T00:00:00",
+            "created_by": None,
+            "modified_by": None,
+        }
+        entry_data.update(extra)
+        overlay.upsert_entry(entry_data)
+
+    def test_deleted_main_source_is_hidden_from_ref_reads(self, tmp_path):
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        ref_t2 = {"target_id": "t2", "target_kb": "test", "field_name": "related"}
+        try:
+            _insert_entry(main_db, "t1", "test", "Target in Main")
+            _insert_entry(main_db, "t2", "test", "Second Target")
+            _upsert_full(main_db, "s1", "test", "Source One", _refs=[_REF])
+            _upsert_full(main_db, "s_keep_1", "test", "Keep One", _refs=[ref_t2])
+            _upsert_full(main_db, "s_drop", "test", "Drop Source", _refs=[ref_t2])
+            _upsert_full(main_db, "s_keep_2", "test", "Keep Two", _refs=[ref_t2])
+            _upsert_full(diff_db, "s_diff", "test", "Diff Source", _refs=[ref_t2])
+
+            overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+            assert overlay.delete_entry("s1", "test") is True
+            assert overlay.delete_entry("s_drop", "test") is True
+
+            assert overlay.get_refs_from("s1", "test") == []
+            assert overlay.get_refs_to("t1", "test") == []
+            expected_t2_main = [
+                r["id"] for r in main_db._backend.get_refs_to("t2", "test") if r["id"] != "s_drop"
+            ]
+            expected_t2 = [*expected_t2_main, "s_diff"]
+            assert [r["id"] for r in overlay.get_refs_to("t2", "test")] == expected_t2
+
+            wdb = WorktreeDB(main_db, diff_db)
+            assert wdb.get_refs_from("s1", "test") == []
+            assert wdb.get_refs_to("t1", "test") == []
+            assert [r["id"] for r in wdb.get_refs_to("t2", "test")] == expected_t2
+
+            # Non-overlay main reads stay untouched.
+            assert [r["id"] for r in main_db._backend.get_refs_from("s1", "test")] == ["t1"]
+            assert [r["id"] for r in main_db._backend.get_refs_to("t1", "test")] == ["s1"]
+        finally:
+            main_db.close()
+            diff_db.close()
+
+    def test_tombstoned_target_clears_title_and_type_in_ref_reads(self, tmp_path):
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        ref_t2 = {"target_id": "t2", "target_kb": "test", "field_name": "related"}
+        try:
+            _insert_entry(main_db, "t1", "test", "Target in Main", entry_type="note")
+            _insert_entry(main_db, "t2", "test", "Kept Target", entry_type="article")
+            _upsert_full(diff_db, "s2", "test", "Diff Source", _refs=[_REF, ref_t2])
+            _upsert_full(main_db, "s3", "test", "Main Source", _refs=[_REF, ref_t2])
+
+            overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+            assert overlay.delete_entry("t1", "test") is True
+
+            expected = [("t1", None, None), ("t2", "Kept Target", "article")]
+            diff_rows = overlay.get_refs_from("s2", "test")
+            assert [(r["id"], r["title"], r["entry_type"]) for r in diff_rows] == expected
+
+            main_rows = overlay.get_refs_from("s3", "test")
+            assert [(r["id"], r["title"], r["entry_type"]) for r in main_rows] == expected
+
+            wdb = WorktreeDB(main_db, diff_db)
+            wdb_diff_rows = wdb.get_refs_from("s2", "test")
+            assert [(r["id"], r["title"], r["entry_type"]) for r in wdb_diff_rows] == expected
+            wdb_main_rows = wdb.get_refs_from("s3", "test")
+            assert [(r["id"], r["title"], r["entry_type"]) for r in wdb_main_rows] == expected
+
+            # Non-overlay main reads still resolve main's own target metadata.
+            raw_main_rows = main_db._backend.get_refs_from("s3", "test")
+            assert [(r["id"], r["title"], r["entry_type"]) for r in raw_main_rows] == [
+                ("t1", "Target in Main", "note"),
+                ("t2", "Kept Target", "article"),
+            ]
+        finally:
+            main_db.close()
+            diff_db.close()
+
+    def test_recreated_source_and_target_in_diff_override_tombstones(self, tmp_path):
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        ref_t2 = {"target_id": "t2", "target_kb": "test", "field_name": "related"}
+        try:
+            _insert_entry(main_db, "t1", "test", "Target in Main", entry_type="note")
+            _insert_entry(main_db, "t2", "test", "Second Target", entry_type="note")
+            _upsert_full(main_db, "s1", "test", "Source One", _refs=[_REF])
+            _upsert_full(main_db, "s3", "test", "Source Three", _refs=[_REF])
+
+            overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+            assert overlay.delete_entry("s1", "test") is True
+            assert overlay.get_refs_from("s1", "test") == []
+            assert [r["id"] for r in overlay.get_refs_to("t1", "test")] == ["s3"]
+
+            self._upsert_overlay(
+                overlay,
+                diff_db,
+                "s1",
+                "test",
+                "Source Reborn",
+                _refs=[ref_t2],
+            )
+            assert ("s1", "test") not in overlay._tombstones()
+            s1_refs = overlay.get_refs_from("s1", "test")
+            assert [(r["id"], r["title"]) for r in s1_refs] == [("t2", "Second Target")]
+            assert [r["id"] for r in overlay.get_refs_to("t1", "test")] == ["s3"]
+            assert [r["id"] for r in overlay.get_refs_to("t2", "test")] == ["s1"]
+
+            assert overlay.delete_entry("t1", "test") is True
+            s3_deleted_rows = overlay.get_refs_from("s3", "test")
+            assert [(r["id"], r["title"], r["entry_type"]) for r in s3_deleted_rows] == [
+                ("t1", None, None),
+            ]
+
+            self._upsert_overlay(
+                overlay,
+                diff_db,
+                "t1",
+                "test",
+                "Target Reborn",
+                entry_type="article",
+            )
+            assert ("t1", "test") not in overlay._tombstones()
+            s3_reborn_rows = overlay.get_refs_from("s3", "test")
+            assert [(r["id"], r["title"], r["entry_type"]) for r in s3_reborn_rows] == [
+                ("t1", "Target Reborn", "article"),
+            ]
+        finally:
+            main_db.close()
+            diff_db.close()
+
+    @pytest.mark.control(reason="diff DB without overlay_tombstone reads refs cleanly")
+    def test_ref_reads_without_tombstone_table_leave_table_absent(self, tmp_path):
+        main_db = _make_db(tmp_path / "main.db")
+        diff_db = _make_db(tmp_path / "diff.db")
+        try:
+            _insert_entry(main_db, "t1", "test", "Target in Main")
+            _upsert_full(main_db, "s1", "test", "Main Source", _refs=[_REF])
+            _upsert_full(diff_db, "s2", "test", "Diff Source", _refs=[_REF])
+
+            with diff_db._backend._raw_cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS overlay_tombstone")
+
+            overlay = OverlaySearchBackend(main_db._backend, diff_db._backend)
+            s1_rows = overlay.get_refs_from("s1", "test")
+            assert [(r["id"], r["title"]) for r in s1_rows] == [("t1", "Target in Main")]
+            s2_rows = overlay.get_refs_from("s2", "test")
+            assert [(r["id"], r["title"]) for r in s2_rows] == [("t1", "Target in Main")]
+            assert [r["id"] for r in overlay.get_refs_to("t1", "test")] == ["s1", "s2"]
+
+            with diff_db._backend._raw_cursor() as cur:
+                tables = cur.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name = 'overlay_tombstone'"
+                ).fetchall()
+            assert tables == []
+        finally:
+            main_db.close()
+            diff_db.close()
+
 
 class TestOverlayCountMatchesList:
     """count_entries equals len(list_entries) under every filter (#2150)."""
