@@ -214,6 +214,32 @@ def test_orient_kb_orient_and_health_name_the_list_in_effect_and_the_defaults_le
         assert shown["note"] == want_note
 
 
+def test_a_writer_name_a_type_list_keeps_is_in_effect_and_not_left_out(tmp_path):
+    # #2628 delta read B1: after N6 writer names live in MetaSpec.writers, not
+    # MetaSpec.whole; a kept writer name must not also be named as left out.
+    kb = _kb(
+        tmp_path,
+        "name: kb\nmeta_fields: defaults\ntypes:\n  task:\n    meta_fields:\n"
+        "      - status_change_log\n      - reviews\n",
+        {"t1.md": TASK},
+        None,
+    )
+    world = build_world(tmp_path / "world", kbs=[KBConfig(name="kb", path=kb)])
+    try:
+        world.cli("index", "sync", "-k", "kb", "--no-embed")
+        cli = json.loads(world.cli("orient", "-k", "kb", "--format", "json").stdout)
+        mcp = world.mcp()._dispatch_tool("kb_orient", {"kb_name": "kb"})
+        health = json.loads(world.cli("index", "health", "-k", "kb", "--format", "json").stdout)
+    finally:
+        world.close()
+    (row,) = _rows(health, "meta_fields")
+    for shown in (cli["meta_fields"], mcp["meta_fields"], row["types"]):
+        task = shown["task"]
+        assert task["in_effect"] == ["reviews", "status_change_log"]
+        assert "reviews" not in task["defaults_left_out"]
+        assert "status_change_log" not in task["defaults_left_out"]
+
+
 @pytest.mark.control(reason="orient on a KB that has not opted in shows nothing new")
 def test_orient_on_a_kb_that_has_not_opted_in_has_no_meta_fields(tmp_path):
     kb = _kb(tmp_path, "name: kb\n", {"t1.md": TASK}, None)

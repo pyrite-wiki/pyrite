@@ -585,7 +585,7 @@ def defaults_left_out(kb_schema: KBSchema | None, entry_type: str) -> list[str]:
     if raw is None or raw == DEFAULTS:
         return []
     spec = meta_spec_for(kb_schema, entry_type)
-    kept = set(spec.whole) if spec is not None else set()
+    kept = set(spec.whole) | set(spec.writers) if spec is not None else set()
     return [name for name in merged_defaults(kb_schema, entry_type) if name not in kept]
 
 
