@@ -184,7 +184,7 @@ def test_appends_from_many_threads_all_land_as_whole_lines(tmp_path):
     # The barrier lines the four first appends up, so they race to make
     # .kb, .kb/meta and the ledger itself (#2663: on macOS the losers of the
     # ledger's create used to fail with ENOENT, in every run).
-    start = threading.Barrier(4)
+    start = threading.Barrier(4, timeout=30)
     errors: list[BaseException] = []
 
     def worker(n: int) -> None:

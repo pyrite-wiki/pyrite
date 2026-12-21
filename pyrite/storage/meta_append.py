@@ -219,32 +219,8 @@ def append_records(
 
 
 #: How often an append re-tries a ledger that another writer made, or
-#: removed, between this append's open and its create.
+#: removed, between this append's look and its open.
 _OPEN_TRIES = 8
-
-
-def _open_ledger(folder: Any, leaf: str, flags: int) -> tuple[int, bool]:
-    """Open the ledger ``leaf`` in ``folder``, making it if absent; return the
-    descriptor and whether this call made the file.
-
-    Never a non-exclusive ``O_CREAT``: on macOS (APFS), when several writers
-    create one absent file through a folder descriptor at once, every one but
-    the winner gets ENOENT, though the file exists (#2663; threads and
-    processes alike). So an open that finds no file creates it with
-    ``O_EXCL``, and one that finds it made meanwhile (EEXIST) opens it again.
-    A ledger that keeps appearing and vanishing raises the last error."""
-    last: OSError = FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), leaf)
-    for _ in range(_OPEN_TRIES):
-        try:
-            return os.open(folder._p(leaf), flags, **folder._at(leaf)), False
-        except FileNotFoundError as e:
-            last = e
-        try:
-            fd = os.open(folder._p(leaf), flags | os.O_CREAT | os.O_EXCL, 0o666, **folder._at(leaf))
-            return fd, True
-        except FileExistsError as e:
-            last = e  # another writer made it: open what it made
-    raise last
 
 
 def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
@@ -263,16 +239,36 @@ def _append_bytes(kb_root: Path, name: str, payload: bytes) -> None:
             on_create=lambda path, _kind: made.append(path),
             ledger=True,
         ) as (folder, leaf):
-            try:
-                fd, created = _open_ledger(folder, leaf, flags)
-            except OSError as e:
-                if e.errno == errno.ELOOP:
-                    raise MetaWriteRefusedError(
-                        f".kb/meta/{name} is a link: a ledger is written only as a file "
-                        "inside the KB",
-                        "not_a_ledger_file",
-                    ) from e
-                raise
+            # Never a non-exclusive O_CREAT: on macOS (APFS), when several
+            # writers create one absent file through a folder descriptor at
+            # once, every one but the winner gets ENOENT though the file now
+            # exists (#2663; threads and processes alike). So an absent ledger
+            # is made with O_EXCL; one made meanwhile (EEXIST) is opened as
+            # it is, and one removed meanwhile (ENOENT) is made again. One
+            # that keeps doing both raises the last error.
+            create = folder.lstat(leaf) is None
+            for attempt in range(_OPEN_TRIES):
+                excl = os.O_CREAT | os.O_EXCL if create else 0
+                try:
+                    fd = os.open(folder._p(leaf), flags | excl, 0o666, **folder._at(leaf))
+                    break
+                except FileExistsError:
+                    if attempt + 1 == _OPEN_TRIES:
+                        raise
+                    create = False  # another writer made it: append to what it made
+                except FileNotFoundError:
+                    if create or attempt + 1 == _OPEN_TRIES:
+                        raise  # the folder itself is gone
+                    create = True  # removed meanwhile: make it
+                except OSError as e:
+                    if e.errno == errno.ELOOP:
+                        raise MetaWriteRefusedError(
+                            f".kb/meta/{name} is a link: a ledger is written only as a file "
+                            "inside the KB",
+                            "not_a_ledger_file",
+                        ) from e
+                    raise
+            created = create
             try:
                 st = os.fstat(fd)
                 if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
