@@ -175,6 +175,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"KBFiles.read_bytes": 1},
         "KBFiles.read_bytes",
     ),
+    ("pyrite/services/meta_propose.py", "_read_entry_bytes"): (
+        {"KBFiles.read_bytes": 1},
+        "KBFiles.read_bytes",
+    ),
     ("pyrite/services/qa_service.py", "QAService._check_file_values"): (
         {"KBFiles.present": 1},
         "KBFiles.present of the indexed path, then the repository's load",
@@ -800,7 +804,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 65,
+    "DECIDED_INSIDE": 66,
     "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 71,
     "LOCAL_ONLY": 7,
