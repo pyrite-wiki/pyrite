@@ -44,6 +44,25 @@ VERIFIED = [1, None, None]  # the record attaches to the first source only
 UNKNOWN = [None, None, None]
 
 
+def _is_case_insensitive_fs(directory: Path) -> bool:
+    """True when `directory` is on a case-insensitive filesystem (macOS APFS
+    by default): two spellings of one name are the same file. A probe of the
+    filesystem, never of the platform (#2663; the shape of #2673's)."""
+    lower = directory / ".case-probe"
+    upper = directory / ".CASE-PROBE"
+    lower.write_text("", encoding="utf-8")
+    try:
+        return upper.exists() and os.path.samestat(os.stat(lower), os.stat(upper))
+    finally:
+        lower.unlink(missing_ok=True)
+
+
+_TWIN_FILES = (
+    "needs a case-sensitive filesystem: `River-Survey.md` beside `river-survey.md` "
+    "is one file on a case-insensitive one"
+)
+
+
 def _setup(tmp_path: Path, *, ledger: bool = True, kb_yaml: str = DECLARING):
     kb = tmp_path / "kb"
     (kb / ".kb" / "meta").mkdir(parents=True)
@@ -177,6 +196,8 @@ def test_a_case_twin_added_later_takes_the_ledger_from_both(tmp_path):
     """The review's example: `river-survey` is indexed with its ledger's `1`;
     then `River-Survey.md` arrives and `index sync` runs. The two share a
     ledger by case (3.2), so neither row takes its records."""
+    if _is_case_insensitive_fs(tmp_path):
+        pytest.skip(_TWIN_FILES)
     world, kb = _setup(tmp_path)
     try:
         assert _column(world) == VERIFIED
@@ -213,6 +234,8 @@ def test_a_case_twin_created_through_the_service_then_synced(tmp_path):
 
 
 def test_a_case_twin_removed_gives_the_ledger_back(tmp_path):
+    if _is_case_insensitive_fs(tmp_path):
+        pytest.skip(_TWIN_FILES)
     world, kb = _setup(tmp_path)
     try:
         twin = VECTOR["entry"].replace("id: river-survey", "id: River-Survey")
