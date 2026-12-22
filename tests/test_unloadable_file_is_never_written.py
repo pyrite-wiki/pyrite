@@ -908,6 +908,7 @@ _NO_ID = {
     # an `id:` line that is, or may be, the inside of another value
     "inside-a-string": '---\ntype: task\ntitle: "a\nid: other\nb"\ntags: [a\n---\n',
     "after-an-open-list": "---\ntype: task\ntitle: [a\nid: other\n---\n",
+    "broken-yaml-list-id": "---\ntype: task\nid: [x]\ntitle: [a\n---\n",
     "id-does-not-parse": "---\ntype: task\nid: x: y\ntitle: T\n---\n",
     "title-gives-none": "---\ntype: task\ntitle: [a, b]\n---\n",
     "one-id-line-unreadable": '---\ntype: task\nid: other\nid: "x\ntitle: T\n---\n',
