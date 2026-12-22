@@ -52,11 +52,12 @@ def _option_parts(value: Any, out: list) -> None:
 
 
 def _function_parts(function: Any, out: list) -> None:
-    """What Typer reads from a function: itself, its docstring and the signature
-    it declares, through ``functools.wraps``. A string annotation (``from
+    """What Typer reads from a function: itself, its name, its docstring and the
+    signature it declares, through ``functools.wraps``. A string annotation (``from
     __future__ import annotations``) stands for the module names it mentions."""
     while function is not None:
-        out += (function, getattr(function, "__doc__", None))
+        out += (getattr(function, name, None) for name in ("__name__", "__doc__", "__signature__"))
+        out.append(function)
         for default in getattr(function, "__defaults__", None) or ():
             _option_parts(default, out)
         for default in (getattr(function, "__kwdefaults__", None) or {}).values():
