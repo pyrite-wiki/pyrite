@@ -304,7 +304,7 @@ def build_world(
     # out (see tests/_world.py); `release_idle_connections()` worked around it.
     base = _world.build_world(tmpdir, config=config)
     config, app, db, client = base.config, base.app, base.db, base.client
-    index_worker = app.dependency_overrides[get_index_worker]()
+    index_worker = app.state.pyrite_start_index_worker()
 
     kb_service = KBService(config, db)
     kb_service.create_entry(

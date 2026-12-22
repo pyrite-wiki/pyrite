@@ -209,7 +209,7 @@ class TestScopingHoldsOnTheSyncPath:
 
 
 def _worker(app):
-    return app.dependency_overrides[get_index_worker]()
+    return app.state.pyrite_start_index_worker()
 
 
 class TestIndexProgress:

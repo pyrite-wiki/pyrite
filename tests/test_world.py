@@ -109,8 +109,8 @@ def test_files_present_before_the_build_are_indexed(tmp_path):
 
 
 def test_rest_resolves_get_db_through_create_apps_own_dependency(world):
-    dep = world.app.dependency_overrides[get_db]
-    assert dep.__qualname__ == "create_app.<locals>._app_get_db"
+    assert world.app.dependency_overrides == {}
+    assert world.app.state.pyrite_request_db.__qualname__ == "create_app.<locals>._app_get_db"
 
 
 def test_a_request_returns_its_session_and_parks_none_on_the_thread(world):
