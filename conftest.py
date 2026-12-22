@@ -353,17 +353,19 @@ def _own_network_git_homes(monkeypatch, _session_network_git_homes):
 
 
 _TEST_BCRYPT_ROUNDS = 4  # bcrypt's minimum; production uses gensalt()'s default, 12
-_cheap_dummy_hash: str | None = None
 
 
-@pytest.fixture(autouse=True)
-def _cheap_password_hashing(request, monkeypatch):
+@pytest.fixture(autouse=True, scope="session")
+def _cheap_password_hashing():
     """Hash passwords at bcrypt cost 4 in tests, not the production 12 (tests-t2a).
 
     At cost 12 bcrypt was ~75% of the time in the big scoping files: every
     ``create_user`` / ``register`` pays one hash and it is pure CPU, so it
     degrades worst under load. This is the one place the test cost is set
     (tests/test_test_rules.py pins that); production code reads no switch.
+
+    Session-scoped, because a module's or class's own fixture that creates its
+    users runs before any function-scoped one: those paid cost 12 (#2695).
 
     It swaps the module's ``_bcrypt`` for a shim whose ``gensalt`` defaults to
     cost 4, so only ``pyrite.services.auth_service`` is affected (the real
@@ -374,14 +376,13 @@ def _cheap_password_hashing(request, monkeypatch):
 
     A test that asserts the hash format or cost says so:
     ``@pytest.mark.production_bcrypt_cost`` (tests/test_auth_service.py).
+    Yields what production has in place of the shim, for that marker.
     """
-    if request.node.get_closest_marker("production_bcrypt_cost"):
-        return
     try:
         from pyrite.services import auth_service
     except ImportError:  # server extras (bcrypt) not installed
+        yield None
         return
-    global _cheap_dummy_hash
     real = auth_service._bcrypt
 
     class _CheapBcrypt:
@@ -392,10 +393,22 @@ def _cheap_password_hashing(request, monkeypatch):
             return getattr(real, name)
 
     shim = _CheapBcrypt()
-    if _cheap_dummy_hash is None:
-        _cheap_dummy_hash = real.hashpw(b"dummy-password", shim.gensalt()).decode()
-    monkeypatch.setattr(auth_service, "_bcrypt", shim)
-    monkeypatch.setattr(auth_service, "_DUMMY_PASSWORD_HASH", _cheap_dummy_hash)
+    dummy = real.hashpw(b"dummy-password", shim.gensalt()).decode()
+    production = {"_bcrypt": real, "_DUMMY_PASSWORD_HASH": auth_service._DUMMY_PASSWORD_HASH}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(auth_service, "_bcrypt", shim)
+        patch.setattr(auth_service, "_DUMMY_PASSWORD_HASH", dummy)
+        yield production
+
+
+@pytest.fixture(autouse=True)
+def _production_password_hashing(request, _cheap_password_hashing, monkeypatch):
+    """Undo ``_cheap_password_hashing`` for ``@pytest.mark.production_bcrypt_cost``."""
+    if request.node.get_closest_marker("production_bcrypt_cost"):
+        from pyrite.services import auth_service
+
+        for name, value in _cheap_password_hashing.items():
+            monkeypatch.setattr(auth_service, name, value)
 
 
 def clear_fastapi_caches() -> int:

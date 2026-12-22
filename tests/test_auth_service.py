@@ -323,6 +323,16 @@ class TestPasswordHashCost:
         )[0]
         assert row["password_hash"].startswith("$2b$12$")
 
+    @pytest.fixture(scope="class")
+    def hashed_for_the_class(self, tmp_path_factory):
+        db = PyriteDB(tmp_path_factory.mktemp("cost") / "index.db")
+        yield AuthService(db, AuthConfig(enabled=True))._hash_password("pw")
+        db.close()
+
+    def test_a_fixture_shared_by_a_class_is_cheap_too(self, hashed_for_the_class):
+        """Such a fixture runs before every function-scoped one (#2695)."""
+        assert hashed_for_the_class.startswith("$2b$04$")
+
     def test_suite_default_is_cheap_and_still_verifies(self, auth_env):
         """Guard for the conftest patch itself: cost 4, and login still works."""
         service, db = auth_env
