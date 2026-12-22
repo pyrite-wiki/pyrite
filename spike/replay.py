@@ -10,6 +10,7 @@ anything in that file. Tests that start a non-git child process always run.
 import ast
 import glob
 import json
+import os
 import re
 import subprocess
 import sys
@@ -80,6 +81,18 @@ for c in sys.argv[2:]:
                     mod = 1
                     sel |= by_file[f]
     sel |= {t for t in dur if t.split("::")[0] in files}
+    own = sel - always
+    rest = sum(v for t, v in dur.items() if t not in always)
+    print(
+        c,
+        len(prod),
+        "files",
+        "module" if mod else "fn    ",
+        f"without child-process tests: tests {len(own) / (N - len(always)):.1%} time {sum(dur[t] for t in own) / rest:.1%}",
+    )
+    if os.environ.get("NO_IMPORT"):
+        rows.append([len(own) / (N - len(always)), sum(dur[t] for t in own) / rest] * 2)
+        continue
     imp = set(
         sh(
             sys.executable, "scripts/test-affected", "--list", "--affected", "--files", *files
