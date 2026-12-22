@@ -60,7 +60,9 @@ from pathlib import Path
 
 VERSION = 1
 DIR_ENV = "PYRITE_COVERAGE_MAP"
-CHILD_ENV = "PYRITE_COVERAGE_MAP_CHILD"
+# Not PYRITE_*: tests drop those from a child's environment, or assert that a
+# child has none.
+CHILD_ENV = "COVERAGE_MAP_CHILD"
 _ROOT = str(Path(__file__).resolve().parent.parent) + os.sep
 _TOOL_NAME = "pyrite-coverage-map"
 _TOOL_ID = 4  # not the ids sys.monitoring reserves for debuggers, coverage or profilers
