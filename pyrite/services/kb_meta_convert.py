@@ -161,7 +161,10 @@ class Plan:
     kept: list[dict[str, Any]] = field(default_factory=list)
     stale: list[dict[str, Any]] = field(default_factory=list)
     orphaned: list[dict[str, Any]] = field(default_factory=list)
+    #: Every id a file of the KB holds or may hold, loaded or not (``_scan``).
     live_ids: set[str] = field(default_factory=set)
+    #: The files whose id cannot be determined: each may share any ledger.
+    undetermined: list[str] = field(default_factory=list)
 
     @property
     def failed(self) -> int:
@@ -204,6 +207,13 @@ def check_kb(kb_config: Any) -> Any:
 
 
 def _scan(kb_config: Any, schema: Any, types: Iterable[str]) -> tuple[list[_File], Plan]:
+    """The files to plan, and the plan with what was skipped and every id a
+    ledger could be shared with. A file that does not load is skipped and
+    reported, never written, but its id still counts in ``live_ids``: once it
+    is fixed it is live again, and a ledger two live ids share by letter case
+    is read for neither (ADR-0055 3.2). A collection is never converted and
+    counts the same way. A file whose id cannot be determined, and a folder
+    that cannot be listed, go to ``undetermined``."""
     from ..storage.repository import KBRepository
     from ..utils.kb_files import KBFiles
 
@@ -212,18 +222,32 @@ def _scan(kb_config: Any, schema: Any, types: Iterable[str]) -> tuple[list[_File
     plan = Plan(action="", kb=kb_config.name, kb_root=kb_root, schema=schema, kb_config=kb_config)
     wanted_types = set(types)
     files: list[_File] = []
-    for path in sorted(repo.list_files()):
+    unlisted_folders: list[str] = []
+    walked = [p for p, alias_of in repo.walk_files(unreadable=unlisted_folders) if alias_of is None]
+    for path in sorted([*walked, *repo.list_collection_files()]):
         rel = path.relative_to(kb_root).as_posix()
+        is_collection = path.name == "__collection.yaml"
+        raw: bytes | None = None
+        entry = None
         try:
             raw = KBFiles(kb_root).read_bytes(path)
             if raw is None:
                 continue
             text = raw.decode("utf-8")
-            entry = repo.load_entry_from_bytes(path, raw)
+            if not is_collection:
+                entry = repo.load_entry_from_bytes(path, raw)
         except (PyriteError, OSError, UnicodeDecodeError, ValueError):
-            plan.skipped.append(
-                {**_where(None, rel), "reason": "unreadable", "message": _UNREADABLE}
-            )
+            pass  # `entry` is None: skipped, its id still counted
+        if entry is None or raw is None:
+            may_hold = repo.ids_file_may_hold(path, raw)
+            if may_hold is None:
+                plan.undetermined.append(rel)
+            else:
+                plan.live_ids.update(may_hold)
+            if may_hold is None or not is_collection:
+                plan.skipped.append(
+                    {**_where(None, rel), "reason": "unreadable", "message": _UNREADABLE}
+                )
             continue
         plan.live_ids.add(entry.id)
         spec = meta_spec_for(schema, entry.entry_type)
@@ -234,10 +258,33 @@ def _scan(kb_config: Any, schema: Any, types: Iterable[str]) -> tuple[list[_File
             continue
         fm, body = parsed
         files.append(_File(path, rel, raw, text, entry, spec, fm, body))
+    for rel in unlisted_folders:
+        plan.skipped.append(
+            {**_where(None, rel), "reason": "unreadable", "message": _UNLISTED_FOLDER}
+        )
+        plan.undetermined.append(rel)
     return files, plan
 
 
+def _refuse_undetermined(plan: Plan) -> None:
+    """While a file's id cannot be determined, no ledger is known to be one
+    entry's own: every entry the plan would convert is skipped and reported."""
+    if not plan.undetermined:
+        return
+    named = ", ".join(plan.undetermined[:3])
+    if len(plan.undetermined) > 3:
+        named += f" and {len(plan.undetermined) - 3} more"
+    message = (
+        f"the id of {named} cannot be determined, so it may share this entry's ledger by letter "
+        "case, and no reader would then read that ledger (ADR-0055 3.2): fix or remove it first"
+    )
+    for e in plan.entries:
+        _skip(plan, e.file, "undetermined_id", message)
+    plan.entries = []
+
+
 _UNREADABLE = "Pyrite cannot read this file as an entry, so it is not converted"
+_UNLISTED_FOLDER = "Pyrite cannot list this folder, so nothing under it is converted"
 
 
 def _span(text: str) -> fo.FrontmatterSpan:
@@ -361,6 +408,7 @@ def plan_move(kb_config: Any, *, types: Iterable[str] = (), fields: Iterable[str
             _skip(plan, f, why, _REASONS[why])
             continue
         _plan_move_entry(plan, f, records, field_filter)
+    _refuse_undetermined(plan)
     return plan
 
 
@@ -821,6 +869,7 @@ def plan_inline(kb_config: Any, *, types: Iterable[str] = (), fields: Iterable[s
             continue
         if records:
             _plan_inline_entry(plan, f, records, field_filter)
+    _refuse_undetermined(plan)
     return plan
 
 

@@ -2984,8 +2984,17 @@ answer, with `--dry-run` or not:
   `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `spelled_twice`
   (a declared field the file spells twice; the row adds `spellings` and a
   `suggestion` naming `pyrite qa fix`), `empties_mapping`,
-  `shared_by_case`, `ledger_unreadable` or `unreadable` (`field` is absent for
-  a whole entry). `kept`: what `move` leaves in place by design, with
+  `shared_by_case`, `undetermined_id`, `ledger_unreadable` or `unreadable`
+  (`field` is absent for a whole entry; an `unreadable` row has no `id`). A
+  file that does not load is skipped as `unreadable` and left as it is, but
+  its id (stated, or the one Pyrite derives) still counts: the entry whose
+  ledger it shares by letter case is `shared_by_case`. While a file's id
+  cannot be determined (it cannot be opened, or its frontmatter does not
+  parse and shows no `id:`), it could share any ledger, so nothing is
+  converted: each entry that would have been is `undetermined_id`, its
+  `message` naming the file to fix. A `__collection.yaml` counts the same way,
+  and so does a folder that cannot be listed. A file with no frontmatter holds
+  no id and holds nothing back. `kept`: what `move` leaves in place by design, with
   `reason` `timestamp` (`created_at`, `updated_at`), `explicit_null` (a
   value the file writes as null is the file's own statement and is never
   moved) or `empty_list` (a list field with no items: a list is recorded one

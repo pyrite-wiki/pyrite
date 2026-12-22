@@ -38,6 +38,7 @@ from ..models.core_types import (
     could_hold_id,
     entry_from_frontmatter,
     explicit_entry_id,
+    id_text,
     raw_frontmatter_ids,
     raw_yaml_ids,
     read_entry_id,
@@ -309,6 +310,11 @@ def _is_regular_file(path: Path) -> bool:
         return stat.S_ISREG(path.stat().st_mode)
     except OSError:
         return False
+
+
+#: A line that states a top-level ``id``, in any spelling of the key
+#: (``KBRepository.ids_file_may_hold``).
+_ID_KEY_LINE = re.compile(r"""^(?:\{[ \t]*)?["']?id["']?[ \t]*:.*$""", re.MULTILINE)
 
 
 def _text_of(raw: bytes) -> str:
@@ -1112,6 +1118,46 @@ class KBRepository:
                 f"{self.path}/", ""
             )
             return None, why or type(e).__name__
+
+    def ids_file_may_hold(self, file_path: Path, raw: bytes | None) -> tuple[str, ...] | None:
+        """Every id a file may hold, whether or not it loads, for a caller that
+        must not act on an id such a file shares (``kb meta``'s ledgers,
+        ADR-0055 3.2). ``()``: the file holds no entry (no frontmatter). None: its id
+        cannot be determined, so it may be any id.
+
+        ``raw``: the bytes the caller read inside the KB; None when they could
+        not be read. The id is ``read_id``'s, stated or derived by the file's
+        type; when the frontmatter does not parse, each ``id:`` line it states
+        (#777). A file that states none then has no id anyone can derive: its
+        title is in the part that does not parse. A collection's comes from
+        its folder's name, which is always there to read.
+        """
+        if raw is None:
+            return None
+        is_collection = file_path.name == "__collection.yaml"
+        try:
+            text = _text_of(raw)
+        except UnicodeDecodeError:
+            text = raw.decode("utf-8", errors="replace")
+        else:
+            split = split_frontmatter(text)
+            block = text if is_collection else getattr(split, "text", "")
+            try:
+                fm = load_yaml(block)
+            except (FrontmatterError, YamlLimitError, RecursionError, ValueError, TypeError):
+                fm = None  # does not parse: its lines are read below
+            if isinstance(fm, dict) and isinstance(fm.get("id"), (list, dict)):
+                return None  # no id at all: the fix will state another
+            found = id_text(self.read_id(file_path, text)[0])
+            if found is not None:
+                return (found,)
+        if not is_collection and isinstance(split_frontmatter(text), NoFrontmatter):
+            return ()
+        if any(not raw_yaml_ids(line) for line in _ID_KEY_LINE.findall(text)):
+            return None  # an id is stated that cannot be read (`id: "x`)
+        if is_collection:
+            return raw_yaml_ids(text) or (self._collection_of(file_path, "").id,)
+        return raw_frontmatter_ids(text) or None
 
     def diagnose_unreadable(
         self,

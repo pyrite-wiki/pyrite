@@ -21,6 +21,14 @@ every call that loads an entry or writes an entry file, and fails on one this
 file does not classify. A writer is classified by naming the write methods
 below that exercise it, so a new writer cannot join without a row in the
 matrix.
+
+Those writers take one entry and refuse. A writer over the whole KB (``kb meta
+move`` and ``inline``) is a SKIPPER instead: it skips a file that does not
+load, reports it as ``unreadable``, leaves its bytes and converts the rest
+(the maintainer's decision on #2628). It names its own rows, SKIP_METHODS, and
+has its own matrix. The skipped file still counts for its id: a ledger under
+``.kb/meta/`` that its id could share by letter case is not written, and when
+its id cannot be determined, no ledger is written at all.
 """
 
 from __future__ import annotations
@@ -697,46 +705,62 @@ def _meta(world, action: str) -> tuple[int, dict]:
     return result.exit_code, json.loads(result.stdout)
 
 
-def s_cli_meta_move(world, entry_type: str, spec: Shape) -> tuple[bytes, int, dict]:
+def s_cli_meta_move(world, entry_type: str, spec: Shape, twin: bool) -> tuple[bytes, int, dict]:
     """The unloadable file's bytes before the run, and the run's exit code and report."""
     # x.md is unloadable and still carries the declared field: a move that
     # reached it would take `review_note` out of it.
-    path = world.kb_path("sw") / REL
-    path.write_text(_text(entry_type, _with_note(spec)), encoding="utf-8")
-    return (path.read_bytes(), *_meta(world, "move"))
-
-
-def s_cli_meta_inline(world, entry_type: str, spec: Shape) -> tuple[bytes, int, dict]:
-    # x.md loads for the move, so its note is in its ledger; then a hand edit
-    # breaks it. An inline that reached it would write the note back.
     root = world.kb_path("sw")
-    (root / REL).write_text(_text(entry_type, Shape(_NOTE)), encoding="utf-8")
+    if twin:
+        (root / TWIN).write_text(_text(entry_type, Shape(_NOTE), "X"), encoding="utf-8")
+    (root / REL).write_text(_text(entry_type, _with_note(spec)), encoding="utf-8")
+    return ((root / REL).read_bytes(), *_meta(world, "move"))
+
+
+def s_cli_meta_inline(world, entry_type: str, spec: Shape, twin: bool) -> tuple[bytes, int, dict]:
+    # The entry loads for the move, so its note is in its ledger. Without a
+    # twin that entry is x.md, and a hand edit then breaks it: an inline that
+    # reached it would write the note back. With one it is the twin, and x.md,
+    # unloadable, joins the KB afterwards.
+    root = world.kb_path("sw")
+    rel, entry_id = (TWIN, "X") if twin else (REL, "x")
+    (root / rel).write_text(_text(entry_type, Shape(_NOTE), entry_id), encoding="utf-8")
     code, data = _meta(world, "move")
-    assert code == 0 and sorted(data["files"]) == [
-        ".kb/meta/ok.jsonl",
-        ".kb/meta/ok2.jsonl",
-        ".kb/meta/x.jsonl",
-        "items/x.md",
-        "ok.md",
-        "ok2.md",
-    ], data
+    assert code == 0 and sorted(data["files"]) == sorted(
+        [
+            ".kb/meta/ok.jsonl",
+            ".kb/meta/ok2.jsonl",
+            f".kb/meta/{entry_id}.jsonl",
+            rel,
+            "ok.md",
+            "ok2.md",
+        ]
+    ), data
     (root / REL).write_text(_text(entry_type, spec), encoding="utf-8")
     return ((root / REL).read_bytes(), *_meta(world, "inline"))
 
 
+TWIN = "twin.md"  # loads, and its id `X` shares x.md's ledger by letter case
+
 SKIP_METHODS = {f.__name__[2:]: f for f in (s_cli_meta_move, s_cli_meta_inline)}
 
 SKIP_MATRIX = [
-    pytest.param(shape, method, entry_type, id=f"{shape}-{method}-{entry_type}")
+    pytest.param(
+        shape, method, entry_type, twin, id=f"{shape}-{method}-{entry_type}{'-twin' * twin}"
+    )
     for shape, per_type in SHAPES.items()
     for entry_type in per_type
     for method in SKIP_METHODS
+    for twin in (False, True)
 ]
 
 
-@pytest.mark.parametrize(("shape", "method", "entry_type"), SKIP_MATRIX)
+def _reasons(data: dict) -> set[tuple[str, str]]:
+    return {(s["path"], s["reason"]) for s in data["skipped"]}
+
+
+@pytest.mark.parametrize(("shape", "method", "entry_type", "twin"), SKIP_MATRIX)
 def test_a_kb_wide_conversion_skips_and_reports_the_file_and_converts_the_rest(
-    make_world, spies, shape, method, entry_type
+    make_world, spies, shape, method, entry_type, twin
 ):
     spec = SHAPES[shape][entry_type]
     world = make_world(
@@ -750,23 +774,216 @@ def test_a_kb_wide_conversion_skips_and_reports_the_file_and_converts_the_rest(
     (root / REL).parent.mkdir(parents=True, exist_ok=True)
     spies.clear()
 
-    before, code, data = SKIP_METHODS[method](world, entry_type, spec)
+    before, code, data = SKIP_METHODS[method](world, entry_type, spec, twin)
 
     # the file is untouched, byte for byte
     assert (root / REL).read_bytes() == before
     assert REL not in data["files"], data
     # the run reports it as unreadable, by its KB-relative name only
-    assert {"path": REL, "reason": "unreadable"} in [
-        {"path": s.get("path"), "reason": s.get("reason")} for s in data["skipped"]
-    ], data
+    assert (REL, "unreadable") in _reasons(data), data
     assert str(root) not in json.dumps(data), "the absolute path leaked"
+    if twin:
+        # the entry whose ledger x.md's id shares by case is reported and left:
+        # no reader would read that ledger once x.md is fixed
+        assert (TWIN, "shared_by_case") in _reasons(data), data
+        assert not {TWIN, ".kb/meta/X.jsonl", ".kb/meta/x.jsonl"} & set(data["files"]), data
+        moved_before = method == "cli_meta_inline"
+        assert (_NOTE in (root / TWIN).read_text(encoding="utf-8")) != moved_before
+        ledger = root / ".kb" / "meta" / "X.jsonl"
+        assert ledger.exists() == moved_before
+        if moved_before:
+            assert len(ledger.read_text(encoding="utf-8").splitlines()) == 1  # the move's
     # and the other entries are still converted: some written, some skipped
     assert code == 3, (code, data)
     for rel in ("ok.md", "ok2.md"):
         assert rel in data["files"], data
         has_note = _NOTE in (root / rel).read_text(encoding="utf-8")
         assert has_note == (method == "cli_meta_inline"), (rel, method)
-    assert [c for c in spies if c[1] in ("x", "")] == []
+    assert spies == []
+
+
+#: What x.md may be when it does not load, as (path, bytes), beside a loadable
+#: entry whose id is `X`. Each states or derives an id that is `X` by case.
+_HOLDS_X = {
+    # no `id:`, a refused field: the id its title gives (`x`)
+    "derived-from-title": (REL, "---\ntype: task\ntitle: x\nstatus: weird\n---\n"),
+    # YAML that does not parse, a fence that never closes, bytes that are not
+    # UTF-8: the `id:` line is still there to read
+    "broken-yaml": (REL, "---\ntype: task\nid: x\ntitle: [a\n---\n"),
+    "no-closing-fence": (REL, "---\ntype: task\nid: x\ntitle: T\n"),
+    "two-id-lines": (REL, "---\ntype: task\nid: other\nid: x\ntitle: T\n---\n"),
+    "not-utf-8": (REL, b"---\ntype: task\nid: x\ntitle: caf\xe9\n---\n"),
+    # a collection is an entry too: live in the index, never converted here
+    "collection-states-it": ("c/__collection.yaml", "id: x\ntitle: C\n"),
+    "broken-collection": ("c/__collection.yaml", "id: x\ntitle: [a\n"),
+}
+
+
+def _ledger_world(make_world, method: str, twin_id: str = "X"):
+    """A KB of ``ok`` and ``twin_id``, ready for ``method``: their notes in the
+    files for a move, in their ledgers for an inline."""
+    world = make_world(
+        {
+            "ok.md": _text("task", Shape(_NOTE), "ok"),
+            TWIN: _text("task", Shape(_NOTE), twin_id),
+        },
+        _META_KB,
+    )
+    if method == "inline":
+        code, data = _meta(world, "move")
+        assert code == 0, data
+    return world
+
+
+def _put(root: Path, rel: str, data: str | bytes) -> None:
+    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+    (root / rel).write_bytes(data.encode() if isinstance(data, str) else data)
+
+
+def _changed(before: dict[str, bytes], after: dict[str, bytes]) -> set[str]:
+    return {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
+
+
+@pytest.mark.parametrize("method", ["move", "inline"])
+@pytest.mark.parametrize("case", _HOLDS_X)
+def test_no_ledger_is_written_that_a_skipped_files_id_shares(make_world, case, method):
+    world = _ledger_world(make_world, method)
+    root = world.kb_path("sw")
+    _put(root, *_HOLDS_X[case])
+    before = _snapshot(root)
+
+    code, data = _meta(world, method)
+
+    assert code == 3, data
+    assert (TWIN, "shared_by_case") in _reasons(data), data
+    if _HOLDS_X[case][0] == REL:
+        assert (REL, "unreadable") in _reasons(data), data
+    assert _changed(before, _snapshot(root)) == {"ok.md", ".kb/meta/ok.jsonl"}
+
+
+@pytest.mark.parametrize("method", ["move", "inline"])
+def test_a_collection_that_derives_the_id_from_its_folder_counts(make_world, method):
+    world = _ledger_world(make_world, method, "Collection-C")
+    root = world.kb_path("sw")
+    _put(root, "c/__collection.yaml", "title: [a\n")  # broken, and states no id
+    before = _snapshot(root)
+
+    code, data = _meta(world, method)
+
+    assert code == 3, data
+    assert (TWIN, "shared_by_case") in _reasons(data), data
+    assert _changed(before, _snapshot(root)) == {"ok.md", ".kb/meta/ok.jsonl"}
+
+
+#: A file whose id nothing says: it may be any entry's, by letter case.
+_NO_ID = {
+    "title-gives-none": "---\ntype: task\ntitle: [a, b]\n---\n",
+    "one-id-line-unreadable": '---\ntype: task\nid: other\nid: "x\ntitle: T\n---\n',
+    "broken-yaml": "---\ntype: task\ntitle: [a\n---\n",
+    "no-closing-fence": "---\ntype: task\ntitle: T\n",
+    "id-is-a-list": "---\ntype: task\nid: [x]\ntitle: T\nstatus: weird\n---\n",
+    "id-not-utf-8": b"---\ntype: task\nid: caf\xe9\ntitle: T\n---\n",
+    "toml": '+++\nid = "x"\n+++\n',
+}
+
+
+#: The same for a collection: it states an id, so its folder's name says nothing.
+_NO_COLLECTION_ID = {
+    "open-quote": 'id: "x\ntitle: C\n',
+    "quoted-key": '"id": x\ntitle: [a\n',
+    "flow-mapping": "{id: x, title: C\n",
+    "not-utf-8": b"id: caf\xe9\ntitle: C\n",
+    "a-list": "id: [x]\ntitle: C\n",
+}
+
+
+def _assert_no_ledger_written(world, method: str, unreadable: str) -> None:
+    root = world.kb_path("sw")
+    before = _snapshot(root)
+
+    code, data = _meta(world, method)
+
+    assert code == 1, data  # nothing converted, something reported
+    assert _reasons(data) == {
+        (unreadable, "unreadable"),
+        ("ok.md", "undetermined_id"),
+        (TWIN, "undetermined_id"),
+    }, data
+    named = [s["message"] for s in data["skipped"] if s["reason"] == "undetermined_id"]
+    assert all(unreadable in message for message in named), named
+    assert data["files"] == [] and data["entries"] == [], data
+    assert _snapshot(root) == before
+
+
+@pytest.mark.parametrize("method", ["move", "inline"])
+@pytest.mark.parametrize("case", _NO_ID)
+def test_no_ledger_is_written_while_a_skipped_files_id_cannot_be_determined(
+    make_world, case, method
+):
+    world = _ledger_world(make_world, method)
+    _put(world.kb_path("sw"), REL, _NO_ID[case])
+    _assert_no_ledger_written(world, method, REL)
+
+
+@pytest.mark.parametrize("method", ["move", "inline"])
+@pytest.mark.parametrize("case", _NO_COLLECTION_ID)
+def test_no_ledger_is_written_while_a_collections_id_cannot_be_read(make_world, case, method):
+    world = _ledger_world(make_world, method)
+    _put(world.kb_path("sw"), "c/__collection.yaml", _NO_COLLECTION_ID[case])
+    _assert_no_ledger_written(world, method, "c/__collection.yaml")
+
+
+@pytest.mark.parametrize("method", ["move", "inline"])
+@pytest.mark.parametrize("rel", [REL, "c/__collection.yaml"])
+def test_no_ledger_is_written_while_a_file_pyrite_may_not_open_is_there(
+    make_world, tmp_path, rel, method
+):
+    """A second hard link: refused before a byte is read, so no id is known."""
+    world = _ledger_world(make_world, method)
+    outside = tmp_path / "outside"
+    outside.write_text("id: x\n", encoding="utf-8")
+    path = world.kb_path("sw") / rel
+    path.parent.mkdir()
+    path.hardlink_to(outside)
+    _assert_no_ledger_written(world, method, rel)
+
+
+@pytest.mark.parametrize("method", ["move", "inline"])
+def test_no_ledger_is_written_while_a_folder_cannot_be_listed(make_world, monkeypatch, method):
+    import os
+
+    world = _ledger_world(make_world, method)
+    locked = world.kb_path("sw") / "locked"
+    locked.mkdir()
+    scandir = os.scandir
+
+    def refusing(path="."):  # the tests may run as root, whom chmod does not lock out
+        if path == str(locked):  # the walk passes text; a file descriptor passes through
+            raise PermissionError(13, "Permission denied", str(locked))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", refusing)
+    _assert_no_ledger_written(world, method, "locked")
+
+
+@pytest.mark.control(reason="a file with no frontmatter holds no id: it blocks no ledger")
+@pytest.mark.parametrize("method", ["move", "inline"])
+@pytest.mark.parametrize("text", ["Just prose.\n", b"caf\xe9\n"])
+def test_a_file_with_no_frontmatter_is_reported_and_blocks_nothing(make_world, text, method):
+    world = _ledger_world(make_world, method)
+    root = world.kb_path("sw")
+    _put(root, REL, text)
+    before = _snapshot(root)
+
+    code, data = _meta(world, method)
+
+    assert code == 3 and _reasons(data) == {(REL, "unreadable")}, data
+    assert _changed(before, _snapshot(root)) == {
+        "ok.md",
+        TWIN,
+        ".kb/meta/ok.jsonl",
+        ".kb/meta/X.jsonl",
+    }
 
 
 # -- the enumeration: every loader and every entry-file writer -----------------

@@ -185,7 +185,8 @@ def append_records(
 
     Returns the records as written (``id`` and ``ts`` filled where absent).
     ``live_ids``: the KB's live ids that may share the ledger by case (the
-    index's ``entry_ids_folding_like``, or every id the caller has); any
+    index's ``entry_ids_folding_like``, or every id the caller has, those of
+    files that do not load included: ``KBRepository.ids_file_may_hold``); any
     whose ledger name folds equal to this one's refuses the append. Raises
     :class:`MetaWriteRefusedError` and writes nothing on a refusal; an
     ``OSError`` from the disk propagates. An empty ``records`` writes nothing
