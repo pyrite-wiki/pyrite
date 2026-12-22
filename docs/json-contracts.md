@@ -2989,14 +2989,13 @@ answer, with `--dry-run` or not:
   file that does not load is skipped as `unreadable` and left as it is, but
   its id still counts: the entry whose ledger it shares by letter case is
   `shared_by_case`. If its YAML parses, that is the id it states, or the one
-  Pyrite derives. If it does not, only an id it provably states counts, never
-  a derived one: everything up to its `id:` line parses, and what is below can
-  state no other id. Otherwise the file's id cannot be determined, as when it
-  cannot be opened: it could share any ledger, so nothing is converted, and
-  each entry that would have been is `undetermined_id`, its `message` naming
-  the file to fix. A `__collection.yaml` counts the same way, except that one
-  that does not parse never has a determined id, even with an `id:` line; so
-  does a folder that cannot be listed. A file with no frontmatter holds no id
+  Pyrite derives. An entry file that does not parse, or is not UTF-8, never
+  has a determined id, even with an `id:` line that reads plainly (ADR-0057);
+  nor does one that cannot be opened, or a folder that cannot be listed. It
+  could share any ledger, so nothing is converted: the file is reported as
+  `unreadable`, and each entry that would have been converted is
+  `undetermined_id`, its `message` naming the file to fix. A
+  `__collection.yaml` counts the same way. A file with no frontmatter holds no id
   and holds nothing back. `kept`: what `move` leaves in place by design, with
   `reason` `timestamp` (`created_at`, `updated_at`), `explicit_null` (a
   value the file writes as null is the file's own statement and is never

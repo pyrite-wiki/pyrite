@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from ..exceptions import FrontmatterError, YamlLimitError, outside_text
+from ..exceptions import FrontmatterError, outside_text
 from ..schema import (
     EventStatus,
     ResearchStatus,
@@ -772,67 +772,6 @@ def raw_frontmatter_ids(text: str) -> tuple[str, ...]:
     closing = next_delimiter(text, start)
     end = closing[0] if closing is not None else len(text)
     return _scan_raw_id_lines(text[start:end])
-
-
-#: A line that starts a top-level ``key: value``, its key spelled as it reads.
-_KEY_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?=\s|$)")
-
-
-def provable_frontmatter_ids(text: str) -> tuple[str, ...] | None:
-    """The ids that frontmatter which does not parse provably states, or None
-    when it states none, or may state one that is not read here (#2682).
-
-    ``raw_frontmatter_ids`` gives the ``id:`` lines and says nothing of the
-    rest, which is enough to name a file in a message. This one is for a
-    caller that acts on "no other id", so it accepts only what is read:
-
-    - everything up to and including the first ``id:`` line's value parses, so
-      that line is a top-level key and not the inside of an open value;
-    - below it, each further run of lines under a ``key:`` line either parses
-      on its own (so its keys are known, however they are spelled), or is that
-      one line alone, whose key is plain to see (``title: [a``).
-
-    Anything else is None. Do not add spellings of ``id`` here: YAML has more
-    than any list, and a run that is not understood is already refused.
-    """
-    from ..utils.frontmatter import next_delimiter
-    from ..utils.yaml import load_yaml
-
-    start = yaml_start(text)
-    if start is None:
-        return None
-    closing = next_delimiter(text, start)
-    block = text[start : closing[0] if closing is not None else len(text)]
-    # Runs of lines, each from one key line to the next; the first run is
-    # everything through the first ``id:``.
-    runs: list[list[str]] = [[]]
-    seen_id = False
-    for line in block.splitlines(keepends=True):
-        key = _KEY_LINE.match(line)
-        if key and seen_id:
-            runs.append([])
-        seen_id = seen_id or (key is not None and key.group(1) == "id")
-        runs[-1].append(line)
-    found: list[str] = []
-    for n, run in enumerate(runs):
-        states_id = n == 0 or run[0].startswith("id:")
-        if not states_id and not any(ln.strip() and ln[0] != "#" for ln in run[1:]):
-            continue  # one line, and its key is not `id`
-        try:
-            keys = load_yaml("".join(run))
-        except (FrontmatterError, YamlLimitError, RecursionError, ValueError, TypeError):
-            return None
-        if not states_id:
-            if "id" in keys:
-                return None
-            continue
-        value = keys.get("id")
-        stated = None if isinstance(value, (list, dict)) else id_text(value)
-        if stated is None or "\ufffd" in stated:
-            return None
-        if stated not in found:
-            found.append(stated)
-    return tuple(found)
 
 
 def raw_yaml_ids(text: str) -> tuple[str, ...]:

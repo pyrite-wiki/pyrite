@@ -809,25 +809,14 @@ def test_a_kb_wide_conversion_skips_and_reports_the_file_and_converts_the_rest(
 _HOLDS_X = {
     # no `id:`, a refused field: the id its title gives (`x`)
     "derived-from-title": (REL, "---\ntype: task\ntitle: x\nstatus: weird\n---\n"),
-    # YAML that does not parse, a fence that never closes, bytes that are not
-    # UTF-8: the `id:` line is still there to read
-    "broken-yaml": (REL, "---\ntype: task\nid: x\ntitle: [a\n---\n"),
-    "no-closing-fence": (REL, "---\ntype: task\nid: x\ntitle: T\n"),
-    "two-id-lines": (REL, "---\ntype: task\nid: other\nid: x\ntitle: T\n---\n"),
-    "not-utf-8": (REL, b"---\ntype: task\nid: x\ntitle: caf\xe9\n---\n"),
+    # the same, stated
+    "states-it": (REL, "---\ntype: task\nid: x\ntitle: T\nstatus: weird\n---\n"),
     # a collection is an entry too: live in the index, never converted here
     "collection-states-it": ("c/__collection.yaml", "id: x\ntitle: C\n"),
-    # what is around the `id:` line reads, and states no other id
-    "broken-below-nested-values": (
-        REL,
-        "---\ntags:\n- a\nid: x  # note\nsub:\n  id: y\nsummary: >-\n  id: z\n# c\ntitle: [a\n---\n",
-    ),
-    "quoted-id": (REL, "---\nid: 'x'\ntitle: [a\n---\n"),
-    "escaped-id": (REL, '---\nid: "\\x78"\ntitle: [a\n---\n'),
 }
 
 
-def _ledger_world(make_world, method: str, twin_id: str = "X"):
+def _ledger_world(make_world, method: str, twin_id: str = "X", kb_yaml: str = _META_KB):
     """A KB of ``ok`` and ``twin_id``, ready for ``method``: their notes in the
     files for a move, in their ledgers for an inline."""
     world = make_world(
@@ -835,7 +824,7 @@ def _ledger_world(make_world, method: str, twin_id: str = "X"):
             "ok.md": _text("task", Shape(_NOTE), "ok"),
             TWIN: _text("task", Shape(_NOTE), twin_id),
         },
-        _META_KB,
+        kb_yaml,
     )
     if method == "inline":
         code, data = _meta(world, "move")
@@ -869,6 +858,25 @@ def test_no_ledger_is_written_that_a_skipped_files_id_shares(make_world, case, m
     assert _changed(before, _snapshot(root)) == {"ok.md", ".kb/meta/ok.jsonl"}
 
 
+@pytest.mark.control(
+    reason="a file that parses keeps the id it states: ADR-0057 changes nothing here"
+)
+@pytest.mark.parametrize("method", ["move", "inline"])
+def test_an_id_counts_when_the_frontmatter_parses_and_its_migration_raises(make_world, method):
+    world = _ledger_world(
+        make_world, method, kb_yaml=_META_KB.replace("task:", "task:\n    version: 2")
+    )
+    root = world.kb_path("sw")
+    _put(root, REL, "---\ntype: task\nid: x\ntitle: T\n_schema_version: abc\n---\n")
+    before = _snapshot(root)
+
+    code, data = _meta(world, method)
+
+    assert code == 3, data
+    assert {(REL, "unreadable"), (TWIN, "shared_by_case")} <= _reasons(data), data
+    assert _changed(before, _snapshot(root)) == {"ok.md", ".kb/meta/ok.jsonl"}
+
+
 @pytest.mark.parametrize("method", ["move", "inline"])
 def test_a_collection_that_derives_the_id_from_its_folder_counts(make_world, method):
     world = _ledger_world(make_world, method, "Collection-C")
@@ -892,8 +900,25 @@ _STATES_ID_ANOTHER_WAY = {
     "alias-key": "a: &k id\n*k : x\n",
 }
 
-#: A file whose id nothing says: it may be any entry's, by letter case.
+#: A file whose id cannot be determined: it may be any entry's, by letter case.
+#: Text that does not parse or decode never proves an id, however plainly an
+#: `id:` line reads in it (ADR-0057, "The question decided": option (a)).
 _NO_ID = {
+    "plain-id": "---\nid: a\ntitle: [a\n---\n",
+    "plain-id-below-a-key": "---\ntype: task\nid: x\ntitle: [a\n---\n",
+    "plain-id-no-closing-fence": "---\ntype: task\nid: x\ntitle: T\n",
+    "two-id-lines": "---\ntype: task\nid: other\nid: x\ntitle: T\n---\n",
+    "plain-id-title-not-utf-8": b"---\ntype: task\nid: x\ntitle: caf\xe9\n---\n",
+    "broken-below-nested-values": (
+        "---\ntags:\n- a\nid: x  # note\nsub:\n  id: y\nsummary: >-\n  id: z\n# c\ntitle: [a\n---\n"
+    ),
+    "quoted-id": "---\nid: 'x'\ntitle: [a\n---\n",
+    "escaped-id": '---\nid: "\\x78"\ntitle: [a\n---\n',
+    # one line opens a quote that a later line closes: YAML reads `id: x`
+    # (the read of c9cdbba7)
+    "quotes-open-across-lines": (
+        "---\ntype: task\nid: other\nt: \"a\nu: 'b\"\n? id\n: x\nz'\n---\n"
+    ),
     # `id: other` is there to read, and is not the only id the text states
     **{
         f"plain-then-{form}": f"---\ntype: task\nid: other\n{text}title: [a\n---\n"
