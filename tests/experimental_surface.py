@@ -546,12 +546,23 @@ def matches(nodeid: str, pattern: str) -> bool:
     return _compile(pattern).match(subject) is not None
 
 
+@cache
+def _patterns_for(path: str, security: bool) -> tuple[str, ...]:
+    """The patterns of ``NEVER_EXPERIMENTAL`` or ``EXPERIMENTAL`` that can select a test of the file ``path``.
+
+    Asked once per file and not once per test: the root conftest classifies
+    every collected test in every worker, and trying every pattern on each took
+    2 s of each worker's start (#2695)."""
+    patterns = NEVER_EXPERIMENTAL if security else [p for s in EXPERIMENTAL for p in s.paths]
+    return tuple(p for p in patterns if matches(path, p.split("::", 1)[0]))
+
+
 def is_security(nodeid: str) -> bool:
-    return any(matches(nodeid, p) for p in NEVER_EXPERIMENTAL)
+    return any(matches(nodeid, p) for p in _patterns_for(nodeid.split("::", 1)[0], True))
 
 
 def is_experimental(nodeid: str) -> bool:
     """The one decision the root conftest applies to every collected test."""
     if is_security(nodeid):
         return False
-    return any(matches(nodeid, p) for s in EXPERIMENTAL for p in s.paths)
+    return any(matches(nodeid, p) for p in _patterns_for(nodeid.split("::", 1)[0], False))

@@ -303,9 +303,19 @@ def all_protected_paths() -> tuple[str, ...]:
     return tuple(ordered)
 
 
+@cache
+def _patterns_for(path: str) -> tuple[str, ...]:
+    """The patterns of ``KINDS`` that can select a test of the file ``path``.
+
+    Asked once per file and not once per test: the root conftest classifies
+    every collected test in every worker, and trying every pattern on each took
+    1 s of each worker's start (#2695)."""
+    return tuple(p for p in all_test_patterns() if matches(path, path_part(p)))
+
+
 def is_pin(nodeid: str) -> bool:
     """True when `nodeid` matches any test pattern in `KINDS`."""
-    return any(matches(nodeid, pattern) for pattern in all_test_patterns())
+    return any(matches(nodeid, p) for p in _patterns_for(nodeid.split("::", 1)[0]))
 
 
 def kinds_for_path(rel_path: str) -> tuple[PinKind, ...]:
