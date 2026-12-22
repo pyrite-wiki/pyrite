@@ -668,18 +668,122 @@ def test_nothing_moves_in_a_templated_subdirectory(make_world, spies):
     assert [c for c in spies if c[1] in ("x", "")] == []
 
 
+# -- writers that skip and report instead of refusing (#2571) --------------------
+#
+# The matrix above is for a write aimed at one entry: refusing it with
+# ENTRY_UNREADABLE is the whole answer. `kb meta move` and `kb meta inline`
+# convert every entry of the KB in one run, and their shipped contract
+# (maintainer's decision on #2628) is to skip a file its type cannot load,
+# report it as `unreadable`, leave its bytes, and still convert the rest. A
+# refusal would stop the run on one bad file, so these writers get their own
+# kind (SKIPPER) and their own test: the same invariant (no write lands on
+# the file), a different outcome for the caller.
+
+#: The KB declares one meta field on each type; every file carries it.
+_META_KB = (
+    "name: sw\ntypes:\n"
+    "  task:\n    meta_fields:\n      - review_note\n"
+    "  backlog_item:\n    meta_fields:\n      - review_note\n"
+)
+_NOTE = "review_note: r\n"
+
+
+def _with_note(spec: Shape) -> Shape:
+    return Shape(spec.extra + _NOTE, spec.title, spec.field, spec.loader)
+
+
+def _meta(world, action: str) -> tuple[int, dict]:
+    result = world.cli("kb", "meta", action, "-k", "sw", "--no-commit", "--format", "json")
+    return result.exit_code, json.loads(result.stdout)
+
+
+def s_cli_meta_move(world, entry_type: str, spec: Shape) -> tuple[bytes, int, dict]:
+    """The unloadable file's bytes before the run, and the run's exit code and report."""
+    # x.md is unloadable and still carries the declared field: a move that
+    # reached it would take `review_note` out of it.
+    path = world.kb_path("sw") / REL
+    path.write_text(_text(entry_type, _with_note(spec)), encoding="utf-8")
+    return (path.read_bytes(), *_meta(world, "move"))
+
+
+def s_cli_meta_inline(world, entry_type: str, spec: Shape) -> tuple[bytes, int, dict]:
+    # x.md loads for the move, so its note is in its ledger; then a hand edit
+    # breaks it. An inline that reached it would write the note back.
+    root = world.kb_path("sw")
+    (root / REL).write_text(_text(entry_type, Shape(_NOTE)), encoding="utf-8")
+    code, data = _meta(world, "move")
+    assert code == 0 and sorted(data["files"]) == [
+        ".kb/meta/ok.jsonl",
+        ".kb/meta/ok2.jsonl",
+        ".kb/meta/x.jsonl",
+        "items/x.md",
+        "ok.md",
+        "ok2.md",
+    ], data
+    (root / REL).write_text(_text(entry_type, spec), encoding="utf-8")
+    return ((root / REL).read_bytes(), *_meta(world, "inline"))
+
+
+SKIP_METHODS = {f.__name__[2:]: f for f in (s_cli_meta_move, s_cli_meta_inline)}
+
+SKIP_MATRIX = [
+    pytest.param(shape, method, entry_type, id=f"{shape}-{method}-{entry_type}")
+    for shape, per_type in SHAPES.items()
+    for entry_type in per_type
+    for method in SKIP_METHODS
+]
+
+
+@pytest.mark.parametrize(("shape", "method", "entry_type"), SKIP_MATRIX)
+def test_a_kb_wide_conversion_skips_and_reports_the_file_and_converts_the_rest(
+    make_world, spies, shape, method, entry_type
+):
+    spec = SHAPES[shape][entry_type]
+    world = make_world(
+        {
+            "ok.md": _text(entry_type, Shape(_NOTE), "ok"),
+            "ok2.md": _text(entry_type, Shape(_NOTE), "ok2"),
+        },
+        _META_KB,
+    )
+    root = world.kb_path("sw")
+    (root / REL).parent.mkdir(parents=True, exist_ok=True)
+    spies.clear()
+
+    before, code, data = SKIP_METHODS[method](world, entry_type, spec)
+
+    # the file is untouched, byte for byte
+    assert (root / REL).read_bytes() == before
+    assert REL not in data["files"], data
+    # the run reports it as unreadable, by its KB-relative name only
+    assert {"path": REL, "reason": "unreadable"} in [
+        {"path": s.get("path"), "reason": s.get("reason")} for s in data["skipped"]
+    ], data
+    assert str(root) not in json.dumps(data), "the absolute path leaked"
+    # and the other entries are still converted: some written, some skipped
+    assert code == 3, (code, data)
+    for rel in ("ok.md", "ok2.md"):
+        assert rel in data["files"], data
+        has_note = _NOTE in (root / rel).read_text(encoding="utf-8")
+        assert has_note == (method == "cli_meta_inline"), (rel, method)
+    assert [c for c in spies if c[1] in ("x", "")] == []
+
+
 # -- the enumeration: every loader and every entry-file writer -----------------
 #
 # Each call site that loads an entry (the loader seam's callers) or writes an
 # entry file (the byte writers), by "path::qualified function". A writer's
 # value names the WRITE_METHODS rows that drive it; a reader's says why it may
 # read. A new call site fails the test below until it is classified here, and
-# a writer cannot be classified without a row in the matrix.
+# a writer cannot be classified without a row in the matrix. A SKIPPER is a
+# writer over the whole KB that skips and reports a file it cannot load rather
+# than refusing the run; it names its SKIP_METHODS rows instead.
 
 WRITER = "writer"
 READER = "reader"
 SAFE = "safe"
 NOT_ENTRY = "not an entry file"  # writes kb.yaml, a README or an export, never an entry
+SKIPPER = "writer that skips and reports"  # names SKIP_METHODS rows, not WRITE_METHODS
 
 CALL_SITES: dict[str, tuple[str, object]] = {
     # writers: the strict load refuses before anything runs
@@ -735,6 +839,13 @@ CALL_SITES: dict[str, tuple[str, object]] = {
     "pyrite/services/qa_fix_service.py::QAFixService._fix_double_spelling": (
         WRITER,
         ["qa_fix_merge"],
+    ),
+    # `kb meta move` / `inline` publish only the entries `_scan` loaded strictly
+    # (expect= the bytes it read); a file that did not load is in plan.skipped
+    # as `unreadable`, never in plan.entries, and the run goes on (#2571)
+    "pyrite/services/kb_meta_convert.py::execute": (
+        SKIPPER,
+        ["cli_meta_move", "cli_meta_inline"],
     ),
     # the byte writers each writer above reaches
     "pyrite/storage/repository.py::KBRepository.delete": (WRITER, ["cli_delete"]),
@@ -840,6 +951,12 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "export and the daily note: propagates or counts",
     ),
     "pyrite/services/qa_fix_service.py::QAFixService._load": (READER, "no callers"),
+    "pyrite/services/kb_meta_convert.py::_scan": (
+        READER,
+        "kb meta move/inline's plan: loads strictly; a file that does not load is reported "
+        "as `unreadable` and left out of the plan, so execute never writes it "
+        "(test_a_kb_wide_conversion_skips_and_reports_the_file_and_converts_the_rest)",
+    ),
     # after an update's publish, the file as it is under the index lock (#2074,
     # fix round 2); it writes no file, and a file it cannot load leaves the
     # published row stored
@@ -990,6 +1107,8 @@ def test_every_loader_and_writer_call_site_is_classified():
     for site, (kind, detail) in CALL_SITES.items():
         if kind == WRITER:
             assert detail and set(detail) <= set(WRITE_METHODS), (site, detail)
+        if kind == SKIPPER:
+            assert detail and set(detail) <= set(SKIP_METHODS), (site, detail)
         if kind in (SAFE, NOT_ENTRY):
             assert isinstance(detail, str) and detail, f"{site} needs the reason it is {kind}"
 
