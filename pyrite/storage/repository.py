@@ -316,6 +316,11 @@ def _is_regular_file(path: Path) -> bool:
 #: (``KBRepository.ids_file_may_hold``).
 _ID_KEY_LINE = re.compile(r"""^(?:\{[ \t]*)?["']?id["']?[ \t]*:.*$""", re.MULTILINE)
 
+#: An ``id`` key, or a merge key that may bring one, anywhere in a text: a
+#: collection that does not parse and matches this states an id no scan can
+#: read, so its folder's name is not its id (``ids_file_may_hold``).
+_ANY_ID_KEY = re.compile(r"""(?<![\w-])["']?id["']?[ \t]*:|<<[ \t]*:""")
+
 
 def _text_of(raw: bytes) -> str:
     """``raw`` decoded as ``Path.read_text(encoding="utf-8")`` decodes a file:
@@ -1156,7 +1161,12 @@ class KBRepository:
         if any(not raw_yaml_ids(line) for line in _ID_KEY_LINE.findall(text)):
             return None  # an id is stated that cannot be read (`id: "x`)
         if is_collection:
-            return raw_yaml_ids(text) or (self._collection_of(file_path, "").id,)
+            stated = raw_yaml_ids(text)
+            if stated:
+                return stated
+            if _ANY_ID_KEY.search(text):
+                return None  # an id is stated in a form no scan reads (indented, flow, merge)
+            return (self._collection_of(file_path, "").id,)
         return raw_frontmatter_ids(text) or None
 
     def diagnose_unreadable(

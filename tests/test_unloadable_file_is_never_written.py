@@ -799,6 +799,8 @@ def test_a_kb_wide_conversion_skips_and_reports_the_file_and_converts_the_rest(
         assert rel in data["files"], data
         has_note = _NOTE in (root / rel).read_text(encoding="utf-8")
         assert has_note == (method == "cli_meta_inline"), (rel, method)
+    # meta move/inline call no hooks or validators at all, so this pins that,
+    # not that x.md was never reached: the byte-equality check above does that.
     assert spies == []
 
 
@@ -894,6 +896,9 @@ _NO_COLLECTION_ID = {
     "flow-mapping": "{id: x, title: C\n",
     "not-utf-8": b"id: caf\xe9\ntitle: C\n",
     "a-list": "id: [x]\ntitle: C\n",
+    "indented": "  id: x\n  title: [a\n",
+    "multi-line-flow": "{title: [a,\n id: x}\n",
+    "merge-key": "b: &b {id: x}\n<<: *b\ntitle: [a\n",
 }
 
 
