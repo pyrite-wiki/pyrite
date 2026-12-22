@@ -1,0 +1,230 @@
+"""A cached object is the one a fresh build would give (#2695).
+
+`tests/_caches.py` keeps expensive objects for a worker's life. These tests pin
+each cache's key: every way a test in this suite can change the thing cached
+gives a fresh build, and using a cached object leaves it as built.
+"""
+
+from __future__ import annotations
+
+import enum
+from typing import Annotated
+
+import pytest
+import typer
+from typer.testing import CliRunner
+
+from pyrite.cli import app as pyrite_app
+from tests import _caches
+
+pytestmark = pytest.mark.skipif(not _caches.ENABLED, reason="PYRITE_TEST_CACHES=0")
+
+SHARED = typer.Option("--shared", help="a module-level option")
+
+
+def _tree(app):
+    return _caches.command_tree(app, typer.main.get_command)
+
+
+#: click makes a command's `--help` option on first use and keeps it there: a
+#: memo of what the command already determines, absent from an unused build.
+_MEMO = "_help_option"
+
+
+def _shape(value, depth=0):
+    """A click tree as plain data: every attribute of every group, command,
+    parameter and parameter type. A function is its qualified name, since each
+    build wraps the callbacks anew."""
+    assert depth < 40, "the tree refers to itself"
+    if isinstance(value, dict):
+        return {k: _shape(v, depth + 1) for k, v in value.items() if k != _MEMO}
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_shape(v, depth + 1) for v in value]
+    if isinstance(value, type) or callable(value) and hasattr(value, "__qualname__"):
+        return f"{value.__module__}.{value.__qualname__}"
+    if hasattr(value, "__dict__") and not isinstance(value, enum.Enum):
+        return {"": type(value).__qualname__, **_shape(vars(value), depth + 1)}
+    return value
+
+
+# -- the CLI command tree ------------------------------------------------------
+
+
+def _small_app():
+    app, sub = typer.Typer(), typer.Typer()
+
+    @app.callback()
+    def root():
+        """Root."""
+
+    @app.command("one")
+    def one(name: str = typer.Option("x", "--name")):
+        """One."""
+        typer.echo(f"one {name}")
+
+    @app.command("two")
+    def two(shared: Annotated[str, SHARED] = "s"):
+        typer.echo("two")
+
+    @sub.command("leaf")
+    def leaf():
+        typer.echo("leaf")
+
+    app.add_typer(sub, name="sub")
+    return app, sub
+
+
+def test_an_unchanged_app_is_built_once():
+    app, _ = _small_app()
+    assert _tree(app) is _tree(app)
+
+
+def test_clirunner_uses_the_cached_tree(monkeypatch):
+    app, _ = _small_app()
+    CliRunner().invoke(app, ["one"])
+    monkeypatch.setattr(typer.main, "get_command_from_info", None)  # a rebuild would call it
+    assert CliRunner().invoke(app, ["one"]).stdout == "one x\n"
+
+
+def _replace_callback(app, sub, mp):
+    def other():
+        typer.echo("other")
+
+    mp.setattr(app.registered_commands[0], "callback", other)
+
+
+def _add(app, sub, mp):
+    app.command("three")(lambda: None)
+
+
+def _remove(app, sub, mp):
+    app.registered_commands.pop()
+
+
+def _reorder(app, sub, mp):
+    app.registered_commands.reverse()
+
+
+def _swap_list(app, sub, mp):
+    mp.setattr(app, "registered_commands", app.registered_commands[:1])
+
+
+def _add_nested(app, sub, mp):
+    sub.command("second")(lambda: None)
+
+
+def _remove_group(app, sub, mp):
+    app.registered_groups.clear()
+
+
+def _swap_root_callback(app, sub, mp):
+    @app.callback()
+    def root(flag: bool = False):
+        """Another root."""
+
+
+def _edit(attribute, value):
+    def edit(app, sub, mp):
+        mp.setattr(app.registered_commands[0], attribute, value)
+
+    edit.__name__ = f"edit_{attribute}"
+    return edit
+
+
+def _edit_context_settings_in_place(app, sub, mp):
+    app.registered_commands[0].context_settings["ignore_unknown_options"] = True
+
+
+def _edit_app_info(app, sub, mp):
+    mp.setattr(app.info, "help", "Another help")
+
+
+def _edit_app_setting(app, sub, mp):
+    mp.setattr(app, "rich_markup_mode", None if app.rich_markup_mode else "rich")
+
+
+def _edit_docstring(app, sub, mp):
+    app.registered_commands[0].callback.__doc__ = "Edited."
+
+
+def _edit_defaults(app, sub, mp):
+    app.registered_commands[0].callback.__defaults__ = (typer.Option("y", "--name"),)
+
+
+def _edit_option_in_place(app, sub, mp):
+    mp.setattr(app.registered_commands[0].callback.__defaults__[0], "hidden", True)
+
+
+def _edit_annotated_option_in_place(app, sub, mp):
+    mp.setattr(SHARED, "help", "edited in place, behind a string annotation")
+
+
+CHANGES = [
+    _replace_callback,
+    _add,
+    _remove,
+    _reorder,
+    _swap_list,
+    _add_nested,
+    _remove_group,
+    _swap_root_callback,
+    _edit("name", "uno"),
+    _edit("hidden", True),
+    _edit("help", "Another help"),
+    _edit("cls", type("Other", (typer.core.TyperCommand,), {})),
+    _edit("deprecated", True),
+    _edit_context_settings_in_place,
+    _edit_app_info,
+    _edit_app_setting,
+    _edit_docstring,
+    _edit_defaults,
+    _edit_option_in_place,
+    _edit_annotated_option_in_place,
+]
+
+
+@pytest.mark.parametrize("change", CHANGES, ids=lambda c: c.__name__.lstrip("_"))
+def test_every_change_to_a_registration_gives_a_fresh_tree(change, monkeypatch):
+    app, sub = _small_app()
+    app.registered_commands[0].context_settings = {}
+    before = _tree(app)
+    change(app, sub, monkeypatch)
+    after = _tree(app)
+    assert after is not before
+    assert _shape(after) == _shape(typer.main.get_command(app))
+
+
+def test_undoing_a_change_gives_the_first_tree_back(monkeypatch):
+    app, _ = _small_app()
+    before = _tree(app)
+    with monkeypatch.context() as mp:
+        _replace_callback(app, None, mp)
+        assert CliRunner().invoke(app, ["one"]).stdout == "other\n"
+    assert _tree(app) is before
+    assert CliRunner().invoke(app, ["one"]).stdout == "one x\n"
+
+
+def test_a_command_planted_on_the_real_cli_runs_and_then_is_gone():
+    runner = CliRunner()
+    pyrite_app.command("zz-cache-probe")(lambda: typer.echo("planted"))
+    try:
+        assert runner.invoke(pyrite_app, ["zz-cache-probe"]).stdout == "planted\n"
+    finally:
+        pyrite_app.registered_commands.pop()
+    assert runner.invoke(pyrite_app, ["zz-cache-probe"]).exit_code == 2
+
+
+def test_running_commands_leaves_the_shared_tree_as_built(cli_world):
+    """Success, a refusal, a usage error and help, then the tree every later
+    test in this worker gets is still what a fresh build gives."""
+    world = cli_world()
+    for args, code in (
+        (["kb", "list", "--format", "json"], 0),
+        (["create", "-k", "test-kb", "-t", "note", "--title", "T", "-b", "B"], 0),
+        (["get", "no-such-entry", "-k", "test-kb"], 1),
+        (["kb", "list", "--no-such-option"], 2),
+        (["search", "--help"], 0),
+    ):
+        result = world.cli(*args)
+        assert result.exit_code == code, (args, result.output)
+    assert _shape(_tree(pyrite_app)) == _shape(typer.main.get_command(pyrite_app))

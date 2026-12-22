@@ -50,6 +50,9 @@ from pyrite.services.kb_service import KBService
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
+from tests import _caches
+
+_caches.install()
 
 try:
     import fastapi  # noqa: F401
