@@ -43,7 +43,7 @@ jobs:
       HF_HUB_OFFLINE: "1"
       PYRITE_TEST_CACHES: "0"
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     services:
