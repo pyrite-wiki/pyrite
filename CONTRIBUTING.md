@@ -272,7 +272,10 @@ wrong.
 tests; `--affected` selects by import reach), not by size.
 Tests carry no size marker yet. File-operation, path, and case-sensitivity
 tests carry `@pytest.mark.filesystem` and run on `macos-latest` in CI's
-advisory `macos` job on pushes to `dev` (`#2073`).
+advisory `macos` job on pushes to `dev` (`#2073`). macOS is a supported user
+platform: a test that fails only on macOS on a branch is a finding on that
+branch, never platform noise to push around, and a known-failure issue names
+the PR that introduced the code under test.
 
 **User-KB compatibility fixtures (`tests/fixtures/user-kbs/`)**
 
@@ -478,9 +481,11 @@ no marker if its path is mapped; a new file for one needs a line in
 
 **Call-site tables.** Some guards classify every call site rather than shrink a
 list. A new `KBFiles` write or entry-file load needs its row in `CALL_SITES` in
-`tests/test_unloadable_file_is_never_written.py` (a writer, a loader, or
-`NOT_ENTRY` with what it writes); run that test before pushing, since the
-bounded pre-push set may not select it.
+`tests/test_unloadable_file_is_never_written.py`, of kind `WRITER`, `READER`,
+`SAFE` or `NOT_ENTRY` (with what it writes); the kinds are the constants in
+that file. Run that test before every push, since neither the bounded
+pre-push set nor the PR gate may select it: twice a missing row was caught
+only by the merge queue's full suite.
 
 **Ratchets.** A pull request is held to an upper bound (ADR-0054, proposed):
 every site must be covered by its list, and the list may not gain a row or a
