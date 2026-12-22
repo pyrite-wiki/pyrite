@@ -9,13 +9,15 @@ tags:
 - testing
 importance: 5
 adr_number: 57
-status: proposed
+status: accepted
 date: "2026-12-22"
 ---
 
 # ADR-0057: One boundary for entry-file reads and writes: a read returns a loaded entry or an Unreadable, and only a loaded entry can be written
 
 ## Status note
+
+Accepted by the maintainer 2026-12-22, with option (a) ("The question decided"). #2628 round 10 implements the (a) rule for `kb meta`; the rest of the boundary is still to build.
 
 Proposed 2026-12-22 at the maintainer's request, after the Andon on #2628
 (issue #2682). Nothing here is built. It amends no accepted ADR; it changes
