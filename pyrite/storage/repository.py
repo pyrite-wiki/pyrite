@@ -1122,11 +1122,13 @@ class KBRepository:
 
         ``raw``: the bytes the caller read inside the KB; None when they could
         not be read. For text that parses, the id is ``read_id``'s, stated or
-        derived by the file's type. Text that does not parse, or does not
+        derived by the file's type. Frontmatter that does not parse, or does not
         decode, never proves an id: always None, markdown and collections alike,
         however plainly an ``id:`` line reads in it (ADR-0057, option (a);
         #2682). Do not scan it for ids here: YAML spells a key in more ways than
-        any scan knows. ``raw_frontmatter_ids`` is a hint, never a proof.
+        any scan knows. ``raw_frontmatter_ids`` is a hint, never a proof. A file
+        that opens with no frontmatter is ``()`` even when it does not decode,
+        and a UTF-16 file still reads that way (#2700).
         """
         if raw is None:
             return None

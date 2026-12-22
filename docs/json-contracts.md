@@ -2989,8 +2989,10 @@ answer, with `--dry-run` or not:
   file that does not load is skipped as `unreadable` and left as it is, but
   its id still counts: the entry whose ledger it shares by letter case is
   `shared_by_case`. If its YAML parses, that is the id it states, or the one
-  Pyrite derives. An entry file that does not parse, or is not UTF-8, never
-  has a determined id, even with an `id:` line that reads plainly (ADR-0057);
+  Pyrite derives. An entry file whose frontmatter does not parse, or does
+  not decode as UTF-8, never has a determined id, even with an `id:` line
+  that reads plainly (ADR-0057); a file that opens with no frontmatter holds
+  no id, and a UTF-16 file still reads that way (#2700);
   nor does one that cannot be opened, or a folder that cannot be listed. It
   could share any ledger, so nothing is converted: the file is reported as
   `unreadable`, and each entry that would have been converted is
