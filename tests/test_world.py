@@ -109,8 +109,21 @@ def test_files_present_before_the_build_are_indexed(tmp_path):
 
 
 def test_rest_resolves_get_db_through_create_apps_own_dependency(world):
+    from starlette.requests import HTTPConnection
+
+    from pyrite.server.api import get_db
+
     assert world.app.dependency_overrides == {}
     assert world.app.state.pyrite_request_db.__qualname__ == "create_app.<locals>._app_get_db"
+    # ... and `get_db` itself goes through it, not around it.
+    marker = object()
+    production = world.app.state.pyrite_request_db
+    world.app.state.pyrite_request_db = lambda: iter([marker])
+    try:
+        conn = HTTPConnection({"type": "http", "app": world.app})
+        assert list(get_db(conn)) == [marker]
+    finally:
+        world.app.state.pyrite_request_db = production
 
 
 def test_a_request_returns_its_session_and_parks_none_on_the_thread(world):

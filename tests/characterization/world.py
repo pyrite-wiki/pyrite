@@ -81,7 +81,7 @@ from typing import Any
 from starlette.testclient import TestClient
 
 from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
-from pyrite.server.api import get_index_worker, kbs_for_user_at_tier
+from pyrite.server.api import kbs_for_user_at_tier
 from pyrite.server.mcp_server import PyriteMCPServer
 from pyrite.services.auth_service import AuthService
 from pyrite.services.index_worker import IndexWorker

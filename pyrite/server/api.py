@@ -130,7 +130,8 @@ def _init_app_state(application: FastAPI, config: PyriteConfig) -> None:
 
 def get_config(conn: HTTPConnection) -> PyriteConfig:
     """The configuration of the app serving this connection."""
-    return conn.app.state.pyrite_config
+    config: PyriteConfig = conn.app.state.pyrite_config
+    return config
 
 
 def get_db(conn: HTTPConnection) -> Iterator[PyriteDB]:
@@ -160,7 +161,8 @@ def get_index_mgr(
 
 def get_index_worker(conn: HTTPConnection) -> IndexWorker:
     """The app's one index worker, started on first use."""
-    return conn.app.state.pyrite_start_index_worker()
+    worker: IndexWorker = conn.app.state.pyrite_start_index_worker()
+    return worker
 
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
