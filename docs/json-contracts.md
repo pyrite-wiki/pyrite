@@ -2991,14 +2991,14 @@ answer, with `--dry-run` or not:
   `shared_by_case`. If its YAML parses, that is the id it states, or the one
   Pyrite derives. An entry file whose frontmatter does not parse, or does
   not decode as UTF-8, never has a determined id, even with an `id:` line
-  that reads plainly (ADR-0057); a file that opens with no frontmatter holds
-  no id, and a UTF-16 file still reads that way (#2700);
+  that reads plainly (ADR-0057);
   nor does one that cannot be opened, or a folder that cannot be listed. It
   could share any ledger, so nothing is converted: the file is reported as
   `unreadable`, and each entry that would have been converted is
   `undetermined_id`, its `message` naming the file to fix. A
   `__collection.yaml` counts the same way. A file with no frontmatter holds no id
-  and holds nothing back. `kept`: what `move` leaves in place by design, with
+  and holds nothing back, whether or not it decodes; a UTF-16 file still
+  reads that way (#2700). `kept`: what `move` leaves in place by design, with
   `reason` `timestamp` (`created_at`, `updated_at`), `explicit_null` (a
   value the file writes as null is the file's own statement and is never
   moved) or `empty_list` (a list field with no items: a list is recorded one
