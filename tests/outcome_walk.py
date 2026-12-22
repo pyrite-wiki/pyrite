@@ -126,21 +126,33 @@ def _registration(app: typer.Typer, path: tuple[str, ...]):
     raise LookupError(f"no Typer registration for {' '.join(path)}")
 
 
+#: One stand-in per registration, its body swapped per block, so a cached click
+#: tree (spike/fastworlds.py) stays valid across the bodies planted on a command.
+_STAND_INS: dict[int, tuple] = {}
+
+
 @contextmanager
 def planted(app: typer.Typer, path: tuple[str, ...], body: Callable[[], object]):
     """Replace the body of the command at ``path`` with ``body`` for the block."""
     info = _registration(app, path)
     original = info.callback
+    known = _STAND_INS.get(id(info))
+    if known is None or known[0] is not info or known[1] is not original:
+        planted_body: list[Callable[[], object] | None] = [None]
 
-    @functools.wraps(original)
-    def stand_in(*args, **kwargs):
-        return body()
+        @functools.wraps(original)
+        def stand_in(*args, **kwargs):
+            return planted_body[0]()
 
+        known = _STAND_INS[id(info)] = (info, original, stand_in, planted_body)
+    _, _, stand_in, planted_body = known
+    before, planted_body[0] = planted_body[0], body
     info.callback = stand_in
     try:
         yield
     finally:
         info.callback = original
+        planted_body[0] = before
 
 
 _KINDS = ((bool, "boolean"), (int, "integer"), (float, "float"), (pathlib.PurePath, "path"))
