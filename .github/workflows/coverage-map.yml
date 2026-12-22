@@ -22,6 +22,7 @@ on:
       - "scripts/coverage_map.py"
       - "pyproject.toml"
       - "uv.lock"
+      - ".github/workflows/coverage-map.yml"
   workflow_dispatch:
 
 permissions:
