@@ -111,7 +111,7 @@ def test_recording_credits_each_test_with_what_it_ran(tmp_path):
                     pass
             """,
             "tests/test_a.py": """
-                import subprocess, sys
+                import os, subprocess, sys
                 import pytest
                 from pyrite import a
 
@@ -127,6 +127,14 @@ def test_recording_credits_each_test_with_what_it_ran(tmp_path):
 
                 def test_child():
                     subprocess.run([sys.executable, "-c", "from pyrite import a; a.in_child()"], check=True)
+
+                def test_child_without_our_settings():
+                    env = {k: v for k, v in os.environ.items() if not k.startswith("PYRITE_")}
+                    code = (
+                        "import os; from pyrite import a; a.in_child();"
+                        "assert not [k for k in os.environ if k.startswith('PYRITE_')]"
+                    )
+                    subprocess.run([sys.executable, "-c", code], env=env, check=True)
 
                 def test_unseen_child():
                     subprocess.run([sys.executable, "-I", "-S", "-c", ""], check=True)
@@ -144,7 +152,7 @@ def test_recording_credits_each_test_with_what_it_ran(tmp_path):
         "PYTHONPATH": os.pathsep.join([str(tmp_path), str(scripts), str(hook)]),
         "PYRITE_COVERAGE_MAP": str(tmp_path / "out"),
         # As in a recorded run of this very test: the hook starts in this child too.
-        "PYRITE_COVERAGE_MAP_CHILD": str(tmp_path / "outer"),
+        coverage_map.CHILD_ENV: str(tmp_path / "outer"),
     }
     env.pop("PYTEST_ADDOPTS", None)
     command = [sys.executable, "-m", "pytest", "-q", "-p", "scripts.coverage_map", "-p"]
@@ -164,7 +172,7 @@ def test_recording_credits_each_test_with_what_it_ran(tmp_path):
     assert found.by_function == {
         "pyrite/a.py:direct": {t + "test_first"},
         "pyrite/a.py:shared": {t + "test_first", t + "test_second"},
-        "pyrite/a.py:in_child": {t + "test_child"},
+        "pyrite/a.py:in_child": {t + "test_child", t + "test_child_without_our_settings"},
     }
     assert found.blind == {t + "test_unseen_child"}
 
