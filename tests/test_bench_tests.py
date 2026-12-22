@@ -10,7 +10,11 @@ BENCH = Path(__file__).resolve().parent.parent / "scripts" / "bench-tests"
 
 def _bench(*args, cwd):
     return subprocess.run(
-        [sys.executable, str(BENCH), *map(str, args)], cwd=cwd, capture_output=True, text=True
+        [sys.executable, str(BENCH), *map(str, args)],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
 
 

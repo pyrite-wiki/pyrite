@@ -232,8 +232,10 @@ def _refresh(root: Path, stored: Path) -> str:
     except subprocess.TimeoutExpired:
         return f"GitHub did not answer in {_FETCH_SECONDS} s"
     except (OSError, subprocess.CalledProcessError) as exc:
-        detail = getattr(exc, "stderr", None) or str(exc).encode()
-        return "could not fetch it: " + (detail.decode(errors="replace").strip() or "?")[:200]
+        detail = getattr(exc, "stderr", None) or str(exc)
+        if isinstance(detail, bytes):
+            detail = detail.decode(errors="replace")
+        return f"could not fetch it: {detail.strip()[:200]}"
     except (LookupError, TypeError, ValueError, zipfile.BadZipFile) as exc:
         return f"what CI returned is not a map: {exc}"
     return "" if raw is not None else "CI has none"

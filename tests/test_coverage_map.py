@@ -75,6 +75,7 @@ class TestTheFile:
             _map({"t": (1, [])}, commit="--output=x"),
             gzip.compress(json.dumps({"version": 99}).encode()),
         ],
+        ids="empty text object list truncated no-tests bad-commit newer".split(),
     )
     def test_anything_else_is_a_value_error(self, raw):
         with pytest.raises(ValueError):
@@ -421,6 +422,14 @@ class TestWithoutAUsableMap:
         root, run = repo
         run.stored.unlink()
         self._falls_back(root, run, "no coverage map")
+
+    @pytest.mark.parametrize("origin", [None, "/some/folder"])
+    def test_no_github_to_ask(self, repo, origin):
+        root, run = repo
+        if origin:
+            _git(root, "remote", "add", "origin", origin)
+        os.environ.pop("PYRITE_COVERAGE_MAP_FILE")  # the fixture's monkeypatch restores it
+        self._falls_back(root, run, "no coverage map (")
 
     def test_a_broken_map(self, repo):
         root, run = repo

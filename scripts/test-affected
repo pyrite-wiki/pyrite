@@ -1854,7 +1854,7 @@ def main(argv: list[str] | None = None) -> int:
     # What this run answers for, in a stamp and in --list: with the map, the
     # tests chosen in a file, never the file.
     items = selected_items(selection, args)
-    if (opts.run or opts.preflight) and not items:
+    if (opts.run or opts.preflight) and selection.mapped is not None and not items:
         # No argument at all would mean the whole suite to pytest.
         for line in map_lines(selection, pins):
             print(f"test-affected: {line}", file=sys.stderr)
