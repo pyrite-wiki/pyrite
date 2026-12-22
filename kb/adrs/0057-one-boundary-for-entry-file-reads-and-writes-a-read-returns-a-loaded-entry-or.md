@@ -116,8 +116,8 @@ parser decides; a list of spellings never does. Two cases:
 
 - A `__collection.yaml` that does not parse is `None`, the rule the
   maintainer approved on #2682.
-- Frontmatter that does not parse is `None`, unless the parser proves an id
-  (see the open question).
+- Frontmatter that does not parse is `None`, always (the maintainer chose
+  option (a), 2026-12-22; see "The question decided").
 
 No id is derived for broken input: not from the title, not from the folder.
 The regex scan stays only as a hint for messages, such as #777's
@@ -217,16 +217,14 @@ ADR-0055 §3.2 (ledgers and case twins), and the layer ratchet of ADR-0037
 (#380). Ledgers and runtime state under `.kb/` are not entry files
 (ADR-0039, ADR-0055 §3). `meta_append` stays their only writer.
 
-## Open question for the maintainer
+## The question decided
 
-Can frontmatter that does not parse ever prove an id?
+Can frontmatter that does not parse ever prove an id? **No: option (a),
+decided by the maintainer on 2026-12-22.** Markdown and collections follow one
+rule. A single broken entry file blocks `kb meta move` across the KB until
+someone fixes it, and the report names the file.
 
-- **(a) Always `None`.** One rule for markdown and collections. A single
-  broken entry file then blocks `kb meta move` across the KB until someone
-  fixes it, and the report names the file.
-- **(b) Parser-proven.** Keep #2628's `provable_frontmatter_ids`: each run
-  of lines must parse on its own. This is fewer false blocks, but it is a
-  second rule that reviewers must keep proving.
-
-Recommendation: (a). The blocked case is a broken file that Pyrite already
-refuses to write, and the fix is to repair that file.
+The rejected option (b) would have kept #2628's `provable_frontmatter_ids`,
+which proved an id when each run of lines parsed on its own. That was a second
+rule reviewers had to keep proving, and the round 9 read broke it with a quote
+that one line opened and a later line closed.
