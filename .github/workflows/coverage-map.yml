@@ -14,7 +14,7 @@ name: Coverage map
 # that would show a test passing only because of a cache.
 on:
   push:
-    branches: [dev]
+    branches: [dev, spike/test-speed-map]
     paths:
       - "pyrite/**"
       - "extensions/**"
