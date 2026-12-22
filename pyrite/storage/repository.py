@@ -1126,7 +1126,7 @@ class KBRepository:
         decode, never proves an id: always None, markdown and collections alike,
         however plainly an ``id:`` line reads in it (ADR-0057, option (a);
         #2682). Do not scan it for ids here: YAML spells a key in more ways than
-        any scan knows. ``raw_frontmatter_ids`` is a hint for messages only.
+        any scan knows. ``raw_frontmatter_ids`` is a hint, never a proof.
         """
         if raw is None:
             return None
