@@ -576,7 +576,7 @@ jobs:
             cov=(--cov=pyrite --cov-report=xml:coverage-pins.xml --cov-fail-under=0)
             for d in extensions/*/src/*/; do cov+=("--cov=$d"); done
           fi
-          pytest -n auto -m "$marks" \
+          python scripts/bench-tests measure "$RUNNER_TEMP/bench.json" -- pytest -n auto -m "$marks" \
             -W "error::DeprecationWarning:pyrite" \
             -W "error::DeprecationWarning:tests" \
             --disable-warnings \
@@ -794,7 +794,7 @@ jobs:
           # repo's 500 KB file limit). Missing or unreadable: pytest-split splits
           # evenly by count; no test is dropped.
           gunzip -c .test_durations.gz > .test_durations 2>/dev/null || rm -f .test_durations
-          pytest -n auto -m "$marks" \
+          python scripts/bench-tests measure "$RUNNER_TEMP/bench.json" -- pytest -n auto -m "$marks" \
             -W "error::DeprecationWarning:pyrite" \
             -W "error::DeprecationWarning:tests" \
             --disable-warnings \
