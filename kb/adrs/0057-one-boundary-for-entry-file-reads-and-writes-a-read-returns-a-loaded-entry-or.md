@@ -17,10 +17,10 @@ date: "2026-12-22"
 
 ## Status note
 
-Accepted by the maintainer 2026-12-22, with option (a) ("The question decided"). #2628 round 10 implements the (a) rule for `kb meta`; the rest of the boundary is still to build.
+Accepted by the maintainer 2026-12-22, with option (a) ("The question decided"). #2628 round 10 (head `601828bd`) applies the (a) rule inside `KBRepository.ids_file_may_hold` for `kb meta`, and deletes `provable_frontmatter_ids`; the boundary itself (`Unreadable`, the slices below) is still to build.
 
 Proposed 2026-12-22 at the maintainer's request, after the Andon on #2628
-(issue #2682). Nothing here is built. It amends no accepted ADR; it changes
+(issue #2682). Nothing here was built when it was proposed. It amends no accepted ADR; it changes
 how ADR-0042 decision 8a and ADR-0055 §3.2 are enforced, not what they say.
 Figures are measured on dev `97c0b75f` and on #2628's head `c9cdbba7`.
 
@@ -174,8 +174,9 @@ files below are protected (`tests/pins_surface.py`, `tests/wide_surface.py`):
 - `THE_WRITE_FUNCTION` in `test_entry_file_writers_are_one_function.py`
   becomes the boundary. `NOT_AN_ENTRY_FILE` stays until the import rule
   covers it.
-- The raw id scan stops deciding anything. `ids_file_may_hold` and
-  `provable_frontmatter_ids` (from #2628) are replaced by `Unreadable`.
+- The raw id scan stops deciding anything. `ids_file_may_hold` (from
+  #2628) is replaced by `Unreadable`. (`provable_frontmatter_ids` was
+  already deleted by #2628 round 10, under option (a).)
 
 `test_kb_reads_are_one_function.py` stays. It pins network reach
 (ADR-0052), a different property. Its `DECIDED_INSIDE` rows shrink as
@@ -211,7 +212,7 @@ That is each slice's acceptance. Public error shapes do not change.
   changed behaviour.
 - *Plugins.* Plugin loaders run inside the boundary (ADR-0045), and
   `ctx.kb_service` writes keep their contract (ADR-0042 decision 12).
-- *#2628* lands as it is. Slice 3 moves it.
+- *#2628* lands with round 10's (a) rule and nothing more of the boundary. Slice 3 moves it.
 
 **Builds on:** ADR-0038 (identity), ADR-0042 (8a, decisions 10 and 12),
 ADR-0052 (reads inside the root), ADR-0054 (ratchets only shrink),
@@ -226,7 +227,7 @@ decided by the maintainer on 2026-12-22.** Markdown and collections follow one
 rule. A single broken entry file blocks `kb meta move` across the KB until
 someone fixes it, and the report names the file.
 
-The rejected option (b) would have kept #2628's `provable_frontmatter_ids`,
+The rejected option (b) would have kept #2628's round 9 `provable_frontmatter_ids`,
 which proved an id when each run of lines parsed on its own. That was a second
 rule reviewers had to keep proving, and the round 9 read broke it with a quote
 that one line opened and a later line closed.
