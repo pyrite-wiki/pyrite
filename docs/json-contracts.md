@@ -2987,14 +2987,17 @@ answer, with `--dry-run` or not:
   `shared_by_case`, `undetermined_id`, `ledger_unreadable` or `unreadable`
   (`field` is absent for a whole entry; an `unreadable` row has no `id`). A
   file that does not load is skipped as `unreadable` and left as it is, but
-  its id (stated, or the one Pyrite derives) still counts: the entry whose
-  ledger it shares by letter case is `shared_by_case`. While a file's id
-  cannot be determined (it cannot be opened, or its frontmatter does not
-  parse and shows no `id:`), it could share any ledger, so nothing is
-  converted: each entry that would have been is `undetermined_id`, its
-  `message` naming the file to fix. A `__collection.yaml` counts the same way,
-  and so does a folder that cannot be listed. A file with no frontmatter holds
-  no id and holds nothing back. `kept`: what `move` leaves in place by design, with
+  its id still counts: the entry whose ledger it shares by letter case is
+  `shared_by_case`. If its YAML parses, that is the id it states, or the one
+  Pyrite derives. If it does not, only an id it provably states counts, never
+  a derived one: everything up to its `id:` line parses, and what is below can
+  state no other id. Otherwise the file's id cannot be determined, as when it
+  cannot be opened: it could share any ledger, so nothing is converted, and
+  each entry that would have been is `undetermined_id`, its `message` naming
+  the file to fix. A `__collection.yaml` counts the same way, except that one
+  that does not parse never has a determined id, even with an `id:` line; so
+  does a folder that cannot be listed. A file with no frontmatter holds no id
+  and holds nothing back. `kept`: what `move` leaves in place by design, with
   `reason` `timestamp` (`created_at`, `updated_at`), `explicit_null` (a
   value the file writes as null is the file's own statement and is never
   moved) or `empty_list` (a list field with no items: a list is recorded one

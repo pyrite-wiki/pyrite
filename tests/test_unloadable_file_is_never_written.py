@@ -817,7 +817,13 @@ _HOLDS_X = {
     "not-utf-8": (REL, b"---\ntype: task\nid: x\ntitle: caf\xe9\n---\n"),
     # a collection is an entry too: live in the index, never converted here
     "collection-states-it": ("c/__collection.yaml", "id: x\ntitle: C\n"),
-    "broken-collection": ("c/__collection.yaml", "id: x\ntitle: [a\n"),
+    # what is around the `id:` line reads, and states no other id
+    "broken-below-nested-values": (
+        REL,
+        "---\ntags:\n- a\nid: x  # note\nsub:\n  id: y\nsummary: >-\n  id: z\n# c\ntitle: [a\n---\n",
+    ),
+    "quoted-id": (REL, "---\nid: 'x'\ntitle: [a\n---\n"),
+    "escaped-id": (REL, '---\nid: "\\x78"\ntitle: [a\n---\n'),
 }
 
 
@@ -867,7 +873,7 @@ def test_no_ledger_is_written_that_a_skipped_files_id_shares(make_world, case, m
 def test_a_collection_that_derives_the_id_from_its_folder_counts(make_world, method):
     world = _ledger_world(make_world, method, "Collection-C")
     root = world.kb_path("sw")
-    _put(root, "c/__collection.yaml", "title: [a\n")  # broken, and states no id
+    _put(root, "c/__collection.yaml", "title: C\n")  # parses, and states no id
     before = _snapshot(root)
 
     code, data = _meta(world, method)
@@ -877,8 +883,32 @@ def test_a_collection_that_derives_the_id_from_its_folder_counts(make_world, met
     assert _changed(before, _snapshot(root)) == {"ok.md", ".kb/meta/ok.jsonl"}
 
 
+#: Ways YAML states an `id` that a scan for `id:` lines does not see. They are
+#: samples of an open set: the rule must not know them (#2682).
+_STATES_ID_ANOTHER_WAY = {
+    "explicit-key": "? id\n: x\n",
+    "escaped-key": '"i\\x64": x\n',
+    "block-scalar-key": "? >-\n  id\n: x\n",
+    "alias-key": "a: &k id\n*k : x\n",
+}
+
 #: A file whose id nothing says: it may be any entry's, by letter case.
 _NO_ID = {
+    # `id: other` is there to read, and is not the only id the text states
+    **{
+        f"plain-then-{form}": f"---\ntype: task\nid: other\n{text}title: [a\n---\n"
+        for form, text in _STATES_ID_ANOTHER_WAY.items()
+    },
+    **{
+        f"{form}-below-a-key": f"---\nid: other\ntype: task\n{text}title: [a\n---\n"
+        for form, text in _STATES_ID_ANOTHER_WAY.items()
+    },
+    "plain-then-merge-key": "---\nid: other\nb: &b {id: x}\n<<: *b\ntitle: [a\n---\n",
+    "plain-then-indented": "---\nid: other\ntype: task\n id: x\ntitle: [a\n---\n",
+    # an `id:` line that is, or may be, the inside of another value
+    "inside-a-string": '---\ntype: task\ntitle: "a\nid: other\nb"\ntags: [a\n---\n',
+    "after-an-open-list": "---\ntype: task\ntitle: [a\nid: other\n---\n",
+    "id-does-not-parse": "---\ntype: task\nid: x: y\ntitle: T\n---\n",
     "title-gives-none": "---\ntype: task\ntitle: [a, b]\n---\n",
     "one-id-line-unreadable": '---\ntype: task\nid: other\nid: "x\ntitle: T\n---\n',
     "broken-yaml": "---\ntype: task\ntitle: [a\n---\n",
@@ -889,8 +919,11 @@ _NO_ID = {
 }
 
 
-#: The same for a collection: it states an id, so its folder's name says nothing.
+#: The same for a collection: one that does not parse, or whose id is no scalar.
 _NO_COLLECTION_ID = {
+    **{form: f"{text}title: [a\n" for form, text in _STATES_ID_ANOTHER_WAY.items()},
+    "plain-id": "id: x\ntitle: [a\n",
+    "broken-no-id": "title: [a\n",
     "open-quote": 'id: "x\ntitle: C\n',
     "quoted-key": '"id": x\ntitle: [a\n',
     "flow-mapping": "{id: x, title: C\n",

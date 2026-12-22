@@ -39,6 +39,7 @@ from ..models.core_types import (
     entry_from_frontmatter,
     explicit_entry_id,
     id_text,
+    provable_frontmatter_ids,
     raw_frontmatter_ids,
     raw_yaml_ids,
     read_entry_id,
@@ -310,16 +311,6 @@ def _is_regular_file(path: Path) -> bool:
         return stat.S_ISREG(path.stat().st_mode)
     except OSError:
         return False
-
-
-#: A line that states a top-level ``id``, in any spelling of the key
-#: (``KBRepository.ids_file_may_hold``).
-_ID_KEY_LINE = re.compile(r"""^(?:\{[ \t]*)?["']?id["']?[ \t]*:.*$""", re.MULTILINE)
-
-#: An ``id`` key, or a merge key that may bring one, anywhere in a text: a
-#: collection that does not parse and matches this states an id no scan can
-#: read, so its folder's name is not its id (``ids_file_may_hold``).
-_ANY_ID_KEY = re.compile(r"""(?<![\w-])["']?id["']?[ \t]*:|<<[ \t]*:""")
 
 
 def _text_of(raw: bytes) -> str:
@@ -1131,11 +1122,11 @@ class KBRepository:
         cannot be determined, so it may be any id.
 
         ``raw``: the bytes the caller read inside the KB; None when they could
-        not be read. The id is ``read_id``'s, stated or derived by the file's
-        type; when the frontmatter does not parse, each ``id:`` line it states
-        (#777). A file that states none then has no id anyone can derive: its
-        title is in the part that does not parse. A collection's comes from
-        its folder's name, which is always there to read.
+        not be read. For text that parses, the id is ``read_id``'s, stated or
+        derived by the file's type. Text that does not parse has no id but one
+        it provably states (#2682): a derived id (a title's, a folder's name)
+        is a guess about the part nobody can read. A collection that does not
+        parse is always None; a markdown file is ``provable_frontmatter_ids``.
         """
         if raw is None:
             return None
@@ -1145,29 +1136,22 @@ class KBRepository:
         except UnicodeDecodeError:
             text = raw.decode("utf-8", errors="replace")
         else:
-            split = split_frontmatter(text)
-            block = text if is_collection else getattr(split, "text", "")
+            block = text if is_collection else getattr(split_frontmatter(text), "text", "")
             try:
                 fm = load_yaml(block)
             except (FrontmatterError, YamlLimitError, RecursionError, ValueError, TypeError):
-                fm = None  # does not parse: its lines are read below
-            if isinstance(fm, dict) and isinstance(fm.get("id"), (list, dict)):
-                return None  # no id at all: the fix will state another
-            found = id_text(self.read_id(file_path, text)[0])
-            if found is not None:
-                return (found,)
-        if not is_collection and isinstance(split_frontmatter(text), NoFrontmatter):
-            return ()
-        if any(not raw_yaml_ids(line) for line in _ID_KEY_LINE.findall(text)):
-            return None  # an id is stated that cannot be read (`id: "x`)
+                pass  # does not parse: only what it provably states counts, below
+            else:
+                if isinstance(fm.get("id"), (list, dict)):
+                    return None  # no id at all: the fix will state another
+                found = id_text(self.read_id(file_path, text)[0])
+                if found is not None:
+                    return (found,)
         if is_collection:
-            stated = raw_yaml_ids(text)
-            if stated:
-                return stated
-            if _ANY_ID_KEY.search(text):
-                return None  # an id is stated in a form no scan reads (indented, flow, merge)
-            return (self._collection_of(file_path, "").id,)
-        return raw_frontmatter_ids(text) or None
+            return None
+        if isinstance(split_frontmatter(text), NoFrontmatter):
+            return ()
+        return provable_frontmatter_ids(text)
 
     def diagnose_unreadable(
         self,
