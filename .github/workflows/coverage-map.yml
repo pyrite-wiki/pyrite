@@ -1,0 +1,159 @@
+name: Coverage map
+
+# Records which functions each test runs, for scripts/test-affected (#2695), and
+# publishes it as the artifact `coverage-map`. Developers' machines download the
+# newest one made on dev; how it is made and read: scripts/coverage_map.py.
+#
+# Its own workflow, not a leg of ci.yml's `test`: a fault in the recorder must
+# not redden a gate, and here the pins can be recorded too. Nothing waits for it.
+# A red run means the last map stays in use, and test-affected says so once that
+# one is 100 commits old.
+#
+# It runs with the suite's caches off (PYRITE_TEST_CACHES=0, tests/_caches.py).
+# A cached object hides what building it ran; and this is then the regular run
+# that would show a test passing only because of a cache.
+on:
+  push:
+    branches: [dev]
+    paths:
+      - "pyrite/**"
+      - "extensions/**"
+      - "tests/**"
+      - "scripts/coverage_map.py"
+      - "pyproject.toml"
+      - "uv.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time; of the pushes that arrive meanwhile only the last one waits.
+concurrency:
+  group: coverage-map-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # CPU-only torch, as in ci.yml (#2420).
+      UV_TORCH_BACKEND: cpu
+      HF_HUB_OFFLINE: "1"
+      PYRITE_TEST_CACHES: "0"
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pyrite_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
+          cache-dependency-glob: |
+            pyproject.toml
+            uv.lock
+      - name: Install dependencies
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all,postgres]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then
+              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
+            fi
+          done
+      - name: Create the pgvector extension
+        env:
+          PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
+        run: |
+          python -c "import os, psycopg2; conn = psycopg2.connect(os.environ['PYRITE_TEST_PG_URL']); conn.autocommit = True; cur = conn.cursor(); cur.execute('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public'); conn.close()"
+      - name: Let the processes that tests start record themselves
+        run: python scripts/coverage_map.py install-child-hook
+      - name: Run the suite and record it
+        # What ci.yml's `test` and `pins` jobs run between them.
+        env:
+          PYRITE_TEST_PG_URL: postgresql://postgres:postgres@localhost:5432/pyrite_test
+          PYRITE_COVERAGE_MAP: ${{ runner.temp }}/coverage-record
+          SHARD: ${{ matrix.shard }}
+        run: |
+          gunzip -c .test_durations.gz > .test_durations
+          python -m pytest -p scripts.coverage_map -n auto \
+            -m "not slow and not e2e and not experimental" --disable-warnings \
+            --splits 4 --group "$SHARD" --splitting-algorithm least_duration \
+            --durations-path .test_durations
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-record-${{ matrix.shard }}
+          path: ${{ runner.temp }}/coverage-record/record-*.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    # Only when every shard passed: a map short of one would look complete.
+    needs: record
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash  # with pipefail
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-record-*
+          path: coverage-record
+      # Which test files have caught failures in CI, and in how many runs. The
+      # history is kept in a cache and extended by the runs since. Without it the
+      # map still serves, in a less useful order.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ci-failure-history
+          key: ci-failure-history-${{ github.run_id }}
+          restore-keys: ci-failure-history-
+      - name: Read CI's failures since the last map
+        id: history
+        continue-on-error: true
+        run: |
+          history=(python scripts/ci_failure_history.py --repo "$GITHUB_REPOSITORY" --cache ci-failure-history)
+          timeout 600 "${history[@]}" --days 14 fetch
+          "${history[@]}" --out failures.json files
+          "${history[@]}" --top 25 table >> "$GITHUB_STEP_SUMMARY"
+      - name: Merge the records into one map
+        env:
+          HISTORY: ${{ steps.history.outcome }}
+        run: |
+          failures=()
+          if [ "$HISTORY" = success ]; then failures=(--failures failures.json); fi
+          python scripts/coverage_map.py merge coverage-map.json.gz coverage-record \
+            --commit "$GITHUB_SHA" "${failures[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-map
+          path: coverage-map.json.gz
+          if-no-files-found: error
+          retention-days: 30
