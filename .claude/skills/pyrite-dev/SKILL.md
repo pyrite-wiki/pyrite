@@ -195,6 +195,9 @@ plus the pins layer before pushing — the draft PR's CI and the merge queue run
 the full suite (or opt in locally with `--affected` or `--full` /
 `PYRITE_PUSH_FULL=1`; how the hooks, the heavy-run lock and a verified commit
 work: CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tests)).
+After changing what a read returns, fetch `origin/dev` and `git grep` its
+tests for readers of the changed field: pins added on `dev` after your base
+are not in your tree, and the merge queue finds them otherwise.
 
 | Claim | Run | Look for |
 |---|---|---|
