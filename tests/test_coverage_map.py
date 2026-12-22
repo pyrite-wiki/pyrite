@@ -80,6 +80,16 @@ class TestTheFile:
         with pytest.raises(ValueError):
             coverage_map.loads(raw)
 
+    def test_a_flipped_byte_never_raises_anything_else(self):
+        good = _map({f"t{n}": (n, [f"pyrite/a.py:f{n}"]) for n in range(20)})
+        for place in range(len(good)):
+            broken = bytearray(good)
+            broken[place] ^= 0xFF
+            try:
+                coverage_map.loads(bytes(broken))
+            except ValueError:
+                pass
+
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="sys.monitoring is 3.12+")
 def test_recording_credits_each_test_with_what_it_ran(tmp_path):
@@ -132,6 +142,8 @@ def test_recording_credits_each_test_with_what_it_ran(tmp_path):
         **os.environ,
         "PYTHONPATH": os.pathsep.join([str(tmp_path), str(scripts), str(hook)]),
         "PYRITE_COVERAGE_MAP": str(tmp_path / "out"),
+        # As in a recorded run of this very test: the hook starts in this child too.
+        "PYRITE_COVERAGE_MAP_CHILD": str(tmp_path / "outer"),
     }
     env.pop("PYTEST_ADDOPTS", None)
     command = [sys.executable, "-m", "pytest", "-q", "-p", "scripts.coverage_map", "-p"]
@@ -288,6 +300,49 @@ class TestSelection:
         assert out.returncode == 0, out.stdout + out.stderr
         assert "2 passed" in out.stdout, out.stdout  # [1] chosen, [3] unknown, test_other not
 
+    def test_a_test_file_that_came_with_dev_after_the_map_runs(self, repo):
+        root, run = repo
+        new = "from pyrite.a import f\n\ndef test_new():\n    assert f() == 1\n"
+        _write(root, {"tests/test_new.py": new})
+        _git(root, "add", ".")
+        _git(root, "commit", "-qm", "came with dev")
+        _git(root, "branch", "-f", "dev", "HEAD")
+        _edit(root, "return 1", "return 1 + 0")
+        out = run("--run", "-n", "1", "--", "-p", "no:cacheprovider")
+        assert "3 passed" in out.stdout, out.stdout
+        assert "what is new in 1 file" in out.stderr
+        listed = run("--list").stdout.split()
+        assert "tests/test_new.py::*" in listed and "tests/test_new.py" not in listed
+
+    def test_a_recorded_test_that_has_gone_is_not_the_one_chosen(self, repo):
+        root, run = repo
+        _edit(root, "def test_g()", "def test_renamed()", "tests/test_g.py")
+        _git(root, "commit", "-qam", "renamed on dev")
+        _git(root, "branch", "-f", "dev", "HEAD")
+        _edit(root, "return 2", "return 3")
+        out = run("--run", "-n", "1", "--", "-p", "no:cacheprovider")
+        assert out.returncode == 1 and "test_renamed" in out.stdout, out.stdout
+        assert "every recorded test of pyrite/a.py:g is gone" in out.stderr
+
+    def test_a_new_file_reaches_what_imports_it_or_says_nothing_does(self, repo):
+        root, run = repo
+        _write(root, {"pyrite/new.py": "def h():\n    return 1\n", "pyrite/sql/up.sql": "x"})
+        said = run("--run", "--dry-run").stderr
+        assert "no test imports or names pyrite/new.py" in said
+        assert "no test imports or names pyrite/sql/up.sql" in said
+        _edit(root, "LIMIT = 1", "from pyrite.new import h\nLIMIT = 1")
+        out = run("--list")
+        assert "tests/test_g.py::test_g" in out.stdout.split()
+
+    def test_a_test_the_map_could_not_see_into_is_counted(self, repo):
+        root, run = repo
+        raw = json.loads(gzip.decompress(run.stored.read_bytes()))
+        raw["tests"]["tests/test_f.py::test_other"][2] = 1
+        run.stored.write_bytes(gzip.compress(json.dumps(raw).encode()))
+        _edit(root, "return 2", "return 2 + 0")
+        said = run("--run", "--dry-run").stderr
+        assert "1 test whose processes the map could not record" in said
+
     def test_one_line_says_what_ran_and_what_is_left(self, repo):
         root, run = repo
         _edit(root, "return 1", "return 1 + 0")
@@ -332,6 +387,8 @@ class TestSelection:
         assert out.returncode == 0
         assert "no recorded test runs pyrite/a.py:g" in out.stderr
         assert "nothing to run" in out.stderr
+        ahead = run("--preflight")
+        assert ahead.returncode == 0 and "skip: nothing to run" in ahead.stdout
 
     def test_a_conftest_change_keeps_core_and_pins_and_says_to_widen(self, repo):
         root, run = repo

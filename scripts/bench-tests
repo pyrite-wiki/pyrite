@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""How long the suite takes, in wall and CPU time, the same way every time (#2695).
+
+    scripts/bench-tests run before.json                # CI's shard 1 of 3, twice
+    scripts/bench-tests run after.json --checkout ../pyrite-wt/my-branch
+    scripts/bench-tests compare before.json after.json
+
+``run`` runs the tests of CI's `test` job, split as CI splits them, and appends
+each run's wall time, CPU time and test counts to the file. CPU is the user and
+system time of pytest and every process it started, so it hardly moves when the
+machine is busy; wall time does, which is why both are kept. A run holds the
+heavy-run lock (scripts/heavy_lock.py), so two benchmarks never overlap.
+
+``compare`` prints medians and ranges, and exits 1 when the two sides did not
+pass the same number of tests: a suite that runs less is not a faster suite.
+
+``measure OUT -- COMMAND`` records any one command, which is how a CI job reports
+its own CPU time. It exits with the command's status.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import os
+import re
+import resource
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MARKS = "not slow and not e2e and not experimental and not pins"
+_COUNT = re.compile(r"(\d+) (passed|failed|errors?|skipped)")
+
+
+def measure(command: list[str], cwd: Path, echo: bool) -> dict:
+    """Run ``command``; its wall and CPU seconds, exit status and pytest's counts."""
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    start = time.monotonic()
+    last = ""
+    with subprocess.Popen(
+        command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            if echo:
+                print(line, end="", flush=True)
+            if _COUNT.search(line) and " in " in line:
+                last = line
+    wall = time.monotonic() - start
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    counts = {
+        kind.rstrip("s") if kind == "errors" else kind: int(n) for n, kind in _COUNT.findall(last)
+    }
+    return {
+        "wall": round(wall, 1),
+        "cpu": round(after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, 1),
+        "status": process.returncode,
+        "counts": counts,
+    }
+
+
+def append(out: Path, record: dict) -> None:
+    runs = json.loads(out.read_text()) if out.exists() else []
+    out.write_text(json.dumps([*runs, record], indent=1) + "\n")
+
+
+def shard_command(checkout: Path, shard: int, workers: str, durations: str) -> list[str]:
+    python = checkout / ".venv/bin/python"
+    split = ["--splits", "3", "--group", str(shard), "--splitting-algorithm", "least_duration"]
+    return [
+        *(str(python if python.exists() else sys.executable), "-m", "pytest"),
+        *("-n", workers, "-q", "--disable-warnings", "-p", "no:cacheprovider", "-m", MARKS),
+        *split,
+        *("--durations-path", durations),
+    ]
+
+
+def run(args: argparse.Namespace) -> int:
+    checkout = args.checkout.resolve()
+    lock = [sys.executable, str(ROOT / "scripts/heavy_lock.py"), "--"]
+    if os.environ.get("PYRITE_BENCH_LOCKED") != "1":
+        env = {**os.environ, "PYRITE_BENCH_LOCKED": "1"}
+        return subprocess.call([*lock, sys.executable, *sys.argv], env=env)
+    status = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        durations = Path(tmp) / "durations.json"
+        # One file for both sides: a rebalanced split would compare different tests.
+        durations.write_bytes(gzip.decompress((ROOT / ".test_durations.gz").read_bytes()))
+        for number in range(1, args.runs + 1):
+            command = shard_command(checkout, args.shard, args.workers, str(durations))
+            record = measure(command, checkout, args.verbose)
+            append(args.out, {"shard": args.shard, "workers": args.workers, **record})
+            print(f"run {number}/{args.runs}: {_line(record)}", flush=True)
+            status = status or record["status"]
+    return status
+
+
+def _line(record: dict) -> str:
+    counts = ", ".join(f"{n} {kind}" for kind, n in record["counts"].items())
+    return f"wall {record['wall']:.0f} s, CPU {record['cpu']:.0f} s, {counts or 'no tests'}"
+
+
+def compare(before: list[dict], after: list[dict]) -> tuple[str, bool]:
+    """A markdown table, and whether both sides passed the same tests."""
+    rows = ["| | before | after | speedup |", "|---|--:|--:|--:|"]
+    for key, name in (("wall", "wall s"), ("cpu", "CPU s")):
+        cells, medians = [], []
+        for side in (before, after):
+            values = [r[key] for r in side]
+            medians.append(statistics.median(values))
+            cells.append(
+                f"{medians[-1]:.0f} ({min(values):.0f}-{max(values):.0f}, n={len(values)})"
+            )
+        rows.append(f"| {name} | {cells[0]} | {cells[1]} | {medians[0] / medians[1]:.2f}x |")
+    passed = [{r["counts"].get("passed", 0) for r in side} for side in (before, after)]
+    clean = all(r["status"] == 0 for r in [*before, *after])
+    rows.append(f"| passed | {_set(passed[0])} | {_set(passed[1])} | |")
+    return "\n".join(rows), clean and len(passed[0] | passed[1]) == 1
+
+
+def _set(values: set[int]) -> str:
+    return ", ".join(map(str, sorted(values)))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    p = commands.add_parser("run")
+    p.add_argument("out", type=Path)
+    p.add_argument(
+        "--checkout", type=Path, default=ROOT, help="the tree to time (default: this one)"
+    )
+    p.add_argument("--shard", type=int, choices=(1, 2, 3), default=1)
+    p.add_argument("--runs", type=int, default=2)
+    p.add_argument("-n", dest="workers", default="4", help="xdist workers (default 4, as CI has)")
+    p.add_argument("--verbose", action="store_true", help="show pytest's output")
+    p = commands.add_parser("compare")
+    p.add_argument("before", type=Path)
+    p.add_argument("after", type=Path)
+    p = commands.add_parser("measure")
+    p.add_argument("out", type=Path)
+    p.add_argument("rest", nargs=argparse.REMAINDER, metavar="-- COMMAND")
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        return run(args)
+    if args.command == "compare":
+        table, same = compare(*(json.loads(p.read_text()) for p in (args.before, args.after)))
+        print(table)
+        if not same:
+            print(
+                "\nbench-tests: the two sides did not pass the same tests; no speedup to claim",
+                file=sys.stderr,
+            )
+        return 0 if same else 1
+    command = args.rest[1:] if args.rest[:1] == ["--"] else args.rest
+    if not command:
+        parser.error("measure needs a command after --")
+    record = measure(command, Path.cwd(), echo=True)
+    append(args.out, record)
+    print(f"bench-tests: {_line(record)}")
+    return record["status"]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

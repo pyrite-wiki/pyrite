@@ -419,8 +419,9 @@ left to CI, and a second line when you should widen:
 
 | What changed | Why the map is not enough | Run |
 |---|---|---|
-| anything outside a function body: a constant, a class attribute, a decorator, a default value, a removed import | it acts at import, which belongs to no test | `--pins --affected`, or push and let the draft PR's CI answer |
-| a function no recorded test runs | nothing covers it | write its test first |
+| anything outside a function body: a constant, a class attribute, a decorator, a default value, a removed import, the order of definitions, a new name the code already used | it acts at import, which belongs to no test | `--pins --affected`, or push and let the draft PR's CI answer |
+| a function no recorded test runs | nothing covers it, or only a slow, end-to-end or experimental test, which the map leaves out | write its test first, or run the one you know of |
+| a new module or data file that no test imports or names | something finds it at run time (a migration, a template) | `--pins --affected` |
 | `conftest.py`, `pyproject.toml`, `tests/**/fixtures/` | every test depends on it | the reduced set below runs by itself; `--full` for the rest |
 | the map's own code | its answer cannot be trusted | `--pins --affected` |
 

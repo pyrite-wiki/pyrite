@@ -53,6 +53,7 @@ import subprocess
 import sys
 import time
 import zipfile
+import zlib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,6 +62,7 @@ VERSION = 1
 DIR_ENV = "PYRITE_COVERAGE_MAP"
 CHILD_ENV = "PYRITE_COVERAGE_MAP_CHILD"
 _ROOT = str(Path(__file__).resolve().parent.parent) + os.sep
+_TOOL_NAME = "pyrite-coverage-map"
 _TOOL_ID = 4  # not the ids sys.monitoring reserves for debuggers, coverage or profilers
 
 
@@ -117,7 +119,7 @@ def loads(raw: bytes) -> CoverageMap:
                 name = functions[index]
                 result.by_function.setdefault(name, set()).update(nodes)
                 result.by_file.setdefault(name.partition(":")[0], set()).update(nodes)
-    except (OSError, EOFError, LookupError, TypeError, AttributeError) as exc:
+    except (OSError, EOFError, zlib.error, LookupError, TypeError, AttributeError) as exc:
         raise ValueError(f"not a coverage map: {type(exc).__name__}: {exc}") from exc
     if not result.seconds:
         raise ValueError("not a coverage map: it holds no test")
@@ -299,7 +301,10 @@ def _monitor(note) -> None:
             note(name)
         return monitoring.DISABLE
 
-    monitoring.use_tool_id(_TOOL_ID, "pyrite-coverage-map")
+    if monitoring.get_tool(_TOOL_ID) == _TOOL_NAME:
+        # A test that records: `start_child` was here first, for the outer run.
+        monitoring.free_tool_id(_TOOL_ID)
+    monitoring.use_tool_id(_TOOL_ID, _TOOL_NAME)
     monitoring.register_callback(_TOOL_ID, monitoring.events.PY_START, started)
     monitoring.set_events(_TOOL_ID, monitoring.events.PY_START)
     # Off before the interpreter clears this module's names at exit.

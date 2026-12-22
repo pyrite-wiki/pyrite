@@ -190,8 +190,8 @@ reaches, one line on what is left to CI, and a line when to widen. The pre-push
 hook adds core and pins (guards + ratchet tests), as `--pins` does; then push
 to your draft PR and read its CI. For wide public-surface, storage, or
 cross-cutting changes (where a renamed flag or interface edit can trip tests
-across many files outside the bounded set), run `scripts/test-affected --run`
-plus the pins layer before pushing — the draft PR's CI and the merge queue run
+across many files outside the bounded set), run `scripts/test-affected --run --pins`
+before pushing — the draft PR's CI and the merge queue run
 the full suite (or opt in locally with `--affected` or `--full` /
 `PYRITE_PUSH_FULL=1`; how the hooks, the heavy-run lock and a verified commit
 work: CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tests)).

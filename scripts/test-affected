@@ -724,6 +724,8 @@ class Mapped:
     seconds: float  # of the ids in ``run``
     functions: int  # changed functions a recorded test runs
     reached: int  # tests that reach the change and are not in ``run``
+    newer: list[str]  # affected test files that changed since the map: what it lacks runs
+    blind: int  # affected tests that start a process the map could not see into
     widen: list[str]  # why this selection is not enough on its own
 
 
@@ -1109,39 +1111,75 @@ def select_by_map(
     ``base`` and ``tip`` are the two sides of the change (None: the working tree).
     """
     root = graph.root
+
+    def known(name: str) -> bool:
+        found_in = subprocess.run(
+            ["git", "grep", "-qwF", "-e", name, base, "--", "pyrite", "extensions/*/src"],
+            cwd=root,
+            capture_output=True,
+        )
+        return found_in.returncode != 1  # an error is not a "no"
+
+    before = {rel: _source_at(root, base, rel) for rel in changed if coverage_map.is_product(rel)}
     changes = {
-        rel: change_reach.compare(_source_at(root, base, rel), _source_at(root, tip, rel))
-        for rel in changed
-        if coverage_map.is_product(rel)
+        rel: change_reach.compare(old, _source_at(root, tip, rel), known)
+        for rel, old in before.items()
     }
     reach = change_reach.reach(changes, found.by_function, found.by_file)
     groups = dict(reach.groups)
     tests_of: dict[str, set[str]] = {}
     for node in found.seconds:
         tests_of.setdefault(node.partition("::")[0], set()).add(node)
-    # The map records functions. A script or a data file reaches the tests that
-    # name it, and what runs the modules that name it.
+    # The map records functions of files it has seen. A new module reaches the
+    # tests that import it; a script or a data file the tests that name it, and
+    # what runs the modules that name it.
+    unseen: list[str] = []
     for rel in changed:
-        if coverage_map.is_product(rel) or not rel.startswith(
-            ("scripts/", "pyrite/", "extensions/")
-        ):
-            continue
-        if graph.in_test_root(rel):
-            continue
         reached: set[str] = set()
-        for hit in _referencing_files(graph, rel)[0]:
-            reached |= tests_of.get(hit, set()) or found.by_file.get(hit, set())
+        if before.get(rel) is not None or graph.in_test_root(rel):
+            continue
+        if rel in before:
+            if rel not in graph.files:
+                continue  # added and deleted again
+            importers = _tests_reaching(graph, graph.files[rel].names)
+            for hit in importers:
+                reached |= tests_of.get(hit, set())
+            by_name = bool(importers)
+        elif rel.startswith(("scripts/", "pyrite/", "extensions/")):
+            hits = _referencing_files(graph, rel)[0]
+            for hit in hits:
+                reached |= tests_of.get(hit, set()) or found.by_file.get(hit, set())
+            by_name = any(graph.files[hit].is_test for hit in hits)
+        else:
+            continue
         if reached:
             groups[rel] = reached
+        elif not by_name:
+            unseen.append(rel)
     whole = set(selection.files)
     if wide:
         add_wide(root, selection)
         whole = set(selection.files)
-    # What will not exist in this tree cannot run; what runs whole needs no choosing.
-    groups = {
-        key: {t for t in tests if t.partition("::")[0] in graph.files}
-        for key, tests in groups.items()
-    }
+    # What the map says of a test file that changed after it was made is old. A
+    # test that has gone cannot run, and must not be the one chosen for a function;
+    # one the map has never seen runs (scripts/selected_tests.py), if the branch's
+    # change can affect its file.
+    since = set(
+        _git(root, "diff", "--name-only", found.commit, *([tip] if tip else [])).splitlines()
+    )
+
+    def exists(node: str) -> bool:
+        path, _, name = node.partition("::")
+        if path not in graph.files:
+            return False
+        name = name.partition("[")[0].rpartition("::")[2]
+        return path not in since or re.search(rf"\bdef {re.escape(name)}\b", graph.files[path].text)
+
+    gone = {t for tests in groups.values() for t in tests if not exists(t)}
+    groups = {key: tests - gone for key, tests in groups.items()}
+    newer = {
+        path for path in selection.affected_files if path in since and path in graph.files
+    } - whole
     everything = set().union(*groups.values())
     covered = {t for t in everything if t.partition("::")[0] in whole}
     chosen = change_reach.choose(
@@ -1155,18 +1193,25 @@ def select_by_map(
     always = [*selection.core, *selection.pins, *selection.guards]
     whole |= {item for item in always if "::" not in item}
     functions_always = tuple(item for item in always if "::" in item)
+    newer -= whole
     skip = [
         node
-        for path in {t.partition("::")[0] for t in chosen} - whole
-        for node in tests_of[path] - set(chosen)
+        for path in ({t.partition("::")[0] for t in chosen} | newer) - whole
+        for node in tests_of.get(path, set()) - set(chosen) - gone
         if not node.startswith(functions_always)
     ]
     widen = [f"{path} changed outside a function body" for path in reach.outside]
     widen += [f"no recorded test runs {name}" for name in reach.unmapped]
+    widen += [
+        f"every recorded test of {key} is gone"
+        for key, tests in groups.items()
+        if not tests and ":" in key
+    ]
+    widen += [f"no test imports or names {path}" for path in unseen]
     widen += [f"{path} decides what the map means" for path in sorted(_MAP_CODE & set(changed))]
     if selection.reduced:
         widen.append(selection.reduced)
-    chosen_files = {t.partition("::")[0] for t in chosen} | whole
+    chosen_files = {t.partition("::")[0] for t in chosen} | whole | newer
     selection.left_to_ci_files = [p for p in selection.left_to_ci_files if p not in chosen_files]
     selection.left_to_ci_tests = sum(
         len(_test_ids(root / p, p)) for p in selection.left_to_ci_files
@@ -1178,6 +1223,13 @@ def select_by_map(
         seconds=sum(found.seconds[t] for t in chosen),
         functions=sum(1 for key in reach.groups if ":" in key),
         reached=len(everything - covered - set(chosen)),
+        newer=sorted(newer),
+        blind=sum(
+            1
+            for t in found.blind - everything
+            if t.partition("::")[0] in selection.affected_files
+            and t.partition("::")[0] not in whole
+        ),
         widen=widen,
     )
 
@@ -1193,6 +1245,8 @@ def map_lines(selection: Selection, pins: bool) -> list[str]:
     left = [
         f"{count(mapped.reached, 'test')} that {'run' if mapped.reached != 1 else 'runs'} the changed code"
     ]
+    if mapped.blind:
+        left.append(f"{count(mapped.blind, 'test')} whose processes the map could not record")
     if selection.left_to_ci_files:
         left.append(f"{count(len(selection.left_to_ci_files), 'file')} that only import it")
     if not pins and selection.reduced is None:
@@ -1200,7 +1254,9 @@ def map_lines(selection: Selection, pins: bool) -> list[str]:
     lines = [
         f"map of {mapped.commit[:9]}: {count(len(mapped.run), 'test')} "
         f"(~{mapped.seconds:.0f} s) for {count(mapped.functions, 'changed function')} + "
-        f"{count(len(selection.files), 'test file')}; left to CI: {', '.join(left)}"
+        f"{count(len(selection.files), 'test file')}"
+        + (f" + what is new in {count(len(mapped.newer), 'file')}" if mapped.newer else "")
+        + f"; left to CI: {', '.join(left)}"
     ]
     if mapped.widen:
         more = f" (and {len(mapped.widen) - 3} more)" if len(mapped.widen) > 3 else ""
@@ -1243,6 +1299,7 @@ def pytest_args(selection: Selection, workers: int | str = DEFAULT_WORKERS) -> l
     if selection.mapped is not None:
         # Whole files here; scripts/selected_tests.py keeps to the chosen tests.
         whole_files |= {node.partition("::")[0] for node in selection.mapped.run}
+        whole_files |= set(selection.mapped.newer)
     node_ids = [
         item for item in all_extra if "::" in item and item.split("::")[0] not in whole_files
     ]
@@ -1257,8 +1314,11 @@ def selected_items(selection: Selection, args: list[str]) -> list[str]:
     always = [*selection.core, *selection.pins, *selection.guards]
     chosen -= {item for item in always if "::" not in item}
     inside = [item for item in always if item.partition("::")[0] in chosen]
-    items = [item for item in args[2:] if item not in chosen]
-    return [*items, *dict.fromkeys([*inside, *selection.mapped.run])]
+    newer = set(selection.mapped.newer) - chosen
+    items = [item for item in args[2:] if item not in chosen | newer]
+    # Not the file: only what the map lacks runs in it, so that is all a pass says.
+    new = [f"{path}::*" for path in sorted(newer)]
+    return [*items, *dict.fromkeys([*inside, *selection.mapped.run, *new])]
 
 
 @contextlib.contextmanager
@@ -1794,11 +1854,13 @@ def main(argv: list[str] | None = None) -> int:
     # What this run answers for, in a stamp and in --list: with the map, the
     # tests chosen in a file, never the file.
     items = selected_items(selection, args)
-    if opts.run and not items:
+    if (opts.run or opts.preflight) and not items:
         # No argument at all would mean the whole suite to pytest.
         for line in map_lines(selection, pins):
             print(f"test-affected: {line}", file=sys.stderr)
         print("test-affected: nothing to run", file=sys.stderr)
+        if opts.preflight:
+            print("preflight: skip: nothing to run")
         return 0
     if opts.run or opts.preflight:
         extra = [a for a in opts.pytest_extra if a != "--"]

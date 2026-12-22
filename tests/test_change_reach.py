@@ -65,6 +65,11 @@ def _changed(old, new, base=BASE):
         ("import os", "import os\nimport sys", set()),
         ("LIMIT = 3", "LIMIT = 3\n\ndef new():\n    return 1", set()),
         ("size = 1", "size = 1\n    def new(self):\n        return 1", set()),
+        (
+            "        return 1\n    return inner",
+            "        return 1\n    class H:\n        def go(self):\n            return 1\n    return inner",
+            {"outer"},
+        ),
     ],
 )
 def test_a_change_inside_a_function_names_only_that_function(old, new, functions):
@@ -91,10 +96,47 @@ def test_a_change_inside_a_function_names_only_that_function(old, new, functions
         ("    @property", "    def method(self):\n        return 0\n    @property"),
         ("def guarded():\n        return 1", "def guarded():\n        return 2"),
         ("class Bare:\n    size = 1\n    def method(self):\n        return self.size\n", ""),
+        # The same statements in another order: which route matches first, say.
+        (
+            "LIMIT = 3\n\ndef plain(x, y=1):\n    return x + y\n",
+            "def plain(x, y=1):\n    return x + y\n\nLIMIT = 3\n",
+        ),
+        ("import os\nfrom a import b\n", "from a import b\nimport os\n"),
+        # Additions that change what a name means, or that Python calls by itself.
+        ("LIMIT = 3", "LIMIT = 3\n\ndef b():\n    return 1"),
+        ("LIMIT = 3", "LIMIT = 3\n\ndef len(x):\n    return 1"),
+        ("LIMIT = 3", "LIMIT = 3\n\ndef __getattr__(name):\n    return 1"),
+        ("from a import b", "from a import b\nfrom c import b"),
+        ("from a import b", "from a import b\nfrom c import *"),
+        ("size = 1", "size = 1\n    def __len__(self):\n        return 0"),
     ],
 )
 def test_a_change_outside_function_bodies_is_said_to_be_one(old, new):
     assert _changed(old, new).outside
+
+
+def test_a_method_of_a_class_in_a_function_has_pythons_own_name():
+    source = (
+        "def outer():\n    class H:\n        def go(self):\n            return 1\n    return H\n"
+    )
+    scope: dict = {}
+    exec(source, scope)
+    changed = change_reach.compare(source, source.replace("return 1", "return 2"))
+    assert changed.functions == {scope["outer"]().go.__qualname__}
+    assert not changed.outside
+
+
+def test_a_decorated_functions_docstring_is_what_its_decorator_reads():
+    command = '@app.command()\ndef c():\n    """Help."""\n    return 1\n'
+    assert change_reach.compare(command, command.replace("Help", "More")).outside
+    plain = command.removeprefix("@app.command()\n")
+    assert not change_reach.compare(plain, plain.replace("Help", "More")).outside
+
+
+def test_a_new_name_the_rest_of_the_code_already_looks_for_is_outside():
+    new = BASE.replace("size = 1", "size = 1\n    def get_hook(self):\n        return 1")
+    assert not change_reach.compare(BASE, new, known=lambda name: False).outside
+    assert change_reach.compare(BASE, new, known=lambda name: name == "get_hook").outside
 
 
 def test_a_removed_function_reaches_its_tests_and_counts_as_outside():
