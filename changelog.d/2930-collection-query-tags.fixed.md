@@ -1,0 +1,1 @@
+- **Collection `entry_filter` tags no longer keep empty items (#2930).** A value such as `tags: "core,"` now gives the same tag list as the inline `tags:core` query instead of adding an empty tag.

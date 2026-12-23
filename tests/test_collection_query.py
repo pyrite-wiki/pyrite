@@ -155,6 +155,21 @@ class TestQueryFromDict:
         q = query_from_dict({"tags": "core,backend"})
         assert q.tags_any == ["core", "backend"]
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("a,,b", ["a", "b"]),
+            ("a, b", ["a", "b"]),
+            (" a ,b,", ["a", "b"]),
+            ("core,", ["core"]),
+            (",,", []),
+        ],
+    )
+    def test_tags_string_drops_empty_items_like_parse_query(self, raw, expected):
+        assert query_from_dict({"tags": raw}).tags_any == expected
+        assert parse_query(f"tags:{raw.replace(' ', '')}").tags_any == expected
+        assert parse_query(f"tags_all:{raw.replace(' ', '')}").tags_all == expected
+
     def test_tags_all(self):
         q = query_from_dict({"tags_all": ["core", "backend"]})
         assert q.tags_all == ["core", "backend"]
