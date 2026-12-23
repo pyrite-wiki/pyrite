@@ -228,6 +228,25 @@ class KBPresenceUnknownError(KBFilesUnreadableError):
     ``KBFilesUnreadableError``."""
 
 
+#: ADR-0055 3.2's ledger folder, as parts below a KB's root. Only
+#: ``storage.meta_append`` writes beneath it (``folder(..., ledger=True)``);
+#: every other write through ``KBFiles`` that resolves there is refused.
+_LEDGER_PARTS = (".kb", "meta")
+
+
+class KBLedgerDirWriteError(ValidationError):
+    """A write, move or removal through ``KBFiles`` that resolves under the
+    KB's ``.kb/meta/`` folder, from anything but the one ledger writer
+    (``storage.meta_append``); nothing was written. The message names no
+    path."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Refusing to write under the KB's .kb/meta/ folder: its ledgers are appended "
+            "only by Pyrite's one ledger writer; nothing was written"
+        )
+
+
 class KBFileIsLinkError(ValidationError):
     """A move of a KB file that is itself a symbolic link; nothing was
     written. The message names no path."""
@@ -787,6 +806,17 @@ class KBFiles:
             raise KBFileOutsideRootError()
         return parts
 
+    @staticmethod
+    def _refuse_ledger_dir(parts: tuple[str, ...]) -> None:
+        """Refuse ``parts`` (resolved, below the root) when they lie under
+        ``.kb/meta/``: the guard is on where a path leads, so any spelling of
+        it (``root / ".kb" / "meta"``, a joined string, a linked folder that
+        resolves there) is caught alike. Compared without letter case, so a
+        case-insensitive filesystem's ``.KB/Meta`` is caught too."""
+        if tuple(p.casefold() for p in parts[: len(_LEDGER_PARTS)]) == _LEDGER_PARTS:
+            logger.warning("Refusing a write under .kb/meta/: only the ledger writer writes there")
+            raise KBLedgerDirWriteError()
+
     def _rel_named(self, path: str | os.PathLike[str]) -> tuple[str, ...]:
         """Components of ``path`` as a name: its parent resolved, its last
         component kept (what unlink and move act on). The target it resolves
@@ -857,15 +887,22 @@ class KBFiles:
         named: bool = False,
         create: bool = False,
         on_create: OnCreate | None = None,
+        write: bool = False,
+        ledger: bool = False,
     ) -> Iterator[tuple[Folder, str]]:
         """``path``'s folder, opened beneath the root without following a
         link, and the file's name in it: the resolved file (a link inside
         written through), or with ``named`` the name itself (what a move or
         a removal acts on). ``create`` makes missing folders, beneath the
-        root."""
+        root. ``write`` (or ``create``): the caller writes, moves or removes
+        there, so a path under ``.kb/meta/`` is refused unless ``ledger``,
+        which only ``storage.meta_append`` passes (a test reads the source
+        for any other)."""
         parts = self._rel_named(path) if named else self._rel_resolved(path)
         if not parts:
             raise IsADirectoryError("the KB's folder itself is not a file")
+        if (write or create) and not ledger:
+            self._refuse_ledger_dir(parts)
         rel = parts[:-1]
         real = Path(self.real_root, *rel)
         if not _HAS_DIR_FD:
@@ -1014,6 +1051,7 @@ class KBFiles:
         itself made, as soon as it is made (before anything else can fail):
         never for one already there, or made by another writer meanwhile."""
         parts = self._rel_resolved(path)
+        self._refuse_ledger_dir(parts)
         if not _HAS_DIR_FD:
             self._make_levels(parts, on_create)
             return
@@ -1028,6 +1066,7 @@ class KBFiles:
         parts = self._rel_resolved(path)
         if not parts:
             raise IsADirectoryError("the KB's folder itself is not a file")
+        self._refuse_ledger_dir(parts)
         try:
             links = os.stat(self._absolute(path)).st_nlink
         except FileNotFoundError:
@@ -1039,7 +1078,7 @@ class KBFiles:
         """Refuse a move of ``src`` to ``dst`` unless ``src`` is no symbolic
         link and is writable, its folder is inside the root, and ``dst`` is
         writable. A check for a caller's early answer; the move decides again."""
-        self._rel_named(src)
+        self._refuse_ledger_dir(self._rel_named(src))
         try:
             if stat.S_ISLNK(os.lstat(self._absolute(src)).st_mode):
                 raise KBFileIsLinkError()
@@ -1050,8 +1089,8 @@ class KBFiles:
 
     def require_removable(self, path: str | os.PathLike[str]) -> None:
         """Refuse removing ``path`` unless the file it names and the folder it
-        is named in resolve inside the root."""
-        self._rel_named(path)
+        is named in resolve inside the root, and not under ``.kb/meta/``."""
+        self._refuse_ledger_dir(self._rel_named(path))
 
     # -- the writes -----------------------------------------------------------
 
@@ -1120,7 +1159,7 @@ class KBFiles:
         if expect is not None:
             check_timeout(lock_timeout)
         creating = expect is ABSENT
-        with self.folder(path, create=creating, on_create=on_create) as (d, name):
+        with self.folder(path, create=creating, on_create=on_create, write=True) as (d, name):
             if expect_folder is not None and d.fd is not None:
                 here = os.fstat(d.fd)
                 if (here.st_dev, here.st_ino) != expect_folder:
@@ -1205,7 +1244,7 @@ class KBFiles:
         check_timeout(lock_timeout)
         self.require_movable(src, dst)
         with (
-            self.folder(src, named=True) as (s, sname),
+            self.folder(src, named=True, write=True) as (s, sname),
             self.folder(dst, create=True) as (t, tname),
         ):
             tmp = t.write_temp(tname, data, None)
@@ -1239,7 +1278,7 @@ class KBFiles:
         never moving a link as its target. ``dst``'s folders are made."""
         self.require_movable(src, dst)
         with (
-            self.folder(src, named=True) as (s, sname),
+            self.folder(src, named=True, write=True) as (s, sname),
             self.folder(dst, create=True) as (t, tname),
         ):
             st = s.lstat(sname)
@@ -1285,7 +1324,7 @@ class KBFiles:
             return False  # nothing to remove, nothing to lock
         with contextlib.ExitStack() as stack:
             opened = [
-                (*stack.enter_context(self.folder(path, named=True)), state)
+                (*stack.enter_context(self.folder(path, named=True, write=True)), state)
                 for path, state in expected
             ]
 
@@ -1325,7 +1364,7 @@ class KBFiles:
         link to one included) is left as it is: the undo of a folder this
         process made, which takes nothing that arrived since."""
         try:
-            with self.folder(path, named=True) as (d, name):
+            with self.folder(path, named=True, write=True) as (d, name):
                 d.rmdir(name)
         except OSError as e:
             if e.errno in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST, errno.ENOTDIR):
@@ -1335,7 +1374,7 @@ class KBFiles:
 
     def unlink(self, path: str | os.PathLike[str], *, missing_ok: bool = True) -> None:
         """Remove the name ``path`` (a link as a link), inside the root."""
-        with self.folder(path, named=True) as (d, name):
+        with self.folder(path, named=True, write=True) as (d, name):
             try:
                 d.unlink(name)
             except FileNotFoundError:

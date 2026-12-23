@@ -406,13 +406,20 @@ def _argv_lists(*funcs: str) -> list[list[str]]:
 
 
 @pytest.mark.control(
-    reason="inventory: the scan follows the status argv into _kb_status_run; holds either way"
+    reason="inventory: the scan follows the status argv into _kb_status_run and the "
+    "in-progress markers into _operation_in_progress; holds either way"
 )
 def test_the_kb_commit_argument_lists_are_pinned():
     """A commit of the KB stages and commits an explicit list of names, never
     the whole repository: no ``add -A``, no plain ``commit`` of the index, and
     the names travel in a NUL-separated file (any name, newlines included)."""
-    lists = _argv_lists("commit", "_kb_status_run", "_kb_commit_candidates", "_commit_tripwire")
+    lists = _argv_lists(
+        "commit",
+        "_operation_in_progress",
+        "_kb_status_run",
+        "_kb_commit_candidates",
+        "_commit_tripwire",
+    )
     assert sorted(lists) == sorted(
         [
             ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"],

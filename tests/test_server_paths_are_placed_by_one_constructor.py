@@ -231,6 +231,15 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
     ("pyrite/services/id_pin_service.py", "check", "path"): (1, _CLI_ONLY),
     ("pyrite/services/id_pin_service.py", "plan", "path"): (2, _CLI_ONLY),
     ("pyrite/services/ephemeral_service.py", "_register", "path"): (1, _CONFIG),
+    ("pyrite/services/kb_meta_convert.py", "_where", "path"): (1, _KB_RELATIVE),
+    ("pyrite/services/kb_meta_convert.py", "_put_back", "path"): (
+        2,
+        "kb meta inline (#2571): the YAML key path of a value-level edit (Set, AddSubkey)",
+    ),
+    ("pyrite/services/kb_meta_convert.py", "_unset_with_hint", "path"): (
+        1,
+        "kb meta move (#2571): the YAML key path of a value-level edit (Unset)",
+    ),
     ("pyrite/services/id_pin_service.py", "scan", "path"): (9, _CLI_ONLY),
     ("pyrite/services/id_pin_service.py", "scan", "root"): (1, _CLI_ONLY),
     ("pyrite/services/index_confirm.py", "_confirm_row", "path"): (
@@ -345,7 +354,7 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
 }
 
 #: Pinned: a site is added by classifying it with a reason, never silently.
-CLASSIFIED_SIZE = 82
+CLASSIFIED_SIZE = 85
 
 _FRONTMATTER_OP = (
     "a frontmatter edit operation (storage/file_operations.py): its path is a "

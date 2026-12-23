@@ -1,0 +1,26 @@
+{
+  "description": "A work_log record with verdict \"inlined\" names, in data.inlined, the records an inline wrote back into the file (#2571). Each named record before it reads as history: it is not attached, not listed under both, and supplies no value; the inline record itself is history. A record the inline record does not name is read as before.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n    verified: false\n    verified_date: 2026-02-02\nrevision_log:\n  - rev: 1\n---\nThe river rose.\n",
+    "declared": [
+      "sources[].verified",
+      "sources[].verified_date",
+      "revision_log"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"source_ref\":\"https://example.org/report\",\"value_hash\":\"sha256:fc6781d571bd2b080175b5af2ce3199b0b44824e061e513f48f0a297f74b574f\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":false,\"verified_date\":\"2026-02-02\"}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"moved from the file\",\"data\":{\"source_key\":\"revision_log\",\"shape\":\"value\",\"value\":[{\"rev\":1}]}}\n{\"id\":\"r-3\",\"ts\":\"2026-02-05T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"written back into the file\",\"verdict\":\"inlined\",\"data\":{\"inlined\":[\"r-1\",\"r-2\"]}}\n"
+  },
+  "expected": {
+    "fields": {},
+    "unknown": [],
+    "current": [],
+    "history": [
+      "r-1",
+      "r-2",
+      "r-3"
+    ],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}
