@@ -641,14 +641,16 @@ class TestCIInstallsCpuOnlyTorch:
     def test_the_list_is_not_vacuous(self):
         # Counted by hand (2026-12-18): ci.yml has 10 --system jobs, e2e's .venv and
         # hugo-oracle's "$constraints" = 12; ratchet-tighten.yml's `tighten` and
-        # state-machines-weekly.yml's `machine` = 14; nightly.yml's `slow` = 15.
+        # state-machines-weekly.yml's `machine` = 14; coverage-map.yml's `record`
+        # (2026-12-22, #2695) = 15; nightly.yml's `slow` = 16.
         # macos is not Linux; unlocked.yml is exempt on purpose.
         ci_jobs = {j.split(":", 1)[1] for j in self.JOBS if j.startswith("ci.yml:")}
         assert {"pins", "test", "collect", "verify-red", "e2e", "hugo-oracle"} <= ci_jobs
         assert "ratchet-tighten.yml:tighten" in self.JOBS, self.JOBS
         assert "state-machines-weekly.yml:machine" in self.JOBS, self.JOBS
+        assert "coverage-map.yml:record" in self.JOBS, self.JOBS
         assert "nightly.yml:slow" in self.JOBS, self.JOBS
-        assert len(ci_jobs) == 12 and len(self.JOBS) == 15, self.JOBS
+        assert len(ci_jobs) == 12 and len(self.JOBS) == 16, self.JOBS
         assert "ci.yml:macos" not in self.JOBS
         assert not any(j.startswith("unlocked.yml:") for j in self.JOBS)
         # hugo-oracle and the weekly machine install without a uv cache, so they
@@ -1994,33 +1996,42 @@ class TestMacOSFilesystemLayer:
     """Case-insensitive filesystem CI layer (#2073, item 1).
 
     Ubuntu CI runs on a case-sensitive volume, so real-filesystem tests in
-    tests/test_folder_case_preservation.py skip there. An advisory macos job
-    runs them plus tests/test_writes_land_where_the_walk_lists.py and the
-    `filesystem`-marked suite on macos-latest on pushes to dev, failing if any
-    test skips for "case-sensitive".
+    tests/test_folder_case_preservation.py skip there. A macos job in its own
+    nightly workflow (macos-nightly.yml, not ci.yml) runs them plus
+    tests/test_writes_land_where_the_walk_lists.py and the `filesystem`-marked
+    suite on macos-latest, failing if any test skips for "case-sensitive". It
+    left ci.yml because a cancelled advisory job made a whole dev run read red.
     """
+
+    @pytest.fixture
+    def nightly(self) -> dict:
+        return _workflow("macos-nightly.yml")
 
     def test_filesystem_marker_is_declared(self, pyproject):
         markers = pyproject["tool"]["pytest"]["ini_options"]["markers"]
         assert any(m.startswith("filesystem:") for m in markers), markers
 
-    def test_macos_job_runs_on_macos_latest_one_interpreter(self, ci):
-        job = ci["jobs"]["macos"]
+    def test_macos_job_runs_on_macos_latest_one_interpreter(self, nightly):
+        job = nightly["jobs"]["macos"]
         assert job["runs-on"] == "macos-latest", job
         assert "strategy" not in job, "macos job should run one interpreter, not a matrix"
 
-    def test_macos_job_is_gated_on_dev_or_dispatch(self, ci):
-        cond = str(ci["jobs"]["macos"]["if"])
-        assert "refs/heads/dev" in cond, cond
-        assert "workflow_dispatch" in cond, cond
-        assert "pull_request" not in cond, "macos job runs on push to dev / dispatch only"
+    def test_macos_workflow_triggers_on_schedule_and_dispatch_only(self, nightly):
+        # PyYAML reads the bare key `on` as True.
+        triggers = nightly.get("on", nightly.get(True))
+        assert set(triggers) == {"schedule", "workflow_dispatch"}, triggers
 
-    def test_macos_job_is_advisory_and_not_in_gate(self, ci):
+    def test_macos_job_is_not_advisory_in_the_nightly(self, nightly):
+        job = nightly["jobs"]["macos"]
+        assert "continue-on-error" not in job, "a nightly failure should read red"
+        assert "if" not in job
+
+    def test_macos_job_is_not_in_ci_and_not_in_gate(self, ci):
+        assert "macos" not in ci["jobs"]
         assert "macos" not in ci["jobs"]["gate"]["needs"]
-        assert ci["jobs"]["macos"].get("continue-on-error") is True
 
-    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, ci):
-        steps = ci["jobs"]["macos"]["steps"]
+    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, nightly):
+        steps = nightly["jobs"]["macos"]["steps"]
         runs = "\n".join(str(s.get("run", "")) for s in steps)
         assert "tests/test_folder_case_preservation.py" in runs, runs
         assert "tests/test_writes_land_where_the_walk_lists.py" in runs, runs
@@ -2096,10 +2107,16 @@ class TestNightlyFullRun:
 
     def test_verdict_is_read_only_from_a_completed_run(self, nightly):
         script = self._dispatch_script(nightly)
-        assert '"completed"' in script
         assert "gh run watch" not in script  # a transient error there read as red
-        # the conclusion is read in the same loop that checks status
-        assert script.index(".status") < script.index(".conclusion")
+        # The wait loop takes the conclusion only under the completed-status check...
+        assert re.search(
+            r'if \[ "\$status" = "completed" \]; then\s+'
+            r'conclusion="\$\{line#\* \}"\s+break\s+fi',
+            script,
+        ), script
+        # ...and nowhere else: its other assignment is the empty initial value.
+        assigned = re.findall(r"^\s*conclusion=(.*)$", script, re.MULTILINE)
+        assert assigned == ['""', '"${line#* }"'], assigned
 
     def test_failed_jobs_are_every_conclusion_but_the_three_good_ones(self, nightly):
         report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])

@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Select the local tests for a branch: by default the bounded set (core,
-pins, and changed test files; #2112), or the full import-affected set with
-``--affected`` (#356).
+"""Run the tests a branch can affect, in the fewest seconds (#2695, #2112, #356).
+
+By default: the changed test files, and the tests CI recorded running the
+functions the branch changed (the coverage map, scripts/coverage_map.py), those
+most likely to fail first, up to ``--seconds`` of test time. One line says
+what ran and what is left to CI; a second says when to widen. ``--pins`` adds the
+core and pins layers, and is always on under the pre-push hook; ``--wide``,
+``--affected`` and ``--full`` widen further. With no usable map it says so and
+runs the bounded set below: core, pins and changed test files.
 
 Local runs are a fast feedback loop, not the gate. CI on the pull request
 runs the full suite and the full matrix runs on `dev` after the merge, so a
 local miss costs one red PR run.
 
-Selection
+Selection without the map (and under the hook, besides what the map chooses)
   core       tests marked ``@pytest.mark.core`` -- a small smoke set over
              storage, the KB service, auth/read scoping, the REST app
              factory, MCP dispatch and the CLI entry point (pinned, file by
@@ -59,7 +65,10 @@ Usage
   scripts/test-affected --list                 selected paths / node ids
   scripts/test-affected --list --affected      full import-affected selection
   scripts/test-affected --explain              why each one was selected
-  scripts/test-affected --run [-n N]           run bounded set (default -n 2)
+  scripts/test-affected --run [-n N]           run what the change reaches (-n 2)
+  scripts/test-affected --run --pins           ... plus core and pins
+  scripts/test-affected --run --wide           ... plus the wide tier it affects
+  scripts/test-affected --run --no-map         select by imports, map or not
   scripts/test-affected --run --affected       run import-affected set instead
   scripts/test-affected --run --full           run the full suite instead
                                                (or PYRITE_PUSH_FULL=1|true|yes)
@@ -171,7 +180,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import fnmatch
+import functools
 import importlib.util
 import json
 import os
@@ -189,12 +200,16 @@ from pathlib import Path
 # tests do), it is not.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import change_reach  # noqa: E402
+import coverage_map  # noqa: E402
 import heavy_lock  # noqa: E402
+import selected_tests  # noqa: E402
 import verified_commit  # noqa: E402
 
 DEFAULT_BASE = "origin/dev"
 DEFAULT_WORKERS = 2
 DEFAULT_HELPER_THRESHOLD = 20
+DEFAULT_SECONDS = 60  # of test time, summed over workers, for the tests the map chooses
 
 _FULL_SUITE_NAMES = {"conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini"}
 _TOOLING_CONFIG_PATHS = {".pre-commit-config.yaml"}
@@ -695,6 +710,24 @@ class Selection:
     # Import-affected test files omitted by the bounded default (#2112).
     left_to_ci_files: list[str] = field(default_factory=list)
     left_to_ci_tests: int = 0
+    affected_files: dict[str, str] = field(default_factory=dict)  # all of them -> why
+    # Set when the coverage map chose (#2695); None when it could not be used.
+    mapped: Mapped | None = None
+
+
+@dataclass
+class Mapped:
+    """What the coverage map says about the branch."""
+
+    commit: str
+    run: list[str]  # node ids chosen, likeliest failure first
+    skip: list[str]  # ids of the selected files the map knows and did not choose
+    seconds: float  # of the ids in ``run``
+    functions: int  # changed functions a recorded test runs
+    reached: int  # tests that reach the change and are not in ``run``
+    newer: list[str]  # affected test files changed since the map: what is new or edited runs
+    blind: int  # affected tests that start a process the map could not see into
+    widen: list[str]  # why this selection is not enough on its own
 
 
 def _is_tooling_config(rel: str) -> bool:
@@ -997,6 +1030,7 @@ def select(
         else:
             small_helpers.append(rel)
 
+    selection.affected_files = affected_files
     if affected:
         selection.files = dict(affected_files)
         for path, why in tooling_refs.items():
@@ -1029,6 +1063,263 @@ def select(
     return selection
 
 
+# The files that decide what the map means: a change to one makes its answer moot.
+_MAP_CODE = {
+    "scripts/change_reach.py",
+    "scripts/coverage_map.py",
+    "scripts/selected_tests.py",
+    "scripts/test-affected",
+}
+
+
+def _source_at(root: Path, rev: str | None, rel: str) -> str | None:
+    """``rel`` at commit ``rev`` (None: the working tree); None when it is not there."""
+    try:
+        if rev is None:
+            return (root / rel).read_text(encoding="utf-8")
+        return _git(root, "show", f"{rev}:{rel}")
+    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError):
+        return None
+
+
+def add_wide(root: Path, selection: Selection) -> None:
+    """The wide-tier files the branch can affect, whole."""
+    wide = set(_read_literal_assignment(root / "tests" / "wide_surface.py", "WIDE_TESTS") or ())
+    for path, why in selection.affected_files.items():
+        if path in wide:
+            selection.files.setdefault(path, f"wide: {why}")
+    selection.left_to_ci_files = [p for p in selection.left_to_ci_files if p not in selection.files]
+    selection.left_to_ci_tests = sum(
+        len(_test_ids(root / p, p)) for p in selection.left_to_ci_files
+    )
+
+
+def select_by_map(
+    selection: Selection,
+    found: coverage_map.CoverageMap,
+    graph: Graph,
+    changed: list[str],
+    base: str,
+    tip: str | None = None,
+    *,
+    seconds: float = DEFAULT_SECONDS,
+    pins: bool = False,
+    wide: bool = False,
+) -> None:
+    """Narrow the bounded ``selection`` to the tests the map says the branch reaches.
+
+    Changed test files stay, whole. Core, pins and guards go unless ``pins``.
+    ``base`` and ``tip`` are the two sides of the change (None: the working tree).
+    """
+    root = graph.root
+
+    def known(name: str) -> bool:
+        found_in = subprocess.run(
+            ["git", "grep", "-qwF", "-e", name, base, "--", "pyrite", "extensions/*/src"],
+            cwd=root,
+            capture_output=True,
+        )
+        if found_in.returncode != 1:  # an error is not a "no"
+            return True
+        return name.startswith(built_names())
+
+    @functools.cache
+    def built_names() -> tuple[str, ...]:
+        """What names looked up with ``getattr(x, f"prefix{...}")`` begin with. A
+        bare ``_`` would be every private helper: the MCP server's table of
+        handlers, where a handler that was missing would have stopped it starting."""
+        pattern = r"getattr\([^)]*, f[\"'][A-Za-z_]+[A-Za-z0-9_]*\{"
+        lines = subprocess.run(
+            ["git", "grep", "-hoE", "-e", pattern, base, "--", "pyrite", "extensions/*/src"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        ).stdout
+        found = re.findall(r"f[\"'](\w+)\{", lines)
+        return tuple(sorted(prefix for prefix in found if len(prefix) > 1)) or ("\0",)
+
+    before = {rel: _source_at(root, base, rel) for rel in changed if coverage_map.is_product(rel)}
+    after = {rel: _source_at(root, tip, rel) for rel in before}
+    changes = {rel: change_reach.compare(old, after[rel], known) for rel, old in before.items()}
+    reach = change_reach.reach(changes, found.by_function, found.by_file, found.seconds)
+    groups = dict(reach.groups)
+    tests_of: dict[str, set[str]] = {}
+    for node in found.seconds:
+        tests_of.setdefault(node.partition("::")[0], set()).add(node)
+    # What runs at import belongs to no test, and a test of a constant may call nothing.
+    for rel in reach.outside:
+        direct = {
+            importer
+            for name in (graph.files[rel].names if rel in graph.files else [])
+            for importer, _ in graph.importers.get(name, [])
+        }
+        found_there = set().union(*(tests_of.get(importer, set()) for importer in direct))
+        if found_there:
+            groups[rel] = groups.get(rel, set()) | found_there
+    # The map records functions of files it has seen. A new module reaches the
+    # tests that import it; a script or a data file the tests that name it, and
+    # what runs the modules that name it.
+    unseen: list[str] = []
+    for rel in changed:
+        reached: set[str] = set()
+        if before.get(rel) is not None or graph.in_test_root(rel):
+            continue
+        if rel in before:
+            if rel not in graph.files:
+                continue  # added and deleted again
+            importers = _tests_reaching(graph, graph.files[rel].names)
+            for hit in importers:
+                reached |= tests_of.get(hit, set())
+            by_name = bool(importers)
+        elif rel.startswith(("scripts/", "pyrite/", "extensions/")):
+            hits = _referencing_files(graph, rel)[0]
+            for hit in hits:
+                reached |= tests_of.get(hit, set()) or found.by_file.get(hit, set())
+            by_name = any(graph.files[hit].is_test for hit in hits)
+        else:
+            continue
+        if reached:
+            groups[rel] = reached
+        elif not by_name:
+            unseen.append(rel)
+    whole = set(selection.files)
+    if wide:
+        add_wide(root, selection)
+        whole = set(selection.files)
+    # What the map says of a test file that changed after it was made is old. A
+    # test that has gone cannot run, and must not be the one chosen for a function;
+    # one the map has never seen runs (scripts/selected_tests.py), if the branch's
+    # change can affect its file.
+    since = set(
+        _git(root, "diff", "--name-only", found.commit, *([tip] if tip else [])).splitlines()
+    )
+
+    def exists(node: str) -> bool:
+        path, _, name = node.partition("::")
+        if path not in graph.files:
+            return False
+        name = name.partition("[")[0].rpartition("::")[2]
+        return path not in since or re.search(rf"\bdef {re.escape(name)}\b", graph.files[path].text)
+
+    gone = {t for tests in groups.values() for t in tests if not exists(t)}
+    groups = {key: tests - gone for key, tests in groups.items()}
+    newer = {
+        path for path in selection.affected_files if path in since and path in graph.files
+    } - whole
+    everything = set().union(*groups.values())
+    covered = {t for t in everything if t.partition("::")[0] in whole}
+    names = set().union(
+        *(change_reach.named(changes[rel], before[rel], after[rel]) for rel in changes)
+    )
+    modules = {Path(rel).stem for rel in changes}
+
+    def aim(file: str) -> tuple[int, bool]:
+        words = set(re.findall(r"\w+", graph.files[file].text)) if file in graph.files else set()
+        return (-len(names & words), not modules & words)
+
+    chosen = change_reach.choose(
+        {key: tests - covered for key, tests in groups.items()},
+        found.seconds,
+        found.failures,
+        seconds,
+        found.size,
+        aim,
+    )
+    if not pins and selection.reduced is None:
+        selection.core, selection.pins, selection.guards = [], [], []
+    always = [*selection.core, *selection.pins, *selection.guards]
+    whole |= {item for item in always if "::" not in item}
+    functions_always = tuple(item for item in always if "::" in item)
+    newer -= whole
+    # The map says what an edited test ran before the edit.
+    edited: set[str] = set()
+    for path in newer:
+        then, now = _source_at(root, found.commit, path), _source_at(root, tip, path)
+        names = change_reach.edited(then, now)
+        its = {
+            node: node.partition("::")[2].partition("[")[0].replace("::", ".")
+            for node in tests_of.get(path, set())
+        }
+        # Anything else that is edited or new may be a helper or a fixture of theirs.
+        if names is None or any(
+            name not in its.values() and not name.rpartition(".")[2].startswith("test")
+            for name in names
+        ):
+            edited |= its.keys()
+        else:
+            edited |= {node for node, name in its.items() if name in names}
+    skip = [
+        node
+        for path in ({t.partition("::")[0] for t in chosen} | newer) - whole
+        for node in tests_of.get(path, set()) - set(chosen) - gone - edited
+        if not node.startswith(functions_always)
+    ]
+    widen = [f"{path} changed outside a function body" for path in reach.outside]
+    widen += [f"no recorded test runs {name}" for name in reach.unmapped]
+    widen += [
+        f"every recorded test of {key} is gone"
+        for key, tests in groups.items()
+        if not tests and ":" in key
+    ]
+    widen += [f"no test imports or names {path}" for path in unseen]
+    widen += [f"{path} decides what the map means" for path in sorted(_MAP_CODE & set(changed))]
+    if selection.reduced:
+        widen.append(selection.reduced)
+    chosen_files = {t.partition("::")[0] for t in chosen} | whole | newer
+    selection.left_to_ci_files = [p for p in selection.left_to_ci_files if p not in chosen_files]
+    selection.left_to_ci_tests = sum(
+        len(_test_ids(root / p, p)) for p in selection.left_to_ci_files
+    )
+    selection.mapped = Mapped(
+        commit=found.commit,
+        run=chosen,
+        skip=sorted(skip),
+        seconds=sum(found.seconds[t] for t in chosen),
+        functions=sum(1 for key in reach.groups if ":" in key),
+        reached=len(everything - covered - set(chosen) - edited),
+        newer=sorted(newer),
+        blind=sum(1 for t in found.blind - everything if t.partition("::")[0] not in whole),
+        widen=widen,
+    )
+
+
+def map_lines(selection: Selection, pins: bool) -> list[str]:
+    """What a map selection runs, what it leaves to CI, and when to widen it."""
+    mapped = selection.mapped
+    assert mapped is not None
+
+    def count(n: int, what: str) -> str:
+        return f"{n:,} {what}{'s' * (n != 1)}"
+
+    left = [
+        f"{count(mapped.reached, 'test')} that {'run' if mapped.reached != 1 else 'runs'} the changed code"
+    ]
+    if mapped.blind:
+        left.append(f"{count(mapped.blind, 'test')} whose processes the map could not record")
+    if selection.left_to_ci_files:
+        left.append(f"{count(len(selection.left_to_ci_files), 'file')} that only import it")
+    if not pins and selection.reduced is None:
+        left.append("the pins (--pins)")
+    lines = [
+        f"map of {mapped.commit[:9]}: {count(len(mapped.run), 'test')} "
+        f"(~{mapped.seconds:.0f} s) for {count(mapped.functions, 'changed function')} + "
+        f"{count(len(selection.files), 'test file')}"
+        + (
+            f" + what is new or edited in {count(len(mapped.newer), 'file')}"
+            if mapped.newer
+            else ""
+        )
+        + f"; left to CI: {', '.join(left)}"
+    ]
+    if mapped.widen:
+        more = f" (and {len(mapped.widen) - 3} more)" if len(mapped.widen) > 3 else ""
+        lines.append(
+            f"widen this with --pins --affected, or let the PR's CI answer: "
+            f"{'; '.join(mapped.widen[:3])}{more}"
+        )
+    return lines
+
+
 def _tests_reaching(graph: Graph, names: list[str]) -> set[str]:
     """Test files that import any of ``names``, directly or transitively."""
     seen = set(names)
@@ -1058,10 +1349,45 @@ def pytest_args(selection: Selection, workers: int | str = DEFAULT_WORKERS) -> l
         return [*args, "tests/", "extensions/"]
     all_extra = [*selection.core, *selection.pins, *selection.guards]
     whole_files = set(selection.files) | {item for item in all_extra if "::" not in item}
+    if selection.mapped is not None:
+        # Whole files here; scripts/selected_tests.py keeps to the chosen tests.
+        whole_files |= {node.partition("::")[0] for node in selection.mapped.run}
+        whole_files |= set(selection.mapped.newer)
     node_ids = [
         item for item in all_extra if "::" in item and item.split("::")[0] not in whole_files
     ]
     return [*args, *sorted(whole_files), *dict.fromkeys(node_ids)]
+
+
+def selected_items(selection: Selection, args: list[str]) -> list[str]:
+    """Every file and node id the run holds, from ``pytest_args``' ``args``."""
+    if selection.mapped is None:
+        return args[2:]
+    chosen = {node.partition("::")[0] for node in selection.mapped.run} - set(selection.files)
+    always = [*selection.core, *selection.pins, *selection.guards]
+    chosen -= {item for item in always if "::" not in item}
+    inside = [item for item in always if item.partition("::")[0] in chosen]
+    newer = set(selection.mapped.newer) - chosen
+    items = [item for item in args[2:] if item not in chosen | newer]
+    # Not the file: only what the map lacks runs in it, so that is all a pass says.
+    new = [f"{path}::*" for path in sorted(newer)]
+    return [*items, *dict.fromkeys([*inside, *selection.mapped.run, *new])]
+
+
+@contextlib.contextmanager
+def chosen_tests_file(selection: Selection):
+    """Hand the map's choice to scripts/selected_tests.py for the run inside."""
+    if selection.mapped is None:
+        yield
+        return
+    with tempfile.TemporaryDirectory(prefix="pyrite-selected-") as directory:
+        path = Path(directory) / "tests.json"
+        path.write_text(json.dumps({"run": selection.mapped.run, "skip": selection.mapped.skip}))
+        os.environ[selected_tests.ENV] = str(path)
+        try:
+            yield
+        finally:
+            del os.environ[selected_tests.ENV]
 
 
 def _test_ids(path: Path, rel: str) -> list[str]:
@@ -1441,6 +1767,28 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="select every import-affected test file instead of the bounded default (core + pins + changed tests)",
     )
+    parser.add_argument(
+        "--pins",
+        action="store_true",
+        help="with the map's choice: the core and pins layers too (the pre-push hook's selection)",
+    )
+    parser.add_argument(
+        "--wide", action="store_true", help="also every wide-tier file the branch can affect"
+    )
+    parser.add_argument(
+        "--seconds",
+        type=float,
+        default=DEFAULT_SECONDS,
+        help="test time to spend on the tests the map chooses (default %(default)s)",
+    )
+    parser.add_argument(
+        "--map-only",
+        action="store_true",
+        help="with no usable map, run nothing (pr-preflight, which runs the pins itself)",
+    )
+    parser.add_argument(
+        "--no-map", action="store_true", help="select by imports only: core + pins + changed tests"
+    )
     parser.add_argument("--full", action="store_true", help="select the full suite")
     parser.add_argument(
         "--experimental",
@@ -1461,6 +1809,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(opts.root or Path(__file__).resolve().parent.parent).resolve()
     env_full = _truthy("PYRITE_PUSH_FULL")
     to_ref = os.environ.get("PRE_COMMIT_TO_REF")
+    pins = opts.pins or bool(to_ref)  # a push is never held to less than it was
     if opts.full or env_full:
         selection = Selection(files={}, core=[], full="--full" if opts.full else "PYRITE_PUSH_FULL")
     else:
@@ -1491,7 +1840,33 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
-        selection = select(root, changed, opts.helper_threshold, affected=opts.affected)
+        graph = Graph(root)
+        selection = select(root, changed, opts.helper_threshold, graph, affected=opts.affected)
+        if opts.files is None and not opts.affected and not opts.no_map:
+            merge_base = _git(
+                root, "merge-base", _default_base(root, opts.base), to_ref or "HEAD"
+            ).strip()
+            found, why_not = coverage_map.find(root, merge_base)
+            if found is None and opts.map_only:
+                print(f"test-affected: {why_not}; nothing to run", file=sys.stderr)
+                return 0
+            if found is None:
+                print(f"test-affected: {why_not}; selecting by imports instead", file=sys.stderr)
+            else:
+                tip = to_ref or ("HEAD" if opts.committed else None)
+                select_by_map(
+                    selection,
+                    found,
+                    graph,
+                    changed,
+                    merge_base,
+                    tip,
+                    seconds=opts.seconds,
+                    pins=pins,
+                    wide=opts.wide,
+                )
+        if opts.wide and selection.mapped is None:
+            add_wide(root, selection)
 
     if opts.explain:
         if selection.full is not None:
@@ -1512,7 +1887,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{heading} ({len(selection.files)}):")
         for path, why in sorted(selection.files.items()):
             print(f"  {path}  <- {why}")
-        if selection.left_to_ci_files:
+        if selection.mapped is not None:
+            print(f"chosen by the map ({len(selection.mapped.run)}):")
+            for node in selection.mapped.run:
+                print(f"  {node}")
+            for line in map_lines(selection, pins):
+                print(line)
+        elif selection.left_to_ci_files:
             print(
                 f"left to CI: {selection.left_to_ci_tests:,} affected "
                 f"test{'s' * (selection.left_to_ci_tests != 1)} in "
@@ -1523,12 +1904,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     args = pytest_args(selection, opts.workers)
+    # What this run answers for, in a stamp and in --list: with the map, the
+    # tests chosen in a file, never the file.
+    items = selected_items(selection, args)
+    if (opts.run or opts.preflight) and selection.mapped is not None and not items:
+        # No argument at all would mean the whole suite to pytest.
+        for line in map_lines(selection, pins):
+            print(f"test-affected: {line}", file=sys.stderr)
+        print("test-affected: nothing to run", file=sys.stderr)
+        if opts.preflight:
+            print("preflight: skip: nothing to run")
+        return 0
     if opts.run or opts.preflight:
         extra = [a for a in opts.pytest_extra if a != "--"]
         python = _python(root)
         with_experimental = opts.experimental or _truthy("PYRITE_PUSH_EXPERIMENTAL")
         scope = [] if with_experimental else ["-m", CORE_ONLY]
-        cmd = [python, "-m", "pytest", *args, *scope, "-q", "--tb=short", *extra]
+        plugin = ["-p", "scripts.selected_tests"] if selection.mapped is not None else []
+        cmd = [python, "-m", "pytest", *plugin, *args, *scope, "-q", "--tb=short", *extra]
         file_label = "affected test files" if opts.affected else "selected test files"
         label = (
             selection.full
@@ -1537,10 +1930,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"{len(selection.files)} {file_label} + {len(selection.core)} core"
                 + (f" + {len(selection.pins)} pins" if selection.pins else "")
                 + (f" + {len(selection.guards)} guard" if selection.guards else "")
+                + (f" + {len(selection.mapped.run)} by the map" if selection.mapped else "")
             )
         )
         print(f"test-affected: {label}", file=sys.stderr)
-        if selection.left_to_ci_files and selection.full is None:
+        if selection.mapped is not None:
+            for line in map_lines(selection, pins):
+                print(f"test-affected: {line}", file=sys.stderr)
+        elif selection.left_to_ci_files and selection.full is None:
             print(
                 f"test-affected: left to CI: {selection.left_to_ci_tests:,} affected "
                 f"test{'s' * (selection.left_to_ci_tests != 1)} in "
@@ -1562,7 +1959,7 @@ def main(argv: list[str] | None = None) -> int:
                 "(the gate). Everything locally: --full or PYRITE_PUSH_FULL=1.",
                 file=sys.stderr,
             )
-        left_out = None if with_experimental else experimental_left_out(root, args[2:])
+        left_out = None if with_experimental else experimental_left_out(root, items)
         if left_out and left_out[0]:
             tests, files = left_out
             print(
@@ -1576,7 +1973,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(shlex.join(collect_all))
             print(shlex.join(cmd))
             return 0
-        needed: str | list[str] = "full" if selection.full is not None else args[2:]
+        needed: str | list[str] = "full" if selection.full is not None else items
         version = python_version(python)
         if version is not None and with_experimental:
             # Its own stamp key: neither scope's pass vouches for the other.
@@ -1635,7 +2032,8 @@ def main(argv: list[str] | None = None) -> int:
             code = heavy_lock.run(collect_all, "scripts/test-affected collection", cwd=root)
             if code != 0:
                 return code
-        code = heavy_lock.run(cmd, f"scripts/test-affected --run ({label})", cwd=root)
+        with chosen_tests_file(selection):
+            code = heavy_lock.run(cmd, f"scripts/test-affected --run ({label})", cwd=root)
         if code == 0 and not own_venv:
             print("test-affected: passed; not stamped (no .venv in this worktree)", file=sys.stderr)
         if code == 0 and stamps is not None and version is not None and needed:
@@ -1662,7 +2060,7 @@ def main(argv: list[str] | None = None) -> int:
                 write_stamp(stamps, tree, version, needed)
         return code
 
-    for item in args[2:]:
+    for item in items:
         print(item)
     return 0
 

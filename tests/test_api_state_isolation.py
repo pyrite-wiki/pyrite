@@ -72,9 +72,12 @@ class TestAppStateIsolation:
             assert not hasattr(api_module, "_db") or api_module._db is None
             assert not hasattr(api_module, "_kb_service") or api_module._kb_service is None
 
-    def test_di_overrides_use_app_state(self):
-        """DI overrides should resolve config/db from app.state."""
-        from pyrite.server.api import create_app, get_config, get_db
+    def test_dependencies_use_app_state(self):
+        """get_config and get_db read the state of the app being served, with no
+        dependency override in between (#2695)."""
+        from starlette.requests import HTTPConnection
+
+        from pyrite.server.api import create_app, get_config
 
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
@@ -86,12 +89,9 @@ class TestAppStateIsolation:
             )
             app = create_app(config=config)
 
-            # create_app should have set dependency_overrides for get_config and get_db
-            assert get_config in app.dependency_overrides
-            assert get_db in app.dependency_overrides
-
-            # The override for get_config should return the same config
-            assert app.dependency_overrides[get_config]() is config
+            assert app.dependency_overrides == {}
+            connection = HTTPConnection({"type": "http", "app": app})
+            assert get_config(connection) is config
 
             client = TestClient(app)
             # /api/kbs should use the correct config
@@ -118,6 +118,10 @@ class TestAppStateIsolation:
 
     def test_separate_apps_dont_share_db(self):
         """Each app should get its own DB instance, not a shared module global."""
+        from contextlib import contextmanager
+
+        from starlette.requests import HTTPConnection
+
         from pyrite.server.api import create_app, get_db
 
         with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
@@ -137,8 +141,10 @@ class TestAppStateIsolation:
             app1 = create_app(config=config1)
             app2 = create_app(config=config2)
 
-            db1 = app1.dependency_overrides[get_db]()
-            db2 = app2.dependency_overrides[get_db]()
-
-            # DBs should be different instances pointing to different files
-            assert db1 is not db2
+            opened = contextmanager(get_db)
+            with (
+                opened(HTTPConnection({"type": "http", "app": app1})) as db1,
+                opened(HTTPConnection({"type": "http", "app": app2})) as db2,
+            ):
+                assert Path(db1.db_path) == d1 / "index.db"
+                assert Path(db2.db_path) == d2 / "index.db"

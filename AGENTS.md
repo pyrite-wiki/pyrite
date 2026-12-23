@@ -52,14 +52,14 @@ A public surface is a CLI command or flag, an MCP tool or argument, a REST
 field, an error code, or a file format. Agents new to this repo get these
 wrong most often:
 
-- **Run the pins locally; CI is the gate.** `scripts/test-affected --run` (and
-  the pre-push hook) runs the bounded set — core, pins (`@pytest.mark.pins`
-  from `tests/pins_surface.py`), and changed test files — and prints how many
-  import-affected tests it left to CI. Open a draft PR and let CI run the fast
+- **Run the pins locally; CI is the gate.** `scripts/test-affected --run` runs
+  the tests your change reaches and says when to widen; `--pins` (always on in
+  the pre-push hook) adds core and pins (`@pytest.mark.pins` from
+  `tests/pins_surface.py`). Both print what they left to CI. Open a draft PR and let CI run the fast
   `pins` job and the full suite across the repo rather than holding a push for
   a long local run. For wide public-surface, storage, or migration changes
   (where a renamed flag or cross-cutting edit can break tests outside the
-  bounded set), run `scripts/test-affected --run` plus `scripts/pr-preflight`
+  bounded set), run `scripts/test-affected --run --pins` plus `scripts/pr-preflight`
   (or `.venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 2`)
   before pushing; the draft PR's CI and the merge queue run the full suite (or opt in locally
   with `--affected` or `PYRITE_PUSH_FULL=1`); see CONTRIBUTING, "Running the

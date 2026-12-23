@@ -38,10 +38,12 @@ jobs:
     # Runs ci.yml on dev and waits. Succeeds when it could dispatch and watch;
     # ci.yml's own verdict goes to the report job as an output.
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    # The loops below can take 30 + 5 + 100 = 135 minutes of sleeping, plus a
+    # few hundred API calls; 180 leaves margin so the job is not cut off first.
+    timeout-minutes: 180
     permissions:
       contents: read
-      actions: write  # `gh workflow run` dispatches ci.yml; `gh run watch` reads it
+      actions: write  # `gh workflow run` dispatches ci.yml
     outputs:
       run_id: ${{ steps.dispatch.outputs.run_id }}
       conclusion: ${{ steps.dispatch.outputs.conclusion }}
@@ -80,6 +82,10 @@ jobs:
           mine='[.workflow_runs[] | select(.event=="workflow_dispatch" and .head_sha==$sha and .triggering_actor.login=="github-actions[bot]")]'
           known="$(list_runs "$sha" | jq -r --arg sha "$sha" "$mine | map(.id) | join(\" \")")"
           since="$(date -u -d '2 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+          # Known narrow race, accepted: a dispatch cannot pin a commit, so a
+          # merge between the check above and this line runs ci.yml on the new
+          # head. That can cancel the new head's push run, and the lookup below
+          # (which filters on the old SHA) then fails this job.
           gh workflow run ci.yml --repo "$REPO" --ref dev
           run_id=""
           for _ in $(seq 1 30); do

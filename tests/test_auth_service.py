@@ -4,6 +4,7 @@ import pytest
 
 
 from pyrite.config import AuthConfig
+from pyrite.services import auth_service
 from pyrite.services.auth_service import AuthService
 from pyrite.storage.database import PyriteDB
 
@@ -309,6 +310,13 @@ class TestOAuthStateStore:
         assert data["flow"] == "login"
 
 
+@pytest.fixture(scope="module")
+def hashed_for_the_module(tmp_path_factory):
+    db = PyriteDB(tmp_path_factory.mktemp("cost") / "index.db")
+    yield AuthService(db, AuthConfig(enabled=True))._hash_password("pw")
+    db.close()
+
+
 class TestPasswordHashCost:
     @pytest.mark.production_bcrypt_cost
     def test_stored_hash_uses_production_cost_12(self, auth_env):
@@ -322,6 +330,12 @@ class TestPasswordHashCost:
             "SELECT password_hash FROM local_user WHERE username = :u", {"u": "carol"}
         )[0]
         assert row["password_hash"].startswith("$2b$12$")
+        # What a login of an unknown name checks against, so that it takes as long.
+        assert auth_service._DUMMY_PASSWORD_HASH.startswith("$2b$12$")
+
+    def test_a_fixture_shared_by_a_module_is_cheap_too(self, hashed_for_the_module):
+        """Such a fixture runs before every function-scoped one (#2695)."""
+        assert hashed_for_the_module.startswith("$2b$04$")
 
     def test_suite_default_is_cheap_and_still_verifies(self, auth_env):
         """Guard for the conftest patch itself: cost 4, and login still works."""
