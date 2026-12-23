@@ -209,6 +209,23 @@ def test_bad_yaml_answers_entry_unreadable_across_cli_commands(make_world, cli_a
     assert data["candidates"][0]["column"] == 27
 
 
+def test_bad_yaml_line_counts_bom_and_blank_lines_before_frontmatter(make_world):
+    text = ("\ufeff\n\n" + BAD_ONE_TEXT).encode()
+    world = make_world({"t": {"notes/bad-one.md": text}})
+    exit_code, data, _ = _cli_json(world, "get", "bad-one", "-k", "t")
+    assert exit_code == 1, data
+    assert data["candidates"][0]["line"] == 7, data
+    assert data["candidates"][0]["column"] == 27, data
+
+
+def test_bad_yaml_line_agrees_between_candidate_and_error(make_world):
+    world = make_world({"t": {"notes/bad-one.md": BAD_ONE_TEXT}})
+    _, get_data, _ = _cli_json(world, "get", "bad-one", "-k", "t")
+    candidate = get_data["candidates"][0]
+    assert candidate["line"] == 5, get_data
+    expected = f"line {candidate['line']}, column {candidate['column']}"
+    assert expected in get_data["error"]
+
 def test_bad_yaml_answers_entry_unreadable_on_pyrite_read(make_world):
     world = make_world({"t": {"notes/bad-one.md": BAD_ONE_TEXT}})
 

@@ -1308,7 +1308,7 @@ class KBRepository:
         except FrontmatterError as exc:
             pos = yaml_error_position(split.text)
             if pos is not None:
-                pos = (pos[0] + text[: split.yaml_start].count(chr(10)), pos[1])
+                pos = (pos[0] + text.count("\n", 0, split.yaml_start), pos[1])
             cand = placed(
                 {
                     "path": None,
