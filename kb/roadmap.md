@@ -55,8 +55,9 @@ community needs and feedback.
 | 0.27 | The alpha: one operator, their agents, their repository | undated |
 | 0.27.1 | What the announcement did not need | undated |
 | 0.27.2 | Tests you can trust and wait for | undated |
-| 0.28 | One operator, many users | undated |
+| 0.28 | A hardened core | undated |
 | 0.29 | Alpha plugin and API contracts | undated |
+| 0.30 | One operator, many users | undated |
 
 Dated releases are trains: what is done by the date ships. The GitHub
 milestones carry the issues; this table carries the promise and the gate.
@@ -133,35 +134,47 @@ milestones carry the issues; this table carries the promise and the gate.
   this id" question answers the same way, never "free" silently (#2708). This
   is Phase 0 of the core hardening below; everything there is sequenced
   behind it.
-- **0.28: one operator, many users** (maintainer, 2026-11-25). Design first:
-  multi-user, the authorization model and its executable matrix (#587), the
-  security review (#586), the operator-owned KB registry ([[adr-0039]]; #1486,
-  #539, #602, #382) and the write path. ~~The `published` flag~~ (`/site` was
-  removed in 0.26.0). Two planes: users read and write entries per KB by
-  grant; everything else belongs to the operator. Capabilities granted by the
-  operator and configured in a user-owned file are the direction, not this
-  release. *Added 2026-12-23:* the 0.28 milestone also carries Phases 1 to 3
-  of the core hardening below: one boundary for entry files (ADR-0057: #2712,
-  #2713, #2714, #2715), a smaller `KBService` (#2689, #2045), and the engine
-  interface (ADR-0058 and ADR-0059, proposed: #2711, #2716 to #2721), with
-  the format conformance levels already scheduled here (#2580, #2581, #2583)
-  and the authorization matrix as a data file (#587, phase 1). Many users is
-  designed against that interface (ADR-0059), so its rules are enforced where
-  the files are read, the same way on every surface. Whether the two belong in
-  one release is the open decision recorded below.
+- **0.28: a hardened core** (maintainer, 2026-12-23). Phases 1 to 3 of the
+  core hardening below: one boundary for entry files (ADR-0057: #2712,
+  #2713, #2714, #2715, with #2708 as the invariant test), a smaller
+  `KBService` (#2689, with #2045 as slice 6), and the engine interface
+  (ADR-0058 and ADR-0059, proposed: #2711, #2716 to #2721), with the format
+  conformance levels already scheduled here (#2580, #2581, #2583). *Exit
+  criteria:* the import guard's allow list is empty and `CALL_SITES` is
+  deleted; #2708's table passes on every surface; `index sync` on a large KB
+  is within noise of today; `kb_service.py` is under its ratchet ceiling and
+  every method name still resolves on `KBService`; `KBService` imports
+  nothing from `pyrite.storage` but the interface; the service-to-storage
+  fence's allow list is seeded and only shrinks; storage imports nothing
+  from `pyrite.plugins`; nothing under storage or `pyrite/utils` reads
+  identity or reach from process state; the port contract tests run against
+  the native engine. The long tail of services (#2721) may continue in 0.29.
 - **0.29: alpha plugin and API contracts** (maintainer, 2026-11-25). Plugins
   out of tree with journalism-investigation as the pilot, where its tools are
   fixed (#92, #93, #94, #98); identity injected by the dispatcher (#384);
-  #385, #412, #456, #626. ~~No issue is filed for it yet.~~ *Added
-  2026-12-23:* this is Phase 4 of the core hardening below, with the
-  operation levels of Phase 5. The contract ADR-0040 accepted is built on the
-  engine interface (ADR-0060, proposed; it adopts the two tiers of #2614): one
-  module to import (#1529), a session scoped to what the caller may do in
-  place of the database (#2722), the bundled extensions converted one at a
-  time (#384), and a design test in which one behaviour plugin passes the kit
-  against two implementations of the interface (#2723). The verification
-  layer built on meta is the first real behaviour plugin (#2724). Operation
-  vectors join `conformance/` (ADR-0061, proposed; #2725, #2582).
+  #385, #412, #456, #626. This is Phase 4 of the core hardening below, with
+  the operation levels of Phase 5. The contract ADR-0040 accepted is built on
+  the engine interface (ADR-0060, proposed; it adopts the two tiers of
+  #2614): one module to import (#1529), a session scoped to what the caller
+  may do in place of the database (#2722), the bundled extensions converted
+  one at a time (#384), and a design test in which one behaviour plugin
+  passes the kit against two implementations of the interface (#2723). The
+  verification layer built on meta is the first real behaviour plugin
+  (#2724). Operation vectors join `conformance/` (ADR-0061, proposed; #2725,
+  #2582).
+- **0.30: one operator, many users** (maintainer, 2026-11-25; moved from
+  0.28 on 2026-12-23). Design first: multi-user, the authorization model and
+  its executable matrix (#587), the security review (#586), the
+  operator-owned KB registry ([[adr-0039]]; #1486, #539, #602, #382), change
+  sets that reach main by review (ADR-0044: #1840) and the write path.
+  ~~The `published` flag~~ (`/site` was removed in 0.26.0). Two planes:
+  users read and write entries per KB by grant; everything else belongs to
+  the operator. Capabilities granted by the operator and configured in a
+  user-owned file are the direction, not this release. Many users is
+  designed against the engine interface (ADR-0059), so its rules are
+  enforced where the files are read, the same way on every surface. The
+  authorization matrix can be written as data before then (#587, phase 1),
+  and the conformance runner reads it.
 
 ## Core hardening: the phases (added 2026-12-23)
 
@@ -201,7 +214,7 @@ where "can start" says so.
 | **3. The engine interface** | ADR-0058 and ADR-0059 accepted; the storage-reach inventory (#2711); the service-to-storage fence (#2716); types cross as data (#2717); the caller is explicit (#2718); application state has its own handle (#2719); `KBService` on the interface (#2720); the other services by family (#2721) | `KBService` imports nothing from `pyrite.storage` but the interface; the fence's allow list is seeded and only shrinks; storage imports nothing from `pyrite.plugins`; nothing under storage or `pyrite/utils` reads identity or reach from process state; the port contract tests run against the native engine | 0.28; the long tail of services (#2721) continues in 0.29 | Phases 1 and 2; both ADRs |
 | **4. The plugin API on the interface** | ADR-0060 accepted; `pyrite.plugin_api`, the kit and the fixture plugin (#1529); the scoped session (#2722); the five bundled extensions (#384); the design test (#2723); the verification layer as the proving plugin (#2724) | A behaviour plugin passes the kit against the native engine and against a second, test-only implementation of the interface, importing only `pyrite.plugin_api`; the verification plugin passes the same test and every existing command answers as before; `ctx.db` warns | 0.29 | Phase 3 |
 | **5. Conformance from outside** | ADR-0061 accepted; format levels (#2580, #2581, #2582, #2583, #2621); operation levels in `conformance/` (#2725) | `conformance/run.py` grades an adapter at named levels for the format and for operations; Pyrite's CI runs every level not marked experimental; a failing level names its vector | Format levels 0.28 as scheduled; operation levels 0.29 | ADR-0061; the authorization level waits on ADR-0059 |
-| **6. Many users** | #586, #587, #1486, #1840, ADR-0044 | As the 0.28 bullet above, plus: the authorization matrix is a data file the conformance runner reads | 0.28 today (see the open decision) | Phase 3's ADR-0059 |
+| **6. Many users** | #586, #587, #1486, #1840, ADR-0044 | As the 0.30 bullet above, plus: the authorization matrix is a data file the conformance runner reads | 0.30 | Phase 3's ADR-0059 |
 
 **What each phase is for.**
 
@@ -255,14 +268,13 @@ where "can start" says so.
 only); the four proposed ADRs as reading; the storage-reach inventory (#2711,
 read-only); and the split of `tests/test_storage.py` (#2423 to #2426).
 
-**Proposed: 0.28 as a hardened core, many users to 0.30 (maintainer to
-decide).** The proposal is that 0.28's promise become "a hardened core"
-(Phases 1 to 3), 0.29 stay "alpha plugin and API contracts" written against
-the interface, and "one operator, many users" move to a new 0.30, because its
-rules must be enforced under the interface. The case against: many users has
-been promised for 0.28 since the 0.26 plan, and its milestone holds about a
-hundred issues. This is not decided. The table and bullets above keep the
-release line as it stands, and no milestone has moved.
+**Decided by the maintainer, 2026-12-23: 0.28 is a hardened core, many users
+moves to 0.30.** 0.28's promise is "a hardened core" (Phases 1 to 3); 0.29
+stays "alpha plugin and API contracts", written against the interface, with
+the operation vectors; "one operator, many users" moves to 0.30, because its
+rules must be enforced under the interface. Many users had been promised for
+0.28 since the 0.26 plan; its open issues moved to the 0.30 milestone, and
+the hardening, engine-interface and test issues stayed in 0.28.
 
 The history sections below predate this release line.
 Where they differ, this section wins; their detail is kept for the reasoning.
@@ -745,7 +757,7 @@ index match the files and reports duplicates, pinned by invariant tests.
   `embed-the-whole-entry-in-passages-by-default`, on the evidence of the embedding spike.
   It changes the index, so it needs a groom and probably an ADR first.
 
-## History: the multi-user plan as of 2026-10-01 (now 0.28)
+## History: the multi-user plan as of 2026-10-01 (now 0.30)
 
 **Sequencing (2026-10-01):** grooming for the review starts in parallel with the 0.25.x
 releases, at a low rate; the build starts after 0.25.9. Target November, no fixed date.
