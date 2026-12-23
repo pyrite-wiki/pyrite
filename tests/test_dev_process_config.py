@@ -2093,8 +2093,8 @@ class TestInfraChangesRunTheFullMatrixOnAPR:
         "pyproject.toml",
         ".pre-commit-config.yaml",
         ".github/workflows/ci.yml",
-        "scripts/new-worktree.sh",
-        "scripts/check_import_cycles.py",
+        "scripts/check_checkout_imports.py",
+        "tests/tooling_surface.py",
     ]
 
     def test_classifier_has_an_infra_output(self, ci):
@@ -2117,6 +2117,26 @@ class TestInfraChangesRunTheFullMatrixOnAPR:
             f"{path!r} not matched by any infra pattern: {patterns}"
         )
 
+    @pytest.mark.control(reason="already true under scripts/*.py; red if the split drops one")
+    def test_every_script_a_conftest_imports_is_infra(self, ci):
+        """Derived from the conftests, so a new import cannot go unlisted (#2736)."""
+        import fnmatch
+
+        scripts = _scripts_imported_by_conftests()
+        assert "scripts/check_checkout_imports.py" in scripts, scripts
+        patterns = _path_filters(ci)["infra"]
+        missed = [s for s in scripts if not any(fnmatch.fnmatch(s, p) for p in patterns)]
+        assert not missed, f"imported by a conftest but not in the infra filter: {missed}"
+
+    def test_a_script_no_conftest_imports_is_tooling_not_infra(self, ci):
+        import fnmatch
+
+        filters = _path_filters(ci)
+        path = "scripts/ci_timing.py"
+        assert not any(fnmatch.fnmatch(path, p) for p in filters["infra"]), filters["infra"]
+        # It still selects the tooling tests.
+        assert any(fnmatch.fnmatch(path, p) for p in filters["tooling"])
+
     def test_test_job_matrix_widens_on_infra_changes(self, ci):
         # Normally: one interpreter on a PR, the full matrix on a push. An
         # infra-touching PR must get the full matrix too, same as a push.
@@ -2131,6 +2151,76 @@ class TestInfraChangesRunTheFullMatrixOnAPR:
         # narrow a push's.
         matrix = str(ci["jobs"]["test"]["strategy"]["matrix"]["python-version"])
         assert "github.event_name == 'pull_request'" in matrix
+
+
+def _path_filters(ci) -> dict[str, list[str]]:
+    (step,) = [s for s in ci["jobs"]["changes"]["steps"] if s.get("id") == "filter"]
+    return yaml.safe_load(step["with"]["filters"])
+
+
+def _scripts_imported_by_conftests() -> set[str]:
+    """Every ``scripts/*.py`` that any conftest imports, directly or through
+    another such script."""
+    import ast
+
+    tracked = subprocess.run(
+        ["git", "ls-files", "conftest.py", "*/conftest.py"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    ).stdout.split()
+    todo = [REPO / name for name in tracked]
+    found: set[str] = set()
+    while todo:
+        for node in ast.walk(ast.parse(todo.pop().read_text())):
+            if isinstance(node, ast.Import):
+                modules = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                modules = [base, *(f"{base}.{a.name}" for a in node.names)]
+            else:
+                continue
+            for module in modules:
+                if not module.startswith("scripts."):
+                    continue
+                rel = module.replace(".", "/") + ".py"
+                if (REPO / rel).is_file() and rel not in found:
+                    found.add(rel)
+                    todo.append(REPO / rel)
+    return found
+
+
+class TestSurfaceMapPRsRunOneInterpreter:
+    """Maintainer decision 2026-12-23 (#2736): a file that only maps tests to
+    tiers does not widen a pull request's matrix. Python runs it the same on
+    every interpreter, and the queue and the push to dev still run all three.
+    """
+
+    MAPS = (
+        "tests/pins_surface.py",
+        "tests/experimental_surface.py",
+        "tests/wide_surface.py",
+    )
+
+    @pytest.mark.parametrize("path", MAPS)
+    @pytest.mark.parametrize("job", ["pins", "test", "collect"])
+    def test_a_pr_touching_only_a_map_runs_one_interpreter(self, ci, job, path):
+        import fnmatch
+
+        from tests.test_ci_workflow_triggers import TestTheMatrixNarrowsWhereItShould as M
+
+        filters = _path_filters(ci)
+        infra = any(fnmatch.fnmatch(path, p) for p in filters["infra"])
+        matrix = ci["jobs"][job]["strategy"]["matrix"]["python-version"]
+        assert M._evaluate(matrix, "pull_request", str(infra).lower()) == ["3.12"]
+        # The queue and the dev push do not read the filter.
+        queue = M._evaluate(matrix, "merge_group", "true")
+        push = M._evaluate(matrix, "push", "true", "true")
+        assert sorted(queue + push) == ["3.11", "3.12", "3.13"]
+        # The tests that check the map itself still run on the PR.
+        assert any(fnmatch.fnmatch(path, p) for p in filters["tooling"])
 
 
 class TestRunningTheTestsDoc:
@@ -2414,8 +2504,8 @@ class TestExperimentalLayer:
         assert '-m "experimental and not slow and not e2e"' in text
         assert "PYRITE_PUSH_EXPERIMENTAL" in text and "--experimental" in text
 
-    @pytest.mark.parametrize("path", ["tests/experimental_surface.py", "conftest.py"])
-    def test_the_mapping_and_its_hook_widen_the_matrix(self, ci, path):
+    @pytest.mark.parametrize("path", ["conftest.py"])
+    def test_the_mapping_hook_widens_the_matrix(self, ci, path):
         import fnmatch
 
         filt = yaml.safe_load(

@@ -217,6 +217,13 @@ jobs:
             # silently failed to register at all on 3.13, going undetected
             # until the post-merge push to dev ran the full matrix). Widens
             # the `test` job's matrix to match; see that job's `matrix:`.
+            #
+            # #2736: only what decides how pytest collects or runs. Other
+            # scripts, and the files that only map tests to tiers
+            # (tests/{pins,experimental,wide}_surface.py), are in `tooling`,
+            # not here: the queue and the push to dev still run every
+            # interpreter. A script a conftest imports is listed by name
+            # (tests/test_dev_process_config.py derives the list).
             infra:
               - 'tests/conftest.py'
               - 'tests/**/conftest.py'
@@ -224,14 +231,9 @@ jobs:
               - 'uv.lock'
               - '.pre-commit-config.yaml'
               - '.github/workflows/ci.yml'
-              - 'scripts/*.sh'
-              - 'scripts/*.py'
-              # The experimental, pins, and wide mappings and the root conftest
-              # that applies them decide which tests the gate runs (#657, #2113, #2114).
+              - 'scripts/check_checkout_imports.py'
               - 'conftest.py'
-              - 'tests/experimental_surface.py'
-              - 'tests/pins_surface.py'
-              - 'tests/wide_surface.py'
+              - 'tests/tooling_surface.py'
             # #2066: the paths the process-tooling tests read, and those tests
             # themselves. tests/test_tooling_surface.py pins this list to
             # tests/tooling_surface.py.
