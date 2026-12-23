@@ -1,0 +1,1 @@
+- Two processes writing one KB at once no longer fail a new entry's write with `NO_OUTCOME` (an `IntegrityError`) when the other process's `pyrite index sync` indexed the new file first: the write now lands as an update of that row. Parallel research workers hit this, leaving a ticket `in_progress` (#2729).

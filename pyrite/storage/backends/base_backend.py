@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import null
+from sqlalchemy import CursorResult, null
 from sqlalchemy.orm import Session
 
 from ...schema.meta_ledger import verified_column
@@ -466,8 +466,60 @@ class BaseBackend(ABC):
         aliases = entry_data.get("aliases") or []
         aliases_json = json.dumps(list(aliases), cls=_SafeEncoder) if aliases else None
 
-        existing = self._session.get(Entry, (entry_id, kb_name))
-        if existing:
+        key = (entry_id, kb_name)
+        existing = self._session.get(Entry, key)
+        if existing is None:
+            # Keyed by column name (`metadata` is the `extra_data` attribute).
+            row = {
+                "id": entry_id,
+                "kb_name": kb_name,
+                "entry_type": entry_data.get("entry_type"),
+                "title": entry_data.get("title"),
+                "body": entry_data.get("body"),
+                "summary": entry_data.get("summary"),
+                "file_path": entry_data.get("file_path"),
+                "content_hash": entry_data.get("content_hash"),
+                "file_mtime_ns": entry_data.get("file_mtime_ns"),
+                "file_size": entry_data.get("file_size"),
+                "meta_state": entry_data.get("meta_state"),
+                "date": entry_data.get("date"),
+                "importance": entry_data.get("importance"),
+                "status": entry_data.get("status"),
+                "location": entry_data.get("location"),
+                # Protocol columns (ADR-0017)
+                "assignee": entry_data.get("assignee"),
+                "assigned_at": entry_data.get("assigned_at"),
+                "priority": entry_data.get("priority"),
+                "due_date": entry_data.get("due_date"),
+                "start_date": entry_data.get("start_date"),
+                "end_date": entry_data.get("end_date"),
+                "coordinates": entry_data.get("coordinates"),
+                "fips": entry_data.get("fips"),
+                "state": entry_data.get("state"),
+                "lifecycle": entry_data.get("lifecycle", "active"),
+                "metadata": metadata_json,
+                "aliases": aliases_json,
+                "created_at": entry_data.get("created_at"),
+                "updated_at": entry_data.get("updated_at"),
+                # Always set indexed_at explicitly — the Column's
+                # server_default="CURRENT_TIMESTAMP" stores the literal
+                # string under some SQLAlchemy/SQLite combinations, which
+                # breaks `_is_stale` on every subsequent sync.
+                # Microsecond precision + explicit UTC offset so
+                # `_is_stale` comparisons against sub-second file mtimes
+                # don't produce false positives immediately after index.
+                "indexed_at": datetime.now(UTC).isoformat(timespec="microseconds"),
+                "created_by": entry_data.get("created_by"),
+                "modified_by": entry_data.get("modified_by"),
+            }
+            if not self._insert_entry_if_absent(row):
+                # Another process indexed this entry between the read above
+                # and the insert (a second worker's `index sync` finding the
+                # file this write just made, #2729): the row is there now, so
+                # this write lands as the update it would have been a moment
+                # later.
+                existing = self._session.get(Entry, key, populate_existing=True)
+        if existing is not None:
             existing.entry_type = entry_data.get("entry_type")
             existing.title = entry_data.get("title")
             existing.body = entry_data.get("body")
@@ -503,51 +555,29 @@ class BaseBackend(ABC):
                 existing.created_by = entry_data.get("created_by")
             if entry_data.get("modified_by"):
                 existing.modified_by = entry_data.get("modified_by")
-        else:
-            entry = Entry(
-                id=entry_id,
-                kb_name=kb_name,
-                entry_type=entry_data.get("entry_type"),
-                title=entry_data.get("title"),
-                body=entry_data.get("body"),
-                summary=entry_data.get("summary"),
-                file_path=entry_data.get("file_path"),
-                content_hash=entry_data.get("content_hash"),
-                file_mtime_ns=entry_data.get("file_mtime_ns"),
-                file_size=entry_data.get("file_size"),
-                meta_state=entry_data.get("meta_state"),
-                date=entry_data.get("date"),
-                importance=entry_data.get("importance"),
-                status=entry_data.get("status"),
-                location=entry_data.get("location"),
-                # Protocol columns (ADR-0017)
-                assignee=entry_data.get("assignee"),
-                assigned_at=entry_data.get("assigned_at"),
-                priority=entry_data.get("priority"),
-                due_date=entry_data.get("due_date"),
-                start_date=entry_data.get("start_date"),
-                end_date=entry_data.get("end_date"),
-                coordinates=entry_data.get("coordinates"),
-                fips=entry_data.get("fips"),
-                state=entry_data.get("state"),
-                lifecycle=entry_data.get("lifecycle", "active"),
-                extra_data=metadata_json,
-                aliases=aliases_json,
-                created_at=entry_data.get("created_at"),
-                updated_at=entry_data.get("updated_at"),
-                # Always set indexed_at explicitly — the Column's
-                # server_default="CURRENT_TIMESTAMP" stores the literal
-                # string under some SQLAlchemy/SQLite combinations, which
-                # breaks `_is_stale` on every subsequent sync.
-                # Microsecond precision + explicit UTC offset so
-                # `_is_stale` comparisons against sub-second file mtimes
-                # don't produce false positives immediately after index.
-                indexed_at=datetime.now(UTC).isoformat(timespec="microseconds"),
-                created_by=entry_data.get("created_by"),
-                modified_by=entry_data.get("modified_by"),
-            )
-            self._session.add(entry)
         self._session.flush()
+
+    def _insert_entry_if_absent(self, row: dict[str, Any]) -> bool:
+        """Insert the ``entry`` row unless one with its key exists; True if it did.
+
+        One statement, ``INSERT ... ON CONFLICT (id, kb_name) DO NOTHING``, so
+        a row another process committed after this write read "no row" is a
+        no-op here, not an ``IntegrityError`` (#2729). ``row`` is keyed by
+        column name.
+        """
+        from sqlalchemy.dialects import postgresql, sqlite
+
+        dialect = postgresql if self._session.get_bind().dialect.name == "postgresql" else sqlite
+        table = Entry.__table__
+        stmt = (
+            dialect.insert(table)
+            .values(row)
+            .on_conflict_do_nothing(  # type: ignore[arg-type]
+                index_elements=["id", "kb_name"]
+            )
+        )
+        result: CursorResult[Any] = self._session.execute(stmt)  # type: ignore[assignment]
+        return bool(result.rowcount == 1)
 
     def _sync_tags(self, entry_id: str, kb_name: str, tags: list[str]) -> None:
         self._session.query(EntryTag).filter_by(entry_id=entry_id, kb_name=kb_name).delete()
