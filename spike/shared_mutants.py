@@ -4,6 +4,7 @@ test that writes, and only those. Restores every file. Needs a clean tracked tre
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 NEW = "tests/test_private_kb_read_scoping.py"
@@ -38,6 +39,11 @@ MUTANTS = {
         "        None if readable is None else tuple(sorted(readable)),\n"
         "        _grant_key(qa, kb_names),\n",
         "",
+    ),
+    "QA cache serves any caller's report": (
+        "pyrite/services/qa_cache.py",
+        "        hit = _CACHE.get(key)\n        if hit is not None and hit[1] == fingerprint and",
+        "        hit = next((v for k, v in _CACHE.items() if k[:2] == key[:2]), None)\n        if hit is not None and",
     ),
     "grants ignored": (
         "pyrite/services/access_policy.py",
@@ -96,6 +102,8 @@ try:
     red, last = run(GUARD, "-k", "test_guard", "-p", "no:randomly")
     print("guard names:", sorted(red[GUARD]), "|", last, flush=True)
     for name, m in MUTANTS.items():
+        if sys.argv[1:] and name not in sys.argv[1:]:
+            continue
         if m:
             path, a, b = Path(m[0]), m[1], m[2]
             src = path.read_text()
