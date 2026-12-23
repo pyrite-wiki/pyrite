@@ -173,8 +173,8 @@ milestones carry the issues; this table carries the promise and the gate.
   user-owned file are the direction, not this release. Many users is
   designed against the engine interface (ADR-0059), so its rules are
   enforced where the files are read, the same way on every surface. The
-  authorization matrix can be written as data before then (#587, phase 1),
-  and the conformance runner reads it.
+  authorization matrix can be written as data earlier, in 0.28 or 0.29
+  (#587, phase 1), and the conformance runner reads it.
 
 ## Core hardening: the phases (added 2026-12-23)
 
@@ -273,8 +273,12 @@ moves to 0.30.** 0.28's promise is "a hardened core" (Phases 1 to 3); 0.29
 stays "alpha plugin and API contracts", written against the interface, with
 the operation vectors; "one operator, many users" moves to 0.30, because its
 rules must be enforced under the interface. Many users had been promised for
-0.28 since the 0.26 plan; its open issues moved to the 0.30 milestone, and
-the hardening, engine-interface and test issues stayed in 0.28.
+0.28 since the 0.26 plan. The open many-users issues moved to the 0.30
+milestone (#586, #587, #1486, #539, #382, #1840 and the issues around them,
+including the change-set overlay #726 and the write-path spike #730); the
+plugin read through `_raw_conn` (#1315) moved to 0.29; the hardening,
+engine-interface and test issues stayed in 0.28, with #1487 (each table
+declared derived or state) beside #2719.
 
 The history sections below predate this release line.
 Where they differ, this section wins; their detail is kept for the reasoning.
