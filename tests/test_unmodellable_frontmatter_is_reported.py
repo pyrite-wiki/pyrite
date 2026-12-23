@@ -544,14 +544,15 @@ def test_validate_entry_on_a_duplicate_key_file_agrees_with_the_kb_report(tmp_pa
 
 def test_the_listing_names_the_entry_by_its_id_not_its_file_name(tmp_path: Path):
     """The id is the reader's (an explicit ``id:``, else the one derived from
-    the title); only a file that cannot be read at all (a duplicate key)
-    falls back to the file's stem."""
+    the title); a file that cannot be read at all (a duplicate key) has none in
+    ``index health``, since the file decides its id, never its name (#2688).
+    ``qa validate`` still files that issue under the stem."""
     tagged = "---\nid: real-id\ntitle: Real\ntype: note\n!!str flag: 1\n---\n\nText.\n"
     dup = "---\ntitle: Dup\ntype: note\nyear: 2025\nyear: 2026\n---\n\nText.\n"
     config = _env_with(tmp_path, {"some-file.md": tagged, "dup-file.md": dup})
     rows = {Path(r["path"]).name: r for r in _health(config)["unmodellable_frontmatter"]}
     assert rows["some-file.md"]["id"] == "real-id"
-    assert rows["dup-file.md"]["id"] == "dup-file"
+    assert rows["dup-file.md"]["id"] is None
     issues = {
         Path(i["path"]).name: i
         for i in _validate_kb(config)["issues"]

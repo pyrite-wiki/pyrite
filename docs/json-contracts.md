@@ -750,10 +750,10 @@ a row here (a test compares this table with the command's output).
 | `undeclared_types` | Entries whose `type` is not declared in the KB's `kb.yaml`, core types included. | Warning | Hand edit the `type`, or declare it in `kb.yaml`, then `pyrite index sync`. |
 | `missing_required_fields` | Entries missing a field the type's `required:` list declares. | Warning | `pyrite update <id> -f <field>=<value>`. |
 | `subdirectory_mismatches` | Entries whose file is outside the type's declared `subdirectory:`. | Warning | `pyrite index reconcile <kb> --apply`. |
-| `malformed_frontmatter` | Files that read but whose frontmatter does not parse. | Warning | Hand edit the YAML, then `pyrite index sync`. |
-| `unreadable_files` | Files that exist but whose bytes cannot be read or decoded. | Failure | Fix permissions or encoding, then `pyrite index sync`. |
+| `malformed_frontmatter` | Files that read but whose frontmatter does not parse. Rows carry `ids` and `fix` (see "`ids unreadable`"). | Warning | Hand edit the YAML, then `pyrite index sync`. |
+| `unreadable_files` | Files that exist but whose bytes cannot be read or decoded. Rows carry `ids` and `fix` (see "`ids unreadable`"). | Failure | Fix permissions or encoding, then `pyrite index sync`. |
 | `unreadable_kbs` | KBs whose `kb.yaml` Pyrite could not check or read (for example, a KB folder it may not search), as `{kb, error}`; every other KB is still checked. | Failure | Fix the folder's permissions, then `pyrite index sync`. |
-| `unreadable_folders` | Folders below a KB's root that the index walk could not list (for example, mode `000` or `100`), as `{kb, path, error}`: `path` KB-relative, `error` the fixed `KB_UNREADABLE` message, never the OS's words. The index rows of the entries under such a folder are kept as they are (#1546). Only the outermost of nested folders is named; a folder under a dot-prefixed folder or `_templates/` is never named (the walk lists nothing there). A symbolic link the OS reports as one is never named, whatever its target. REST `GET /api/kbs/{name}/health`, MCP `kb_registry_health` and `pyrite kb health` carry it as a count. See "A folder or file Pyrite cannot reach". | Failure | Fix the folder's permissions, then `pyrite index sync`. |
+| `unreadable_folders` | Folders below a KB's root that the index walk could not list (for example, mode `000` or `100`), as `{kb, path, error, ids, fix}`: `path` KB-relative, `error` the fixed `KB_UNREADABLE` message, never the OS's words, `ids` null (see "`ids unreadable`"). The index rows of the entries under such a folder are kept as they are (#1546). Only the outermost of nested folders is named; a folder under a dot-prefixed folder or `_templates/` is never named (the walk lists nothing there). A symbolic link the OS reports as one is never named, whatever its target. REST `GET /api/kbs/{name}/health`, MCP `kb_registry_health` and `pyrite kb health` carry it as a count. See "A folder or file Pyrite cannot reach". | Failure | Fix the folder's permissions, then `pyrite index sync`. |
 | `orphaned_entries` | Indexed IDs absent from the readable files although the recorded path exists. | Failure | `pyrite index sync` (or hand edit the ID). |
 | `invalid_statuses` | Entries whose `status` a plugin validator's enum rejects. | Warning | `pyrite update <id> -f status=<allowed>`. |
 | `off_list_values` | Off-list values of declared enums, with their `origin` and `severity`. | Failure for `severity: error`; warning for `warning`; `info` changes nothing | `pyrite update <id> -f <field>=<allowed>`. |
@@ -766,7 +766,8 @@ a row here (a test compares this table with the command's output).
 | `type_name_drift_total` | Number of drift groups before the report's cap. | Metadata, not a finding | Fix the groups listed there. |
 | `type_name_drift_has_more` | Whether more drift groups exist beyond the 100-group cap. | Metadata, not a finding | Narrow with `-k <kb>`; fix the groups listed. |
 | `schema_errors` | KBs whose `kb.yaml` failed to load. A row with `error_code: KB_CONFIG_INVALID` (the file does not load as a mapping, #1547) is Unhealthy; a row with no `error_code` (a key with the wrong shape, such as `types: null`) is a Warning. | Unhealthy / Warning | Hand edit `kb.yaml`, then `pyrite index sync`. |
-| `unmodellable_frontmatter` | Files whose frontmatter Pyrite cannot model (a non-string key, a set, a duplicate key). | Warning | Hand edit the unsupported frontmatter, then `pyrite index sync`. |
+| `unmodellable_frontmatter` | Files whose frontmatter Pyrite cannot model (a non-string key, a set, a duplicate key). Rows carry `ids` and `fix` (see "`ids unreadable`"). | Warning | Hand edit the unsupported frontmatter, then `pyrite index sync`. |
+| `undetermined_ids` | Files that load but whose `id:` is a list or a mapping, which names no entry, as `{kb, path, line, ids, fix}`: `path` KB-relative, `ids` null (#2688). `pyrite kb meta move` converts nothing while there is one. Not carried by REST or MCP. | Warning | Give the file one text value for `id:`, then `pyrite index sync`. |
 | `double_spellings` | Fields one file spells twice (`k:` and `metadata.k`, or a field and its alias). | Warning | `pyrite qa fix <kb>` when both values are identical; otherwise hand edit both spellings. |
 | `checks` | The detailed arrays behind the counts above, under the same key names. | Not a finding | Fix the rows above; this key repeats them for callers that want paths and ids. |
 
@@ -774,7 +775,7 @@ a row here (a test compares this table with the command's output).
 `unreadable_files` and `orphaned_entries` arrays both at the top level and in
 `checks`:
 
-- `unreadable_files` rows are `{kb, path, error}`. They represent files that
+- `unreadable_files` rows are `{kb, path, error, ids, fix}`. They represent files that
   exist but whose bytes cannot be read or decoded (an `OSError` or a
   `UnicodeError`, for a Markdown file and a `__collection.yaml` alike);
   `error` includes the exception type and message. Any such row makes status
@@ -937,14 +938,17 @@ One rule decides both and the refusal
 non-mapping or one flow-style `{...}` root) gets no write through Pyrite,
 body included; an update is refused with `VALIDATION_FAILED` and the reason
 (#760 (b)). `index health` lists each such file once under
-`unmodellable_frontmatter`: `{kb, id, path, line, reason}`, where `line` is
+`unmodellable_frontmatter`: `{kb, id, path, line, reason, ids, fix}`, where `line` is
 the 1-based line of the key (or root) the reason names, `reason` is the
 refusal's own text, and `id` is the reader's id for the file (an explicit
-`id:`, else the one derived from the title; the file's stem when the file
-cannot be read at all). The status is `warning`. `qa validate` (the KB and
+`id:`, else the one derived from the title; null when the file cannot be
+read at all, as with a duplicate key: before #2688 it was the file's stem,
+which the file does not say). `ids` and `fix` are described under "`ids
+unreadable`". The status is `warning`. `qa validate` (the KB and
 one entry alike) reports one `frontmatter_unmodellable` issue per such file,
-`severity: "warning"`, `field: "frontmatter"`, with the same `path`, `line`
-and `entry_id` and the reason in `message`. One rule decides both
+`severity: "warning"`, `field: "frontmatter"`, with the same `path` and
+`line`, the reason in `message`, and the id as `entry_id` (still the file's
+stem when the file cannot be read, so `qa validate <stem>` finds it). One rule decides both
 (`storage.file_operations.frontmatter_refusal`), so a file is listed exactly
 when an update of it is refused, for the same reason, at the same line.
 A read is refused only when the file has no readable fields: `get` of a
@@ -2995,7 +2999,8 @@ answer, with `--dry-run` or not:
   nor does one that cannot be opened, or a folder that cannot be listed. It
   could share any ledger, so nothing is converted: the file is reported as
   `unreadable`, and each entry that would have been converted is
-  `undetermined_id`, its `message` naming the file to fix. A
+  `undetermined_id`, its `message` naming the file to fix and
+  `pyrite ids unreadable`, which lists every such file. A
   `__collection.yaml` counts the same way. A file with no frontmatter holds no id
   and holds nothing back, whether or not it decodes; a UTF-16 file still
   reads that way (#2700). `kept`: what `move` leaves in place by design, with
@@ -3209,7 +3214,8 @@ migrates; until then `kb validate` drift exits `2` and `ids missing` `3`.
   - `pyrite init` that created the KB but could not index it, and
     `pyrite extension install --verify` that installed a plugin that would not
     load (always `3`: the install happened);
-  - `pyrite ids missing` (a file has no `id:`, an empty one, or cannot be
+  - `pyrite ids missing` (not `ids unreadable`, which is a check: `0` or `1`;
+    a file has no `id:`, an empty one, or cannot be
     read) and `pyrite ids pin` (a file or collision group was left, and the
     output says which and why). See `docs/pinning-entry-ids.md`.
 
@@ -3573,6 +3579,83 @@ not parse still loses its row, as before.
   named. A background sync job keeps the rows and reports `unreadable_folders`
   and `unreadable_files` as integer counts in its job result (never server
   paths); `pyrite index health` names each folder and file locally.
+
+## `ids unreadable`: every file Pyrite cannot load
+
+`pyrite ids unreadable -k <kb>` lists each file of the KB that Pyrite cannot
+load as an entry, and each folder it cannot list, exactly once (#2688). It
+reads the files, not the index, so it works before the first `index sync`, and
+it writes nothing. CLI only: REST and MCP health stay counts. It exits `0` when the
+list is empty and `1` when it is not; an error (an unknown KB, a `kb.yaml`
+that does not load) also exits `1`, with the [error shape](#error-shape) and
+no `unreadable` key. For a KB named `notes` whose `people/ada.md` is
+
+```markdown
+---
+id: ada
+title: Ada: a life
+---
+```
+
+`pyrite ids unreadable -k notes` prints
+
+```json
+{
+  "kb": "notes",
+  "unreadable": [
+    {
+      "path": "people/ada.md",
+      "reason": "invalid_yaml",
+      "line": 3,
+      "column": 11,
+      "ids": null,
+      "fix": "Fix the YAML at line 3, column 11 of people/ada.md, then run `pyrite index sync`."
+    }
+  ],
+  "count": 1
+}
+```
+
+| Field | Value |
+|---|---|
+| `path` | The file or folder, relative to the KB. Rows are sorted by it. |
+| `reason` | A code from the table below. |
+| `line` | 1-based, in the file (its opening `---` is line 1), or null when no line is known. |
+| `column` | 1-based, or null. |
+| `ids` | The ids the file may hold: a list, or null when they cannot be determined, so it may be any id. Text that does not parse never proves an id, however plainly its `id:` line reads (ADR-0057). `[]`: the file holds no entry. Never a filename. |
+| `fix` | What to do, on one line. It may name fields or the loader's own words; do not parse it. |
+
+| Reason | The file | `ids` |
+|---|---|---|
+| `folder_unreadable` | A folder that cannot be listed. Its files are not guessed at. | null |
+| `file_unreadable` | The operating system refused the read. | null |
+| `outside_kb` | A symbolic link out of the KB or to itself, or a file with a second hard link. Nothing it leads to is read. | null |
+| `not_a_file` | A folder, pipe or device with an entry file's name. | null |
+| `not_utf8` | Bytes that are not UTF-8. | null; `[]` with no frontmatter |
+| `utf_16` | A UTF-16 file. | `[]`, whatever it states (#2700) |
+| `no_frontmatter` | No opening `---` line. | `[]` |
+| `unclosed_frontmatter` | No closing `---` line. | null |
+| `bad_delimiter` | A line that starts with `---` and is not a `---` line on its own. | null |
+| `unsupported_frontmatter` | TOML or JSON frontmatter. | null |
+| `invalid_yaml` | YAML that does not parse. | null |
+| `yaml_over_limit` | YAML past Pyrite's size or nesting limits, or with a recursive alias. | null |
+| `duplicate_key` | A key written twice. | null |
+| `not_a_mapping` | YAML that is not `key: value` at its root. | null |
+| `unmodellable_key` | A tagged or complex key the type's loader fails on. | a list |
+| `refused_by_type` | It parses, and its type does not accept a value. | a list; null when no id can be derived |
+| `id_not_text` | It loads, but its `id:` is a list or a mapping. | null |
+
+Not listed: a file that loads, with or without an `id:` (`pyrite ids missing`
+lists those without); an in-KB link to another entry file (it is that file's),
+or to nothing (`index health`'s `dangling_links`); a file the walk skips, such
+as a README. A file that loads but that no update reaches (a tagged key) is
+`index health`'s `unmodellable_frontmatter`.
+
+`index health`'s rows under `unreadable_files`, `unreadable_folders`,
+`malformed_frontmatter`, `unmodellable_frontmatter` and `undetermined_ids`
+carry `ids` and `fix` from the same reading, as do `kb validate`'s
+`malformed_frontmatter` rows. There, one file can be under two keys: a
+duplicate key is both `malformed_frontmatter` and `unmodellable_frontmatter`.
 
 ## `index sync --confirm`: is each named entry indexed and searchable?
 

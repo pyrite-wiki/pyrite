@@ -84,6 +84,9 @@ git commit -qam "Pin entry ids before upgrading Pyrite"
 pyrite index build -k notes
 ```
 
+A file `ids missing` skips because Pyrite cannot load it is listed with its fix
+by `pyrite ids unreadable -k notes`.
+
 ## For agents
 
 Without `--format text`, every command above prints the same as JSON (the

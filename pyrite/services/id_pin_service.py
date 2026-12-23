@@ -370,6 +370,15 @@ def scan(kb_config: KBConfig) -> IdScan:
     return result
 
 
+def unreadable(kb_config: KBConfig) -> list[dict[str, Any]]:
+    """Every entry file and folder of the KB that Pyrite cannot load, once each,
+    with the ids it may hold and its fix (``KBRepository.unloadable_files``,
+    #2688). A KB whose files or ``kb.yaml`` cannot be read raises its own
+    refusal, never an empty list. Writes nothing; needs no index."""
+    kb_config.check_readable()
+    return KBRepository(kb_config).unloadable_files()
+
+
 # --- plan and apply --------------------------------------------------------
 
 

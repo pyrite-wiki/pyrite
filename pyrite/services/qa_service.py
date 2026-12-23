@@ -1608,6 +1608,11 @@ class QAService:
         from ..storage.repository import KBRepository
         from .kb_service import files_the_index_may_miss
 
+        def named(row: dict[str, Any]) -> str:
+            """The name an issue goes under: a file with no readable id is
+            asked for by its stem here (``index health`` gives it no id)."""
+            return row["id"] or Path(row["path"]).stem
+
         kb_config = self.config.get_kb(kb_name)
         if kb_config is None:
             return
@@ -1621,11 +1626,11 @@ class QAService:
             else:
                 repo = KBRepository(kb_config)
                 may_miss = sorted(files_the_index_may_miss(self.db, repo))
-                rows = [r for r in unmodellable_files(kb_config, may_miss) if r["id"] == entry_id]
+                rows = [r for r in unmodellable_files(kb_config, may_miss) if named(r) == entry_id]
         for row in rows:
             issues.append(
                 {
-                    "entry_id": row["id"],
+                    "entry_id": named(row),
                     "kb_name": kb_name,
                     "rule": "frontmatter_unmodellable",
                     "severity": "warning",

@@ -5,6 +5,8 @@ Handles reading and writing entries to/from markdown files.
 Each KB is a directory of markdown files with YAML frontmatter.
 """
 
+import codecs
+import contextlib
 import io
 import logging
 import os
@@ -13,7 +15,7 @@ import stat
 from collections.abc import Callable, Iterator, Set
 from dataclasses import dataclass
 from pathlib import Path
-from typing import overload
+from typing import Any, overload
 
 from ..config import KBConfig
 from ..exceptions import (
@@ -28,11 +30,13 @@ from ..exceptions import (
     kb_origin,
     os_reason,
     outside_text,
+    public_text,
 )
 from ..migrations import get_migration_registry, load_plugin_migrations
 from ..models import Entry, EventEntry
 from ..models.collection import CollectionEntry
 from ..models.core_types import (
+    _loader_refuses,
     _refused_fields,
     _without,
     could_hold_id,
@@ -50,6 +54,8 @@ from ..utils.frontmatter import (
     Frontmatter,
     Malformed,
     NoFrontmatter,
+    Unsupported,
+    Unterminated,
     describe,
     split_frontmatter,
 )
@@ -71,6 +77,7 @@ from .entry_writer import (
     remove_entry_files,
     updated_at_stamp,
 )
+from .unloadable import unloadable_row
 
 logger = logging.getLogger(__name__)
 
@@ -318,6 +325,16 @@ def _text_of(raw: bytes) -> str:
     the bytes (``_inside_text``, ``load_entry_from_bytes``), so what it
     parses is what a read of the file would give."""
     return io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8").read()
+
+
+def _first_undecodable(raw: bytes) -> tuple[int, int]:
+    """1-based ``(line, column)`` of the first byte of ``raw`` that is not UTF-8,
+    in the lines ``_text_of`` would read: every byte UTF-8 cannot hold decodes
+    to a lone surrogate, which UTF-8 text never has."""
+    text = raw.decode("utf-8", errors="surrogateescape")
+    at = next((i for i, c in enumerate(text) if "\udc80" <= c <= "\udcff"), len(text))
+    good = _text_of(text[:at].encode("utf-8"))
+    return good.count("\n") + 1, len(good) - good.rfind("\n")
 
 
 def new_entry_text(entry: Entry) -> str:
@@ -1157,6 +1174,152 @@ class KBRepository:
         if found is None and not is_collection:
             found = id_text(fm.get("id"))  # it parses, but its migration raised
         return None if found is None else (found,)
+
+    def unloadable_file(self, file_path: Path) -> dict[str, Any] | None:
+        """The listing's row for one walked file that cannot be loaded as an
+        entry (``storage.unloadable``: path, reason, line, column, ids, fix), or
+        None: it loads, or nothing is there (an in-KB link to nothing, a file
+        removed since the walk). THE answer to "what is wrong with this file"
+        for ``pyrite ids unreadable`` and ``index health`` (#2688).
+
+        The file is read once, through ``read_id``, the id locators' one read
+        path (``KBFiles``): nothing outside the KB is read or described. Nothing
+        is written.
+        """
+        captured: list[object] = []
+        why = self.read_id(file_path, _capture=captured)[1]
+        if captured and isinstance(captured[0], bytes):
+            return self.unloadable_bytes(file_path, captured[0], why)
+        if captured:
+            reason, why = "file_unreadable", str(captured[0])
+        elif why == "not a regular file":
+            # A folder, a pipe or a device -- or nothing at all, which only the
+            # folder's own listing tells apart without a second kind of probe.
+            if self.dangling_target(file_path) or file_path not in self.list_all_files():
+                return None
+            reason = "not_a_file"
+        elif why == public_text(KBFileReadOutsideRootError(), already_logged=True):
+            reason = "outside_kb"
+        else:
+            reason = "file_unreadable"
+        ids = self.ids_file_may_hold(file_path, None)
+        return self._unloadable_row(file_path, reason, ids, detail=why or "")
+
+    def _unloadable_row(
+        self, file_path: Path, reason: str, ids: tuple[str, ...] | None, **known: Any
+    ) -> dict[str, Any]:
+        return unloadable_row(self.path, self._rel(file_path), reason, ids, **known)
+
+    def unloadable_bytes(
+        self, file_path: Path, raw: bytes, why: str | None
+    ) -> dict[str, Any] | None:
+        """``unloadable_file`` for bytes read inside the KB, and ``why``:
+        ``read_id``'s reason for those bytes (None when it read an id).
+
+        ``line`` and ``column`` count in the file, its opening ``---`` line
+        included."""
+        entry = None
+        if why is None:
+            # What parses and migrates can still be refused by its type.
+            with contextlib.suppress(FrontmatterError):
+                entry = self.load_entry_from_bytes(file_path, raw)
+        if entry is None:
+            return self._why_unloadable(file_path, raw, why)
+        if isinstance(entry.id, str) and entry.id:
+            return None
+        ids = self.ids_file_may_hold(file_path, raw)
+        if ids is not None:
+            return None  # a number, a date: `id_text` spells it
+        # It loads with a list or a mapping for an id, which names no entry.
+        start, block = self._yaml_block(file_path, _text_of(raw))
+        line = column = None
+        fm: Any = load_yaml(block)
+        with contextlib.suppress(KeyError):  # an id merged in (`<<`) has no place of its own
+            at = fm.lc.key("id")
+            line, column = start + at[0] + 1, at[1] + 1
+        return self._unloadable_row(file_path, "id_not_text", ids, line=line, column=column)
+
+    @staticmethod
+    def _yaml_block(file_path: Path, text: str) -> tuple[int, str]:
+        """``(lines before it, the YAML)`` of an entry file's text: a
+        collection's is the whole file."""
+        if file_path.name != "__collection.yaml":
+            split = split_frontmatter(text)
+            if isinstance(split, Frontmatter):
+                return text.count("\n", 0, split.yaml_start), split.text
+        return 0, text
+
+    def _why_unloadable(self, file_path: Path, raw: bytes, why: str | None) -> dict[str, Any]:
+        """The row for bytes that do not load. The bytes decide the reason;
+        ``why`` is only the detail of one nothing else explains."""
+        from .file_operations import FrontmatterSpan, unmodellable_reason
+
+        ids = self.ids_file_may_hold(file_path, raw)
+
+        def row(reason: str, **known: Any) -> dict[str, Any]:
+            return self._unloadable_row(file_path, reason, ids, **known)
+
+        try:
+            text = _text_of(raw)
+        except UnicodeDecodeError:
+            if raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+                return row("utf_16")
+            line, column = _first_undecodable(raw)
+            return row("not_utf8", line=line, column=column)
+        span = FrontmatterSpan(0, len(text), len(text))  # a collection: YAML all through
+        if file_path.name != "__collection.yaml":
+            split = split_frontmatter(text)
+            if isinstance(split, NoFrontmatter):
+                return row("no_frontmatter")
+            if isinstance(split, Unterminated):
+                return row("unclosed_frontmatter")
+            if isinstance(split, Malformed):
+                return row("bad_delimiter", line=split.line)
+            if isinstance(split, Unsupported):
+                return row("unsupported_frontmatter", detail=describe(split))
+            span = FrontmatterSpan(split.yaml_start, split.close_start, split.close_end)
+        shape = unmodellable_reason(text, span)
+        if shape is not None:
+            if "duplicate key" in shape[0]:
+                reason = "duplicate_key"
+            elif "not a mapping" in shape[0]:
+                reason = "not_a_mapping"
+            else:  # it parses, and its type's loader failed over the odd key
+                reason = "unmodellable_key"
+            return row(reason, line=shape[1])
+        start, block = self._yaml_block(file_path, text)
+        try:
+            fm = load_yaml(block)
+        except (YamlLimitError, RecursionError):
+            return row("yaml_over_limit", detail=why or "")
+        except (FrontmatterError, ValueError, TypeError, KeyError):
+            at = yaml_error_position(block)
+            if at is None:  # it scans and does not compose (an unknown alias): no place known
+                return row("invalid_yaml")
+            return row("invalid_yaml", line=start + at[0], column=at[1])
+        if why is None:  # its id reads, so only its type's loader can say
+            refused = _refused_fields(fm, "")
+            named = "; ".join(f"{key}: {message}" for key, message in refused.items())
+            why = named or _loader_refuses(fm)
+        return row("refused_by_type", detail=why or "")
+
+    def unloadable_files(self) -> list[dict[str, Any]]:
+        """``unloadable_file``'s row for every file the walk lists that Pyrite
+        cannot load, and one for each folder the walk could not list (its files
+        are not guessed at), sorted by path. An alias is its target's file and
+        is not asked about."""
+        folders: list[str] = []
+        walked = [p for p, target in self.walk_files(unreadable=folders) if target is None]
+        rows = [self.unloadable_folder(folder) for folder in folders]
+        for file_path in (*walked, *self.list_collection_files()):
+            row = self.unloadable_file(file_path)
+            if row is not None:
+                rows.append(row)
+        return sorted(rows, key=lambda row: str(row.get("path")))
+
+    def unloadable_folder(self, rel: str) -> dict[str, Any]:
+        """The row for a folder the walk could not list: it may hold any id."""
+        return unloadable_row(self.path, rel, "folder_unreadable", None)
 
     def diagnose_unreadable(
         self,
