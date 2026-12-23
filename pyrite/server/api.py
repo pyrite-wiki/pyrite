@@ -9,16 +9,26 @@ limiter, and the application factory.
 """
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
+from starlette.requests import HTTPConnection
 
 from .. import __version__
 from ..config import PyriteConfig, Settings, load_config
@@ -97,8 +107,11 @@ def principal_rate_key(request: Request) -> str:
 # Dependencies (imported by endpoint modules)
 #
 # Service state lives on ``app.state.pyrite_*`` attributes, initialised by
-# ``create_app()``.  DI functions read from app.state so each FastAPI app
-# instance is fully isolated — no cross-test contamination via module globals.
+# ``create_app()``.  DI functions read the app of the connection they serve, so
+# each FastAPI app instance is fully isolated — no cross-test contamination via
+# module globals. ``dependency_overrides`` stays empty for the tests that need a
+# seam: with one entry in it, FastAPI rebuilds every dependency it resolves, for
+# every route at startup and again on every request (#2695).
 # =============================================================================
 
 
@@ -115,45 +128,41 @@ def _init_app_state(application: FastAPI, config: PyriteConfig) -> None:
     application.state.pyrite_diff_db_cache = {}  # (user_id, kb_name) → PyriteDB
 
 
-def get_config() -> PyriteConfig:
-    """Get or load configuration.
+def get_config(conn: HTTPConnection) -> PyriteConfig:
+    """The configuration of the app serving this connection."""
+    config: PyriteConfig = conn.app.state.pyrite_config
+    return config
 
-    When used inside a FastAPI app created by ``create_app()``, this is
-    overridden via ``dependency_overrides`` to return the app-state config.
-    Direct calls (non-DI contexts) fall back to ``load_config()``.
+
+def get_db(conn: HTTPConnection) -> Iterator[PyriteDB]:
+    """A handle on the app's database, for this request only (#131).
+
+    A generator, so FastAPI opens the handle before the handler and closes it
+    after the response; ``_app_get_db`` in ``create_app`` says why both halves
+    matter.
     """
-    return load_config()
+    yield from conn.app.state.pyrite_request_db()
 
 
-def get_db() -> PyriteDB:
-    """Get or create database connection.
+def get_index_mgr(
+    config: PyriteConfig = Depends(get_config),
+    db: PyriteDB = Depends(get_db),
+) -> IndexManager:
+    """An ``IndexManager`` bound to *this request's* handle (#2478).
 
-    When used inside a FastAPI app created by ``create_app()``, this is
-    overridden via ``dependency_overrides`` to return the app-state DB.
-    Direct calls (non-DI contexts) create a fresh connection.
+    Caching one ``IndexManager`` on ``app.state`` pinned it to the shared
+    ``PyriteDB``, so endpoints like ``GET /api/stats`` read through the
+    thread-local fallback session and leaked a pooled connection per worker
+    thread. Building it per request from the request handle costs one
+    object and returns its connection to the pool when the request ends.
     """
-    config = load_config()
-    return PyriteDB(config.settings.index_path)
-
-
-def get_index_mgr() -> IndexManager:
-    """Get or create index manager.
-
-    Overridden via ``dependency_overrides`` inside FastAPI apps.
-    """
-    config = load_config()
-    db = PyriteDB(config.settings.index_path)
     return IndexManager(db, config)
 
 
-def get_index_worker() -> IndexWorker:
-    """Get or create index worker.
-
-    Overridden via ``dependency_overrides`` inside FastAPI apps.
-    """
-    config = load_config()
-    db = PyriteDB(config.settings.index_path)
-    return IndexWorker(db, config)
+def get_index_worker(conn: HTTPConnection) -> IndexWorker:
+    """The app's one index worker, started on first use."""
+    worker: IndexWorker = conn.app.state.pyrite_start_index_worker()
+    return worker
 
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -354,7 +363,15 @@ def get_kb_registry(
     db: PyriteDB = Depends(get_db),
     index_mgr: IndexManager = Depends(get_index_mgr),
 ) -> KBRegistryService:
-    """Get KBRegistryService instance via DI."""
+    """A registry bound to *this request's* handle.
+
+    One cached on app state would hold the shared ``PyriteDB``, so its ORM
+    reads would resolve to the thread-local fallback session -- which opens a
+    transaction per request that nothing closes, and the connection is never
+    returned to the pool. Measured: five requests to ``GET /api/kbs`` produced
+    five checkouts and zero check-ins, and request 58 died with ``QueuePool
+    limit of size 40 overflow 20 reached``.
+    """
     return KBRegistryService(config, db, index_mgr)
 
 
@@ -1241,16 +1258,38 @@ limiter = Limiter(key_func=_anonymized_key_func)
 # =============================================================================
 
 
+@lru_cache(maxsize=1)
+def _api_router() -> APIRouter:
+    """The endpoint routers under /api, with auth and the read-tier baseline.
+
+    Built once per process and shared by every app: it holds declarations only,
+    and what a request needs comes from the app serving it. Including a router
+    makes FastAPI resolve every route in it, to check that no path is empty. It
+    keeps that answer on the router, so with a new one for each app the check
+    was most of what ``create_app`` cost (#2695). Never add a route to it for one
+    app: include a router in that app instead.
+    """
+    from .endpoints import all_routers
+
+    api_router = APIRouter(
+        prefix="/api",
+        dependencies=[
+            Depends(verify_api_key),
+            Depends(requires_tier("read")),
+            Depends(bind_acting_account),
+        ],
+    )
+    for router in all_routers:
+        api_router.include_router(router)
+    return api_router
+
+
 def create_app(config: PyriteConfig | None = None) -> FastAPI:
     """Create and configure the FastAPI application.
 
     Args:
         config: Optional config to use. If None, loads from default config file.
     """
-    from fastapi import APIRouter
-
-    from .endpoints import all_routers
-
     application = FastAPI(
         title="pyrite API",
         description="REST API for pyrite knowledge management",
@@ -1266,7 +1305,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
     # Store all service state on app.state for per-app isolation
     _init_app_state(application, config)
 
-    # Override DI functions to read from app.state instead of module globals
+    # The app's own state, as the dependencies and the middleware read it
     def _app_get_config() -> PyriteConfig:
         return application.state.pyrite_config
 
@@ -1275,7 +1314,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
 
         Plain accessor for the other app-state builders below (index manager,
         KB registry, index worker), which need the object, not a request
-        scope. The *dependency* is ``_app_get_db`` underneath.
+        scope. The *dependency* is ``get_db``, through ``_app_get_db`` underneath.
         """
         if application.state.pyrite_db is None:
             cfg = application.state.pyrite_config
@@ -1315,31 +1354,6 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
         with db.request_handle() as handle:
             yield handle
 
-    def _app_get_index_mgr(db: PyriteDB = Depends(_app_get_db)) -> IndexManager:
-        """An ``IndexManager`` bound to *this request's* handle (#2478).
-
-        Caching one ``IndexManager`` on ``app.state`` pinned it to the shared
-        ``PyriteDB``, so endpoints like ``GET /api/stats`` read through the
-        thread-local fallback session and leaked a pooled connection per worker
-        thread. Building it per request from the request handle costs one
-        object and returns its connection to the pool when the request ends.
-        """
-        return IndexManager(db, _app_get_config())
-
-    def _request_kb_registry(db: PyriteDB = Depends(_app_get_db)) -> KBRegistryService:
-        """A registry bound to *this request's* handle.
-
-        The cached app-state registry holds the shared ``PyriteDB``, so its
-        ORM reads resolve to the thread-local fallback session -- which opens
-        a transaction per request that nothing closes, and the connection is
-        never returned to the pool. Measured before this: five requests to
-        ``GET /api/kbs`` produced five checkouts and zero check-ins, and
-        request 58 died with ``QueuePool limit of size 40 overflow 20
-        reached``. Building it per request from the handle costs one object
-        and keeps the engine, pool and backend shared.
-        """
-        return KBRegistryService(_app_get_config(), db, _app_get_index_mgr(db))
-
     def _app_get_index_worker() -> IndexWorker:
         if application.state.pyrite_index_worker is None:
             worker = IndexWorker(_app_db(), _app_get_config())
@@ -1364,17 +1378,17 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
             application.state.pyrite_index_worker = worker
         return application.state.pyrite_index_worker
 
-    application.dependency_overrides[get_config] = _app_get_config
-    application.dependency_overrides[get_db] = _app_get_db
-    application.dependency_overrides[get_index_mgr] = _app_get_index_mgr
-    application.dependency_overrides[get_index_worker] = _app_get_index_worker
-    application.dependency_overrides[get_kb_registry] = _request_kb_registry
+    # What the module-level dependencies above call. Held by the app, not by
+    # FastAPI's process-wide caches, so an app is freed when it is dropped.
+    application.state.pyrite_request_db = _app_get_db
+    application.state.pyrite_start_index_worker = _app_get_index_worker
 
     # Seed config KBs into DB registry inside a scoped handle so startup does
     # not leave a thread-local fallback session checked out from the pool.
     try:
         with _app_db().request_handle() as handle:
-            registry = KBRegistryService(_app_get_config(), handle, _app_get_index_mgr(handle))
+            cfg = _app_get_config()
+            registry = get_kb_registry(cfg, handle, get_index_mgr(cfg, handle))
             seeded = registry.seed_from_config()
         if seeded:
             logger.info("Seeded %d config KB(s) into registry", seeded)
@@ -1567,29 +1581,21 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
     # open their own per-request handle (#131) around the auth lookup.
     mount_mcp_routes(application, _app_get_config, _app_db)
 
-    # Collect endpoint routers under /api with auth + read-tier baseline
-    api_router = APIRouter(
-        prefix="/api",
-        dependencies=[
-            Depends(verify_api_key),
-            Depends(requires_tier("read")),
-            Depends(bind_acting_account),
-        ],
-    )
-    for r in all_routers:
-        api_router.include_router(r)
-    application.include_router(api_router)
+    application.include_router(_api_router())
 
     # Health check (not behind /api — used for infra probes, no rate limit)
     @application.get("/health", tags=["Admin"])
-    def health_check():
+    def health_check(request: Request):
         """Health check endpoint."""
+        # Read through the request: FastAPI keeps every handler it classifies in
+        # a process-wide cache, so a handler closing over the app keeps the app.
+        state = request.app.state
         result: dict[str, Any] = {
             "status": "ok",
             "timestamp": datetime.now(UTC).isoformat(),
         }
-        if config.settings.prewarm_embeddings:
-            svc = getattr(application.state, "pyrite_embedding_svc", None)
+        if state.pyrite_config.settings.prewarm_embeddings:
+            svc = getattr(state, "pyrite_embedding_svc", None)
             result["embeddings"] = {
                 "ready": svc.is_warm if svc else False,
             }
