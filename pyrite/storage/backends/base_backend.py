@@ -476,13 +476,13 @@ class BaseBackend(ABC):
             if entry_data.get("_kb_root") or "_edge_endpoints" in entry_data:
                 self._sync_edge_endpoints(entry_id, kb_name, entry_data)
             self._session.commit()
-        except (StaleDataError, OperationalError) as exc:
+        except Exception as exc:
             self._session.rollback()
             # StaleDataError: an UPDATE matched no row, because another process
             # deleted it after this write read it.
-            if (
-                isinstance(exc, StaleDataError)
-                or getattr(exc.orig, "pgcode", None) == _PG_SERIALIZATION_FAILURE
+            if isinstance(exc, StaleDataError) or (
+                isinstance(exc, OperationalError)
+                and getattr(exc.orig, "pgcode", None) == _PG_SERIALIZATION_FAILURE
             ):
                 raise storage_error_from(
                     exc,
@@ -490,9 +490,6 @@ class BaseBackend(ABC):
                     with_detail=False,
                     suggestion=_LOST_WRITE_SUGGESTION,
                 ) from exc
-            raise
-        except Exception:
-            self._session.rollback()
             raise
 
     def _upsert_entry_main(self, entry_id: str, kb_name: str, entry_data: dict[str, Any]) -> None:
