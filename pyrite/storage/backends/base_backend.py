@@ -23,11 +23,15 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import CursorResult, null
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
+from ...exceptions import StorageError
 from ...schema.meta_ledger import verified_column
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
+from ..errors import storage_error_from
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
 from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds
 
@@ -61,6 +65,20 @@ def kb_names_clause(
 def escape_like(value: str) -> str:
     """Escape SQL ``LIKE`` metacharacters (``\\``, ``%``, ``_``) for ``ESCAPE '\\'``."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+#: Postgres' ``serialization_failure``: a REPEATABLE READ or SERIALIZABLE
+#: session wrote a row that another transaction changed after its snapshot.
+_PG_SERIALIZATION_FAILURE = "40001"
+
+_LOST_WRITE_SUGGESTION = (
+    "Another process may have been writing or deleting this entry's index row at the "
+    "same time. Run `pyrite index sync` to index the entry's file again."
+)
+
+
+def _lost_write(entry_id: str, kb_name: str) -> str:
+    return f"Entry '{entry_id}' in KB '{kb_name}' was not written to the index"
 
 
 #: A link row's identity: (target, target_kb, relation, target_prefix,
@@ -416,7 +434,12 @@ class BaseBackend(ABC):
     # =====================================================================
 
     def upsert_entry(self, entry_data: dict[str, Any]) -> None:
-        """Insert or update an entry with tags, sources, links, refs, blocks."""
+        """Insert or update an entry with tags, sources, links, refs, blocks.
+
+        Returns only when the row was written. A write that loses a race with
+        another process and leaves no row of its own raises ``StorageError``;
+        nothing of it is kept (#2729).
+        """
         # Read from an untyped row dict; a missing key reaches the ORM as None
         # and is refused there, as before.
         entry_id: Any = entry_data.get("id")
@@ -453,6 +476,21 @@ class BaseBackend(ABC):
             if entry_data.get("_kb_root") or "_edge_endpoints" in entry_data:
                 self._sync_edge_endpoints(entry_id, kb_name, entry_data)
             self._session.commit()
+        except (StaleDataError, OperationalError) as exc:
+            self._session.rollback()
+            # StaleDataError: an UPDATE matched no row, because another process
+            # deleted it after this write read it.
+            if (
+                isinstance(exc, StaleDataError)
+                or getattr(exc.orig, "pgcode", None) == _PG_SERIALIZATION_FAILURE
+            ):
+                raise storage_error_from(
+                    exc,
+                    _lost_write(entry_id, kb_name),
+                    with_detail=False,
+                    suggestion=_LOST_WRITE_SUGGESTION,
+                ) from exc
+            raise
         except Exception:
             self._session.rollback()
             raise
@@ -512,13 +550,7 @@ class BaseBackend(ABC):
                 "created_by": entry_data.get("created_by"),
                 "modified_by": entry_data.get("modified_by"),
             }
-            if not self._insert_entry_if_absent(row):
-                # Another process indexed this entry between the read above
-                # and the insert (a second worker's `index sync` finding the
-                # file this write just made, #2729): the row is there now, so
-                # this write lands as the update it would have been a moment
-                # later.
-                existing = self._session.get(Entry, key, populate_existing=True)
+            existing = self._insert_or_reread(row, key)
         if existing is not None:
             existing.entry_type = entry_data.get("entry_type")
             existing.title = entry_data.get("title")
@@ -556,6 +588,27 @@ class BaseBackend(ABC):
             if entry_data.get("modified_by"):
                 existing.modified_by = entry_data.get("modified_by")
         self._session.flush()
+
+    def _insert_or_reread(self, row: dict[str, Any], key: tuple[str, str]) -> Entry | None:
+        """Insert ``row``; None if it was inserted, else the row to update.
+
+        Another process can index this entry between the caller's read and the
+        insert (a second worker's `index sync` finding the file this write just
+        made, #2729): that row is returned, and this write lands as the update
+        it would have been a moment later. If that row is gone again before it
+        is read (Postgres, where an insert that did nothing holds no lock), the
+        insert is tried once more. A write that still has no row raises: it is
+        never dropped silently.
+        """
+        for _attempt in range(2):
+            if self._insert_entry_if_absent(row):
+                return None
+            existing = self._session.get(Entry, key, populate_existing=True)
+            if existing is not None:
+                return existing
+        error = StorageError(_lost_write(*key))
+        error.suggestion = _LOST_WRITE_SUGGESTION
+        raise error
 
     def _insert_entry_if_absent(self, row: dict[str, Any]) -> bool:
         """Insert the ``entry`` row unless one with its key exists; True if it did.
