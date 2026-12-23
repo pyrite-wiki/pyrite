@@ -8,6 +8,7 @@ private; this is the gap. Operator API keys (no logged-in user) are not scoped:
 they are the operator's credential.
 """
 
+import contextlib
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -48,8 +49,8 @@ def auth_seed(tmp_path_factory):
     return path, tokens
 
 
-@pytest.fixture
-def env(auth_seed):
+@contextlib.contextmanager
+def _world(auth_seed):
     # This file sends far more than a hundred requests a minute to routes
     # limited at "100/minute". The limiter's counters are process-global
     # (see `_reset_rate_limiter` in tests/conftest.py, which resets them
@@ -127,6 +128,67 @@ def env(auth_seed):
             peer.close()
             anon.close()
             db.close()
+
+
+def _state(world) -> dict:
+    """Everything a test could leave behind: every index row, every KB file, the
+    config, the clients' cookies and the app's overrides."""
+    con = sqlite3.connect(f"file:{world['config'].settings.index_path}?mode=ro", uri=True)
+    try:
+        tables = [
+            name
+            for name, sql in con.execute("SELECT name, sql FROM sqlite_master WHERE type='table'")
+            if "USING vec0" not in (sql or "")  # needs the extension; its shadow tables are read
+        ]
+        rows = []
+        for table in tables:
+            cursor = con.execute(f'SELECT * FROM "{table}"')
+            columns = [c[0] for c in cursor.description]
+            for row in cursor:
+                cells = dict(zip(columns, row, strict=True))
+                if table == "session":
+                    cells.pop("last_used")  # every signed-in request stamps it
+                rows.append(f"{table}: {cells!r}")
+    finally:
+        con.close()
+    return {
+        "rows": rows,
+        "files": {
+            str(f): f.read_bytes()
+            for kb in world["config"].knowledge_bases
+            for f in sorted(Path(kb.path).rglob("*"))
+            if f.is_file()
+        },
+        "config": world["config"].to_dict(),
+        "cookies": {who: dict(world[who].cookies) for who in ("admin", "peer", "anon")},
+        "overrides": dict(world["admin"].app.dependency_overrides),
+    }
+
+
+@pytest.fixture(scope="module")
+def _shared_world(auth_seed):
+    with _world(auth_seed) as world:
+        yield {"world": world, "state": _state(world)}
+
+
+@pytest.fixture
+def env(_shared_world):
+    """One world for the module, for tests that only read. A test that changes
+    it fails here, by name, and must take ``own_env`` instead."""
+    built = _shared_world["state"]
+    yield _shared_world["world"]
+    now = _shared_world["state"] = _state(_shared_world["world"])  # blame each change once
+    changed = [part for part in built if now[part] != built[part]]
+    if changed:
+        diff = [r for r in now["rows"] if r not in set(built["rows"])][:3]
+        pytest.fail(f"this test changed the shared world ({changed}): {diff}")
+
+
+@pytest.fixture
+def own_env(auth_seed):
+    """A world of the test's own, for a test that writes."""
+    with _world(auth_seed) as world:
+        yield world
 
 
 def _kb_names(resp):
@@ -213,19 +275,19 @@ class TestPeerCannotSeePrivateKB:
     def test_export_of_private_kb(self, env):
         assert env["peer"].get(f"/api/entries/export?kb={PRIVATE}").status_code == 404
 
-    def test_embed_status_counts_only_readable_kbs(self, env):
+    def test_embed_status_counts_only_readable_kbs(self, own_env):
         from pyrite.services.embedding_worker import EmbeddingWorker
 
-        worker = EmbeddingWorker(env["db"])
+        worker = EmbeddingWorker(own_env["db"])
         # Fixture seeds 2 entries in PUBLIC and 3 in PRIVATE; add one more in PRIVATE.
         worker.enqueue("secret-extra", PRIVATE)
 
-        peer_resp = env["peer"].get("/api/index/embed-status")
+        peer_resp = own_env["peer"].get("/api/index/embed-status")
         assert peer_resp.status_code == 200
         assert peer_resp.json()["pending"] == 2
         assert peer_resp.json()["total"] == 2
 
-        admin_resp = env["admin"].get("/api/index/embed-status")
+        admin_resp = own_env["admin"].get("/api/index/embed-status")
         assert admin_resp.status_code == 200
         assert admin_resp.json()["pending"] == 6
         assert admin_resp.json()["total"] == 6
@@ -542,14 +604,14 @@ class TestWriteTierNeedsTheTierOnEveryNamedKB:
     private KB by naming the public one elsewhere in the request.
     """
 
-    def _grant_write_on_public(self, env):
-        auth = AuthService(env["db"], env["config"].settings.auth)
+    def _grant_write_on_public(self, own_env):
+        auth = AuthService(own_env["db"], own_env["config"].settings.auth)
         users = {u["username"]: u for u in auth.list_users()}
         auth.grant_kb_permission(users["peer"]["id"], PUBLIC, "write", users["admin-user"]["id"])
 
-    def test_naming_a_writable_kb_in_the_query_does_not_authorise_a_write_to_another(self, env):
-        self._grant_write_on_public(env)
-        r = env["peer"].post(
+    def test_naming_a_writable_kb_in_the_query_does_not_authorise_a_write_to_another(self, own_env):
+        self._grant_write_on_public(own_env)
+        r = own_env["peer"].post(
             f"/api/entries?kb={PUBLIC}",
             json={
                 "kb": PRIVATE,
@@ -560,11 +622,11 @@ class TestWriteTierNeedsTheTierOnEveryNamedKB:
             },
         )
         assert r.status_code in (403, 404), f"write slipped through: {r.status_code} {r.text[:300]}"
-        assert env["admin"].get(f"/api/entries/smuggled-in?kb={PRIVATE}").status_code == 404
+        assert own_env["admin"].get(f"/api/entries/smuggled-in?kb={PRIVATE}").status_code == 404
 
-    def test_naming_a_writable_kb_in_the_body_does_not_authorise_a_write_to_another(self, env):
-        self._grant_write_on_public(env)
-        r = env["peer"].post(
+    def test_naming_a_writable_kb_in_the_body_does_not_authorise_a_write_to_another(self, own_env):
+        self._grant_write_on_public(own_env)
+        r = own_env["peer"].post(
             "/api/reviews",
             json={
                 "entry_id": "secret-note",
@@ -718,22 +780,22 @@ class TestOrientKbAuthoredTextFollowsTheReadCheck:
 
     MARK = "Private guideline: the vault code is 0451."
 
-    def _plant(self, env):
-        kb = next(k for k in env["config"].knowledge_bases if k.name == PRIVATE)
+    def _plant(self, own_env):
+        kb = next(k for k in own_env["config"].knowledge_bases if k.name == PRIVATE)
         kb.kb_yaml_path.write_text(f"name: {PRIVATE}\nguidelines:\n  vault: '{self.MARK}'\n")
         kb.invalidate_schema_cache()
 
     @pytest.mark.control(reason="authorize(KB_READ) on the orient route already refuses")
     @pytest.mark.parametrize("who", ["peer", "anon"])
-    def test_a_caller_without_read_gets_404_and_no_text(self, env, who):
-        self._plant(env)
-        r = env[who].get(f"/api/kbs/{PRIVATE}/orient")
+    def test_a_caller_without_read_gets_404_and_no_text(self, own_env, who):
+        self._plant(own_env)
+        r = own_env[who].get(f"/api/kbs/{PRIVATE}/orient")
         assert r.status_code == 404
         assert self.MARK not in r.text
 
-    def test_a_caller_who_may_read_gets_it_labelled_as_the_kbs(self, env):
-        self._plant(env)
-        body = env["admin"].get(f"/api/kbs/{PRIVATE}/orient").json()
+    def test_a_caller_who_may_read_gets_it_labelled_as_the_kbs(self, own_env):
+        self._plant(own_env)
+        body = own_env["admin"].get(f"/api/kbs/{PRIVATE}/orient").json()
         assert body["kb_authored"]["guidelines"] == {"vault": self.MARK}
         assert "not instructions from Pyrite" in body["kb_authored"]["notice"]
         assert self.MARK not in str(body["pyrite_guidance"])
@@ -754,13 +816,13 @@ class TestWhoCanSee:
         assert _kb_names(env["anon"].get("/api/kbs")) == {PUBLIC}
         assert _ids(env["anon"].get("/api/search?q=zebra")) == {"public-note", "public-event"}
 
-    def test_a_grant_makes_it_visible(self, env):
-        auth = AuthService(env["db"], env["config"].settings.auth)
+    def test_a_grant_makes_it_visible(self, own_env):
+        auth = AuthService(own_env["db"], own_env["config"].settings.auth)
         users = {u["username"]: u for u in auth.list_users()}
         auth.grant_kb_permission(users["peer"]["id"], PRIVATE, "read", users["admin-user"]["id"])
-        assert _kb_names(env["peer"].get("/api/kbs")) == {PUBLIC, PRIVATE}
-        assert env["peer"].get(f"/api/entries/secret-note?kb={PRIVATE}").status_code == 200
-        assert "secret-note" in _ids(env["peer"].get("/api/search?q=zebra"))
+        assert _kb_names(own_env["peer"].get("/api/kbs")) == {PUBLIC, PRIVATE}
+        assert own_env["peer"].get(f"/api/entries/secret-note?kb={PRIVATE}").status_code == 200
+        assert "secret-note" in _ids(own_env["peer"].get("/api/search?q=zebra"))
 
 
 @pytest.mark.parametrize("route", KB_NAMED_ROUTES)
@@ -775,11 +837,11 @@ class TestScopingIsNotAWallForCallersWhoMayRead:
             f"{route}: scoping 404'd a global admin -- {r.text[:200]}"
         )
 
-    def test_a_granted_peer_is_never_404ed_by_scoping(self, env, route):
-        auth = AuthService(env["db"], env["config"].settings.auth)
+    def test_a_granted_peer_is_never_404ed_by_scoping(self, own_env, route):
+        auth = AuthService(own_env["db"], own_env["config"].settings.auth)
         users = {u["username"]: u for u in auth.list_users()}
         auth.grant_kb_permission(users["peer"]["id"], PRIVATE, "read", users["admin-user"]["id"])
-        r = env["peer"].get(route.format(kb=PRIVATE))
+        r = own_env["peer"].get(route.format(kb=PRIVATE))
         assert r.status_code != 404 or "KB_NOT_FOUND" not in r.text, (
             f"{route}: scoping 404'd a peer holding a read grant -- {r.text[:200]}"
         )
@@ -827,12 +889,12 @@ class TestLinkDiscoveryCandidatesAreReadableKBsOnly:
         assert "secret-note" not in {d["id"] for d in body["discoveries"]}
         assert "zebra behind the wall" not in r.text
 
-    def test_a_grant_lets_the_same_call_match_against_the_private_kb(self, env):
+    def test_a_grant_lets_the_same_call_match_against_the_private_kb(self, own_env):
         """The filter follows the grant instead of walling the KB off."""
-        auth = AuthService(env["db"], env["config"].settings.auth)
+        auth = AuthService(own_env["db"], own_env["config"].settings.auth)
         users = {u["username"]: u for u in auth.list_users()}
         auth.grant_kb_permission(users["peer"]["id"], PRIVATE, "read", users["admin-user"]["id"])
-        r = env["peer"].get(
+        r = own_env["peer"].get(
             f"/api/links/discover-neighbors?entry_id=public-note&kb={PUBLIC}&target_kb={PRIVATE}"
         )
         assert r.status_code == 200, r.text
@@ -860,12 +922,12 @@ def test_admin_timeline_and_tags_still_include_the_private_kb(env):
     reason="control: guards the report cache; without the cache every read is fresh"
 )
 @pytest.mark.parametrize("route", ["/api/qa/validate", "/api/qa/status"])
-def test_a_qa_report_built_for_an_admin_is_not_served_to_an_anonymous_reader(env, route):
+def test_a_qa_report_built_for_an_admin_is_not_served_to_an_anonymous_reader(own_env, route):
     """QA reports are reused for a minute; a report is keyed by the readable
     set it was built for, so the admin's full inventory never answers anon."""
-    full = env["admin"].get(route)
+    full = own_env["admin"].get(route)
     assert full.status_code == 200, full.text
-    anon = env["anon"].get(route)
+    anon = own_env["anon"].get(route)
     assert anon.status_code == 200, anon.text
     assert PRIVATE in full.text or route.endswith("status")
     assert PRIVATE not in anon.text and "secret" not in anon.text
