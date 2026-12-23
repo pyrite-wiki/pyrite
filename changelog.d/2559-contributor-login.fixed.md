@@ -1,0 +1,1 @@
+- **`pyrite repo status` and `GET /api/repos/{name}` show a contributor's GitHub login whenever one is known (#2559).** The name and login no longer depend on the order commits were indexed.

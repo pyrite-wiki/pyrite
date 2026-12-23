@@ -126,6 +126,13 @@ The regex scan stays only as a hint for messages, such as #777's
 diagnosis of which broken file a `get` may have meant. It is a separate
 field. No refusal and no check that "no other id exists" may read it.
 
+What a write does with `None` (the maintainer chose #2698 option B,
+2026-12-23): a whole-KB conversion (`kb meta move`, inline) refuses and
+names the file. `create` and `rename` go ahead while some file's id is
+undetermined, with a warning that names each such file and points to
+`pyrite ids unreadable`; they still refuse when a file is known to hold the
+id. No write proceeds silently past a `None`.
+
 **4. The writer takes a `Loaded`, not a path.** It offers
 `write(loaded, ops)`, `delete(loaded)` and `move(loaded, dest)`. A create
 takes no `Loaded` and requires the file to be absent. There is no
@@ -138,7 +145,8 @@ anything runs.
 **5. Live ids come from the boundary, not from the caller.**
 `live_ids(scan)` returns `LiveIds(ids, undetermined: list[path])`. A check
 over live ids (`sharing_ids`, the case-twin refusal in `meta_append`) takes
-a `LiveIds` and refuses while `undetermined` is not empty. A caller may skip
+a `LiveIds` and refuses while `undetermined` is not empty, except that
+`create` and `rename` go ahead with a warning, as decision 3 says. A caller may skip
 an `Unreadable` in its own work, as `kb meta move` does by the maintainer's
 ruling of 2026-12-22. It cannot drop that file from the set.
 
@@ -207,7 +215,7 @@ That is each slice's acceptance. Public error shapes do not change.
   keep each `Loaded`. Time `index sync` on a large KB before and after
   slice 1. The slice ships only within noise.
 - *Format.* The boundary changes no file format and no rule a reader
-  follows. The FeS2 conformance vectors and `known-gaps/` must not change in
+  follows. The conformance vectors and `known-gaps/` must not change in
   any slice. A diff under `conformance/` in a migration PR means the slice
   changed behaviour.
 - *Plugins.* Plugin loaders run inside the boundary (ADR-0045), and
@@ -220,10 +228,16 @@ ADR-0055 §3.2 (ledgers and case twins), and the layer ratchet of ADR-0037
 (#380). Ledgers and runtime state under `.kb/` are not entry files
 (ADR-0039, ADR-0055 §3). `meta_append` stays their only writer.
 
-## The question decided
+## The questions decided
 
-Can frontmatter that does not parse ever prove an id? **No: option (a),
-decided by the maintainer on 2026-12-22.** Markdown and collections follow one
+**What `create` and `rename` do while an id is undetermined:** go ahead and
+warn, naming the file (#2698 option B, maintainer, 2026-12-23). Decisions 3
+and 5 carry it.
+Refusing would let one broken file block the most common write in the whole
+KB; going ahead silently would hide the gap.
+
+**Whether frontmatter that does not parse can ever prove an id:** no,
+option (a), decided by the maintainer on 2026-12-22. Markdown and collections follow one
 rule. A single broken entry file blocks `kb meta move` across the KB until
 someone fixes it, and the report names the file.
 
