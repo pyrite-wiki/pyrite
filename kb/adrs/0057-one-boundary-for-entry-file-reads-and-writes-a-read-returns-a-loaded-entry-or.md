@@ -207,7 +207,7 @@ That is each slice's acceptance. Public error shapes do not change.
   keep each `Loaded`. Time `index sync` on a large KB before and after
   slice 1. The slice ships only within noise.
 - *Format.* The boundary changes no file format and no rule a reader
-  follows. The FeS2 conformance vectors and `known-gaps/` must not change in
+  follows. The conformance vectors and `known-gaps/` must not change in
   any slice. A diff under `conformance/` in a migration PR means the slice
   changed behaviour.
 - *Plugins.* Plugin loaders run inside the boundary (ADR-0045), and
