@@ -343,14 +343,15 @@ class TestPinsCIWiring:
         )
         assert "--with-pins" in check_step["run"]
 
-    def test_pins_surface_widens_the_matrix_like_experimental_surface(self, _ci_workflow):
+    def test_pins_surface_does_not_widen_the_matrix(self, _ci_workflow):
         ci = _ci_workflow
         filt = yaml.safe_load(
             next(s for s in ci["jobs"]["changes"]["steps"] if s.get("id") == "filter")["with"][
                 "filters"
             ]
         )
-        assert any(
+        # #2736: a map of tests to tiers runs a PR on one interpreter.
+        assert not any(
             fnmatch.fnmatch("tests/pins_surface.py", g.replace("**", "*")) for g in filt["infra"]
         )
 
