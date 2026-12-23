@@ -656,6 +656,15 @@ weekly run's example count, or the replay will not reach the sequence:
 (the default 120 s timeout kills a deep run). A known violation is pinned as a
 strict xfail tied to its issue.
 
+**The nightly full run.** `.github/workflows/nightly.yml` runs once a night
+(07:17 UTC) on `dev`. It dispatches `ci.yml` (every interpreter, the wide tier,
+macOS, experimental, postgres, e2e, coverage) and waits for it, and runs the
+`slow` tests, which no other job runs. While it is red there is one open issue,
+"Nightly full run failed <date>", labelled `ci`, listing the failing jobs with
+links; the first green night comments and closes it. The latest verdict is
+`gh api repos/pyrite-wiki/pyrite/actions/workflows/nightly.yml/runs?per_page=1`.
+It is not in `gate` and never blocks a PR.
+
 **The runner itself is pinned.** `pytest`, `pytest-cov` and `pytest-xdist`
 are exact `==` pins in the `dev` extra (#128) — not a floor like the rest of
 the project's dependencies — so every worktree venv and every CI leg run the

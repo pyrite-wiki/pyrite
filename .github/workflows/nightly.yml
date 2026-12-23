@@ -1,0 +1,272 @@
+name: Nightly full run
+
+# Once a night, the whole suite on `dev`: everything `ci.yml` runs on a manual
+# dispatch (all three interpreters, the wide tier, coverage, e2e, the macOS
+# filesystem layer, experimental, postgres, hugo-oracle) plus the one thing no
+# CI job runs, the `slow` tests (#2695, exit criterion 4).
+#
+# It reuses `ci.yml` instead of copying it: the `dispatch-ci` job starts
+# `ci.yml` on `dev` with `workflow_dispatch` (`ci.yml` has no gating or queue
+# behaviour there: `changes` never skips, every job runs) and waits for it. Any
+# job added to `ci.yml` is in the nightly with no edit here. `ci.yml` is not
+# touched, so the PR gate, the merge queue and the push to `dev` behave as
+# before.
+#
+# One issue, "Nightly full run failed <date>", labelled `ci`, is open while the
+# nightly is red: a red night opens it, a later red night comments on it, and
+# the first green night comments and closes it. The conductor reads the issue
+# or the latest run:
+#
+#   gh api repos/pyrite-wiki/pyrite/actions/workflows/nightly.yml/runs?per_page=1 \
+#     --jq '.workflow_runs[0]|[.conclusion,.html_url]'
+#
+# This run is red when the dispatched `ci.yml` run is not green, when any job
+# in it failed (including the advisory ones that `continue-on-error` keeps from
+# reddening `ci.yml`), when the slow tests fail, or when the dispatch itself
+# could not be done. It is not part of `gate` and never blocks a PR.
+on:
+  schedule:
+    # 07:17 UTC: after the day's merges have settled, before the working day.
+    - cron: "17 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A night's run is at most about an hour; a manual dispatch during it waits
+# for it rather than cancelling it (a cancel would leave the dispatched
+# `ci.yml` run orphaned and the issue not updated). GitHub keeps at most one
+# waiting run, so the nightly never builds a queue behind itself.
+concurrency:
+  group: nightly-full
+  cancel-in-progress: false
+
+jobs:
+  # ===========================================================================
+  # Start ci.yml on dev and wait for its verdict. Costs one idle runner for the
+  # length of the run; the minutes are the ci.yml jobs' own.
+  # ===========================================================================
+  dispatch-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      # Start the workflow and read its run and jobs.
+      actions: write
+    outputs:
+      run_id: ${{ steps.run.outputs.run_id }}
+      conclusion: ${{ steps.run.outputs.conclusion }}
+      sha: ${{ steps.run.outputs.sha }}
+    steps:
+      - name: Dispatch ci.yml on dev and wait for it
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GH_REPO/commits/dev" --jq .sha)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+          # ci.yml's concurrency group on dev is one group per commit with
+          # cancel-in-progress, so a dispatch at a SHA whose push run is still
+          # going would cancel one of the two. Wait for the push run to finish.
+          busy=1
+          for _ in $(seq 1 60); do
+            busy=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$sha&per_page=50" \
+              --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+            [ "$busy" = 0 ] && break
+            echo "ci.yml is still running on $sha ($busy run(s)); waiting"
+            sleep 60
+          done
+          if [ "$busy" != 0 ]; then
+            echo "ci.yml was still running on $sha after 60 minutes; not dispatching" >&2
+            exit 1
+          fi
+
+          started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          gh workflow run ci.yml --ref dev
+
+          # The dispatch returns no run id: find the run it created.
+          run_id=""
+          for _ in $(seq 1 30); do
+            run_id=$(gh api -X GET "repos/$GH_REPO/actions/workflows/ci.yml/runs" \
+              -f event=workflow_dispatch -f branch=dev -f created=">=$started" -f per_page=20 \
+              --jq '[.workflow_runs[] | select(.triggering_actor.login == "github-actions[bot]")] | sort_by(.created_at) | first | .id // empty')
+            [ -n "$run_id" ] && break
+            sleep 10
+          done
+          if [ -z "$run_id" ]; then
+            echo "the ci.yml run did not appear within 5 minutes of the dispatch" >&2
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "ci.yml run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # Poll rather than `gh run watch`: one cheap call a minute.
+          status=""
+          for _ in $(seq 1 170); do
+            status=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq .status)
+            [ "$status" = completed ] && break
+            sleep 60
+          done
+          if [ "$status" != completed ]; then
+            echo "conclusion=timed_out" >> "$GITHUB_OUTPUT"
+            echo "the ci.yml run was still $status after the wait" >&2
+            exit 1
+          fi
+          conclusion=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq .conclusion)
+          echo "conclusion=$conclusion" >> "$GITHUB_OUTPUT"
+          echo "ci.yml concluded: $conclusion" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A red ci.yml is the report job's news, not this job's failure.
+
+  # ===========================================================================
+  # The slow tests (`@pytest.mark.slow`, 1000+ entry performance cases). The
+  # default addopts and every ci.yml job deselect them; this is the only place
+  # they run.
+  # ===========================================================================
+  slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
+      UV_TORCH_BACKEND: cpu
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dev
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-suffix: cpu-torch  # not the CUDA cache dev's lock key restores
+          cache-dependency-glob: |
+            pyproject.toml
+            extensions/*/pyproject.toml
+            uv.lock
+      - name: Install dependencies
+        run: |
+          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all]"
+          for ext in extensions/*/; do
+            if [ -f "$ext/pyproject.toml" ]; then
+              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
+            fi
+          done
+      - name: Run the slow tests
+        run: pytest tests/ extensions/ -m "slow and not e2e" -p no:cacheprovider
+
+  # ===========================================================================
+  # Open, update or close the one issue.
+  # ===========================================================================
+  report:
+    needs: [dispatch-ci, slow]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Read the dispatched run's jobs.
+      actions: read
+      # Open, comment on and close the issue.
+      issues: write
+    steps:
+      - name: Open, update or close the nightly issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CI_RUN_ID: ${{ needs.dispatch-ci.outputs.run_id }}
+          CI_CONCLUSION: ${{ needs.dispatch-ci.outputs.conclusion }}
+          CI_SHA: ${{ needs.dispatch-ci.outputs.sha }}
+          DISPATCH_RESULT: ${{ needs.dispatch-ci.result }}
+          SLOW_RESULT: ${{ needs.slow.result }}
+        run: |
+          set -euo pipefail
+          this_run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          today=$(date -u +%F)
+          prefix="Nightly full run failed"
+
+          # Every job of the dispatched ci.yml run that did not succeed, with
+          # its link. `continue-on-error` jobs count: their step is red.
+          failing=""
+          if [ -n "$CI_RUN_ID" ]; then
+            failing=$(gh api --paginate "repos/$GH_REPO/actions/runs/$CI_RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or ([.steps[]? | select(.conclusion == "failure")] | length > 0)) | "- [\(.name)](\(.html_url)): \(.conclusion)"')
+          fi
+
+          red=0
+          reasons=""
+          if [ "$DISPATCH_RESULT" != success ]; then
+            red=1
+            reasons="${reasons}- Starting or waiting for \`ci.yml\` failed ($DISPATCH_RESULT; see the nightly run).
+          "
+          fi
+          if [ -n "$CI_RUN_ID" ] && [ "$CI_CONCLUSION" != success ]; then
+            red=1
+            reasons="${reasons}- The \`ci.yml\` run concluded \`${CI_CONCLUSION:-unknown}\`.
+          "
+          fi
+          if [ -n "$failing" ]; then
+            red=1
+          fi
+          if [ "$SLOW_RESULT" != success ]; then
+            red=1
+            reasons="${reasons}- [The slow tests]($this_run) did not pass ($SLOW_RESULT).
+          "
+          fi
+
+          number=$(gh issue list --state open --label ci --limit 100 --json number,title \
+            --jq "[.[] | select(.title | startswith(\"$prefix\"))] | sort_by(.number) | first | .number // empty")
+
+          echo "red=$red" >> "$GITHUB_OUTPUT"
+          if [ "$red" = 0 ]; then
+            echo "Nightly full run green on ${CI_SHA:-dev}: $this_run" >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$number" ]; then
+              gh issue comment "$number" --body "The nightly full run is green again on \`${CI_SHA:0:8}\`: $this_run
+          Closing.
+
+          ---
+          _Generated by the nightly workflow_"
+              gh issue close "$number"
+            fi
+            exit 0
+          fi
+
+          {
+            echo "The nightly full run of \`dev\` at \`${CI_SHA:0:8}\` is red ($today)."
+            echo
+            echo "- Nightly run: $this_run"
+            if [ -n "$CI_RUN_ID" ]; then
+              echo "- \`ci.yml\` run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID"
+            fi
+            echo
+            if [ -n "$reasons" ]; then
+              echo "$reasons"
+            fi
+            if [ -n "$failing" ]; then
+              echo "Failing jobs in the \`ci.yml\` run:"
+              echo
+              echo "$failing"
+              echo
+            fi
+            echo "The nightly runs everything \`ci.yml\` runs on a manual dispatch (all interpreters, the wide tier, macOS, experimental, postgres, e2e, coverage) plus the \`slow\` tests. Some of those jobs are advisory on a pull request; here a red one is still news. This issue closes itself on the next green night."
+            echo
+            echo "---"
+            echo "_Generated by the nightly workflow_"
+          } > body.md
+          cat body.md >> "$GITHUB_STEP_SUMMARY"
+
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file body.md
+          else
+            gh issue create --title "$prefix $today" --label ci --body-file body.md
+          fi
+
+      # The run's own conclusion is the verdict too, so
+      # `gh api .../workflows/nightly.yml/runs?per_page=1` answers without the issue.
+      - name: Fail the run when the night was red
+        if: steps.issue.outputs.red == '1'
+        run: exit 1
