@@ -86,6 +86,10 @@ jobs:
       kb: ${{ steps.all.outputs.kb || steps.filter.outputs.kb }}
       infra: ${{ steps.all.outputs.infra || steps.filter.outputs.infra }}
       smoke: ${{ steps.all.outputs.smoke || steps.filter.outputs.smoke }}
+      # #2072 (d): the PR `postgres` run only when storage or the Postgres tests change.
+      postgres: ${{ steps.all.outputs.postgres || steps.filter.outputs.postgres }}
+      # #2072 (a): `verify-red` only when the PR adds or edits a test file.
+      test_files: ${{ steps.all.outputs.test_files || steps.filter.outputs.test_files }}
       queue_passed: ${{ steps.all.outputs.queue_passed || steps.queue.outputs.passed }}
       # The -m clause `test` and `collect` append (#2066): `tooling` on a pull
       # request that changed no tooling path, `tooling and not guard` when it
@@ -148,6 +152,8 @@ jobs:
           echo "kb=true" >> "$GITHUB_OUTPUT"
           echo "infra=true" >> "$GITHUB_OUTPUT"
           echo "smoke=false" >> "$GITHUB_OUTPUT"
+          echo "postgres=true" >> "$GITHUB_OUTPUT"
+          echo "test_files=true" >> "$GITHUB_OUTPUT"
           echo "queue_passed=false" >> "$GITHUB_OUTPUT"
 
       # -----------------------------------------------------------------------
@@ -266,6 +272,21 @@ jobs:
               - 'tests/test_tooling_surface.py'
             tests_changed:
               - 'tests/**'
+            # #2072 (a), decided 2026-12-03: `verify-red` grades a PR's new
+            # tests, so it runs only when one changes. Unlike tests_changed
+            # (which keeps the tooling guards), this includes the extensions'
+            # own tests.
+            test_files:
+              - 'tests/**'
+              - 'extensions/*/tests/**'
+            # #2072 (d), decided 2026-12-03: the PR `postgres` run only when
+            # storage (migrations included) or the Postgres tests change; the
+            # queue and the dev push still run it on every backend change.
+            # The workflow file is here so a change to the job itself is tried.
+            postgres:
+              - 'pyrite/storage/**'
+              - 'tests/backends/**'
+              - '.github/workflows/ci.yml'
             # #2214 (maintainer decision 2026-12-08: Option 1, wider scope):
             # paths the `smoke` job exercises. Runs `smoke` on a pull_request
             # (advisory, out of `gate`) when any match; unrelated PRs (web/,
@@ -1101,8 +1122,20 @@ jobs:
   # ===========================================================================
   mypy:
     name: mypy (advisory)
-    needs: changes
-    if: (needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main') && needs.changes.outputs.queue_passed != 'true'
+    # #2735: on a pull request this starts after `pins` is green (about 5 minutes
+    # in), so a run that is superseded or red by then never spends the minutes.
+    # `pins` is skipped when the PR is not `backend` (a tutorial-only change):
+    # the job still runs then. `pins` is also skipped when `lint` failed: the
+    # job does not run then. Other events keep their own conditions, and
+    # `!cancelled()` keeps a skipped or red `pins` from skipping the job there.
+    needs: [changes, pins]
+    if: >-
+      !cancelled()
+      && (github.event_name != 'pull_request'
+        || needs.pins.result == 'success'
+        || (needs.pins.result == 'skipped' && needs.changes.outputs.backend != 'true'))
+      && (needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main')
+      && needs.changes.outputs.queue_passed != 'true'
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
@@ -1356,11 +1389,21 @@ jobs:
   # RELEASE, and a red dev blocks every PR through the up-to-date rule anyway.
   # ===========================================================================
   smoke:
-    needs: changes
+    # #2735: on a pull request this starts after `pins` is green (about 5 minutes
+    # in), so a run that is superseded or red by then never spends the minutes.
+    # `pins` is skipped when the PR is not `backend` (a tutorial-only change):
+    # the job still runs then. `pins` is also skipped when `lint` failed: the
+    # job does not run then. Other events keep their own conditions, and
+    # `!cancelled()` keeps a skipped or red `pins` from skipping the job there.
+    needs: [changes, pins]
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+      !cancelled()
+      && (github.event_name != 'pull_request'
+        || needs.pins.result == 'success'
+        || (needs.pins.result == 'skipped' && needs.changes.outputs.backend != 'true'))
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/dev')
       || github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'pull_request' && needs.changes.outputs.smoke == 'true')
+      || (github.event_name == 'pull_request' && needs.changes.outputs.smoke == 'true'))
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
@@ -1587,7 +1630,7 @@ jobs:
   # ===========================================================================
   verify-red:
     needs: [changes]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' && needs.changes.outputs.test_files == 'true' }}
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
@@ -1662,11 +1705,21 @@ jobs:
   # core. One interpreter: breadth is the core's job.
   # ===========================================================================
   experimental:
-    needs: changes
+    # #2735: on a pull request this starts after `pins` is green (about 5 minutes
+    # in), so a run that is superseded or red by then never spends the minutes.
+    # `pins` is skipped when the PR is not `backend` (a tutorial-only change):
+    # the job still runs then. `pins` is also skipped when `lint` failed: the
+    # job does not run then. Other events keep their own conditions, and
+    # `!cancelled()` keeps a skipped or red `pins` from skipping the job there.
+    needs: [changes, pins]
     if: >-
-      (github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true')
+      !cancelled()
+      && (github.event_name != 'pull_request'
+        || needs.pins.result == 'success'
+        || (needs.pins.result == 'skipped' && needs.changes.outputs.backend != 'true'))
+      && ((github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true')
       || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
-      || github.event_name == 'workflow_dispatch'
+      || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
@@ -1837,8 +1890,24 @@ jobs:
   # `experimental`.
   # ===========================================================================
   postgres:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
+    # #2735: on a pull request this starts after `pins` is green (about 5 minutes
+    # in), so a run that is superseded or red by then never spends the minutes.
+    # `pins` is skipped when the PR is not `backend` (a tutorial-only change):
+    # the job still runs then. `pins` is also skipped when `lint` failed: the
+    # job does not run then. Other events keep their own conditions, and
+    # `!cancelled()` keeps a skipped or red `pins` from skipping the job there.
+    # #2072 (d): on a pull request it also needs `changes.outputs.postgres`
+    # (storage or the Postgres tests); the queue and the dev push run it on
+    # every backend change as before.
+    needs: [changes, pins]
+    if: >-
+      !cancelled()
+      && (github.event_name != 'pull_request'
+        || needs.pins.result == 'success'
+        || (needs.pins.result == 'skipped' && needs.changes.outputs.backend != 'true'))
+      && ((github.event_name == 'pull_request' && needs.changes.outputs.postgres == 'true')
+      || (github.event_name != 'pull_request'
+      && (needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main')))
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.

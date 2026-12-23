@@ -1918,7 +1918,9 @@ class TestSmokeLayer:
         """Parse and evaluate ci.yml's `jobs.smoke.if` boolean expression (#2214)."""
         import ast
 
-        expr = " ".join(str(ci["jobs"]["smoke"]["if"]).split())
+        # #2735: `!cancelled()` (taken as true here) and a green `pins` gate the PR run;
+        # TestAdvisoryJobsStartAfterPins covers the other pins results.
+        expr = " ".join(str(ci["jobs"]["smoke"]["if"]).split()).replace("!cancelled()", "1 == 1")
 
         def _eval_node(node: ast.AST, env: dict[str, str]) -> object:
             if isinstance(node, ast.Expression):
@@ -1967,6 +1969,8 @@ class TestSmokeLayer:
                         "github.event_name": event,
                         "github.ref": ref,
                         "needs.changes.outputs.smoke": smoke_out,
+                        "needs.changes.outputs.backend": "true",
+                        "needs.pins.result": "success",
                     },
                 )
             )
@@ -2844,3 +2848,163 @@ class TestCIPgvectorAndMarkers:
         ]["ini_options"]["markers"]
         names = {m.split(":", 1)[0].split("(", 1)[0].strip() for m in markers}
         assert "pg" in names, markers
+
+
+def _eval_if(expr: str, env: dict[str, str]) -> bool:
+    """Evaluate a job-level `if:` made of ==, !=, &&, ||, parentheses and
+    `!cancelled()` (taken as true: the cases below are never cancelled)."""
+    py = " ".join(str(expr).split()).replace("&&", " and ").replace("||", " or ")
+    py = py.replace("!cancelled()", "True")
+    py = re.sub(r"\$\{\{|\}\}", "", py)
+    py = re.sub(r"\b((?:github|needs)(?:\.[\w-]+)+)", lambda m: f"env[{m.group(1)!r}]", py)
+    return bool(eval(py, {"__builtins__": {}}, {"env": env}))  # noqa: S307 - test-local, ci.yml text
+
+
+class TestAdvisoryJobsStartAfterPins:
+    """#2735 (maintainer decision 2026-12-23: A + C).
+
+    `smoke`, `experimental`, `postgres` and `mypy` are advisory (not in
+    `gate`) and about a third of a PR run's runner-minutes. On a pull request
+    they wait for `pins`, so a run that is superseded or red before then never
+    starts them; the other events keep their old conditions. `postgres` and
+    `verify-red` also get the path filters decided in #2072 (d) and (a).
+    """
+
+    ADVISORY = ("smoke", "experimental", "postgres", "mypy")
+
+    def _env(self, event="pull_request", ref="refs/pull/1/merge", pins="success", **outputs):
+        env = {
+            "github.event_name": event,
+            "github.ref": ref,
+            "needs.pins.result": pins,
+        }
+        for name in ("backend", "smoke", "postgres", "test_files", "queue_passed"):
+            env[f"needs.changes.outputs.{name}"] = outputs.get(name, "false")
+        return env
+
+    @pytest.mark.parametrize("name", ADVISORY)
+    def test_advisory_jobs_need_the_classifier_and_pins(self, ci, name):
+        needs = ci["jobs"][name]["needs"]
+        assert {"changes", "pins"} <= set(needs), (name, needs)
+
+    def test_gate_needs_are_unchanged(self, ci):
+        assert ci["jobs"]["gate"]["needs"] == [
+            "changes",
+            "kb",
+            "lock",
+            "lint",
+            "pins",
+            "test",
+            "shard-report",
+            "frontend",
+            "real-kb-walk",
+            "format-conformance",
+        ]
+
+    @pytest.mark.parametrize("name", ADVISORY)
+    def test_a_skipped_pins_must_not_skip_the_job_on_a_pr(self, ci, name):
+        # Without `!cancelled()` a skipped `pins` (a tutorial-only PR is not
+        # `backend`) would skip smoke, which that PR exists to run.
+        assert "!cancelled()" in str(ci["jobs"][name]["if"]), name
+
+    @pytest.mark.parametrize("name", ADVISORY)
+    def test_pr_waits_for_green_pins_or_pins_not_applicable(self, ci, name):
+        cond = ci["jobs"][name]["if"]
+        hit = {"backend": "true", "smoke": "true", "postgres": "true"}
+        # pins green: runs (when its own filter says so).
+        assert _eval_if(cond, self._env(pins="success", **hit))
+        # pins red, or skipped because lint failed (backend true): never starts.
+        assert not _eval_if(cond, self._env(pins="failure", **hit))
+        assert not _eval_if(cond, self._env(pins="skipped", **hit))
+        assert not _eval_if(cond, self._env(pins="cancelled", **hit))
+
+    def test_smoke_runs_on_a_pr_where_pins_does_not_apply(self, ci):
+        # Tutorial/KB-only PR: not `backend`, so `pins` is skipped; smoke still runs.
+        env = self._env(pins="skipped", smoke="true", backend="false")
+        assert _eval_if(ci["jobs"]["smoke"]["if"], env)
+        env = self._env(pins="skipped", smoke="false", backend="false")
+        assert not _eval_if(ci["jobs"]["smoke"]["if"], env)
+
+    @pytest.mark.parametrize("name", ADVISORY)
+    @pytest.mark.parametrize("pins", ["success", "failure", "skipped"])
+    def test_other_events_ignore_pins(self, ci, name, pins):
+        """The queue, the push to dev and dispatch keep their old conditions."""
+        cond = ci["jobs"][name]["if"]
+        for event, ref in (
+            ("push", "refs/heads/dev"),
+            ("workflow_dispatch", "refs/heads/x"),
+            ("merge_group", "refs/heads/gh-readonly-queue/dev/pr-1"),
+        ):
+            on = _eval_if(cond, self._env(event, ref, pins, backend="true"))
+            off = _eval_if(cond, self._env(event, ref, "success", backend="true"))
+            assert on == off, (name, event, pins)
+
+    def test_pr_runs_follow_each_jobs_own_filter(self, ci):
+        c = ci["jobs"]
+        pr = lambda **o: self._env(**o)  # noqa: E731
+        assert _eval_if(c["mypy"]["if"], pr(backend="true"))
+        assert not _eval_if(c["mypy"]["if"], pr(backend="false"))
+        assert _eval_if(c["experimental"]["if"], pr(backend="true"))
+        assert not _eval_if(c["experimental"]["if"], pr(backend="false"))
+        # #2072 (d): the PR postgres run is path-filtered, not every backend PR.
+        assert _eval_if(c["postgres"]["if"], pr(backend="true", postgres="true"))
+        assert not _eval_if(c["postgres"]["if"], pr(backend="true", postgres="false"))
+
+    def test_postgres_still_runs_in_the_queue_and_on_the_dev_push(self, ci):
+        cond = ci["jobs"]["postgres"]["if"]
+        q = "refs/heads/gh-readonly-queue/dev/pr-1"
+        assert _eval_if(cond, self._env("merge_group", q, backend="true", postgres="true"))
+        # A queue or dev push classifies by backend, not by the PR-only filter.
+        assert _eval_if(cond, self._env("push", "refs/heads/dev", backend="true"))
+        assert _eval_if(cond, self._env("push", "refs/heads/main", backend="false"))
+
+    def test_mypy_keeps_its_queue_skip(self, ci):
+        cond = ci["jobs"]["mypy"]["if"]
+        env = self._env("push", "refs/heads/dev", backend="true", queue_passed="true")
+        assert not _eval_if(cond, env)
+
+    def test_postgres_and_test_files_filters_are_decided_ones(self, ci):
+        filters = yaml.safe_load(
+            next(
+                s["with"]["filters"]
+                for s in ci["jobs"]["changes"]["steps"]
+                if "with" in s and "filters" in s["with"]
+            )
+        )
+        assert filters["postgres"] == [
+            "pyrite/storage/**",
+            "tests/backends/**",
+            ".github/workflows/ci.yml",
+        ]
+        assert filters["test_files"] == ["tests/**", "extensions/*/tests/**"]
+        outputs = ci["jobs"]["changes"]["outputs"]
+        for name in ("postgres", "test_files"):
+            assert (
+                outputs[name]
+                == f"${{{{ steps.all.outputs.{name} || steps.filter.outputs.{name} }}}}"
+            )
+        (fallback,) = [s for s in ci["jobs"]["changes"]["steps"] if s.get("id") == "all"]
+        for name in ("postgres", "test_files"):
+            assert f'echo "{name}=true"' in fallback["run"]
+
+    def test_verify_red_runs_only_when_tests_change(self, ci):
+        cond = ci["jobs"]["verify-red"]["if"]
+        pr = lambda **o: self._env(**o)  # noqa: E731
+        assert _eval_if(cond, pr(backend="true", test_files="true"))
+        assert not _eval_if(cond, pr(backend="true", test_files="false"))
+        assert not _eval_if(cond, pr(backend="false", test_files="true"))
+        assert not _eval_if(
+            cond, self._env("push", "refs/heads/dev", backend="true", test_files="true")
+        )
+        assert "pins" not in ci["jobs"]["verify-red"]["needs"], "verify-red is not delayed by pins"
+
+    def test_contributing_describes_the_new_order(self):
+        text = (REPO / "CONTRIBUTING.md").read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| On the pull request |"))
+        for phrase in (
+            "start after `pins`",
+            "`postgres`",
+            "changes.outputs.postgres",
+            "changes.outputs.test_files",
+        ):
+            assert phrase in row, phrase

@@ -10,7 +10,7 @@ question the other cannot:
 
 Both checks are **advisory**: neither is in `gate`'s needs, so neither blocks a
 merge. `verify-red` reports a verdict table and a summary line on every backend
-PR, and CI does not pass it `--enforce-fix` (a flag for local use that makes the
+PR that adds or edits a test file (`changes.outputs.test_files`, #2072 a), and CI does not pass it `--enforce-fix` (a flag for local use that makes the
 script exit 1 for a fix-typed PR with no test, 0 red or an unexpected pass).
 Gating waits for #1104's model, because the claim rule below is not yet sound
 for every way a test gets its cases. What `verify-red` does do on its own (#1074):
@@ -158,8 +158,8 @@ These are not fixed; weigh the line with them in mind.
   the test files whose source names that file: every test in them is claimed. If
   no test names it, the summary says `no test reads <file>` (and `--enforce-fix`
   would fail it).
-- **`verify-red` runs on pull requests only.** It is skipped in the merge queue
-  (`merge_group`). It is not in `gate` at all (advisory), and it does not re-run
+- **`verify-red` runs on pull requests that change a test file.** It is skipped in the
+  merge queue (`merge_group`) and on a PR that changes no `tests/**` or `extensions/*/tests/**` file. It is not in `gate` at all (advisory), and it does not re-run
   on a title or body edit: the `pull_request` event is not asked for `edited`,
   since that cancels and restarts all of CI.
 - **CI's environment decides.** The `verify-red` job has no Postgres service, so
