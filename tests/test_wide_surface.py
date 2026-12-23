@@ -624,3 +624,16 @@ class TestWideWalksFollowTheProduct:
             "tests/test_no_kb_text_without_a_read_grant.py <- pyrite/server/endpoints/worktree.py"
             in proc.stderr
         )
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    def test_an_every_walk_path_runs_every_walk_as_declared(self):
+        every = [
+            p
+            for p in _tracked_files()
+            if any(wide_surface.glob_match(g, p) for g in wide_surface.EVERY_WALK)
+        ]
+        assert every
+        for path in every:
+            reasons = wide_surface.wide_reasons([path], REPO)
+            assert sorted(reasons) == sorted(wide_surface.WIDE_TESTS), path
+            assert all(why == [f"{path} (EVERY_WALK)"] for why in reasons.values()), path
