@@ -54,8 +54,9 @@ import sys
 import time
 import zipfile
 import zlib
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from itertools import accumulate
 from pathlib import Path
 
 VERSION = 1
@@ -81,22 +82,32 @@ def is_product(path: str) -> bool:
     )
 
 
+class _Tests(Mapping):
+    """{name: the tests that run it}, each worked out when asked for: a change
+    names a few functions, and all 4,500 come to ten million entries."""
+
+    def __init__(self, sets: dict[str, list[int]], members: list[list[str]]):
+        self._sets, self._members = sets, members
+
+    def __getitem__(self, name: str) -> set[str]:
+        return {node for index in self._sets[name] for node in self._members[index]}
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._sets)
+
+    def __len__(self) -> int:
+        return len(self._sets)
+
+
 @dataclass
 class CoverageMap:
     commit: str
     python: str
     seconds: dict[str, float] = field(default_factory=dict)  # node id -> seconds
     blind: set[str] = field(default_factory=set)
-    by_function: dict[str, set[str]] = field(default_factory=dict)  # "path:qualname" -> node ids
-    by_file: dict[str, set[str]] = field(default_factory=dict)
+    by_function: Mapping[str, set[str]] = field(default_factory=dict)  # "path:qualname" -> node ids
+    by_file: Mapping[str, set[str]] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)  # test file -> CI runs it failed
-
-
-def _undelta(values: list[int]) -> Iterator[int]:
-    total = 0
-    for value in values:
-        total += value
-        yield total
 
 
 def loads(raw: bytes) -> CoverageMap:
@@ -116,11 +127,17 @@ def loads(raw: bytes) -> CoverageMap:
                 result.blind.add(node)
         result.failures = {str(k): int(v) for k, v in data["failures"].items()}
         functions = data["functions"]
-        for encoded, nodes in zip(data["sets"], members, strict=True):
-            for index in _undelta(encoded):
-                name = functions[index]
-                result.by_function.setdefault(name, set()).update(nodes)
-                result.by_file.setdefault(name.partition(":")[0], set()).update(nodes)
+        paths = [name.partition(":")[0] for name in functions]
+        by_function: dict[str, list[int]] = {}
+        by_file: dict[str, list[int]] = {}
+        for number, encoded in enumerate(data["sets"]):
+            indexes = list(accumulate(encoded))
+            for index in indexes:
+                by_function.setdefault(functions[index], []).append(number)
+            for path in {paths[index] for index in indexes}:
+                by_file.setdefault(path, []).append(number)
+        result.by_function = _Tests(by_function, members)
+        result.by_file = _Tests(by_file, members)
     except (OSError, EOFError, zlib.error, LookupError, TypeError, AttributeError) as exc:
         raise ValueError(f"not a coverage map: {type(exc).__name__}: {exc}") from exc
     if not result.seconds:
