@@ -203,3 +203,25 @@ def test_every_test_runs_once_before_any_runs_with_a_second_parameter():
     seconds = {f"a.py::many[{i}]": 1.0 for i in range(9)} | {"b.py::one": 1.0, "a.py::other": 1.0}
     chosen = change_reach.choose({"f": set(seconds)}, seconds, {"a.py": 5}, budget=4.0)
     assert set(chosen) == {"a.py::many[0]", "a.py::other", "b.py::one", "a.py::many[1]"}
+
+
+def test_a_test_that_names_the_change_runs_before_one_that_only_passes_through_it():
+    groups = {"f": {"a.py::t", "b.py::t"}}
+    seconds = {"a.py::t": 0.1, "b.py::t": 1.0}
+    names_it = lambda file: (file != "b.py",)  # noqa: E731
+    assert change_reach.choose(groups, seconds, {"a.py": 9}, 1.0, aim=names_it) == ["b.py::t"]
+
+
+def test_a_narrow_test_runs_before_one_that_runs_everything():
+    groups = {"f": {"a.py::t", "b.py::t"}}
+    seconds = {"a.py::t": 0.5, "b.py::t": 1.0}
+    size = {"a.py::t": 900, "b.py::t": 3}
+    assert change_reach.choose(groups, seconds, {}, 1.0, size) == ["b.py::t"]
+
+
+def test_what_a_test_of_this_change_would_name():
+    old = "LIMIT = 30\nclass Store:\n    def save(self):\n        return 1\n"
+    inside = old.replace("return 1", "return 2")
+    outside = old.replace("30", "31")
+    assert change_reach.named(change_reach.compare(old, inside), old, inside) == {"Store", "save"}
+    assert change_reach.named(change_reach.compare(old, outside), old, outside) == {"LIMIT"}

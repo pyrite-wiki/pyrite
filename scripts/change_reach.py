@@ -32,6 +32,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -164,6 +165,16 @@ def compare(old: str | None, new: str | None, known: Callable[[str], bool] | Non
     return change
 
 
+def named(change: Change, old: str | None, new: str | None) -> set[str]:
+    """The names a test aimed at this change would mention: the changed functions
+    and their classes and, outside functions, what the changed lines hold."""
+    names = {part for name in change.functions for part in name.split(".")}
+    if change.outside:
+        before, after = set((old or "").splitlines()), set((new or "").splitlines())
+        names |= {word for line in before ^ after for word in _words(line)}
+    return {name for name in names if len(name) > 3 and name.isidentifier()}
+
+
 def edited(old: str | None, new: str | None) -> set[str] | None:
     """The functions of a test file whose body or ``def`` line (its parameters, its
     marks) differs; None when something they may share does, or it cannot be told."""
@@ -237,21 +248,29 @@ def choose(
     seconds: Mapping[str, float],
     failures: Mapping[str, int],
     budget: float,
+    size: Mapping[str, int] = MappingProxyType({}),
+    aim: Callable[[str], tuple] = lambda file: (),
 ) -> list[str]:
     """The tests to run within ``budget`` seconds of test time, likeliest failure first.
 
     First one test for each group, so no changed function goes untested whatever
     the budget; then the rest, until the budget is spent. A test's second case
     waits until every test has had a first: cases of one test mostly fail together.
-    Within that, the order is failures caught per second (``failures``: test file ->
-    count), then how many of the groups a test reaches per second.
+    Within that, first by ``aim(test file)``, smallest first: does it name what
+    changed? Then the cheapest and narrowest (``size``: how many functions a test
+    runs; one that runs few is about them), more so if its file has caught
+    failures (``failures``: test file -> count) or it reaches several groups.
+
+    Measured on planted bugs: by failures per second alone, a test that fails came
+    within 60 s for 3 of 14; in this order, for 11 (#2695).
     """
     hits = Counter(test for tests in groups.values() for test in tests)
+    aimed = {file: aim(file) for file in {test.partition("::")[0] for test in hits}}
 
     def rank(test: str) -> tuple:
-        cost = max(seconds.get(test, 0.0), 0.01)
-        caught = failures.get(test.partition("::")[0], 0)
-        return (-caught / cost, -hits[test] / cost, test)
+        file = test.partition("::")[0]
+        cost = max(seconds.get(test, 0.0), 0.01) * max(size.get(test, 1), 1)
+        return (*aimed[file], cost / ((1 + failures.get(file, 0)) * hits[test]), test)
 
     cases: Counter[str] = Counter()  # of each test, how many came before
     turn = {}

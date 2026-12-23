@@ -3,7 +3,7 @@
 
 By default: the changed test files, and the tests CI recorded running the
 functions the branch changed (the coverage map, scripts/coverage_map.py), those
-that catch most failures first, up to ``--seconds`` of test time. One line says
+most likely to fail first, up to ``--seconds`` of test time. One line says
 what ran and what is left to CI; a second says when to widen. ``--pins`` adds the
 core and pins layers, and is always on under the pre-push hook; ``--wide``,
 ``--affected`` and ``--full`` widen further. With no usable map it says so and
@@ -1139,15 +1139,23 @@ def select_by_map(
         return tuple(sorted(prefix for prefix in found if len(prefix) > 1)) or ("\0",)
 
     before = {rel: _source_at(root, base, rel) for rel in changed if coverage_map.is_product(rel)}
-    changes = {
-        rel: change_reach.compare(old, _source_at(root, tip, rel), known)
-        for rel, old in before.items()
-    }
+    after = {rel: _source_at(root, tip, rel) for rel in before}
+    changes = {rel: change_reach.compare(old, after[rel], known) for rel, old in before.items()}
     reach = change_reach.reach(changes, found.by_function, found.by_file, found.seconds)
     groups = dict(reach.groups)
     tests_of: dict[str, set[str]] = {}
     for node in found.seconds:
         tests_of.setdefault(node.partition("::")[0], set()).add(node)
+    # What runs at import belongs to no test, and a test of a constant may call nothing.
+    for rel in reach.outside:
+        direct = {
+            importer
+            for name in (graph.files[rel].names if rel in graph.files else [])
+            for importer, _ in graph.importers.get(name, [])
+        }
+        found_there = set().union(*(tests_of.get(importer, set()) for importer in direct))
+        if found_there:
+            groups[rel] = groups.get(rel, set()) | found_there
     # The map records functions of files it has seen. A new module reaches the
     # tests that import it; a script or a data file the tests that name it, and
     # what runs the modules that name it.
@@ -1200,11 +1208,22 @@ def select_by_map(
     } - whole
     everything = set().union(*groups.values())
     covered = {t for t in everything if t.partition("::")[0] in whole}
+    names = set().union(
+        *(change_reach.named(changes[rel], before[rel], after[rel]) for rel in changes)
+    )
+    modules = {Path(rel).stem for rel in changes}
+
+    def aim(file: str) -> tuple[int, bool]:
+        words = set(re.findall(r"\w+", graph.files[file].text)) if file in graph.files else set()
+        return (-len(names & words), not modules & words)
+
     chosen = change_reach.choose(
         {key: tests - covered for key, tests in groups.items()},
         found.seconds,
         found.failures,
         seconds,
+        found.size,
+        aim,
     )
     if not pins and selection.reduced is None:
         selection.core, selection.pins, selection.guards = [], [], []

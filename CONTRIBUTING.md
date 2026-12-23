@@ -413,9 +413,11 @@ scripts/test-affected --list          # what a run would hold; --explain says wh
 **One command for the right subset** (#2695). `--run` reads which functions you
 changed and runs the tests that CI recorded running them (the coverage map), plus
 the test files you changed. It spends about 60 s of test time (`--seconds N`): one
-test for every changed function first, then the files that have caught most
-failures in CI for their cost. It prints one line with what it ran and what it
-left to CI, and a second line when you should widen:
+test for every changed function first, then the tests that name what you changed,
+then the quickest and narrowest, more so in files that have caught failures in CI.
+**A green run is not proof**: a change that thousands of tests reach can break one
+that did not fit, and only CI runs them all. It prints one line with what it ran
+and what it left to CI, and a second line when you should widen:
 
 | What changed | Why the map is not enough | Run |
 |---|---|---|
