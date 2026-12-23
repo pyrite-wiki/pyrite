@@ -54,6 +54,7 @@ community needs and feedback.
 | 0.26.5 | One answer per question: the five structural themes of the 2026-11-16 code audit | 2026-12-10 |
 | 0.27 | The alpha: one operator, their agents, their repository | undated |
 | 0.27.1 | What the announcement did not need | undated |
+| 0.27.2 | Tests you can trust and wait for | undated |
 | 0.28 | One operator, many users | undated |
 | 0.29 | Alpha plugin and API contracts | undated |
 
@@ -120,6 +121,18 @@ milestones carry the issues; this table carries the promise and the gate.
   the developer-track docs; and the issues moved from the skipped 0.26.6.
 - **0.26.6 is skipped** (maintainer, 2026-11-25): its milestone is closed and
   its issues moved to 0.27.1.
+- **0.27.2: tests you can trust and wait for.** Until the four exit criteria
+  on #2695 hold (maintainer, 2026-12-23), `dev` takes test and CI work
+  first, and other merges stay at no more than half that rate: no known-red
+  job on a `dev` push (#419, #2684, #2705); a branch's CI finishes within a
+  stated number of minutes; every bug that earlier reached the merge queue or
+  `dev` now fails on the branch when planted; and a nightly full run covers
+  every tier, macOS and the browser tests, and is read. Carries the two retro
+  quality themes: the source-scanning guards run on every pull request
+  (#2680), and one table of broken-file forms that every "does a file hold
+  this id" question answers the same way, never "free" silently (#2708). This
+  is Phase 0 of the core hardening below; everything there is sequenced
+  behind it.
 - **0.28: one operator, many users** (maintainer, 2026-11-25). Design first:
   multi-user, the authorization model and its executable matrix (#587), the
   security review (#586), the operator-owned KB registry ([[adr-0039]]; #1486,
@@ -127,11 +140,129 @@ milestones carry the issues; this table carries the promise and the gate.
   removed in 0.26.0). Two planes: users read and write entries per KB by
   grant; everything else belongs to the operator. Capabilities granted by the
   operator and configured in a user-owned file are the direction, not this
-  release.
+  release. *Added 2026-12-23:* the 0.28 milestone also carries Phases 1 to 3
+  of the core hardening below: one boundary for entry files (ADR-0057: #2712,
+  #2713, #2714, #2715), a smaller `KBService` (#2689, #2045), and the engine
+  interface (ADR-0058 and ADR-0059, proposed: #2711, #2716 to #2721), with
+  the format conformance levels already scheduled here (#2580, #2581, #2583)
+  and the authorization matrix as a data file (#587, phase 1). Many users is
+  designed against that interface (ADR-0059), so its rules are enforced where
+  the files are read, the same way on every surface. Whether the two belong in
+  one release is the open decision recorded below.
 - **0.29: alpha plugin and API contracts** (maintainer, 2026-11-25). Plugins
   out of tree with journalism-investigation as the pilot, where its tools are
   fixed (#92, #93, #94, #98); identity injected by the dispatcher (#384);
-  #385, #412, #456, #626. No issue is filed for it yet.
+  #385, #412, #456, #626. ~~No issue is filed for it yet.~~ *Added
+  2026-12-23:* this is Phase 4 of the core hardening below, with the
+  operation levels of Phase 5. The contract ADR-0040 accepted is built on the
+  engine interface (ADR-0060, proposed; it adopts the two tiers of #2614): one
+  module to import (#1529), a session scoped to what the caller may do in
+  place of the database (#2722), the bundled extensions converted one at a
+  time (#384), and a design test in which one behaviour plugin passes the kit
+  against two implementations of the interface (#2723). The verification
+  layer built on meta is the first real behaviour plugin (#2724). Operation
+  vectors join `conformance/` (ADR-0061, proposed; #2725, #2582).
+
+## Core hardening: the phases (added 2026-12-23)
+
+**Why.** A pull request in December took ten review rounds. Each round found
+another way a broken YAML file could spell `id:` so that Pyrite missed it,
+and each fix handled that one spelling. The spellings were not the problem. A
+dozen modules each parsed entry files their own way, and fifty functions sat
+on a hand-kept list, inside a test, of the functions allowed to read or write
+entry text themselves. The rule held only because every caller remembered it
+and every reviewer checked the list. Principle 8 names this: a rule enforced call site by call site
+is not yet a rule. So the next stretch of Pyrite is about the core: a core
+that is small and does not fail quietly, one documented interface under the
+services, and a plugin API on top of it that keeps working when the core's
+insides change. None of this work is meant to change the file format
+(ADR-0055); the one place that needs checking is the hash rule in Phase 3,
+and ADR-0058 asks the question. A KB is still a folder of Markdown.
+
+**Words used below.** A *fence* is a test that fails when code in one layer
+imports or reaches into another layer's insides; its *allow list* names the
+exceptions that exist today and may only shrink. A *guard row* is one line of
+such a list or of a hand-kept table of call sites (`CALL_SITES` is the table
+of functions that touch entry text). The *kit* is the set of tests a plugin
+runs on itself to show it keeps the plugin contract (ADR-0040 section 6).
+`ctx` is the context object a plugin is handed; "`ctx.db` warns" means that
+using the raw database handle on it prints a deprecation warning naming its
+replacement and the release that removes it, for one release before it goes.
+
+**The phases.** Each has an exit criterion that can be observed. Nothing in a
+later phase is dispatched before the phase it blocks on has exited, except
+where "can start" says so.
+
+| Phase | What | Exit criterion | On the release line | Blocks on |
+|---|---|---|---|---|
+| **0. Test and CI** | #2695 and its stack; #2680; #2708; #419, #2684, #2705 | The four criteria on #2695: no known-red job on `dev`; a branch's CI within N minutes (N to be set; 10 at p90 proposed); each bug that reached the queue fails on the branch when planted; a nightly full run that is read | 0.27.2 | nothing |
+| **1. One entry-file boundary** | ADR-0057 slices 1 to 4 (#2712, #2713, #2714, #2715), with #2708 as the invariant test | The import guard's allow list is empty; `CALL_SITES` is deleted; #2708's table passes on every surface; `index sync` on a large KB is within noise of today | 0.28 | Phase 0 |
+| **2. A smaller `KBService`** | #2689 slices 1 to 6 (slice 6 is #2045) | `kb_service.py` is under its ratchet ceiling; every method name still resolves on `KBService`; guard-row counts unchanged | 0.28 | Phase 0; interleaves with Phase 1 |
+| **3. The engine interface** | ADR-0058 and ADR-0059 accepted; the storage-reach inventory (#2711); the service-to-storage fence (#2716); types cross as data (#2717); the caller is explicit (#2718); application state has its own handle (#2719); `KBService` on the interface (#2720); the other services by family (#2721) | `KBService` imports nothing from `pyrite.storage` but the interface; the fence's allow list is seeded and only shrinks; storage imports nothing from `pyrite.plugins`; nothing under storage or `pyrite/utils` reads identity or reach from process state; the port contract tests run against the native engine | 0.28; the long tail of services (#2721) continues in 0.29 | Phases 1 and 2; both ADRs |
+| **4. The plugin API on the interface** | ADR-0060 accepted; `pyrite.plugin_api`, the kit and the fixture plugin (#1529); the scoped session (#2722); the five bundled extensions (#384); the design test (#2723); the verification layer as the proving plugin (#2724) | A behaviour plugin passes the kit against the native engine and against a second, test-only implementation of the interface, importing only `pyrite.plugin_api`; the verification plugin passes the same test and every existing command answers as before; `ctx.db` warns | 0.29 | Phase 3 |
+| **5. Conformance from outside** | ADR-0061 accepted; format levels (#2580, #2581, #2582, #2583, #2621); operation levels in `conformance/` (#2725) | `conformance/run.py` grades an adapter at named levels for the format and for operations; Pyrite's CI runs every level not marked experimental; a failing level names its vector | Format levels 0.28 as scheduled; operation levels 0.29 | ADR-0061; the authorization level waits on ADR-0059 |
+| **6. Many users** | #586, #587, #1486, #1840, ADR-0044 | As the 0.28 bullet above, plus: the authorization matrix is a data file the conformance runner reads | 0.28 today (see the open decision) | Phase 3's ADR-0059 |
+
+**What each phase is for.**
+
+- *Phase 1* removes the last place where a rule is held by listing callers.
+  A read returns a loaded entry or says why it could not; only a loaded entry
+  can be written; a file that does not parse proves nothing about what it
+  holds. `create` and `rename` go ahead past a file whose id cannot be
+  determined, with a warning that names the file and points to
+  `pyrite ids unreadable`; no surface answers "free" silently (#2698,
+  option B, the maintainer's decision of 2026-12-23; the amendment to
+  ADR-0057 that #2710 proposes).
+- *Phase 2* is six modules behind the same class, so a fix to `orient` no
+  longer conflicts with a fix to writes. Slices 1 to 5 run beside Phase 1's
+  storage slices (disjoint files); slice 6 (#2045) lands before ADR-0057's
+  slice 3 (#2714).
+- *Phase 3* puts the entry files, the index, the meta ledgers and the lock
+  behind one interface whose arguments and results are plain values. **Meta
+  stays in the core:** where it is stored, the ledger format, appending,
+  reading and rebuilding it, and its conformance vectors are part of the
+  interface. Who is calling travels with each call as data (reach, acting
+  identity, a set of verbs per KB). Pyrite keeps users, roles, grants, tiers
+  and sessions; the layer beneath enforces scope from one
+  operation-to-capability table. One hash algorithm, SHA-256, for every
+  value hash, including body, block, heading and quote anchors (maintainer,
+  2026-12-23). That extends ADR-0055 decision 23, which fixes only
+  `value_hash`; three sites in the code differ today, and ADR-0058 lists them
+  and the question they raise.
+- *Phase 4* builds the plugin contract on that interface. ADR-0060 overlaps
+  ADR-0056 (proposed on #2589: protocols as query capabilities) and the two
+  do not yet agree; ADR-0060 lists each conflict as a question, and they are
+  reconciled before either is accepted. A plugin gets a narrowed session,
+  never core's database handle. Plugin-owned index tables stay, as a
+  capability of Pyrite's native engine only; the interface is meant to reduce
+  the need for them. What is plugin territory is the workflow built on meta:
+  claim verification, checkers, staleness policy, ledger-heavy review flows.
+  (Reporting a record as stale when its hash no longer matches stays in core:
+  it is part of reading meta, ADR-0055 recorded decision 22.) That
+  layer becomes the first real behaviour plugin and the API's proving case,
+  and core is tuned for ordinary metadata and traditional KBs, most of which
+  run no checkers. Proviso (ADR-0053) is a good candidate for an early
+  in-process integration plugin: evidence captured into typed entries.
+- *Phase 5* states the contract as data any tool can be graded on: what a
+  write does to a file, what a refusal looks like, the error shape. It is
+  built out here, in `conformance/`.
+- *Later, unscheduled:* the interface is testable from outside, so
+  implementations other than Pyrite's can be graded on the same levels.
+  Nothing is scheduled; components across a process boundary are a spike
+  (#2726).
+
+**What can start now, inside the test and CI focus:** #2680 and #2708 (tests
+only); the four proposed ADRs as reading; the storage-reach inventory (#2711,
+read-only); and the split of `tests/test_storage.py` (#2423 to #2426).
+
+**Proposed: 0.28 as a hardened core, many users to 0.30 (maintainer to
+decide).** The proposal is that 0.28's promise become "a hardened core"
+(Phases 1 to 3), 0.29 stay "alpha plugin and API contracts" written against
+the interface, and "one operator, many users" move to a new 0.30, because its
+rules must be enforced under the interface. The case against: many users has
+been promised for 0.28 since the 0.26 plan, and its milestone holds about a
+hundred issues. This is not decided. The table and bullets above keep the
+release line as it stands, and no milestone has moved.
 
 The history sections below predate this release line.
 Where they differ, this section wins; their detail is kept for the reasoning.
