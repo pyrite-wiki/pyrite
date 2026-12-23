@@ -158,8 +158,8 @@ These are not fixed; weigh the line with them in mind.
   the test files whose source names that file: every test in them is claimed. If
   no test names it, the summary says `no test reads <file>` (and `--enforce-fix`
   would fail it).
-- **`verify-red` runs on pull requests that change a test file.** It is skipped in the
-  merge queue (`merge_group`) and on a PR that changes no `tests/**` or `extensions/*/tests/**` file. It is not in `gate` at all (advisory), and it does not re-run
+- **`verify-red` runs on pull requests that change a test file.** It is skipped in the merge queue
+  (`merge_group`) and on a PR that changes no `tests/**` or `extensions/*/tests/**` file. It is not in `gate` at all (advisory), and it does not re-run
   on a title or body edit: the `pull_request` event is not asked for `edited`,
   since that cancels and restarts all of CI.
 - **CI's environment decides.** The `verify-red` job has no Postgres service, so
