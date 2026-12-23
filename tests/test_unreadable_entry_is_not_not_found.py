@@ -196,7 +196,7 @@ def test_bad_yaml_answers_entry_unreadable_across_cli_commands(make_world, cli_a
     assert exit_code == 1, data
     assert data["error_code"] == "ENTRY_UNREADABLE", data
     assert "notes/bad-one.md" in data["error"], data
-    assert "line 4, column 27" in data["error"], data
+    assert "line 5, column 27" in data["error"], data
     assert "Skipping unreadable file during id lookup" not in stderr
     assert not any(
         "Skipping unreadable file during id lookup" in r.message for r in caplog.records
@@ -205,7 +205,7 @@ def test_bad_yaml_answers_entry_unreadable_across_cli_commands(make_world, cli_a
     assert "candidates" in data, data
     assert data["candidates"][0]["path"] == "notes/bad-one.md"
     assert data["candidates"][0]["reason"] == "malformed_frontmatter"
-    assert data["candidates"][0]["line"] == 4
+    assert data["candidates"][0]["line"] == 5
     assert data["candidates"][0]["column"] == 27
 
 
@@ -217,7 +217,7 @@ def test_bad_yaml_answers_entry_unreadable_on_pyrite_read(make_world):
         assert exit_code == 1, (args, data)
         assert data["error_code"] == "ENTRY_UNREADABLE", (args, data)
         assert "notes/bad-one.md" in data["error"], (args, data)
-        assert "line 4, column 27" in data["error"], (args, data)
+        assert "line 5, column 27" in data["error"], (args, data)
 
 
 @pytest.mark.parametrize(
@@ -238,7 +238,7 @@ def test_bad_yaml_rest_422_withholds_parser_text_and_abs_path(make_world, method
     assert status == 422, (status, detail)
     assert code == "ENTRY_UNREADABLE", detail
     assert "notes/bad-one.md" in message, message
-    assert "line 4, column 27" in message, message
+    assert "line 5, column 27" in message, message
     # ADR-0052 N3: no parser text and no absolute path over REST.
     assert "mapping values are not allowed" not in message, message
     assert OUTSIDE_TEXT_WITHHELD in message, message
@@ -271,7 +271,7 @@ def test_bad_yaml_mcp_answers_entry_unreadable(make_world, tool, args):
 
     assert res.get("error_code") == "ENTRY_UNREADABLE", res
     assert "notes/bad-one.md" in res["error"], res
-    assert "line 4, column 27" in res["error"], res
+    assert "line 5, column 27" in res["error"], res
     assert str(world.kb_path("t")) not in res["error"], res
 
 
