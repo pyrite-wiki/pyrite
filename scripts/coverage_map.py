@@ -322,9 +322,15 @@ def start_child() -> None:
     if not target or not hasattr(sys, "monitoring"):
         return
     try:
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        import fcntl
+
+        opened = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        # A child started with stdout closed would get its number, and then print
+        # into the record.
+        fd = fcntl.fcntl(opened, fcntl.F_DUPFD_CLOEXEC, 100)
+        os.close(opened)
         os.write(fd, b"\n")  # "a recorder ran here", even if no product function does
-    except OSError:
+    except (ImportError, OSError):
         return
 
     def note(name: str) -> None:
@@ -333,12 +339,23 @@ def start_child() -> None:
         except OSError:  # the child closed every descriptor (a daemon)
             pass
 
+    def started(event: str, args: tuple) -> None:
+        # Its own children inherit CHILD_ENV, unless it gives them another
+        # environment: then this test is one the map cannot see all of.
+        if event == "subprocess.Popen" and args[3] is not None:
+            env = args[3]
+            if CHILD_ENV not in env and os.fsencode(CHILD_ENV) not in env and not _is_git(args[1]):
+                note(_BLIND)
+
     try:
         _monitor(note)
     except ValueError:  # the tool id is taken: not ours to fight over
-        pass
+        note(_BLIND)
+        return
+    sys.addaudithook(started)
 
 
+_BLIND = "?"  # in a child's record: something it did went unrecorded
 _PTH = "_pyrite_coverage_map.pth"
 
 
@@ -366,24 +383,26 @@ class Recorder:
         self.tests: dict[str, list] = {}
         self.current: set[str] = set()
         self.recording = False
-        self.fixtures: dict[int, tuple[object, set[str], bool]] = {}
-        self.blind = False
-        self.pending: list[Path] = []
+        # What each shared fixture ran, and its children's records: a server it
+        # started goes on writing while the tests use it.
+        self.fixtures: dict[int, tuple[object, set[str], list[tuple[Path, bool]]]] = {}
+        self.pending: list[tuple[Path, bool]] = []  # (a child's record, must it exist)
         self.count = 0
         self.lock = threading.Lock()
 
     # -- processes --------------------------------------------------------
 
     def watch_children(self) -> None:
+        import multiprocessing.process
+
         start = subprocess.Popen.__init__
+        start_process = multiprocessing.process.BaseProcess.start
         recorder = self
 
         def init(popen, args, *rest, **kwargs):
-            if recorder.recording and not _is_git(args):
-                with recorder.lock:
-                    recorder.count += 1
-                    target = recorder.children / str(recorder.count)
-                recorder.pending.append(target)
+            if recorder.recording:
+                # git runs no product code of its own, but its hooks may.
+                target = recorder._expect_child(required=not _is_git(args))
                 env = kwargs.get("env")
                 if env is None and len(rest) < 10:  # positional env: too rare to rebuild
                     env = os.environ
@@ -391,20 +410,48 @@ class Recorder:
                     kwargs["env"] = {**env, CHILD_ENV: str(target)}
             return start(popen, args, *rest, **kwargs)
 
-        subprocess.Popen.__init__ = init
+        def start_multiprocessing(process):
+            # It takes no environment: a spawned child reads this process's.
+            if not recorder.recording:
+                return start_process(process)
+            before = os.environ.get(CHILD_ENV)
+            os.environ[CHILD_ENV] = str(recorder._expect_child(required=True))
+            try:
+                return start_process(process)
+            finally:
+                if before is None:
+                    del os.environ[CHILD_ENV]
+                else:
+                    os.environ[CHILD_ENV] = before
 
-    def _collect_children(self) -> tuple[set[str], bool]:
-        """(functions the children ran, whether one left no record)."""
+        def forked():
+            # What a fork runs is noted in its own copy of this recorder.
+            if recorder.recording:
+                recorder.pending.append((recorder.children / "a-fork", True))
+
+        subprocess.Popen.__init__ = init
+        multiprocessing.process.BaseProcess.start = start_multiprocessing
+        os.register_at_fork(after_in_parent=forked)
+
+    def _expect_child(self, required: bool) -> Path:
+        with self.lock:
+            self.count += 1
+            target = self.children / str(self.count)
+        self.pending.append((target, required))
+        return target
+
+    @staticmethod
+    def _read(children: list[tuple[Path, bool]]) -> tuple[set[str], bool]:
+        """(functions the children ran, whether any of it went unrecorded)."""
         names: set[str] = set()
         blind = False
-        for target in self.pending:
+        for target, required in children:
             try:
                 names.update(filter(None, target.read_text().splitlines()))
-                target.unlink()
             except OSError:
-                blind = True
-        self.pending.clear()
-        return names, blind
+                blind = blind or required
+        blind = blind or _BLIND in names
+        return names - {_BLIND}, blind
 
     # -- spans ------------------------------------------------------------
 
@@ -414,12 +461,13 @@ class Recorder:
         self.current, self.pending = set(), []
         sys.monitoring.restart_events()
 
-        def close() -> tuple[set[str], bool]:
-            names, blind = self._collect_children()
+        def close() -> tuple[set[str], bool, list[tuple[Path, bool]]]:
+            children = self.pending
+            names, blind = self._read(children)
             names |= self.current
             self.current, self.pending = outer, outer_pending
             sys.monitoring.restart_events()
-            return names, blind
+            return names, blind, children
 
         return close
 
@@ -432,8 +480,9 @@ class Recorder:
         try:
             return (yield)
         finally:
-            names, blind = close()
-            self.fixtures[id(fixturedef)] = (fixturedef, names, blind)
+            # Its children's records are read as each test that uses it ends.
+            names, _, children = close()
+            self.fixtures[id(fixturedef)] = (fixturedef, names, children)
 
     def _protocol(self, item):
         self.recording = True
@@ -443,14 +492,18 @@ class Recorder:
             return (yield)
         finally:
             seconds = time.perf_counter() - begun
-            names, blind = close()
+            names, blind, children = close()
             self.recording = False
+            for target, _ in children:
+                target.unlink(missing_ok=True)
             info = getattr(item, "_fixtureinfo", None)
             for definitions in (info.name2fixturedefs if info else {}).values():
                 for definition in definitions:
-                    _, shared, shared_blind = self.fixtures.get(id(definition), (None, (), False))
-                    names |= set(shared)
-                    blind = blind or shared_blind
+                    if id(definition) in self.fixtures:
+                        _, shared, running = self.fixtures[id(definition)]
+                        in_children, shared_blind = self._read(running)
+                        names |= shared | in_children
+                        blind = blind or shared_blind
             self.tests[item.nodeid] = [round(seconds, 4), blind, sorted(names)]
 
     def pytest_sessionfinish(self):
@@ -503,6 +556,7 @@ def main(argv: list[str] | None = None) -> int:
     merge.add_argument("out", type=Path)
     merge.add_argument("directories", type=Path, nargs="+")
     merge.add_argument("--commit", required=True)
+    merge.add_argument("--shards", type=int, help="refuse the records of any other number")
     merge.add_argument("--failures", type=Path, help="JSON {test file: runs it failed}")
     commands.add_parser("install-child-hook", help="let child processes record themselves")
     options = parser.parse_args(argv)
@@ -514,6 +568,17 @@ def main(argv: list[str] | None = None) -> int:
     files = sorted(f for d in options.directories for f in d.rglob("record-*.json"))
     if not files:
         print("coverage_map: no record-*.json in the directories given", file=sys.stderr)
+        return 1
+    shards = {
+        f.relative_to(d).parts[0] for d in options.directories for f in d.rglob("record-*.json")
+    }
+    if options.shards is not None and len(shards) != options.shards:
+        # A map short of a shard would look complete.
+        print(
+            f"coverage_map: records of {len(shards)} shard(s), expected {options.shards}: "
+            f"{', '.join(sorted(shards))}",
+            file=sys.stderr,
+        )
         return 1
     python = f"{sys.version_info[0]}.{sys.version_info[1]}"
     failures = json.loads(options.failures.read_text()) if options.failures else {}

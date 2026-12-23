@@ -19,6 +19,7 @@ on:
       - "pyrite/**"
       - "extensions/**"
       - "tests/**"
+      - "conftest.py"
       - "scripts/coverage_map.py"
       - "pyproject.toml"
       - "uv.lock"
@@ -103,10 +104,11 @@ jobs:
           name: coverage-record-${{ matrix.shard }}
           path: ${{ runner.temp }}/coverage-record/record-*.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7  # as long as someone may re-run a failed shard
 
   publish:
-    # Only when every shard passed: a map short of one would look complete.
+    # Only when every shard passed: a map short of one would look complete. The
+    # merge counts them too: a later re-run may find a shard's record expired.
     needs: record
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -151,7 +153,7 @@ jobs:
           failures=()
           if [ "$HISTORY" = success ]; then failures=(--failures failures.json); fi
           python scripts/coverage_map.py merge coverage-map.json.gz coverage-record \
-            --commit "$GITHUB_SHA" "${failures[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+            --shards 4 --commit "$GITHUB_SHA" "${failures[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-map

@@ -111,7 +111,7 @@ def test_recording_credits_each_test_with_what_it_ran(tmp_path):
                     pass
             """,
             "tests/test_a.py": """
-                import os, subprocess, sys
+                import multiprocessing, os, subprocess, sys
                 import pytest
                 from pyrite import a
 
@@ -135,6 +135,42 @@ def test_recording_credits_each_test_with_what_it_ran(tmp_path):
                         "assert not [k for k in os.environ if k.startswith('PYRITE_')]"
                     )
                     subprocess.run([sys.executable, "-c", code], env=env, check=True)
+
+                def test_python_run_by_git():
+                    alias = f"!{sys.executable} -c 'from pyrite import a; a.in_child()'"
+                    subprocess.run(["git", "-c", f"alias.x={alias}", "x"], check=True)
+
+                def test_multiprocessing():
+                    child = multiprocessing.get_context("spawn").Process(target=a.in_child)
+                    child.start()
+                    child.join()
+
+                def test_fork():
+                    child = multiprocessing.get_context("fork").Process(target=a.in_child)
+                    child.start()
+                    child.join()
+
+                def test_grandchild_with_an_environment_of_its_own():
+                    code = "import subprocess, sys; subprocess.run([sys.executable, '-c', ''], env={})"
+                    subprocess.run([sys.executable, "-c", code], check=True)
+
+                @pytest.fixture(scope="module")
+                def server():
+                    code = "from pyrite import a; input(); a.in_child(); print(flush=True); input()"
+                    pipe = subprocess.PIPE
+                    with subprocess.Popen([sys.executable, "-c", code], stdin=pipe, stdout=pipe) as p:
+                        yield p
+                        p.stdin.write(b"\\n")
+
+                def test_server_of_a_fixture(server):
+                    server.stdin.write(b"\\n")
+                    server.stdin.flush()
+                    server.stdout.readline()
+
+                def test_child_with_stdout_closed():
+                    code = "import os; from pyrite import a; a.in_child(); os.write(1, b'x')"
+                    run = ["sh", "-c", 'exec "$0" "$@" >&-', sys.executable, "-c", code]
+                    assert subprocess.run(run).returncode == 1
 
                 def test_unseen_child():
                     subprocess.run([sys.executable, "-I", "-S", "-c", ""], check=True)
@@ -169,12 +205,34 @@ def test_recording_credits_each_test_with_what_it_ran(tmp_path):
     assert coverage_map.main(["merge", str(out), str(tmp_path / "out"), "--commit", SHA]) == 0
     found = coverage_map.loads(out.read_bytes())
     t = "tests/test_a.py::"
+    in_child = {
+        "test_child",
+        "test_child_without_our_settings",
+        "test_python_run_by_git",
+        "test_multiprocessing",
+        "test_server_of_a_fixture",
+        "test_child_with_stdout_closed",
+    }
     assert found.by_function == {
         "pyrite/a.py:direct": {t + "test_first"},
         "pyrite/a.py:shared": {t + "test_first", t + "test_second"},
-        "pyrite/a.py:in_child": {t + "test_child", t + "test_child_without_our_settings"},
+        "pyrite/a.py:in_child": {t + name for name in in_child},
     }
-    assert found.blind == {t + "test_unseen_child"}
+    assert found.blind == {
+        t + "test_unseen_child",
+        t + "test_fork",
+        t + "test_grandchild_with_an_environment_of_its_own",
+    }
+
+
+def test_the_records_of_a_lost_shard_make_no_map(tmp_path):
+    record = json.dumps({"tests": {"tests/test_a.py::t": [0.1, False, ["pyrite/a.py:f"]]}})
+    _write(tmp_path, {f"in/shard-{n}/record-main-1.json": record for n in (1, 2, 3)})
+    out = tmp_path / "map"
+    command = ["merge", str(out), str(tmp_path / "in"), "--commit", SHA, "--shards"]
+    assert coverage_map.main([*command, "4"]) == 1
+    assert not out.exists()
+    assert coverage_map.main([*command, "3"]) == 0
 
 
 class TestDownload:
@@ -319,9 +377,70 @@ class TestSelection:
         _edit(root, "return 1", "return 1 + 0")
         out = run("--run", "-n", "1", "--", "-p", "no:cacheprovider")
         assert "3 passed" in out.stdout, out.stdout
-        assert "what is new in 1 file" in out.stderr
+        assert "what is new or edited in 1 file" in out.stderr
         listed = run("--list").stdout.split()
         assert "tests/test_new.py::*" in listed and "tests/test_new.py" not in listed
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("    pass\n", "    assert f() == 1\n"),
+            ("import pytest\n", "import pytest\n\nSHARED = 1\n"),
+            (
+                "def test_other():",
+                "@pytest.fixture(autouse=True)\ndef fix(): f()\n\ndef test_other():",
+            ),
+        ],
+        ids=["the test itself", "a constant of the file", "a new fixture"],
+    )
+    def test_a_test_edited_on_dev_since_the_map_runs(self, repo, old, new):
+        root, run = repo
+        _edit(root, old, new, "tests/test_f.py")
+        _git(root, "commit", "-qam", "edited on dev")
+        _git(root, "branch", "-f", "dev", "HEAD")
+        _edit(root, "return 1", "return 1 + 0")
+        out = run("--run", "-n", "1", "--", "-v", "-p", "no:cacheprovider")
+        assert "3 passed" in out.stdout, out.stdout
+
+    @pytest.mark.parametrize(
+        "new",
+        ["import nosuchmodule\nLIMIT = 1", "def h(x=nosuchname):\n    return x\n\nLIMIT = 1"],
+        ids=["an import", "a default value"],
+    )
+    def test_an_addition_that_breaks_the_import_is_caught(self, repo, new):
+        root, run = repo
+        _edit(root, "LIMIT = 1", new)
+        out = run("--run", "-n", "1", "--", "-p", "no:cacheprovider")
+        assert out.returncode != 0, out.stdout + out.stderr
+        assert "nosuch" in out.stdout
+
+    def test_a_new_method_found_by_a_built_name_says_to_widen(self, repo):
+        root, run = repo
+        _write(
+            root, {"pyrite/b.py": 'def go(x, v):\n    return getattr(x, f"_apply_v{v}", None)\n'}
+        )
+        _git(root, "add", ".")
+        _git(root, "commit", "-qm", "came with dev")
+        _git(root, "branch", "-f", "dev", "HEAD")
+        _edit(root, "LIMIT = 1", "def _apply_v1():\n    pass\n\nLIMIT = 1")
+        said = "pyrite/a.py changed outside a function body"
+        assert said in run("--run", "--dry-run").stderr
+        _edit(root, "_apply_v1", "_other")
+        assert said not in run("--run", "--dry-run").stderr
+
+    def test_a_chosen_test_this_machine_skips_is_said_not_to_have_run(self, repo):
+        root, run = repo
+        skip = "    pytest.skip('no Postgres')\n    assert f() == 1"
+        _edit(root, "    assert f() == 1", skip, "tests/test_f.py")
+        _edit(root, "return 1", "return 1 + 0")
+        _edit(root, "return 2", "return 2 + 0")
+        _git(root, "stash", "push", "-q", "pyrite/a.py")
+        _git(root, "commit", "-qam", "skips")
+        _git(root, "branch", "-f", "dev", "HEAD")
+        _git(root, "stash", "pop", "-q")
+        out = run("--run", "-n", "1", "--", "-p", "no:cacheprovider")
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "2 of the 3 tests chosen were skipped on this machine" in out.stdout, out.stdout
 
     def test_a_recorded_test_that_has_gone_is_not_the_one_chosen(self, repo):
         root, run = repo
@@ -349,6 +468,14 @@ class TestSelection:
         raw["tests"]["tests/test_f.py::test_other"][2] = 1
         run.stored.write_bytes(gzip.compress(json.dumps(raw).encode()))
         _edit(root, "return 2", "return 2 + 0")
+        said = run("--run", "--dry-run").stderr
+        assert "1 test whose processes the map could not record" in said
+        # Its file need not import what changed: it may have started `pyrite`.
+        _edit(root, "from pyrite.a import f\n", "", "tests/test_f.py")
+        _edit(root, "assert f() == 1", "pass", "tests/test_f.py")
+        _git(root, "commit", "-qam", "all")
+        _git(root, "branch", "-f", "dev", "HEAD")
+        _edit(root, "return 2 + 0", "return 2")
         said = run("--run", "--dry-run").stderr
         assert "1 test whose processes the map could not record" in said
 
