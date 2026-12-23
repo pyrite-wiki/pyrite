@@ -36,6 +36,11 @@ class CollectionQuery:
     offset: int = 0
 
 
+def _split_csv(value: str) -> list[str]:
+    """Split a comma-separated option list, stripping items and dropping empties."""
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 def parse_query(query_str: str) -> CollectionQuery:
     """Parse inline query string like 'type:backlog_item status:proposed tags:core,enhancement'.
 
@@ -68,9 +73,9 @@ def parse_query(query_str: str) -> CollectionQuery:
             if key == "type":
                 query.entry_type = value
             elif key == "tags":
-                query.tags_any = [t.strip() for t in value.split(",") if t.strip()]
+                query.tags_any = _split_csv(value)
             elif key == "tags_all":
-                query.tags_all = [t.strip() for t in value.split(",") if t.strip()]
+                query.tags_all = _split_csv(value)
             elif key == "status":
                 query.status = value
             elif key == "date_from":
@@ -128,7 +133,7 @@ def query_from_dict(d: dict) -> CollectionQuery:
         query.tags_any = tags if isinstance(tags, list) else [tags]
     if "tags" in d:
         tags = d["tags"]
-        query.tags_any = tags if isinstance(tags, list) else [t.strip() for t in tags.split(",")]
+        query.tags_any = tags if isinstance(tags, list) else _split_csv(tags)
     if "tags_all" in d:
         tags = d["tags_all"]
         query.tags_all = tags if isinstance(tags, list) else [tags]

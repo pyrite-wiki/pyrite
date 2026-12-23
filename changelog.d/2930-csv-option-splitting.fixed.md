@@ -1,0 +1,1 @@
+- Comma-separated collection-query options (`tags:` and `tags_all:` in inline queries, and `tags` from collection metadata) now share one splitting rule: items are stripped and empty items dropped, so `a,,b` and `a, b` give the same tag set (#2930).

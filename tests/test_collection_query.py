@@ -10,6 +10,7 @@ from pyrite.services.collection_query import (
     CACHE_TTL,
     CollectionQuery,
     _cache_key,
+    _split_csv,
     _post_filter,
     clear_cache,
     evaluate_query,
@@ -114,6 +115,15 @@ class TestQueryParsing:
         q = parse_query("type:")
         assert q.entry_type is None
 
+    def test_parse_tags_drops_empty_items(self):
+        assert parse_query("tags:a,,b").tags_any == ["a", "b"]
+        assert parse_query("tags_all:a,,b").tags_all == ["a", "b"]
+
+    def test_split_csv_is_the_single_rule(self):
+        # The inline DSL tokenizes on whitespace, so a space after a comma is only
+        # significant through the helper itself; both spellings must agree there.
+        assert _split_csv("a,,b") == _split_csv("a, b") == ["a", "b"]
+
 
 # =============================================================================
 # Query from Dict
@@ -154,6 +164,10 @@ class TestQueryFromDict:
     def test_tags_string(self):
         q = query_from_dict({"tags": "core,backend"})
         assert q.tags_any == ["core", "backend"]
+
+    def test_tags_string_drops_empty_items(self):
+        for raw in ("core,,backend", "core, backend"):
+            assert query_from_dict({"tags": raw}).tags_any == ["core", "backend"]
 
     def test_tags_all(self):
         q = query_from_dict({"tags_all": ["core", "backend"]})
