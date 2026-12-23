@@ -641,13 +641,15 @@ class TestCIInstallsCpuOnlyTorch:
     def test_the_list_is_not_vacuous(self):
         # Counted by hand (2026-12-18): ci.yml has 10 --system jobs, e2e's .venv and
         # hugo-oracle's "$constraints" = 12; ratchet-tighten.yml's `tighten` and
-        # state-machines-weekly.yml's `machine` = 14.
+        # state-machines-weekly.yml's `machine` = 14; nightly.yml's `slow` (the
+        # @pytest.mark.slow tests no other job runs) = 15 (approved on #2695).
         # macos is not Linux; unlocked.yml is exempt on purpose.
         ci_jobs = {j.split(":", 1)[1] for j in self.JOBS if j.startswith("ci.yml:")}
         assert {"pins", "test", "collect", "verify-red", "e2e", "hugo-oracle"} <= ci_jobs
         assert "ratchet-tighten.yml:tighten" in self.JOBS, self.JOBS
         assert "state-machines-weekly.yml:machine" in self.JOBS, self.JOBS
-        assert len(ci_jobs) == 12 and len(self.JOBS) == 14, self.JOBS
+        assert "nightly.yml:slow" in self.JOBS, self.JOBS
+        assert len(ci_jobs) == 12 and len(self.JOBS) == 15, self.JOBS
         assert "ci.yml:macos" not in self.JOBS
         assert not any(j.startswith("unlocked.yml:") for j in self.JOBS)
         # hugo-oracle and the weekly machine install without a uv cache, so they
