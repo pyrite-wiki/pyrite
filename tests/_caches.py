@@ -11,17 +11,23 @@ once its object is freed), so every entry holds the objects its key names.
 
 `install()` is called once, from `tests/conftest.py`. Run with
 `PYRITE_TEST_CACHES=0` to build everything fresh, as the suite did before.
-`tests/test_caches.py` pins each key.
+`tests/test_caches.py` and `tests/test_caches_index.py` pin each key.
 """
 
 from __future__ import annotations
 
+import atexit
 import functools
 import os
+import shutil
+import tempfile
 from collections import OrderedDict
+from pathlib import Path
 from typing import Any
 
 from typer.models import ParameterInfo
+
+from pyrite.utils.private_files import ensure_private_dir
 
 ENABLED = os.environ.get("PYRITE_TEST_CACHES", "1") != "0"
 
@@ -147,6 +153,93 @@ def _install_command_tree() -> None:
         return command_tree(app, build)
 
     typer.testing._get_command = get_command
+
+
+# -- the empty, migrated index ------------------------------------------------
+
+_templates: dict[tuple, tuple[list, Path]] = {}
+
+
+def _schema_parts() -> tuple[tuple, list]:
+    """(values, objects) that decide what a new index holds once opened."""
+    from pyrite.plugins import get_registry
+    from pyrite.storage import (
+        connection,
+        database,
+        migrations,
+        models,
+        schema_repair,
+        virtual_tables,
+    )
+
+    # With it the index gets a vector table. Imported here, as the open would: a
+    # test may have blocked the module, which is not the same as not asked for yet.
+    try:
+        import sqlite_vec
+    except Exception:
+        objects: list = [None]
+    else:
+        objects = [sqlite_vec, sqlite_vec.load]
+    for module in (connection, database, migrations, models, schema_repair, virtual_tables):
+        objects.extend(vars(module).values())
+    for cls in (database.PyriteDB, connection.ConnectionMixin, migrations.MigrationManager):
+        objects.extend(vars(cls).values())
+    for migration in migrations.MIGRATIONS:
+        objects += [migration, *vars(migration).values()]
+    for table in models.Base.metadata.tables.values():
+        objects += [table, *table.columns]
+        for loose in (table.indexes, table.constraints):  # sets
+            objects += sorted(loose, key=id)
+        for c in table.columns:  # edited in place, a column is the same object
+            objects += [c.type, c.nullable, c.primary_key, c.unique, c.server_default]
+    return (repr(get_registry().get_all_db_tables()),), objects
+
+
+def _template() -> Path:
+    from pyrite.storage.database import PyriteDB
+
+    values, objects = _schema_parts()
+    key = (*values, *map(id, objects))
+    if key not in _templates:
+        folder = Path(tempfile.mkdtemp(prefix="pyrite-test-empty-index-"))
+        atexit.register(shutil.rmtree, folder, ignore_errors=True)
+        path = folder / "index.db"
+        PyriteDB(path).close()
+        # Closing the last connection folds the -wal into the file. If that ever
+        # stops, a copy of the file alone would be short of its schema.
+        if path.with_name("index.db-wal").exists():
+            raise RuntimeError("the template index still has a -wal after close()")
+        _templates[key] = (objects, path)
+    return _templates[key][1]
+
+
+def place_empty_index(path: Path) -> None:
+    """Put an empty, migrated index at ``path``, unless something is there.
+
+    Creating the tables is about 13 of the 18 ms of opening a new index. The file
+    copied is one the real ``PyriteDB`` open made and closed, and the caller then
+    opens the copy through the whole production path: the file mode, the header
+    check, the schema lock, the pragmas, sqlite-vec, the migration check, the
+    schema repair and the plugin tables. What such an open does not do is create
+    the tables; a test of that opens a path of its own, as the migration and
+    schema tests do, and gets no copy. Nor does the test's handle live on as the one
+    that created the tables; `test_the_handle_that_creates_an_index_is_like_any_other`
+    holds that the two are alike.
+
+    Key: the identity of every name in the modules that build a schema, of every
+    migration, table, column and index and what each holds, of `sqlite_vec` or its
+    absence, and the value of the plugins' table definitions. A test that patches
+    any of them gets an index made under the patch.
+    """
+    path = Path(path)
+    if not ENABLED or os.path.lexists(path):
+        return
+    source = _template()
+    ensure_private_dir(path.parent)
+    # As `create_private_file` makes it: private from its first moment.
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "wb") as copy, open(source, "rb") as template:
+        shutil.copyfileobj(template, copy)
 
 
 def install() -> None:
