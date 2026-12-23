@@ -1,5 +1,5 @@
 {
-  "description": "Where the file carries a declared field, the file's value is read and the field is reported under both.",
+  "description": "Where the file carries a declared field, the file's value is read and the field is reported under both; the ledger record the file overrides reads as history (the file wins, maintainer 2026-12-19), never current.",
   "input": {
     "entry": "---\nid: t1\ntype: task\ntitle: Task one\nstatus: open\nstatus_change_log:\n  - to: open\n---\nDo it.\n",
     "declared": [
@@ -11,7 +11,9 @@
     "fields": {},
     "unknown": [],
     "current": [],
-    "history": [],
+    "history": [
+      "r-1"
+    ],
     "stale": [],
     "orphaned": [],
     "duplicates": [],

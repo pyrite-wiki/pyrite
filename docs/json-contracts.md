@@ -2883,7 +2883,8 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   a list in the file's item order, each item the sub-keys attached to it (`{}`
   where none did); a mapping field the sub-keys attached to it. A whole field
   made of records (a task's `status_change_log`) is its records' `data.value`
-  in line order. One home per field per entry: a value the file carries wins,
+  in line order, or, from a record with `data.shape: "value"`, that record's
+  `data.value` whole (what `pyrite kb meta move` writes). One home per field per entry: a value the file carries wins,
   and the record is listed under `both`.
 - `unknown`: each declared split sub-key the entry has an item for and no
   one has a value for, as a path (`sources[1].verified`). A null in the file
@@ -2898,7 +2899,18 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   or a record about a field, whose `value_hash` is the content's) or `history`
   (no hash; an entry-level `work_log`, `comment`, `sweep` or other record that
   judges nothing, hash or not; a record anchored to a block, a heading or a
-  quote; or a record that makes up a whole field). Item
+  quote; or a record that makes up a whole field). A record written back by
+  `pyrite kb meta inline` is `history` with `inlined_by` (the id of the
+  `work_log` record with `verdict: "inlined"` that names it), and gives no
+  value; one whose sub-keys `inline --field` wrote back only in part still
+  gives the others, and is `history` once every one is back. A record a
+  later record's `supersedes` names is `history` with `superseded_by` (that
+  record's id), gives no value and is never stale. An item or mapping
+  record that gives a sub-key the file also carries, and a whole-field
+  record whose field the file carries, is `history` with `overridden` (those
+  paths, also under `both`): it reads as history, never current, while an
+  item record's other sub-keys still attach.
+  Other item
   records that attach are not listed here: their values are under `fields`,
   and nothing in the read says which record gave a value. `stale` (key matches, hash does not), `orphaned`
   (no item has the key) and `duplicates` (equal key and hash: attached to
@@ -2929,13 +2941,94 @@ gives what `index build` gives. Such a row is rewritten and not counted as
 Bounded reads leave `kb_meta.fields` out as they leave the file's declared
 meta out, naming what they left under `omitted`; a field named in `fields`
 keeps its rebuilt value. `kb_update` sets an echoed `kb_meta` aside (listed in
-`ignored`): Pyrite writes nothing under `.kb/meta/` in this release (#2570).
+`ignored`): no read or update writes under `.kb/meta/`; only `pyrite kb meta
+move` and `inline` do, when run ([below](#kb-meta-conversion-answer)).
 `index health` reports, per opted-in KB, under `checks.kb_meta`: the lists in
 effect, an unknown `meta_format_version`, ids that share a ledger by case,
 names that are not ledger names, ledgers with no entry, and stale, orphaned,
 duplicate and doubled records; a KB that has not opted in gets one
 `not_opted_in` row only when `.kb/meta/` exists. None of these rows changes the
 health status or the exit code.
+
+### KB meta conversion answer
+
+`pyrite kb meta move` and `pyrite kb meta inline` (#2571; the format:
+[`docs/kb-format.md`](kb-format.md#moving-meta-out-of-the-files-and-back))
+answer, with `--dry-run` or not:
+
+```json
+{
+  "kb": "my-kb", "action": "move", "dry_run": false,
+  "fields": {"sources[].verified": {"entries": 1, "values": 2},
+             "review_note": {"entries": 1, "values": 1}},
+  "entries": [{"id": "river-survey", "path": "river-survey.md",
+               "ledger": ".kb/meta/river-survey.jsonl",
+               "fields": ["review_note", "sources[0].verified", "sources[1].verified"],
+               "records": ["r-5f0c..."]}],
+  "skipped": [{"id": "river-survey", "path": "river-survey.md", "field": "sources[2]",
+               "reason": "no_key", "message": "...", "suggestion": "..."}],
+  "kept": [{"id": "river-survey", "path": "river-survey.md", "field": "created_at",
+            "reason": "timestamp", "message": "..."}],
+  "stale": [], "orphaned": [], "uncommitted": [],
+  "files": [".kb/meta/river-survey.jsonl", "river-survey.md"],
+  "committed": {"commit": "3f2a...", "files": ["..."]},
+  "not_committed": []
+}
+```
+
+- `fields`: per declaration (`kb.yaml`'s spelling), the entries and values
+  converted. `entries[].fields`: the paths converted in that entry.
+  `entries[].records`: under `move`, the ids appended (on a dry run, how many
+  would be); under `inline`, `records_inlined`, the ids written back.
+- `skipped`: each value left where it was, with `reason`: `no_key`,
+  `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `spelled_twice`
+  (a declared field the file spells twice; the row adds `spellings` and a
+  `suggestion` naming `pyrite qa fix`), `empties_mapping`,
+  `shared_by_case`, `undetermined_id`, `ledger_unreadable` or `unreadable`
+  (`field` is absent for a whole entry; an `unreadable` row has no `id`). A
+  file that does not load is skipped as `unreadable` and left as it is, but
+  its id still counts: the entry whose ledger it shares by letter case is
+  `shared_by_case`. If its YAML parses, that is the id it states, or the one
+  Pyrite derives. An entry file whose frontmatter does not parse, or does
+  not decode as UTF-8, never has a determined id, even with an `id:` line
+  that reads plainly (ADR-0057);
+  nor does one that cannot be opened, or a folder that cannot be listed. It
+  could share any ledger, so nothing is converted: the file is reported as
+  `unreadable`, and each entry that would have been converted is
+  `undetermined_id`, its `message` naming the file to fix. A
+  `__collection.yaml` counts the same way. A file with no frontmatter holds no id
+  and holds nothing back, whether or not it decodes; a UTF-16 file still
+  reads that way (#2700). `kept`: what `move` leaves in place by design, with
+  `reason` `timestamp` (`created_at`, `updated_at`), `explicit_null` (a
+  value the file writes as null is the file's own statement and is never
+  moved) or `empty_list` (a list field with no items: a list is recorded one
+  record per item, so there is nothing to record); none counts as a failure.
+  `stale` and `orphaned` (`inline` only): the records not written back, as
+  `kb_meta` lists them, with the entry's `id` and `path`.
+- `files`: the KB-relative files the run writes (on a dry run, would write).
+  `committed`: the run's one commit, or null (`--dry-run`, `--no-commit`, or
+  nothing to write). `not_committed`: the files written but left out of the
+  commit because git ignores them (a KB that lists `.kb/meta/` in
+  `.gitignore`, ADR-0055 3.3); the commit holds the rest.
+- **Exit codes** ([below](#exit-codes-cli)): 0 when every selected value was
+  converted, or there was nothing to convert; 3 (partial) when some were and
+  some are listed under `skipped`, `stale` or `orphaned`; 1 when nothing was
+  converted and something was listed.
+- **Refusals**, before anything is written, a dry run refusing as the real
+  run would: a read-only KB (`KB_READ_ONLY`); a KB whose `kb.yaml` declares no
+  `meta_fields`, or an unknown `meta_format_version` (`VALIDATION_FAILED`, the
+  suggestion naming `meta_fields: defaults`); a file the run would rewrite
+  with uncommitted changes (`VALIDATION_FAILED`, naming them); a commit asked
+  of a KB outside git (`NOT_A_GIT_REPO`, the suggestion naming
+  `--no-commit`); a commit git would refuse (a merge, rebase, cherry-pick or
+  revert in progress, a path it cannot commit: `VALIDATION_FAILED`).
+- **A run that stops partway** (the disk fails, a file changed after the
+  plan read it, the commit fails) answers `INTERNAL_ERROR`, its message
+  naming every file written so far. Each was clean before the run, so either
+  commit them and run the same command again, which finishes what is left
+  (a value already in the ledger leaves the file with no new record; one
+  already back in the file is named by the inline record, and what that
+  record still gives is restated), or restore them with git to undo.
 
 ### `body_chunk_size: 0` in a multi-entry read
 
