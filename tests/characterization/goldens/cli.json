@@ -1954,7 +1954,7 @@
         ]
       }
     ],
-    "shared_format": false,
+    "shared_format": true,
     "short_format": false,
     "unknown_option": {
       "no_rich": {

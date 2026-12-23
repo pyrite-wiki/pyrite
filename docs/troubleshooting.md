@@ -55,7 +55,7 @@ determined, and names at most three. List every file Pyrite cannot load, with
 the ids it may hold and a one-line fix for each:
 
 ```text
-pyrite ids unreadable -k notes --format text
+pyrite ids unreadable -k test-kb --format rich
 ```
 
 Fix the files by hand, run it again until it exits `0`, then `pyrite index

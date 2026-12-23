@@ -3612,9 +3612,13 @@ title: Ada: a life
       "fix": "Fix the YAML at line 3, column 11 of people/ada.md, then run `pyrite index sync`."
     }
   ],
-  "count": 1
+  "count": 1,
+  "outcome": "nothing"
 }
 ```
+
+`--format rich` prints the same rows as text. `outcome` is `"done"` for an empty
+list and `"nothing"` for any other, the kind whose exit code is `1`.
 
 | Field | Value |
 |---|---|
@@ -3625,25 +3629,25 @@ title: Ada: a life
 | `ids` | The ids the file may hold: a list, or null when they cannot be determined, so it may be any id. Text that does not parse never proves an id, however plainly its `id:` line reads (ADR-0057). `[]`: the file holds no entry. Never a filename. |
 | `fix` | What to do, on one line. It may name fields or the loader's own words; do not parse it. |
 
-| Reason | The file | `ids` |
+| The file | Reason | `ids` |
 |---|---|---|
-| `folder_unreadable` | A folder that cannot be listed. Its files are not guessed at. | null |
-| `file_unreadable` | The operating system refused the read. | null |
-| `outside_kb` | A symbolic link out of the KB or to itself, or a file with a second hard link. Nothing it leads to is read. | null |
-| `not_a_file` | A folder, pipe or device with an entry file's name. | null |
-| `not_utf8` | Bytes that are not UTF-8. | null; `[]` with no frontmatter |
-| `utf_16` | A UTF-16 file. | `[]`, whatever it states (#2700) |
-| `no_frontmatter` | No opening `---` line. | `[]` |
-| `unclosed_frontmatter` | No closing `---` line. | null |
-| `bad_delimiter` | A line that starts with `---` and is not a `---` line on its own. | null |
-| `unsupported_frontmatter` | TOML or JSON frontmatter. | null |
-| `invalid_yaml` | YAML that does not parse. | null |
-| `yaml_over_limit` | YAML past Pyrite's size or nesting limits, or with a recursive alias. | null |
-| `duplicate_key` | A key written twice. | null |
-| `not_a_mapping` | YAML that is not `key: value` at its root. | null |
-| `unmodellable_key` | A tagged or complex key the type's loader fails on. | a list |
-| `refused_by_type` | It parses, and its type does not accept a value. | a list; null when no id can be derived |
-| `id_not_text` | It loads, but its `id:` is a list or a mapping. | null |
+| A folder that cannot be listed. Its files are not guessed at. | `folder_unreadable` | null |
+| The operating system refused the read. | `file_unreadable` | null |
+| A symbolic link out of the KB or to itself, or a file with a second hard link. Nothing it leads to is read. | `outside_kb` | null |
+| A folder, pipe or device with an entry file's name. | `not_a_file` | null |
+| Bytes that are not UTF-8. | `not_utf8` | null; `[]` with no frontmatter |
+| A UTF-16 file. | `utf_16` | `[]`, whatever it states (#2700) |
+| No opening `---` line. | `no_frontmatter` | `[]` |
+| No closing `---` line. | `unclosed_frontmatter` | null |
+| A line that starts with `---` and is not a `---` line on its own. | `bad_delimiter` | null |
+| TOML or JSON frontmatter. | `unsupported_frontmatter` | null |
+| YAML that does not parse. | `invalid_yaml` | null |
+| YAML past Pyrite's size or nesting limits, or with a recursive alias. | `yaml_over_limit` | null |
+| A key written twice. | `duplicate_key` | null |
+| YAML that is not `key: value` at its root. | `not_a_mapping` | null |
+| A tagged or complex key the type's loader fails on. | `unmodellable_key` | a list |
+| It parses, and its type does not accept a value. | `refused_by_type` | a list; null when no id can be derived |
+| It loads, but its `id:` is a list or a mapping. | `id_not_text` | null |
 
 Not listed: a file that loads, with or without an `id:` (`pyrite ids missing`
 lists those without); an in-KB link to another entry file (it is that file's),

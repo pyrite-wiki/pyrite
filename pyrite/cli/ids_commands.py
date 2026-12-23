@@ -21,7 +21,8 @@ Exit codes of the other two (also in docs/json-contracts.md):
 no index, no config directory. They find the KB with
 ``id_pin_service.find_kb_without_writes``, not ``cli_context`` (which opens,
 and so creates, the index). Output is JSON by default, as for the other read
-commands (docs/json-contracts.md); ``--format text`` is for reading.
+commands (docs/json-contracts.md); ``--format text`` is for reading, and
+``--format rich`` for ``ids unreadable``, which is on the outcome contract (ADR-0046).
 """
 
 from __future__ import annotations
@@ -34,7 +35,8 @@ import typer
 from ..exceptions import KBReadOnlyError, PyriteError, ValidationError
 from ..utils.errors import cli_error, cli_error_from
 from .context import cli_context
-from .output import emit, output_format_choice
+from .outcome import Outcome
+from .output import OUTPUT_FORMAT, emit, output_format_choice
 
 if TYPE_CHECKING:
     from ..services.id_pin_service import IdScan
@@ -123,13 +125,26 @@ def ids_missing(
         raise typer.Exit(OUTSIDE_CONTRACT)
 
 
+def _print_unreadable(_console, data: dict) -> None:
+    rows, kb_name = data["unreadable"], data["kb"]
+    if not rows:
+        emit(f"Pyrite can load every entry file in '{kb_name}'.")
+        return
+    emit(f"{len(rows)} file(s) in '{kb_name}' cannot be loaded:")
+    for row in rows:
+        place = "".join(f":{n}" for n in (row["line"], row["column"]) if n is not None)
+        ids = row["ids"]
+        held = "cannot be determined" if ids is None else ", ".join(ids) or "none"
+        emit(f"  {row['path']}{place}  {row['reason']}")
+        emit(f"      ids: {held}")
+        emit(f"      fix: {row['fix']}")
+
+
 @ids_app.command("unreadable")
 def ids_unreadable(
     kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
-    output_format: str = typer.Option(
-        "json", "--format", callback=output_format_choice("text", "json"), help=_FORMAT_HELP
-    ),
-):
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
     """List every file Pyrite cannot load, with the ids it may hold and a fix.
 
     Reads the files, not the index, and writes nothing. `ids` is null when the
@@ -139,30 +154,15 @@ def ids_unreadable(
     \b
     Examples:
         pyrite ids unreadable -k notes
-        pyrite ids unreadable -k notes --format text
+        pyrite ids unreadable -k notes --format rich
     """
     from ..services import id_pin_service
 
-    kb_config = _find_kb(kb_name, output_format)
-    try:
-        rows = id_pin_service.unreadable(kb_config)
-    except PyriteError as e:
-        cli_error_from(e, _err_format(output_format))
-    if output_format != "text":
-        typer.echo(json.dumps({"kb": kb_name, "unreadable": rows, "count": len(rows)}, indent=2))
-    elif not rows:
-        emit(f"Pyrite can load every entry file in '{kb_name}'.")
-    else:
-        emit(f"{len(rows)} file(s) in '{kb_name}' cannot be loaded:")
-        for row in rows:
-            place = "".join(f":{n}" for n in (row["line"], row["column"]) if n is not None)
-            ids = row["ids"]
-            held = "cannot be determined" if ids is None else ", ".join(ids) or "none"
-            emit(f"  {row['path']}{place}  {row['reason']}")
-            emit(f"      ids: {held}")
-            emit(f"      fix: {row['fix']}")
-    if rows:
-        raise typer.Exit(1)
+    rows = id_pin_service.unreadable(id_pin_service.find_kb_without_writes(kb_name))
+    data = {"kb": kb_name, "unreadable": rows, "count": len(rows)}
+    # A check exits 1 when it finds something (ADR-0046, "Check commands"), and
+    # `nothing` is the kind whose exit is 1, as for `links check`.
+    return (Outcome.nothing if rows else Outcome.done)(data, rich=_print_unreadable)
 
 
 def _pin(kb_config, kb_name: str, rename: list[str], output_format: str, *, write=False) -> dict:

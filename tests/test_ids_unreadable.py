@@ -281,7 +281,7 @@ def test_a_file_pyrite_cannot_load_is_listed_once(world, name):
     code, data = _listing(world)
 
     assert code == 1, data
-    assert data["kb"] == KB and data["count"] == 1, data
+    assert data["kb"] == KB and data["count"] == 1 and data["outcome"] == "nothing", data
     [row] = data["unreadable"]
     fix = row.pop("fix")
     assert row == {
@@ -302,11 +302,11 @@ def test_a_file_pyrite_cannot_load_is_listed_once(world, name):
 def test_a_file_that_loads_is_not_listed(world, name):
     rel, text = CLEAN[name]
     _put(rel, text)(world.root)
-    assert _listing(world) == (0, {"kb": KB, "unreadable": [], "count": 0})
+    assert _listing(world) == (0, {"kb": KB, "unreadable": [], "count": 0, "outcome": "done"})
 
 
 def test_an_empty_kb_lists_nothing(world):
-    assert _listing(world) == (0, {"kb": KB, "unreadable": [], "count": 0})
+    assert _listing(world) == (0, {"kb": KB, "unreadable": [], "count": 0, "outcome": "done"})
 
 
 def test_what_the_walk_reads_at_another_name_or_not_at_all_is_not_listed(world):
@@ -345,7 +345,7 @@ def test_text_output_shows_path_place_ids_and_fix(world):
     _put("a.md", "---\nid: x\ntitle: a: b\n---\n")(world.root)
     _put("b.md", "---\nid: stated\ntype: note\ntitle: [a, b]\n---\n")(world.root)
     _put("c.md", "text\n")(world.root)
-    result = world.cli("ids", "unreadable", "-k", KB, "--format", "text")
+    result = world.cli("ids", "unreadable", "-k", KB, "--format", "rich")
     assert result.exit_code == 1
     out = result.stdout
     assert "3 file(s)" in out
@@ -357,7 +357,7 @@ def test_text_output_shows_path_place_ids_and_fix(world):
 
 
 def test_text_output_of_a_clean_kb_says_so(world):
-    result = world.cli("ids", "unreadable", "-k", KB, "--format", "text")
+    result = world.cli("ids", "unreadable", "-k", KB, "--format", "rich")
     assert result.exit_code == 0
     assert f"Pyrite can load every entry file in '{KB}'." in result.stdout
 
@@ -530,10 +530,12 @@ def _section() -> str:
 
 def test_the_documented_reasons_and_fields_are_the_commands(world):
     section = _section()
-    documented = set(re.findall(r"^\| `([a-z0-9_]+)` \|", section, re.M))
+    documented_fields = set(re.findall(r"^\| `([a-z0-9_]+)` \|", section, re.M))
+    documented_reasons = set(re.findall(r"^\| [^`|][^|]* \| `([a-z0-9_]+)` \|", section, re.M))
     fields = {"path", "reason", "line", "column", "ids", "fix"}
     reasons = {shape.reason for shape in SHAPES.values()}
-    assert documented == fields | reasons
+    assert documented_fields == fields
+    assert documented_reasons == reasons
 
     from pyrite.storage.unloadable import FIXES
 
