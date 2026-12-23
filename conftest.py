@@ -403,7 +403,11 @@ def _cheap_password_hashing():
 
 @pytest.fixture(autouse=True)
 def _production_password_hashing(request, _cheap_password_hashing, monkeypatch):
-    """Undo ``_cheap_password_hashing`` for ``@pytest.mark.production_bcrypt_cost``."""
+    """Undo ``_cheap_password_hashing`` for ``@pytest.mark.production_bcrypt_cost``.
+
+    For the marked test and its function-scoped fixtures only: a module's or class's
+    fixture has run by then, at the test cost. Such a test hashes its own passwords.
+    """
     if request.node.get_closest_marker("production_bcrypt_cost"):
         from pyrite.services import auth_service
 
