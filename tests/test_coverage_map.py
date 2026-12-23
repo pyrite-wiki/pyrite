@@ -507,7 +507,9 @@ class TestSelection:
         _edit(root, old, new)
         out = run("--run", "--dry-run")
         assert "widen this" in out.stderr and said in out.stderr
-        assert "3 tests" in out.stderr  # everything that ran anything in the file
+        # Every test that ran anything in the file, and test_other: it ran nothing
+        # there, but its file imports it, as a test of a constant's value does.
+        assert "4 tests" in out.stderr
 
     def test_a_function_no_test_runs_says_to_widen(self, repo):
         root, run = repo

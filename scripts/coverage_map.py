@@ -104,6 +104,7 @@ class CoverageMap:
     commit: str
     python: str
     seconds: dict[str, float] = field(default_factory=dict)  # node id -> seconds
+    size: dict[str, int] = field(default_factory=dict)  # node id -> how many functions it runs
     blind: set[str] = field(default_factory=set)
     by_function: Mapping[str, set[str]] = field(default_factory=dict)  # "path:qualname" -> node ids
     by_file: Mapping[str, set[str]] = field(default_factory=dict)
@@ -122,6 +123,7 @@ def loads(raw: bytes) -> CoverageMap:
         members: list[list[str]] = [[] for _ in data["sets"]]
         for node, (seconds, index, blind) in data["tests"].items():
             result.seconds[node] = float(seconds)
+            result.size[node] = len(data["sets"][index])
             members[index].append(node)
             if blind:
                 result.blind.add(node)
