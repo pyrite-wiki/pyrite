@@ -1220,8 +1220,9 @@ class KBRepository:
         included."""
         entry = None
         if why is None:
-            # What parses and migrates can still be refused by its type.
-            with contextlib.suppress(FrontmatterError):
+            # What parses and migrates can still be refused by its type: the two
+            # kinds of error the strict load (``_load_entry``) lets out.
+            with contextlib.suppress(FrontmatterError, OSError):
                 entry = self.load_entry_from_bytes(file_path, raw)
         if entry is None:
             return self._why_unloadable(file_path, raw, why)
