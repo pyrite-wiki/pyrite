@@ -1179,9 +1179,14 @@ jobs:
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
       UV_TORCH_BACKEND: cpu
-    # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
-    # bounds each test; this bounds the job.
-    timeout-minutes: 40
+      # 3.12's low-overhead tracer, as in `test`. The default one made CPU-bound
+      # tests 2-4x slower, past the 120 s per-test ceiling (#2950).
+      COVERAGE_CORE: sysmon
+    # One unsharded run of the whole suite: about 61 min of pytest across the 3.12
+    # shards, pins and experimental legs without coverage (2026-12-23), so the
+    # old 40 stopped it at about half (#2950). Keep it under the nightly's 100 min
+    # wait for this run (nightly.yml, step 3).
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
