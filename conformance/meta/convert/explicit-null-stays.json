@@ -1,0 +1,35 @@
+{
+  "description": "An explicit null (`~`, `null` or empty) is the file's own statement: not verified, or cleared. move never moves it as a value; it stays in the file and is listed as kept (reason explicit_null), not skipped. The item's other declared sub-key moves; the record's value_hash leaves out every split-list key, the null included (the file wins, maintainer 2026-12-19; #2571 B4).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: ~\nsources:\n  - url: https://example.org/report\n    verified: null\n    verified_date: 2026-02-01\nprovenance:\n  by: ana\n  agent_confidence:\n---\nThe river rose.\n",
+    "declared": [
+      "review_note",
+      "sources[].verified",
+      "sources[].verified_date",
+      "provenance.agent_confidence"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: ~\nsources:\n  - url: https://example.org/report\n    verified: null\nprovenance:\n  by: ana\n  agent_confidence:\n---\nThe river rose.\n",
+    "records": [
+      {
+        "kind": "verification",
+        "target": "field:sources",
+        "value_hash": "sha256:45c459bbfb1aff863b683ecf0eba002a8ef526895db2f14f9ce783f4778b7cbf",
+        "source_ref": "https://example.org/report",
+        "data": {
+          "source_key": "sources",
+          "source_index": 0,
+          "verified_date": "2026-02-01"
+        }
+      }
+    ],
+    "skipped": [],
+    "kept": [
+      "review_note",
+      "sources[0].verified",
+      "provenance.agent_confidence"
+    ]
+  }
+}
