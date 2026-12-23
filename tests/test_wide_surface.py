@@ -10,7 +10,8 @@ These tests pin:
 - `tests/wide_surface.py` lists real, unique test files, excludes files that
   fired repeatedly in the fire-record scan (`test_experimental_surface.py`,
   `test_requested_effect_exit_code.py`) as well as `@pytest.mark.core` /
-  `@pytest.mark.guard` files, and resolves both direct edits and helper imports;
+  `@pytest.mark.guard` files, and resolves direct edits, helper imports and
+  (#2733) changes to the product code a wide walk exercises;
 - no test file writes `@pytest.mark.wide` or `@pytest.mark.wide_selected` by
   hand (only root `conftest.py` applies them);
 - `pyproject.toml` registers both markers;
@@ -102,8 +103,10 @@ class TestWideSurfaceMap:
         )
     )
     def test_affected_wide_files_resolves_direct_and_helper_edits(self):
-        # Unrelated production source triggers no wide files on PRs.
-        assert wide_surface.affected_wide_files(["pyrite/cli/init_command.py"], REPO) == ()
+        # Production source no wide walk exercises triggers no wide files on PRs
+        # (#2733: source a walk exercises brings that walk back, see
+        # TestWideWalksFollowTheProduct).
+        assert wide_surface.affected_wide_files(["pyrite/renderers/quartz.py"], REPO) == ()
 
         # Directly editing a wide file selects it.
         assert wide_surface.affected_wide_files(["tests/test_cli_outcome.py"], REPO) == (
@@ -307,10 +310,22 @@ class TestWideCIWiring:
             (
                 "pull_request",
                 "false",
-                ["pyrite/cli/init_command.py"],
+                ["pyrite/renderers/quartz.py"],
                 0,
                 wide_surface.WIDE_PR_DESELECT,
                 "",
+            ),
+            # Product code a walk exercises brings that walk back (#2733).
+            (
+                "pull_request",
+                "false",
+                ["pyrite/cli/mcp_setup_command.py"],
+                0,
+                wide_surface.WIDE_PR_DESELECT,
+                "tests/test_a_kb_yaml_answers_the_same_everywhere.py,"
+                "tests/test_a_kb_yaml_that_does_not_load.py,"
+                "tests/test_cli_outcome.py,"
+                "tests/test_mcp_setup_reads_back.py",
             ),
             (
                 "pull_request",
@@ -409,3 +424,203 @@ class TestWideCIWiring:
         adr = ADR_0032_PATH.read_text(encoding="utf-8")
         assert "#2114" in adr
         assert "tests/wide_surface.py" in adr
+
+
+# The product files each culprit pull request had changed when the merge queue
+# first ran it, and the wide file that then failed there although the pull
+# request's own run had deselected it (#2733). Read from the queued head's diff
+# against its merge base; each failure was reproduced on that head alone, so
+# none of them was merge skew. The other three red incidents of that window
+# (#2619, #2628, #2515: 9 runs) failed source scans, which any change can fail;
+# #2680 pins those to run on every pull request instead.
+QUEUE_INCIDENTS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        "#2491, queue run 50127992901",
+        (
+            "pyrite/cli/entry_commands.py",
+            "pyrite/cli/export_commands.py",
+            "pyrite/exceptions.py",
+            "pyrite/models/core_types.py",
+            "pyrite/read_cli.py",
+            "pyrite/server/endpoints/entries.py",
+            "pyrite/server/mcp_server.py",
+            "pyrite/services/kb_service.py",
+            "pyrite/services/qa_fix_service.py",
+            "pyrite/services/review_service.py",
+            "pyrite/services/task_service.py",
+            "pyrite/storage/repository.py",
+            "pyrite/utils/yaml.py",
+        ),
+        ("tests/test_a_kb_yaml_answers_the_same_everywhere.py",),
+    ),
+    (
+        "#2419, queue run 49505203445",
+        ("pyrite/server/api.py", "pyrite/server/endpoints/worktree.py"),
+        ("tests/test_no_kb_text_without_a_read_grant.py",),
+    ),
+    (
+        "#2482, queue run 50330265582",
+        (
+            "pyrite/server/mcp_server.py",
+            "pyrite/server/tool_schemas.py",
+            "pyrite/services/kb_service.py",
+        ),
+        (
+            "tests/test_metadata_is_a_spelling_not_a_field.py",
+            "tests/test_importance_range_on_every_type.py",
+            "tests/test_writes_land_in_the_users_worktree.py",
+        ),
+    ),
+    (
+        "#2490, queue run 50114484350",
+        (
+            "pyrite/schema/field_aliases.py",
+            "pyrite/schema/reserved.py",
+            "pyrite/server/endpoints/entries.py",
+            "pyrite/server/schemas.py",
+            "pyrite/server/tool_schemas.py",
+            "pyrite/services/kb_service.py",
+            "pyrite/services/qa_service.py",
+            "pyrite/services/read_shaping.py",
+            "pyrite/storage/index.py",
+        ),
+        (
+            "tests/test_reader_reads_where_the_writer_writes.py",
+            "tests/test_importance_range_on_every_type.py",
+        ),
+    ),
+)
+
+
+def _tracked_files() -> list[str]:
+    out = subprocess.run(
+        ["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout
+    return [line for line in out.splitlines() if line]
+
+
+_WALK_CONTROL = (
+    "tests/wide_surface.py is test-side, so verify-red overlays it on base; "
+    "this pins the product-path map of #2733"
+)
+
+
+class TestWideWalksFollowTheProduct:
+    """#2733: a pull request that changes code a wide walk exercises runs that walk."""
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    def test_every_wide_file_has_a_row_of_product_paths(self):
+        assert set(wide_surface.WIDE_WALKS) == set(wide_surface.WIDE_TESTS)
+        empty = [f for f, globs in wide_surface.WIDE_WALKS.items() if not globs]
+        assert not empty, f"wide files with no product paths: {empty}"
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    def test_every_glob_names_a_tracked_product_file(self):
+        product = [p for p in _tracked_files() if wide_surface.is_product_path(p)]
+        rows = [(f, g) for f, globs in wide_surface.WIDE_WALKS.items() for g in globs]
+        rows += [("NO_WIDE_WALK", g) for g in wide_surface.NO_WIDE_WALK]
+        dead = [(f, g) for f, g in rows if not any(wide_surface.glob_match(g, p) for p in product)]
+        assert not dead, f"globs that match no tracked product file: {dead}"
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    def test_every_tracked_product_file_is_placed(self):
+        # A file in no row and not in NO_WIDE_WALK runs every walk (fail-safe);
+        # today's tree places every file, so that cost falls only on new paths.
+        unplaced = [
+            p
+            for p in _tracked_files()
+            if wide_surface.is_product_path(p) and not wide_surface.is_placed(p)
+        ]
+        assert not unplaced, (
+            f"product files in no WIDE_WALKS row and not in NO_WIDE_WALK: {unplaced}"
+        )
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    def test_glob_star_stays_in_one_directory_and_double_star_crosses(self):
+        assert wide_surface.glob_match("pyrite/cli/*", "pyrite/cli/kb_commands.py")
+        assert not wide_surface.glob_match("pyrite/cli/*", "pyrite/cli/sub/x.py")
+        assert wide_surface.glob_match("pyrite/server/**", "pyrite/server/endpoints/entries.py")
+        assert wide_surface.glob_match("pyrite/server/**", "pyrite/server/api.py")
+        assert not wide_surface.glob_match("pyrite/server/**", "pyrite/serverless.py")
+        assert wide_surface.glob_match("pyrite/config.py", "pyrite/config.py")
+        assert not wide_surface.glob_match("pyrite/config.py", "pyrite/configxpy")
+        assert wide_surface.glob_match(
+            "extensions/*/src/**", "extensions/social/src/pyrite_social/plugin.py"
+        )
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    @pytest.mark.parametrize(
+        ("incident", "changed", "failed"),
+        QUEUE_INCIDENTS,
+        ids=[i[0].split(",")[0] for i in QUEUE_INCIDENTS],
+    )
+    def test_replaying_a_culprit_pr_brings_back_the_walk_that_failed_in_the_queue(
+        self, incident, changed, failed
+    ):
+        selected = set(wide_surface.affected_wide_files(changed, REPO))
+        missed = [f for f in failed if f not in selected]
+        assert not missed, f"{incident}: the PR run would still skip {missed}"
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "pyrite/a_module_nobody_has_placed.py",
+            "pyrite/new_package/__init__.py",
+            "extensions/a-new-extension/build_hook.py",
+        ],
+    )
+    def test_a_product_path_no_row_places_runs_every_walk(self, path):
+        assert wide_surface.affected_wide_files([path], REPO) == tuple(
+            sorted(wide_surface.WIDE_TESTS)
+        )
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "docs/testing.md",
+            "kb/backlog/some-item.md",
+            "web/src/lib/api/types.ts",
+            "changelog.d/2733-wide-walks.changed.md",
+            "CONTRIBUTING.md",
+            "tests/test_some_unrelated_unit.py",
+            "extensions/social/tests/test_social.py",
+        ],
+    )
+    def test_a_change_outside_product_code_and_wide_imports_runs_no_walk(self, path):
+        assert wide_surface.affected_wide_files([path], REPO) == ()
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    def test_a_no_wide_walk_path_runs_no_walk(self):
+        placed_nowhere = [
+            p
+            for p in _tracked_files()
+            if wide_surface.is_product_path(p)
+            and any(wide_surface.glob_match(g, p) for g in wide_surface.NO_WIDE_WALK)
+            and not any(
+                wide_surface.glob_match(g, p)
+                for globs in wide_surface.WIDE_WALKS.values()
+                for g in globs
+            )
+        ]
+        assert placed_nowhere, "NO_WIDE_WALK should place at least one file no walk enters"
+        assert wide_surface.affected_wide_files(placed_nowhere[:1], REPO) == ()
+
+    @pytest.mark.control(reason=_WALK_CONTROL)
+    def test_the_cli_names_why_each_walk_runs(self):
+        proc = subprocess.run(
+            [sys.executable, "tests/wide_surface.py", "--changed-files"],
+            cwd=REPO,
+            input="pyrite/server/endpoints/worktree.py\ndocs/testing.md\n",
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        )
+        include = proc.stdout.strip().split(",")
+        assert "tests/test_no_kb_text_without_a_read_grant.py" in include
+        assert (
+            "tests/test_no_kb_text_without_a_read_grant.py <- pyrite/server/endpoints/worktree.py"
+            in proc.stderr
+        )
