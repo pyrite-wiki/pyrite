@@ -38,6 +38,7 @@ from ..models.core_types import (
     could_hold_id,
     entry_from_frontmatter,
     explicit_entry_id,
+    id_text,
     raw_frontmatter_ids,
     raw_yaml_ids,
     read_entry_id,
@@ -1112,6 +1113,50 @@ class KBRepository:
                 f"{self.path}/", ""
             )
             return None, why or type(e).__name__
+
+    def ids_file_may_hold(self, file_path: Path, raw: bytes | None) -> tuple[str, ...] | None:
+        """Every id a file may hold, whether or not it loads, for a caller that
+        must not act on an id such a file shares (``kb meta``'s ledgers,
+        ADR-0055 3.2). ``()``: the file holds no entry (no frontmatter). None: its id
+        cannot be determined, so it may be any id.
+
+        ``raw``: the bytes the caller read inside the KB; None when they could
+        not be read. For text that parses, the id is ``read_id``'s, stated or
+        derived by the file's type. Frontmatter that does not parse, or does not
+        decode, never proves an id: always None, markdown and collections alike,
+        however plainly an ``id:`` line reads in it (ADR-0057, option (a);
+        #2682). Do not scan it for ids here: YAML spells a key in more ways than
+        any scan knows. ``raw_frontmatter_ids`` is a hint, never a proof. A file
+        that opens with no frontmatter is ``()`` even when it does not decode,
+        and a UTF-16 file still reads that way (#2700).
+        """
+        if raw is None:
+            return None
+        is_collection = file_path.name == "__collection.yaml"
+        try:
+            text = _text_of(raw)
+        except UnicodeDecodeError:
+            lossy = raw.decode("utf-8", errors="replace")
+            no_entry = not is_collection and isinstance(split_frontmatter(lossy), NoFrontmatter)
+            return () if no_entry else None
+        block = text
+        if not is_collection:
+            split = split_frontmatter(text)
+            if isinstance(split, NoFrontmatter):
+                return ()
+            if not isinstance(split, Frontmatter):
+                return None
+            block = split.text
+        try:
+            fm = load_yaml(block)
+        except (FrontmatterError, YamlLimitError, RecursionError, ValueError, TypeError):
+            return None
+        if isinstance(fm.get("id"), (list, dict)):
+            return None  # no id at all: the fix will state another
+        found = id_text(self.read_id(file_path, text)[0])
+        if found is None and not is_collection:
+            found = id_text(fm.get("id"))  # it parses, but its migration raised
+        return None if found is None else (found,)
 
     def diagnose_unreadable(
         self,

@@ -1,0 +1,30 @@
+{
+  "description": "float-kind-kept's record with no data.restore (a ledger another tool wrote) is written back with each number's kind (ADR-0055 3.2, rule 5; #2653 N4): confidence is the float 1.0, n the int 2, code the string \"1.0\". Its frontmatter is the original's, type included (ADR-0051: 1 and 1.0 are two values); the key goes at the end of the frontmatter and quoting is the writer's.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsummary: kept here\n---\nThe river rose.\n",
+    "declared": [
+      "agent_context"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-03-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"moved out of the entry file by pyrite kb meta move\",\"data\":{\"source_key\":\"agent_context\",\"shape\":\"value\",\"value\":{\"confidence\":1.0,\"n\":2,\"code\":\"1.0\"}}}\n"
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsummary: kept here\nagent_context:\n  confidence: 1.0\n  n: 2\n  code: \"1.0\"\n---\nThe river rose.\n",
+    "frontmatter": {
+      "id": "river-survey",
+      "type": "source_note",
+      "title": "River survey",
+      "summary": "kept here",
+      "agent_context": {
+        "confidence": 1.0,
+        "n": 2,
+        "code": "1.0"
+      }
+    },
+    "inlined": [
+      "r-1"
+    ],
+    "both": [],
+    "stale": [],
+    "orphaned": []
+  }
+}

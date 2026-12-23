@@ -47,10 +47,10 @@ from .meta_fields import (
     SPLIT_LISTS,
     MetaSpec,
     UnhashableValueError,
-    _opted_in_at_all,
     canonical_json,
     meta_fields_summary,
     meta_spec_for,
+    opted_in_at_all,
     value_hash,
 )
 
@@ -169,6 +169,18 @@ def ledger_key(entry_id: str) -> str:
     return ledger_name(entry_id).casefold()
 
 
+def sharing_ids(entry_id: str, candidates: Iterable[str]) -> list[str]:
+    """The ids among ``candidates``, other than ``entry_id``, whose ledger
+    name folds equal to ``entry_id``'s, sorted: who shares its ledger by case
+    (ADR-0055 3.2). The one filter: the read (:func:`read_kb_meta`), the
+    index's stamp (:func:`meta_inputs`), a pass's :class:`LiveIds` and the
+    writer (``storage.meta_append``) all ask it, so a candidate list that
+    holds the entry itself, or ids that only fold alike by ``lower()``,
+    gives every one of them the same answer."""
+    key = ledger_key(entry_id)
+    return sorted({other for other in candidates if other != entry_id and ledger_key(other) == key})
+
+
 class LiveIds:
     """One index pass's live ids, by ledger key: who shares a ledger by case.
 
@@ -184,9 +196,7 @@ class LiveIds:
 
     def sharing(self, entry_id: str) -> list[str]:
         """The other live ids whose ledger name folds equal to ``entry_id``'s."""
-        return sorted(
-            {other for other in self._by_key.get(ledger_key(entry_id), ()) if other != entry_id}
-        )
+        return sharing_ids(entry_id, self._by_key.get(ledger_key(entry_id), ()))
 
 
 # --- the lines ----------------------------------------------------------------------
@@ -324,12 +334,75 @@ def record_key(field_name: str, record: Mapping[str, Any]) -> str | None:
     return str(value) if not isinstance(value, str) else (value or None)
 
 
-def _summary(record: Mapping[str, Any], status: str) -> dict[str, Any]:
+def _summary(record: Mapping[str, Any], status: str, **extra: Any) -> dict[str, Any]:
     out = {k: record[k] for k in ("id", "ts", "author", "kind", "target", "note")}
     for key in ("verdict", "scope", "resolved", "supersedes"):
         if key in record:
             out[key] = record[key]
     out["status"] = status
+    out.update(extra)
+    return out
+
+
+# What #2571 adds to ADR-0055 3.2 under meta_format_version 1, as the
+# maintainer ruled on 2026-12-20 (PR #2628): ``data.shape: "value"``
+# (SHAPE_VALUE) for a whole field whose value is not a list, the inline record
+# (INLINED, read by ``inlined_ids``: plain record ids only) and
+# ``data.restore`` (RESTORE, a writer's hint no reader uses; a reader ignores
+# every ``data`` key it does not know). Each is read or written only through
+# these names, here and in ``services/kb_meta_convert.py``.
+
+#: ``data.shape`` of a whole-field record whose ``data.value`` is the
+#: field's whole value, not one item: only for a value that is not a list (a
+#: list is written one record per item; ADR-0055 3.2, #2571).
+SHAPE_VALUE = "value"
+#: ``data.restore``: ``pyrite kb meta move``'s note of the exact lines it took
+#: out of the file, for ``inline`` to put back byte for byte (#2571).
+RESTORE = "restore"
+#: The ``verdict`` of the record ``pyrite kb meta inline`` appends: its
+#: ``data.inlined`` names the records it wrote back into the file (#2571).
+INLINED = "inlined"
+
+
+def is_inlined_marker(record: Mapping[str, Any]) -> bool:
+    return record.get("kind") == "work_log" and record.get("verdict") == INLINED
+
+
+def inlined_ids(records: list[dict[str, Any]]) -> dict[str, str]:
+    """``{record id: id of the first inline record that names it}`` for every
+    record named by an ``inlined`` record later in line order (#2571).
+
+    ``data.inlined`` is a list of record ids (ADR-0055 3.2): the records an
+    inline wrote back. Anything else in the list (an object, a number) is
+    ignored. A partial inline does not name sub-keys: it names the whole
+    record and restates the sub-keys it left in a new record whose
+    ``supersedes`` names the old one (:func:`superseded_ids`)."""
+    out: dict[str, str] = {}
+    seen: set[str] = set()
+    for record in records:
+        if is_inlined_marker(record):
+            named = (record.get("data") or {}).get("inlined")
+            for rid in named if isinstance(named, list) else ():
+                if isinstance(rid, str) and rid in seen:
+                    out.setdefault(rid, record["id"])
+        seen.add(record["id"])
+    return out
+
+
+def superseded_ids(records: list[dict[str, Any]]) -> dict[str, str]:
+    """``{record id: id of a later record whose supersedes names it}``.
+
+    ADR-0055 3.2: a correction is a new record whose ``supersedes`` names the
+    old one. The old record is history from then on: it attaches to nothing,
+    gives no value and is never stale. Line order decides "later", as for
+    ``inlined``; a record cannot supersede itself."""
+    out: dict[str, str] = {}
+    seen: set[str] = set()
+    for record in records:
+        old = record.get("supersedes")
+        if isinstance(old, str) and old in seen and old != record["id"]:
+            out.setdefault(old, record["id"])
+        seen.add(record["id"])
     return out
 
 
@@ -386,25 +459,53 @@ def rebuild(
     *,
     ledger: Mapping[str, Any],
     skipped: list[dict[str, Any]] | None = None,
+    attachments: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """The entry's rebuilt meta: the ``kb_meta`` of its read.
+
+    ``attachments``, when given, is filled with what each record that gives
+    a value gave: ``{record id: {"field": f}}`` for a whole-field record,
+    ``{"field": f, "index": i, "subs": [...]}`` for an item record and
+    ``{"field": f, "subs": [...]}`` for a mapping record (the sub-keys it
+    supplied, not those the file overrides). It is not part of ``kb_meta``:
+    ``pyrite kb meta inline`` (#2571) uses it to name the records it writes
+    back.
 
     ``fields`` is the file's frontmatter, every spelling folded to its
     canonical key (``written_fields``); ``records`` the ledger's records, in
     line order, all of them (the boundary is applied here). ``ledger`` says
     which file was read, or why none was. The rules (ADR-0055 3.2, 3a.4, 3a.6):
 
+    - a record named in ``data.inlined`` by a later ``work_log`` record with
+      ``verdict: "inlined"`` was written back into the file by ``pyrite kb
+      meta inline`` (#2571): it is history (``inlined_by`` names the inline
+      record), attaches to nothing, gives no value, is never under ``both``.
+      ``data.inlined`` holds plain record ids; any other entry is ignored;
+    - a record named by a later record's ``supersedes`` is history
+      (``superseded_by`` names that record): attaches to nothing, gives no
+      value, is never stale (ADR-0055 3.2, a correction). ``pyrite kb meta
+      move`` restates an item's moved sub-keys this way when a later move
+      changes the item's hash, and ``inline --field`` restates the sub-keys
+      it left;
     - a record whose ``data.source_key`` names a field declared meta whole,
       with no ``value_hash``, is history that rebuilds it: its ``data.value``
-      is the next item of the rebuilt list. Where the file carries the field,
-      the file's value is the field's, and the field is named under ``both``;
+      is the next item of the rebuilt list, or, with ``data.shape: "value"``,
+      the field's whole value, replacing what the lines before it rebuilt
+      (#2571; a writer uses it only for a value that is not a list, and
+      writes a list one record per item, ADR-0055 3.2); an item after a whole value that is not a list is history and
+      changes nothing. Where the file carries the field, the file's value is
+      the field's, the field is named under ``both``, and a record with a
+      value is listed as ``history`` with ``overridden`` naming the field;
     - a record whose ``data.source_key`` names a field with declared item
       sub-keys, with ``value_hash`` and the item's key, attaches to the one
       item with that key and that hash; its ``data`` gives that item's
       declared sub-keys, a later line winning. No hash: history. Key matched,
       hash another: ``stale``. No item with the key: ``orphaned``. Two items equal in key
       and hash: ``duplicates``, attached to neither. A sub-key the file item
-      carries, null included, is the file's, and named under ``both``;
+      carries, null included, is the file's, and named under ``both``; the
+      record is then listed under ``records`` with status ``history`` and
+      those paths as ``overridden`` (maintainer, 2026-12-19: it reads as
+      history, never current), its other sub-keys still attaching;
     - a record about a declared mapping sub-key attaches when its
       ``value_hash`` is the mapping's;
     - a record whose ``data.source_key`` names a field this type does not
@@ -421,8 +522,10 @@ def rebuild(
     out["skipped"] = list(skipped or [])
     rebuilt_items: dict[str, list[dict[str, Any]]] = {}
     rebuilt_maps: dict[str, dict[str, Any]] = {}
-    whole_values: dict[str, list[Any]] = {}
+    whole_values: dict[str, Any] = {}
     both: list[str] = []
+    retired = inlined_ids(after_boundary(records))
+    superseded = superseded_ids(after_boundary(records))
 
     # Index the file's items once: field -> [(key, hash)].
     item_index: dict[str, list[tuple[str | None, str | None]]] = {}
@@ -438,14 +541,38 @@ def rebuild(
     for record in after_boundary(records):
         raw_data = record.get("data")
         data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
+        if record["id"] in retired:
+            out["records"].append(_summary(record, "history", inlined_by=retired[record["id"]]))
+            continue
+        if record["id"] in superseded:
+            out["records"].append(
+                _summary(record, "history", superseded_by=superseded[record["id"]])
+            )
+            continue
         source_key = data.get("source_key")
         has_hash = isinstance(record.get("value_hash"), str)
         if isinstance(source_key, str) and source_key in spec.whole and not has_hash:
             if source_key in fields:
                 if source_key not in both:
                     both.append(source_key)
+                if "value" in data:
+                    # The file wins: the record reads as history, as an
+                    # overridden sub-key's record does (maintainer, 2026-12-19).
+                    out["records"].append(_summary(record, "history", overridden=[source_key]))
+                else:
+                    out["records"].append(_summary(record, "history"))
             elif "value" in data:
-                whole_values.setdefault(source_key, []).append(data["value"])
+                if data.get("shape") == SHAPE_VALUE:
+                    whole_values[source_key] = data["value"]
+                elif source_key in whole_values and not isinstance(whole_values[source_key], list):
+                    # An item after a whole value that is not a list: nothing
+                    # to append to, and the value is not thrown away for it.
+                    out["records"].append(_summary(record, "history"))
+                    continue
+                else:
+                    whole_values.setdefault(source_key, []).append(data["value"])
+                if attachments is not None:
+                    attachments[record["id"]] = {"field": source_key}
             else:
                 out["records"].append(_summary(record, "history"))
             continue
@@ -480,15 +607,23 @@ def rebuild(
                 continue
             index = hits[0]
             file_item = fields[source_key][index]
+            overridden: list[str] = []
             for sub in spec.item_subkeys[source_key]:
                 if sub not in data:
                     continue
                 if isinstance(file_item, Mapping) and gives(file_item, sub):
                     path = f"{source_key}[{index}].{sub}"
+                    overridden.append(path)
                     if path not in both:
                         both.append(path)
                     continue
                 rebuilt_items[source_key][index][sub] = data[sub]
+                if attachments is not None:
+                    attachments.setdefault(
+                        record["id"], {"field": source_key, "index": index, "subs": []}
+                    )["subs"].append(sub)
+            if overridden:
+                out["records"].append(_summary(record, "history", overridden=overridden))
             continue
         if isinstance(source_key, str) and source_key in spec.map_subkeys:
             mapping = fields.get(source_key)
@@ -500,15 +635,23 @@ def rebuild(
             ):
                 out["stale"].append(_brief(record, field=source_key))
                 continue
+            map_overridden: list[str] = []
             for sub in spec.map_subkeys[source_key]:
                 if sub not in data:
                     continue
                 if gives(mapping, sub):
                     path = f"{source_key}.{sub}"
+                    map_overridden.append(path)
                     if path not in both:
                         both.append(path)
                     continue
                 rebuilt_maps.setdefault(source_key, {})[sub] = data[sub]
+                if attachments is not None:
+                    attachments.setdefault(record["id"], {"field": source_key, "subs": []})[
+                        "subs"
+                    ].append(sub)
+            if map_overridden:
+                out["records"].append(_summary(record, "history", overridden=map_overridden))
             continue
         if isinstance(source_key, str):
             # Names a field this type does not declare (a declaration taken
@@ -542,8 +685,8 @@ def rebuild(
         else:
             out["stale"].append(_brief(record))
 
-    for name, history in whole_values.items():
-        out["fields"][name] = history
+    for name, value in whole_values.items():
+        out["fields"][name] = value
     for name, attached in rebuilt_items.items():
         if any(attached):
             out["fields"][name] = attached
@@ -688,33 +831,54 @@ def ledger_state(kb_root: Path, name: str) -> str:
     """What the ledger ``name`` is on disk, as a short text that changes when
     its file does: ``absent`` (no file of that exact name, on every disk
     alike: :func:`named_exactly`), or its stat (mtime, size, inode, links, and
-    whether the name is a link). A stat, never a read: the index compares it
-    with the one it stored to know whether a row's meta must be derived again
+    whether the name is a link), its mode and ctime (a ``chmod`` that makes it
+    unreadable, or readable again, moves only those), and whether ``.kb`` or
+    ``.kb/meta`` is a link (a directory moved out of the KB and linked back
+    keeps every inode and mtime, and the read refuses it; #2571, #2620's last
+    read, nit 2). A stat, never a read: the index compares it with the one it
+    stored to know whether a row's meta must be derived again
     (``IndexManager``, #2569), as it compares an entry file's stat."""
-    path = ledger_dir(kb_root) / name
+    directory = ledger_dir(kb_root)
+    path = directory / name
     try:
         st = os.stat(path)
         link = os.path.islink(path)
+        dir_links = 2 * int(os.path.islink(directory.parent)) + int(os.path.islink(directory))
     except OSError:
         return "absent"
     if not named_exactly(kb_root, name):
         return "absent"
-    return f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_nlink}:{int(link)}"
+    return (
+        f"{st.st_mtime_ns}:{st.st_size}:{st.st_ino}:{st.st_nlink}:{int(link)}"
+        f":{st.st_mode:o}:{st.st_ctime_ns}:{dir_links}"
+    )
 
 
-def meta_inputs(kb_root: Path, kb_schema: Any, entry_id: str, sharing: Iterable[str]) -> str:
+def meta_inputs(kb_root: Path, kb_schema: Any, entry_id: str, candidates: Iterable[str]) -> str:
     """Everything outside the entry's own file that its rebuilt meta, and so
     the index's meta-derived columns, are computed from: whether the layout
     version is one this Pyrite reads, the live ids that share its ledger by
     case, and its ledger's stat (:func:`ledger_state`). Equal texts mean an
     unchanged entry file rebuilds to the same meta. ``kb_schema`` is a schema
-    that opted the entry's type in (the caller checks)."""
+    that opted the entry's type in (the caller checks).
+
+    ``candidates`` are ids that may share the ledger (a pass's
+    :class:`LiveIds`, or the index's ``entry_ids_folding_like``, which holds
+    the entry itself); they are filtered here by :func:`sharing_ids`, the
+    read's own filter, so the index pass and a service write store the same
+    text for the same inputs (#2571, #2620's last read, nit 1)."""
     if not meta_format_known(kb_schema):
         return "v1|format:unknown"
-    others = sorted(sharing)
+    others = sharing_ids(entry_id, candidates)
     if others:
         return "v1|shared:" + json.dumps(others, ensure_ascii=False)
     return "v1|ledger:" + ledger_state(kb_root, ledger_name(entry_id))
+
+
+def ledger_path(entry_id: str) -> str:
+    """``entry_id``'s ledger as a KB-relative POSIX path (``.kb/meta/<name>``):
+    the name a report or a commit gives it. A name, never an open."""
+    return "/".join((*META_DIR, ledger_name(entry_id)))
 
 
 def ledger_names_in(kb_root: Path) -> list[str] | None:
@@ -765,7 +929,7 @@ def kb_meta_health(
     names = ledger_names_in(kb_root)
     present = [n for n in names or () if not n.startswith(".")]
     rows: list[dict[str, Any]] = []
-    if not _opted_in_at_all(kb_schema):
+    if not opted_in_at_all(kb_schema):
         if names is not None:
             rows.append(
                 {
@@ -881,12 +1045,7 @@ def read_kb_meta(
             reason="unknown_meta_format_version",
             meta_format_version=kb_schema.meta_format_version,
         )
-    key = ledger_key(entry.id)
-    sharing = sorted(
-        other
-        for other in ids_folding_like(entry.id)
-        if other != entry.id and ledger_key(other) == key
-    )
+    sharing = sharing_ids(entry.id, ids_folding_like(entry.id))
     if sharing:
         return empty(reason="shared_by_case", **{"with": sharing})
     # Looked up by its name, never by listing `.kb/meta/` on every read. A

@@ -44,6 +44,25 @@ VERIFIED = [1, None, None]  # the record attaches to the first source only
 UNKNOWN = [None, None, None]
 
 
+def _is_case_insensitive_fs(directory: Path) -> bool:
+    """True when `directory` is on a case-insensitive filesystem (macOS APFS
+    by default): two spellings of one name are the same file. A probe of the
+    filesystem, never of the platform (#2663; the shape of #2673's)."""
+    lower = directory / ".case-probe"
+    upper = directory / ".CASE-PROBE"
+    lower.write_text("", encoding="utf-8")
+    try:
+        return upper.exists() and os.path.samestat(os.stat(lower), os.stat(upper))
+    finally:
+        lower.unlink(missing_ok=True)
+
+
+_TWIN_FILES = (
+    "needs a case-sensitive filesystem: `River-Survey.md` beside `river-survey.md` "
+    "is one file on a case-insensitive one"
+)
+
+
 def _setup(tmp_path: Path, *, ledger: bool = True, kb_yaml: str = DECLARING):
     kb = tmp_path / "kb"
     (kb / ".kb" / "meta").mkdir(parents=True)
@@ -177,6 +196,8 @@ def test_a_case_twin_added_later_takes_the_ledger_from_both(tmp_path):
     """The review's example: `river-survey` is indexed with its ledger's `1`;
     then `River-Survey.md` arrives and `index sync` runs. The two share a
     ledger by case (3.2), so neither row takes its records."""
+    if _is_case_insensitive_fs(tmp_path):
+        pytest.skip(_TWIN_FILES)
     world, kb = _setup(tmp_path)
     try:
         assert _column(world) == VERIFIED
@@ -213,6 +234,8 @@ def test_a_case_twin_created_through_the_service_then_synced(tmp_path):
 
 
 def test_a_case_twin_removed_gives_the_ledger_back(tmp_path):
+    if _is_case_insensitive_fs(tmp_path):
+        pytest.skip(_TWIN_FILES)
     world, kb = _setup(tmp_path)
     try:
         twin = VECTOR["entry"].replace("id: river-survey", "id: River-Survey")
@@ -336,5 +359,79 @@ def test_a_second_pass_over_the_same_kb_never_drops_the_first_ones_live_ids(tmp_
         manager.reconcile_kb(kb_config, force=True)
         assert second, "the second pass ran"
         assert _column(world) == VERIFIED
+    finally:
+        world.close()
+
+
+# --- the stamp: one function, one filter, and what it sees (#2571, #2620 nits 1, 2) ----
+
+
+def test_a_row_written_through_the_service_stores_the_stamp_a_sync_computes(tmp_path, monkeypatch):
+    """A service write (``KBService.update_entry``, which indexes its own row)
+    stores the same ``in`` stamp a sync computes, so the next sync reads no
+    entry file again. Before #2571 the service path stamped the unfiltered
+    folding ids (the entry itself among them), and the next sync re-read it."""
+    from pyrite.services.kb_service import KBService
+    from pyrite.storage.repository import KBRepository
+
+    world, kb = _setup(tmp_path)
+    try:
+        KBService(world.config, world.db).update_entry("river-survey", "kb", summary="A survey.")
+        stored = json.loads(
+            world.db._raw_conn.execute(
+                "SELECT meta_state FROM entry WHERE id = 'river-survey'"
+            ).fetchone()[0]
+        )["in"]
+        assert "shared:" not in stored, stored
+        loaded: list[Path] = []
+        real = KBRepository.load_entry_from_file
+
+        def counting(self, path, *a, **k):
+            loaded.append(Path(path))
+            return real(self, path, *a, **k)
+
+        monkeypatch.setattr(KBRepository, "load_entry_from_file", counting)
+        _sync(world)
+        assert loaded == []
+        assert _column(world) == VERIFIED
+    finally:
+        world.close()
+
+
+def test_a_chmod_of_the_ledger_moves_its_stamp(tmp_path):
+    """A ledger made unreadable changes only its mode and ctime: the stamp
+    sees it, so an incremental sync reads the ledger again (a fresh build
+    would find it unreadable, unknown)."""
+    from pyrite.schema.meta_ledger import ledger_state
+
+    kb = tmp_path / "kb"
+    (kb / ".kb" / "meta").mkdir(parents=True)
+    ledger = kb / ".kb" / "meta" / "river-survey.jsonl"
+    ledger.write_text(VECTOR["ledger"])
+    before = ledger_state(kb, "river-survey.jsonl")
+    stat = ledger.stat()
+    os.chmod(ledger, 0o000)
+    try:
+        os.utime(ledger, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # mtime unchanged
+        assert ledger.stat().st_mtime_ns == stat.st_mtime_ns
+        assert ledger_state(kb, "river-survey.jsonl") != before
+    finally:
+        os.chmod(ledger, 0o644)
+
+
+def test_the_meta_dir_moved_out_and_linked_back_is_unknown_after_a_sync(tmp_path):
+    """`.kb/meta/` moved out of the KB and symlinked back: same inodes, same
+    mtimes, but the read refuses a ledger dir that leaves the KB. The stamp
+    sees the link, so an incremental sync gives the rebuild's answer."""
+    world, kb = _setup(tmp_path)
+    try:
+        assert _column(world) == VERIFIED
+        before = _unchanged_entry_file(kb)
+        outside = tmp_path / "elsewhere"
+        shutil.move(str(kb / ".kb" / "meta"), str(outside))
+        os.symlink(outside, kb / ".kb" / "meta")
+        _sync(world)
+        _assert_entry_file_untouched(kb, before)
+        assert _column(world) == UNKNOWN
     finally:
         world.close()

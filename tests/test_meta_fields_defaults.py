@@ -31,6 +31,8 @@ TASK_DEFAULTS = {
     "qa_assessments",
 }
 EVERY_TYPE_DEFAULTS = {"created_at", "updated_at", "reviews", "qa_assessments"}
+#: ADR-0055 3a.1's writer names, by hand.
+WRITERS = {"checkpoints", "reviews", "qa_assessments"}
 
 
 def _schema(data: dict) -> KBSchema:
@@ -129,15 +131,18 @@ def test_top_level_defaults_opts_every_type_in_to_its_merged_defaults():
     schema = _schema({"meta_fields": "defaults", "types": {"task": {}}})
     task = meta_spec_for(schema, "task")
     note = meta_spec_for(schema, "note")
-    assert task is not None and set(task.whole) == TASK_DEFAULTS
-    assert note is not None and set(note.whole) == EVERY_TYPE_DEFAULTS
+    # N6 (#2653): the writer names are declared, in `writers`, never `whole`.
+    assert task is not None and set(task.whole) == TASK_DEFAULTS - WRITERS
+    assert set(task.writers) == WRITERS
+    assert note is not None and set(note.whole) == EVERY_TYPE_DEFAULTS - WRITERS
+    assert set(note.writers) == {"reviews", "qa_assessments"}
     assert not meta_fields_findings(schema)
 
 
 def test_a_types_own_defaults_opts_only_that_type_in():
     schema = _schema({"types": {"task": {"meta_fields": "defaults"}, "note": {}}})
     task = meta_spec_for(schema, "task")
-    assert task is not None and set(task.whole) == TASK_DEFAULTS
+    assert task is not None and set(task.whole) | set(task.writers) == TASK_DEFAULTS
     assert meta_spec_for(schema, "note") is None
 
 
@@ -195,5 +200,17 @@ def test_a_type_with_a_field_of_a_writer_name_that_lists_it_is_refused_as_ambigu
 def test_defaults_on_a_type_with_a_field_of_a_writer_name_leave_that_name_out():
     schema = _schema({"meta_fields": "defaults", "types": {"note": {"fields": {"reviews": {}}}}})
     spec = meta_spec_for(schema, "note")
-    assert spec is not None and set(spec.whole) == EVERY_TYPE_DEFAULTS - {"reviews"}
+    assert spec is not None and set(spec.whole) == {"created_at", "updated_at"}
+    assert spec.writers == {"qa_assessments"}  # N6: `reviews` refused, not a writer either
     assert any("ambiguous" in f["message"] for f in meta_fields_findings(schema))
+
+
+def test_n6_a_writer_name_is_a_writer_never_a_whole_field():
+    """N6 (#2653): a writer name in `meta_fields` goes to `MetaSpec.writers`,
+    never `whole`, so no reader takes a file's `reviews:` key as meta. A
+    type that declares only writer names is still opted in."""
+    schema = _schema({"types": {"note": {"meta_fields": ["reviews", "x_log"]}}})
+    spec = meta_spec_for(schema, "note")
+    assert spec is not None and spec.whole == {"x_log"} and spec.writers == {"reviews"}
+    only = meta_spec_for(_schema({"types": {"note": {"meta_fields": ["checkpoints"]}}}), "note")
+    assert only is not None and only.whole == frozenset() and only.writers == {"checkpoints"}

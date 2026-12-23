@@ -95,6 +95,13 @@ GUARDED: dict[tuple[str, str, str], str] = {
 #: Every other publisher call, with why it cannot change what the rule governs.
 CLASSIFIED: dict[tuple[str, str, str], str] = {
     (
+        "pyrite/services/kb_meta_convert.py",
+        "execute",
+        "publish_entry_text",
+    ): "operator only (no network route: `pyrite kb meta move` / `inline`, #2571); moves "
+    "declared meta, which never includes status, assignee, assigned_at or lifecycle "
+    "(ADR-0055 never-meta keys), so it cannot complete, park or reassign a task",
+    (
         "pyrite/storage/repository.py",
         "KBRepository.rename",
         "publish_entry_text",
