@@ -565,17 +565,14 @@ class BaseBackend(ABC):
         no-op here, not an ``IntegrityError`` (#2729). ``row`` is keyed by
         column name.
         """
-        from sqlalchemy.dialects import postgresql, sqlite
-
-        dialect = postgresql if self._session.get_bind().dialect.name == "postgresql" else sqlite
-        table = Entry.__table__
-        stmt = (
-            dialect.insert(table)
-            .values(row)
-            .on_conflict_do_nothing(  # type: ignore[arg-type]
-                index_elements=["id", "kb_name"]
-            )
-        )
+        # Only the dialect in use: importing the other costs every command
+        # its modules (tests/test_cli_startup_budget.py).
+        if self._session.get_bind().dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert  # type: ignore[assignment]
+        stmt = insert(Entry.__table__).values(row)  # type: ignore[arg-type]
+        stmt = stmt.on_conflict_do_nothing(index_elements=["id", "kb_name"])
         result: CursorResult[Any] = self._session.execute(stmt)  # type: ignore[assignment]
         return bool(result.rowcount == 1)
 
