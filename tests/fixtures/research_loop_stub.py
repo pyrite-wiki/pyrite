@@ -164,6 +164,22 @@ def _run_pyrite(args: list[str]) -> subprocess.CompletedProcess[str]:
         )
 
 
+def qa_blocks_worker(report: str, own_ids: set[str]) -> bool:
+    """Whether a non-zero `pyrite qa validate` fails the worker's step 6.
+
+    The worker skill's rule: `qa validate` "must show no issue for your ids".
+    Workers run in parallel on one KB, so a KB-wide issue with no entry id
+    (`index_out_of_date` while the other worker's `create` is between its
+    file and its index row, #2729) is not this worker's. An issue on one of
+    its own ids fails it, and so does a reply that is not the JSON report.
+    """
+    try:
+        issues = json.loads(report)["issues"]
+    except (ValueError, KeyError, TypeError):
+        return True
+    return any(isinstance(i, dict) and i.get("entry_id") in own_ids for i in issues)
+
+
 def run_worker(queue: str, kb: str, ticket_id: str, agent_name: str) -> int:
     """Execute one kb-research-worker tick for `ticket_id`."""
     source_prose = _strip_frontmatter(SOURCE_FIXTURE)
@@ -227,6 +243,12 @@ def run_worker(queue: str, kb: str, ticket_id: str, agent_name: str) -> int:
                     argv.extend(["-f", "source_type=paper", "-f", "date=2026-12-02"])
 
             proc = _run_pyrite(argv)
+            if (
+                proc.returncode != 0
+                and argv[:3] == ["pyrite", "qa", "validate"]
+                and not qa_blocks_worker(proc.stdout, {values["<source-id>"], values["<entry-id>"]})
+            ):
+                continue
             if proc.returncode != 0:
                 print(
                     f"stub-worker({agent_name}, {ticket_id}): command failed ({proc.returncode}): "
