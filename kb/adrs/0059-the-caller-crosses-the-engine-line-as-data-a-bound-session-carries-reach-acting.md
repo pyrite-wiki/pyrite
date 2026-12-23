@@ -174,7 +174,7 @@ that opens the database or builds a service from it, during a stretch whose
 promise is fewer failures. (`tests/test_layer_boundaries.py` pins those
 places: `COMPOSITION_ROOTS` has 33 rows, counted as
 `len(COMPOSITION_ROOTS) == COMPOSITION_ROOTS_SIZE`. A row is a (function,
-rule) pair, so the 33 rows are 20 scopes, 17 functions and 3 module-level
+rule) pair, so the 33 rows are 20 scopes, 16 functions and 4 module-level
 scopes, in 4 modules.) If no
 second implementation of the interface and no less-trusted plugin is
 intended within a year, A plus a Pyrite-side scoped wrapper for plugins is
