@@ -104,6 +104,12 @@ pwd                           # your checkout; a worktree under ../pyrite-wt/ if
 11. **A value read from `kb.yaml` goes through `read_kb_yaml`**
    (`pyrite/utils/yaml.py`); a guard refuses other parse sites, sometimes only in
    the merge queue.
+12. **Every write path ends in a row or an error.** For a change under
+   `pyrite/storage/` (an upsert, an `ON CONFLICT` fallback, a retry), list each
+   branch and show it either writes the row or raises. A branch that can finish
+   with nothing written and no error (a re-read that returns `None` after a
+   conflict, a concurrent delete) is a silent data loss: make it raise, and test
+   that branch by forcing it.
 
 Bugs and user requests live in GitHub Issues, the roadmap (epics, backlog
 items, ADRs) in `kb/`, never both (ADR-0033). A bug you fix here needs no
