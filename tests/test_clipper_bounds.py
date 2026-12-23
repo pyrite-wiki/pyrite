@@ -64,9 +64,12 @@ def test_extraction_of_a_hostile_page_is_fast(monkeypatch, name):
     _public_dns(monkeypatch)
     page = ADVERSARIAL[name].encode()
     _serve(monkeypatch, lambda request: httpx.Response(200, content=page))
-    started = time.monotonic()
+    # CPU time, not wall time: a busy runner that leaves this process waiting for a
+    # core does not count against the budget (#2705). process_time, not
+    # thread_time, because extraction runs in a worker thread.
+    started = time.process_time()
     _clip()
-    assert time.monotonic() - started < 2.0
+    assert time.process_time() - started < 2.0
 
 
 @pytest.mark.control(
