@@ -494,7 +494,7 @@ QUEUE_INCIDENTS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
 
 def _tracked_files() -> list[str]:
     out = subprocess.run(
-        ["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True
+        ["git", "ls-files"], cwd=REPO, capture_output=True, text=True, check=True, timeout=60
     ).stdout
     return [line for line in out.splitlines() if line]
 
@@ -582,7 +582,7 @@ class TestWideWalksFollowTheProduct:
             "docs/testing.md",
             "kb/backlog/some-item.md",
             "web/src/lib/api/types.ts",
-            "changelog.d/2733-wide-walks.changed.md",
+            "changelog.d/README.md",
             "CONTRIBUTING.md",
             "tests/test_some_unrelated_unit.py",
             "extensions/social/tests/test_social.py",
