@@ -248,6 +248,26 @@ class TestFixRuleFiltering:
         # Date fixes should be skipped
         assert not any(f["rule"] == "invalid_date" for f in result["fixed"])
 
+    def test_filter_to_tag_case_runs_no_other_rule(self, fix_setup):
+        """--rule tag_case must not apply the other rules' fixes (#2926)."""
+        tagged = _make_note(
+            "Tagged Entry", body="Has a mixed-case tag.", date="2025-02-02", tags=["MixedCase"]
+        )
+        fix_setup["repo"].save(tagged)
+        fix_setup["index_mgr"].index_all()
+
+        result = fix_setup["qa"].fix_kb(
+            "test-kb", dry_run=False, fix_rules=["tag_case"], readable_kbs=UNSCOPED
+        )
+
+        assert any(f["rule"] == "tag_case" for f in result["fixed"])
+        assert not any(f["rule"] in {"invalid_date", "broken_link"} for f in result["fixed"])
+        rows = fix_setup["db"].execute_sql(
+            "SELECT date FROM entry WHERE id = :eid AND kb_name = :kb",
+            {"eid": fix_setup["bad_date_id"], "kb": "test-kb"},
+        )
+        assert rows[0]["date"] == "2006"
+
 
 # =========================================================================
 # Tag normalisation

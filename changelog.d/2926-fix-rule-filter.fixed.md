@@ -1,0 +1,1 @@
+- `qa fix --rule <name>` now runs only the named fix rule. Previously `--rule tag_case` still applied every other rule's fixes, because a redundant inner check exempted them (#2926).
