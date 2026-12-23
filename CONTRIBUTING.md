@@ -279,12 +279,19 @@ test, never platform noise to push around.
 
 **Nightly** (`.github/workflows/nightly.yml`, #2732): once a night, and on
 `workflow_dispatch`, it dispatches `ci.yml` on `dev` (every job it has: the wide
-tier on all three Pythons, experimental, postgres, Playwright e2e, coverage,
-macOS) and waits for it. It also runs the `@pytest.mark.slow` tests, which no
-other job runs (`addopts` says `not slow`). It then opens, updates or closes one
-`ci`-labelled issue titled "Nightly full run failed `<date>`": open means last
-night was red, and the issue lists the failed `ci.yml` jobs and links the run;
-the next green night closes it. It costs about 190 Linux runner-minutes a night.
+tier on all three Pythons, experimental, postgres, Playwright e2e, coverage) and
+waits for it. It first waits until no `ci.yml` run for `dev`'s head SHA is in
+flight, because the dispatch would cancel it (same concurrency group), and it
+never cancels a run. It reads a verdict only from its own run, found by SHA and
+`github-actions[bot]`, once that run has completed. It also runs the
+`@pytest.mark.slow` tests, which no other job runs (`addopts` says `not slow`).
+macOS is not part of this dispatch: it has its own workflow, `macos-nightly.yml`
+(#2934), on its own schedule. The report reads that workflow's latest run from
+the last 30 hours and lists it if red, in the same issue. The nightly then opens,
+updates or closes one `ci`-labelled issue titled "Nightly full run failed
+`<date>`" (matched by that exact title): open means last night was red, and the
+issue lists every `ci.yml` job that did not succeed and links the runs; the next
+green night closes it. It costs about 190 Linux runner-minutes a night.
 Look for that issue first when `dev` seems broken and no PR is to blame.
 
 **User-KB compatibility fixtures (`tests/fixtures/user-kbs/`)**

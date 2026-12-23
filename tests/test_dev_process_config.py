@@ -2054,11 +2054,63 @@ class TestNightlyFullRun:
 
     def test_one_report_issue_matched_by_exact_title(self, text):
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-        assert code.count('"Nightly full run failed') == 2  # the match and the title
-        assert 'startswith("Nightly full run failed")' in text
+        assert code.count("Nightly full run failed") == 2  # the match and the title
+        assert 'startswith("Nightly full run failed")' not in text
+        assert r"^Nightly full run failed \\d{4}-\\d{2}-\\d{2}$" in text
         assert "gh issue create" in text and "--label ci" in text
         assert "gh issue close" in text
         assert "gh search" not in text and "issues?q=" not in text
+
+    def test_report_runs_after_both_jobs_whatever_they_did(self, nightly):
+        report = nightly["jobs"]["report"]
+        assert set(report["needs"]) == {"full-ci", "slow"}, report["needs"]
+        assert report["if"].strip() == "always()", report["if"]
+
+    @staticmethod
+    def _dispatch_script(nightly) -> str:
+        steps = nightly["jobs"]["full-ci"]["steps"]
+        return "\n".join(str(s.get("run", "")) for s in steps)
+
+    def test_dispatch_waits_for_in_flight_runs_of_the_same_sha(self, nightly):
+        # ci.yml's group on protected dev is ref+SHA with cancel-in-progress, so a
+        # dispatch while the push run for that SHA is going would cancel it.
+        script = self._dispatch_script(nightly)
+        wait = script.index("head_sha")
+        assert wait < script.index("gh workflow run ci.yml"), "wait before dispatch"
+        before = script[: script.index("gh workflow run ci.yml")]
+        assert 'status!="completed"' in before, before
+        assert "sleep" in before
+        assert "gh run cancel" not in script and "/cancel" not in script
+
+    def test_dispatched_run_is_identified_by_sha_actor_and_newness(self, nightly):
+        script = self._dispatch_script(nightly)
+        after = script[script.index("gh workflow run ci.yml") :]
+        assert ".head_sha==$sha" in script
+        assert 'triggering_actor.login=="github-actions[bot]"' in script
+        assert '.event=="workflow_dispatch"' in script
+        assert "$mine" in after  # the lookup after the dispatch uses that identity
+        assert (
+            "created_at" in after and "known" in after
+        )  # newer than the dispatch, not seen before
+        assert "per_page=1 " not in after and "workflow_runs[0]" not in after
+
+    def test_verdict_is_read_only_from_a_completed_run(self, nightly):
+        script = self._dispatch_script(nightly)
+        assert '"completed"' in script
+        assert "gh run watch" not in script  # a transient error there read as red
+        # the conclusion is read in the same loop that checks status
+        assert script.index(".status") < script.index(".conclusion")
+
+    def test_failed_jobs_are_every_conclusion_but_the_three_good_ones(self, nightly):
+        report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])
+        assert '"success","skipped","neutral"' in report
+        assert 'conclusion=="failure"' not in report
+
+    def test_report_reads_the_latest_macos_nightly_run(self, nightly, text):
+        report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])
+        assert "macos-nightly.yml" in report
+        assert nightly["jobs"]["report"]["permissions"]["actions"] == "read"
+        assert "ci.yml (every job it has" not in text and "macOS)" not in text
 
     def test_permissions_are_scoped_to_the_jobs_that_need_them(self, nightly):
         assert nightly["permissions"] == {"contents": "read"}
