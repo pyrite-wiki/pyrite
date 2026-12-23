@@ -277,6 +277,16 @@ platform: a test that fails only on macOS, in a local run on a branch or in
 that job after a merge, is a finding on the PR that introduced the code under
 test, never platform noise to push around.
 
+**Nightly** (`.github/workflows/nightly.yml`, #2732): once a night, and on
+`workflow_dispatch`, it dispatches `ci.yml` on `dev` (every job it has: the wide
+tier on all three Pythons, experimental, postgres, Playwright e2e, coverage,
+macOS) and waits for it. It also runs the `@pytest.mark.slow` tests, which no
+other job runs (`addopts` says `not slow`). It then opens, updates or closes one
+`ci`-labelled issue titled "Nightly full run failed `<date>`": open means last
+night was red, and the issue lists the failed `ci.yml` jobs and links the run;
+the next green night closes it. It costs about 190 Linux runner-minutes a night.
+Look for that issue first when `dev` seems broken and no PR is to blame.
+
 **User-KB compatibility fixtures (`tests/fixtures/user-kbs/`)**
 
 `tests/fixtures/user-kbs/<release-or-shape>/` holds on-disk `kb.yaml` and entry

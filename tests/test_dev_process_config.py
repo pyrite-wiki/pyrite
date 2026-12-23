@@ -641,13 +641,14 @@ class TestCIInstallsCpuOnlyTorch:
     def test_the_list_is_not_vacuous(self):
         # Counted by hand (2026-12-18): ci.yml has 10 --system jobs, e2e's .venv and
         # hugo-oracle's "$constraints" = 12; ratchet-tighten.yml's `tighten` and
-        # state-machines-weekly.yml's `machine` = 14.
+        # state-machines-weekly.yml's `machine` = 14; nightly.yml's `slow` = 15.
         # macos is not Linux; unlocked.yml is exempt on purpose.
         ci_jobs = {j.split(":", 1)[1] for j in self.JOBS if j.startswith("ci.yml:")}
         assert {"pins", "test", "collect", "verify-red", "e2e", "hugo-oracle"} <= ci_jobs
         assert "ratchet-tighten.yml:tighten" in self.JOBS, self.JOBS
         assert "state-machines-weekly.yml:machine" in self.JOBS, self.JOBS
-        assert len(ci_jobs) == 12 and len(self.JOBS) == 14, self.JOBS
+        assert "nightly.yml:slow" in self.JOBS, self.JOBS
+        assert len(ci_jobs) == 12 and len(self.JOBS) == 15, self.JOBS
         assert "ci.yml:macos" not in self.JOBS
         assert not any(j.startswith("unlocked.yml:") for j in self.JOBS)
         # hugo-oracle and the weekly machine install without a uv cache, so they
@@ -2027,6 +2028,57 @@ class TestMacOSFilesystemLayer:
         assert "case-sensitive" in runs, runs
         envs = {k for s in steps for k in (s.get("env") or {})}
         assert "PYRITE_REQUIRE_CASE_INSENSITIVE" in envs, envs
+
+
+class TestNightlyFullRun:
+    """One nightly run of every tier with one report issue (#2732)."""
+
+    @pytest.fixture
+    def nightly(self) -> dict:
+        return _workflow("nightly.yml")
+
+    @pytest.fixture
+    def text(self) -> str:
+        return (REPO / ".github" / "workflows" / "nightly.yml").read_text()
+
+    def test_triggers_are_schedule_and_dispatch_only(self, nightly):
+        # PyYAML reads the bare key `on` as True.
+        triggers = nightly.get("on", nightly.get(True))
+        assert set(triggers) == {"schedule", "workflow_dispatch"}, triggers
+        assert len(triggers["schedule"]) == 1
+
+    def test_it_dispatches_ci_on_dev_and_runs_the_slow_tests(self, nightly, text):
+        assert "gh workflow run ci.yml" in text and "--ref dev" in text
+        runs = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["slow"]["steps"])
+        assert "pytest -m slow" in runs, runs
+
+    def test_one_report_issue_matched_by_exact_title(self, text):
+        code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        assert code.count('"Nightly full run failed') == 2  # the match and the title
+        assert 'startswith("Nightly full run failed")' in text
+        assert "gh issue create" in text and "--label ci" in text
+        assert "gh issue close" in text
+        assert "gh search" not in text and "issues?q=" not in text
+
+    def test_permissions_are_scoped_to_the_jobs_that_need_them(self, nightly):
+        assert nightly["permissions"] == {"contents": "read"}
+        for name, job in nightly["jobs"].items():
+            perms = job.get("permissions", {})
+            assert (perms.get("issues") == "write") == (name == "report"), name
+            assert (perms.get("actions") == "write") == (name == "full-ci"), name
+
+    def test_gh_token_is_only_on_steps_that_call_gh(self, nightly):
+        for name, job in nightly["jobs"].items():
+            assert "GH_TOKEN" not in job.get("env", {}), name
+            for step in job["steps"]:
+                if "GH_TOKEN" in step.get("env", {}):
+                    assert "gh " in str(step.get("run", "")), (name, step)
+
+    def test_every_action_is_pinned_to_a_sha(self, nightly):
+        for job in nightly["jobs"].values():
+            for step in job["steps"]:
+                if "uses" in step:
+                    assert re.search(r"@[0-9a-f]{40}$", step["uses"]), step["uses"]
 
 
 class TestNoTrackedFileIsGitignored:
