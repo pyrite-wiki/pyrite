@@ -239,6 +239,27 @@ class TestFixRuleFiltering:
         # broken_link should not be in fixed
         assert not any(f["rule"] == "broken_link" for f in result["fixed"])
 
+    def test_filter_to_tag_case_only(self, fix_setup):
+        """tag_case must not let other fix rules run (#2926)."""
+        db = fix_setup["db"]
+        db.execute_sql("INSERT OR IGNORE INTO tag (name) VALUES (:name)", {"name": "Foo"})
+        db.session.commit()
+        tag_id = db.execute_sql("SELECT id FROM tag WHERE name = :name", {"name": "Foo"})[0]["id"]
+        db.execute_sql(
+            "INSERT OR IGNORE INTO entry_tag (entry_id, kb_name, tag_id) VALUES (:eid, :kb, :tid)",
+            {"eid": fix_setup["good_id"], "kb": "test-kb", "tid": tag_id},
+        )
+        db.session.commit()
+
+        result = fix_setup["qa"].fix_kb(
+            "test-kb", dry_run=True, fix_rules=["tag_case"], readable_kbs=UNSCOPED
+        )
+
+        assert {f["rule"] for f in result["fixed"]} == {"tag_case"}
+        skipped = {(i["rule"], i["reason"]) for i in result["skipped"]}
+        assert ("broken_link", "filtered_by_fix_rule") in skipped
+        assert ("invalid_date", "filtered_by_fix_rule") in skipped
+
     def test_filter_to_broken_link(self, fix_setup):
         """Only broken_link fixes when filtered to that rule."""
         result = fix_setup["qa"].fix_kb(
