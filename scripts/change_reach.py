@@ -19,6 +19,9 @@ nothing: an import, an undecorated module-level function, and an undecorated
 method of a class with no base. That holds only for a new name: one that the code
 already used (``known``) may now mean something else, and Python calls a dunder
 unasked. Code written to use the addition has changed too, and is judged by itself.
+An addition can still stop the module from importing (a package that is not there,
+a cycle, a default value that names nothing), so it asks for one test that imports
+it. ``from __future__ import`` changes what the rest of the module means: outside.
 """
 
 from __future__ import annotations
@@ -105,6 +108,7 @@ def _take_apart(source: str) -> _Parts:
 class Change:
     functions: set[str] = field(default_factory=set)  # qualnames whose body changed
     outside: bool = False  # something outside every function body changed
+    added: bool = False  # something new runs when the module is imported
 
 
 def _words(source: str) -> set[str]:
@@ -133,10 +137,14 @@ def compare(old: str | None, new: str | None, known: Callable[[str], bool] | Non
     words = _words(old)
     added = {f"def {name}" for name in after.addable - before.bodies.keys()}
     for key, name in after.imports.items():
-        if key not in before.imports and _is_new(name, words):
+        future = key.startswith("import 0:__future__:")
+        if key not in before.imports and not future and _is_new(name, words):
             added.add(key)
     # What is left once the harmless additions are out must be as it was, in order.
-    change = Change(outside=before.order != [item for item in after.order if item not in added])
+    change = Change(
+        outside=before.order != [item for item in after.order if item not in added],
+        added=bool(added),
+    )
     for name in before.bodies.keys() | after.bodies.keys():
         if name not in before.bodies:
             last = name.rpartition(".")[2]
@@ -156,6 +164,32 @@ def compare(old: str | None, new: str | None, known: Callable[[str], bool] | Non
     return change
 
 
+def edited(old: str | None, new: str | None) -> set[str] | None:
+    """The functions of a test file whose body or ``def`` line (its parameters, its
+    marks) differs; None when something they may share does, or it cannot be told."""
+    try:
+        before, after = _take_apart(old or ""), _take_apart(new or "")
+    except (SyntaxError, ValueError):
+        return None
+
+    def shared(parts: _Parts, other: _Parts) -> list[str]:
+        return [
+            item
+            for item in parts.order
+            if not (item.startswith("def ") and item not in other.order)
+            and not (parts is after and item in after.imports and item not in before.imports)
+        ]
+
+    if shared(before, after) != shared(after, before):
+        return None
+    return {
+        name.partition(".<locals>")[0]
+        for name in before.bodies.keys() | after.bodies.keys()
+        if before.bodies.get(name) != after.bodies.get(name)
+        or before.headers.get(name) != after.headers.get(name)
+    }
+
+
 @dataclass
 class Reach:
     # Each group is the tests that reach one changed function (or one file whose
@@ -173,6 +207,7 @@ def reach(
     changes: Mapping[str, Change],
     by_function: Mapping[str, set[str]],
     by_file: Mapping[str, set[str]],
+    seconds: Mapping[str, float],
 ) -> Reach:
     """The recorded tests that ``changes`` ({path: Change}) can reach."""
     result = Reach()
@@ -183,6 +218,13 @@ def reach(
                 result.groups[key] = set(by_function[key])
             else:
                 result.unmapped.append(key)
+        if change.added and not change.outside:
+            importers = by_file.get(path)
+            if importers:
+                cheapest = min(importers, key=lambda test: (seconds.get(test, 0.0), test))
+                result.groups[path] = {cheapest}
+            else:
+                result.unmapped.append(path)
         if change.outside:
             result.outside.append(path)
             if by_file.get(path):
