@@ -27,9 +27,14 @@ here before acceptance.
 
 If accepted it amends, at the engine line only:
 
-- **ADR-0037 decision 3** ("services do not take a principal"). The policy
-  still decides once, at the surface's entry point. What it decided now
-  travels as a value instead of in the background.
+- **ADR-0037 decision 3** ("Services take a principal: later. This is
+  revisited once the security review reports."). The policy still decides
+  once, at the surface's entry point. What it decided now travels as a value
+  instead of in the background. **The condition that decision set has not
+  been met:** the security review (#586) is open and has not reported; its
+  last groom (2026-11-16) says its first task had not started. Accepting
+  this ADR would revisit decision 3 ahead of the review. That ordering is
+  question 9.
 - **ADR-0052 decision 1** (`acting.is_local_process()` is the reach). Below
   the services, reach becomes a field of that value.
 
@@ -164,8 +169,12 @@ thing fail the plugin's own CI. The docs say so plainly.
 
 Option A is what ADR-0037 decided on purpose: "the policy is asked at each
 surface's entry point". That was three months ago and it has held. Option B
-changes the most security-sensitive code in the project, across about 33
-composition roots, during a stretch whose promise is fewer failures. If no
+changes the most security-sensitive code in the project, at every place
+that opens the database or builds a service from it, during a stretch whose
+promise is fewer failures. (`tests/test_layer_boundaries.py` pins those
+places: `COMPOSITION_ROOTS` has 33 rows, counted as
+`len(COMPOSITION_ROOTS) == COMPOSITION_ROOTS_SIZE`. A row is a (function,
+rule) pair, so the 33 rows are 20 functions in 4 modules.) If no
 second implementation of the interface and no less-trusted plugin is
 intended within a year, A plus a Pyrite-side scoped wrapper for plugins is
 cheaper and touches less.
@@ -181,7 +190,7 @@ the shape principle 8 calls "not yet a rule".
 
 - One parameter becomes one session on every port. About 30 ambient reads
   beneath the services move to a field.
-- `read_only` can become one mechanism (question 4).
+- `read_only` gets one enforcement point inside the engine (question 4).
 - The ADR-0052 canary (`tests/test_network_calls_borrow_nothing.py`) and the
   four N-ratchets must be green and unchanged before and after every step.
   Each pull request under #2718 names those runs.
@@ -205,8 +214,9 @@ the fallback.
 | 1 | Is ADR-0037 decision 3 amended at the engine line (option B)? | Yes |
 | 2 | A role ladder or a verb set on the interface? And is the starting set (`read`, `write`, `claim`, `meta-append`, `admin`) right? | A verb set, populated from the ladder |
 | 3 | Is the holder rule (only the holder of a held entry changes its assignee) the engine's or the task service's? It needs `acting`. | The task service's for now; the engine only carries `acting` (ADR-0058 question 4) |
-| 4 | Is `read_only` a property of the KB that the engine reads, or a missing `write` verb in every caller's grants? | The second: the policy strips `write` for a read-only KB, the operator included, and the engine has one check, not two |
+| 4 | Is `read_only` a property of the KB that the writer checks (today: `KBConfig.refuse_writes`, asked by each writer whoever calls), or a missing `write` verb in every caller's grants? | **Keep the writer's check as the floor.** Moving the rule into grants gives one mechanism, but it fails open: today a write to a read-only KB is refused where the bytes are written, whatever the caller holds; under grants alone, any caller value built with `write` by mistake (a policy bug, the operator's local constructor, a job given "all") writes to a KB marked read-only. The policy may also strip `write` so the refusal comes early, but the check beneath stays. One point for it inside the engine, in place of the 17 modules that ask today, is the gain worth taking |
 | 5 | If the engine is ever reached across a process boundary, does it trust the `Caller` it is handed? | Out of scope now. Record that the value is designed so it can be signed, and that today's transport is a function call |
 | 6 | Does a plugin declare the verbs it needs, shown to the operator at install? | Yes, as data on the plugin class beside `capabilities`; enforced by narrowing |
 | 7 | Does the anonymous principal get an engine session, or only a pre-rendered public read? | A session with reach `network` and `read` on the public KBs: the same path as everyone |
 | 8 | Do grants stay database rows until ADR-0039's file lands, with only the handle split now (#2719)? | Yes |
+| 9 | ADR-0037 decision 3 says the question of services taking a principal is revisited once the security review (#586) reports. It has not. Is this ADR decided before the review, after it, or is the review's threat model re-run against this design first? | Run the spike on #2718 and let the review read this ADR as an input; accept or reject after the review reports. The ADR-0057 slices and the `KBService` split do not wait on it |

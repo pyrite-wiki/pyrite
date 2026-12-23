@@ -22,21 +22,38 @@ Proposed 2026-12-23 as part of the core-hardening plan (`kb/roadmap.md`,
 ADR-0058 (the engine interface) and ADR-0059 (the caller as data), both
 proposed.
 
-It amends ADR-0040 (accepted, unbuilt) in one section and adds to it. It
-adopts the two-tier model proposed on #2614, with thanks to its author. It
-is written to sit beside ADR-0056 (proposed: a protocol is a query
-capability the index offers; plugins bind to protocols); if the two are
-accepted in a different form, this one is reconciled to it.
+It adopts the two-tier model proposed on #2614, with thanks to its author.
+
+**It overlaps ADR-0056** (proposed on #2589: a protocol is a query
+capability the index offers; plugins bind to protocols), **and the two do
+not yet agree.** Both amend ADR-0040's sections 2 and 3. The section
+"Conflicts with ADR-0056" lists each point, says which way the maintainer's
+ruling of 2026-12-23 points, and gives a recommendation. None of them is
+resolved here. This ADR should not be accepted until that section is.
+
+Sections of ADR-0040 (accepted, unbuilt) this ADR would amend:
+
+| Section | What changes |
+|---|---|
+| 1, "Extensions are separate projects" | It says every extension except software-kb moves out of tree. Decision 8 adds a second bundled, in-tree plugin: the verification workflow. It is held to the contract through the kit, as software-kb is |
+| 2, "What is public", Context row | `kb` is added (a narrowed engine session). `db` leaves, after a warning. `index` and `plugin_db`, which section 7 names as prerequisites, are placed relative to it (decisions 2 and 5) |
+| 2, Protocol row | A plugin gains a declared verb set, as data (decision 3) |
+| 3, "Storage" | Plugin-owned tables become a declared capability of the native engine (decision 5) |
+| 7, "Migration order", step 0 | The #384 prerequisite "`ctx.kb_service`, `ctx.index` and `ctx.plugin_db`" becomes those three plus `ctx.kb`, with `ctx.index` defined as part of it. Step 3 (social needs `plugin_db` in hook context) stands and is why decision 5 keeps a table handle |
+
+It keeps sections 4 (compatibility policy), 5 (trust model: installed code,
+no sandbox), 6 (the tests a plugin runs in its own CI) and 8.
 
 ## In short
 
 ADR-0040's contract is kept: one module to import, a test kit a plugin runs
-on itself, a compatibility policy, and no sandbox. One thing changes: what a
+on itself, a compatibility policy, and no sandbox. What changes is what a
 plugin is handed. It gets a session on the engine interface, scoped to what
-its caller may do and narrowed to what the plugin declared, and never the
-database. Plugins come in two tiers: a declarative pack with no code, and a
-thin executable plugin that binds to protocols. The first real behaviour
-plugin is Pyrite's own verification layer.
+its caller may do and narrowed to what the plugin declared, and never core's
+database handle. A plugin that keeps tables of its own still reaches them,
+through a handle that reaches nothing else. Plugins come in two tiers: a
+type pack with no code, and thin plugin code that binds to protocols. The
+first real behaviour plugin is Pyrite's own verification workflow.
 
 ## Context
 
@@ -46,35 +63,41 @@ plugin and a snapshot test of the public names. None exists yet.
 `extensions/*/src`: `_raw_conn` 51 uses, `PyriteDB(` 43, `load_config(` 53,
 `KBService(` 21, `pyrite.storage` imports 55, `ctx.kb_service` 1.
 `get_db_tables` is implemented by three bundled extensions (encyclopedia,
-social, software-kb).
+social, software-kb). ADR-0056's count gives `get_db_columns` and
+`get_migrations` no implementer among the five.
 
-ADR-0040's contract promises a `plugin_db` handle "limited to the plugin's
-own tables". A contract built on that is shaped like SQL: a plugin that owns
-tables does not run unchanged on any other implementation of the interface,
-and its reads do not pass the points core's reads pass (#1315).
+A plugin that reads core's index through a raw connection does not pass the
+points core's reads pass (#1315), and breaks when storage's insides move.
 
 #2614 observed that stabilising the present imperative plugin surface in
 0.29 would fix its cost in place, and proposed two tiers over declarative
 protocols.
 
+The maintainer ruled on 2026-12-23: plugin-owned SQL tables stay, as a
+capability of Pyrite's native engine only, and are not deprecated; the
+protocol interface is meant to reduce the need for them.
+
 ## Decision
 
-**1. What ADR-0040 keeps.** Sections 1 (extensions are separate projects;
-core publishes one contract), 3 (how a plugin registers things), 4
-(compatibility policy), 5 (trust model: installed code, no sandbox) and 6
-(the tests a plugin runs in its own CI).
+**1. What ADR-0040 keeps.** Sections 4, 5, 6 and 8, and everything in
+sections 1 to 3 and 7 that the table above does not name.
 
-**2. Section 2, "Context", changes.**
+**2. What a plugin is handed.**
 
 - `ctx.kb` is an engine session for this call (ADR-0059 decision 6): reads
   and writes within the caller's grants, narrowed to the verbs the plugin
-  declared. A plugin gets a narrowed session, never the database.
+  declared.
+- `ctx.index` is not a second handle. It is the index port of that same
+  session: the reads ADR-0040 section 7 and ADR-0056 put on `ctx.index`
+  (`query`, `types_satisfying`) are reads on the narrowed session, scoped
+  the same way. Whether the contract spells this `ctx.index`, `ctx.kb.index`
+  or both is conflict 4 below.
 - `ctx.kb_service` stays for the alpha as the write path (ADR-0042
   decision 12).
-- `ctx.db` leaves the contract. It first warns at run time for one release,
-  naming `ctx.kb` and the release that removes it (CONTRIBUTING, "Removing
-  or renaming a public option"). The removal release is the maintainer's to
-  name.
+- `ctx.db`, core's database handle, leaves the contract. It first warns at
+  run time for one release, naming its replacements and the release that
+  removes it (CONTRIBUTING, "Removing or renaming a public option"). The
+  removal release is the maintainer's to name.
 - `config` is a read-only view, as ADR-0040 already says.
 
 **3. A plugin declares the verbs it needs,** as data on the plugin class
@@ -89,54 +112,97 @@ primitive. Meta storage, the ledger format, and reading and rebuilding meta
 are core, part of the engine interface (ADR-0058 decision 1). A plugin never
 writes a ledger file itself.
 
-**5. Plugin-owned index tables stay, as a capability of Pyrite's native
-engine only** (maintainer, 2026-12-23). `get_db_tables`, `get_db_columns`
-and `get_migrations` keep working and are **not deprecated**. They become
-one declared capability, "native index tables", that the test kit reports. A
-plugin that does not declare it runs on any implementation of the interface;
-one that does runs on the native engine. The engine interface and protocols
-(ADR-0056) are meant to reduce the need for the capability over time.
-Removing it would be a public-option removal and is not proposed.
+**5. Plugin-owned tables stay, as a capability of Pyrite's native engine
+only, and are not deprecated** (the maintainer's ruling).
 
-**6. Two tiers** (from #2614).
+- `get_db_tables()` keeps working. A plugin that implements it declares one
+  capability, "native tables", which the kit reports. A plugin without it
+  runs on any implementation of the interface; one with it runs on the
+  native engine.
+- **The handle that reaches them is `ctx.plugin_db`,** proposed here as a
+  narrowed, native-only table handle: it reaches the tables whose names
+  start with the plugin's `<name>_` prefix and nothing else (no core table,
+  no other plugin's table, no connection object). It is present only for a
+  plugin that declared the capability, and it is present in hook context,
+  because the social plugin's hooks write its own tables (ADR-0040 section
+  7, step 3). On an implementation without the capability it is absent, and
+  the kit says so. Without this, removing `ctx.db` would leave the tables
+  that stay with no handle that reaches them.
+- What becomes of `get_db_columns()` and `get_migrations()` is conflicts 1
+  and 2 below. This ADR does not decide them.
+
+**6. Two tiers** (from #2614; the names are ADR-0056's).
 
 | Tier | What it holds | Code |
 |---|---|---|
-| Declarative pack | Types, protocol bindings, state machines, orient profiles, saved views, skills | None. Readable by any tool that reads `kb.yaml` |
-| Executable plugin | Importers and connectors, exporters, linters, tools, workflows | Thin, above `pyrite.plugin_api`; binds to protocols (any type that is temporal and verifiable, say), not to type names |
+| Type pack | Types, slot bindings to protocols, state machines, relationship types, orient profiles, saved views, a skill file | None. Readable by any tool that reads `kb.yaml` |
+| Plugin code | Importers and connectors, exporters, linters, CLI verbs, MCP tools, workflows | Thin, above `pyrite.plugin_api`; binds to protocols (any type that is temporal and verifiable, say), not to type names |
 
 #2614's open question (b), where protocol indexing lives, is answered by
-ADR-0058: in the Index port, beneath the line.
+ADR-0058: in the index port, beneath the line.
 
 **7. The design test,** as this ADR's acceptance: the fixture plugin passes
 the kit against two implementations of the engine interface, the native one
 and a test-only in-memory one, importing only `pyrite.plugin_api`. Issue
 #2723.
 
-**8. The proving plugin is the verification layer.** The workflows built on
-meta (verifying claims, checkers, staleness, ledger-heavy review flows)
-move out of core into a bundled plugin written only against
-`pyrite.plugin_api` (maintainer, 2026-12-23). It is the first real behaviour
-plugin, and it is held to decision 7's test. Core keeps meta itself and is
-tuned for KBs that use ordinary metadata and no checkers, which is most of
-them. No command, tool or field is removed or renamed by the move. Issue
-#2724.
+**8. The proving plugin is the verification workflow** (maintainer,
+2026-12-23). What moves out of core into a bundled plugin written only
+against `pyrite.plugin_api` is behaviour built on meta: running checkers,
+deciding what to check and when, staleness *policy*, and ledger-heavy review
+flows. What stays in core:
+
+- meta itself: storage, the ledger format, append, read and rebuild
+  (ADR-0058);
+- reporting a record as stale when its `value_hash` no longer matches
+  (ADR-0055 3a.4 and recorded decision 22): that is part of reading meta;
+- **the `verifiable` protocol.** ADR-0056 lists it among the first-party
+  protocols and its D7 recommends that a plugin may not define a protocol.
+  So the plugin cannot own `verifiable`. Core keeps the protocol, its slot,
+  its derived level and its operators; the plugin supplies behaviour that
+  binds to it, like any other plugin code.
+
+ADR-0047 (proposed: claims are content; Pyrite checks them deterministically
+and applies verdicts; verifiers are callers) draws its line in a different
+place, and that is conflict 6 below. No command, tool or field is removed
+or renamed by the move. Core is tuned for KBs that use ordinary metadata and
+no checkers, which is most of them. Issue #2724.
 
 **9. An early integration plugin.** Proviso (evidence capture; ADR-0053) is
 a good candidate for an early in-process integration plugin: it turns
 captured evidence into typed entries, which exercises the importer shape of
-the executable tier without owning any index table. It is a candidate, not
-a commitment of this ADR.
+plugin code without owning any table. It is a candidate, not a commitment
+of this ADR.
+
+## Conflicts with ADR-0056 (proposed, #2589), and with ADR-0047 (proposed)
+
+Each row is open. "The ruling" is the maintainer's of 2026-12-23 (plugin-owned
+SQL tables stay, native-only, not deprecated).
+
+| # | ADR-0056 says | This ADR said or implies | Which way the ruling points | Recommendation |
+|---|---|---|---|---|
+| 1 | `get_db_columns()` is withdrawn (its class (a): it becomes a protocol projection; no bundled extension implements it) | An earlier draft of this ADR listed it as "not deprecated" beside `get_db_tables` | Not clearly either way. The ruling is about plugin-*owned tables*. `get_db_columns` adds columns to *core's* tables, which is not a table a plugin owns | Follow ADR-0056: it is outside the ruling, and it cannot sit behind an interface that may not assume a plugin can alter the engine's tables (ADR-0058 decision 7) |
+| 2 | `get_migrations` is in class (b): keeps working, warns, leaves on the schedule of its D6 (recommended: warn in 0.29, remove in 0.30); migrations follow ADR-0045 decision 8 | An earlier draft listed it as "not deprecated" | Towards keeping *some* way to change the shape of a table that stays. Not necessarily this method: no bundled extension implements it | The maintainer chooses: (i) `get_migrations` stays, limited to the plugin's own tables, as part of the native capability; or (ii) it leaves as ADR-0056 says and table shape changes go through `ctx.plugin_db`. Recommended (i): removing the only declared migration path for tables that stay contradicts "not deprecated" in effect |
+| 3 | D8: plugin tables are **state only**; a plugin that wants a derived table asks core for a projection | Silent | Compatible. "Stay, not deprecated" does not say derived data may live in them, and state-only narrows what goes in a table without removing the tables | Accept D8, with one check first: what software-kb's tables hold has not been classified (#2362 shows review records there that exist nowhere else, which is state). A table that turns out to hold derived data needs a named path before D8 binds it |
+| 4 | Freezes `ctx.index` with `query(text=, where=, agg=)` and `types_satisfying(*protocols)` in the 0.29 contract | Introduces `ctx.kb` and did not say what happens to `ctx.index` | The ruling is silent | One object, not two: `ctx.index` is the index port of the session `ctx.kb` (decision 2), so both ADRs' reads pass one scope check. Which spelling is frozen is the maintainer's; recommended: freeze `ctx.index` as ADR-0056 has it, and `ctx.kb` as the session it belongs to |
+| 5 | `plugin_db` reaches the plugin's state tables (its amendment 2 to ADR-0040) | Said "never the database" and named no handle for the tables that stay | Towards a handle existing | Decision 5 above: `ctx.plugin_db`, narrowed and native-only. "Never the database" in this ADR's title means never core's handle |
+| 6 | Freezes the 8 methods of its class (c), which includes `get_db_tables`, `get_hooks` and `get_rubric_checkers`; lists `verifiable` as first-party core; D7: no plugin-defined protocols | Decision 8 moves verification workflow to a plugin | Towards the plugin (maintainer, 2026-12-23: the workflows on meta are plugin territory) | Core keeps the `verifiable` protocol; the plugin supplies behaviour (decision 8). **The line with ADR-0047 is not settled:** ADR-0047 has Pyrite itself run the deterministic checks and apply verdicts, with verifiers as callers. Recommended reading: the deterministic check and the verdict write are core *primitives* (they are operations on the file and on meta), and the plugin is the caller that decides when to run them and what a review flow does. The inventory on #2724 is the evidence for where that line falls; the maintainer draws it |
+
+**Open question, named:** reconcile ADR-0060 with ADR-0056 (and ADR-0047)
+before any of the three is accepted. *Recommended:* ADR-0056 owns the
+protocol model, the method sort and the query algebra; ADR-0060 owns the
+handle a plugin is given, the declared verbs, the native-tables capability
+and the design test; each cites the other for the rest; and rows 1 to 6 are
+decided once, in whichever of the two the maintainer prefers.
 
 ## Alternatives considered
 
-- **Build ADR-0040 as accepted.** The `plugin_db` handle would then be part
-  of a contract others build on, and decision 7's test could not pass for
-  any plugin that used it.
-- **Deprecate plugin-owned tables now.** Rejected by the maintainer for now:
-  three bundled extensions use them, and what software-kb's tables hold has
-  not been shown to be derivable from files and meta records (#2362 suggests
-  some of it is not).
+- **Build ADR-0040 as accepted.** `ctx.db` would then be part of a contract
+  others build on, and decision 7's test could not pass for a plugin that
+  used it.
+- **Deprecate plugin-owned tables now.** Rejected by the maintainer for now.
+- **No table handle: plugins with tables keep `ctx.db`.** Then `ctx.db`
+  never leaves, and every plugin keeps a route around the scope check.
 - **Defer the plugin contract until many users is done.** The plugin handle
   and the many-users rules are the same session (ADR-0059); designing them
   apart risks two enforcement points.
@@ -145,7 +211,8 @@ a commitment of this ADR.
 
 - The five bundled extensions convert one at a time (#384), each lowering
   the extension-boundary baseline by a counted number. The three that own
-  tables declare the native capability and keep them.
+  tables declare the native capability and keep them, reached through
+  `ctx.plugin_db`.
 - `tests/test_plugin_api_snapshot.py` and the kit are created under #1529.
 - The contracts stay alpha until the design test passes.
 - Cost falls mostly on software-kb, the heaviest user of raw reads.
@@ -160,10 +227,12 @@ should be said in the docs rather than discovered.
 
 ## Questions for the maintainer
 
-1. The release that removes `ctx.db` (decision 2).
-2. Is the verification plugin bundled and on by default, so every existing
-   command keeps working with no configuration? Recommended: yes.
-3. Should writes fold into `ctx.kb`, with `ctx.kb_service` warned too?
+1. **Reconcile with ADR-0056 and ADR-0047:** rows 1 to 6 above.
+2. The release that removes `ctx.db` (decision 2).
+3. Is `ctx.plugin_db` as decision 5 describes it the right handle for the
+   tables that stay, or should those plugins be handed something else?
+4. Is the verification plugin bundled and on by default, so every existing
+   command keeps working with no configuration? Recommended: yes. This adds
+   a second in-tree plugin to ADR-0040 section 1.
+5. Should writes fold into `ctx.kb`, with `ctx.kb_service` warned too?
    Recommended: no, not in the alpha; it reopens ADR-0042 decision 12.
-4. Does this ADR wait for ADR-0056, or may the two be accepted in either
-   order?

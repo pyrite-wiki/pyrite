@@ -121,8 +121,8 @@ milestones carry the issues; this table carries the promise and the gate.
   the developer-track docs; and the issues moved from the skipped 0.26.6.
 - **0.26.6 is skipped** (maintainer, 2026-11-25): its milestone is closed and
   its issues moved to 0.27.1.
-- **0.27.2: tests you can trust and wait for** (maintainer, 2026-12-23).
-  Until the four exit criteria on #2695 hold, `dev` takes test and CI work
+- **0.27.2: tests you can trust and wait for.** Until the four exit criteria
+  on #2695 hold (maintainer, 2026-12-23), `dev` takes test and CI work
   first, and other merges stay at no more than half that rate: no known-red
   job on a `dev` push (#419, #2684, #2705); a branch's CI finishes within a
   stated number of minutes; every bug that earlier reached the merge queue or
@@ -169,13 +169,25 @@ milestones carry the issues; this table carries the promise and the gate.
 another way a broken YAML file could spell `id:` so that Pyrite missed it,
 and each fix handled that one spelling. The spellings were not the problem. A
 dozen modules each parsed entry files their own way, and fifty functions sat
-on a hand-kept list of who may. The rule held only because every caller
-remembered it. Principle 8 names this: a rule enforced call site by call site
+on a hand-kept list, inside a test, of the functions allowed to read or write
+entry text themselves. The rule held only because every caller remembered it
+and every reviewer checked the list. Principle 8 names this: a rule enforced call site by call site
 is not yet a rule. So the next stretch of Pyrite is about the core: a core
 that is small and does not fail quietly, one documented interface under the
 services, and a plugin API on top of it that keeps working when the core's
-insides change. The file format does not change. A KB is still a folder of
-Markdown.
+insides change. None of this work is meant to change the file format
+(ADR-0055); the one place that needs checking is the hash rule in Phase 3,
+and ADR-0058 asks the question. A KB is still a folder of Markdown.
+
+**Words used below.** A *fence* is a test that fails when code in one layer
+imports or reaches into another layer's insides; its *allow list* names the
+exceptions that exist today and may only shrink. A *guard row* is one line of
+such a list or of a hand-kept table of call sites (`CALL_SITES` is the table
+of functions that touch entry text). The *kit* is the set of tests a plugin
+runs on itself to show it keeps the plugin contract (ADR-0040 section 6).
+`ctx` is the context object a plugin is handed; "`ctx.db` warns" means that
+using the raw database handle on it prints a deprecation warning naming its
+replacement and the release that removes it, for one release before it goes.
 
 **The phases.** Each has an exit criterion that can be observed. Nothing in a
 later phase is dispatched before the phase it blocks on has exited, except
@@ -199,7 +211,8 @@ where "can start" says so.
   holds. `create` and `rename` go ahead past a file whose id cannot be
   determined, with a warning that names the file and points to
   `pyrite ids unreadable`; no surface answers "free" silently (#2698,
-  option B; recorded in ADR-0057).
+  option B, the maintainer's decision of 2026-12-23; ADR-0057 as amended by
+  #2710).
 - *Phase 2* is six modules behind the same class, so a fix to `orient` no
   longer conflicts with a fix to writes. Slices 1 to 5 run beside Phase 1's
   storage slices (disjoint files); slice 6 (#2045) lands before ADR-0057's
@@ -211,13 +224,21 @@ where "can start" says so.
   interface. Who is calling travels with each call as data (reach, acting
   identity, a set of verbs per KB). Pyrite keeps users, roles, grants, tiers
   and sessions; the layer beneath enforces scope from one
-  operation-to-capability table. All value hashes are `sha256:` (ADR-0055),
-  including body, block, heading and quote anchors.
-- *Phase 4* builds the plugin contract on that interface. A plugin gets a
-  narrowed session, never the database. Plugin-owned index tables stay, as a
+  operation-to-capability table. One hash algorithm, SHA-256, for every
+  value hash, including body, block, heading and quote anchors (maintainer,
+  2026-12-23). That extends ADR-0055 decision 23, which fixes only
+  `value_hash`; three sites in the code differ today, and ADR-0058 lists them
+  and the question they raise.
+- *Phase 4* builds the plugin contract on that interface. ADR-0060 overlaps
+  ADR-0056 (proposed on #2589: protocols as query capabilities) and the two
+  do not yet agree; ADR-0060 lists each conflict as a question, and they are
+  reconciled before either is accepted. A plugin gets a narrowed session,
+  never core's database handle. Plugin-owned index tables stay, as a
   capability of Pyrite's native engine only; the interface is meant to reduce
   the need for them. What is plugin territory is the workflow built on meta:
-  claim verification, checkers, staleness, ledger-heavy review flows. That
+  claim verification, checkers, staleness policy, ledger-heavy review flows.
+  (Reporting a record as stale when its hash no longer matches stays in core:
+  it is part of reading meta, ADR-0055 recorded decision 22.) That
   layer becomes the first real behaviour plugin and the API's proving case,
   and core is tuned for ordinary metadata and traditional KBs, most of which
   run no checkers. Proviso (ADR-0053) is a good candidate for an early
