@@ -8,8 +8,8 @@ later is walked because it declares the option.
 
 Three things Typer makes necessary:
 
-- It builds a new click tree on every call, so a body is planted on the Typer
-  registration (``CommandInfo.callback``), not on a click command.
+- It builds the click tree from its registrations, so a body is planted on the
+  Typer registration (``CommandInfo.callback``), not on a click command.
 - It reads the parameters from the function, so the stand-in keeps the
   original's signature (``functools.wraps``).
 - Typer 0.27 vendors click: a click class is found from Typer's own public
@@ -126,9 +126,24 @@ def _registration(app: typer.Typer, path: tuple[str, ...]):
     raise LookupError(f"no Typer registration for {' '.join(path)}")
 
 
-#: One stand-in per registration, its body swapped per block, so a cached click
-#: tree (spike/fastworlds.py) stays valid across the bodies planted on a command.
+#: One stand-in per registration: (registration, function it stands in for,
+#: stand-in, its current body). The body changes, the function does not, so the
+#: suite's cached click tree (tests/_caches.py) serves every body planted on it.
 _STAND_INS: dict[int, tuple] = {}
+
+
+def _stand_in(info):
+    known = _STAND_INS.get(id(info))
+    if known is None or known[0] is not info or known[1] is not info.callback:
+        original = info.callback
+        current: list = [None]
+
+        @functools.wraps(original)
+        def stand_in(*args, **kwargs):
+            return current[0]()
+
+        known = _STAND_INS[id(info)] = (info, original, stand_in, current)
+    return known[2], known[3]
 
 
 @contextmanager
@@ -136,23 +151,14 @@ def planted(app: typer.Typer, path: tuple[str, ...], body: Callable[[], object])
     """Replace the body of the command at ``path`` with ``body`` for the block."""
     info = _registration(app, path)
     original = info.callback
-    known = _STAND_INS.get(id(info))
-    if known is None or known[0] is not info or known[1] is not original:
-        planted_body: list[Callable[[], object] | None] = [None]
-
-        @functools.wraps(original)
-        def stand_in(*args, **kwargs):
-            return planted_body[0]()
-
-        known = _STAND_INS[id(info)] = (info, original, stand_in, planted_body)
-    _, _, stand_in, planted_body = known
-    before, planted_body[0] = planted_body[0], body
+    stand_in, current = _stand_in(info)
+    before, current[0] = current[0], body
     info.callback = stand_in
     try:
         yield
     finally:
         info.callback = original
-        planted_body[0] = before
+        current[0] = before
 
 
 _KINDS = ((bool, "boolean"), (int, "integer"), (float, "float"), (pathlib.PurePath, "path"))

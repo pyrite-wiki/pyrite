@@ -444,11 +444,18 @@ class UserOpsMixin:
         }
 
     def get_contributors(self, kb_name: str | None = None) -> list[dict[str, Any]]:
-        """Get contributors (from entry_version) with commit counts."""
+        """Get contributors (from entry_version) with commit counts.
+
+        When several versions share an author_email, author_name and
+        author_github_login are aggregated with max(), which ignores NULL on
+        SQLite and PostgreSQL. A known login therefore wins over a missing one
+        regardless of row insertion order, and every selected column is grouped
+        or aggregated.
+        """
         query = self.session.query(
-            EntryVersion.author_name,
+            func.max(EntryVersion.author_name).label("author_name"),
             EntryVersion.author_email,
-            EntryVersion.author_github_login,
+            func.max(EntryVersion.author_github_login).label("author_github_login"),
             func.count(func.distinct(EntryVersion.commit_hash)).label("commits"),
             func.max(EntryVersion.commit_date).label("last_commit"),
         )

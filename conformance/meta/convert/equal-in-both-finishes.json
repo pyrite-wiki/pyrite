@@ -1,0 +1,17 @@
+{
+  "description": "A value the file carries that the ledger already gives, equal, once the file no longer carries it (a move that stopped after its append and before its rewrite leaves this): move takes it out of the file and appends nothing, so running the move again finishes it. An unequal value in both places is still skipped as both (ledger-already-gives-both; #2571 S4).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: checked\nsources:\n  - url: https://example.org/report\n    verified: true\n---\nThe river rose.\n",
+    "declared": [
+      "review_note",
+      "sources[].verified"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"review_note\",\"shape\":\"value\",\"value\":\"checked\"}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"value_hash\":\"sha256:45c459bbfb1aff863b683ecf0eba002a8ef526895db2f14f9ce783f4778b7cbf\",\"source_ref\":\"https://example.org/report\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":true}}\n"
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - url: https://example.org/report\n---\nThe river rose.\n",
+    "records": [],
+    "skipped": [],
+    "kept": []
+  }
+}
