@@ -40,6 +40,22 @@ If accepted it amends, at the engine line only:
 
 It depends on ADR-0058 (the engine interface, proposed).
 
+## Maintainer answers (2026-12-23)
+
+The maintainer answered every question below on 2026-12-23 (recorded on #2718). The ADR stays `proposed`: per question 9 it is accepted or rejected after the security review (#586) reports, with the #2718 spike as an input.
+
+| # | Answer |
+|---|---|
+| 1 | Yes: ADR-0037 decision 3 is amended at the engine line (option B). |
+| 2 | A verb set on the interface, populated from the role ladder. |
+| 3 | The holder rule stays the task service's for now; the engine only carries `acting`. |
+| 4 | The writer's `read_only` check stays as the floor; the policy may also strip `write` early. |
+| 5 | Out of scope for this ADR; spiked separately in #2746. |
+| 6 | Plugins declare the verbs they need, shown to the operator at install; enforced by narrowing. |
+| 7 | Anonymous readers get a normal session: reach `network`, `read` on public KBs only. Private KBs, a common case, give an anonymous caller nothing: not readable, and answered the same as a KB that does not exist. |
+| 8 | Yes: grants stay database rows until ADR-0039's registry file lands; only the handle split (#2719) happens now. |
+| 9 | Run the #2718 spike, give this ADR to the security review as an input, and decide after the review reports. The ADR-0057 slices and the `KBService` split do not wait. |
+
 ## In short
 
 Pyrite decides who a caller is and what they hold: users, roles, grants,
