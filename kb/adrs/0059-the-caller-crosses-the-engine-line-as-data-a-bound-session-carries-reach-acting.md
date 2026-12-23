@@ -174,7 +174,8 @@ that opens the database or builds a service from it, during a stretch whose
 promise is fewer failures. (`tests/test_layer_boundaries.py` pins those
 places: `COMPOSITION_ROOTS` has 33 rows, counted as
 `len(COMPOSITION_ROOTS) == COMPOSITION_ROOTS_SIZE`. A row is a (function,
-rule) pair, so the 33 rows are 20 functions in 4 modules.) If no
+rule) pair, so the 33 rows are 20 scopes, 17 functions and 3 module-level
+scopes, in 4 modules.) If no
 second implementation of the interface and no less-trusted plugin is
 intended within a year, A plus a Pyrite-side scoped wrapper for plugins is
 cheaper and touches less.
@@ -214,7 +215,7 @@ the fallback.
 | 1 | Is ADR-0037 decision 3 amended at the engine line (option B)? | Yes |
 | 2 | A role ladder or a verb set on the interface? And is the starting set (`read`, `write`, `claim`, `meta-append`, `admin`) right? | A verb set, populated from the ladder |
 | 3 | Is the holder rule (only the holder of a held entry changes its assignee) the engine's or the task service's? It needs `acting`. | The task service's for now; the engine only carries `acting` (ADR-0058 question 4) |
-| 4 | Is `read_only` a property of the KB that the writer checks (today: `KBConfig.refuse_writes`, asked by each writer whoever calls), or a missing `write` verb in every caller's grants? | **Keep the writer's check as the floor.** Moving the rule into grants gives one mechanism, but it fails open: today a write to a read-only KB is refused where the bytes are written, whatever the caller holds; under grants alone, any caller value built with `write` by mistake (a policy bug, the operator's local constructor, a job given "all") writes to a KB marked read-only. The policy may also strip `write` so the refusal comes early, but the check beneath stays. One point for it inside the engine, in place of the 17 modules that ask today, is the gain worth taking |
+| 4 | Is `read_only` a property of the KB that the writer checks (today: `KBConfig.refuse_writes`, asked by each writer whoever calls), or a missing `write` verb in every caller's grants? | **Keep the writer's check as the floor.** Moving the rule into grants gives one mechanism, but it fails open: today a write to a read-only KB is refused where the bytes are written, whatever the caller holds; under grants alone, any caller value built with `write` by mistake (a policy bug, the operator's local constructor, a job given "all") writes to a KB marked read-only. The policy may also strip `write` so the refusal comes early, but the check beneath stays. One point for it inside the engine, in place of the 10 modules that call `refuse_writes()` today (9 in `pyrite/`, 1 in software-kb; counted as non-test files containing the call), is the gain worth taking |
 | 5 | If the engine is ever reached across a process boundary, does it trust the `Caller` it is handed? | Out of scope now. Record that the value is designed so it can be signed, and that today's transport is a function call |
 | 6 | Does a plugin declare the verbs it needs, shown to the operator at install? | Yes, as data on the plugin class beside `capabilities`; enforced by narrowing |
 | 7 | Does the anonymous principal get an engine session, or only a pre-rendered public read? | A session with reach `network` and `read` on the public KBs: the same path as everyone |

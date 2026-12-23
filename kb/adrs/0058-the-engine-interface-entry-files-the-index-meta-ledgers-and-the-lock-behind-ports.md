@@ -163,7 +163,12 @@ The engine never runs one. An after-hook may write only its plugin's own
 state (the social plugin's hooks write its own tables, ADR-0040 section 7),
 through the handle ADR-0060 gives it; core's own `after_save` rollup is
 replaced by derivation (ADR-0045). A failure in an after-hook does not undo
-the write and is reported, not swallowed. Issue #2717.
+the write; that is today's behaviour. Today the exception is also logged and
+swallowed (`pyrite/plugins/protocol.py`, the `get_hooks` docstring: "after_*
+hooks run after persistence; exceptions are logged and swallowed"), so the
+caller is told the write succeeded and nothing else. Whether the write's
+answer should also carry a warning naming the failed hook is a behaviour
+change this ADR does not make: it is question 8. Issue #2717.
 
 **5. A caller is on every call.** No port is reachable without an engine
 session, and a session is opened with a caller. ADR-0059 decides what the
@@ -266,3 +271,11 @@ fence (#2721).
 7. **The query form that crosses the line.** ADR-0028 (proposed) or
    ADR-0056's where-clause grammar (proposed), or both. *Recommended:*
    settle it in ADR-0056, and have this ADR say only "a value, not SQL".
+8. **Should a failed after-hook be reported to the caller?** Today it is
+   logged and swallowed. Moving after-hooks into the write service is a
+   natural moment to add a warning to the write's answer (principle 3: a
+   write reports what it did; #1531: a failure is never a success-shaped
+   answer). It would change what callers see, on every surface.
+   *Recommended:* yes, as a warning on a successful write, never as a
+   failure; decided and built as its own change, not as a side effect of
+   this ADR.

@@ -211,8 +211,8 @@ where "can start" says so.
   holds. `create` and `rename` go ahead past a file whose id cannot be
   determined, with a warning that names the file and points to
   `pyrite ids unreadable`; no surface answers "free" silently (#2698,
-  option B, the maintainer's decision of 2026-12-23; ADR-0057 as amended by
-  #2710).
+  option B, the maintainer's decision of 2026-12-23; the amendment to
+  ADR-0057 that #2710 proposes).
 - *Phase 2* is six modules behind the same class, so a fix to `orient` no
   longer conflicts with a fix to writes. Slices 1 to 5 run beside Phase 1's
   storage slices (disjoint files); slice 6 (#2045) lands before ADR-0057's
