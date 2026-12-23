@@ -47,12 +47,28 @@ def _names_in(annotation: str) -> tuple[str, ...]:
         return ()
 
 
+def _value_parts(value: Any, out: list) -> None:
+    """A setting, and what is in it when it is a container, so an edit in place is
+    seen: `context_settings` holds lists and dicts."""
+    out.append(value)
+    if isinstance(value, dict):
+        out.append(len(value))
+        for name, inner in value.items():
+            out.append(name)
+            _value_parts(inner, out)
+    elif isinstance(value, list | tuple):
+        out.append(len(value))
+        for inner in value:
+            _value_parts(inner, out)
+
+
 def _option_parts(value: Any, out: list) -> None:
     """A ``typer.Option``/``Argument`` and what it holds, so one edited in place
     is seen; any other value by its identity."""
     out.append(value)
     if isinstance(value, ParameterInfo):
-        out.extend(vars(value).values())
+        for setting in vars(value).values():
+            _value_parts(setting, out)
     for extra in getattr(value, "__metadata__", ()):  # Annotated[...]
         _option_parts(extra, out)
 
@@ -80,9 +96,7 @@ def _function_parts(function: Any, out: list) -> None:
 def _registration_parts(info: Any, out: list) -> None:
     out.append(info)
     for value in vars(info).values():
-        out.append(value)
-        if isinstance(value, dict):  # context_settings, edited in place
-            out.extend(value.values())
+        _value_parts(value, out)
     _function_parts(info.callback, out)
 
 
@@ -173,7 +187,9 @@ def _schema_parts() -> tuple[tuple, list]:
     for migration in migrations.MIGRATIONS:
         objects += [migration, *vars(migration).values()]
     for table in models.Base.metadata.tables.values():
-        objects += [table, *table.columns, *table.indexes]
+        objects += [table, *table.columns]
+        for loose in (table.indexes, table.constraints):  # sets
+            objects += sorted(loose, key=id)
         for c in table.columns:  # edited in place, a column is the same object
             objects += [c.type, c.nullable, c.primary_key, c.unique, c.server_default]
     return (repr(get_registry().get_all_db_tables()),), objects
