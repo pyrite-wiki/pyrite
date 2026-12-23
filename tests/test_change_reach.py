@@ -196,3 +196,10 @@ def test_an_ample_budget_runs_everything_the_change_reaches():
     groups = {"f": {"a.py::t", "b.py::t"}, "g": {"b.py::t"}}
     seconds = {"a.py::t": 1.0, "b.py::t": 1.0}
     assert change_reach.choose(groups, seconds, {}, budget=60) == ["b.py::t", "a.py::t"]
+
+
+def test_every_test_runs_once_before_any_runs_with_a_second_parameter():
+    """A test with 260 cases took a whole budget from the tests beside it."""
+    seconds = {f"a.py::many[{i}]": 1.0 for i in range(9)} | {"b.py::one": 1.0, "a.py::other": 1.0}
+    chosen = change_reach.choose({"f": set(seconds)}, seconds, {"a.py": 5}, budget=4.0)
+    assert set(chosen) == {"a.py::many[0]", "a.py::other", "b.py::one", "a.py::many[1]"}

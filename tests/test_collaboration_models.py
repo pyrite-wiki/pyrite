@@ -305,6 +305,41 @@ class TestEntryVersionModel:
         assert contributors[0]["author_name"] == "Alice"
         assert contributors[0]["commits"] == 2
 
+    def test_get_contributors_prefers_known_login_in_both_orders(self):
+        """get_contributors is deterministic when one row has a login and one does not."""
+        for logins in (("alice", None), (None, "alice")):
+            with tempfile.TemporaryDirectory() as case_dir:
+                case_db = PyriteDB(Path(case_dir) / "test.db")
+                try:
+                    case_db.register_kb("test-kb", KBType.RESEARCH, "/tmp/test")
+                    case_db.upsert_entry(
+                        {
+                            "id": "entry-1",
+                            "kb_name": "test-kb",
+                            "entry_type": "actor",
+                            "title": "Test",
+                            "body": "",
+                        }
+                    )
+                    for i, login in enumerate(logins):
+                        case_db.upsert_entry_version(
+                            entry_id="entry-1",
+                            kb_name="test-kb",
+                            commit_hash=f"{'a' * 39}{i}",
+                            author_name="Alice",
+                            author_email="alice@example.com",
+                            author_github_login=login,
+                            commit_date=f"2025-01-{20 + i:02d}T10:00:00",
+                            message=f"Commit {i}",
+                        )
+                    contributors = case_db.get_contributors("test-kb")
+                finally:
+                    case_db.close()
+
+            assert len(contributors) == 1
+            assert contributors[0]["author_github_login"] == "alice"
+            assert contributors[0]["commits"] == 2
+
 
 class TestEntryAttribution:
     """Tests for created_by/modified_by on Entry."""

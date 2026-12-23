@@ -241,9 +241,10 @@ def choose(
     """The tests to run within ``budget`` seconds of test time, likeliest failure first.
 
     First one test for each group, so no changed function goes untested whatever
-    the budget; then the rest, until the budget is spent. Within each, the order
-    is failures caught per second (``failures``: test file -> count), then how
-    many of the groups a test reaches per second.
+    the budget; then the rest, until the budget is spent. A test's second case
+    waits until every test has had a first: cases of one test mostly fail together.
+    Within that, the order is failures caught per second (``failures``: test file ->
+    count), then how many of the groups a test reaches per second.
     """
     hits = Counter(test for tests in groups.values() for test in tests)
 
@@ -252,7 +253,13 @@ def choose(
         caught = failures.get(test.partition("::")[0], 0)
         return (-caught / cost, -hits[test] / cost, test)
 
-    ordered = sorted(hits, key=rank)
+    cases: Counter[str] = Counter()  # of each test, how many came before
+    turn = {}
+    for test in sorted(hits, key=rank):
+        name = test.partition("[")[0]
+        turn[test] = cases[name]
+        cases[name] += 1
+    ordered = sorted(turn, key=turn.__getitem__)  # stable: by rank within a turn
     place = {test: i for i, test in enumerate(ordered)}
     chosen: set[str] = set()
     for _, tests in sorted(groups.items(), key=lambda item: (len(item[1]), item[0])):
