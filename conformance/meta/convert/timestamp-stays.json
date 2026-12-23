@@ -1,0 +1,20 @@
+{
+  "description": "created_at and updated_at stay in the file where present, even when declared; nothing is recorded and they are listed as kept, not skipped (ADR-0055 recorded decision 14; #2571).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\ncreated_at: 2026-01-02T03:04:05Z\nupdated_at: 2026-01-03T03:04:05Z\n---\nThe river rose.\n",
+    "declared": [
+      "created_at",
+      "updated_at"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\ncreated_at: 2026-01-02T03:04:05Z\nupdated_at: 2026-01-03T03:04:05Z\n---\nThe river rose.\n",
+    "records": [],
+    "skipped": [],
+    "kept": [
+      "created_at",
+      "updated_at"
+    ]
+  }
+}
