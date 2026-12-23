@@ -145,7 +145,8 @@ anything runs.
 **5. Live ids come from the boundary, not from the caller.**
 `live_ids(scan)` returns `LiveIds(ids, undetermined: list[path])`. A check
 over live ids (`sharing_ids`, the case-twin refusal in `meta_append`) takes
-a `LiveIds` and refuses while `undetermined` is not empty. A caller may skip
+a `LiveIds` and refuses while `undetermined` is not empty, except that
+`create` and `rename` go ahead with a warning, as decision 3 says. A caller may skip
 an `Unreadable` in its own work, as `kb meta move` does by the maintainer's
 ruling of 2026-12-22. It cannot drop that file from the set.
 
@@ -230,13 +231,13 @@ ADR-0055 §3.2 (ledgers and case twins), and the layer ratchet of ADR-0037
 ## The questions decided
 
 **What `create` and `rename` do while an id is undetermined:** go ahead and
-warn, naming the file (#2698 option B, maintainer, 2026-12-23; decision 3).
+warn, naming the file (#2698 option B, maintainer, 2026-12-23). Decisions 3
+and 5 carry it.
 Refusing would let one broken file block the most common write in the whole
 KB; going ahead silently would hide the gap.
 
-
-Can frontmatter that does not parse ever prove an id? **No: option (a),
-decided by the maintainer on 2026-12-22.** Markdown and collections follow one
+**Whether frontmatter that does not parse can ever prove an id:** no,
+option (a), decided by the maintainer on 2026-12-22. Markdown and collections follow one
 rule. A single broken entry file blocks `kb meta move` across the KB until
 someone fixes it, and the report names the file.
 
