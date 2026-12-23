@@ -185,13 +185,13 @@ Run the command that proves the claim, read its output, then claim. "Should
 work" is not evidence.
 
 **CI is the verification gate** for the full suite. Locally, run the tests of
-the files you changed and let `scripts/test-affected --run` (and the pre-push
-hook) run the bounded set — core, pins (guards + ratchet tests), and changed
-test files — printing how many import-affected tests are left to CI; then push
+the files you changed and `scripts/test-affected --run`: the tests your change
+reaches, one line on what is left to CI, and a line when to widen. The pre-push
+hook adds core and pins (guards + ratchet tests), as `--pins` does; then push
 to your draft PR and read its CI. For wide public-surface, storage, or
 cross-cutting changes (where a renamed flag or interface edit can trip tests
-across many files outside the bounded set), run `scripts/test-affected --run`
-plus the pins layer before pushing — the draft PR's CI and the merge queue run
+across many files outside the bounded set), run `scripts/test-affected --run --pins`
+before pushing — the draft PR's CI and the merge queue run
 the full suite (or opt in locally with `--affected` or `--full` /
 `PYRITE_PUSH_FULL=1`; how the hooks, the heavy-run lock and a verified commit
 work: CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tests)).

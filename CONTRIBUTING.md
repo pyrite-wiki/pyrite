@@ -268,8 +268,7 @@ wrong.
 | **Medium** (default) | one machine, the real wiring: SQLite, temp dirs, `TestClient`, the CLI via Typer, MCP dispatch, git in temp repos, subprocesses | new behaviour, fixes, guards | editing, pre-push, PR CI |
 | Large | several processes or a browser | the release gate, standing in for the production monitoring a hosted service would have: live server + MCP smoke, the tutorial, Playwright, install from the tag, upgrade on a real KB | matching PRs (advisory `smoke`), `dev` after merge, manual, release |
 
-`scripts/test-affected` runs a bounded set by default (core, pins, and changed
-tests; `--affected` selects by import reach), not by size.
+`scripts/test-affected` selects by what your change reaches, not by size.
 Tests carry no size marker yet. File-operation, path, and case-sensitivity
 tests carry `@pytest.mark.filesystem` and run on `macos-latest` in CI's
 advisory `macos` job on pushes to `dev` (`#2073`). macOS is a supported user
@@ -404,16 +403,43 @@ holder ends. Anything else heavy goes through the same lock with
 .venv/bin/pytest extensions/software-kb -n 2                        # one extension
 .venv/bin/pytest tests/ extensions/ -m core -n 2                    # the core smoke set
 .venv/bin/pytest -m "not slow and not e2e and not experimental and pins" -n 2  # the pins layer (guards, ratchets, goldens, source-reading contracts)
-scripts/test-affected --list          # bounded local selection (core + pins + changed tests)
-scripts/test-affected --explain       # ... and why each test was chosen
-scripts/test-affected --run           # run it: core + pins + changed tests, -n 2 (-n N or -n auto)
-scripts/test-affected --run --affected  # opt-in: every import-affected test file too
+scripts/test-affected --run           # the tests your change reaches, likeliest failure first, -n 2 (-n N or -n auto)
+scripts/test-affected --run --pins    # ... plus core and pins: what the pre-push hook runs
+scripts/test-affected --run --wide    # ... plus every wide-tier file the change can affect
+scripts/test-affected --run --affected  # every import-affected test file, core and pins
+scripts/test-affected --list          # what a run would hold; --explain says why
 ```
+
+**One command for the right subset** (#2695). `--run` reads which functions you
+changed and runs the tests that CI recorded running them (the coverage map), plus
+the test files you changed. It spends about 60 s of test time (`--seconds N`): one
+test for every changed function first, then the tests that name what you changed,
+then the quickest and narrowest, more so in files that have caught failures in CI.
+**A green run is not proof**: a change that thousands of tests reach can break one
+that did not fit, and only CI runs them all. It prints one line with what it ran
+and what it left to CI, and a second line when you should widen:
+
+| What changed | Why the map is not enough | Run |
+|---|---|---|
+| anything outside a function body: a constant, a class attribute, a decorator, a default value, a removed import, the order of definitions, a new name the code already used | it acts at import, which belongs to no test | `--pins --affected`, or push and let the draft PR's CI answer |
+| a function no recorded test runs | nothing covers it, or only a slow, end-to-end or experimental test, which the map leaves out | write its test first, or run the one you know of |
+| a new module or data file that no test imports or names | something finds it at run time (a migration, a template) | `--pins --affected` |
+| `conftest.py`, `pyproject.toml`, `tests/**/fixtures/` | every test depends on it | the reduced set below runs by itself; `--full` for the rest |
+| the map's own code | its answer cannot be trusted | `--pins --affected` |
+
+CI records the map on each push to `dev` and keeps it as the `coverage-map`
+artifact. The script fetches it with `gh` at most every 6 hours into the clone's
+git directory, which all worktrees share. With no map (no `gh`, offline), or one
+more than 100 commits from your base, it says so and runs core + pins + changed
+tests instead; `--no-map` asks for that. How the map is recorded and what it cannot
+know: the docstring of `scripts/coverage_map.py`. Which tests catch failures, and
+which slow ones never have: `scripts/ci_failure_history.py fetch`, then `table` or
+`slow`.
 
 `test-affected` diffs your working tree, uncommitted and untracked files
 included, against the merge base with `--base` (default `origin/dev`;
-`--committed` ignores uncommitted work). By default (#2112, #2113) it runs a
-bounded set: the `core` set, the `pins` layer (`tests/pins_surface.py`: guards,
+`--committed` ignores uncommitted work). Without a map, and under the pre-push
+hook in addition to what the map chooses, it runs a bounded set (#2112, #2113): the `core` set, the `pins` layer (`tests/pins_surface.py`: guards,
 ratchet tables, goldens, and source-reading structural contracts), and the test
 files your branch changed (plus direct importers of a small changed test
 helper), printing one line naming how many import-affected tests it left to CI
@@ -865,7 +891,7 @@ Whether to remove a public option at all is the maintainer's decision. An issue 
 |---|---|---|
 | commit | ruff, formatting, file hygiene, import-cycle check, KB schema validation | seconds |
 | commit-msg | a `fix:` commit must touch `tests/` | — |
-| pre-push | `scripts/test-affected --run`: core + pins + changed tests (#2112; tooling tests for workflow/hook edits) on `PYRITE_PUSH_WORKERS` (default 4) workers, only when the push touches code, tests, scripts or test config (a docs- or KB-only push skips it); prints how many import-affected tests are left to CI (`--affected` runs them locally); skipped when the pushed tree already passed here or the pushed tip is verified by CI; `PYRITE_PUSH_FULL=1` runs the full suite | Bounded (~1–2 min) |
+| pre-push | `scripts/test-affected --run`: core + pins + changed tests (#2112) + the tests the coverage map says the push reaches (#2695; tooling tests for workflow/hook edits) on `PYRITE_PUSH_WORKERS` (default 4) workers, only when the push touches code, tests, scripts or test config (a docs- or KB-only push skips it); prints how many import-affected tests are left to CI (`--affected` runs them locally); skipped when the pushed tree already passed here or the pushed tip is verified by CI; `PYRITE_PUSH_FULL=1` runs the full suite | Bounded (~1–2 min) |
 
 If `pre-commit install` refuses with "Cowardly refusing to install hooks with
 `core.hooksPath` set", run `git config --unset-all core.hooksPath` first; some
