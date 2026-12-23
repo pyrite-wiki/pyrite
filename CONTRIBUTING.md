@@ -271,10 +271,11 @@ wrong.
 `scripts/test-affected` runs a bounded set by default (core, pins, and changed
 tests; `--affected` selects by import reach), not by size.
 Tests carry no size marker yet. File-operation, path, and case-sensitivity
-tests carry `@pytest.mark.filesystem` and run on `macos-latest` in CI's
-advisory `macos` job on pushes to `dev` (`#2073`). macOS is a supported user
+tests carry `@pytest.mark.filesystem` and run on `macos-latest` in the
+nightly `macos-nightly.yml` workflow (daily, and on manual dispatch; not part of
+`ci.yml` or its `gate`; `#2073`). macOS is a supported user
 platform: a test that fails only on macOS, in a local run on a branch or in
-that job after a merge, is a finding on the PR that introduced the code under
+that workflow after a merge, is a finding on the PR that introduced the code under
 test, never platform noise to push around.
 
 **User-KB compatibility fixtures (`tests/fixtures/user-kbs/`)**

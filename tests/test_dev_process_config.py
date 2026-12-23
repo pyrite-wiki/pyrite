@@ -1993,33 +1993,42 @@ class TestMacOSFilesystemLayer:
     """Case-insensitive filesystem CI layer (#2073, item 1).
 
     Ubuntu CI runs on a case-sensitive volume, so real-filesystem tests in
-    tests/test_folder_case_preservation.py skip there. An advisory macos job
-    runs them plus tests/test_writes_land_where_the_walk_lists.py and the
-    `filesystem`-marked suite on macos-latest on pushes to dev, failing if any
-    test skips for "case-sensitive".
+    tests/test_folder_case_preservation.py skip there. A macos job in its own
+    nightly workflow (macos-nightly.yml, not ci.yml) runs them plus
+    tests/test_writes_land_where_the_walk_lists.py and the `filesystem`-marked
+    suite on macos-latest, failing if any test skips for "case-sensitive". It
+    left ci.yml because a cancelled advisory job made a whole dev run read red.
     """
+
+    @pytest.fixture
+    def nightly(self) -> dict:
+        return _workflow("macos-nightly.yml")
 
     def test_filesystem_marker_is_declared(self, pyproject):
         markers = pyproject["tool"]["pytest"]["ini_options"]["markers"]
         assert any(m.startswith("filesystem:") for m in markers), markers
 
-    def test_macos_job_runs_on_macos_latest_one_interpreter(self, ci):
-        job = ci["jobs"]["macos"]
+    def test_macos_job_runs_on_macos_latest_one_interpreter(self, nightly):
+        job = nightly["jobs"]["macos"]
         assert job["runs-on"] == "macos-latest", job
         assert "strategy" not in job, "macos job should run one interpreter, not a matrix"
 
-    def test_macos_job_is_gated_on_dev_or_dispatch(self, ci):
-        cond = str(ci["jobs"]["macos"]["if"])
-        assert "refs/heads/dev" in cond, cond
-        assert "workflow_dispatch" in cond, cond
-        assert "pull_request" not in cond, "macos job runs on push to dev / dispatch only"
+    def test_macos_workflow_triggers_on_schedule_and_dispatch_only(self, nightly):
+        # PyYAML reads the bare key `on` as True.
+        triggers = nightly.get("on", nightly.get(True))
+        assert set(triggers) == {"schedule", "workflow_dispatch"}, triggers
 
-    def test_macos_job_is_advisory_and_not_in_gate(self, ci):
+    def test_macos_job_is_not_advisory_in_the_nightly(self, nightly):
+        job = nightly["jobs"]["macos"]
+        assert "continue-on-error" not in job, "a nightly failure should read red"
+        assert "if" not in job
+
+    def test_macos_job_is_not_in_ci_and_not_in_gate(self, ci):
+        assert "macos" not in ci["jobs"]
         assert "macos" not in ci["jobs"]["gate"]["needs"]
-        assert ci["jobs"]["macos"].get("continue-on-error") is True
 
-    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, ci):
-        steps = ci["jobs"]["macos"]["steps"]
+    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, nightly):
+        steps = nightly["jobs"]["macos"]["steps"]
         runs = "\n".join(str(s.get("run", "")) for s in steps)
         assert "tests/test_folder_case_preservation.py" in runs, runs
         assert "tests/test_writes_land_where_the_walk_lists.py" in runs, runs
