@@ -362,8 +362,9 @@ def test_text_output_of_a_clean_kb_says_so(world):
     assert f"Pyrite can load every entry file in '{KB}'." in result.stdout
 
 
-def test_a_kb_that_does_not_resolve_is_an_error_not_an_empty_list(world):
-    result = world.cli("ids", "unreadable", "-k", "no-such-kb")
+@pytest.mark.parametrize("name", ["no-such-kb", "", "  "])
+def test_a_kb_that_does_not_resolve_is_an_error_not_an_empty_list(world, name):
+    result = world.cli("ids", "unreadable", "-k", name)
     data = json.loads(result.stdout)
     assert result.exit_code == 1
     assert data["error_code"] == "KB_NOT_FOUND"

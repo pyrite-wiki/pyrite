@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
-from ..exceptions import KBReadOnlyError, PyriteError, ValidationError
+from ..exceptions import KBNotFoundError, KBReadOnlyError, PyriteError, ValidationError
 from ..utils.errors import cli_error, cli_error_from
 from .context import cli_context
 from .outcome import Outcome
@@ -158,7 +158,12 @@ def ids_unreadable(
     """
     from ..services import id_pin_service
 
-    rows = id_pin_service.unreadable(id_pin_service.find_kb_without_writes(kb_name))
+    kb_config = id_pin_service.find_kb_without_writes(kb_name)
+    if kb_config is None:  # a blank name
+        raise KBNotFoundError(
+            f"KB '{kb_name}' not found", suggestion="Run `pyrite kb list` for the KB names"
+        )
+    rows = id_pin_service.unreadable(kb_config)
     data = {"kb": kb_name, "unreadable": rows, "count": len(rows)}
     # A check exits 1 when it finds something (ADR-0046, "Check commands"), and
     # `nothing` is the kind whose exit is 1, as for `links check`.
