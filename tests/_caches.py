@@ -187,7 +187,9 @@ def _schema_parts() -> tuple[tuple, list]:
     for migration in migrations.MIGRATIONS:
         objects += [migration, *vars(migration).values()]
     for table in models.Base.metadata.tables.values():
-        objects += [table, *table.columns, *table.indexes]
+        objects += [table, *table.columns]
+        for loose in (table.indexes, table.constraints):  # sets
+            objects += sorted(loose, key=id)
         for c in table.columns:  # edited in place, a column is the same object
             objects += [c.type, c.nullable, c.primary_key, c.unique, c.server_default]
     return (repr(get_registry().get_all_db_tables()),), objects

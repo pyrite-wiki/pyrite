@@ -12,6 +12,7 @@ import os
 import sqlite3
 import stat
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -163,6 +164,105 @@ def test_a_column_edited_in_place_gives_a_fresh_template(tmp_path, monkeypatch):
     monkeypatch.setattr(column, "nullable", not column.nullable)
     _caches.place_empty_index(during)
     assert _schema(before) != _schema(during)
+
+
+def _key():
+    values, objects = _caches._schema_parts()
+    return (*values, *map(id, objects)), objects  # held, so that no id is reused
+
+
+@pytest.mark.parametrize(
+    "attribute", ["type", "nullable", "primary_key", "unique", "server_default"]
+)
+def test_the_key_holds_what_a_column_says(attribute, monkeypatch):
+    from pyrite.storage import models
+
+    before = _key()
+    column = models.Base.metadata.tables["entry"].columns["title"]
+    monkeypatch.setattr(column, attribute, object())
+    assert _key()[0] != before[0]
+
+
+@pytest.mark.parametrize("swapped", ["table", "column"])
+def test_the_key_tells_a_table_or_column_from_its_lookalike(swapped, monkeypatch):
+    from pyrite.storage import models
+
+    kind = object()
+
+    def column():
+        same = {"nullable": True, "primary_key": False, "unique": None, "server_default": None}
+        return SimpleNamespace(type=kind, **same)
+
+    def table(*columns):
+        return SimpleNamespace(columns=columns, indexes=(), constraints=())
+
+    first = column()
+    one = table(first)
+    other = table(first if swapped == "table" else column())
+    if swapped == "column":  # the same table, its column replaced
+        other, one.columns, columns = one, (first,), other.columns
+    monkeypatch.setattr(models.Base, "metadata", SimpleNamespace(tables={"t": one}))
+    before = _key()
+    models.Base.metadata.tables["t"] = other
+    if swapped == "column":
+        other.columns = columns
+    assert _key()[0] != before[0]
+
+
+@pytest.mark.parametrize("what", ["table", "column", "index", "constraint"])
+def test_the_key_holds_every_part_of_every_table(what):
+    import sqlalchemy as sa
+
+    from pyrite.storage.models import Base
+
+    before = _key()
+    metadata = Base.metadata
+    entry = metadata.tables["entry"]
+    if what == "table":
+        added = sa.Table("planted", metadata)
+        undo = lambda: metadata.remove(added)  # noqa: E731
+    elif what == "column":
+        # A column like the one it replaces: only its identity differs.
+        spare = sa.Table("spare", sa.MetaData(), sa.Column("x", entry.c.title.type))
+        added = spare.c.x
+        entry._columns.add(added)
+        undo = lambda: entry._columns.remove(added)  # noqa: E731
+    else:
+        holder = entry.indexes if what == "index" else entry.constraints
+        added = object()
+        holder.add(added)
+        undo = lambda: holder.remove(added)  # noqa: E731
+    try:
+        assert _key()[0] != before[0]
+    finally:
+        undo()
+    assert _key()[0] == before[0]
+
+
+@pytest.mark.parametrize(
+    "module", "connection database migrations models schema_repair virtual_tables".split()
+)
+def test_the_key_holds_every_name_of_the_modules_that_build_a_schema(module, monkeypatch):
+    before = _key()
+    monkeypatch.setattr(f"pyrite.storage.{module}.planted", object(), raising=False)
+    assert _key()[0] != before[0]
+
+
+@pytest.mark.parametrize(
+    "owner",
+    ["database.PyriteDB", "connection.ConnectionMixin", "migrations.MigrationManager"],
+)
+def test_the_key_holds_every_method_that_builds_a_schema(owner, monkeypatch):
+    before = _key()
+    monkeypatch.setattr(f"pyrite.storage.{owner}.planted", object(), raising=False)
+    assert _key()[0] != before[0]
+
+
+def test_the_key_holds_how_sqlite_vec_loads(monkeypatch):
+    sqlite_vec = pytest.importorskip("sqlite_vec")
+    before = _key()
+    monkeypatch.setattr(sqlite_vec, "load", object())
+    assert _key()[0] != before[0]
 
 
 #: What SQLite keeps per connection and a schema step could leave changed.
