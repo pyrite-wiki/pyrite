@@ -81,7 +81,10 @@ def _small_app():
 
     wrapped.__annotations__["name"] = PLAIN_ANNOTATED
 
-    @app.command("wrapper")
+    @app.command(
+        "wrapper",
+        context_settings={"allow_extra_args": True, "help_option_names": ["--help"]},
+    )
     @functools.wraps(wrapped)
     def wrapper(*args, **kwargs):
         return wrapped(*args, **kwargs)
@@ -155,6 +158,32 @@ def _edit_context_settings_in_place(app, sub):
     app.registered_commands[0].context_settings["ignore_unknown_options"] = True
 
 
+def _rename_a_context_setting(app, sub):
+    """In place, with the same value at the same position."""
+    settings = app.registered_commands[3].context_settings
+    renamed = {
+        "ignore_unknown_options" if k == "allow_extra_args" else k: settings[k] for k in settings
+    }
+    settings.clear()
+    settings.update(renamed)
+
+
+def _append_to_a_context_setting(app, sub):
+    app.registered_commands[3].context_settings["help_option_names"].append("-h")
+
+
+def _replace_in_a_context_setting(app, sub):
+    app.registered_commands[3].context_settings["help_option_names"][0] = "--assist"
+
+
+def _edit_group(attribute, value):
+    def edit(app, sub):
+        setattr(app.registered_groups[0], attribute, value)
+
+    edit.__name__ = f"edit_group_{attribute}"
+    return edit
+
+
 def _edit_app_info(app, sub):
     app.info.help = "Another help"
 
@@ -221,6 +250,12 @@ CHANGES = [
     _edit("cls", type("Other", (typer.core.TyperCommand,), {})),
     _edit("deprecated", True),
     _edit_context_settings_in_place,
+    _rename_a_context_setting,
+    _append_to_a_context_setting,
+    _replace_in_a_context_setting,
+    _edit_group("name", "other"),
+    _edit_group("help", "Another help"),
+    _edit_group("hidden", True),
     _edit_app_info,
     _edit_app_setting,
     _edit_docstring,
