@@ -108,7 +108,12 @@ PARSER_USES: dict[str, set[tuple[str, str]]] = {
     },
     "_parse_lines": {
         (GIT_SERVICE, "GitService.get_changed_files"),
-        (GIT_SERVICE, "GitService.commit"),
+        # The in-progress markers' paths (rev-parse --git-path), moved out of
+        # commit so a caller can ask before it writes (#2571).
+        (GIT_SERVICE, "GitService._operation_in_progress"),
+        # check-ignore's names, compared with the names asked about, never
+        # shown (#2571).
+        (GIT_SERVICE, "GitService.ignored_paths"),
         (GIT_SERVICE, "GitService.list_remotes"),
     },
     "_parse_one_line": {

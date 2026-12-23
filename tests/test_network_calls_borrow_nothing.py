@@ -1199,6 +1199,9 @@ UNREACHED = {
     "git merge": _WORKTREE,
     "git checkout": _WORKTREE,
     "git reset": _WORKTREE,
+    "git check-ignore": "run only by pyrite kb meta move and inline (#2571), a local CLI "
+    "command no REST route or MCP tool calls; it reads the repository's ignore rules and "
+    "reaches no remote",
     "the linked folder, in answers": "the KB's file walk lists a symlinked folder and "
     "does not enter it, logging nothing, so no answer path reads through it; its commit "
     "is floored by HISTORY_FLOOR (history:outside-path)",

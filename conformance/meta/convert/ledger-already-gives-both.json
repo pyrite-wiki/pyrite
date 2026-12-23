@@ -1,0 +1,21 @@
+{
+  "description": "A value the ledger already gives and the file also carries is in both places (ADR-0055 3a.6, one home per value): move leaves it in the file, appends nothing for it and reports it skipped as both, rather than choose between them (#2571).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: in the file\n---\nThe river rose.\n",
+    "declared": [
+      "review_note"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"review_note\",\"shape\":\"value\",\"value\":\"from the ledger\"}}\n"
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreview_note: in the file\n---\nThe river rose.\n",
+    "records": [],
+    "skipped": [
+      {
+        "field": "review_note",
+        "reason": "both"
+      }
+    ],
+    "kept": []
+  }
+}
