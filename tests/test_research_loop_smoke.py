@@ -187,7 +187,7 @@ def test_stub_loop_stops_at_tick_cap_never_works_a_ticket_twice_and_opens_follow
         ):
             follow_ups.append(meta)
 
-    assert len(done_tasks) == 6
+    assert len(done_tasks) == 6, (done_tasks, records, result.stdout, result.stderr)
     assert follow_ups, "expected stub workers to open follow-up tickets"
     for follow in follow_ups:
         assert follow["status"] == "open"
@@ -321,6 +321,42 @@ def test_stub_forks_one_fresh_process_per_pyrite_command_without_reimporting():
     assert seen["codes"] == [0, 0], seen
     assert all(seen["stdout"]), seen
     assert seen["forks"] == 2, seen
+
+
+def _load_stub():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("research_loop_stub", STUB)
+    stub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stub)
+    return stub
+
+
+def test_stub_worker_fails_its_verify_only_on_an_issue_for_its_own_ids():
+    """Step 6 of the worker skill: `qa validate` "must show no issue for your
+    ids". With two workers in one KB, the other one's write in flight shows as
+    a KB-wide `index_out_of_date` (no entry id), and that is not this worker's
+    to fail on (#2729). An issue on one of its own ids, or output that is not
+    the JSON report, still fails it."""
+    stub = _load_stub()
+    mine = {"source-for-t", "finding-for-t"}
+    kb_wide = json.dumps(
+        {
+            "issues": [
+                {"entry_id": "", "kb_name": "k", "rule": "index_out_of_date", "severity": "error"}
+            ],
+            "count": 1,
+        }
+    )
+    others = json.dumps(
+        {"issues": [{"entry_id": "finding-for-other", "rule": "x", "severity": "error"}]}
+    )
+    own = json.dumps({"issues": [{"entry_id": "finding-for-t", "rule": "x", "severity": "error"}]})
+    assert stub.qa_blocks_worker(kb_wide, mine) is False
+    assert stub.qa_blocks_worker(others, mine) is False
+    assert stub.qa_blocks_worker(own, mine) is True
+    assert stub.qa_blocks_worker("Traceback (most recent call last):", mine) is True
+    assert stub.qa_blocks_worker(json.dumps({"error": "boom"}), mine) is True
 
 
 # --- loop.sh stop-file permission rule fix ----------------------------------
