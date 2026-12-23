@@ -642,14 +642,15 @@ class TestCIInstallsCpuOnlyTorch:
         # Counted by hand (2026-12-18): ci.yml has 10 --system jobs, e2e's .venv and
         # hugo-oracle's "$constraints" = 12; ratchet-tighten.yml's `tighten` and
         # state-machines-weekly.yml's `machine` = 14; coverage-map.yml's `record`
-        # (2026-12-22, #2695) = 15.
+        # (2026-12-22, #2695) = 15; nightly.yml's `slow` = 16.
         # macos is not Linux; unlocked.yml is exempt on purpose.
         ci_jobs = {j.split(":", 1)[1] for j in self.JOBS if j.startswith("ci.yml:")}
         assert {"pins", "test", "collect", "verify-red", "e2e", "hugo-oracle"} <= ci_jobs
         assert "ratchet-tighten.yml:tighten" in self.JOBS, self.JOBS
         assert "state-machines-weekly.yml:machine" in self.JOBS, self.JOBS
         assert "coverage-map.yml:record" in self.JOBS, self.JOBS
-        assert len(ci_jobs) == 12 and len(self.JOBS) == 15, self.JOBS
+        assert "nightly.yml:slow" in self.JOBS, self.JOBS
+        assert len(ci_jobs) == 12 and len(self.JOBS) == 16, self.JOBS
         assert "ci.yml:macos" not in self.JOBS
         assert not any(j.startswith("unlocked.yml:") for j in self.JOBS)
         # hugo-oracle and the weekly machine install without a uv cache, so they
@@ -2038,6 +2039,115 @@ class TestMacOSFilesystemLayer:
         assert "case-sensitive" in runs, runs
         envs = {k for s in steps for k in (s.get("env") or {})}
         assert "PYRITE_REQUIRE_CASE_INSENSITIVE" in envs, envs
+
+
+class TestNightlyFullRun:
+    """One nightly run of every tier with one report issue (#2732)."""
+
+    @pytest.fixture
+    def nightly(self) -> dict:
+        return _workflow("nightly.yml")
+
+    @pytest.fixture
+    def text(self) -> str:
+        return (REPO / ".github" / "workflows" / "nightly.yml").read_text()
+
+    def test_triggers_are_schedule_and_dispatch_only(self, nightly):
+        # PyYAML reads the bare key `on` as True.
+        triggers = nightly.get("on", nightly.get(True))
+        assert set(triggers) == {"schedule", "workflow_dispatch"}, triggers
+        assert len(triggers["schedule"]) == 1
+
+    def test_it_dispatches_ci_on_dev_and_runs_the_slow_tests(self, nightly, text):
+        assert "gh workflow run ci.yml" in text and "--ref dev" in text
+        runs = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["slow"]["steps"])
+        assert "pytest -m slow" in runs, runs
+
+    def test_one_report_issue_matched_by_exact_title(self, text):
+        code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        assert code.count("Nightly full run failed") == 2  # the match and the title
+        assert 'startswith("Nightly full run failed")' not in text
+        assert r"^Nightly full run failed \\d{4}-\\d{2}-\\d{2}$" in text
+        assert "gh issue create" in text and "--label ci" in text
+        assert "gh issue close" in text
+        assert "gh search" not in text and "issues?q=" not in text
+
+    def test_report_runs_after_both_jobs_whatever_they_did(self, nightly):
+        report = nightly["jobs"]["report"]
+        assert set(report["needs"]) == {"full-ci", "slow"}, report["needs"]
+        assert report["if"].strip() == "always()", report["if"]
+
+    @staticmethod
+    def _dispatch_script(nightly) -> str:
+        steps = nightly["jobs"]["full-ci"]["steps"]
+        return "\n".join(str(s.get("run", "")) for s in steps)
+
+    def test_dispatch_waits_for_in_flight_runs_of_the_same_sha(self, nightly):
+        # ci.yml's group on protected dev is ref+SHA with cancel-in-progress, so a
+        # dispatch while the push run for that SHA is going would cancel it.
+        script = self._dispatch_script(nightly)
+        wait = script.index("head_sha")
+        assert wait < script.index("gh workflow run ci.yml"), "wait before dispatch"
+        before = script[: script.index("gh workflow run ci.yml")]
+        assert 'status!="completed"' in before, before
+        assert "sleep" in before
+        assert "gh run cancel" not in script and "/cancel" not in script
+
+    def test_dispatched_run_is_identified_by_sha_actor_and_newness(self, nightly):
+        script = self._dispatch_script(nightly)
+        after = script[script.index("gh workflow run ci.yml") :]
+        assert ".head_sha==$sha" in script
+        assert 'triggering_actor.login=="github-actions[bot]"' in script
+        assert '.event=="workflow_dispatch"' in script
+        assert "$mine" in after  # the lookup after the dispatch uses that identity
+        assert (
+            "created_at" in after and "known" in after
+        )  # newer than the dispatch, not seen before
+        assert "per_page=1 " not in after and "workflow_runs[0]" not in after
+
+    def test_verdict_is_read_only_from_a_completed_run(self, nightly):
+        script = self._dispatch_script(nightly)
+        assert "gh run watch" not in script  # a transient error there read as red
+        # The wait loop takes the conclusion only under the completed-status check...
+        assert re.search(
+            r'if \[ "\$status" = "completed" \]; then\s+'
+            r'conclusion="\$\{line#\* \}"\s+break\s+fi',
+            script,
+        ), script
+        # ...and nowhere else: its other assignment is the empty initial value.
+        assigned = re.findall(r"^\s*conclusion=(.*)$", script, re.MULTILINE)
+        assert assigned == ['""', '"${line#* }"'], assigned
+
+    def test_failed_jobs_are_every_conclusion_but_the_three_good_ones(self, nightly):
+        report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])
+        assert '"success","skipped","neutral"' in report
+        assert 'conclusion=="failure"' not in report
+
+    def test_report_reads_the_latest_macos_nightly_run(self, nightly, text):
+        report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])
+        assert "macos-nightly.yml" in report
+        assert nightly["jobs"]["report"]["permissions"]["actions"] == "read"
+        assert "ci.yml (every job it has" not in text and "macOS)" not in text
+
+    def test_permissions_are_scoped_to_the_jobs_that_need_them(self, nightly):
+        assert nightly["permissions"] == {"contents": "read"}
+        for name, job in nightly["jobs"].items():
+            perms = job.get("permissions", {})
+            assert (perms.get("issues") == "write") == (name == "report"), name
+            assert (perms.get("actions") == "write") == (name == "full-ci"), name
+
+    def test_gh_token_is_only_on_steps_that_call_gh(self, nightly):
+        for name, job in nightly["jobs"].items():
+            assert "GH_TOKEN" not in job.get("env", {}), name
+            for step in job["steps"]:
+                if "GH_TOKEN" in step.get("env", {}):
+                    assert "gh " in str(step.get("run", "")), (name, step)
+
+    def test_every_action_is_pinned_to_a_sha(self, nightly):
+        for job in nightly["jobs"].values():
+            for step in job["steps"]:
+                if "uses" in step:
+                    assert re.search(r"@[0-9a-f]{40}$", step["uses"]), step["uses"]
 
 
 class TestNoTrackedFileIsGitignored:
