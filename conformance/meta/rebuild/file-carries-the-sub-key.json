@@ -1,5 +1,5 @@
 {
-  "description": "Where the file item carries a declared sub-key, the file's value is the one read; a record that also gives it is reported under both.",
+  "description": "Where the file item carries a declared sub-key, the file's value is the one read; a record that also gives it is reported under both. That record is listed under records with status \"history\" and the overridden paths (maintainer, 2026-12-19: it reads as history, never current), while its other sub-keys still attach.",
   "input": {
     "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nstatus: draft\nsources:\n  - url: https://example.org/report\n    title: Field report\n    quote: The river rose.\n    verified: true\n  - url: https://example.org/report\n    title: Field report\n    quote: The gauge read 7.\n  - title: Notebook\nclaims:\n  - id: c1\n    assertion: The gauge read 7.\n    value: 7\n  - id: c2\n    assertion: The bank held.\n---\nThe river rose.\n",
     "declared": [
@@ -28,7 +28,9 @@
       "claims[1].outcome"
     ],
     "current": [],
-    "history": [],
+    "history": [
+      "r-1"
+    ],
     "stale": [],
     "orphaned": [],
     "duplicates": [],

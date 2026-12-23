@@ -1,0 +1,30 @@
+{
+  "description": "A value in a record keeps its YAML number kind (ADR-0055 3.2, rule 5; #2653 N4): the float 1.0 is written as the JSON number 1.0, with its fraction, the int 2 as 2, and the numeric-looking string '1.0' as the string \"1.0\". Compare with the kind kept: 1.0 is not 1. The record is not JCS; only value_hash is, unchanged (hash/float-one).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nagent_context:\n  confidence: 1.0\n  n: 2\n  code: '1.0'\nsummary: kept here\n---\nThe river rose.\n",
+    "declared": [
+      "agent_context"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsummary: kept here\n---\nThe river rose.\n",
+    "records": [
+      {
+        "kind": "work_log",
+        "target": "entry",
+        "data": {
+          "source_key": "agent_context",
+          "shape": "value",
+          "value": {
+            "confidence": 1.0,
+            "n": 2,
+            "code": "1.0"
+          }
+        }
+      }
+    ],
+    "skipped": [],
+    "kept": []
+  }
+}

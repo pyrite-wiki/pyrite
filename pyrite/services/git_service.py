@@ -2077,6 +2077,98 @@ class GitService:
         return sorted(held)
 
     @staticmethod
+    def _operation_in_progress(local_path: Path) -> str | None:
+        """Why no commit can be made now: a merge, rebase, cherry-pick or
+        revert in progress, or git cannot say whether one is (logged); None
+        when none is."""
+        markers = run_git(
+            ["git", "rev-parse"]
+            + [arg for name in GitService._IN_PROGRESS for arg in ("--git-path", name)],
+            cwd=local_path,
+            env=_git_env(),
+        )
+        if not markers.ok:
+            markers.log("git rev-parse --git-path", local_path)
+            return f"Commit failed. {_GIT_SEE_LOG}"
+        if any(os.path.lexists(Path(local_path, m)) for m in markers.parsed(_parse_lines)):
+            return (
+                "A merge, rebase, cherry-pick or revert is in progress in the KB's "
+                "repository; finish or abort it, then commit"
+            )
+        return None
+
+    @staticmethod
+    def commit_blocker(local_path: Path, paths: list[str]) -> str | None:
+        """Why an all-or-nothing :meth:`commit` of ``paths`` (KB-relative),
+        once the caller has written them, would be refused, judged before it
+        writes anything; None when nothing known would refuse it.
+
+        The checks ``commit`` makes that do not depend on the new bytes: an
+        operation in progress, and each path's own kind by the rule
+        ``_kb_commit_reason`` applies (a link out of the KB, a second hard
+        link, not a regular file). A path git ignores is the caller's to
+        leave out first (:meth:`ignored_paths`): ``commit`` answers it as
+        ``no_change``."""
+        from ..utils.kb_files import KBFiles
+
+        in_progress = GitService._operation_in_progress(local_path)
+        if in_progress is not None:
+            return in_progress
+        files = KBFiles(local_path)
+        for rel in paths:
+            reason = GitService._kb_commit_reason(files, local_path, rel)
+            if reason is not None:
+                return f"{rel} cannot be committed ({reason})"
+        return None
+
+    @staticmethod
+    def ignored_paths(local_path: Path, paths: list[str]) -> list[str] | None:
+        """Which of ``paths`` (KB-relative) git ignores and does not track
+        (``git check-ignore``; a tracked file is never ignored), in their
+        order; None when git cannot say (logged), which a caller must not
+        take for "none".
+
+        One run for all of them (``-z`` needs ``--stdin``, which ``run_git``
+        does not feed, so the answer is read as lines with
+        ``core.quotePath`` off); a name git would still quote (a quote, a
+        backslash or a control character in it) is asked about alone, by
+        exit code, so no name is read from git's quoting (nor one with a
+        space at either end, which the line reading would trim)."""
+        if not paths:
+            return []
+
+        def ask(names: list[str]) -> GitRun:
+            return run_git(
+                ["git", "-c", "core.quotePath=false", "check-ignore", "--", *names],
+                cwd=local_path,
+                env=_git_env(),
+            )
+
+        run = ask(paths)
+        if run.returncode == 1:  # git's answer for "none of them"
+            return []
+        if not run.ok:
+            run.log("git check-ignore", local_path)
+            return None
+        lines = set(run.parsed(_parse_lines))
+        out: list[str] = []
+        for p in paths:
+            if p in lines:
+                out.append(p)
+            elif (
+                p != p.strip()
+                or any(c in p for c in '"\\')
+                or any(ord(c) < 0x20 or ord(c) == 0x7F for c in p)
+            ):
+                alone = ask([p])
+                if alone.ok:
+                    out.append(p)
+                elif alone.returncode != 1:
+                    alone.log("git check-ignore", local_path)
+                    return None
+        return out
+
+    @staticmethod
     def commit(
         local_path: Path,
         message: str,
@@ -2135,20 +2227,9 @@ class GitService:
         if identity is None and not is_local_process():
             _warn_identity_fallback()
 
-        markers = run_git(
-            ["git", "rev-parse"]
-            + [arg for name in GitService._IN_PROGRESS for arg in ("--git-path", name)],
-            cwd=local_path,
-            env=_git_env(),
-        )
-        if not markers.ok:
-            markers.log("git rev-parse --git-path", local_path)
-            return False, GitService._commit_failure(f"Commit failed. {_GIT_SEE_LOG}")
-        if any(os.path.lexists(Path(local_path, m)) for m in markers.parsed(_parse_lines)):
-            return False, GitService._commit_failure(
-                "A merge, rebase, cherry-pick or revert is in progress in the KB's "
-                "repository; finish or abort it, then commit"
-            )
+        in_progress = GitService._operation_in_progress(local_path)
+        if in_progress is not None:
+            return False, GitService._commit_failure(in_progress)
 
         judged = GitService._kb_commit_candidates(local_path, paths)
         if isinstance(judged, dict):

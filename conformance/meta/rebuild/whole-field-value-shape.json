@@ -1,0 +1,36 @@
+{
+  "description": "A whole-field record with data.shape \"value\" holds the field's whole value, not one item (ADR-0055 3.2, ruling 1): it replaces what the lines before it rebuilt, so a mapping (agent_context) rebuilds as a mapping and the later value wins. A list field is written one record per item, without data.shape, and rebuilds as the items in line order (status_change_log, one record per transition, recorded decision 10). A writer uses data.shape \"value\" only for a value that is not a list (#2571).",
+  "input": {
+    "entry": "---\nid: t1\ntype: task\ntitle: Survey the river\nstatus: done\n---\nWalk the bank.\n",
+    "declared": [
+      "agent_context",
+      "status_change_log"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"moved from the file\",\"data\":{\"source_key\":\"agent_context\",\"shape\":\"value\",\"value\":{\"model\":\"m-1\"}}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"status_change_log\",\"value\":{\"from\":\"todo\",\"to\":\"in_progress\"}}}\n{\"id\":\"r-3\",\"ts\":\"2026-02-02T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"context changed\",\"data\":{\"source_key\":\"agent_context\",\"shape\":\"value\",\"value\":{\"model\":\"m-2\",\"notes\":\"quoted: yes\"}}}\n{\"id\":\"r-4\",\"ts\":\"2026-02-03T09:00:00Z\",\"author\":\"pyrite\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"status_change_log\",\"value\":{\"from\":\"in_progress\",\"to\":\"done\"}}}\n"
+  },
+  "expected": {
+    "fields": {
+      "agent_context": {
+        "model": "m-2",
+        "notes": "quoted: yes"
+      },
+      "status_change_log": [
+        {
+          "from": "todo",
+          "to": "in_progress"
+        },
+        {
+          "from": "in_progress",
+          "to": "done"
+        }
+      ]
+    },
+    "unknown": [],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}
