@@ -160,10 +160,24 @@ def test_reach_joins_the_change_with_the_map():
         changes,
         {"pyrite/a.py:f": {"t1"}, "pyrite/a.py:g": {"t2"}, "pyrite/b.py:h": {"t3"}},
         {"pyrite/a.py": {"t1", "t2"}, "pyrite/b.py": {"t3"}},
+        {},
     )
     assert found.tests == {"t1", "t3"}
     assert found.outside == ["pyrite/b.py"]
     assert found.unmapped == ["pyrite/a.py:never_run"]
+
+
+def test_an_addition_asks_for_one_test_that_imports_the_module():
+    added = change_reach.compare("X = 1\n", "import os\nX = 1\n")
+    assert added.added and not added.outside
+    by_file = {"pyrite/a.py": {"slow", "quick"}}
+    found = change_reach.reach({"pyrite/a.py": added}, {}, by_file, {"slow": 9.0, "quick": 0.1})
+    assert found.groups == {"pyrite/a.py": {"quick"}}
+    assert change_reach.reach({"pyrite/a.py": added}, {}, {}, {}).unmapped == ["pyrite/a.py"]
+
+
+def test_a_future_import_is_outside():
+    assert change_reach.compare("X = 1\n", "from __future__ import annotations\nX = 1\n").outside
 
 
 def test_every_changed_function_gets_a_test_even_past_the_budget():

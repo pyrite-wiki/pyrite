@@ -31,3 +31,17 @@ def pytest_collection_modifyitems(config, items):
     items[:] = kept
     if dropped:
         config.hook.pytest_deselected(items=dropped)
+
+
+def pytest_terminal_summary(terminalreporter):
+    """A chosen test this machine skips (it has no Postgres, say) has not run."""
+    path = os.environ.get(ENV)
+    if not path:
+        return
+    chosen = set(json.loads(Path(path).read_text(encoding="utf-8"))["run"])
+    skipped = chosen & {report.nodeid for report in terminalreporter.stats.get("skipped", [])}
+    if skipped:
+        terminalreporter.write_line(
+            f"test-affected: {len(skipped)} of the {len(chosen)} tests chosen were skipped on "
+            "this machine, so they are left to CI too (-rs says why)"
+        )

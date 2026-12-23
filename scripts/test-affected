@@ -182,6 +182,7 @@ import argparse
 import ast
 import contextlib
 import fnmatch
+import functools
 import importlib.util
 import json
 import os
@@ -724,7 +725,7 @@ class Mapped:
     seconds: float  # of the ids in ``run``
     functions: int  # changed functions a recorded test runs
     reached: int  # tests that reach the change and are not in ``run``
-    newer: list[str]  # affected test files that changed since the map: what it lacks runs
+    newer: list[str]  # affected test files changed since the map: what is new or edited runs
     blind: int  # affected tests that start a process the map could not see into
     widen: list[str]  # why this selection is not enough on its own
 
@@ -1118,14 +1119,31 @@ def select_by_map(
             cwd=root,
             capture_output=True,
         )
-        return found_in.returncode != 1  # an error is not a "no"
+        if found_in.returncode != 1:  # an error is not a "no"
+            return True
+        return name.startswith(built_names())
+
+    @functools.cache
+    def built_names() -> tuple[str, ...]:
+        """What names looked up with ``getattr(x, f"prefix{...}")`` begin with. A
+        bare ``_`` would be every private helper: the MCP server's table of
+        handlers, where a handler that was missing would have stopped it starting."""
+        pattern = r"getattr\([^)]*, f[\"'][A-Za-z_]+[A-Za-z0-9_]*\{"
+        lines = subprocess.run(
+            ["git", "grep", "-hoE", "-e", pattern, base, "--", "pyrite", "extensions/*/src"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+        ).stdout
+        found = re.findall(r"f[\"'](\w+)\{", lines)
+        return tuple(sorted(prefix for prefix in found if len(prefix) > 1)) or ("\0",)
 
     before = {rel: _source_at(root, base, rel) for rel in changed if coverage_map.is_product(rel)}
     changes = {
         rel: change_reach.compare(old, _source_at(root, tip, rel), known)
         for rel, old in before.items()
     }
-    reach = change_reach.reach(changes, found.by_function, found.by_file)
+    reach = change_reach.reach(changes, found.by_function, found.by_file, found.seconds)
     groups = dict(reach.groups)
     tests_of: dict[str, set[str]] = {}
     for node in found.seconds:
@@ -1194,10 +1212,27 @@ def select_by_map(
     whole |= {item for item in always if "::" not in item}
     functions_always = tuple(item for item in always if "::" in item)
     newer -= whole
+    # The map says what an edited test ran before the edit.
+    edited: set[str] = set()
+    for path in newer:
+        then, now = _source_at(root, found.commit, path), _source_at(root, tip, path)
+        names = change_reach.edited(then, now)
+        its = {
+            node: node.partition("::")[2].partition("[")[0].replace("::", ".")
+            for node in tests_of.get(path, set())
+        }
+        # Anything else that is edited or new may be a helper or a fixture of theirs.
+        if names is None or any(
+            name not in its.values() and not name.rpartition(".")[2].startswith("test")
+            for name in names
+        ):
+            edited |= its.keys()
+        else:
+            edited |= {node for node, name in its.items() if name in names}
     skip = [
         node
         for path in ({t.partition("::")[0] for t in chosen} | newer) - whole
-        for node in tests_of.get(path, set()) - set(chosen) - gone
+        for node in tests_of.get(path, set()) - set(chosen) - gone - edited
         if not node.startswith(functions_always)
     ]
     widen = [f"{path} changed outside a function body" for path in reach.outside]
@@ -1222,14 +1257,9 @@ def select_by_map(
         skip=sorted(skip),
         seconds=sum(found.seconds[t] for t in chosen),
         functions=sum(1 for key in reach.groups if ":" in key),
-        reached=len(everything - covered - set(chosen)),
+        reached=len(everything - covered - set(chosen) - edited),
         newer=sorted(newer),
-        blind=sum(
-            1
-            for t in found.blind - everything
-            if t.partition("::")[0] in selection.affected_files
-            and t.partition("::")[0] not in whole
-        ),
+        blind=sum(1 for t in found.blind - everything if t.partition("::")[0] not in whole),
         widen=widen,
     )
 
@@ -1255,7 +1285,11 @@ def map_lines(selection: Selection, pins: bool) -> list[str]:
         f"map of {mapped.commit[:9]}: {count(len(mapped.run), 'test')} "
         f"(~{mapped.seconds:.0f} s) for {count(mapped.functions, 'changed function')} + "
         f"{count(len(selection.files), 'test file')}"
-        + (f" + what is new in {count(len(mapped.newer), 'file')}" if mapped.newer else "")
+        + (
+            f" + what is new or edited in {count(len(mapped.newer), 'file')}"
+            if mapped.newer
+            else ""
+        )
         + f"; left to CI: {', '.join(left)}"
     ]
     if mapped.widen:
