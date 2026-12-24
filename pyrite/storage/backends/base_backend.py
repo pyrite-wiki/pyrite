@@ -636,10 +636,24 @@ class BaseBackend(ABC):
             seen.add(tag_name)
             tag = self._session.query(Tag).filter_by(name=tag_name).first()
             if not tag:
-                tag = Tag(name=tag_name)
-                self._session.add(tag)
-                self._session.flush()
+                self._insert_tag_if_absent(tag_name)
+                tag = self._session.query(Tag).filter_by(name=tag_name).one()
             self._session.add(EntryTag(entry_id=entry_id, kb_name=kb_name, tag_id=tag.id))
+
+    def _insert_tag_if_absent(self, name: str) -> None:
+        """Insert the ``tag`` row unless one with this name exists.
+
+        One statement, ``INSERT ... ON CONFLICT (name) DO NOTHING``: on
+        Postgres another writer can commit the same new tag after this one
+        read "no row", which is a no-op here, not a ``UniqueViolation``
+        (#2947).
+        """
+        if self._session.get_bind().dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert  # type: ignore[assignment]
+        stmt = insert(Tag.__table__).values(name=name)  # type: ignore[arg-type]
+        self._session.execute(stmt.on_conflict_do_nothing(index_elements=["name"]))
 
     def _sync_sources(self, entry_id: str, kb_name: str, sources: list[dict[str, Any]]) -> None:
         self._session.query(Source).filter_by(entry_id=entry_id, kb_name=kb_name).delete()
