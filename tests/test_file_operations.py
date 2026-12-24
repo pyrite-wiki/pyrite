@@ -2317,8 +2317,9 @@ def test_the_shared_yaml_instance_keeps_no_record_of_past_parses():
     from pyrite.storage import file_operations
 
     text = "---\ntitle: Old\ntags: [a, b]\n---\n\nBody.\n"
-    for i in range(20):
-        apply(text, [Set("title", f"new {i}")], span_of(text))
+    span = span_of(text)
+    for _ in range(10_000):
+        file_operations.unmodellable_reason(text, span)
     # Read the list off the thread's instance: ``_yaml()`` would empty it first.
     assert len(file_operations._LOCAL.yaml.doc_infos) <= 1
 

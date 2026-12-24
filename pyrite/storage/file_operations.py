@@ -564,11 +564,15 @@ def _yaml() -> YAML:
     ruamel appends a ``DocInfo`` to ``doc_infos`` on every ``load`` and
     ``compose`` and never removes one, and reads only the last (the current
     document's). Emptying the list each time the instance is handed out keeps
-    one record per thread instead of one per parse (#2939)."""
+    one record per thread instead of one per parse (#2939). The list arrived
+    in ruamel.yaml 0.18.4; the versions before it that ``pyproject.toml``
+    still allows have nothing to empty."""
     y = getattr(_LOCAL, "yaml", None)
     if y is None:
         y = _LOCAL.yaml = YAML()
-    y.doc_infos.clear()
+    doc_infos = getattr(y, "doc_infos", None)
+    if doc_infos:
+        doc_infos.clear()
     return y
 
 
