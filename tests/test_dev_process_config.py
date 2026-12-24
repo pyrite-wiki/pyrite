@@ -1060,6 +1060,26 @@ class TestCoverageAndE2EPolicy:
         assert "--cov=pyrite" in runs and "-n auto" in runs
         assert str(job["if"]).strip() == "github.event_name == 'workflow_dispatch'"
 
+    def test_coverage_uses_the_low_overhead_tracer(self, ci):
+        # The default tracer made CPU-bound tests 2-4x slower: they hit the 120 s
+        # per-test ceiling and the job its own limit at about half the suite (#2950).
+        assert ci["jobs"]["coverage"]["env"].get("COVERAGE_CORE") == "sysmon"
+
+    @pytest.mark.control(reason="held before #2950 too; bounds the next timeout raise")
+    def test_the_nightly_outwaits_every_ci_job(self, ci):
+        # A job allowed to outlast the nightly's wait is reported as "no
+        # conclusion" instead of by name.
+        (step,) = [
+            s
+            for s in _workflow("nightly.yml")["jobs"]["full-ci"]["steps"]
+            if s.get("id") == "dispatch"
+        ]
+        wait_loop = step["run"].split("# 3. ", 1)[1]
+        polls = int(re.search(r"seq 1 (\d+)", wait_loop).group(1))
+        seconds = int(re.search(r"sleep (\d+)", wait_loop).group(1))
+        longest = max(int(j["timeout-minutes"]) for j in ci["jobs"].values() if "uses" not in j)
+        assert longest < polls * seconds / 60, (longest, polls, seconds)
+
     def test_e2e_is_manual_only_until_deterministic(self, ci):
         # Non-deterministic today: a different set of specs fails every run,
         # so it carries no signal. Manual dispatch only; back on every push
