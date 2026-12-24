@@ -11,6 +11,7 @@ from rich.text import Text
 
 from ..arguments import QA_SEVERITY
 from ..exceptions import ValidationError
+from ..formats import CSV_FORMATS
 from ..services.access_policy import UNSCOPED, named_kb
 from .arguments import typer_bounds
 from .context import cli_context, require_entry_kb
@@ -63,7 +64,7 @@ def qa_validate(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
     severity: str | None = typer.Option(
         None,
@@ -85,7 +86,13 @@ def qa_validate(
     if entry and not named_kb(kb_name):
         kb_name = require_entry_kb(entry, kb_name, output_format=output_format)
 
-    with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
+    # A check: a KB whose folder is gone is a `kb_unreadable` issue in its
+    # report, as before #2403, not a refusal (like `kb validate`).
+    with cli_context(kbs=(kb_name,), output_format=output_format, require_folder=False) as (
+        config,
+        db,
+        svc,
+    ):
         qa = QAService(config, db)
 
         if entry and kb_name:
@@ -281,7 +288,7 @@ def qa_assess(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Run QA assessment on entries, creating assessment records.
@@ -354,7 +361,7 @@ def qa_assess(
         formatted = _format_output(data, output_format)
         if formatted is not None:
             emit(formatted, output_format)
-            if output_format in ("csv", "markdown"):
+            if output_format in CSV_FORMATS or output_format == "markdown":
                 # These formats render `results` only; what was not assessed,
                 # and tasks not created, still reach the reader (#795).
                 for f in data.get("failed", []):
@@ -430,7 +437,7 @@ def qa_status(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Show QA status dashboard with issue counts and coverage."""
@@ -919,7 +926,7 @@ def qa_stale(
         "rich",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Find entries that haven't been updated recently.
@@ -981,7 +988,7 @@ def qa_compact(
         "rich",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Find entries that are candidates for archival.

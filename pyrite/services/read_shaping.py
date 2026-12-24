@@ -16,6 +16,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..schema.field_aliases import DERIVED_KEY
+from ..schema.meta_ledger import KB_META_KEY
+
 # Always kept, even when the caller's `fields` omits them: a row without an `id`
 # or a `kb_name` cannot be attributed to an entry or to a KB, which is how
 # `found` and `not_found` came to disagree and how the CLI dropped both (#134,
@@ -70,11 +73,30 @@ def project_fields(
     A falsy ``fields`` returns the record unchanged, so callers can pass every
     row through the helper without branching. Keys the record does not have are
     skipped rather than materialised as ``None``.
+
+    A single read's ``derived`` (Pyrite's reading, #2402) is kept to the
+    projected keys: ``fields=["importance"]`` keeps ``derived.importance``
+    and no other reading, and the map is left out when none of its keys was
+    asked for. Naming ``derived`` itself keeps the whole map.
     """
     if not fields:
         return record
     keys = dict.fromkeys((*required, *fields, ENTRY_WARNINGS_KEY))
-    return {key: record[key] for key in keys if key in record}
+    out = {key: record[key] for key in keys if key in record}
+    derived = record.get(DERIVED_KEY)
+    if DERIVED_KEY not in fields and isinstance(derived, dict):
+        kept = {key: derived[key] for key in keys if key in derived}
+        if kept:
+            out[DERIVED_KEY] = kept
+    rebuilt = record.get(KB_META_KEY)
+    if KB_META_KEY not in fields and isinstance(rebuilt, dict):
+        # The rebuilt meta (#2569) is kept as `derived` is: its values to the
+        # projected fields, its reports (stale, unknown...) whole.
+        values = rebuilt.get("fields")
+        if isinstance(values, dict):
+            rebuilt = {**rebuilt, "fields": {k: v for k, v in values.items() if k in keys}}
+        out[KB_META_KEY] = rebuilt
+    return out
 
 
 # --- The CLI search row (#54) -------------------------------------------------

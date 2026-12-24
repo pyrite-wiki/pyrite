@@ -1,0 +1,11 @@
+{
+  "description": "A plain 012 is the integer 12 under YAML 1.2's core schema (YAML 1.1 reads octal 10).",
+  "input": {
+    "yaml": "value: 012\n"
+  },
+  "expected": {
+    "json": 12,
+    "jcs": "12",
+    "value_hash": "sha256:6b51d431df5d7f141cbececcf79edf3dd861c3b4069f0b11661a3eefacbba918"
+  }
+}

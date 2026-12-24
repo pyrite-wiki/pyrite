@@ -296,18 +296,76 @@ def _allow_testclient_host(monkeypatch):
     monkeypatch.setattr(request_guard, "LOCAL_HOSTS", request_guard.LOCAL_HOSTS | {"testserver"})
 
 
-_TEST_BCRYPT_ROUNDS = 4  # bcrypt's minimum; production uses gensalt()'s default, 12
-_cheap_dummy_hash: str | None = None
+@pytest.fixture(scope="session", autouse=True)
+def _session_network_git_homes():
+    """The network-reach git home for the suite's own environment, built once,
+    with the real ``subprocess.run``, before any test can patch it.
+
+    Session-scoped, so it is set up ahead of every function-scoped fixture and
+    ``@patch``. `_own_network_git_homes` seeds each test's cache with it.
+    """
+    from pyrite.utils import git_hardening
+
+    saved = git_hardening._NETWORK_HOMES
+    git_hardening._NETWORK_HOMES = {}
+    try:
+        git_hardening.network_home()
+        built = dict(git_hardening._NETWORK_HOMES)
+    finally:
+        git_hardening._NETWORK_HOMES = saved
+    yield built
+    for home in built.values():
+        shutil.rmtree(home, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
-def _cheap_password_hashing(request, monkeypatch):
+def _own_network_git_homes(monkeypatch, _session_network_git_homes):
+    """Give each test its own cache of network-reach git homes, starting from
+    the session's correctly built one.
+
+    ``git_hardening.network_home()`` builds Pyrite's HOME for network-reach
+    git once per process, reading the account's ``user.*`` at that moment, and
+    keeps it in the module-global ``_NETWORK_HOMES``. A test that patches
+    ``subprocess.run`` with a stub failing every git command
+    (tests/test_git_error_disclosure.py), when it was the first to reach
+    network git on its xdist worker, built that home with no identity, and the
+    cache outlived its patch: every later network commit on that worker failed
+    "Author identity unknown"
+    (test_kb_export_read_scoping.py::test_admin_can_export_private_kb, PR
+    #2480's CI). Now a stub can only spoil its own test's cache.
+
+    Each test starts warm, as it did on a worker where an earlier test had
+    built the home: tests that count or inspect ``subprocess.run`` calls
+    (test_git_service.py::TestClone::test_clone_success) see only the calls
+    the code under test makes. A home a test builds for another key (its own
+    HOME or identity) is removed after it.
+    tests/test_network_git_identity_isolation.py is the canary.
+    """
+    from pyrite.utils import git_hardening
+
+    homes: dict[tuple, str] = dict(_session_network_git_homes)
+    monkeypatch.setattr(git_hardening, "_NETWORK_HOMES", homes)
+    yield
+    shared = set(_session_network_git_homes.values())
+    for home in homes.values():
+        if home not in shared:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+_TEST_BCRYPT_ROUNDS = 4  # bcrypt's minimum; production uses gensalt()'s default, 12
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _cheap_password_hashing():
     """Hash passwords at bcrypt cost 4 in tests, not the production 12 (tests-t2a).
 
     At cost 12 bcrypt was ~75% of the time in the big scoping files: every
     ``create_user`` / ``register`` pays one hash and it is pure CPU, so it
     degrades worst under load. This is the one place the test cost is set
     (tests/test_test_rules.py pins that); production code reads no switch.
+
+    Session-scoped, because a module's or class's own fixture that creates its
+    users runs before any function-scoped one: those paid cost 12 (#2695).
 
     It swaps the module's ``_bcrypt`` for a shim whose ``gensalt`` defaults to
     cost 4, so only ``pyrite.services.auth_service`` is affected (the real
@@ -318,14 +376,13 @@ def _cheap_password_hashing(request, monkeypatch):
 
     A test that asserts the hash format or cost says so:
     ``@pytest.mark.production_bcrypt_cost`` (tests/test_auth_service.py).
+    Yields what production has in place of the shim, for that marker.
     """
-    if request.node.get_closest_marker("production_bcrypt_cost"):
-        return
     try:
         from pyrite.services import auth_service
     except ImportError:  # server extras (bcrypt) not installed
+        yield None
         return
-    global _cheap_dummy_hash
     real = auth_service._bcrypt
 
     class _CheapBcrypt:
@@ -336,10 +393,26 @@ def _cheap_password_hashing(request, monkeypatch):
             return getattr(real, name)
 
     shim = _CheapBcrypt()
-    if _cheap_dummy_hash is None:
-        _cheap_dummy_hash = real.hashpw(b"dummy-password", shim.gensalt()).decode()
-    monkeypatch.setattr(auth_service, "_bcrypt", shim)
-    monkeypatch.setattr(auth_service, "_DUMMY_PASSWORD_HASH", _cheap_dummy_hash)
+    dummy = real.hashpw(b"dummy-password", shim.gensalt()).decode()
+    production = {"_bcrypt": real, "_DUMMY_PASSWORD_HASH": auth_service._DUMMY_PASSWORD_HASH}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(auth_service, "_bcrypt", shim)
+        patch.setattr(auth_service, "_DUMMY_PASSWORD_HASH", dummy)
+        yield production
+
+
+@pytest.fixture(autouse=True)
+def _production_password_hashing(request, _cheap_password_hashing, monkeypatch):
+    """Undo ``_cheap_password_hashing`` for ``@pytest.mark.production_bcrypt_cost``.
+
+    For the marked test and its function-scoped fixtures only: a module's or class's
+    fixture has run by then, at the test cost. Such a test hashes its own passwords.
+    """
+    if request.node.get_closest_marker("production_bcrypt_cost"):
+        from pyrite.services import auth_service
+
+        for name, value in _cheap_password_hashing.items():
+            monkeypatch.setattr(auth_service, name, value)
 
 
 def clear_fastapi_caches() -> int:

@@ -11,9 +11,14 @@ from a hand-kept table:
 - ``mcp_tools()``: every tool of an admin-tier ``PyriteMCPServer`` (the
   admin tier registers every tool, core and plugin).
 
-What neither walk sees is named in ``NON_ROUTE_ENTRY_POINTS`` (the same two
-surfaces ``test_read_scoping_is_structural.py`` records), and the CLI is a
-set of modules rather than a registry; the layer ratchet covers it by path.
+- ``cli_commands()``: every leaf command of ``pyrite``, ``pyrite-admin`` and
+  ``pyrite-read``, core and plugin, from the click tree Typer builds
+  (``tests/outcome_walk.leaves``). The CLI characterization golden
+  (``tests/characterization/cli_calls.py``) records one row per entry here.
+
+What none of the walks sees is named in ``NON_ROUTE_ENTRY_POINTS`` (the same two
+surfaces ``test_read_scoping_is_structural.py`` records). The layer ratchet
+still covers the CLI's modules by path.
 """
 
 from __future__ import annotations
@@ -36,8 +41,8 @@ NON_ROUTE_ENTRY_POINTS = {
 
 @dataclass(frozen=True)
 class EntryPoint:
-    surface: str  # "rest" | "mcp"
-    name: str  # "GET /api/entries" or the tool name
+    surface: str  # "rest" | "mcp" | "cli"
+    name: str  # "GET /api/entries", the tool name, or "pyrite kb list"
     handler: Callable
 
     @property
@@ -109,7 +114,7 @@ def rest_operations(app=None) -> list[EntryPoint]:
 
 
 @contextmanager
-def mcp_server() -> Iterator:
+def mcp_server(*, read_only: bool = False) -> Iterator:
     """An admin-tier ``PyriteMCPServer`` over a throwaway KB and index."""
     from pyrite.config import KBConfig, PyriteConfig, Settings
     from pyrite.server.mcp_server import PyriteMCPServer
@@ -119,7 +124,12 @@ def mcp_server() -> Iterator:
         (tmp / "inventory-kb").mkdir()
         config = PyriteConfig(
             knowledge_bases=[
-                KBConfig(name="inventory-kb", path=tmp / "inventory-kb", kb_type="generic")
+                KBConfig(
+                    name="inventory-kb",
+                    path=tmp / "inventory-kb",
+                    kb_type="generic",
+                    read_only=read_only,
+                )
             ],
             settings=Settings(index_path=tmp / "index.db"),
         )
@@ -133,3 +143,17 @@ def mcp_server() -> Iterator:
 def mcp_tools(server) -> list[EntryPoint]:
     """Every tool ``server`` registers, core and plugin."""
     return [EntryPoint("mcp", name, meta["handler"]) for name, meta in server.tools.items()]
+
+
+def cli_commands() -> list[EntryPoint]:
+    """Every leaf CLI command of every root, named ``"{root} {path}"``; the
+    handler is the command's own function (Typer's click callback wraps it)."""
+    import typer
+
+    from tests.outcome_walk import ROOTS, leaves, root_app
+
+    return [
+        EntryPoint("cli", " ".join((root, *path)), cmd.callback)
+        for root in ROOTS
+        for path, cmd in leaves(typer.main.get_command(root_app(root)))
+    ]

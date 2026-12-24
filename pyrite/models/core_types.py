@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any
 
-from ..exceptions import outside_text
+from ..exceptions import FrontmatterError, outside_text
 from ..schema import (
     EventStatus,
     ResearchStatus,
@@ -725,6 +725,61 @@ def entry_id_from_markdown(text: str) -> str | None:
         return None
 
 
+_RAW_ID_LINE = re.compile(r"^id:[ \t]+(.+?)[ \t]*\r?$")
+
+
+def _scan_raw_id_lines(block: str) -> tuple[str, ...]:
+    """Top-level ``id: <scalar>`` values in raw YAML lines, without parsing YAML.
+
+    Used only when normal YAML parsing or UTF-8 decoding failed (#777): tells
+    whether an unreadable file explicitly states an id (taking precedence over
+    its filename) or states none (falling back to filename stem).
+    """
+    found: list[str] = []
+    for line in block.splitlines():
+        m = _RAW_ID_LINE.match(line)
+        if not m:
+            continue
+        raw_val = m.group(1).strip()
+        if not raw_val or raw_val[0] in "[{>|&*!%":
+            continue
+        if len(raw_val) >= 2 and raw_val[0] in ("'", '"'):
+            quote = raw_val[0]
+            end_q = raw_val.find(quote, 1)
+            if end_q < 0:
+                continue
+            val = raw_val[1:end_q].strip()
+        else:
+            # Strip inline YAML comment (` # ...`) on unquoted plain scalar.
+            comment = re.search(r"[ \t]+#", raw_val)
+            val = raw_val[: comment.start()].strip() if comment else raw_val
+        if not val or "\ufffd" in val:
+            continue
+        if val not in found:
+            found.append(val)
+    return tuple(found)
+
+
+def raw_frontmatter_ids(text: str) -> tuple[str, ...]:
+    """Explicit top-level ``id:`` values inside a markdown file's frontmatter
+    fence, read without YAML parsing (#777). Empty when there is no opening
+    fence or no readable ``id:`` line."""
+    from ..utils.frontmatter import next_delimiter
+
+    start = yaml_start(text)
+    if start is None:
+        return ()
+    closing = next_delimiter(text, start)
+    end = closing[0] if closing is not None else len(text)
+    return _scan_raw_id_lines(text[start:end])
+
+
+def raw_yaml_ids(text: str) -> tuple[str, ...]:
+    """Explicit top-level ``id:`` values in a standalone YAML file such as
+    ``__collection.yaml``, read without YAML parsing (#777)."""
+    return _scan_raw_id_lines(text)
+
+
 def explicit_entry_id(text: str) -> str | None:
     """The ``id:`` an entry file's frontmatter states, or None when it
     states none (the id is then derived from the title, which may have
@@ -734,5 +789,5 @@ def explicit_entry_id(text: str) -> str | None:
         if parsed is None:
             return None
         return id_text(parsed[0].get("id"))
-    except Exception:
+    except (FrontmatterError, ValueError):
         return None

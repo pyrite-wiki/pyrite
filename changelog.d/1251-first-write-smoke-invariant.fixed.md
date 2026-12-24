@@ -1,0 +1,1 @@
+- The first-write smoke test and cold-process probe now report the two-second target and fail on embedding imports. A slow runner alone no longer triggers a model-loading failure (#1251).

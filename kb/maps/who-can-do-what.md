@@ -68,7 +68,7 @@ Multi-user is experimental; local use by one operator comes first.
 ## ADRs in reading order
 
 [[adr-0037]] first. ADR-0043 (accepted; amends [[adr-0037]], [[adr-0006]],
-[[adr-0004]]), [[adr-0036]], [[adr-0031]] (withdrawn, replaced by ADR-0043; read for the reasoning).
+[[adr-0004]]), [[adr-0036]], [[adr-0031]] (withdrawn, status `superseded` by ADR-0043; read for the reasoning).
 History only: [[adr-0006]] (tier contents are stale), [[adr-0004]]
 (folder-per-author, inert at the app layer), [[adr-0024]] (its V1 permissions
 are contradicted by [[adr-0037]]).
@@ -92,9 +92,8 @@ Paths: `pyrite/services/access_policy.py`, `pyrite/server/authz.py`,
 
 ## Known gaps
 
-- [[adr-0037]] themes 3b to 5 have not landed; `Principal.local()` has no
-  caller; four actions are named and refused until decided; the CLI is
-  unscoped by assumption ([[adr-audit-2026-10]]).
+- [[adr-0037]] themes 3b to 5 have not landed; four actions are named and
+  refused until decided; the CLI is unscoped by assumption ([[adr-audit-2026-10]]).
 - [[adr-0004]]'s author check is inert: hooks are called with an empty user.
   ADR-0043 decision 7 addresses it (accepted; not yet in code).
 - [[adr-0024]] says every KB is readable by every authenticated user and has

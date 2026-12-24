@@ -751,6 +751,9 @@ def test_the_builders_field_columns_are_the_entry_tables():
         "content_hash",
         "file_mtime_ns",
         "file_size",
+        # #2569: the meta re-derive stamp (ledger stat, case sharers, and the
+        # file's own verified), index bookkeeping like the stat columns.
+        "meta_state",
         "created_by",
         "modified_by",
     }

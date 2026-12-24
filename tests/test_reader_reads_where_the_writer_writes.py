@@ -424,10 +424,22 @@ def _plain(value: Any) -> str:
     return json.dumps(value, sort_keys=True, default=str)
 
 
+def _without_row_ids(value: Any) -> Any:
+    """Source rows without their own row id and their entry's id."""
+    if not isinstance(value, list):
+        return value
+    return [
+        {k: v for k, v in s.items() if k not in ("id", "entry_id")} if isinstance(s, dict) else s
+        for s in value
+    ]
+
+
 def _comparable(shape: dict[str, Any] | None, field: str) -> dict[str, str]:
     """A read's field values, as JSON text. A timestamp the file does not carry
     is the time of indexing, so the other timestamp is left out; a source row
-    carries its own row id and its entry's id, which are not the value."""
+    carries its own row id and its entry's id, which are not the value. The
+    single read's `derived` holds the same readings (#2379 decision 1a), so its
+    source rows are compared the same way."""
     assert shape is not None, "the read found nothing"
     out: dict[str, str] = {}
     for key, value in shape.items():
@@ -435,13 +447,10 @@ def _comparable(shape: dict[str, Any] | None, field: str) -> dict[str, str]:
             continue
         if key in _TIMESTAMPS and key != field:
             continue
-        if key == "sources" and isinstance(value, list):
-            value = [
-                {k: v for k, v in s.items() if k not in ("id", "entry_id")}
-                if isinstance(s, dict)
-                else s
-                for s in value
-            ]
+        if key == "sources":
+            value = _without_row_ids(value)
+        if key == "derived" and isinstance(value, dict) and "sources" in value:
+            value = {**value, "sources": _without_row_ids(value["sources"])}
         out[key] = _plain(value)
     return out
 
@@ -993,7 +1002,10 @@ def test_every_field_a_read_returns_reaches_every_surface(
         shapes = _surface_reads(config, entry_id)
         read = shapes.pop("read")
         if entry_id == "nested":
-            assert read["importance"] == 8, read
+            # The field is the file's value, and `derived` holds Pyrite's
+            # reading of a key the file spells differently (#2379 decision 1a).
+            assert read["importance"] == "8", read
+            assert read["derived"]["importance"] == 8, read
             assert "importance" not in read["metadata"], read["metadata"]
         for name, shape in shapes.items():
             missing = [k for k in read if k not in shape]

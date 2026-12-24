@@ -1,0 +1,133 @@
+{
+  "fixture": "hand-written",
+  "level": "L0",
+  "entries": [
+    {
+      "path": "2026.md",
+      "id": "2026",
+      "type": "note",
+      "frontmatter": {
+        "title": "2026",
+        "importance": 5,
+        "lifecycle": "active"
+      },
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "links": []
+    },
+    {
+      "path": "Mixed-Case.md",
+      "id": "Mixed-Case",
+      "type": "note",
+      "frontmatter": {
+        "title": "Untitled Idea",
+        "importance": 5,
+        "lifecycle": "active"
+      },
+      "body_sha256": "f3f6fb02a930536f8d3fdc64c3fd9a3a581b60b40a8aa3b91cc166b9037a96eb",
+      "links": [
+        {
+          "via": "body",
+          "target": "field-notes",
+          "kb": null,
+          "relation": null
+        }
+      ]
+    },
+    {
+      "path": "crlf-note.md",
+      "id": "crlf-note",
+      "type": "note",
+      "frontmatter": {
+        "title": "CRLF note",
+        "importance": 5,
+        "lifecycle": "active"
+      },
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "links": []
+    },
+    {
+      "path": "no-title.md",
+      "id": "no-title",
+      "type": "note",
+      "frontmatter": {
+        "type": "note",
+        "importance": 5,
+        "lifecycle": "active"
+      },
+      "body_sha256": "315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3",
+      "links": []
+    },
+    {
+      "path": "notes/field-notes.md",
+      "id": "field-notes",
+      "type": "note",
+      "frontmatter": {
+        "id": "field-notes",
+        "type": "note",
+        "title": "Field notes from the lower meadow",
+        "date": "2026-03-04",
+        "status": "draft",
+        "mood": "calm",
+        "count": 12,
+        "reviewed": "no"
+      },
+      "body_sha256": "e001b7965af1de976b02ed607c43ff64df29e865b28322208b4af58062bae333",
+      "links": [
+        {
+          "via": "body",
+          "target": "welcome",
+          "kb": null,
+          "relation": null
+        },
+        {
+          "via": "body",
+          "target": "meadow-map",
+          "kb": "atlas",
+          "relation": null
+        }
+      ],
+      "readers_differ": {
+        "count": "YAML 1.1 reads 012 as octal 10",
+        "reviewed": "YAML 1.1 reads no as false"
+      }
+    },
+    {
+      "path": "notes/untitled-idea.md",
+      "id": "notes/untitled-idea",
+      "type": "note",
+      "frontmatter": {
+        "title": "An untitled idea"
+      },
+      "body_sha256": "6123b9546fd542c923962f3685248bf2a13131939808a71d8231781cc6b599eb",
+      "links": []
+    },
+    {
+      "path": "welcome.md",
+      "id": "welcome",
+      "type": "note",
+      "frontmatter": {
+        "id": "welcome",
+        "title": "Welcome to the field notebook",
+        "tags": [
+          "intro",
+          "notebook"
+        ]
+      },
+      "body_sha256": "f3f6fb02a930536f8d3fdc64c3fd9a3a581b60b40a8aa3b91cc166b9037a96eb",
+      "links": [
+        {
+          "via": "body",
+          "target": "field-notes",
+          "kb": null,
+          "relation": null
+        }
+      ]
+    }
+  ],
+  "not_entries": [
+    "README.md",
+    "_templates/note.md",
+    "_templates/x.md",
+    "sub/README.md"
+  ]
+}

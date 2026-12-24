@@ -10,7 +10,7 @@ question the other cannot:
 
 Both checks are **advisory**: neither is in `gate`'s needs, so neither blocks a
 merge. `verify-red` reports a verdict table and a summary line on every backend
-PR, and CI does not pass it `--enforce-fix` (a flag for local use that makes the
+PR that adds or edits a test file (`changes.outputs.test_files`, #2072 a), and CI does not pass it `--enforce-fix` (a flag for local use that makes the
 script exit 1 for a fix-typed PR with no test, 0 red or an unexpected pass).
 Gating waits for #1104's model, because the claim rule below is not yet sound
 for every way a test gets its cases. What `verify-red` does do on its own (#1074):
@@ -158,8 +158,8 @@ These are not fixed; weigh the line with them in mind.
   the test files whose source names that file: every test in them is claimed. If
   no test names it, the summary says `no test reads <file>` (and `--enforce-fix`
   would fail it).
-- **`verify-red` runs on pull requests only.** It is skipped in the merge queue
-  (`merge_group`). It is not in `gate` at all (advisory), and it does not re-run
+- **`verify-red` runs on pull requests that change a test file.** It is skipped in the merge queue
+  (`merge_group`) and on a PR that changes no `tests/**` or `extensions/*/tests/**` file. It is not in `gate` at all (advisory), and it does not re-run
   on a title or body edit: the `pull_request` event is not asked for `edited`,
   since that cancels and restarts all of CI.
 - **CI's environment decides.** The `verify-red` job has no Postgres service, so
@@ -191,18 +191,22 @@ These are not fixed; weigh the line with them in mind.
 
 ## Diff coverage
 
-On a pull request, the 3.12 leg of the `test` job runs the suite under
-`pytest --cov`, with 3.12's low-overhead `sysmon` tracer. Then
-`diff-cover coverage.xml --compare-branch=<base> --fail-under=80` writes the
-changed lines that no test runs to that job's step summary. A result below 80%
-produces a warning annotation, never a failure. When the PR changes no measured
-line, diff-cover reports 100%; the evidence file records that as `null`, and
-the summary prints `n/a`.
+On a pull request, the `test` shards measure coverage (the 3.12 leg under
+`pytest --cov`, with 3.12's low-overhead `sysmon` tracer) and upload it. The
+`shard-report` job then runs
+`diff-cover coverage/coverage-*/coverage-*.xml --compare-branch=HEAD^1 --fail-under=80`
+and writes the changed lines that no test runs to its step summary. A result
+below 80% produces a warning annotation, never a failure. When the PR changes
+no measured line, diff-cover reports 100%. The JSON is kept 90 days as the
+`diff-cover` artifact. It is not in the evidence file in CI: `verify-red` no
+longer waits for it (#2420), so `test-evidence.json` has `diff_coverage: null`
+there (see below).
 
 ## The evidence file
 
-The `verify-red` job waits for `test`, whatever its result, and writes
-`test-evidence.json` (artifact `test-evidence`, kept 90 days):
+The `verify-red` job needs only `changes`, so it starts with the shards and
+reports before `gate` (#2420). It writes `test-evidence.json` (artifact
+`test-evidence`, kept 90 days):
 
 ```json
 {
@@ -213,7 +217,7 @@ The `verify-red` job waits for `test`, whatever its result, and writes
   "fix_commits": 1,
   "verify_red": {"red": 3, "import-only": 1, "unexpected pass": 0, "n/a": 0,
                  "control": 0, "inherited": 0, "pre-existing": 12},
-  "diff_coverage": {"percent": 87.5, "lines": 40, "uncovered": 5}
+  "diff_coverage": {"percent": 87.5, "lines": 40, "uncovered": 5}  // null in CI
 }
 ```
 
@@ -221,7 +225,10 @@ The `verify-red` job waits for `test`, whatever its result, and writes
 PR changes only test-side or inert files, has an empty diff, or has code but
 no new or edited test. The summary names the kind of change and the file counts.
 `diff_coverage` is `null`
-when the test job produced no report. To collect the file:
+when no report was passed in with `--diff-cover-json`; CI no longer passes one,
+because waiting for the shards' coverage made the evidence arrive after `gate`.
+In CI, diff coverage is in `shard-report`'s step summary and its `diff-cover`
+artifact (`diff-cover.json`, kept 90 days). To collect the file:
 `gh run download <run-id> -n test-evidence`.
 
 ## Process-tooling tests on a pull request (#2066)

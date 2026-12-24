@@ -1,0 +1,46 @@
+{
+  "description": "An item with no key (a source with neither url nor title, an item with no id) and two items equal in key and value_hash cannot be named by a record: their sub-keys stay in the file and each is listed as skipped with its reason; the other items move (ADR-0055 3a.4; #2571).",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - quote: no key at all\n    verified: false\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/one\n    verified: true\nsteps:\n  - text: no id\n    done: true\n---\nThe river rose.\n",
+    "declared": [
+      "sources[].verified",
+      "steps[].done"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - quote: no key at all\n    verified: false\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/twin\n    verified: true\n  - url: https://example.org/one\nsteps:\n  - text: no id\n    done: true\n---\nThe river rose.\n",
+    "records": [
+      {
+        "kind": "verification",
+        "target": "field:sources",
+        "value_hash": "sha256:7e830698f0438906fa5229289912feaa429367d988457df23d849905a42e9c39",
+        "source_ref": "https://example.org/one",
+        "data": {
+          "source_key": "sources",
+          "source_index": 3,
+          "verified": true
+        }
+      }
+    ],
+    "skipped": [
+      {
+        "field": "sources[0]",
+        "reason": "no_key"
+      },
+      {
+        "field": "sources[1]",
+        "reason": "duplicate"
+      },
+      {
+        "field": "sources[2]",
+        "reason": "duplicate"
+      },
+      {
+        "field": "steps[0]",
+        "reason": "no_key"
+      }
+    ],
+    "kept": []
+  }
+}

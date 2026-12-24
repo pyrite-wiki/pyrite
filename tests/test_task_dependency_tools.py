@@ -25,10 +25,23 @@ def _write_task(tasks_dir: Path, task_id: str, *, status="open", parent=None, de
 
 @pytest.fixture(scope="module")
 def task_tool_server(tmp_path_factory):
-    tmp_path = tmp_path_factory.mktemp("task-dependency-tools")
+    yield from _task_server(tmp_path_factory.mktemp("task-dependency-tools"), register_other=True)
+
+
+@pytest.fixture(scope="module")
+def unregistered_server(tmp_path_factory):
+    yield from _task_server(tmp_path_factory.mktemp("unregistered"), register_other=False)
+
+
+def _task_server(tmp_path, *, register_other):
     kb_path = tmp_path / TASK_KB
     tasks_dir = kb_path / "tasks"
     tasks_dir.mkdir(parents=True)
+    other_path = tmp_path / "other"
+    other_tasks = other_path / "tasks"
+    other_tasks.mkdir(parents=True)
+    _write_task(other_tasks, "open-foreign")
+    _write_task(other_tasks, "done-foreign", status="done")
 
     for index in range(CHAIN_LENGTH + 1):
         dependencies = [f"chain-{index + 1:04d}"] if index < CHAIN_LENGTH else []
@@ -54,11 +67,27 @@ def task_tool_server(tmp_path_factory):
     _write_task(tasks_dir, "shared-leaf")
     _write_task(tasks_dir, "shared-long", dependencies=["shared-bridge"])
     _write_task(tasks_dir, "shared-bridge", dependencies=["shared-middle"])
+    _write_task(tasks_dir, "missing-root", dependencies=["gone-task"])
+    _write_task(tasks_dir, "mixed-root", dependencies=["done-task", "gone-task"])
+    _write_task(tasks_dir, "done-task", status="done")
+    _write_task(
+        tasks_dir,
+        "foreign-root",
+        dependencies=["other:done-foreign", "other:open-foreign", "other:missing"],
+    )
 
+    _write_task(tasks_dir, "foreign-done-root", dependencies=["other:done-foreign"])
+    _write_task(tasks_dir, "resolved-root", dependencies=["done-task"])
+    _write_task(tasks_dir, "cycle-a", dependencies=["cycle-b"])
+    _write_task(tasks_dir, "cycle-b", dependencies=["cycle-a"])
+
+    kbs = [KBConfig(name=TASK_KB, path=kb_path, kb_type="task", description="Task test KB")]
+    if register_other:
+        kbs.append(
+            KBConfig(name="other", path=other_path, kb_type="task", description="Other task KB")
+        )
     config = PyriteConfig(
-        knowledge_bases=[
-            KBConfig(name=TASK_KB, path=kb_path, kb_type="task", description="Task test KB")
-        ],
+        knowledge_bases=kbs,
         settings=Settings(index_path=tmp_path / "index.db"),
     )
     server = PyriteMCPServer(config, tier="admin")
@@ -110,3 +139,89 @@ def test_critical_path_uses_the_longer_branch_through_a_shared_dependency(task_t
         "shared-middle",
         "shared-leaf",
     ]
+
+
+@pytest.mark.parametrize("root", ["missing-root", "mixed-root"])
+def test_dangling_dependency_blocks_both_dependency_tools(task_tool_server, root):
+    blocked = _call_task_tool(task_tool_server, "task_blocked_by", root)
+    path = _call_task_tool(task_tool_server, "task_critical_path", root)
+
+    assert blocked["blocked_by"] == [{"id": "gone-task", "dangling": True}]
+    assert path["critical_path"] == [{"id": "gone-task", "dangling": True}]
+
+
+def test_cross_kb_dependencies_share_resolution_rule(task_tool_server):
+    blocked = _call_task_tool(task_tool_server, "task_blocked_by", "foreign-root")
+    path = _call_task_tool(task_tool_server, "task_critical_path", "foreign-root")
+
+    assert [row["id"] for row in blocked["blocked_by"]] == ["open-foreign", "other:missing"]
+    assert blocked["blocked_by"][-1]["dangling"] is True
+    assert [row["id"] for row in path["critical_path"]] == ["open-foreign"]
+
+
+def test_dependency_tools_do_not_read_other_kb_without_access(
+    task_tool_server, unregistered_server
+):
+    for tool, result_key, expected_ids in (
+        (
+            "task_blocked_by",
+            "blocked_by",
+            ["other:done-foreign", "other:open-foreign", "other:missing"],
+        ),
+        ("task_critical_path", "critical_path", ["other:done-foreign"]),
+    ):
+        result = task_tool_server._dispatch_tool(
+            tool,
+            {"task_id": "foreign-root", "kb_name": TASK_KB},
+            readable_kbs={TASK_KB},
+        )
+        assert result == unregistered_server._dispatch_tool(
+            tool,
+            {"task_id": "foreign-root", "kb_name": TASK_KB},
+            readable_kbs={TASK_KB},
+        )
+        assert [row["id"] for row in result[result_key]] == expected_ids
+        assert result[result_key] == [{"id": ref, "dangling": True} for ref in expected_ids]
+
+
+@pytest.mark.parametrize(
+    ("root", "scope", "blocked"),
+    [
+        pytest.param("missing-root", {TASK_KB}, True, id="missing"),
+        pytest.param("foreign-done-root", {TASK_KB, "other"}, False, id="readable"),
+        pytest.param("foreign-done-root", {TASK_KB}, True, id="unreadable"),
+        pytest.param("resolved-root", {TASK_KB}, False, id="resolved"),
+        pytest.param("cycle-a", {TASK_KB}, True, id="cycle"),
+    ],
+)
+def test_blockers_match_dispatchable_scope(task_tool_server, root, scope, blocked):
+    server = task_tool_server
+    args = {"task_id": root, "kb_name": TASK_KB}
+    answer = server._dispatch_tool("task_blocked_by", args, readable_kbs=scope)
+    listing = server.task_svc.task_listing(TASK_KB, dispatchable=True, readable_kbs=scope)
+    reasons = [row["reason"] for row in listing["excluded"] if row["id"] == root]
+    assert reasons == (["blocked"] if blocked else [])
+    assert any(row["id"] == root for row in listing["tasks"]) is not blocked
+    assert bool(answer["blocked_by"]) == (reasons == ["blocked"])
+
+    if root == "cycle-a":
+        # The back edge returns to the root, which is never its own blocker.
+        leaf = {
+            "id": "cycle-b",
+            "title": "cycle-b",
+            "status": "open",
+            "entry_type": "task",
+            "derived": {
+                "completion": {
+                    "complete": False,
+                    "basis": "status",
+                    "children": 0,
+                    "children_complete": 0,
+                },
+                "effective_status": "open",
+                "parent_missing": False,
+            },
+        }
+        assert answer == {"task_id": root, "count": 1, "blocked_by": [leaf]}
+        path = server._dispatch_tool("task_critical_path", args, readable_kbs=scope)
+        assert path == {"task_id": root, "chain_length": 1, "critical_path": [leaf]}

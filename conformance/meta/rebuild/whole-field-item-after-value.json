@@ -1,0 +1,24 @@
+{
+  "description": "An item record (no shape) after a shape: value record whose value is not a list has nothing to append to: it is history and the whole value stands, never thrown away (#2571 N4).",
+  "input": {
+    "entry": "---\nid: t1\ntype: task\ntitle: Task one\n---\nDo it.\n",
+    "declared": [
+      "review_note"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"review_note\",\"shape\":\"value\",\"value\":\"checked\"}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"review_note\",\"value\":\"an item\"}}\n"
+  },
+  "expected": {
+    "fields": {
+      "review_note": "checked"
+    },
+    "unknown": [],
+    "current": [],
+    "history": [
+      "r-2"
+    ],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

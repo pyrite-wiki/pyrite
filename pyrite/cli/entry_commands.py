@@ -31,8 +31,8 @@ from rich.text import Text
 from ..exceptions import (
     AmbiguousEntryError,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     KBUnreadableError,
     PyriteError,
@@ -49,7 +49,7 @@ from ..services.read_shaping import (
     project_fields,
     unmatched_fields,
 )
-from ..utils.errors import cli_error, cli_error_from
+from ..utils.errors import cli_error, cli_error_code, cli_error_from
 from ..utils.frontmatter import (
     Frontmatter,
     Malformed,
@@ -422,22 +422,28 @@ def register_entry_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
-        """Get a specific entry by ID."""
+        """Get a specific entry by ID.
+
+        For a type whose `kb.yaml` declares `meta_fields`, the JSON read also
+        carries `kb_meta`: the meta rebuilt from the entry's ledger under
+        `.kb/meta/`, never merged into the fields.
+        """
         # Not on the outcome contract yet: `--format markdown` and `csv` are taught for
         # this command and the shared option offers json, yaml and rich only. It moves
         # with `pyrite-read get` (ADR-0046, slice 3).
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             try:
-                result = svc.get_entry(entry_id, kb_name=kb_name, readable_kbs=UNSCOPED)
+                result = svc.read_entry(entry_id, kb_name=kb_name, readable_kbs=UNSCOPED)
             except (AmbiguousEntryError, ValidationError, KBUnreadableError) as exc:
                 # KBUnreadableError: KB_UNREADABLE, as on every surface (#1542).
                 cli_error_from(exc, output_format)
-
-            if not result:
-                cli_error(f"Entry '{entry_id}' not found", output_format, error_code="NOT_FOUND")
+            except EntryNotFoundError as exc:
+                # The one raising read (#2403); the CLI's spelling, NOT_FOUND,
+                # through the one override table (#610 flips it).
+                cli_error_from(exc, output_format, error_code=cli_error_code(exc))
 
             # Apply field projection. One rule for every read surface (#193):
             # `--fields` keeps the identity pair, like the REST routes and MCP.
@@ -801,7 +807,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             None,
             "--remove",
             parser=_item_flag("--remove"),
-            help="Remove one item from a list field, as key=value (a JSON list removes each)",
+            help="Remove one item from a list field, as key=value (a JSON list removes each); on a list with declared meta keys, the value is the item's record key",
         ),
         unset: list[str] | None = typer.Option(
             None, "--unset", help="Remove a key with its own lines (null is a value, not a removal)"
@@ -927,6 +933,25 @@ def register_entry_commands(app: typer.Typer) -> None:
             data["not_moved"] = written.not_moved
         if written.warnings:
             data["warnings"] = written.warnings
+        # A remove from a field with declared meta sub-keys (#2568): what it
+        # removed, or that it found nothing (nothing written, exit 1).
+        if written.removed:
+            data["removed"] = written.removed
+        if written.not_found:
+            data["updated"] = False
+            data["not_found"] = written.not_found
+
+            def none_found(console: Console, data: dict) -> None:
+                for miss in data["not_found"]:
+                    console.print(
+                        markup_line(
+                            "[yellow]Not found:[/yellow] no item of {} has {}; nothing was written",
+                            miss["field"],
+                            _json.dumps(miss["key"]),
+                        )
+                    )
+
+            return Outcome.nothing(data, rich=none_found)
 
         def rich(console: Console, data: dict) -> None:
 
@@ -946,7 +971,10 @@ def register_entry_commands(app: typer.Typer) -> None:
         kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
         force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation"),
         output_format: str = typer.Option(
-            "rich", "--format", callback=validate_output_format, help="Output format"
+            "rich",
+            "--format",
+            callback=validate_output_format,
+            help="Output format: rich, json, markdown, csv, csv-safe, yaml",
         ),
     ):
         """Delete an entry from a knowledge base."""
@@ -993,10 +1021,10 @@ def register_entry_commands(app: typer.Typer) -> None:
                 cli_error(str(e), output_format, error_code="NOT_FOUND")
             except KBNotFoundError as e:
                 cli_error(str(e), output_format, error_code="KB_NOT_FOUND")
-            except EntryLoadError as e:
-                # Nothing deleted: a file its type cannot load is written not
-                # at all (ADR-0042 8a).
-                cli_error(str(e), output_format, error_code=e.error_code)
+            except EntryUnreadableError as e:
+                # Nothing deleted: an unreadable file is written not at all
+                # (ADR-0042 8a, #777).
+                cli_error_from(e, output_format)
             except KBUnreadableError as e:
                 cli_error_from(e, output_format)  # KB_UNREADABLE: nothing deleted (#1542)
             except (ConflictError, StorageError) as e:
@@ -1082,6 +1110,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             if dry_run:
                 console.print(markup_line("  File: {}", result["file_path"]))
                 console.print("[yellow]Dry run — no files modified.[/yellow]")
+            _print_warnings(console, result.get("warnings") or [])
 
         if skipped or partial:
             return Outcome.partial(result, rich=rich)

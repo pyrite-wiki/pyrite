@@ -102,7 +102,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
         """Browse entries with filters and pagination."""
@@ -179,7 +179,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
         """Fetch multiple entries in one call."""
@@ -198,10 +198,16 @@ def register_browse_commands(app: typer.Typer) -> None:
             # Each spec's KB is resolved before anything is read (#952): an
             # unknown KB or a shortname is refused, never reported as
             # `not_found`. A spec with no KB (":id") is left to the read.
+            # An unknown KB still refuses the whole call. A KB whose folder is
+            # gone does not (#2403, maintainer decision of 2026-12-18): its
+            # pairs are answered under `unreadable` with KB_UNREADABLE and the
+            # other pairs are read, as MCP `kb_batch_read` and REST do.
             for _eid, kb in parsed_ids:
-                require_kb(config, kb, db=db, output_format=output_format)
-            unreadable: list[dict[str, str]] = []
-            results = svc.get_entries(parsed_ids, include_warnings=True, unreadable=unreadable)
+                require_kb(config, kb, db=db, output_format=output_format, require_folder=False)
+            from ..services.access_policy import UNSCOPED
+
+            readable_pairs, unreadable = svc.split_gone_kb_pairs(parsed_ids, readable_kbs=UNSCOPED)
+            results = svc.get_entries(readable_pairs, include_warnings=True, unreadable=unreadable)
 
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
@@ -517,7 +523,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
         """Show recently changed entries."""
@@ -618,7 +624,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
         """Query dated timeline entries with their types and statuses."""
@@ -632,13 +638,13 @@ def register_browse_commands(app: typer.Typer) -> None:
                 sort_order=sort,
             )
 
-            if not results:
-                console.print("[yellow]No timeline events found.[/yellow]")
-                return
-
             formatted = _format_output({"count": len(results), "events": results}, output_format)
             if formatted is not None:
                 emit(formatted, output_format)
+                return
+
+            if not results:
+                console.print("[yellow]No timeline events found.[/yellow]")
                 return
 
             print_timeline(console, results)
@@ -654,7 +660,7 @@ def register_browse_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
         """List tags with counts."""
@@ -688,10 +694,16 @@ def register_browse_commands(app: typer.Typer) -> None:
             "json",
             "--format",
             callback=validate_output_format,
-            help="Output format: json, rich, markdown, csv, yaml",
+            help="Output format: json, rich, markdown, csv, csv-safe, yaml",
         ),
     ):
-        """Find entries that link to a given entry."""
+        """Find entries that link to a given entry.
+
+        Backlinks follow links only, including frontmatter `links:`,
+        `[\\[wikilinks]]` and Markdown links to entry files.
+        IDs in fields such as `actors` or `dependencies` are not links.
+        Add a link with `pyrite link` or `pyrite create --link`.
+        """
         with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
             from ..exceptions import PyriteError
             from ..services.graph_service import GraphService

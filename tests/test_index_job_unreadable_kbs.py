@@ -32,11 +32,7 @@ def _make_world(tmp_path: Path, kb_names: tuple[str, ...] = ("good", "other")):
 
 def _wait_for_rest_job(world, job_id: str) -> dict:
     """Wait for the server's IndexWorker to finish and return the REST job dict."""
-    from pyrite.server.api import get_index_worker
-
-    override = world.app.dependency_overrides.get(get_index_worker)
-    if override is not None:
-        override().wait_for_idle(timeout=10)
+    world.app.state.pyrite_start_index_worker().wait_for_idle(timeout=10)
     resp = world.client.get(f"/api/index/jobs/{job_id}")
     assert resp.status_code == 200, resp.text
     return resp.json()

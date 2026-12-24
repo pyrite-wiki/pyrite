@@ -10,10 +10,12 @@ Configuration is loaded from:
 
 import contextlib
 import copy
+import difflib
 import errno
 import logging
 import os
 import re
+import sys
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -29,6 +31,7 @@ from pyrite.exceptions import (
     ValidationError,
 )
 from pyrite.utils.private_files import create_private_file
+from pyrite.utils.terminal_text import inert
 from pyrite.utils.yaml import dump_yaml_file, load_yaml_file, read_kb_yaml
 
 logger = logging.getLogger(__name__)
@@ -266,12 +269,44 @@ class KBConfig:
         pyrite_dir.mkdir(exist_ok=True)
         return pyrite_dir / "index.db"
 
+    def require_folder(self) -> None:
+        """The one presence check for this KB's folder (#2403): return when
+        the path is a folder, else raise ``KBFolderMissingError``
+        (``KB_UNREADABLE``) when it is missing, is a file, or is a symbolic
+        link to nothing, and ``KBFilesUnreadableError`` (``KB_UNREADABLE``
+        too) when the OS will not say (a parent Pyrite may not search).
+
+        Asked live, never cached: a long-running server whose KB's folder
+        vanishes, or comes back, answers what is on disk now. Only the
+        folder itself: a folder it may not list passes here and is refused by
+        ``check_readable``; a folder with no kb.yaml is not gone.
+
+        ``kb_resolver.resolve_kb`` asks it after the scope check; the commands
+        that report on or remove a KB opt out there (``require_folder=False``).
+        ``tests/test_kb_folder_is_asked_once.py`` lists every other place
+        that asks whether a KB's folder is there.
+        """
+        import os
+        import stat
+
+        from .exceptions import KBFolderMissingError
+        from .utils.kb_files import KBFilesUnreadableError
+
+        try:
+            mode = os.stat(self.path).st_mode  # follows a link: a dangling one is missing
+        except (FileNotFoundError, NotADirectoryError):
+            raise KBFolderMissingError(self.name) from None
+        except OSError as e:
+            raise KBFilesUnreadableError() from e
+        if not stat.S_ISDIR(mode):
+            raise KBFolderMissingError(self.name)
+
     def check_readable(self) -> None:
         """Raise ``KBFilesUnreadableError`` (``KB_UNREADABLE``) when this KB's
         files cannot be read: its folder cannot be listed, whether it has a
         kb.yaml cannot be told, or its kb.yaml is there and cannot be read.
-        A missing folder (or a path that is not one) is not this answer; its
-        callers already handle that. A kb.yaml that leads outside the KB (a
+        A missing folder (or a path that is not one) is not this answer:
+        ``require_folder`` is (#2403). A kb.yaml that leads outside the KB (a
         link out, a second hard link) raises ``KBFileReadOutsideRootError``
         (``OUTSIDE_KB_ROOT``), as ``kb_schema`` does: the reconcile would
         otherwise read every file against a schema it cannot have and
@@ -1258,7 +1293,7 @@ class PyriteConfig:
             return kb
         return self._db_kb_cache.get(name)
 
-    def require_kb(self, name: str, *, db: Any = None) -> KBConfig:
+    def require_kb(self, name: str, *, db: Any = None, require_folder: bool = True) -> KBConfig:
         """The KB a request names, or ``KBNotFoundError`` (``KB_NOT_FOUND``).
 
         For a service read that would otherwise answer an empty result for a
@@ -1270,10 +1305,12 @@ class PyriteConfig:
         found. A blank name names no KB (never "unknown", #846/#528); a
         service that calls this acts on one KB, so a blank is refused as
         ``ValidationError`` (``VALIDATION_FAILED``): the caller named none.
+        A KB whose folder is gone is ``KB_UNREADABLE`` unless
+        ``require_folder=False`` (``resolve_kb``, #2403).
         """
         from .services.kb_resolver import resolve_kb
 
-        kb = resolve_kb(self, name, readable_kbs=None, db=db)
+        kb = resolve_kb(self, name, readable_kbs=None, db=db, require_folder=require_folder)
         if kb is None:
             raise ValidationError("A knowledge base must be named")
         return kb
@@ -1856,11 +1893,42 @@ def _home_config_dir() -> Path:
     return Path("~/.pyrite").expanduser().resolve()
 
 
+_warned_config_dir_ignored: bool = False
+_CONFIG_DIR_WARN_LOCK = threading.Lock()
+
+
+def _warn_config_dir_ignored(data_path: Path) -> None:
+    """Warn once per process when PYRITE_DATA_DIR overrides PYRITE_CONFIG_DIR (#602)."""
+    global _warned_config_dir_ignored
+    with _CONFIG_DIR_WARN_LOCK:
+        if _warned_config_dir_ignored:
+            return
+        _warned_config_dir_ignored = True
+    err = sys.stderr
+    if err is None:
+        return  # print(file=None) would send the warning to stdout.
+    message = inert(
+        f"pyrite: warning: reading config.yaml from {data_path} (PYRITE_DATA_DIR); "
+        "PYRITE_CONFIG_DIR was ignored."
+    ).replace("\n", "\\n")
+    try:
+        encoding = getattr(err, "encoding", None)
+        if encoding:
+            message = message.encode(encoding, "backslashreplace").decode(encoding)
+        err.write(message + "\n")
+        err.flush()
+    except (AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError):
+        # A closed or incompatible stderr must not break config resolution at import.
+        return
+
+
 def resolve_config_source(start: Path | None = None) -> tuple[Path, bool]:
     """Where this process reads its config from, and whether it is trusted.
 
     1. ``PYRITE_DATA_DIR`` or ``PYRITE_CONFIG_DIR`` when set -- explicit wins,
-       and is trusted: the user named it.
+       and is trusted: the user named it. When both are set and resolve to
+       different directories, ``PYRITE_DATA_DIR`` wins and a one-line warning
+       is printed to stderr once per process (#602).
     2. A repo-local ``.pyrite/config.yaml``, searched upward from ``start``
        (the cwd). A worktree per session (ADR-0032) needs a KB registry that
        points at *that* checkout's ``kb/``; through ``~/.pyrite`` every
@@ -1869,9 +1937,21 @@ def resolve_config_source(start: Path | None = None) -> tuple[Path, bool]:
        the keys :func:`_restrict_untrusted` lets through are used.
     3. ``~/.pyrite``, trusted.
     """
-    explicit = os.environ.get("PYRITE_DATA_DIR") or os.environ.get("PYRITE_CONFIG_DIR")
-    if explicit:
-        return Path(explicit).expanduser().resolve(), True
+    data_dir = os.environ.get("PYRITE_DATA_DIR")
+    config_dir = os.environ.get("PYRITE_CONFIG_DIR")
+    if data_dir:
+        data_path = Path(data_dir).expanduser().resolve()
+        if config_dir:
+            try:
+                config_path = Path(config_dir).expanduser().resolve()
+            except (OSError, RuntimeError):
+                # The ignored path is only for comparison. It cannot veto the data dir.
+                config_path = None
+            if config_path != data_path:
+                _warn_config_dir_ignored(data_path)
+        return data_path, True
+    if config_dir:
+        return Path(config_dir).expanduser().resolve(), True
     home = _home_config_dir()
     here = (start or Path.cwd()).resolve()
     for candidate in (here, *here.parents):
@@ -2040,6 +2120,28 @@ def _apply_env_overrides(config: PyriteConfig) -> None:
 # security decision.
 _UNTRUSTED_TOP_KEYS = frozenset({"version", "knowledge_bases", "settings"})
 _UNTRUSTED_KB_KEYS = frozenset({"name", "path", "kb_type", "description", "read_only", "shortname"})
+# Every key a `knowledge_bases` row takes: what `PyriteConfig.from_dict` reads.
+# A key outside this set is a typo the user cannot see the effect of, so it is
+# named in a warning in any config, trusted or not (#2497).
+_KB_ROW_KEYS = frozenset(
+    {
+        "name",
+        "path",
+        "kb_type",
+        "description",
+        "read_only",
+        "remote",
+        "repo",
+        "repo_subpath",
+        "shortname",
+        "ephemeral",
+        "ttl",
+        "created_at_ts",
+        "default_role",
+        "landing",
+    }
+)
+
 # default_role is an exposure setting: from an untrusted source only "none"
 # (which can only close a KB) is kept.
 _UNTRUSTED_SETTINGS_KEYS = frozenset({"index_path", "auto_embed", "search_mode", "summary_length"})
@@ -2051,6 +2153,37 @@ def _untrusted_settings_defaults() -> dict[str, Any]:
     return PyriteConfig().to_dict()["settings"]
 
 
+def _warn_unknown_kb_row_keys(data: Any, config_file: Path) -> None:
+    """Name every key on a `knowledge_bases` row that Pyrite does not read,
+    and the key it was probably meant to be.
+
+    One path for both config modes: the same row is reported the same way
+    whether the config is trusted or repo-local, so the two cannot drift
+    (#2497). Called before ``_restrict_untrusted``, which would otherwise drop
+    a row's unknown key for its own reason, or silently in a trusted config.
+    """
+    if not isinstance(data, dict):
+        return
+    for kb in data.get("knowledge_bases") or []:
+        if not isinstance(kb, dict):
+            continue
+        for key in kb:
+            if key in _KB_ROW_KEYS:
+                continue
+            # ruamel loads `1: x` as an int key, and difflib needs a string:
+            # without this, a row key that is not a string raised TypeError
+            # where such a file used to load fine.
+            close = difflib.get_close_matches(str(key), sorted(_KB_ROW_KEYS), n=1, cutoff=0.6)
+            logger.warning(
+                "Ignoring knowledge_bases[%s].%s in %s: a knowledge base row has no `%s` key%s",
+                kb.get("name"),
+                key,
+                config_file,
+                key,
+                f"; did you mean `{close[0]}`?" if close else ".",
+            )
+
+
 def _untrusted_kb_entry(kb: dict[str, Any], ignored: list[str] | None = None) -> dict[str, Any]:
     """A KB entry reduced to what an untrusted config may set."""
     kept = {k: v for k, v in kb.items() if k in _UNTRUSTED_KB_KEYS}
@@ -2058,7 +2191,9 @@ def _untrusted_kb_entry(kb: dict[str, Any], ignored: list[str] | None = None) ->
         kept["default_role"] = "none"
     if ignored is not None:
         for key, value in kb.items():
-            if key in kept or value in (None, "", False, []):
+            # A key no KB row takes is reported by _warn_unknown_kb_row_keys,
+            # with the key it was meant to be: not as a security refusal.
+            if key in kept or key not in _KB_ROW_KEYS or value in (None, "", False, []):
                 continue
             ignored.append(f"knowledge_bases[{kb.get('name')}].{key}")
     return kept
@@ -2143,6 +2278,10 @@ def load_config(*, create_dir: bool = True) -> PyriteConfig:
     config_file, trusted = current_config_source()
     if config_file.exists():
         data = load_yaml_file(config_file)
+        # Before the filter below, in every mode: a key on a KB row that
+        # Pyrite does not read is a typo, and it is named with its
+        # suggestion whether or not the config is trusted (#2497).
+        _warn_unknown_kb_row_keys(data, config_file)
         ignored: list[str] = []
         if not trusted:
             data, ignored = _restrict_untrusted(data, config_file)
@@ -2150,7 +2289,7 @@ def load_config(*, create_dir: bool = True) -> PyriteConfig:
         if not trusted:
             root = config_file.parent.parent.resolve()
             config._confine_root = root
-            ignored += _contain_untrusted_paths(config, root)
+            refused = _contain_untrusted_paths(config, root)
             for key in ignored:
                 if key.endswith(".landing"):
                     # Loud on its own line: dropping `landing: review` sends
@@ -2162,13 +2301,24 @@ def load_config(*, create_dir: bool = True) -> PyriteConfig:
                         key,
                         config_file,
                     )
+            # Two reasons, said apart: a key the sandbox does not allow, and a
+            # path that leaves the tree. One message for both told a user with
+            # a typo'd key to move PYRITE_CONFIG_DIR (#2497).
             if ignored:
                 logger.warning(
-                    "Ignoring %s from the untrusted repo-local config %s: a config "
-                    "found by searching up from the working directory may only name "
-                    "paths inside its own tree. To trust it in full, point "
+                    "Ignoring %s from the untrusted repo-local config %s: not a key a "
+                    "repo-local config may set. To trust it in full, point "
                     "PYRITE_CONFIG_DIR at %s.",
                     ", ".join(ignored),
+                    config_file,
+                    config_file.parent,
+                )
+            if refused:
+                logger.warning(
+                    "Ignoring %s from the untrusted repo-local config %s: it names a "
+                    "path outside the tree the config came from. To trust it in full, "
+                    "point PYRITE_CONFIG_DIR at %s.",
+                    ", ".join(refused),
                     config_file,
                     config_file.parent,
                 )

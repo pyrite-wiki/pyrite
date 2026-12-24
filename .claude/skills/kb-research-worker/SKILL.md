@@ -115,7 +115,9 @@ pyrite qa validate <kb> --severity error
 
 `index sync --confirm` must exit 0: every named entry is indexed and
 searchable (exit 3 names the one that is not). `qa validate` must show no
-issue for your ids.
+issue for your ids. It can exit 1 on an issue with no entry id, such as
+`index_out_of_date` while another worker's write is landing: that one is not
+yours.
 
 > **Design.** The files are the KB; the index catches up with them. `--confirm`
 > is how a writer knows the catch-up happened (P1, P5).

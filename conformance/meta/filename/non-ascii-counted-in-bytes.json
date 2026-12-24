@@ -1,0 +1,9 @@
+{
+  "description": "The 180 limit counts UTF-8 bytes, not characters: 91 two-byte characters are 182 bytes. Every character of the prefix is dropped, so the prefix is `entry`.",
+  "input": {
+    "id": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+  },
+  "expected": {
+    "name": "entry--hb27c5660e163dfd2222145b0ff2e7ae9.jsonl"
+  }
+}

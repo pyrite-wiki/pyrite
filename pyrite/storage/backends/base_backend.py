@@ -22,10 +22,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import CursorResult, null
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
 
+from ...exceptions import StorageError
+from ...schema.meta_ledger import verified_column
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
 from ...utils.metadata import parse_metadata as decode_metadata
+from ..errors import storage_error_from
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
 from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds
 
@@ -54,6 +60,25 @@ def kb_names_clause(
         params[key] = name
         keys.append(f":{key}")
     return f"{column} IN ({', '.join(keys)})"
+
+
+def escape_like(value: str) -> str:
+    """Escape SQL ``LIKE`` metacharacters (``\\``, ``%``, ``_``) for ``ESCAPE '\\'``."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+#: Postgres' ``serialization_failure``: a REPEATABLE READ or SERIALIZABLE
+#: session wrote a row that another transaction changed after its snapshot.
+_PG_SERIALIZATION_FAILURE = "40001"
+
+_LOST_WRITE_SUGGESTION = (
+    "Another process may have been writing or deleting this entry's index row at the "
+    "same time. Run `pyrite index sync` to index the entry's file again."
+)
+
+
+def _lost_write(entry_id: str, kb_name: str) -> str:
+    return f"Entry '{entry_id}' in KB '{kb_name}' was not written to the index"
 
 
 #: A link row's identity: (target, target_kb, relation, target_prefix,
@@ -409,7 +434,12 @@ class BaseBackend(ABC):
     # =====================================================================
 
     def upsert_entry(self, entry_data: dict[str, Any]) -> None:
-        """Insert or update an entry with tags, sources, links, refs, blocks."""
+        """Insert or update an entry with tags, sources, links, refs, blocks.
+
+        Returns only when the row was written. A write that loses a race with
+        another process and leaves no row of its own raises ``StorageError``;
+        nothing of it is kept (#2729).
+        """
         # Read from an untyped row dict; a missing key reaches the ORM as None
         # and is refused there, as before.
         entry_id: Any = entry_data.get("id")
@@ -446,8 +476,20 @@ class BaseBackend(ABC):
             if entry_data.get("_kb_root") or "_edge_endpoints" in entry_data:
                 self._sync_edge_endpoints(entry_id, kb_name, entry_data)
             self._session.commit()
-        except Exception:
+        except Exception as exc:
             self._session.rollback()
+            # StaleDataError: an UPDATE matched no row, because another process
+            # deleted it after this write read it.
+            if isinstance(exc, StaleDataError) or (
+                isinstance(exc, OperationalError)
+                and getattr(exc.orig, "pgcode", None) == _PG_SERIALIZATION_FAILURE
+            ):
+                raise storage_error_from(
+                    exc,
+                    _lost_write(entry_id, kb_name),
+                    with_detail=False,
+                    suggestion=_LOST_WRITE_SUGGESTION,
+                ) from exc
             raise
 
     def _upsert_entry_main(self, entry_id: str, kb_name: str, entry_data: dict[str, Any]) -> None:
@@ -459,8 +501,54 @@ class BaseBackend(ABC):
         aliases = entry_data.get("aliases") or []
         aliases_json = json.dumps(list(aliases), cls=_SafeEncoder) if aliases else None
 
-        existing = self._session.get(Entry, (entry_id, kb_name))
-        if existing:
+        key = (entry_id, kb_name)
+        existing = self._session.get(Entry, key)
+        if existing is None:
+            # Keyed by column name (`metadata` is the `extra_data` attribute).
+            row = {
+                "id": entry_id,
+                "kb_name": kb_name,
+                "entry_type": entry_data.get("entry_type"),
+                "title": entry_data.get("title"),
+                "body": entry_data.get("body"),
+                "summary": entry_data.get("summary"),
+                "file_path": entry_data.get("file_path"),
+                "content_hash": entry_data.get("content_hash"),
+                "file_mtime_ns": entry_data.get("file_mtime_ns"),
+                "file_size": entry_data.get("file_size"),
+                "meta_state": entry_data.get("meta_state"),
+                "date": entry_data.get("date"),
+                "importance": entry_data.get("importance"),
+                "status": entry_data.get("status"),
+                "location": entry_data.get("location"),
+                # Protocol columns (ADR-0017)
+                "assignee": entry_data.get("assignee"),
+                "assigned_at": entry_data.get("assigned_at"),
+                "priority": entry_data.get("priority"),
+                "due_date": entry_data.get("due_date"),
+                "start_date": entry_data.get("start_date"),
+                "end_date": entry_data.get("end_date"),
+                "coordinates": entry_data.get("coordinates"),
+                "fips": entry_data.get("fips"),
+                "state": entry_data.get("state"),
+                "lifecycle": entry_data.get("lifecycle", "active"),
+                "metadata": metadata_json,
+                "aliases": aliases_json,
+                "created_at": entry_data.get("created_at"),
+                "updated_at": entry_data.get("updated_at"),
+                # Always set indexed_at explicitly — the Column's
+                # server_default="CURRENT_TIMESTAMP" stores the literal
+                # string under some SQLAlchemy/SQLite combinations, which
+                # breaks `_is_stale` on every subsequent sync.
+                # Microsecond precision + explicit UTC offset so
+                # `_is_stale` comparisons against sub-second file mtimes
+                # don't produce false positives immediately after index.
+                "indexed_at": datetime.now(UTC).isoformat(timespec="microseconds"),
+                "created_by": entry_data.get("created_by"),
+                "modified_by": entry_data.get("modified_by"),
+            }
+            existing = self._insert_or_reread(row, key)
+        if existing is not None:
             existing.entry_type = entry_data.get("entry_type")
             existing.title = entry_data.get("title")
             existing.body = entry_data.get("body")
@@ -469,6 +557,7 @@ class BaseBackend(ABC):
             existing.content_hash = entry_data.get("content_hash")
             existing.file_mtime_ns = entry_data.get("file_mtime_ns")
             existing.file_size = entry_data.get("file_size")
+            existing.meta_state = entry_data.get("meta_state")  # type: ignore[assignment]
             existing.date = entry_data.get("date")
             existing.importance = entry_data.get("importance")
             existing.status = entry_data.get("status")
@@ -495,50 +584,47 @@ class BaseBackend(ABC):
                 existing.created_by = entry_data.get("created_by")
             if entry_data.get("modified_by"):
                 existing.modified_by = entry_data.get("modified_by")
-        else:
-            entry = Entry(
-                id=entry_id,
-                kb_name=kb_name,
-                entry_type=entry_data.get("entry_type"),
-                title=entry_data.get("title"),
-                body=entry_data.get("body"),
-                summary=entry_data.get("summary"),
-                file_path=entry_data.get("file_path"),
-                content_hash=entry_data.get("content_hash"),
-                file_mtime_ns=entry_data.get("file_mtime_ns"),
-                file_size=entry_data.get("file_size"),
-                date=entry_data.get("date"),
-                importance=entry_data.get("importance"),
-                status=entry_data.get("status"),
-                location=entry_data.get("location"),
-                # Protocol columns (ADR-0017)
-                assignee=entry_data.get("assignee"),
-                assigned_at=entry_data.get("assigned_at"),
-                priority=entry_data.get("priority"),
-                due_date=entry_data.get("due_date"),
-                start_date=entry_data.get("start_date"),
-                end_date=entry_data.get("end_date"),
-                coordinates=entry_data.get("coordinates"),
-                fips=entry_data.get("fips"),
-                state=entry_data.get("state"),
-                lifecycle=entry_data.get("lifecycle", "active"),
-                extra_data=metadata_json,
-                aliases=aliases_json,
-                created_at=entry_data.get("created_at"),
-                updated_at=entry_data.get("updated_at"),
-                # Always set indexed_at explicitly — the Column's
-                # server_default="CURRENT_TIMESTAMP" stores the literal
-                # string under some SQLAlchemy/SQLite combinations, which
-                # breaks `_is_stale` on every subsequent sync.
-                # Microsecond precision + explicit UTC offset so
-                # `_is_stale` comparisons against sub-second file mtimes
-                # don't produce false positives immediately after index.
-                indexed_at=datetime.now(UTC).isoformat(timespec="microseconds"),
-                created_by=entry_data.get("created_by"),
-                modified_by=entry_data.get("modified_by"),
-            )
-            self._session.add(entry)
         self._session.flush()
+
+    def _insert_or_reread(self, row: dict[str, Any], key: tuple[str, str]) -> Entry | None:
+        """Insert ``row``; None if it was inserted, else the row to update.
+
+        Another process can index this entry between the caller's read and the
+        insert (a second worker's `index sync` finding the file this write just
+        made, #2729): that row is returned, and this write lands as the update
+        it would have been a moment later. If that row is gone again before it
+        is read (Postgres, where an insert that did nothing holds no lock), the
+        insert is tried once more. A write that still has no row raises: it is
+        never dropped silently.
+        """
+        for _attempt in range(2):
+            if self._insert_entry_if_absent(row):
+                return None
+            existing = self._session.get(Entry, key, populate_existing=True)
+            if existing is not None:
+                return existing
+        error = StorageError(_lost_write(*key))
+        error.suggestion = _LOST_WRITE_SUGGESTION
+        raise error
+
+    def _insert_entry_if_absent(self, row: dict[str, Any]) -> bool:
+        """Insert the ``entry`` row unless one with its key exists; True if it did.
+
+        One statement, ``INSERT ... ON CONFLICT (id, kb_name) DO NOTHING``, so
+        a row another process committed after this write read "no row" is a
+        no-op here, not an ``IntegrityError`` (#2729). ``row`` is keyed by
+        column name.
+        """
+        # Only the dialect in use: importing the other costs every command
+        # its modules (tests/test_cli_startup_budget.py).
+        if self._session.get_bind().dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert  # type: ignore[assignment]
+        stmt = insert(Entry.__table__).values(row)  # type: ignore[arg-type]
+        stmt = stmt.on_conflict_do_nothing(index_elements=["id", "kb_name"])
+        result: CursorResult[Any] = self._session.execute(stmt)  # type: ignore[assignment]
+        return bool(result.rowcount == 1)
 
     def _sync_tags(self, entry_id: str, kb_name: str, tags: list[str]) -> None:
         self._session.query(EntryTag).filter_by(entry_id=entry_id, kb_name=kb_name).delete()
@@ -558,6 +644,7 @@ class BaseBackend(ABC):
     def _sync_sources(self, entry_id: str, kb_name: str, sources: list[dict[str, Any]]) -> None:
         self._session.query(Source).filter_by(entry_id=entry_id, kb_name=kb_name).delete()
         for src in sources:
+            column = verified_column(src)
             self._session.add(
                 Source(
                     entry_id=entry_id,
@@ -566,7 +653,9 @@ class BaseBackend(ABC):
                     url=src.get("url", ""),
                     outlet=src.get("outlet", ""),
                     date=src.get("date", ""),
-                    verified=1 if src.get("verified") else 0,
+                    # NULL is unknown (#2569); a bare None would take the
+                    # column's default, 0, at insert.
+                    verified=null() if column is None else column,
                 )
             )
 
@@ -735,6 +824,54 @@ class BaseBackend(ABC):
         result["links"] = self._get_entry_links(entry_id, kb_name)
         return result
 
+    def entry_ids_folding_like(self, entry_id: str, kb_name: str) -> list[str]:
+        """The live ids of ``kb_name`` equal to ``entry_id`` after Unicode case
+        folding, ``entry_id`` itself included when live (ADR-0055 3.2, #2569).
+
+        SQL narrows the rows to ASCII ids whose ASCII ``lower()`` is the id's
+        lower or casefold form, plus every id with a non-ASCII character (the
+        databases' ``lower()`` cannot fold those); Python's ``casefold``
+        decides. So "kelvin" finds "\u212aelvin" and "strasse" finds "STRAßE"."""
+        from sqlalchemy import LargeBinary, cast, func, or_
+
+        if self._session.get_bind().dialect.name == "postgresql":
+            non_ascii = func.octet_length(Entry.id) != func.char_length(Entry.id)
+        else:
+            non_ascii = func.length(cast(Entry.id, LargeBinary)) != func.length(Entry.id)
+        rows: list[tuple[str]] = (
+            self._session.query(Entry.id)
+            .filter(
+                Entry.kb_name == kb_name,
+                or_(
+                    func.lower(Entry.id).in_({entry_id.lower(), entry_id.casefold()}),
+                    non_ascii,
+                ),
+            )
+            .all()
+        )
+        folded = entry_id.casefold()
+        return sorted(row_id for (row_id,) in rows if row_id.casefold() == folded)
+
+    def entry_meta_states(self, ids: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """``{(entry_id, kb_name): meta_state}`` for those of ``ids`` whose row
+        has one (#2569). One query per KB named."""
+        out: dict[tuple[str, str], str] = {}
+        by_kb: dict[str, set[str]] = {}
+        for entry_id, kb_name in ids:
+            by_kb.setdefault(kb_name, set()).add(entry_id)
+        for kb_name, entry_ids in by_kb.items():
+            rows: list[Any] = (
+                self._session.query(Entry.id, Entry.meta_state)
+                .filter(
+                    Entry.kb_name == kb_name,
+                    Entry.id.in_(sorted(entry_ids)),
+                    Entry.meta_state.isnot(None),
+                )
+                .all()
+            )
+            out.update({(row_id, kb_name): state for row_id, state in rows})
+        return out
+
     def get_entries(self, ids: list[tuple[str, str]]) -> list[dict[str, Any]]:
         """Batch-get multiple entries by (entry_id, kb_name) pairs."""
         if not ids:
@@ -862,7 +999,7 @@ class BaseBackend(ABC):
                 "url": s.url,
                 "outlet": s.outlet,
                 "date": s.date,
-                "verified": s.verified,
+                **({} if s.verified is None else {"verified": s.verified}),
             }
             for s in sources
         ]
@@ -1037,6 +1174,8 @@ class BaseBackend(ABC):
                 Entry.content_hash,
                 Entry.file_mtime_ns,
                 Entry.file_size,
+                Entry.entry_type,
+                Entry.meta_state,
             )
             .filter_by(kb_name=kb_name)
             .all()
@@ -1049,6 +1188,8 @@ class BaseBackend(ABC):
                 "content_hash": r[3],
                 "file_mtime_ns": r[4],
                 "file_size": r[5],
+                "entry_type": r[6],
+                "meta_state": r[7],
             }
             for r in rows
         ]
@@ -1668,10 +1809,10 @@ class BaseBackend(ABC):
             sort_by = "title"
         if sort_order not in ("asc", "desc"):
             sort_order = "asc"
-        folder_prefix = folder_path.rstrip("/") + "/"
+        folder_prefix = escape_like(folder_path.rstrip("/") + "/")
         sql = f"""
             SELECT * FROM entry
-            WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix
+            WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix ESCAPE '\\'
               AND entry_type != 'collection'
             ORDER BY {sort_by} {sort_order}
             LIMIT :limit OFFSET :offset
@@ -1688,11 +1829,11 @@ class BaseBackend(ABC):
         return shape_entry_rows(rows, self._session)
 
     def count_entries_in_folder(self, kb_name: str, folder_path: str) -> int:
-        folder_prefix = folder_path.rstrip("/") + "/"
+        folder_prefix = escape_like(folder_path.rstrip("/") + "/")
         return (
             self._exec_scalar(
                 """SELECT COUNT(*) FROM entry
-               WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix
+               WHERE kb_name = :kb_name AND file_path LIKE :folder_prefix ESCAPE '\\'
                  AND entry_type != 'collection'""",
                 {"kb_name": kb_name, "folder_prefix": folder_prefix + "%"},
             )

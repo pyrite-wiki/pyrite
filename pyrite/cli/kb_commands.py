@@ -88,7 +88,7 @@ def kb_list(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """List all configured knowledge bases."""
@@ -116,14 +116,17 @@ def kb_list(
                     # operator's own process (ADR-0052 N3).
                     kb["error_detail"] = outside_text(exc.__cause__)
 
-        if not kbs:
-            console.print("[yellow]No knowledge bases configured.[/yellow]")
-            console.print("Add a KB with: pyrite kb add <path> --name <name>")
-            return
-
         formatted = _format_output({"kbs": kbs}, output_format)
         if formatted is not None:
             emit(formatted, output_format)
+            return
+
+        if not kbs:
+            if kb_type and registry.list_kbs():
+                console.print(markup_line("[yellow]No KBs of type '{}'.[/yellow]", kb_type))
+            else:
+                console.print("[yellow]No knowledge bases configured.[/yellow]")
+                console.print("Add a KB with: pyrite kb add <path> --name <name>")
             return
 
         table = Table(title="Knowledge Bases")
@@ -199,7 +202,13 @@ def kb_remove(
     force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation"),
 ):
     """Remove a knowledge base from the registry."""
-    with cli_registry_context(kbs=(name,), output_format="rich") as (config, db, svc, registry):
+    # A KB whose folder is gone is removed too: that is the way out (#2403).
+    with cli_registry_context(kbs=(name,), output_format="rich", require_folder=False) as (
+        config,
+        db,
+        svc,
+        registry,
+    ):
         kb = registry.get_kb(name)
         if not kb:
             from ..utils.errors import cli_error
@@ -237,7 +246,7 @@ def kb_discover(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Auto-discover knowledge bases by finding kb.yaml files.
@@ -253,6 +262,10 @@ def kb_discover(
     discovered = auto_discover_kbs(search_paths)
 
     if not discovered:
+        formatted = _format_output({"discovered": []}, output_format)
+        if formatted is not None:
+            emit(formatted, output_format)
+            return
         console.print("[yellow]No KB configurations found.[/yellow]")
         return
 
@@ -393,7 +406,7 @@ def kb_validate(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Validate knowledge base configuration and contents.
@@ -412,7 +425,8 @@ def kb_validate(
     from ..utils.kb_files import KB_YAML_REFUSALS
 
     config = load_config()
-    require_kb(config, name, output_format=output_format)
+    # The report says a gone folder is gone (KBConfig.validate), exit 1 (#2403).
+    require_kb(config, name, output_format=output_format, require_folder=False)
 
     def _select_kbs(current_config) -> list[KBConfig]:
         if name:
@@ -654,7 +668,7 @@ def kb_reindex(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Reindex a specific knowledge base."""
@@ -731,11 +745,20 @@ def kb_health(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
-    """Check health of a knowledge base."""
-    with cli_registry_context(kbs=(kb_name,), output_format=output_format) as (
+    """Check health of a knowledge base.
+
+    Exit code: 1 when the KB's folder is gone (``path_exists: false``,
+    #2123) or the name is not a KB; otherwise 0, the report saying whether
+    the KB is healthy.
+    """
+    # The report a gone folder is for (#2403): resolved without the presence
+    # check, then answered with `healthy: false` and exit 1.
+    with cli_registry_context(
+        kbs=(kb_name,), output_format=output_format, require_folder=False
+    ) as (
         config,
         db,
         svc,
@@ -751,6 +774,7 @@ def kb_health(
         formatted = _format_output(result, output_format)
         if formatted is not None:
             emit(formatted, output_format)
+            _exit_if_folder_gone(registry, kb_name)
             return
 
         status = Text.from_markup(
@@ -792,6 +816,26 @@ def kb_health(
                     noun,
                 )
             )
+        _exit_if_folder_gone(registry, kb_name)
+
+
+def _exit_if_folder_gone(registry, kb_name: str) -> None:
+    """`kb health` exits 1 for a KB whose folder is gone, after its report
+    (#2123; the maintainer's decision of 2026-12-14): the check failed, and
+    a script must be able to tell (docs/json-contracts.md, "Check
+    commands"). The report itself is unchanged. "Gone" is decided once, by
+    the one presence check (``KBConfig.require_folder``): missing, a file, or
+    a link to nothing. The report's ``path_exists`` is not asked: it says
+    only the first and the last."""
+    from ..exceptions import KBUnreadableError
+
+    kb = registry.get_kb_config(kb_name)
+    if kb is None:
+        return
+    try:
+        kb.require_folder()
+    except KBUnreadableError:
+        raise typer.Exit(1) from None
 
 
 def _print_left_out(console, skipped: list[dict] | None) -> None:
@@ -957,7 +1001,7 @@ def schema_show(
         "--format",
         "-f",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Show the current schema for a KB."""
@@ -1018,7 +1062,7 @@ def schema_add_type(
         "--format",
         "-f",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Add a type definition to a KB's schema."""
@@ -1059,7 +1103,7 @@ def schema_remove_type(
         "--format",
         "-f",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Remove a type definition from a KB's schema."""
@@ -1090,7 +1134,7 @@ def schema_set(
         "--format",
         "-f",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Replace schema from a YAML file."""

@@ -12,8 +12,8 @@ from ...config import PyriteConfig
 from ...exceptions import (
     AccessDenied,
     ConflictError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBReadOnlyError,
     KBUnreadableError,
     PyriteError,
@@ -426,7 +426,13 @@ def batch_read_entries(
     if not scope.unscoped:
         # Items in KBs the caller may not read are reported as not found.
         ids = [(eid, kb) for eid, kb in ids if scope.permits(kb)]
-    unreadable: list[dict[str, str]] = []
+    # The pairs' KBs are nested in the body, where the read guard does not look
+    # (`_resolve_kb_names` reads top-level keys), so each KB the caller may
+    # read goes through the one resolver here. A pair in a KB whose folder is
+    # gone is answered per pair under `unreadable` (code KB_UNREADABLE) and the
+    # other pairs are still read (#2403, maintainer decision 4); one that is
+    # not there stays a plain miss in not_found, as before.
+    ids, unreadable = svc.split_gone_kb_pairs(ids, readable_kbs=scope.as_set())
     results = svc.get_entries(ids, include_warnings=True, unreadable=unreadable)
 
     # `[]` is no projection. A non-empty list that cleans to nothing (`[""]`,
@@ -555,10 +561,14 @@ def resolve_entry(
 def export_entries(
     request: Request,
     kb: str = Query(..., description="KB to export"),
-    format: str = Query("json", description="Export format: json, markdown, csv"),
+    format: str = Query("json", description="Export format: json, markdown, csv, csv-safe"),
     entry_type: str | None = Query(None, description="Filter by entry type"),
     tag: str | None = Query(None, description="Filter by tag"),
     limit: int = Query(10000, ge=1, le=50000),
+    csv_safe: bool = Query(
+        False,
+        description="Prefix CSV cells starting with spreadsheet formula characters",
+    ),
     svc: KBService = Depends(get_kb_service),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
@@ -581,7 +591,8 @@ def export_entries(
             full_entries.append(full)
 
     registry = get_format_registry()
-    fmt_spec = registry.get(format)
+    resolved_format = "csv-safe" if (format == "csv" and csv_safe) else format
+    fmt_spec = registry.get(resolved_format)
     if not fmt_spec:
         raise HTTPException(
             status_code=400,
@@ -760,7 +771,13 @@ def get_entry(
     resolver=Depends(get_worktree_resolver),
     scope: ReadScope = Depends(authorize(Action.KB_READ, KB)),
 ):
-    """Get entry by ID."""
+    """Get entry by ID.
+
+    Backlinks follow links only, including frontmatter `links:`, `[[wikilinks]]`
+    and Markdown links to entry files. IDs in fields such as `actors` or
+    `dependencies` are not links. Add a link with `pyrite link` or
+    `pyrite create --link`.
+    """
     # Use overlay so user sees their own edits
     auth_user = getattr(request.state, "auth_user", None)
     if auth_user and kb:
@@ -971,6 +988,9 @@ def update_entry(
         fields["tags"] = req.tags
     if req.metadata is not None:
         fields["metadata"] = req.metadata
+    if "derived" in req.model_fields_set:
+        # A GET's reading, sent back: set aside and named in `ignored` (#2402).
+        fields["derived"] = req.derived
 
     updates, ignored, unchanged = svc.split_echoed_update(entry_id, req.kb, fields)
     # `id` is never something the client sent (see the comment above) -- a
@@ -1028,6 +1048,23 @@ def update_entry(
     )
 
 
+def _with_meta_remove(response: UpdateResponse, written: Any) -> Any:
+    """``response``, plus what a remove from a field with declared meta
+    sub-keys did (#2568): ``removed``, or ``outcome: "nothing"`` and
+    ``not_found``. The keys are added only then, so every other update
+    answers exactly as before (ADR-0055 recorded decision 29)."""
+    if not written.removed and not written.not_found:
+        return response
+    body = response.model_dump(mode="json")
+    if written.removed:
+        body["removed"] = written.removed
+    if written.not_found:
+        body["updated"] = False
+        body["outcome"] = "nothing"
+        body["not_found"] = written.not_found
+    return JSONResponse(content=body)
+
+
 @router.patch(
     "/entries/{entry_id}",
     response_model=UpdateResponse,
@@ -1083,7 +1120,7 @@ def patch_entry_field(
             status_code=400, detail={"code": "UPDATE_FAILED", "message": public_text(e, log=logger)}
         )
 
-    return UpdateResponse(
+    response = UpdateResponse(
         updated=True,
         id=entry_id,
         warnings=written.warnings,
@@ -1091,6 +1128,7 @@ def patch_entry_field(
         locked=written.locked,
         not_moved=written.not_moved,
     )
+    return _with_meta_remove(response, written)
 
 
 @router.delete(
@@ -1116,8 +1154,8 @@ def delete_entry(
         # (a blank name is a ValidationError, below) carries the class code
         # through the central handler (#610).
         raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": str(e)})
-    except EntryLoadError as e:
-        raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a)
+    except EntryUnreadableError as e:
+        raise refusal_http(e)  # ENTRY_UNREADABLE 422: nothing deleted (ADR-0042 8a, #777)
     except KBUnreadableError:
         raise  # KB_UNREADABLE from the central handler, as on every verb (#1542)
     except (AccessDenied, ConflictError, StorageError, KBReadOnlyError):

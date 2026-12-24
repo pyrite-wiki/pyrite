@@ -104,6 +104,12 @@ pwd                           # your checkout; a worktree under ../pyrite-wt/ if
 11. **A value read from `kb.yaml` goes through `read_kb_yaml`**
    (`pyrite/utils/yaml.py`); a guard refuses other parse sites, sometimes only in
    the merge queue.
+12. **Every write path ends in a row or an error.** For a change under
+   `pyrite/storage/` (an upsert, an `ON CONFLICT` fallback, a retry), list each
+   branch and show it either writes the row or raises. A branch that can finish
+   with nothing written and no error (a re-read that returns `None` after a
+   conflict, a concurrent delete) is a silent data loss: make it raise, and test
+   that branch by forcing it.
 
 Bugs and user requests live in GitHub Issues, the roadmap (epics, backlog
 items, ADRs) in `kb/`, never both (ADR-0033). A bug you fix here needs no
@@ -185,16 +191,19 @@ Run the command that proves the claim, read its output, then claim. "Should
 work" is not evidence.
 
 **CI is the verification gate** for the full suite. Locally, run the tests of
-the files you changed and let `scripts/test-affected --run` (and the pre-push
-hook) run the bounded set — core, pins (guards + ratchet tests), and changed
-test files — printing how many import-affected tests are left to CI; then push
+the files you changed and `scripts/test-affected --run`: the tests your change
+reaches, one line on what is left to CI, and a line when to widen. The pre-push
+hook adds core and pins (guards + ratchet tests), as `--pins` does; then push
 to your draft PR and read its CI. For wide public-surface, storage, or
 cross-cutting changes (where a renamed flag or interface edit can trip tests
-across many files outside the bounded set), run `scripts/test-affected --run`
-plus the pins layer before pushing — the draft PR's CI and the merge queue run
+across many files outside the bounded set), run `scripts/test-affected --run --pins`
+before pushing — the draft PR's CI and the merge queue run
 the full suite (or opt in locally with `--affected` or `--full` /
 `PYRITE_PUSH_FULL=1`; how the hooks, the heavy-run lock and a verified commit
 work: CONTRIBUTING, [Running the tests](../../../CONTRIBUTING.md#running-the-tests)).
+After changing what a read returns, fetch `origin/dev` and `git grep` its
+tests for readers of the changed field: pins added on `dev` after your base
+are not in your tree, and the merge queue finds them otherwise.
 
 | Claim | Run | Look for |
 |---|---|---|

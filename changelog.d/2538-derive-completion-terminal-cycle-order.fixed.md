@@ -1,0 +1,1 @@
+- `derive_completion()` now pre-populates terminal tasks (`done`, `cancelled`, `failed`) before traversing parent links so parent cycles containing a terminal task produce identical results regardless of row order (#2538).

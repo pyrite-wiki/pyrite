@@ -24,14 +24,14 @@ is off. That decision is not yet in an accepted ADR or in the code.
 ## The design today
 
 1. For now every authorised write lands on the canonical files. **decided**
-   (maintainer, 2026-10-02; recorded in ADR-0044, proposed). The code still
+   (maintainer, 2026-10-02; recorded in ADR-0044, accepted 2026-12-20). The code still
    routes non-admin REST entry writes to a per-user worktree
    ([[adr-audit-2026-10]]).
 2. Worktree per user, branch `user/{name}`, "Submit changes", an in-app admin
    merge queue, no GitHub dependency. **decided, built, contradicted**
    [[adr-0024]]; its permissions section is contradicted by [[adr-0037]].
 3. Fork per user, GitHub PRs, org hierarchy: kept only as the future
-   cross-instance design. **decided** [[adr-0018]], superseded in part.
+   cross-instance design. **superseded** [[adr-0018]] (by [[adr-0024]]).
 4. A user worktree is an ephemeral KB leased to a user session; promote is the
    admin merge; the diff index is an overlay; coordination KBs and runtime
    state are exempt from routing. **decided, direction only** [[adr-0029]]
@@ -40,17 +40,17 @@ is off. That decision is not yet in an accepted ADR or in the code.
    reset. **decided** [[adr-0029]] section 6 (tracked as
    `worktree-no-lost-commits-invariant`).
 6. One landing rule, a function of principal and KB: `canonical` or the user's
-   change set, by a per-KB `landing` field in the operator's file. **proposed**
-   ADR-0044 section 1.
+   change set, by a per-KB `landing` field in the operator's file. **decided**
+   ADR-0044 section 1 (built: `landing`, `lands_in`, `write_target`).
 7. A change set is a git ref under `refs/pyrite/changes/`, one KB, one commit
    per write; an internal pull request is a submitted change set. The ref and
    the merge commit are the record; the database holds only queue state.
-   **proposed** ADR-0044 sections 2 and 3.
+   **not built** ADR-0044 sections 2 and 3.
 8. A merge is `merge-tree` plus a fast-forward in the canonical checkout, which
-   is never switched or reset; a refused merge changes nothing. **proposed**
+   is never switched or reset; a refused merge changes nothing. **not built**
    ADR-0044 section 5.
 9. The author reads their own change set's blob and a diff-index overlay;
-   everyone else reads main. **proposed** ADR-0044 section 4.
+   everyone else reads main. **not built** ADR-0044 section 4.
 10. Merge is the operator's action. **decided** ADR-0043 decision 5.
 11. Pyrite's own flow is the model: a branch per batch of work, a PR, checks on
     the commit about to land, a queue that refuses rather than rebases for you.
@@ -78,7 +78,7 @@ is off. That decision is not yet in an accepted ADR or in the code.
 
 ## ADRs in reading order
 
-ADR-0044 (proposed; the end state, with a table of what becomes of
+ADR-0044 (accepted 2026-12-20; the end state, with a table of what becomes of
 [[adr-0024]]), [[adr-0024]] (built; read its audit standing), [[adr-0029]]
 section 6, [[adr-0032]] for the model it copies. History only: [[adr-0018]].
 

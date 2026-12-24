@@ -588,6 +588,13 @@ class TaskEntry(Assignable, Temporal, Statusable, Prioritizable, Parentable, Not
     managed_fields: ClassVar[frozenset[str]] = frozenset(
         {"status_change_log", "evidence", "agent_context", "assigned_at"}
     )
+    #: ADR-0055 3a.1: the bookkeeping a task's automation writes, and the
+    #: checkpoint section its body gains (`checkpoints`, a writer name). Not
+    #: `assigned_at`: it is part of the claim and stays in the file
+    #: (recorded decision 11).
+    meta_field_defaults: ClassVar[frozenset[str]] = NoteEntry.meta_field_defaults | frozenset(
+        {"status_change_log", "agent_context", "evidence", "checkpoints"}
+    )
 
     @property
     def entry_type(self) -> str:

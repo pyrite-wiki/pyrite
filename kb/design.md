@@ -45,7 +45,9 @@ contracts are alpha.
    index and is shown as derived: links, rollups, readiness, counts. A hook
    may refuse a write. It may not change one.
 5. **The file decides.** Pyrite keeps no record outside a file about what is
-   in it or who wrote it. The index is a cache and never the tiebreaker. An
+   *in* it or who wrote it. Records *about* an entry (a review, a transition,
+   a check) live under `.kb/meta/`, which is KB files, and are never the only
+   copy of content (amended 2026-12-18, ADR-0055). The index is a cache and never the tiebreaker. An
    entry's identity is its `id:`. A file with none is addressed by its path
    and reported as missing one.
 6. **Types give structure; protocols give behaviour.** A type is a schema. A
@@ -116,6 +118,8 @@ contracts are alpha.
 
 ## Where to read next
 
+The [architecture tour](../docs/architecture-tour.md) traces a create and a search through the code.
+
 | Topic | Governing ADRs |
 |---|---|
 | Files, index, what is derived | [[adr-0001]], [[adr-0029]] |
@@ -126,7 +130,7 @@ contracts are alpha.
 | Who may do what | [[adr-0037]], ADR-0043 (accepted) |
 | CLI outcomes and exit codes | ADR-0046 (accepted) |
 | Types, protocols, plugins | [[adr-0014]], [[adr-0017]], [[adr-0040]], ADR-0045 (accepted) |
-| Review of changes | ADR-0044 (proposed) |
+| Review of changes | ADR-0044 |
 | What the alpha supports | `alpha-supported-surface` (approved 2026-10-02) |
 | Releases | [[roadmap]], "The release line" |
 

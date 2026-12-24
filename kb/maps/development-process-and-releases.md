@@ -98,7 +98,14 @@ search vocabulary, not a second copy of the rules.
 10. A pull request is a unit a reviewer can hold: complete on one theme, never a
     fragment. Review attention is the constraint. [[adr-0019]], [[adr-0032]];
     `CONTRIBUTING.md`.
-11. A reviewed-changes flow for users mirrors this one. **proposed** ADR-0044.
+11. A reviewed-changes flow for users mirrors this one. **not built** ADR-0044.
+12. A pull request is held to an upper bound on every ratchet list; a weekly job
+    tightens the lists to the tree. **decided** [[adr-0054]] (file status
+    `accepted`; its status note still says proposed).
+13. Pyrite is a family of tools; the wiki ships as `pyrite-wiki` and the research
+    client as `pyrite-proviso`. **decided** [[adr-0053]]; not yet carried out
+    here (`pyproject.toml` still names the distribution `pyrite`, installs are
+    from a release tag).
 
 ## Invariants a test could check
 
@@ -125,7 +132,7 @@ search vocabulary, not a second copy of the rules.
 
 [[adr-0032]] first (read its audit standing: detail stale), [[adr-0033]],
 [[adr-0025]] (the branch roles and deployment tiers; amended by 0032), then the
-roadmap's release line. History only: [[adr-0025]]'s migration list.
+roadmap's release line, then [[adr-0054]] (ratchets) and [[adr-0053]] (names). History only: [[adr-0025]]'s migration list.
 
 ## Where the code starts
 

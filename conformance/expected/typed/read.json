@@ -1,0 +1,173 @@
+{
+  "fixture": "typed",
+  "level": "L0",
+  "entries": [
+    {
+      "path": "notes/river-survey.md",
+      "id": "river-survey",
+      "type": "source_note",
+      "frontmatter": {
+        "id": "river-survey",
+        "type": "source_note",
+        "title": "River survey",
+        "status": "draft",
+        "tags": [
+          "river",
+          "survey"
+        ],
+        "rating": 3,
+        "links": [
+          {
+            "target": "ada-example",
+            "relation": "authored_by"
+          }
+        ],
+        "sources": [
+          {
+            "url": "https://example.org/report",
+            "title": "Field report",
+            "quote": "The river rose.",
+            "verified": true,
+            "verified_date": "2026-02-01"
+          }
+        ],
+        "claims": [
+          {
+            "id": "c1",
+            "assertion": "The gauge read 7.",
+            "value": 7,
+            "outcome": "supported"
+          }
+        ]
+      },
+      "body_sha256": "bcf99c7809117447e0ff1577cf2836f0b8c4906fb1bba4c4607e82903f0e61e0",
+      "links": [
+        {
+          "via": "links",
+          "target": "ada-example",
+          "kb": null,
+          "relation": "authored_by"
+        },
+        {
+          "via": "body",
+          "target": "ada-example",
+          "kb": null,
+          "relation": null
+        }
+      ],
+      "meta": {
+        "fields": {},
+        "unknown": [],
+        "current": [
+          "r-0002"
+        ],
+        "history": [
+          "r-0001"
+        ],
+        "stale": [],
+        "orphaned": [],
+        "duplicates": [],
+        "both": []
+      },
+      "meta_deleted": {
+        "fields": {},
+        "unknown": [],
+        "current": [],
+        "history": [],
+        "stale": [],
+        "orphaned": [],
+        "duplicates": [],
+        "both": []
+      }
+    },
+    {
+      "path": "notes/second-survey.md",
+      "id": "second-survey",
+      "type": "source_note",
+      "frontmatter": {
+        "id": "second-survey",
+        "type": "source_note",
+        "title": "Second survey",
+        "date": "2026-04-10",
+        "sources": [
+          {
+            "url": "https://example.org/report",
+            "title": "Field report",
+            "quote": "The river fell."
+          },
+          {
+            "title": "An untitled leaflet"
+          }
+        ]
+      },
+      "body_sha256": "6786fc2b80f1f69d121688fbabb6aa05c23812fc784b484647cd10069e35a489",
+      "links": [
+        {
+          "via": "body",
+          "target": "river-survey",
+          "kb": null,
+          "relation": null
+        }
+      ],
+      "meta": {
+        "fields": {
+          "sources": [
+            {
+              "verified": true,
+              "verified_date": "2026-04-11"
+            },
+            {}
+          ]
+        },
+        "unknown": [
+          "sources[1].verified",
+          "sources[1].verified_date"
+        ],
+        "current": [],
+        "history": [],
+        "stale": [],
+        "orphaned": [
+          "s-0002"
+        ],
+        "duplicates": [],
+        "both": []
+      },
+      "meta_deleted": {
+        "fields": {},
+        "unknown": [
+          "sources[0].verified",
+          "sources[0].verified_date",
+          "sources[1].verified",
+          "sources[1].verified_date"
+        ],
+        "current": [],
+        "history": [],
+        "stale": [],
+        "orphaned": [],
+        "duplicates": [],
+        "both": []
+      }
+    },
+    {
+      "path": "people/ada-example.md",
+      "id": "ada-example",
+      "type": "person",
+      "frontmatter": {
+        "id": "ada-example",
+        "type": "person",
+        "title": "Ada Example",
+        "role": "surveyor",
+        "aliases": [
+          "A. Example"
+        ]
+      },
+      "body_sha256": "aeff1b82bc49a1982f08bf47b24b509a44ef32a6d8fb6fb3d48dfc6b4d1d798b",
+      "links": []
+    }
+  ],
+  "not_entries": [
+    ".kb/meta/river-survey.jsonl",
+    ".kb/meta/second-survey.jsonl",
+    "kb.yaml"
+  ]
+}

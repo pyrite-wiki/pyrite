@@ -70,6 +70,9 @@ def health_verdict(health: dict[str, Any]) -> dict[str, Any]:
         or "warning" in off_list_severities
         or health.get("removed_extensions")
         or health.get("unmodellable_frontmatter")
+        # A file whose `id:` is a list or a mapping (#2688): it loads, and no
+        # entry has such an id; `kb meta move` stops until it is fixed.
+        or health.get("undetermined_ids")
         or health.get("double_spellings")
         # A link row a rebuild would point at a different KB (a shortname
         # renamed since the file was indexed, or a row from before #980).

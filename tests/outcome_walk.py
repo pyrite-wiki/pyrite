@@ -8,8 +8,8 @@ later is walked because it declares the option.
 
 Three things Typer makes necessary:
 
-- It builds a new click tree on every call, so a body is planted on the Typer
-  registration (``CommandInfo.callback``), not on a click command.
+- It builds the click tree from its registrations, so a body is planted on the
+  Typer registration (``CommandInfo.callback``), not on a click command.
 - It reads the parameters from the function, so the stand-in keeps the
   original's signature (``functools.wraps``).
 - Typer 0.27 vendors click: a click class is found from Typer's own public
@@ -126,21 +126,39 @@ def _registration(app: typer.Typer, path: tuple[str, ...]):
     raise LookupError(f"no Typer registration for {' '.join(path)}")
 
 
+#: One stand-in per registration: (registration, function it stands in for,
+#: stand-in, its current body). The body changes, the function does not, so the
+#: suite's cached click tree (tests/_caches.py) serves every body planted on it.
+_STAND_INS: dict[int, tuple] = {}
+
+
+def _stand_in(info):
+    known = _STAND_INS.get(id(info))
+    if known is None or known[0] is not info or known[1] is not info.callback:
+        original = info.callback
+        current: list = [None]
+
+        @functools.wraps(original)
+        def stand_in(*args, **kwargs):
+            return current[0]()
+
+        known = _STAND_INS[id(info)] = (info, original, stand_in, current)
+    return known[2], known[3]
+
+
 @contextmanager
 def planted(app: typer.Typer, path: tuple[str, ...], body: Callable[[], object]):
     """Replace the body of the command at ``path`` with ``body`` for the block."""
     info = _registration(app, path)
     original = info.callback
-
-    @functools.wraps(original)
-    def stand_in(*args, **kwargs):
-        return body()
-
+    stand_in, current = _stand_in(info)
+    before, current[0] = current[0], body
     info.callback = stand_in
     try:
         yield
     finally:
         info.callback = original
+        current[0] = before
 
 
 _KINDS = ((bool, "boolean"), (int, "integer"), (float, "float"), (pathlib.PurePath, "path"))
@@ -213,6 +231,10 @@ def args_for(command) -> list[str]:
             value = "1"
         elif kind == "choice":
             value = param_choices(param)[0]
+        elif (metavar := param.metavar) and metavar.startswith("[") and metavar.endswith("]"):
+            # typer_bounds uses a parser, not a Click Choice. The accepted
+            # words are in its [a|b] metavar, including singleton sets like [pi].
+            value = metavar[1:-1].split("|", 1)[0]
         else:
             value = "x"
         args += [value] if param.param_type_name == "argument" else [param.opts[0], value]

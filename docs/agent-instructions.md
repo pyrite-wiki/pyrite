@@ -4,7 +4,7 @@ When a repository tracks its architecture decisions, components, and backlog in 
 
 ## The `AGENTS.md` block
 
-`pyrite init -t software --path kb` prints this block with your KB's name and directory filled in (without writing to `AGENTS.md`). Paste it into your repository's `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md`), replacing `<kb>` with your KB's name from `kb.yaml` and `<kb-dir>` with its directory path:
+`pyrite init -t software --path kb` prints this block with your KB's name and directory filled in without modifying `AGENTS.md`. Pass `--agents-md` (`pyrite init -t software --path kb --agents-md`) to create `./AGENTS.md` in your current working directory or append the delimited block atomically (preserving existing bytes and line endings, and skipping as a no-op if the block is already present). Run it from your repository root so `./AGENTS.md` lands beside your project's root files. To add it by hand, paste it into your repository's `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md`), replacing `<kb>` with your KB's name from `kb.yaml` and `<kb-dir>` with its directory path:
 
 ```markdown
 ## Project memory (Pyrite)
@@ -54,6 +54,17 @@ session-wrap
 ```
 
 Pinned `curl` download lines will be added here once the first release carrying these skills is tagged.
+
+### Pi
+
+From the project root, run `pyrite skill install --target pi`. Pi can then load
+`.pi/skills/pyrite/SKILL.md` when it needs to work with a knowledge base
+through Bash. Keep the `pyrite` executable on your shell's `PATH`.
+
+The command only writes a project skill. Running it again leaves an identical
+file in place. If you have customized the skill, the command stops so you can
+keep your edits. The command leaves Pi's user configuration and the existing
+`mcp-setup` presets alone.
 
 ### Other coding agents
 

@@ -366,7 +366,13 @@ class AmbiguousEntryError(PyriteError):
 #: extra goes through it yet:
 #: ``UndeclaredTypeError.declared_types`` is still copied by MCP's ``_refusal``
 #: and REST's write-refusal path themselves, with their own suggestion text.
-REFUSAL_FIELDS: tuple[str, ...] = ("candidate_kbs", "did_you_mean", "errors", "skipped")
+REFUSAL_FIELDS: tuple[str, ...] = (
+    "candidate_kbs",
+    "did_you_mean",
+    "errors",
+    "skipped",
+    "candidates",
+)
 
 
 def refusal_fields(exc: BaseException) -> dict:
@@ -559,6 +565,22 @@ class SchemaViolationError(ValidationError):
         super().__init__(message, errors=errors, suggestion=suggestion)
 
 
+class MetaItemUnmatchedError(ValidationError):
+    """A whole-field update would lose a declared meta sub-key (#2568, ADR-0055 3a.12).
+
+    An existing item carries sub-keys the KB's ``meta_fields`` declares
+    (``claims[].outcome``) and the update either has no item that matches it
+    by record key and ``item_match_hash``, or changes its value while leaving those
+    sub-keys beside the new one. Nothing is written. Each ``errors`` row names
+    the ``field``, the item's ``key``, the ``sub_keys`` that would be lost, a
+    ``reason`` (``key_not_in_update``, ``key_ambiguous``, ``value_changed``)
+    and a ``suggestion``; a ``key_not_in_update`` row also carries ``remove``,
+    the MCP/REST ``remove`` argument that drops the item. A
+    ``VALIDATION_FAILED``-category refusal with its own code."""
+
+    error_code = "META_ITEM_UNMATCHED"
+
+
 class TruncatedBodyError(ValidationError):
     """ADR-0034 rule 2: a write carried a body marked ``body_truncated``.
 
@@ -686,7 +708,42 @@ class FrontmatterError(ValidationError):
     error_code = "INVALID_FRONTMATTER"
 
 
-class EntryLoadError(FrontmatterError):
+class EntryUnreadableError(FrontmatterError):
+    """One or more files that may hold an entry id exist on disk but cannot
+    be read or parsed (#777, maintainer decisions 2026-10-14 and 2026-10-23).
+
+    ``ENTRY_UNREADABLE`` (HTTP 422) is the single public code for every case
+    where a file exists on disk but cannot be read: broken YAML, non-UTF-8
+    bytes, unreadable permissions, duplicate keys, non-mapping roots,
+    unparseable ``__collection.yaml``, and (via subclass ``EntryLoadError``)
+    files whose declared type's loader refuses them. Never subclasses
+    ``EntryNotFoundError``.
+
+    ``candidates`` carries one public dict per unreadable candidate file:
+    KB-relative ``path``, ``reason`` (in ``index health``'s vocabulary:
+    ``malformed_frontmatter``, ``unreadable_files``, or
+    ``unmodellable_frontmatter``), ``matched_by`` (``"id_line"`` or
+    ``"filename"``), and optional ``line`` / ``column`` integers. Every
+    transport copies ``candidates`` via ``REFUSAL_FIELDS`` when set.
+    """
+
+    error_code = "ENTRY_UNREADABLE"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        entry_id: str | None = None,
+        candidates: list[dict[str, object]] | None = None,
+    ):
+        super().__init__(message)
+        self.entry_id = entry_id
+        self.candidates: list[dict[str, object]] | None = (
+            list(candidates) if candidates is not None else None
+        )
+
+
+class EntryLoadError(EntryUnreadableError):
     """A file whose frontmatter parses to a mapping that the type it declares
     cannot load: its loader raised (a value it will not convert, a shape it
     will not hold, a plugin loader's own check). ADR-0042 decision 8a.
@@ -698,15 +755,15 @@ class EntryLoadError(FrontmatterError):
     lists the file under ``malformed`` and indexes no row for it, as for any
     other ``FrontmatterError``.
 
-    ``ENTRY_UNREADABLE`` (HTTP 422) is the code the maintainer chose for #777
-    on 2026-10-14; this is its first cause, and #777 adds the files that do
-    not parse. The message names the file by its path relative to the KB
-    (ADR-0037 section 3), the declared type, the refused fields when the
-    refusal is isolated to fields, and the loader's message. ``path`` is the
-    absolute path (for the server's own use, never a message), ``fields``
-    maps each refused file key (``rank``, ``metadata.rank``) to the loader's
-    message for it, empty when no field alone explains the refusal, and the
-    loader's exception is the ``__cause__``.
+    Shares ``ENTRY_UNREADABLE`` (HTTP 422) with :class:`EntryUnreadableError`
+    (#777, maintainer decision 2026-10-14). The message names the file by its
+    path relative to the KB (ADR-0037 section 3), the declared type, the
+    refused fields when the refusal is isolated to fields, and the loader's
+    message. ``path`` is the absolute path (for the server's own use, never a
+    message), ``fields`` maps each refused file key (``rank``,
+    ``metadata.rank``) to the loader's message for it, empty when no field
+    alone explains the refusal, and the loader's exception is the
+    ``__cause__``.
     """
 
     error_code = "ENTRY_UNREADABLE"
@@ -761,10 +818,10 @@ class UpdateWouldNotLoadError(ValidationError):
 
 
 class YamlLimitError(FrontmatterError):
-    """A YAML document passes a fixed bound on aliases or expanded size.
+    """A YAML document has a recursive alias or exceeds a loader bound.
 
-    Raised at load, before an entry is built, by ``pyrite.utils.yaml``. The
-    message is Pyrite's own and names only the bound, so it is safe to show.
+    Raised at load, before an entry is built, by ``pyrite.utils.yaml``. Only
+    the local operator sees the filename and key of a recursive alias.
     """
 
 
@@ -1303,6 +1360,33 @@ class KBUnreadableError(PyriteError):
     """
 
     error_code = "KB_UNREADABLE"
+
+
+class KBFolderMissingError(KBUnreadableError):
+    """A registered KB whose folder is not there (#2403, #2123): the path is
+    missing, is a file, or is a symbolic link to nothing.
+
+    Raised by ``KBConfig.require_folder``, which ``kb_resolver.resolve_kb``
+    asks after the scope check, so a caller who may not read the KB is told
+    ``KB_NOT_FOUND`` first, whatever its folder holds (ADR-0037 §4). A place
+    Pyrite could not look is never an empty answer (``kb/design.md``
+    principle 2): every command on that KB refuses, and its index rows are
+    kept (#1542). Never retryable. One fixed text that names the KB, which
+    the caller named and may read, and never the path (ADR-0052 N3).
+    """
+
+    retryable = False
+    suggestion = (
+        "Restore the KB's folder, then retry. To stop using the KB, remove it "
+        "(`pyrite kb remove <name>`, or its entry in config.yaml)."
+    )
+
+    def __init__(self, kb_name: str) -> None:
+        self.kb_name = kb_name
+        super().__init__(
+            f"KB '{kb_name}' has no folder: its path is missing or is not a "
+            "folder, so Pyrite cannot read it. Its index rows are kept."
+        )
 
 
 class KBConfigInvalidError(KBUnreadableError):

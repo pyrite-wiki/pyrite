@@ -191,7 +191,13 @@ def test_mcp_kb_create_writes_the_types_values(tmp_path: Path):
     config = _config(tmp_path)
     server = PyriteMCPServer(config, tier="write")
     try:
-        result = server._dispatch_tool("kb_create", {"kb_name": KB, **SPEC})
+        # MCP kb_create refuses undeclared top-level keys (#1522, matching REST #1090):
+        # custom_key travels in the `metadata` envelope.
+        body = {k: v for k, v in SPEC.items() if k != "custom_key"}
+        result = server._dispatch_tool(
+            "kb_create",
+            {"kb_name": KB, **body, "metadata": {"custom_key": SPEC["custom_key"]}},
+        )
     finally:
         server.close()
     assert result.get("created"), result

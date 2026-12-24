@@ -581,7 +581,7 @@
             "type": "string"
           },
           "fields": {
-            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
             "items": {
               "type": "string"
             },
@@ -1503,7 +1503,7 @@
             "type": "array"
           },
           "remove": {
-            "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item.",
+            "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item. On a list with declared meta keys the value is the item's record key (url, title or id); the result names the item under `removed`, or answers outcome `nothing` with `not_found`.",
             "type": "object"
           },
           "status": {
@@ -2591,7 +2591,7 @@
             "type": "string"
           },
           "fields": {
-            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
             "items": {
               "type": "string"
             },
@@ -3745,7 +3745,7 @@
             "type": "string"
           },
           "fields": {
-            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+            "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
             "items": {
               "type": "string"
             },
@@ -4375,7 +4375,7 @@
             "type": "array"
           },
           "remove": {
-            "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item.",
+            "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item. On a list with declared meta keys the value is the item's record key (url, title or id); the result names the item under `removed`, or answers outcome `nothing` with `not_found`.",
             "type": "object"
           },
           "status": {

@@ -393,6 +393,30 @@
       "status": 422
     }
   },
+  "EntryUnreadableError": {
+    "cli": {
+      "error": "characterization message for EntryUnreadableError",
+      "error_code": "ENTRY_UNREADABLE",
+      "outcome": "error",
+      "retryable": false
+    },
+    "mcp": {
+      "error": "characterization message for EntryUnreadableError",
+      "error_code": "ENTRY_UNREADABLE",
+      "legacy_error_code": "VALIDATION_FAILED",
+      "retryable": false
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "ENTRY_UNREADABLE",
+          "message": "characterization message for EntryUnreadableError",
+          "retryable": false
+        }
+      },
+      "status": 422
+    }
+  },
   "EntryValueError": {
     "cli": {
       "error": "characterization message for EntryValueError",
@@ -699,6 +723,32 @@
       "status": 409
     }
   },
+  "KBFolderMissingError": {
+    "cli": {
+      "error": "KB 'characterization message for KBFolderMissingError' has no folder: its path is missing or is not a folder, so Pyrite cannot read it. Its index rows are kept.",
+      "error_code": "KB_UNREADABLE",
+      "outcome": "error",
+      "retryable": false,
+      "suggestion": "Restore the KB's folder, then retry. To stop using the KB, remove it (`pyrite kb remove <name>`, or its entry in config.yaml)."
+    },
+    "mcp": {
+      "error": "KB 'characterization message for KBFolderMissingError' has no folder: its path is missing or is not a folder, so Pyrite cannot read it. Its index rows are kept.",
+      "error_code": "KB_UNREADABLE",
+      "retryable": false,
+      "suggestion": "Restore the KB's folder, then retry. To stop using the KB, remove it (`pyrite kb remove <name>`, or its entry in config.yaml)."
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "KB_UNREADABLE",
+          "hint": "Restore the KB's folder, then retry. To stop using the KB, remove it (`pyrite kb remove <name>`, or its entry in config.yaml).",
+          "message": "KB 'characterization message for KBFolderMissingError' has no folder: its path is missing or is not a folder, so Pyrite cannot read it. Its index rows are kept.",
+          "retryable": false
+        }
+      },
+      "status": 500
+    }
+  },
   "KBNameReservedError": {
     "cli": {
       "error": "characterization message for KBNameReservedError",
@@ -935,6 +985,29 @@
         }
       },
       "status": 409
+    }
+  },
+  "MetaItemUnmatchedError": {
+    "cli": {
+      "error": "characterization message for MetaItemUnmatchedError",
+      "error_code": "META_ITEM_UNMATCHED",
+      "outcome": "error",
+      "retryable": false
+    },
+    "mcp": {
+      "error": "characterization message for MetaItemUnmatchedError",
+      "error_code": "META_ITEM_UNMATCHED",
+      "retryable": false
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "META_ITEM_UNMATCHED",
+          "message": "characterization message for MetaItemUnmatchedError",
+          "retryable": false
+        }
+      },
+      "status": 422
     }
   },
   "MissingOptionalDependencyError": {

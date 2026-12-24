@@ -13,7 +13,7 @@ import pytest
 
 from pyrite.models.core_types import NoteEntry
 from pyrite.storage.repository import new_entry_text
-from pyrite.schema import generate_entry_id
+from pyrite.schema import generate_entry_id, non_slug_id_warning
 
 SAFE = re.compile(r"^[a-z0-9][a-z0-9-]{0,79}$")
 
@@ -99,3 +99,44 @@ def test_markdown_ends_with_exactly_one_newline():
     for body in ("body", "body\n", "body\n\n\n", ""):
         text = new_entry_text(NoteEntry(id="n", title="N", body=body))
         assert text.endswith("\n") and not text.endswith("\n\n"), repr(text[-6:])
+
+
+@pytest.mark.parametrize(
+    ("entry_id", "slug"),
+    [
+        ("Note On Skimming", "note-on-skimming"),
+        ("note_on_skimming", "note-on-skimming"),
+        ("Café", "cafe"),
+        ("Hello", "hello"),
+        ("note--on", "note-on"),
+        ("x" * 81, "x" * 80),
+    ],
+)
+def test_non_slug_caller_ids_warn_with_the_slug(entry_id, slug):
+    # #1271 Theme 2: a caller-supplied id that is not a slug of itself is
+    # reported, not rewritten.
+    assert non_slug_id_warning(entry_id) == {
+        "code": "NON_SLUG_ID",
+        "id": entry_id,
+        "slug": slug,
+    }
+
+
+@pytest.mark.parametrize("entry_id", ["note-on-skimming", "hello", "a", "entry-da39a3ee"])
+def test_slug_ids_do_not_warn(entry_id):
+    assert non_slug_id_warning(entry_id) is None
+    assert generate_entry_id(entry_id) == entry_id
+
+
+def test_only_a_caller_supplied_id_is_judged():
+    # The event id form Pyrite derives itself (`<date>--<slug>`) is not a slug of
+    # itself, so it must never reach the check as a derived id (#1271).
+    from pyrite.models.core_types import EventEntry
+    from pyrite.services.kb_service import _with_non_slug_id_warning
+
+    derived = EventEntry.create("2026-01-15", "Senate Vote").id
+    assert derived == "2026-01-15--senate-vote"
+    assert _with_non_slug_id_warning(derived, [], explicit=False) == []
+    assert _with_non_slug_id_warning(derived, [], explicit=True) == [
+        {"code": "NON_SLUG_ID", "id": derived, "slug": "2026-01-15-senate-vote"}
+    ]

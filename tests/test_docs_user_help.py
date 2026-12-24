@@ -74,7 +74,7 @@ def test_stale_external_edit_and_documented_checks(cli_world):
     assert world.db.get_entry("hello", "test-kb")["title"] == "Hello"
     page = (ROOT / "docs/troubleshooting.md").read_text(encoding="utf-8")
     commands = re.findall(r"^pyrite .+$", page, re.M)
-    assert len(commands) == 3
+    assert len(commands) == 4
     for command in commands:
         result = world.cli(*shlex.split(command)[1:])
         assert result.exit_code == (1 if command == "pyrite index health" else 0), (
@@ -89,7 +89,7 @@ def test_shortname_and_missing_yaml_diagnostics(cli_world):
     path.write_text("---\ntitle: [broken\n---\n", encoding="utf-8")
     result = world.cli("get", "hello", "-k", "test-kb")
     assert result.exit_code == 1
-    assert json.loads(result.stdout)["error_code"] == "NOT_FOUND"
+    assert json.loads(result.stdout)["error_code"] == "ENTRY_UNREADABLE"
     world.config.knowledge_bases[0].shortname = "short"
     from pyrite.config import save_config
 

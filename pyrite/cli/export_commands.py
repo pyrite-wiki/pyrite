@@ -13,7 +13,7 @@ from pyrite.cli.arguments import typer_bounds
 from pyrite.cli.output import cli_console, markup_line, path_line
 
 from ..cli.context import cli_context
-from ..exceptions import EntryLoadError, UnsafeDestinationError
+from ..exceptions import EntryUnreadableError, UnsafeDestinationError
 from ..services.access_policy import UNSCOPED
 from ..utils.errors import cli_error_from, exit_unless_whole
 from ..utils.frontmatter import Frontmatter, split_frontmatter
@@ -166,7 +166,7 @@ def export_collection(
             # Collection ID mode — load collection, resolve its entries
             try:
                 collection = svc.load_entry_from_disk(collection_id, kb or "")
-            except EntryLoadError as e:
+            except EntryUnreadableError as e:
                 console.print(markup_line("[red]{}[/red]", str(e)))
                 raise typer.Exit(1) from None
             if not collection:

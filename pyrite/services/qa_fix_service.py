@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from ..config import PyriteConfig
-from ..exceptions import EntryLoadError, outside_text
+from ..exceptions import EntryUnreadableError, FrontmatterError, outside_text
 from ..storage.database import PyriteDB
 
 logger = logging.getLogger(__name__)
@@ -130,9 +130,8 @@ class QAFixService:
 
                 # Filter by fix_rules if specified
                 if active_fix_rules and rule not in active_fix_rules:
-                    if rule not in active_fix_rules and "tag_case" not in active_fix_rules:
-                        skipped.append({**issue, "reason": "filtered_by_fix_rule"})
-                        continue
+                    skipped.append({**issue, "reason": "filtered_by_fix_rule"})
+                    continue
 
                 if rule == "invalid_date":
                     fix = self._fix_invalid_date(issue)
@@ -441,7 +440,7 @@ class QAFixService:
             return "field_fixed_once_created"
         try:
             entry = KBRepository(kb_config).load(entry_id)
-        except EntryLoadError as e:
+        except EntryUnreadableError as e:
             # Called outside `attempt()`, so a raise would end the whole run:
             # the file its type cannot load is a hand fix, named, and the run
             # goes on (ADR-0042 8a: no write lands on it).
@@ -517,7 +516,7 @@ class QAFixService:
         _path, raw = found
         try:
             parsed = load_frontmatter(raw.decode("utf-8"))
-        except Exception:
+        except (FrontmatterError, ValueError):
             return None
         if parsed is None:
             return None

@@ -134,7 +134,7 @@ def get_entry(
         "rich",
         "--format",
         callback=validate_output_format,
-        help="Output format: rich, json, markdown, csv, yaml",
+        help="Output format: rich, json, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Get a specific entry by ID."""
@@ -182,7 +182,7 @@ def list_kbs(
         "rich",
         "--format",
         callback=validate_output_format,
-        help="Output format: rich, json, markdown, csv, yaml",
+        help="Output format: rich, json, markdown, csv, csv-safe, yaml",
     ),
 ):
     """List all knowledge bases."""
@@ -190,13 +190,13 @@ def list_kbs(
     try:
         kbs = svc.list_kbs()
 
-        if not kbs:
-            console.print("[yellow]No knowledge bases configured.[/yellow]")
-            return
-
         formatted = _format_output({"kbs": kbs, "total": len(kbs)}, output_format)
         if formatted is not None:
             _emit(formatted, output_format)
+            return
+
+        if not kbs:
+            console.print("[yellow]No knowledge bases configured.[/yellow]")
             return
 
         table = Table(title="Knowledge Bases")
@@ -247,7 +247,7 @@ def timeline(
         "rich",
         "--format",
         callback=validate_output_format,
-        help="Output format: rich, json, markdown, csv, yaml",
+        help="Output format: rich, json, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Query dated timeline entries with their types and statuses."""
@@ -260,13 +260,13 @@ def timeline(
         )
         results = results[:limit]
 
-        if not results:
-            console.print("[yellow]No timeline events found.[/yellow]")
-            return
-
         formatted = _format_output({"count": len(results), "events": results}, output_format)
         if formatted is not None:
             _emit(formatted, output_format)
+            return
+
+        if not results:
+            console.print("[yellow]No timeline events found.[/yellow]")
             return
 
         print_timeline(console, results)
@@ -293,7 +293,7 @@ def tags_cmd(
         "rich",
         "--format",
         callback=validate_output_format,
-        help="Output format: rich, json, markdown, csv, yaml",
+        help="Output format: rich, json, markdown, csv, csv-safe, yaml",
     ),
 ):
     """List tags with counts."""
@@ -339,10 +339,16 @@ def backlinks_cmd(
         "rich",
         "--format",
         callback=validate_output_format,
-        help="Output format: rich, json, markdown, csv, yaml",
+        help="Output format: rich, json, markdown, csv, csv-safe, yaml",
     ),
 ):
-    """Find entries that link to a given entry."""
+    """Find entries that link to a given entry.
+
+    Backlinks follow links only, including frontmatter `links:`,
+    `[\\[wikilinks]]` and Markdown links to entry files.
+    IDs in fields such as `actors` or `dependencies` are not links.
+    Add a link with `pyrite link` or `pyrite create --link`.
+    """
     from .services.access_policy import UNSCOPED
 
     svc, db = _get_svc(kb_name, output_format=output_format)
@@ -370,7 +376,13 @@ def backlinks_cmd(
 
         console.print(backlinks_table(entry_id, links))
     except (PyriteError, ValueError) as e:
-        _emit_error(str(e), output_format, error_code=getattr(e, "error_code", "ERROR"))
+        _emit_error(
+            str(e),
+            output_format,
+            error_code=getattr(e, "error_code", "ERROR"),
+            suggestion=getattr(e, "suggestion", None),
+            extra=refusal_fields(e),
+        )
         raise typer.Exit(1) from None
     finally:
         db.close()

@@ -194,11 +194,12 @@ Eleven built-in entry types: `note`, `person`, `organization`, `event`, `documen
 
 ## Plugin Protocol
 
-Extensions implement a Python protocol class with up to 20 methods:
+Extensions implement a Python protocol class with up to 21 methods:
 
 - `get_entry_types()` — custom entry types with serialization
 - [`get_type_mappings()`](kb/components/pyrite-plugin-protocol.md) — the core types a create stores as one of the plugin's own
 - `get_type_metadata()` — field definitions, AI instructions, presets
+- `get_meta_field_defaults()` — per type, the keys a KB's `meta_fields: defaults` takes as meta records under `.kb/meta/`
 - `get_collection_types()` — custom collection types
 - `get_mcp_tools(tier)` — per-tier MCP tools
 - `get_cli_commands()` — Typer sub-commands

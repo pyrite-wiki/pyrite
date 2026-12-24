@@ -81,7 +81,7 @@ from typing import Any
 from starlette.testclient import TestClient
 
 from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
-from pyrite.server.api import get_index_worker, kbs_for_user_at_tier
+from pyrite.server.api import kbs_for_user_at_tier
 from pyrite.server.mcp_server import PyriteMCPServer
 from pyrite.services.auth_service import AuthService
 from pyrite.services.index_worker import IndexWorker
@@ -304,7 +304,7 @@ def build_world(
     # out (see tests/_world.py); `release_idle_connections()` worked around it.
     base = _world.build_world(tmpdir, config=config)
     config, app, db, client = base.config, base.app, base.db, base.client
-    index_worker = app.dependency_overrides[get_index_worker]()
+    index_worker = app.state.pyrite_start_index_worker()
 
     kb_service = KBService(config, db)
     kb_service.create_entry(

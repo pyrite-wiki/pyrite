@@ -122,8 +122,7 @@ Components [[schema-validation]], [[schema-service]], [[entry-factory]],
 ## Known gaps
 
 - Plugin vocabularies are code-owned and outside the enum switch
-  ([[adr-0008]] point 3); a KB made by `pyrite init -t software` is registered
-  as generic and gets no status check (#572, named in [[adr-0008]]).
+  ([[adr-0008]] point 3).
 - Aliases: `field_aliases(type, kb_schema)` (`pyrite/schema/field_aliases.py`)
   resolves `{alias: target}` from core schema < plugin `get_type_metadata()` <
   `kb.yaml` (#697). The `FRONTMATTER_ALIASES` class attribute is a deprecated

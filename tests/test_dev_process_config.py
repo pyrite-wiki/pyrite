@@ -579,6 +579,107 @@ class TestCIInstall:
         assert any("setup-uv" in str(s.get("uses", "")) for s in job["steps"])
 
 
+# unlocked.yml is the canary that installs `.[all]` with no lock constraints on
+# purpose, to see what the newest releases do; it is a different question from
+# the PR gate's cost, so it keeps whatever torch wheels uv picks (#2420 T1).
+_UNLOCKED_ON_PURPOSE = {"unlocked.yml"}
+
+
+def _workflow(file: str) -> dict:
+    return yaml.safe_load((REPO / ".github" / "workflows" / file).read_text())
+
+
+def _linux_jobs_installing_all(*, cached: bool = False) -> list[str]:
+    """Every Linux job, in every workflow file, whose install pulls `.[all...]`.
+
+    Named `<file>:<job>`. `cached=True` keeps those that also restore a uv cache
+    through setup-uv.
+    """
+    found = []
+    for path in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+        if path.name in _UNLOCKED_ON_PURPOSE:
+            continue
+        for name, job in _workflow(path.name).get("jobs", {}).items():
+            steps = job.get("steps", [])
+            runs = "\n".join(str(s.get("run", "")) for s in steps)
+            if not re.search(r'uv pip install[^\n]*-e "?\.\[all', runs):
+                continue
+            if "ubuntu" not in str(job.get("runs-on", "")):
+                continue
+            uses_cache = any(
+                "setup-uv" in str(s.get("uses", "")) and s.get("with", {}).get("enable-cache")
+                for s in steps
+            )
+            if uses_cache or not cached:
+                found.append(f"{path.name}:{name}")
+    return found
+
+
+def _job_of(qualified: str) -> dict:
+    file, name = qualified.split(":", 1)
+    return _workflow(file)["jobs"][name]
+
+
+class TestCIInstallsCpuOnlyTorch:
+    """#2420 T1, decision 3: CI installs CPU-only torch; pyproject.toml does not change.
+
+    `uv.lock` resolves CUDA torch on Linux: 19 nvidia/cuda/triton packages, a
+    2.78 GB uv cache restored by every test leg, on runners with no GPU.
+    `UV_TORCH_BACKEND=cpu` makes uv fetch torch (only the torch family) from the
+    PyTorch CPU index, still at the version the lock pins. setup-uv keys its
+    cache on pyproject.toml and uv.lock alone, so the CPU cache also needs a
+    suffix of its own, or a job keeps restoring the CUDA one.
+
+    The list reads every workflow file, not only ci.yml: ratchet-tighten.yml
+    installs `.[all]` too (round 2 of #2451).
+    """
+
+    JOBS = _linux_jobs_installing_all()
+    CACHED_JOBS = _linux_jobs_installing_all(cached=True)
+
+    @pytest.mark.control(reason="guards the parametrisation below against matching nothing")
+    def test_the_list_is_not_vacuous(self):
+        # Counted by hand (2026-12-18): ci.yml has 10 --system jobs, e2e's .venv and
+        # hugo-oracle's "$constraints" = 12; ratchet-tighten.yml's `tighten` and
+        # state-machines-weekly.yml's `machine` = 14; coverage-map.yml's `record`
+        # (2026-12-22, #2695) = 15; nightly.yml's `slow` = 16.
+        # macos is not Linux; unlocked.yml is exempt on purpose.
+        ci_jobs = {j.split(":", 1)[1] for j in self.JOBS if j.startswith("ci.yml:")}
+        assert {"pins", "test", "collect", "verify-red", "e2e", "hugo-oracle"} <= ci_jobs
+        assert "ratchet-tighten.yml:tighten" in self.JOBS, self.JOBS
+        assert "state-machines-weekly.yml:machine" in self.JOBS, self.JOBS
+        assert "coverage-map.yml:record" in self.JOBS, self.JOBS
+        assert "nightly.yml:slow" in self.JOBS, self.JOBS
+        assert len(ci_jobs) == 12 and len(self.JOBS) == 16, self.JOBS
+        assert "ci.yml:macos" not in self.JOBS
+        assert not any(j.startswith("unlocked.yml:") for j in self.JOBS)
+        # hugo-oracle and the weekly machine install without a uv cache, so they
+        # have no key to change.
+        uncached = {"ci.yml:hugo-oracle", "state-machines-weekly.yml:machine"}
+        assert set(self.CACHED_JOBS) == set(self.JOBS) - uncached, self.CACHED_JOBS
+
+    @pytest.mark.parametrize("job_name", JOBS)
+    def test_the_job_installs_cpu_torch(self, job_name):
+        assert _job_of(job_name).get("env", {}).get("UV_TORCH_BACKEND") == "cpu", job_name
+
+    @pytest.mark.parametrize("job_name", CACHED_JOBS)
+    def test_its_uv_cache_is_not_the_cuda_one(self, job_name):
+        cached = [
+            s
+            for s in _job_of(job_name)["steps"]
+            if "setup-uv" in str(s.get("uses", "")) and s.get("with", {}).get("enable-cache")
+        ]
+        assert cached, job_name
+        for step in cached:
+            assert "cpu-torch" in str(step["with"].get("cache-suffix", "")), (job_name, step)
+
+    @pytest.mark.control(reason="decision 3: pyproject.toml must stay as it was")
+    def test_contributors_installs_are_unchanged(self):
+        # Decision 3: no [tool.uv.sources] / extra index in pyproject.toml.
+        assert "download.pytorch.org" not in (REPO / "pyproject.toml").read_text()
+        assert "torch-backend" not in (REPO / "pyproject.toml").read_text()
+
+
 class TestPinnedTestRunner:
     """One pytest and xdist version for every venv and every CI leg (#128).
 
@@ -958,6 +1059,26 @@ class TestCoverageAndE2EPolicy:
         runs = "\n".join(str(s.get("run", "")) for s in job["steps"])
         assert "--cov=pyrite" in runs and "-n auto" in runs
         assert str(job["if"]).strip() == "github.event_name == 'workflow_dispatch'"
+
+    def test_coverage_uses_the_low_overhead_tracer(self, ci):
+        # The default tracer made CPU-bound tests 2-4x slower: they hit the 120 s
+        # per-test ceiling and the job its own limit at about half the suite (#2950).
+        assert ci["jobs"]["coverage"]["env"].get("COVERAGE_CORE") == "sysmon"
+
+    @pytest.mark.control(reason="held before #2950 too; bounds the next timeout raise")
+    def test_the_nightly_outwaits_every_ci_job(self, ci):
+        # A job allowed to outlast the nightly's wait is reported as "no
+        # conclusion" instead of by name.
+        (step,) = [
+            s
+            for s in _workflow("nightly.yml")["jobs"]["full-ci"]["steps"]
+            if s.get("id") == "dispatch"
+        ]
+        wait_loop = step["run"].split("# 3. ", 1)[1]
+        polls = int(re.search(r"seq 1 (\d+)", wait_loop).group(1))
+        seconds = int(re.search(r"sleep (\d+)", wait_loop).group(1))
+        longest = max(int(j["timeout-minutes"]) for j in ci["jobs"].values() if "uses" not in j)
+        assert longest < polls * seconds / 60, (longest, polls, seconds)
 
     def test_e2e_is_manual_only_until_deterministic(self, ci):
         # Non-deterministic today: a different set of specs fails every run,
@@ -1820,7 +1941,9 @@ class TestSmokeLayer:
         """Parse and evaluate ci.yml's `jobs.smoke.if` boolean expression (#2214)."""
         import ast
 
-        expr = " ".join(str(ci["jobs"]["smoke"]["if"]).split())
+        # #2735: `!cancelled()` (taken as true here) and a green `pins` gate the PR run;
+        # TestAdvisoryJobsStartAfterPins covers the other pins results.
+        expr = " ".join(str(ci["jobs"]["smoke"]["if"]).split()).replace("!cancelled()", "1 == 1")
 
         def _eval_node(node: ast.AST, env: dict[str, str]) -> object:
             if isinstance(node, ast.Expression):
@@ -1869,6 +1992,8 @@ class TestSmokeLayer:
                         "github.event_name": event,
                         "github.ref": ref,
                         "needs.changes.outputs.smoke": smoke_out,
+                        "needs.changes.outputs.backend": "true",
+                        "needs.pins.result": "success",
                     },
                 )
             )
@@ -1895,33 +2020,42 @@ class TestMacOSFilesystemLayer:
     """Case-insensitive filesystem CI layer (#2073, item 1).
 
     Ubuntu CI runs on a case-sensitive volume, so real-filesystem tests in
-    tests/test_folder_case_preservation.py skip there. An advisory macos job
-    runs them plus tests/test_writes_land_where_the_walk_lists.py and the
-    `filesystem`-marked suite on macos-latest on pushes to dev, failing if any
-    test skips for "case-sensitive".
+    tests/test_folder_case_preservation.py skip there. A macos job in its own
+    nightly workflow (macos-nightly.yml, not ci.yml) runs them plus
+    tests/test_writes_land_where_the_walk_lists.py and the `filesystem`-marked
+    suite on macos-latest, failing if any test skips for "case-sensitive". It
+    left ci.yml because a cancelled advisory job made a whole dev run read red.
     """
+
+    @pytest.fixture
+    def nightly(self) -> dict:
+        return _workflow("macos-nightly.yml")
 
     def test_filesystem_marker_is_declared(self, pyproject):
         markers = pyproject["tool"]["pytest"]["ini_options"]["markers"]
         assert any(m.startswith("filesystem:") for m in markers), markers
 
-    def test_macos_job_runs_on_macos_latest_one_interpreter(self, ci):
-        job = ci["jobs"]["macos"]
+    def test_macos_job_runs_on_macos_latest_one_interpreter(self, nightly):
+        job = nightly["jobs"]["macos"]
         assert job["runs-on"] == "macos-latest", job
         assert "strategy" not in job, "macos job should run one interpreter, not a matrix"
 
-    def test_macos_job_is_gated_on_dev_or_dispatch(self, ci):
-        cond = str(ci["jobs"]["macos"]["if"])
-        assert "refs/heads/dev" in cond, cond
-        assert "workflow_dispatch" in cond, cond
-        assert "pull_request" not in cond, "macos job runs on push to dev / dispatch only"
+    def test_macos_workflow_triggers_on_schedule_and_dispatch_only(self, nightly):
+        # PyYAML reads the bare key `on` as True.
+        triggers = nightly.get("on", nightly.get(True))
+        assert set(triggers) == {"schedule", "workflow_dispatch"}, triggers
 
-    def test_macos_job_is_advisory_and_not_in_gate(self, ci):
+    def test_macos_job_is_not_advisory_in_the_nightly(self, nightly):
+        job = nightly["jobs"]["macos"]
+        assert "continue-on-error" not in job, "a nightly failure should read red"
+        assert "if" not in job
+
+    def test_macos_job_is_not_in_ci_and_not_in_gate(self, ci):
+        assert "macos" not in ci["jobs"]
         assert "macos" not in ci["jobs"]["gate"]["needs"]
-        assert ci["jobs"]["macos"].get("continue-on-error") is True
 
-    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, ci):
-        steps = ci["jobs"]["macos"]["steps"]
+    def test_macos_job_runs_selection_and_forbids_case_sensitive_skips(self, nightly):
+        steps = nightly["jobs"]["macos"]["steps"]
         runs = "\n".join(str(s.get("run", "")) for s in steps)
         assert "tests/test_folder_case_preservation.py" in runs, runs
         assert "tests/test_writes_land_where_the_walk_lists.py" in runs, runs
@@ -1929,6 +2063,115 @@ class TestMacOSFilesystemLayer:
         assert "case-sensitive" in runs, runs
         envs = {k for s in steps for k in (s.get("env") or {})}
         assert "PYRITE_REQUIRE_CASE_INSENSITIVE" in envs, envs
+
+
+class TestNightlyFullRun:
+    """One nightly run of every tier with one report issue (#2732)."""
+
+    @pytest.fixture
+    def nightly(self) -> dict:
+        return _workflow("nightly.yml")
+
+    @pytest.fixture
+    def text(self) -> str:
+        return (REPO / ".github" / "workflows" / "nightly.yml").read_text()
+
+    def test_triggers_are_schedule_and_dispatch_only(self, nightly):
+        # PyYAML reads the bare key `on` as True.
+        triggers = nightly.get("on", nightly.get(True))
+        assert set(triggers) == {"schedule", "workflow_dispatch"}, triggers
+        assert len(triggers["schedule"]) == 1
+
+    def test_it_dispatches_ci_on_dev_and_runs_the_slow_tests(self, nightly, text):
+        assert "gh workflow run ci.yml" in text and "--ref dev" in text
+        runs = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["slow"]["steps"])
+        assert "pytest -m slow" in runs, runs
+
+    def test_one_report_issue_matched_by_exact_title(self, text):
+        code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        assert code.count("Nightly full run failed") == 2  # the match and the title
+        assert 'startswith("Nightly full run failed")' not in text
+        assert r"^Nightly full run failed \\d{4}-\\d{2}-\\d{2}$" in text
+        assert "gh issue create" in text and "--label ci" in text
+        assert "gh issue close" in text
+        assert "gh search" not in text and "issues?q=" not in text
+
+    def test_report_runs_after_both_jobs_whatever_they_did(self, nightly):
+        report = nightly["jobs"]["report"]
+        assert set(report["needs"]) == {"full-ci", "slow"}, report["needs"]
+        assert report["if"].strip() == "always()", report["if"]
+
+    @staticmethod
+    def _dispatch_script(nightly) -> str:
+        steps = nightly["jobs"]["full-ci"]["steps"]
+        return "\n".join(str(s.get("run", "")) for s in steps)
+
+    def test_dispatch_waits_for_in_flight_runs_of_the_same_sha(self, nightly):
+        # ci.yml's group on protected dev is ref+SHA with cancel-in-progress, so a
+        # dispatch while the push run for that SHA is going would cancel it.
+        script = self._dispatch_script(nightly)
+        wait = script.index("head_sha")
+        assert wait < script.index("gh workflow run ci.yml"), "wait before dispatch"
+        before = script[: script.index("gh workflow run ci.yml")]
+        assert 'status!="completed"' in before, before
+        assert "sleep" in before
+        assert "gh run cancel" not in script and "/cancel" not in script
+
+    def test_dispatched_run_is_identified_by_sha_actor_and_newness(self, nightly):
+        script = self._dispatch_script(nightly)
+        after = script[script.index("gh workflow run ci.yml") :]
+        assert ".head_sha==$sha" in script
+        assert 'triggering_actor.login=="github-actions[bot]"' in script
+        assert '.event=="workflow_dispatch"' in script
+        assert "$mine" in after  # the lookup after the dispatch uses that identity
+        assert (
+            "created_at" in after and "known" in after
+        )  # newer than the dispatch, not seen before
+        assert "per_page=1 " not in after and "workflow_runs[0]" not in after
+
+    def test_verdict_is_read_only_from_a_completed_run(self, nightly):
+        script = self._dispatch_script(nightly)
+        assert "gh run watch" not in script  # a transient error there read as red
+        # The wait loop takes the conclusion only under the completed-status check...
+        assert re.search(
+            r'if \[ "\$status" = "completed" \]; then\s+'
+            r'conclusion="\$\{line#\* \}"\s+break\s+fi',
+            script,
+        ), script
+        # ...and nowhere else: its other assignment is the empty initial value.
+        assigned = re.findall(r"^\s*conclusion=(.*)$", script, re.MULTILINE)
+        assert assigned == ['""', '"${line#* }"'], assigned
+
+    def test_failed_jobs_are_every_conclusion_but_the_three_good_ones(self, nightly):
+        report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])
+        assert '"success","skipped","neutral"' in report
+        assert 'conclusion=="failure"' not in report
+
+    def test_report_reads_the_latest_macos_nightly_run(self, nightly, text):
+        report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])
+        assert "macos-nightly.yml" in report
+        assert nightly["jobs"]["report"]["permissions"]["actions"] == "read"
+        assert "ci.yml (every job it has" not in text and "macOS)" not in text
+
+    def test_permissions_are_scoped_to_the_jobs_that_need_them(self, nightly):
+        assert nightly["permissions"] == {"contents": "read"}
+        for name, job in nightly["jobs"].items():
+            perms = job.get("permissions", {})
+            assert (perms.get("issues") == "write") == (name == "report"), name
+            assert (perms.get("actions") == "write") == (name == "full-ci"), name
+
+    def test_gh_token_is_only_on_steps_that_call_gh(self, nightly):
+        for name, job in nightly["jobs"].items():
+            assert "GH_TOKEN" not in job.get("env", {}), name
+            for step in job["steps"]:
+                if "GH_TOKEN" in step.get("env", {}):
+                    assert "gh " in str(step.get("run", "")), (name, step)
+
+    def test_every_action_is_pinned_to_a_sha(self, nightly):
+        for job in nightly["jobs"].values():
+            for step in job["steps"]:
+                if "uses" in step:
+                    assert re.search(r"@[0-9a-f]{40}$", step["uses"]), step["uses"]
 
 
 class TestNoTrackedFileIsGitignored:
@@ -1980,8 +2223,8 @@ class TestInfraChangesRunTheFullMatrixOnAPR:
         "pyproject.toml",
         ".pre-commit-config.yaml",
         ".github/workflows/ci.yml",
-        "scripts/new-worktree.sh",
-        "scripts/check_import_cycles.py",
+        "scripts/check_checkout_imports.py",
+        "tests/tooling_surface.py",
     ]
 
     def test_classifier_has_an_infra_output(self, ci):
@@ -2004,6 +2247,26 @@ class TestInfraChangesRunTheFullMatrixOnAPR:
             f"{path!r} not matched by any infra pattern: {patterns}"
         )
 
+    @pytest.mark.control(reason="already true under scripts/*.py; red if the split drops one")
+    def test_every_script_a_conftest_imports_is_infra(self, ci):
+        """Derived from the conftests, so a new import cannot go unlisted (#2736)."""
+        import fnmatch
+
+        scripts = _scripts_imported_by_conftests()
+        assert "scripts/check_checkout_imports.py" in scripts, scripts
+        patterns = _path_filters(ci)["infra"]
+        missed = [s for s in scripts if not any(fnmatch.fnmatch(s, p) for p in patterns)]
+        assert not missed, f"imported by a conftest but not in the infra filter: {missed}"
+
+    def test_a_script_no_conftest_imports_is_tooling_not_infra(self, ci):
+        import fnmatch
+
+        filters = _path_filters(ci)
+        path = "scripts/ci_timing.py"
+        assert not any(fnmatch.fnmatch(path, p) for p in filters["infra"]), filters["infra"]
+        # It still selects the tooling tests.
+        assert any(fnmatch.fnmatch(path, p) for p in filters["tooling"])
+
     def test_test_job_matrix_widens_on_infra_changes(self, ci):
         # Normally: one interpreter on a PR, the full matrix on a push. An
         # infra-touching PR must get the full matrix too, same as a push.
@@ -2018,6 +2281,76 @@ class TestInfraChangesRunTheFullMatrixOnAPR:
         # narrow a push's.
         matrix = str(ci["jobs"]["test"]["strategy"]["matrix"]["python-version"])
         assert "github.event_name == 'pull_request'" in matrix
+
+
+def _path_filters(ci) -> dict[str, list[str]]:
+    (step,) = [s for s in ci["jobs"]["changes"]["steps"] if s.get("id") == "filter"]
+    return yaml.safe_load(step["with"]["filters"])
+
+
+def _scripts_imported_by_conftests() -> set[str]:
+    """Every ``scripts/*.py`` that any conftest imports, directly or through
+    another such script."""
+    import ast
+
+    tracked = subprocess.run(
+        ["git", "ls-files", "conftest.py", "*/conftest.py"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    ).stdout.split()
+    todo = [REPO / name for name in tracked]
+    found: set[str] = set()
+    while todo:
+        for node in ast.walk(ast.parse(todo.pop().read_text())):
+            if isinstance(node, ast.Import):
+                modules = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                modules = [base, *(f"{base}.{a.name}" for a in node.names)]
+            else:
+                continue
+            for module in modules:
+                if not module.startswith("scripts."):
+                    continue
+                rel = module.replace(".", "/") + ".py"
+                if (REPO / rel).is_file() and rel not in found:
+                    found.add(rel)
+                    todo.append(REPO / rel)
+    return found
+
+
+class TestSurfaceMapPRsRunOneInterpreter:
+    """Maintainer decision 2026-12-23 (#2736): a file that only maps tests to
+    tiers does not widen a pull request's matrix. Python runs it the same on
+    every interpreter, and the queue and the push to dev still run all three.
+    """
+
+    MAPS = (
+        "tests/pins_surface.py",
+        "tests/experimental_surface.py",
+        "tests/wide_surface.py",
+    )
+
+    @pytest.mark.parametrize("path", MAPS)
+    @pytest.mark.parametrize("job", ["pins", "test", "collect"])
+    def test_a_pr_touching_only_a_map_runs_one_interpreter(self, ci, job, path):
+        import fnmatch
+
+        from tests.test_ci_workflow_triggers import TestTheMatrixNarrowsWhereItShould as M
+
+        filters = _path_filters(ci)
+        infra = any(fnmatch.fnmatch(path, p) for p in filters["infra"])
+        matrix = ci["jobs"][job]["strategy"]["matrix"]["python-version"]
+        assert M._evaluate(matrix, "pull_request", str(infra).lower()) == ["3.12"]
+        # The queue and the dev push do not read the filter.
+        queue = M._evaluate(matrix, "merge_group", "true")
+        push = M._evaluate(matrix, "push", "true", "true")
+        assert sorted(queue + push) == ["3.11", "3.12", "3.13"]
+        # The tests that check the map itself still run on the PR.
+        assert any(fnmatch.fnmatch(path, p) for p in filters["tooling"])
 
 
 class TestRunningTheTestsDoc:
@@ -2301,8 +2634,8 @@ class TestExperimentalLayer:
         assert '-m "experimental and not slow and not e2e"' in text
         assert "PYRITE_PUSH_EXPERIMENTAL" in text and "--experimental" in text
 
-    @pytest.mark.parametrize("path", ["tests/experimental_surface.py", "conftest.py"])
-    def test_the_mapping_and_its_hook_widen_the_matrix(self, ci, path):
+    @pytest.mark.parametrize("path", ["conftest.py"])
+    def test_the_mapping_hook_widens_the_matrix(self, ci, path):
         import fnmatch
 
         filt = yaml.safe_load(
@@ -2524,6 +2857,8 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
         # `verify-red` (#1074) is advisory: never in `gate`'s needs.
         # `real-kb-walk` (#2331) is the full real-kb walk the shards used to
         # run in the merge queue; `gate` needs it so the queue still checks it.
+        # `format-conformance` (#2593) runs the KB format conformance suite at
+        # L0; `gate` needs it (the maintainer's decision of 2026-12-18 on #2597).
         assert ci["jobs"]["gate"]["needs"] == [
             "changes",
             "kb",
@@ -2534,6 +2869,7 @@ class TestTheRedLineIsFirstAndEveryGatingRunLeavesATimingRecord:
             "shard-report",
             "frontend",
             "real-kb-walk",
+            "format-conformance",
         ]
         assert "name" not in ci["jobs"]["test"], "`test (<python>)` is the matrix leg's name"
         assert "name" not in ci["jobs"]["gate"], "`gate` is looked up by exact name"
@@ -2692,3 +3028,214 @@ class TestGitAttributes:
         assert path.exists(), ".gitattributes must exist at repo root"
         content = path.read_text(encoding="utf-8")
         assert "* text=auto eol=lf" in content
+
+
+class TestCIPgvectorAndMarkers:
+    """#2519: every Postgres-backed CI job pre-creates pgvector serially before
+    xdist starts, `test` shards don't carry a stale full-history checkout, and
+    `@pytest.mark.pg` is registered in pyproject.toml."""
+
+    def test_every_postgres_ci_job_creates_pgvector_extension_before_pytest(self, ci):
+        pg_jobs = [
+            name for name, job in ci["jobs"].items() if "postgres" in (job.get("services") or {})
+        ]
+        assert {"test", "experimental", "postgres"} <= set(pg_jobs), pg_jobs
+        for name in pg_jobs:
+            steps = ci["jobs"][name]["steps"]
+            ext_idx = next(
+                (
+                    i
+                    for i, s in enumerate(steps)
+                    if "CREATE EXTENSION IF NOT EXISTS vector" in str(s.get("run", ""))
+                ),
+                None,
+            )
+            pytest_idx = next(
+                (i for i, s in enumerate(steps) if "pytest " in str(s.get("run", ""))),
+                None,
+            )
+            assert ext_idx is not None, (
+                f"CI job `{name}` boots Postgres without a serial `CREATE EXTENSION IF NOT EXISTS vector` step"
+            )
+            assert pytest_idx is not None and ext_idx < pytest_idx, (
+                f"CI job `{name}` must create the pgvector extension before running pytest"
+            )
+
+    def test_test_job_does_not_carry_stale_full_history_checkout(self, ci):
+        checkout = next(
+            s
+            for s in ci["jobs"]["test"]["steps"]
+            if s.get("uses", "").startswith("actions/checkout")
+        )
+        assert checkout.get("with", {}).get("fetch-depth") != 0, (
+            "test shards no longer walk git history (check_fix_commit_has_tests moved to pins in #2113)"
+        )
+
+    def test_pg_marker_is_registered_in_pyproject(self):
+        import tomllib
+
+        markers = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["tool"][
+            "pytest"
+        ]["ini_options"]["markers"]
+        names = {m.split(":", 1)[0].split("(", 1)[0].strip() for m in markers}
+        assert "pg" in names, markers
+
+
+def _eval_if(expr: str, env: dict[str, str]) -> bool:
+    """Evaluate a job-level `if:` made of ==, !=, &&, ||, parentheses and
+    `!cancelled()` (taken as true: the cases below are never cancelled)."""
+    py = " ".join(str(expr).split()).replace("&&", " and ").replace("||", " or ")
+    py = py.replace("!cancelled()", "True")
+    py = re.sub(r"\$\{\{|\}\}", "", py)
+    py = re.sub(r"\b((?:github|needs)(?:\.[\w-]+)+)", lambda m: f"env[{m.group(1)!r}]", py)
+    return bool(eval(py, {"__builtins__": {}}, {"env": env}))  # noqa: S307 - test-local, ci.yml text
+
+
+class TestAdvisoryJobsStartAfterPins:
+    """#2735 (maintainer decision 2026-12-23: A + C).
+
+    `smoke`, `experimental`, `postgres` and `mypy` are advisory (not in
+    `gate`) and about a third of a PR run's runner-minutes. On a pull request
+    they wait for `pins`, so a run that is superseded or red before then never
+    starts them; the other events keep their old conditions. `postgres` and
+    `verify-red` also get the path filters decided in #2072 (d) and (a).
+    """
+
+    ADVISORY = ("smoke", "experimental", "postgres", "mypy")
+
+    def _env(self, event="pull_request", ref="refs/pull/1/merge", pins="success", **outputs):
+        env = {
+            "github.event_name": event,
+            "github.ref": ref,
+            "needs.pins.result": pins,
+        }
+        for name in ("backend", "smoke", "postgres", "test_files", "queue_passed"):
+            env[f"needs.changes.outputs.{name}"] = outputs.get(name, "false")
+        return env
+
+    @pytest.mark.parametrize("name", ADVISORY)
+    def test_advisory_jobs_need_the_classifier_and_pins(self, ci, name):
+        needs = ci["jobs"][name]["needs"]
+        assert {"changes", "pins"} <= set(needs), (name, needs)
+
+    def test_gate_needs_are_unchanged(self, ci):
+        assert ci["jobs"]["gate"]["needs"] == [
+            "changes",
+            "kb",
+            "lock",
+            "lint",
+            "pins",
+            "test",
+            "shard-report",
+            "frontend",
+            "real-kb-walk",
+            "format-conformance",
+        ]
+
+    @pytest.mark.parametrize("name", ADVISORY)
+    def test_a_skipped_pins_must_not_skip_the_job_on_a_pr(self, ci, name):
+        # Without `!cancelled()` a skipped `pins` (a tutorial-only PR is not
+        # `backend`) would skip smoke, which that PR exists to run.
+        assert "!cancelled()" in str(ci["jobs"][name]["if"]), name
+
+    @pytest.mark.parametrize("name", ADVISORY)
+    def test_pr_waits_for_green_pins_or_pins_not_applicable(self, ci, name):
+        cond = ci["jobs"][name]["if"]
+        hit = {"backend": "true", "smoke": "true", "postgres": "true"}
+        # pins green: runs (when its own filter says so).
+        assert _eval_if(cond, self._env(pins="success", **hit))
+        # pins red, or skipped because lint failed (backend true): never starts.
+        assert not _eval_if(cond, self._env(pins="failure", **hit))
+        assert not _eval_if(cond, self._env(pins="skipped", **hit))
+        assert not _eval_if(cond, self._env(pins="cancelled", **hit))
+
+    def test_smoke_runs_on_a_pr_where_pins_does_not_apply(self, ci):
+        # Tutorial/KB-only PR: not `backend`, so `pins` is skipped; smoke still runs.
+        env = self._env(pins="skipped", smoke="true", backend="false")
+        assert _eval_if(ci["jobs"]["smoke"]["if"], env)
+        env = self._env(pins="skipped", smoke="false", backend="false")
+        assert not _eval_if(ci["jobs"]["smoke"]["if"], env)
+
+    @pytest.mark.parametrize("name", ADVISORY)
+    @pytest.mark.parametrize("pins", ["success", "failure", "skipped"])
+    def test_other_events_ignore_pins(self, ci, name, pins):
+        """The queue, the push to dev and dispatch keep their old conditions."""
+        cond = ci["jobs"][name]["if"]
+        for event, ref in (
+            ("push", "refs/heads/dev"),
+            ("workflow_dispatch", "refs/heads/x"),
+            ("merge_group", "refs/heads/gh-readonly-queue/dev/pr-1"),
+        ):
+            on = _eval_if(cond, self._env(event, ref, pins, backend="true"))
+            off = _eval_if(cond, self._env(event, ref, "success", backend="true"))
+            assert on == off, (name, event, pins)
+
+    def test_pr_runs_follow_each_jobs_own_filter(self, ci):
+        c = ci["jobs"]
+        pr = lambda **o: self._env(**o)  # noqa: E731
+        assert _eval_if(c["mypy"]["if"], pr(backend="true"))
+        assert not _eval_if(c["mypy"]["if"], pr(backend="false"))
+        assert _eval_if(c["experimental"]["if"], pr(backend="true"))
+        assert not _eval_if(c["experimental"]["if"], pr(backend="false"))
+        # #2072 (d): the PR postgres run is path-filtered, not every backend PR.
+        assert _eval_if(c["postgres"]["if"], pr(backend="true", postgres="true"))
+        assert not _eval_if(c["postgres"]["if"], pr(backend="true", postgres="false"))
+
+    def test_postgres_still_runs_in_the_queue_and_on_the_dev_push(self, ci):
+        cond = ci["jobs"]["postgres"]["if"]
+        q = "refs/heads/gh-readonly-queue/dev/pr-1"
+        assert _eval_if(cond, self._env("merge_group", q, backend="true", postgres="true"))
+        # A queue or dev push classifies by backend, not by the PR-only filter.
+        assert _eval_if(cond, self._env("push", "refs/heads/dev", backend="true"))
+        assert _eval_if(cond, self._env("push", "refs/heads/main", backend="false"))
+
+    def test_mypy_keeps_its_queue_skip(self, ci):
+        cond = ci["jobs"]["mypy"]["if"]
+        env = self._env("push", "refs/heads/dev", backend="true", queue_passed="true")
+        assert not _eval_if(cond, env)
+
+    def test_postgres_and_test_files_filters_are_decided_ones(self, ci):
+        filters = yaml.safe_load(
+            next(
+                s["with"]["filters"]
+                for s in ci["jobs"]["changes"]["steps"]
+                if "with" in s and "filters" in s["with"]
+            )
+        )
+        assert filters["postgres"] == [
+            "pyrite/storage/**",
+            "tests/backends/**",
+            ".github/workflows/ci.yml",
+        ]
+        assert filters["test_files"] == ["tests/**", "extensions/*/tests/**"]
+        outputs = ci["jobs"]["changes"]["outputs"]
+        for name in ("postgres", "test_files"):
+            assert (
+                outputs[name]
+                == f"${{{{ steps.all.outputs.{name} || steps.filter.outputs.{name} }}}}"
+            )
+        (fallback,) = [s for s in ci["jobs"]["changes"]["steps"] if s.get("id") == "all"]
+        for name in ("postgres", "test_files"):
+            assert f'echo "{name}=true"' in fallback["run"]
+
+    def test_verify_red_runs_only_when_tests_change(self, ci):
+        cond = ci["jobs"]["verify-red"]["if"]
+        pr = lambda **o: self._env(**o)  # noqa: E731
+        assert _eval_if(cond, pr(backend="true", test_files="true"))
+        assert not _eval_if(cond, pr(backend="true", test_files="false"))
+        assert not _eval_if(cond, pr(backend="false", test_files="true"))
+        assert not _eval_if(
+            cond, self._env("push", "refs/heads/dev", backend="true", test_files="true")
+        )
+        assert "pins" not in ci["jobs"]["verify-red"]["needs"], "verify-red is not delayed by pins"
+
+    def test_contributing_describes_the_new_order(self):
+        text = (REPO / "CONTRIBUTING.md").read_text()
+        row = next(line for line in text.splitlines() if line.startswith("| On the pull request |"))
+        for phrase in (
+            "start after `pins`",
+            "`postgres`",
+            "changes.outputs.postgres",
+            "changes.outputs.test_files",
+        ):
+            assert phrase in row, phrase

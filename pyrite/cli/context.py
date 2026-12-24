@@ -61,6 +61,7 @@ def require_kb(
     *,
     db: PyriteDB | None = None,
     output_format: str | None = None,
+    require_folder: bool = True,
 ):
     """The KB a ``-k``/``--kb`` or positional KB names, or None when it names none.
 
@@ -80,6 +81,11 @@ def require_kb(
     renders its own errors, so it passes its format and the refusal is
     printed here in the CLI's error shape (``cli_error_from``), exit 1 --
     the same split ``input_file_or_exit`` makes.
+
+    A KB whose folder is gone is ``KB_UNREADABLE``, exit 1 (#2403). The
+    commands that report on or remove a KB (``kb health``, ``kb validate``,
+    ``kb remove``) pass ``require_folder=False``; the walk's
+    ``FOLDER_NOT_REQUIRED`` table lists them.
     """
     from ..services.access_policy import UNSCOPED
     from ..services.kb_resolver import resolve_kb
@@ -87,7 +93,7 @@ def require_kb(
     if db is None and isinstance(name, str) and name.strip() and config.get_kb(name) is None:
         config = get_config_with_registered_kbs(config, name=name)
     try:
-        return resolve_kb(config, name, readable_kbs=UNSCOPED, db=db)
+        return resolve_kb(config, name, readable_kbs=UNSCOPED, db=db, require_folder=require_folder)
     except PyriteError as exc:
         if output_format is None:
             raise
@@ -138,13 +144,13 @@ def require_entry_kb(
 
 
 def _init_base(
-    kbs: tuple[object, ...], output_format: str | None
+    kbs: tuple[object, ...], output_format: str | None, require_folder: bool = True
 ) -> tuple[PyriteConfig, PyriteDB, KBService]:
     """Shared construction for all CLI context managers."""
     _ensure_lazy("KBService")
     config, db = get_config_and_db()
     try:
-        _require_kbs(config, db, kbs, output_format)
+        _require_kbs(config, db, kbs, output_format, require_folder=require_folder)
     except BaseException:
         db.close()
         raise
@@ -153,16 +159,24 @@ def _init_base(
 
 
 def _require_kbs(
-    config: PyriteConfig, db: PyriteDB, kbs: tuple[object, ...], output_format: str | None
+    config: PyriteConfig,
+    db: PyriteDB,
+    kbs: tuple[object, ...],
+    output_format: str | None,
+    *,
+    require_folder: bool = True,
 ) -> None:
     """Resolve every KB a command named (``cli_context(kbs=...)``) before its body runs."""
     for name in kbs:
-        require_kb(config, name, db=db, output_format=output_format)
+        require_kb(config, name, db=db, output_format=output_format, require_folder=require_folder)
 
 
 @contextmanager
 def cli_context(
-    *, kbs: tuple[object, ...] = (), output_format: str | None = None
+    *,
+    kbs: tuple[object, ...] = (),
+    output_format: str | None = None,
+    require_folder: bool = True,
 ) -> Generator[tuple[PyriteConfig, PyriteDB, KBService], None, None]:
     """Provide config, db, and service for CLI commands.
 
@@ -171,8 +185,10 @@ def cli_context(
     registry is open, so a name that is not a KB is refused before the body
     runs. None and blank names name no KB and pass. ``output_format`` is
     what a legacy command renders in (see :func:`require_kb`).
+    ``require_folder=False`` for a command that reports on a KB whose folder
+    may be gone (#2403).
     """
-    config, db, svc = _init_base(kbs, output_format)
+    config, db, svc = _init_base(kbs, output_format, require_folder)
     try:
         yield config, db, svc
     finally:
@@ -181,15 +197,21 @@ def cli_context(
 
 @contextmanager
 def cli_registry_context(
-    *, kbs: tuple[object, ...] = (), output_format: str | None = None
+    *,
+    kbs: tuple[object, ...] = (),
+    output_format: str | None = None,
+    require_folder: bool = True,
 ) -> Generator[tuple[PyriteConfig, PyriteDB, KBService, KBRegistryService], None, None]:
-    """Provide config, db, service, and registry for CLI commands that need KB management."""
+    """Provide config, db, service, and registry for CLI commands that need KB management.
+
+    ``require_folder=False`` for a command that reports on or removes a KB
+    whose folder may be gone (``require_kb``, #2403)."""
     _ensure_lazy("IndexManager", "KBRegistryService")
-    config, db, svc = _init_base(kbs, output_format)
-    index_mgr = IndexManager(db, config)
-    registry = KBRegistryService(config, db, index_mgr)
-    registry.seed_from_config()
+    config, db, svc = _init_base(kbs, output_format, require_folder)
     try:
+        index_mgr = IndexManager(db, config)
+        registry = KBRegistryService(config, db, index_mgr)
+        registry.seed_from_config()
         yield config, db, svc, registry
     finally:
         db.close()

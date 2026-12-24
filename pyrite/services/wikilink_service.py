@@ -10,6 +10,7 @@ from typing import Any
 
 from ..config import PyriteConfig
 from ..exceptions import AmbiguousEntryError
+from ..storage.backends.base_backend import escape_like
 from ..storage.database import PyriteDB
 from .access_policy import named_kb
 from .kb_resolver import readable_kb_named
@@ -158,7 +159,7 @@ class WikilinkService:
         sql = (
             "SELECT id, kb_name, entry_type, title FROM entry WHERE title LIKE :target ESCAPE '\\'"
         )
-        literal_title = actual_target.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        literal_title = escape_like(actual_target)
         params = {"target": literal_title, **scope_params}
         if actual_kb:
             sql += " AND kb_name = :kb_name"

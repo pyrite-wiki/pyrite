@@ -205,6 +205,7 @@ markers = [
     # that asserts the stored hash's format or cost opts out and sees production cost 12.
     "production_bcrypt_cost: opt out of the cheap test bcrypt cost; the test sees the production cost",
     "filesystem: file-operation, path, and case-sensitivity tests run on the advisory macos CI job (#2073)",
+    "pg: tests requiring a PostgreSQL server (PYRITE_TEST_PG_URL)",
     "control(reason): a deliberate negative control; verify-red expects it to pass without the fix",
 ]
 

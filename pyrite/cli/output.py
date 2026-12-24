@@ -27,6 +27,7 @@ from rich.console import Console
 from rich.segment import Segment
 from rich.text import Text
 
+from ..formats import CSV_FORMATS
 from ..utils.terminal_text import CONTROL as _CONTROL
 from ..utils.terminal_text import inert
 
@@ -57,8 +58,8 @@ def _use_unbounded_width(*, stderr: bool) -> bool:
 
 
 #: Formats a program reads. Printed byte for byte: json and yaml escape
-#: control characters themselves, and csv is content as it is.
-MACHINE_FORMATS = frozenset({"json", "yaml", "csv"})
+#: control characters themselves, and csv / csv-safe emit CSV as serialized.
+MACHINE_FORMATS = frozenset({"json", "yaml", *CSV_FORMATS})
 
 
 class _InertConsole(Console):
@@ -390,7 +391,7 @@ def format_output(data: dict, fmt: str, **kwargs) -> str | None:
     from ..formats import format_response
 
     content, _ = format_response(data, fmt, **kwargs)
-    if fmt == "csv":
+    if fmt in CSV_FORMATS:
         note_entry_warnings(data)
     return content
 
@@ -439,12 +440,16 @@ def print_entry(console: Console, result: dict) -> None:
     sources = result.get("sources", [])
     if sources:
         console.print(markup_line("\n[bold]Sources ({}):[/bold]", len(sources)))
-        for src in sources:
+        # A sub-key the KB declares split and nothing records reads as
+        # unknown, never as false (ADR-0055 3a.4, #2569).
+        unknown = set((result.get("kb_meta") or {}).get("unknown") or ())
+        for i, src in enumerate(sources):
             if isinstance(src, dict):
                 title, url = src.get("title", ""), src.get("url", "")
             else:
                 title, url = src.title, src.url
-            console.print(literal(f"  • {title}: {url}"))
+            note = " (verified: unknown)" if f"sources[{i}].verified" in unknown else ""
+            console.print(literal(f"  • {title}: {url}{note}"))
 
 
 def print_rich_entry_warnings(console: Console, data: Any) -> None:

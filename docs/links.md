@@ -19,6 +19,29 @@ second written link. In entry bodies, `[[id]]` is a wikilink and `![[id]]`
 is a transclusion. A relation's meaning is separate from whether the target
 currently exists.
 
+### Which entries appear in backlinks?
+
+Backlinks follow links only, including frontmatter `links:`, `[[wikilinks]]`
+and Markdown links to entry files. IDs in fields such as `actors` or
+`dependencies` are not links. Add a link with `pyrite link` or
+`pyrite create --link`.
+
+This event has `actors: [person-a]`. The first lookup omits `bid-opening`
+because the event has no link to Person A.
+
+```bash
+pyrite create -k test-kb -t person --title "Person A"
+pyrite create -k test-kb -t event --title "Bid opening" --date 2026-11-16 -f 'actors=["person-a"]'
+pyrite backlinks person-a -k test-kb
+```
+
+After you link the event to Person A, the same lookup lists `bid-opening`.
+
+```bash
+pyrite link bid-opening person-a -k test-kb
+pyrite backlinks person-a -k test-kb
+```
+
 ## Markdown links to entry files
 
 An ordinary Markdown link to another entry's file is a link too, so a KB

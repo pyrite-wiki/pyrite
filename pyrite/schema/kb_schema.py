@@ -15,6 +15,7 @@ from .field_schema import (
     EndpointSpec,
     FieldSchema,
     TypeSchema,
+    _plain_scalar,
     _validate_field_value,
 )
 from .provenance import get_all_relationship_types
@@ -79,6 +80,31 @@ def _plugin_field_schemas() -> dict[str, dict[str, Any]]:
         return {}
 
 
+def _merge_sources(value: dict) -> collections.abc.Iterator[dict]:
+    """Read merge sources without creating an empty merge attribute on the mapping."""
+    from ruamel.yaml.comments import merge_attrib
+
+    for source in getattr(value, merge_attrib, ()):
+        # ruamel.yaml 0.18.0 stores (position, mapping) pairs. Newer versions
+        # iterate the mappings directly.
+        yield source[1] if isinstance(source, tuple) else source
+
+
+def _authored_value(data: dict[str, Any], key: str, default: Any) -> Any:
+    """Keep an empty mapping if a merge list anywhere in its sources is tagged (#1636)."""
+    from ..utils.yaml import has_tagged_merge_list
+
+    value = data.get(key)
+    if not value and isinstance(value, dict):
+        pending = [value]
+        while pending:
+            source = pending.pop()
+            if has_tagged_merge_list(source):
+                return value
+            pending.extend(_merge_sources(source))
+    return value or default
+
+
 @dataclass
 class KBSchema:
     """Schema for a knowledge base, loaded from kb.yaml."""
@@ -97,6 +123,19 @@ class KBSchema:
     evaluation_rubric: list[str | dict[str, Any]] = field(default_factory=list)
     rubric_action: str = "fail"
     ignored_declarations: list[dict[str, Any]] = field(default_factory=list)
+    #: Top-level ``meta_fields`` as written (#2568): only ``defaults`` means
+    #: anything, every type's merged defaults (#2569). ``None`` when absent.
+    meta_fields: Any = None
+    #: Top-level ``meta_format_version`` as written (ADR-0055 3a.10, #2569):
+    #: the ``.kb/meta/`` layout's version, separate from the format's
+    #: ``version:``. ``None`` when absent, which means 1. Read only on a KB
+    #: that opted in; an unknown one skips meta and never refuses content.
+    meta_format_version: Any = None
+    #: ``meta_fields.meta_spec_for``'s answers, keyed by type and the
+    #: registered plugins (#2568): runtime state, not kb.yaml.
+    _meta_spec_cache: dict[Any, Any] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @classmethod
     def from_yaml(cls, path: Path) -> "KBSchema":
@@ -154,48 +193,54 @@ class KBSchema:
                             accepts=ep_data.get("accepts", []),
                         )
 
+                # An explicit `required: null` means no required fields; a
+                # missing key keeps the default ["title"].
+                raw_required = type_data.get("required", ["title"])
                 types[type_name] = TypeSchema(
                     name=type_name,
-                    description=type_data.get("description", ""),
-                    required=type_data.get("required", ["title"]),
-                    optional=type_data.get("optional", []),
+                    description=type_data.get("description") or "",
+                    required=[] if raw_required is None else raw_required,
+                    optional=type_data.get("optional") or [],
                     subdirectory=type_data.get("subdirectory"),
-                    file_pattern=type_data.get("file_pattern", ""),
+                    file_pattern=type_data.get("file_pattern") or "",
                     fields=fields,
-                    protocols=type_data.get("protocols", []),
-                    layout=type_data.get("layout", ""),
-                    ai_instructions=type_data.get("ai_instructions", ""),
-                    field_descriptions=type_data.get("field_descriptions", {}),
-                    display=type_data.get("display", {}),
-                    version=type_data.get("version", 0),
-                    guidelines=type_data.get("guidelines", ""),
-                    goals=type_data.get("goals", ""),
-                    evaluation_rubric=type_data.get("evaluation_rubric", []),
+                    protocols=type_data.get("protocols") or [],
+                    layout=type_data.get("layout") or "",
+                    ai_instructions=_authored_value(type_data, "ai_instructions", ""),
+                    field_descriptions=type_data.get("field_descriptions") or {},
+                    display=type_data.get("display") or {},
+                    version=type_data.get("version") or 0,
+                    guidelines=_authored_value(type_data, "guidelines", ""),
+                    goals=_authored_value(type_data, "goals", ""),
+                    evaluation_rubric=_authored_value(type_data, "evaluation_rubric", []),
                     settled_statuses=type_data.get("settled_statuses"),
                     edge_type=type_data.get("edge_type", False),
                     endpoints=endpoints,
                     state_machine=type_data.get("state_machine"),
                     field_aliases=type_data.get("field_aliases") or {},
+                    meta_fields=type_data.get("meta_fields"),
                 )
             else:
                 types[type_name] = TypeSchema(name=type_name)
 
-        validation = data.get("validation", {})
+        validation = data.get("validation") or {}
         rubric_action = data.get("rubric_action", "fail")
 
         return cls(
-            name=data.get("name", ""),
-            description=data.get("description", ""),
-            kb_type=data.get("kb_type", ""),
+            name=data.get("name") or "",
+            description=data.get("description") or "",
+            kb_type=data.get("kb_type") or "",
             types=types,
-            policies=data.get("policies", {}),
+            policies=data.get("policies") or {},
             validation=validation,
-            schema_version=data.get("schema_version", 0),
-            guidelines=data.get("guidelines", {}),
-            goals=data.get("goals", {}),
-            evaluation_rubric=data.get("evaluation_rubric", []),
+            schema_version=data.get("schema_version") or 0,
+            guidelines=_authored_value(data, "guidelines", {}),
+            goals=_authored_value(data, "goals", {}),
+            evaluation_rubric=_authored_value(data, "evaluation_rubric", []),
             rubric_action=rubric_action,
             ignored_declarations=ignored_declarations,
+            meta_fields=data.get("meta_fields"),
+            meta_format_version=data.get("meta_format_version"),
         )
 
     def get_type_schema(self, entry_type: str) -> TypeSchema | None:
@@ -322,29 +367,26 @@ class KBSchema:
         "12"` is `12`, `!!float 12` is `12.0`, `!!bool yes` is `true`, `!!map`
         and `!!seq` are the plain mapping and list, and a `!!str` scalar, in
         its short or long form, as a value or a mapping key, is the string.
+        A tag on the list of merge sources (`<<: !note [{a: 1}]`, even
+        `<<: !!seq [{a: 1}]`) withholds the whole value with the tag reason.
         A merge key (`<<`) is read through its sources: a source holding any
         value withheld above (a tag, a date, a number too large, a key that is
         not a string) withholds the whole value with that reason, also when an
         own key or an earlier source hides it in the merged result.
-        Limit (#1636): a tag on a LIST of merge sources (`<<: !note [{a: 1}]`) is gone
-        from the loaded value, so it comes back merged with the tag dropped.
-        A recursive alias (`&a {self: *a}`) is not withheld: it comes back
-        with null where the alias recurses, because that is how Pyrite's YAML
-        loader reads it (#1602 tracks refusing it). A field
-        whose value is null or empty is omitted. A kb.yaml the loader cannot
-        read at all (a set or pairs used as a mapping key) fails before this,
-        as on dev. tests/test_orient_kb_authored_shapes.py holds every kind
-        in every position.
+        A field whose value is null or empty is omitted. A kb.yaml with a
+        recursive alias (`&a {self: *a}`) or a set or pairs used as a mapping
+        key fails to load before this method runs.
+        tests/test_orient_kb_authored_shapes.py holds every kind in every position.
         """
         out: dict[str, Any] = {}
         malformed: list[dict[str, str]] = []
 
         def put(target: dict[str, Any], key: str, path: str, value: Any) -> None:
-            if value is None or value == "" or value == {} or value == []:
+            if value is None or value == "" or value == []:
                 return
             plain, problem = _plain_json(value)
             if problem is None:
-                if plain == "":  # a `!!str ''` is as empty as `''`: omitted too
+                if plain == "" or plain == {}:  # check for a tagged merge before omitting {}
                     return
                 target[key] = plain
             else:
@@ -549,7 +591,7 @@ class KBSchema:
         required = dict.fromkeys(listed)
         required.update(dict.fromkeys(name for name, spec in merged.items() if spec.required))
         for name in required:
-            if fields.get(name):
+            if name in fields and not is_empty(fields[name]):
                 continue
             finding: dict[str, Any] = {
                 "field": name,
@@ -584,7 +626,9 @@ class KBSchema:
             # Validate typed fields from FieldSchema definitions
             enforce = self.validation.get("enforce", False)
             for field_name, field_schema in type_schema.fields.items():
-                if field_name in required and not fields.get(field_name):
+                if field_name in required and (
+                    field_name not in fields or is_empty(fields[field_name])
+                ):
                     continue
                 # Skip validation if field not present (optional). An empty
                 # value (None, "", []) is no value, as the enum check reads it
@@ -656,24 +700,32 @@ class KBSchema:
 
             if "range" in rule:
                 low, high = rule["range"]
-                try:
-                    if not (low <= int(value) <= high):
-                        item = {
-                            "field": field_name,
-                            "rule": "range",
-                            "expected": rule["range"],
-                            "got": value,
-                        }
-                        if self.validation.get("enforce", False):
-                            errors.append(item)
-                        else:
-                            item["severity"] = "warning"
-                            warnings.append(item)
-                except (ValueError, TypeError):
-                    pass
+                in_range = False
+                if not isinstance(value, bool):
+                    try:
+                        num = int(value) if isinstance(value, int) else float(value)
+                    except (ValueError, TypeError):
+                        num = None
+                    if num is not None and math.isfinite(num):
+                        in_range = low <= num <= high
+                if not in_range:
+                    item = {
+                        "field": field_name,
+                        "rule": "range",
+                        "expected": rule["range"],
+                        "got": _plain_scalar(value),
+                    }
+                    if self.validation.get("enforce", False):
+                        errors.append(item)
+                    else:
+                        item["severity"] = "warning"
+                        warnings.append(item)
 
             if "format" in rule and rule["format"] == "ISO8601":
-                if isinstance(value, str) and not validate_date(value):
+                valid_iso = (
+                    isinstance(value, datetime.date) and not isinstance(value, datetime.datetime)
+                ) or (isinstance(value, str) and validate_date(value))
+                if not valid_iso:
                     item = {
                         "field": field_name,
                         "rule": "format",
@@ -764,12 +816,13 @@ def _plain_json(value: Any) -> tuple[Any, str | None]:
     holding any value withheld above (a tag, a date, a number too large, a key
     that is not a string) withholds the whole value with that reason, also
     when an own key or an earlier source hides that value in the merged
-    result (dev returned such a value without the hidden part). A tag on a
-    LIST of merge sources is gone from the loaded value and is not seen: a
-    limit, #1636. A recursive alias is not seen here: the loader has already
-    put null where it recurses.
+    result (dev returned such a value without the hidden part). An explicit
+    tag on the merge list itself, including `!!seq`, withholds the mapping
+    before its sources are read. The loader refuses recursive aliases.
     """
     from ruamel.yaml.comments import CommentedOrderedMap, TaggedScalar
+
+    from ..utils.yaml import has_tagged_merge_list
 
     def has_tag(node: Any) -> bool:
         # A mapping or list keeps an explicit tag on `.tag.value`; None when
@@ -799,13 +852,11 @@ def _plain_json(value: Any) -> tuple[Any, str | None]:
     if isinstance(value, CommentedOrderedMap | tuple):
         return None, "pairs"
     if isinstance(value, dict):
-        if has_tag(value):
+        if has_tag(value) or has_tagged_merge_list(value):
             return None, "tag"
-        # A merge key (`<<`) is already folded into `items()`, but the loaded
-        # value still holds its sources, each with its own tag: a tagged
-        # source is withheld like any tagged mapping, not merged with the tag
-        # dropped. (A tag on a LIST of sources is gone by then: a limit.)
-        for source in getattr(getattr(value, "merge", None), "value", None) or []:
+        # A merge key (`<<`) is already folded into `items()`. Check each
+        # source too, including values hidden by the merge.
+        for source in _merge_sources(value):
             _, problem = _plain_json(source)
             if problem is not None:
                 return None, problem

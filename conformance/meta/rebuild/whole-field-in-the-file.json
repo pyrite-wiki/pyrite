@@ -1,0 +1,24 @@
+{
+  "description": "Where the file carries a declared field, the file's value is read and the field is reported under both; the ledger record the file overrides reads as history (the file wins, maintainer 2026-12-19), never current.",
+  "input": {
+    "entry": "---\nid: t1\ntype: task\ntitle: Task one\nstatus: open\nstatus_change_log:\n  - to: open\n---\nDo it.\n",
+    "declared": [
+      "status_change_log"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"status_change_log\",\"value\":{\"to\":\"open\"}}}\n"
+  },
+  "expected": {
+    "fields": {},
+    "unknown": [],
+    "current": [],
+    "history": [
+      "r-1"
+    ],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": [
+      "status_change_log"
+    ]
+  }
+}

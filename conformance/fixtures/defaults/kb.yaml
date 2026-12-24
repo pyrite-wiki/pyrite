@@ -1,0 +1,9 @@
+name: defaults
+description: A KB with no entries whose types take meta_fields defaults, for the format conformance suite (synthetic).
+types:
+  person:
+    description: A type with no defaults of its own.
+    meta_fields: defaults
+  task:
+    description: A type whose core model adds defaults of its own.
+    meta_fields: defaults

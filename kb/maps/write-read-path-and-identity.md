@@ -17,8 +17,8 @@ tags:
 
 Answers "how should an update change a file?", "what is an entry's id?",
 "may a hook change an entry?". Layer 2 under [[design]] (principles P2 to P5).
-Marks: **decided** = accepted ADR; **proposed** = ADR-0044 only (all of ADR-0038, 0039 and
-0041 to 0045 but 0044 were accepted 2026-10-03, so their items read **decided**); **not built** = accepted, code absent.
+Marks: **decided** = accepted ADR; **not built** = accepted, code absent. (ADR-0038, 0039 and
+0041 to 0045 but 0044 were accepted 2026-10-03; ADR-0044 was accepted 2026-12-20.)
 
 ## The design today
 
@@ -94,7 +94,9 @@ Marks: **decided** = accepted ADR; **proposed** = ADR-0044 only (all of ADR-0038
 
 ## ADRs in reading order
 
-1. [[adr-0001]] why files. 2. ADR-0041 the principle (accepted). 3.
+1. [[adr-0001]] why files. 2. ADR-0041 the principle (accepted; decision 5 amended 2026-12-18 by
+[[adr-0055]], the file-format contract: records about an entry live under
+`.kb/meta/`). 3.
 ADR-0042 the write path (accepted; spike 2 ran it on 52 real KBs and found
 it holds, with amendments; concurrency and hand-made shapes remain). 4. [[adr-0038]] identity and I1 to I10 (accepted; read with
 ADR-0042's amendment). 5. [[adr-0035]] and [[adr-0034]] for embedding and

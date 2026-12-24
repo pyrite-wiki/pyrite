@@ -2,9 +2,10 @@
 
 REST and the other server routes (`pyrite/server`), MCP
 (`pyrite/server/mcp_server.py`), the CLIs (`pyrite/cli`,
-`pyrite/admin_cli.py`, `pyrite/read_cli.py`) are *surfaces*. ADR-0031 makes the API the product surface;
-that holds only if behaviour lives in one layer, so a surface asks a service
-and the service asks storage.
+`pyrite/admin_cli.py`, `pyrite/read_cli.py`) are *surfaces*. ADR-0037 names
+this test as one of its two ratchets: a surface reaches data only through a
+service, so behaviour lives in one layer and the service asks storage. (This
+docstring once cited ADR-0031, a draft withdrawn in favour of ADR-0043.)
 
 **The rules are about where a database handle comes from**, not only what is
 done with it: a handle cannot enter a surface except through one of these,
@@ -100,15 +101,11 @@ _CLI_ROOT = "the CLI's provider module: opens the index and builds services from
 COMPOSITION_ROOTS: dict[tuple[str, str], tuple[int, str]] = {
     (f"{_API}::<module>", "PyriteDB"): (1, _PROVIDER),
     (f"{_API}::<module>", "storage"): (1, _PROVIDER + " (IndexManager)"),
-    (f"{_API}::get_db", "PyriteDB"): (1, _PROVIDER),
-    (f"{_API}::get_index_mgr", "PyriteDB"): (1, _PROVIDER),
     (f"{_API}::get_index_mgr", "storage"): (2, _PROVIDER),
-    (f"{_API}::get_index_worker", "PyriteDB"): (1, _PROVIDER),
     (f"{_API}::get_kb_registry", "storage"): (1, _PROVIDER),
     (f"{_API}::create_app._app_db", "PyriteDB"): (1, "the app's one PyriteDB, cached on app state"),
     (f"{_API}::create_app._app_db", "db."): (1, "merges DB-registered KBs into the app config"),
     (f"{_API}::create_app._app_get_db", "db."): (1, "the per-request session handle (#131)"),
-    (f"{_API}::create_app._app_get_index_mgr", "storage"): (2, _PROVIDER),
     ("pyrite/server/mcp_server.py::<module>", "PyriteDB"): (1, _MCP_ROOT),
     ("pyrite/server/mcp_server.py::<module>", "storage"): (1, _MCP_ROOT + " (IndexManager)"),
     (f"{_MCP}.__init__", "PyriteDB"): (1, _MCP_ROOT),
@@ -143,7 +140,7 @@ COMPOSITION_ROOTS: dict[tuple[str, str], tuple[int, str]] = {
         "the return annotation of _get_service, the task commands' get_config_and_db wrapper",
     ),
 }
-COMPOSITION_ROOTS_SIZE = 33  # a new root is a design decision: raise it only with one
+COMPOSITION_ROOTS_SIZE = 29  # a new root is a design decision: raise it only with one
 
 # -- Not yet moved: (function, rule) -> (count, why and where it moves) --------
 

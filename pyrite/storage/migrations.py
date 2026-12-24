@@ -20,7 +20,7 @@ from ..exceptions import outside_text
 logger = logging.getLogger(__name__)
 
 # Current schema version
-CURRENT_VERSION = 30
+CURRENT_VERSION = 31
 
 
 @dataclass
@@ -561,6 +561,18 @@ MIGRATIONS: list[Migration] = [
         -- SQLite < 3.35 does not support DROP COLUMN; the column remains but is unused.
         """,
     ),
+    Migration(
+        version=31,
+        description="Add entry.meta_state: what a row's meta-derived columns were computed from (#2569)",
+        # ALTER handled conditionally in _apply_v31() since the column may
+        # already exist from ORM create_all. NULL on every existing row: an
+        # opted-in row is re-derived once by the next sync, any other row is
+        # unchanged.
+        up="",
+        down="""
+        -- SQLite < 3.35 does not support DROP COLUMN; the column remains but is unused.
+        """,
+    ),
 ]
 
 
@@ -1046,6 +1058,17 @@ class MigrationManager:
             )
             if {"file_mtime_ns", "file_size"} <= columns:
                 self.conn.execute("UPDATE entry SET file_mtime_ns = NULL, file_size = NULL")
+
+    def _apply_v31(self) -> None:
+        """Conditionally add ``entry.meta_state`` (#2569)."""
+        table_exists = self.conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='entry'"
+        ).fetchone()
+        if not table_exists:
+            return
+        existing = {row[1] for row in self.conn.execute("PRAGMA table_info(entry)").fetchall()}
+        if "meta_state" not in existing:
+            self.conn.execute("ALTER TABLE entry ADD COLUMN meta_state TEXT")
 
     def rollback(self, target_version: int = 0) -> list[Migration]:
         """

@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any
 from ..config import PyriteConfig
 from ..exceptions import (
     AmbiguousEntryError,
-    EntryLoadError,
     EntryNotFoundError,
+    EntryUnreadableError,
     KBNotFoundError,
     PyriteError,
     ValidationError,
@@ -25,6 +25,8 @@ from ..models.task_queue import (
     classify_tasks,
     count_reasons,
     dependency_ids,
+    dependency_resolved,
+    dependency_target,
     due_rechecks,
     is_parked,
     park_fields,
@@ -810,7 +812,10 @@ class TaskService:
         from .kb_resolver import readable_kb_with_shortname, resolve_kb
 
         try:
-            kb = resolve_kb(self.config, prefix, readable_kbs=readable_kbs, db=self.db)
+            # A link prefix names a KB; it does not read it (#2403).
+            kb = resolve_kb(
+                self.config, prefix, readable_kbs=readable_kbs, db=self.db, require_folder=False
+            )
         except KBNotFoundError:
             kb = readable_kb_with_shortname(self.config, prefix, readable_kbs)
         return kb.name if kb is not None else None
@@ -944,7 +949,11 @@ class TaskService:
         from .kb_resolver import resolve_kb
 
         try:
-            return resolve_kb(self.config, kb_name, readable_kbs=None)
+            # A walk over index rows, not a caller's request: a KB whose
+            # folder is gone keeps its rows in the listing. Reads with no -k
+            # across every KB are outside #2403's core slice (its groom, "Out
+            # of scope"), which closes #2123.
+            return resolve_kb(self.config, kb_name, readable_kbs=None, require_folder=False)
         except KBNotFoundError:
             return None
 
@@ -969,7 +978,7 @@ class TaskService:
             return self._UNCONFIGURED_KB
         try:
             return KBRepository(kb).load(task["id"])
-        except EntryLoadError:  # the claim's load refuses this file's type: leave it out
+        except EntryUnreadableError:  # the claim's load refuses this file: leave it out
             return None
 
     def _file_present(self, task: dict[str, Any], row: dict[str, Any]) -> bool | None:
@@ -1648,102 +1657,175 @@ class TaskService:
             node["derived"] = derived.get(node["id"]) or no_derived()
         return result
 
-    def get_blocked_by(self, task_id: str, kb_name: str) -> list[dict[str, Any]]:
+    def get_blocked_by(
+        self, task_id: str, kb_name: str, *, readable_kbs: set[str] | None
+    ) -> list[dict[str, Any]]:
         """Get unresolved tasks in the transitive dependency chain."""
+        if readable_kbs is not None and kb_name not in readable_kbs:
+            return []
         derived = self.derived_completion(kb_name)
-        root = self.get_task(task_id, kb_name, readable_kbs=UNSCOPED)
+        derived_by_kb = {kb_name: derived}
+        prefixes: dict[str, str | None] = {kb_name: kb_name}
+        root = self.get_task(task_id, kb_name, readable_kbs=readable_kbs)
         if not root or _effective_status(task_id, derived) in TASK_RESOLVED_STATUSES:
             return []
 
         result: list[dict[str, Any]] = []
-        visited = {task_id}
-        stack = [(root, iter(_task_dependency_ids(root)))]
+        visited = {(kb_name, task_id)}
+        stack = [(kb_name, root, iter(_task_dependency_ids(root)))]
 
         # Explicit iterator frames preserve the recursive pre-order while
         # keeping both the call stack and dependency queries bounded by depth.
         while stack:
-            current, dependencies = stack[-1]
+            current_kb, current, dependencies = stack[-1]
             try:
                 dep_id = next(dependencies)
             except StopIteration:
                 stack.pop()
                 continue
 
-            if dep_id in visited:
+            dep_kb, target_id, dep_derived = self._resolve_dependency(
+                dep_id,
+                current_kb,
+                derived_by_kb,
+                prefixes,
+                readable_kbs=readable_kbs,
+            )
+            key = (dep_kb, target_id)
+            if key in visited:
                 continue
-            visited.add(dep_id)
-            dep = self.get_task(dep_id, kb_name, readable_kbs=UNSCOPED)
-            if not dep or _effective_status(dep_id, derived) in TASK_RESOLVED_STATUSES:
+            visited.add(key)
+            if dependency_resolved(dep_id, current_kb, derived_by_kb):
                 continue
-
-            result.append(_task_dependency_summary(dep, derived))
-            stack.append((dep, iter(_task_dependency_ids(dep))))
+            dep = (
+                self.get_task(target_id, dep_kb, readable_kbs=readable_kbs) if dep_derived else None
+            )
+            if dep is None:
+                result.append({"id": dep_id, "dangling": True})
+                continue
+            result.append(_task_dependency_summary(dep, derived_by_kb[dep_kb]))
+            stack.append((dep_kb, dep, iter(_task_dependency_ids(dep))))
 
         return result
 
-    def critical_path(self, task_id: str, kb_name: str) -> list[dict[str, Any]]:
+    def critical_path(
+        self, task_id: str, kb_name: str, *, readable_kbs: set[str] | None
+    ) -> list[dict[str, Any]]:
         """Find the longest chain of unresolved dependencies iteratively.
 
         Returns dependency tasks in order, excluding resolved tasks. A
         post-order DFS with memoization preserves the longest path through a
         shared DAG, while active-path detection bounds cycles.
         """
+        if readable_kbs is not None and kb_name not in readable_kbs:
+            return []
         derived = self.derived_completion(kb_name)
-        root = self.get_task(task_id, kb_name, readable_kbs=UNSCOPED)
+        derived_by_kb = {kb_name: derived}
+        prefixes: dict[str, str | None] = {kb_name: kb_name}
+        root = self.get_task(task_id, kb_name, readable_kbs=readable_kbs)
         if not root or _effective_status(task_id, derived) in TASK_RESOLVED_STATUSES:
             return []
 
-        tasks = {task_id: root}
-        dependencies_by_task = {task_id: _task_dependency_ids(root)}
-        longest_length: dict[str, int] = {}
-        next_dependency: dict[str, str | None] = {}
-        active = {task_id}
-        frames = [(task_id, iter(dependencies_by_task[task_id]))]
+        root_key = (kb_name, task_id)
+        tasks = {root_key: root}
+        dependencies_by_task = {root_key: _task_dependency_ids(root)}
+        longest_length: dict[tuple[str, str], int] = {}
+        next_dependency: dict[tuple[str, str], tuple[str, str] | None] = {}
+        active = {root_key}
+        frames = [(root_key, iter(dependencies_by_task[root_key]))]
 
         while frames:
-            current_id, dependencies = frames[-1]
+            current_key, dependencies = frames[-1]
             try:
                 dep_id = next(dependencies)
             except StopIteration:
                 best_id = None
                 best_length = 0
-                for candidate_id in dependencies_by_task[current_id]:
-                    if (
-                        candidate_id not in longest_length
-                        or _effective_status(candidate_id, derived) in TASK_RESOLVED_STATUSES
+                for candidate in dependencies_by_task[current_key]:
+                    candidate_kb, candidate_id, _ = self._resolve_dependency(
+                        candidate,
+                        current_key[0],
+                        derived_by_kb,
+                        prefixes,
+                        readable_kbs=readable_kbs,
+                    )
+                    candidate_key = (candidate_kb, candidate_id)
+                    if candidate_key not in longest_length or dependency_resolved(
+                        candidate, current_key[0], derived_by_kb
                     ):
                         continue
-                    candidate_length = 1 + longest_length[candidate_id]
+                    candidate_length = 1 + longest_length[candidate_key]
                     if candidate_length > best_length:
-                        best_id = candidate_id
+                        best_id = candidate_key
                         best_length = candidate_length
-                longest_length[current_id] = best_length
-                next_dependency[current_id] = best_id
-                active.remove(current_id)
+                longest_length[current_key] = best_length
+                next_dependency[current_key] = best_id
+                active.remove(current_key)
                 frames.pop()
                 continue
 
+            dep_kb, target_id, dep_derived = self._resolve_dependency(
+                dep_id,
+                current_key[0],
+                derived_by_kb,
+                prefixes,
+                readable_kbs=readable_kbs,
+            )
+            dep_key = (dep_kb, target_id)
             if (
-                dep_id in active
-                or dep_id in longest_length
-                or _effective_status(dep_id, derived) in TASK_RESOLVED_STATUSES
+                dep_key in active
+                or dep_key in longest_length
+                or dependency_resolved(dep_id, current_key[0], derived_by_kb)
             ):
                 continue
 
-            dep = self.get_task(dep_id, kb_name, readable_kbs=UNSCOPED)
-            if not dep:
+            dep = (
+                self.get_task(target_id, dep_kb, readable_kbs=readable_kbs) if dep_derived else None
+            )
+            if dep is None:
+                tasks[dep_key] = {"id": dep_id, "dangling": True}
+                dependencies_by_task[dep_key] = []
+                longest_length[dep_key] = 0
+                next_dependency[dep_key] = None
                 continue
-            tasks[dep_id] = dep
-            dependencies_by_task[dep_id] = _task_dependency_ids(dep)
-            active.add(dep_id)
-            frames.append((dep_id, iter(dependencies_by_task[dep_id])))
+            tasks[dep_key] = dep
+            dependencies_by_task[dep_key] = _task_dependency_ids(dep)
+            active.add(dep_key)
+            frames.append((dep_key, iter(dependencies_by_task[dep_key])))
 
         result: list[dict[str, Any]] = []
-        next_id = next_dependency[task_id]
+        next_id = next_dependency[root_key]
         while next_id is not None:
-            result.append(_task_dependency_summary(tasks[next_id], derived))
+            task = tasks[next_id]
+            result.append(
+                task
+                if task.get("dangling")
+                else _task_dependency_summary(task, derived_by_kb[next_id[0]])
+            )
             next_id = next_dependency[next_id]
         return result
+
+    def _resolve_dependency(
+        self,
+        dependency: str,
+        own_kb: str,
+        derived: dict[str, dict[str, dict[str, Any]]],
+        prefixes: dict[str, str | None],
+        *,
+        readable_kbs: set[str] | None,
+    ) -> tuple[str, str, dict[str, Any] | None]:
+        """Resolve each prefix within this caller's scope and walk by canonical KB."""
+        if dependency not in derived[own_kb] and ":" in dependency:
+            prefix = dependency.partition(":")[0]
+            if prefix not in prefixes:
+                target = self._dependency_kb(prefix, readable_kbs=readable_kbs)
+                prefixes[prefix] = target
+                if target is not None:
+                    if target not in derived:
+                        derived[target] = self.derived_completion(target)
+                    derived[prefix] = derived[target]
+        kb, task_id, row = dependency_target(dependency, own_kb, derived)
+        return prefixes.get(kb) or kb, task_id, row
 
 
 #: The one spelling `task park --retest-after` takes.
@@ -1796,11 +1878,7 @@ def _task_dependency_ids(task: dict[str, Any]) -> list[str]:
     """Return a task's dependency IDs in their stored order."""
     metadata = parse_metadata(task.get("metadata") or {})
     dependencies = metadata.get("dependencies") or task.get("dependencies") or []
-    if isinstance(dependencies, str):
-        return [dependencies] if dependencies else []
-    if not isinstance(dependencies, list | tuple):
-        return []
-    return [dependency for dependency in dependencies if isinstance(dependency, str)]
+    return dependency_ids(dependencies)
 
 
 def _effective_status(task_id: str, derived: dict[str, dict[str, Any]]) -> str:

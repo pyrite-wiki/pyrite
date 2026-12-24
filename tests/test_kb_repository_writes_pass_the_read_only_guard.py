@@ -101,6 +101,10 @@ def _reads_only() -> set[str]:
         "classify_git_error",
         "worktree_list",
         "diff_branches",
+        # #2571: what a commit would refuse, and which names git ignores,
+        # asked before a conversion writes anything.
+        "commit_blocker",
+        "ignored_paths",
     }
 
 

@@ -370,6 +370,15 @@ def scan(kb_config: KBConfig) -> IdScan:
     return result
 
 
+def unreadable(kb_config: KBConfig) -> list[dict[str, Any]]:
+    """Every entry file and folder of the KB that Pyrite cannot load, once each,
+    with the ids it may hold and its fix (``KBRepository.unloadable_files``,
+    #2688). A KB whose files or ``kb.yaml`` cannot be read raises its own
+    refusal, never an empty list. Writes nothing; needs no index."""
+    kb_config.check_readable()
+    return KBRepository(kb_config).unloadable_files()
+
+
 # --- plan and apply --------------------------------------------------------
 
 
@@ -523,7 +532,9 @@ def find_kb_without_writes(kb_name: str) -> KBConfig | None:
     """The KB named ``kb_name``, found the way every command finds it
     (config.yaml, then the KBs ``pyrite kb add`` registered in the index),
     without creating or changing a file; ``KBNotFoundError`` from the one
-    resolver when it is not a KB (an unknown name, a shortname).
+    resolver when it is not a KB (an unknown name, a shortname), and
+    ``KBFolderMissingError`` (``KB_UNREADABLE``) when its folder is gone, as
+    the resolver answers (#2403).
 
     ``cli_context`` cannot be used for this: it creates the config directory,
     opens the index (creating ``index.db`` and its ``-wal``/``-shm`` files,
@@ -535,15 +546,19 @@ def find_kb_without_writes(kb_name: str) -> KBConfig | None:
     an uncheckpointed WAL (a running server that has not checkpointed) is
     not seen. A KB added there is "not found"; a KB whose path was changed
     there is read at its OLD path, and the report then lists the wrong
-    files. Only ``ids missing`` and ``ids pin --dry-run`` use this lookup,
-    and they only read: they report wrong files, they write nothing. A real
-    ``ids pin`` finds the KB through ``cli_context``, which reads the WAL.
+    files. Only ``ids missing``, ``ids unreadable`` and ``ids pin --dry-run``
+    use this lookup, and they only read: they report wrong files, they write
+    nothing. A real ``ids pin`` finds the KB through ``cli_context``, which
+    reads the WAL.
+
+    None for a blank name, which names no KB; the command refuses it.
     """
     config = pyrite_config.load_config(create_dir=False)
     kb = config.get_kb(kb_name)
     if kb is None:
         kb = _registered_kb(config, kb_name)
     if kb is not None:
+        kb.require_folder()  # a KB whose folder is gone is KB_UNREADABLE (#2403)
         return kb
     # Not a KB: the one refusal (#952), with the shortname rule and the hint.
     from .access_policy import UNSCOPED

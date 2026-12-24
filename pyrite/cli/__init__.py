@@ -34,6 +34,7 @@ from ..exceptions import (
 )
 from ..logging import configure_entry_point_logging
 from ..utils.errors import PyriteCLIGroup, cli_error, exit_unless_whole
+from .agent_instructions import skill_app
 from .arguments import typer_bounds
 from .browse_commands import register_browse_commands
 from .collection_commands import collections_app
@@ -46,6 +47,7 @@ from .ids_commands import ids_app
 from .index_commands import index_app
 from .init_command import init_kb
 from .kb_commands import kb_app
+from .kb_meta_commands import ProposalRenderer, kb_meta_app
 from .link_commands import links_app
 from .mcp_setup_command import MCP_CHECK_OK, mcp_setup, mcp_tool_counts
 from .output import (
@@ -136,8 +138,21 @@ class _LazyPluginTyper(typer.Typer):
             logging.getLogger(__name__).warning("Plugin CLI loading failed", exc_info=True)
 
 
+class _MainCLIGroup(PyriteCLIGroup):
+    """Keep the root's outcome checks and render a successful proposal as pasteable YAML."""
+
+    @staticmethod
+    def _decide(guard, fmt, result, raised, outcome_fmt=None, refusal_fmt=None):
+        answer = PyriteCLIGroup._decide(guard, fmt, result, raised, outcome_fmt, refusal_fmt)
+        # Only a validated success can supply a snippet. Refusals and all other
+        # commands keep the shared machine document, including its outcome.
+        if outcome_fmt == "yaml" and answer.code == 0 and isinstance(result.rich, ProposalRenderer):
+            answer.text = result.rich.yaml_document()
+        return answer
+
+
 app = _LazyPluginTyper(
-    cls=PyriteCLIGroup,
+    cls=_MainCLIGroup,
     name="pyrite",
     help=TAGLINE,
     no_args_is_help=True,
@@ -224,6 +239,7 @@ def _cli_err(exc: Exception, fmt: str = "rich") -> None:
 
 
 # Register sub-apps
+kb_app.add_typer(kb_meta_app, name="meta")
 app.add_typer(kb_app, name="kb")
 app.add_typer(index_app, name="index")
 app.add_typer(collections_app, name="collections")
@@ -243,6 +259,9 @@ app.add_typer(protocol_app, name="protocol")
 
 # Entry ids: list id-less files and pin them (#700, ADR-0042 decision 5)
 app.add_typer(ids_app, name="ids")
+
+# CLI-first agent skill installation (#2613)
+app.add_typer(skill_app, name="skill")
 
 # Init command (headless KB init)
 app.command("init")(init_kb)
@@ -497,20 +516,20 @@ def list_kbs(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """List all knowledge bases."""
     with cli_context() as (config, db, svc):
         kbs = svc.list_kbs()
 
-        if not kbs:
-            console.print("[yellow]No knowledge bases configured.[/yellow]")
-            return
-
         formatted = _format_output({"kbs": kbs, "total": len(kbs)}, output_format)
         if formatted is not None:
             emit(formatted, output_format)
+            return
+
+        if not kbs:
+            console.print("[yellow]No knowledge bases configured.[/yellow]")
             return
 
         table = Table(title="Knowledge Bases")
@@ -752,7 +771,7 @@ def auth_status(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Check GitHub authentication status."""
@@ -777,7 +796,7 @@ def auth_whoami(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Show current user identity."""

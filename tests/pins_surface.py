@@ -24,8 +24,10 @@ Classification criterion across the four kinds:
   `test_reader_reads_where_the_writer_writes.py`), only the ratchet/structural
   node ids are listed so the behavioral and Postgres tests stay in `test`.
 - `goldens`: every characterization golden test under `tests/characterization/`,
-  `tests/test_characterization_regenerate_refusal.py`, and
-  `tests/test_mcp_schema_snapshots.py`.
+  `tests/test_characterization_regenerate_refusal.py`,
+  `tests/test_mcp_schema_snapshots.py`, and the format conformance suite's
+  manifests, lists and vectors under `conformance/` with the tests that run
+  them (ADR-0055 8.8).
 - `source_reading`: static source-, workflow-, hook-, packaging-, and
   doc-contract tests that inspect repository files rather than driving full
   runtime suites or testing `scripts/` utilities (which belong to `tooling`).
@@ -94,6 +96,7 @@ RATCHET_TABLES = PinKind(
         "tests/test_a_failure_is_never_a_success.py",
         "tests/test_argument_bounds_have_one_source.py",
         "tests/test_cli_numeric_options_declare_a_range.py",
+        "tests/test_cli_startup_budget.py",
         "tests/test_entry_file_writers_are_one_function.py",
         "tests/test_every_entry_point_passes_the_policy.py",
         "tests/test_experimental_ratchet.py",
@@ -106,6 +109,7 @@ RATCHET_TABLES = PinKind(
         "tests/test_index_rows_have_one_shape.py::test_every_storage_reader_of_entry_rows_returns_through_the_shaper",
         "tests/test_index_rows_have_one_shape.py::test_the_shaper_guard_fails_a_reader_that_returns_something_else",
         "tests/test_index_rows_have_one_shape.py::test_every_services_reader_of_entry_rows_is_listed_with_a_reason",
+        "tests/test_kb_folder_is_asked_once.py",
         "tests/test_kb_names_resolve_once.py",
         "tests/test_layer_boundaries.py",
         # Mixed file (KNOWN_LEAKS / KNOWN_LIMITS ratchets + 80 full REST/MCP
@@ -115,6 +119,7 @@ RATCHET_TABLES = PinKind(
         "tests/test_network_calls_borrow_nothing.py::test_every_channel_is_floored_or_unreached",
         "tests/test_network_calls_borrow_nothing.py::test_known_leaks_is_empty",
         "tests/test_network_calls_borrow_nothing.py::test_known_limits_each_name_their_adr",
+        "tests/test_no_surface_reads_none_for_an_entry.py",
         "tests/test_production_wiring_guard.py",
         "tests/test_program_output_is_logged_not_returned.py",
         "tests/test_read_scoping_is_structural.py",
@@ -139,6 +144,7 @@ RATCHET_TABLES = PinKind(
         "tests/experimental_known_failures.txt",
         "tests/failure_shapes_baseline.txt",
         "tests/production_wiring_baseline.txt",
+        "conformance/known-gaps/pyrite.txt",
     ),
 )
 
@@ -151,6 +157,7 @@ GOLDENS = PinKind(
     ),
     paths=(
         "tests/characterization/test_access_deciding_routes.py",
+        "tests/characterization/test_cli_matrix.py",
         "tests/characterization/test_error_bodies.py",
         "tests/characterization/test_global_access.py",
         "tests/characterization/test_mcp_matrix.py",
@@ -160,10 +167,26 @@ GOLDENS = PinKind(
         "tests/characterization/test_unscoped_calls.py",
         "tests/test_characterization_regenerate_refusal.py",
         "tests/test_mcp_schema_snapshots.py",
+        # Mixed file: the runs of the format conformance suite against its
+        # manifests, and the lists' snapshot; the red cases stay in `test`.
+        "tests/test_conformance_suite.py::test_pyrite_passes_l0_on_both_fixtures_with_every_failure_a_known_gap",
+        "tests/test_conformance_suite.py::test_pyrite_pin_matches_its_reader_and_only_known_values_differ[*]",
+        "tests/test_conformance_suite.py::test_the_stub_passes_l0_from_a_copy_outside_the_repository_with_only_the_stdlib",
+        "tests/test_conformance_suite.py::test_pin_passes_outside_the_repository_and_typed_needs_no_writes",
+        "tests/test_conformance_suite.py::test_pin_goldens_add_only_the_last_line_and_both_yaml_readers_get_the_manifest_id",
+        "tests/test_conformance_suite.py::test_meta_lists_json_is_adr_0055s_lists",
     ),
     data_paths=(
         "tests/characterization/goldens",
         "tests/characterization/mcp-input-schemas.md",
+        # A manifest changes only with a format change, in the same PR (ADR-0055 8.8).
+        "conformance/expected",
+        "conformance/expected/hand-written/pin",
+        "conformance/meta-lists.json",
+        "conformance/meta/hash",
+        "conformance/meta/filename",
+        "conformance/meta/parse",
+        "conformance/meta/rebuild",
     ),
 )
 
@@ -193,8 +216,10 @@ SOURCE_READING = PinKind(
         "tests/test_dev_skill_names_live_symbols.py",
         "tests/test_doc_agentic_development_tutorial.py",
         "tests/test_doc_contributor_claims.py",
+        "tests/test_doc_white_labeling.py",
         "tests/test_doc_wiki_in_20_minutes_tutorial.py",
         "tests/test_docs_index.py",
+        "tests/test_docs_reference_drift.py",
         "tests/test_frontmatter_splitter.py",
         "tests/test_http_clients_borrow_nothing.py",
         "tests/test_import_cycles.py",
@@ -278,9 +303,19 @@ def all_protected_paths() -> tuple[str, ...]:
     return tuple(ordered)
 
 
+@cache
+def _patterns_for(path: str) -> tuple[str, ...]:
+    """The patterns of ``KINDS`` that can select a test of the file ``path``.
+
+    Asked once per file and not once per test: the root conftest classifies
+    every collected test in every worker, and trying every pattern on each took
+    1 s of each worker's start (#2695)."""
+    return tuple(p for p in all_test_patterns() if matches(path, path_part(p)))
+
+
 def is_pin(nodeid: str) -> bool:
     """True when `nodeid` matches any test pattern in `KINDS`."""
-    return any(matches(nodeid, pattern) for pattern in all_test_patterns())
+    return any(matches(nodeid, p) for p in _patterns_for(nodeid.split("::", 1)[0]))
 
 
 def kinds_for_path(rel_path: str) -> tuple[PinKind, ...]:

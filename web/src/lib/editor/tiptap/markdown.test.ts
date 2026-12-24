@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markdownToHtml } from './markdown';
+import { htmlToMarkdown, markdownToHtml } from './markdown';
 
 describe('markdownToHtml', () => {
 	it('strips script tags that markdown passes through verbatim', () => {
@@ -32,5 +32,12 @@ describe('markdownToHtml', () => {
 	it('keeps transclusion divs it builds itself', () => {
 		const html = markdownToHtml('![[my-entry]]');
 		expect(html).toContain('data-transclusion="my-entry"');
+	});
+
+	it('preserves data-transclusion-kb and round-trips cross-KB transclusions', () => {
+		const html = markdownToHtml('![[other-kb:foo]]');
+		expect(html).toContain('data-transclusion="foo"');
+		expect(html).toContain('data-transclusion-kb="other-kb"');
+		expect(htmlToMarkdown(html).trim()).toBe('![[other-kb:foo]]');
 	});
 });

@@ -1,0 +1,9 @@
+{
+  "description": "An id whose direct form would end in --h and 32 hex digits takes the hashed form, so every name of that shape is a hashed name.",
+  "input": {
+    "id": "report--h0123456789abcdef0123456789abcdef"
+  },
+  "expected": {
+    "name": "report--h0123456789abcdef0123456789abcdef--h16bc4f1d5a97e35c77b81c309a72d947.jsonl"
+  }
+}

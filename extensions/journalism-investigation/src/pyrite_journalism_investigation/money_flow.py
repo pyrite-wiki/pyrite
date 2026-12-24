@@ -7,7 +7,7 @@ and detecting circular flows between entities.
 from collections import defaultdict
 from typing import Any
 
-from .utils import parse_meta, strip_wikilink
+from .utils import date_of, parse_meta, strip_wikilink
 
 
 def _get_all_transactions(
@@ -17,7 +17,7 @@ def _get_all_transactions(
     results = db.list_entries(kb_name=kb_name, entry_type="transaction", limit=5000)
     txns = []
     for r in results:
-        date = str(r.get("date", ""))
+        date = date_of(r)
         if from_date and date < from_date:
             continue
         if to_date and date > to_date:

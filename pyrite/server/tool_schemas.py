@@ -128,7 +128,7 @@ READ_TOOLS = {
         },
     },
     "kb_get": {
-        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read.",
+        "description": "Get a specific entry by its ID. Returns full content including body, metadata, sources, and links. Bodies over {body_chunk_default} chars are auto-truncated; use body_offset/body_limit to paginate, or kb_read_body for continuation. A truncated body always carries body_truncated, body_length, body_offset and body_chunk_size. The result's `content_hash` can be sent with `kb_update` to refuse the update (CONFLICT) if the file changed since this read. A field the file writes holds the file's own value; `derived` maps each key the file lacks or spells differently to Pyrite's reading of it (a type default, a scalar read as a list, `priority: high` read as 7). The fields still include keys the file lacks (defaults, index times) until 0.27.2, which removes them: read those from `derived`. `kb_update` ignores `derived`. When the KB declares `meta_fields` for the type, the result leaves those fields and list-item keys out and names each under `omitted`; name the field (or `metadata`) in `fields` to read it. For such a type the result also carries `kb_meta`: the meta rebuilt from the entry's ledger under `.kb/meta/` (values, `unknown` paths, records and the stale, orphaned and duplicate ones), never merged into the fields; `kb_update` ignores it.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -143,7 +143,7 @@ READ_TOOLS = {
                 "fields": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included.",
+                    "description": "Return only these fields (e.g. ['id','title','body']). Omit for all fields. Body chunking still applies, and a projection that keeps `body` also keeps the truncation markers. `id` and `kb_name` are always included. `derived` keeps only the projected keys' readings; name `derived` for all of them.",
                 },
                 "body_offset": {
                     "type": "integer",
@@ -214,6 +214,10 @@ READ_TOOLS = {
     "kb_backlinks": {
         "description": (
             "Get all entries that link TO a given entry (reverse link lookup). "
+            "Backlinks follow links only, including frontmatter `links:`, `[[wikilinks]]` "
+            "and Markdown links to entry files. IDs in fields such as `actors` or "
+            "`dependencies` are not links. Add a link with `pyrite link` or "
+            "`pyrite create --link`. "
             "Each row carries three relation fields: `forward_relation` (what the "
             "source's file says, as written), `relation` (this entry's reading: the "
             "stored inverse, `related_to` when none was declared) and "
@@ -817,7 +821,8 @@ READ_TOOLS = {
 
 WRITE_TOOLS = {
     "kb_create": {
-        "description": "Create a new entry in a knowledge base. Validates against kb.yaml schema and returns warnings for unknown vocabulary values. Use kb_schema first to discover valid types and fields. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
+        "annotations": {"destructiveHint": False},
+        "description": "Create a new entry in a knowledge base. Send declared fields for the entry type at the top level and custom fields under `metadata`; undeclared top-level arguments are refused with VALIDATION_FAILED. Validates against kb.yaml schema and returns warnings for unknown vocabulary values. Use kb_schema first to discover valid types and fields. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -878,6 +883,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_bulk_create": {
+        "annotations": {"destructiveHint": False},
         "description": "Create multiple entries in one batch. One call instead of many kb_create calls; each entry is indexed as it is saved, and embedding is batched after the loop. Each entry goes through the same checks as kb_create (declared type, existing id, kb.yaml schema and plugin validators). After parameter validation, entries succeed or fail independently: a refused entry (a missing or empty title, an undeclared type, an existing id, a schema violation) is reported per entry, with the same error_code kb_create gives, without rejecting valid siblings. The results list preserves input order. Invalid parameter types, an unavailable KB, or an invalid batch size still reject the call. Max 50 entries per call. Refuses any entry whose body is carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
         "inputSchema": {
             "type": "object",
@@ -926,7 +932,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_update": {
-        "description": "Update an existing entry. Only provided fields are updated; a field the entry type does not declare is stored as a custom field, as the CLI and REST do. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first.",
+        "description": "Update an existing entry. Send declared fields for the entry type, or fields the entry already holds, at the top level and new custom fields under `metadata` (ADR-0051 writes them at top level in the file); any other top-level argument is refused with VALIDATION_FAILED. Keys a kb_get result carries that no update writes (id, file_path, timestamps, links, `derived`, index columns other than content_hash, nulls) are not written and are listed in the result's `ignored`; a non-null `content_hash` is checked against the file's bytes on disk and refused with CONFLICT if the file changed since that hash was read. When the request is a kb_get result sent back, a field still at the value kb_get returned is not written either, and is listed in the result's `unchanged`; a request that names fields on its own writes each one as sent. Runs schema validation and returns warnings for unknown select/multi-select values. Refuses a body carrying body_truncated: true (a partial read from kb_get/kb_batch_read); assemble the whole body with kb_read_body first. On a type with declared `meta_fields`, a list sent back keeps each unchanged item's declared keys; a changed item, a missing item or an ambiguous key is refused with META_ITEM_UNMATCHED, whose `suggestion` names the next call.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -967,7 +973,7 @@ WRITE_TOOLS = {
                 },
                 "remove": {
                     "type": "object",
-                    "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item.",
+                    "description": "Remove one item equal to the value from a list field: {field: item}; a list value removes each item. On a list with declared meta keys the value is the item's record key (url, title or id); the result names the item under `removed`, or answers outcome `nothing` with `not_found`.",
                 },
                 "unset": {
                     "type": "array",
@@ -980,10 +986,13 @@ WRITE_TOOLS = {
                 },
             },
             "required": ["entry_id", "kb_name"],
-            # A field the entry type does not declare is stored as a custom
-            # field (see the description), so any top-level key is an
-            # argument: the dispatcher's unknown-key refusal skips this tool
-            # (#1758).
+            # Kept open in the static JSON schema so per-type declared fields
+            # (core, plugin, kb.yaml) and echoed `kb_get` keys reach
+            # `KBService.update`, which refuses a top-level argument that is
+            # neither the tool's own (a property here that is no entry field)
+            # nor declared for the type nor held by the file, with
+            # VALIDATION_FAILED (#1522); the dispatcher's static unknown-key
+            # check skips this tool (#1758).
             "additionalProperties": True,
         },
     },
@@ -1000,6 +1009,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_link": {
+        "annotations": {"destructiveHint": False, "idempotentHint": True},
         "description": "Create a link between two entries. Adds a typed relationship from source to target. Idempotent \u2014 linking the same pair twice has no effect.",
         "inputSchema": {
             "type": "object",
@@ -1039,6 +1049,7 @@ WRITE_TOOLS = {
         },
     },
     "task_create": {
+        "annotations": {"destructiveHint": False},
         "description": "Create a new task with optional parent, priority, and assignee.",
         "inputSchema": {
             "type": "object",
@@ -1265,6 +1276,7 @@ WRITE_TOOLS = {
         },
     },
     "task_decompose": {
+        "annotations": {"destructiveHint": False},
         "description": "Decompose a parent task into child tasks.",
         "inputSchema": {
             "type": "object",
@@ -1318,6 +1330,7 @@ WRITE_TOOLS = {
         },
     },
     "kb_qa_assess": {
+        "annotations": {"destructiveHint": False},
         "description": "Run QA assessment on an entry or entire KB. Creates qa_assessment entries recording results; a tier that did not run records nothing (an entry is refused with EVALUATION_FAILED, a KB run lists the entry under `failed`). Optionally creates tasks for failures; tasks it could not create are returned under `task_failed` / `tasks_failed`.",
         "inputSchema": {
             "type": "object",
@@ -1509,6 +1522,7 @@ ADMIN_TOOLS = {
         },
     },
     "kb_registry_health": {
+        "annotations": {"destructiveHint": False, "idempotentHint": True},
         "description": "Check KB health: path exists, file count vs index count, staleness.",
         "inputSchema": {
             "type": "object",

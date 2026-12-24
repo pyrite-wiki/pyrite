@@ -1,0 +1,1 @@
+- The new `pyrite skill` group installs project instructions with `pyrite skill install --target pi`. It refuses to overwrite local edits (`VALIDATION_FAILED`) or follow a symlink (`UNSAFE_DESTINATION`) (#2613).

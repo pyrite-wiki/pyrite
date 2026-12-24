@@ -1,0 +1,9 @@
+{
+  "description": "An id under 180 bytes whose escaped name is over 240 bytes takes the hashed form; `%` is dropped from the prefix, leaving `entry`.",
+  "input": {
+    "id": "%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%"
+  },
+  "expected": {
+    "name": "entry--h18b748ff6196bd7383ce09c5c0a2da49.jsonl"
+  }
+}

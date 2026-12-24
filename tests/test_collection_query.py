@@ -155,6 +155,21 @@ class TestQueryFromDict:
         q = query_from_dict({"tags": "core,backend"})
         assert q.tags_any == ["core", "backend"]
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("a,,b", ["a", "b"]),
+            ("a, b", ["a", "b"]),
+            (" a ,b,", ["a", "b"]),
+            ("core,", ["core"]),
+            (",,", []),
+        ],
+    )
+    def test_tags_string_drops_empty_items_like_parse_query(self, raw, expected):
+        assert query_from_dict({"tags": raw}).tags_any == expected
+        assert parse_query(f"tags:{raw.replace(' ', '')}").tags_any == expected
+        assert parse_query(f"tags_all:{raw.replace(' ', '')}").tags_all == expected
+
     def test_tags_all(self):
         q = query_from_dict({"tags_all": ["core", "backend"]})
         assert q.tags_all == ["core", "backend"]
@@ -303,6 +318,26 @@ class TestPostFilter:
         result = _post_filter(sample_entries, q)
         assert len(result) == 1
         assert result[0]["id"] == "e2"
+
+    def test_date_to_drops_undated_entries(self, sample_entries):
+        # An entry with no date never matches a date bound (#2456): date_from
+        # already drops undated rows, and SQL `date <= :date_to` excludes
+        # NULL dates, so date_to must drop both None and "".
+        entries = sample_entries + [
+            {"id": "undated-none", "title": "D", "tags": [], "date": None, "metadata": "{}"},
+            {"id": "undated-empty", "title": "E", "tags": [], "date": "", "metadata": "{}"},
+        ]
+        q = CollectionQuery(date_to="2025-02-15")
+        result = _post_filter(entries, q)
+        assert [e["id"] for e in result] == ["e1", "e2"]
+
+    def test_date_range_drops_undated_entries(self, sample_entries):
+        entries = sample_entries + [
+            {"id": "undated", "title": "D", "tags": [], "date": None, "metadata": "{}"},
+        ]
+        q = CollectionQuery(date_from="2025-01-01", date_to="2025-12-31")
+        result = _post_filter(entries, q)
+        assert [e["id"] for e in result] == ["e1", "e2", "e3"]
 
     def test_field_comparison(self, sample_entries):
         q = CollectionQuery(fields={"priority": "high"})
@@ -490,6 +525,23 @@ class TestVirtualCollectionService:
             )
             repo.save(collection)
 
+            # Notes/collections for the entry_filter tags test (#2930): the
+            # trailing-comma spelling must select exactly what "core" does.
+            repo.save(NoteEntry(id="note-core", title="Core Note", body="Core", tags=["core"]))
+            repo.save(NoteEntry(id="note-other", title="Other Note", body="Other", tags=["other"]))
+            for collection_id, tags in (
+                ("core-trailing-comma", "core,"),
+                ("core-plain", "core"),
+            ):
+                repo.save(
+                    CollectionEntry(
+                        id=collection_id,
+                        title=collection_id,
+                        source_type="query",
+                        entry_filter={"tags": tags},
+                    )
+                )
+
             config = PyriteConfig(
                 knowledge_bases=[kb_config],
                 settings=Settings(index_path=db_path),
@@ -516,6 +568,18 @@ class TestVirtualCollectionService:
         assert total == 4
         titles = [e["title"] for e in entries]
         assert titles == sorted(titles, reverse=True)
+
+    def test_entry_filter_trailing_comma_tags_match_plain(self, virtual_collection_env):
+        """entry_filter tags "core," selects the same entries as "core" (#2930)."""
+        svc, _ = virtual_collection_env
+        trailing, trailing_total = svc.get_collection_entries(
+            "core-trailing-comma", "test-kb", readable_kbs=UNSCOPED
+        )
+        plain, plain_total = svc.get_collection_entries(
+            "core-plain", "test-kb", readable_kbs=UNSCOPED
+        )
+        assert [e["id"] for e in trailing] == [e["id"] for e in plain] == ["note-core"]
+        assert trailing_total == plain_total == 1
 
 
 # =============================================================================
