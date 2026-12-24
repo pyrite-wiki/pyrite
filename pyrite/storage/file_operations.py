@@ -559,10 +559,16 @@ _LOCAL = threading.local()
 
 def _yaml() -> YAML:
     """One YAML instance per thread, reused: building one per parse was a
-    third of the cost of 500 operations (#732 round 1)."""
+    third of the cost of 500 operations (#732 round 1).
+
+    ruamel appends a ``DocInfo`` to ``doc_infos`` on every ``load`` and
+    ``compose`` and never removes one, and reads only the last (the current
+    document's). Emptying the list each time the instance is handed out keeps
+    one record per thread instead of one per parse (#2939)."""
     y = getattr(_LOCAL, "yaml", None)
     if y is None:
         y = _LOCAL.yaml = YAML()
+    y.doc_infos.clear()
     return y
 
 
