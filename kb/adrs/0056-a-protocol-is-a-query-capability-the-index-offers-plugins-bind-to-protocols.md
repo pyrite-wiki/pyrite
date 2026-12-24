@@ -241,7 +241,10 @@ must be true, not of how:
    while it stays as the alpha write path, `ctx.kb_service` (property 3).
    Core's database handle is not among them (ADR-0040 section 2).
 2. **`ctx.plugin_db` is scoped like the session.** This is the required
-   property; how it is met is open (D21). A read through `plugin_db` returns
+   property; how it is met is open (D21). Whichever option D21 takes, every
+   declared extension table records the KB each row belongs to, so the read
+   set and the kit test (property 7) have something to filter by. A read
+   through `plugin_db` returns
    only rows of KBs the caller may read. A write under a change set leaves the
    canonical rows unchanged and is visible only inside that change set until
    it lands, as entry writes are (#1315, #1840). A derived extension table,
@@ -511,9 +514,10 @@ extensions; the first draft counted 20 at `4c0f57c3`, before
   pack declares one is the type-pack ticket's question.
 - **An extension table changes shape through its own declaration.** A table
   declared in `get_db_tables()` carries a version and names its migration
-  steps. The migration runs at install or upgrade (or at the first open after
-  an upgrade), under the operator's session, as an explicit administrative
-  step, never inside a caller's request: the extension migrates its own
+  steps. The migration runs at install or upgrade, under the operator's
+  session, as an explicit administrative step (`pyrite` refuses to serve an
+  extension whose tables are behind its declaration until it has run), never
+  inside a caller's request and never as part of `set_context`: the extension migrates its own
   tables through `plugin_db`, limited to its `<name>_` tables (D16). Running
   it at load would need the context stored at load that section 1, property
   5, forbids.
@@ -905,9 +909,10 @@ in-tree code implements, warns in 0.29 naming its removal in 0.30 (D13).
   ambient form only as a shim for code written before it.
 - **D16. Extension tables' shape changes.** *Recommended:* a version and
   named migration steps on each `get_db_tables()` declaration; the extension
-  migrates its own tables through `plugin_db` at install or upgrade (or the
-  first open after an upgrade), under the operator's session, as an explicit
-  administrative step and never inside a caller's request; native only. Not
+  migrates its own tables through `plugin_db` at install or upgrade, under the
+  operator's session, as an explicit administrative step (an extension whose
+  tables are behind its declaration is refused until the step has run), never
+  inside a caller's request; native only. Not
   "on load": that would need the context stored at load that section 1
   property 5 forbids.
 - **D17. Where extension state tables live.** In the index database, as
