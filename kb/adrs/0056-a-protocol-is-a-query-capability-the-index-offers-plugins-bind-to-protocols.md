@@ -237,23 +237,27 @@ must be true, not of how:
 
 1. **Every handle is the caller's.** An extension reads and writes only
    through the narrowed engine session for the current call (`ctx.kb`,
-   ADR-0060 decision 2), its index port (`ctx.index`) and `ctx.plugin_db`.
+   ADR-0060 decision 2), its index port (`ctx.index`), `ctx.plugin_db` and,
+   while it stays as the alpha write path, `ctx.kb_service` (property 3).
    Core's database handle is not among them (ADR-0040 section 2).
-2. **`ctx.plugin_db` is scoped like the session.** Rows of an extension table
-   carry the KB they belong to; a read through `plugin_db` returns only rows of
-   KBs the caller may read; a write under a change set lands apart from the
-   canonical rows and is visible only inside that change set, as entry writes
-   are (#1315, #1840). A derived extension table, being a copy of entry data,
-   is held to this most strictly.
+2. **`ctx.plugin_db` is scoped like the session.** This is the required
+   property; how it is met is open (D21). A read through `plugin_db` returns
+   only rows of KBs the caller may read. A write under a change set leaves the
+   canonical rows unchanged and is visible only inside that change set until
+   it lands, as entry writes are (#1315, #1840). A derived extension table,
+   being a copy of entry data, is held to this most strictly. Today's
+   `plugin_db` is a SQL handle on the extension's tables: free SQL over it
+   meets none of this, and a contract's wording cannot make it.
 3. **`ctx.kb_service` is narrowed too.** While it stays as the alpha write
    path (ADR-0060 decision 2), its reads and writes are bound to the same
    session: the caller's read set, the extension's declared verbs and the
    caller's landing (D14).
 4. **The façade has no unscoped read.** The `UNSCOPED` value of `index`
-   reads, `search_semantic(kb_name=None)` meaning every KB, and `ctx.config`'s
-   KB listing and `get_kb` all answer within the caller's read set, or leave
-   the contract with a warned release (D14). ADR-0040's section 2 amendment
-   below carries this.
+   reads, `search_semantic(kb_name=None)` (which means the context's own KB,
+   or every KB when the context has none, `plugins/context.py:99`), and
+   `ctx.config`'s KB listing and `get_kb` all answer within the caller's read
+   set, or leave the contract with a warned release (D14). ADR-0040's
+   section 2 amendment below carries this.
 5. **The session arrives per call.** `set_context` runs once, at load, and one
    context serves every caller of a server process. The session for the
    current caller reaches each handler, hook, validator and tool call by a
@@ -261,12 +265,19 @@ must be true, not of how:
 6. **Refilling a derived extension table runs above the engine line.** The
    engine never calls up (ADR-0058 decision 4). After the engine rebuilds its
    own tables, the service that ran the rebuild calls each extension's refill,
-   under the session of whoever asked for the rebuild, one KB at a time.
+   under the session of whoever asked for the rebuild, one KB at a time. The
+   refill is named by declaration, not by a method (D20): a table declared
+   `derived` in `get_db_tables()` names its refill callable in that table's
+   declaration.
 7. **One test holds it.** The kit runs the fixture extension's reads through
    `ctx.kb`, `ctx.index`, `plugin_db` and `kb_service` as two callers with
-   different read sets and in and out of a change set, and fails if any answer
-   differs from the protocol algebra's on the same data (principle 8). That
-   test, not this text, is the boundary.
+   different read sets, in and out of a change set. The oracle: each read run
+   under the operator's session and then filtered to the caller's read set
+   and landing must equal the same read run under the caller's session; the
+   test fails on any difference (principle 8). This works for state tables
+   and custom tables as well as entry data. Where the protocol algebra can
+   express the read, the answer is also compared with the algebra's, as an
+   extra check. That test, not this text, is the boundary.
 
 ### 2. The definition of a protocol
 
@@ -324,14 +335,15 @@ Notes that the table cannot carry:
   projection. ADR-0045's two "defined now" candidates land here: the
   dependency protocol is a relation with `dag` topology, and the References
   derivation is the `reference` origin. Neither needs a table of its own.
-  **This changes what users see:** backlinks, outlinks, the graph and orphans
-  read only `link` today, so once they read the edge table, typed references
-  and relationship entries appear in them and some "orphans" stop being
-  orphans. The change ships with a parity test that names every difference
-  from today's answer on this repository's KB, a changelog entry, and an
-  `origin` option on backlinks, outlinks, the graph and orphans themselves (on
-  the CLI, MCP and REST), not only on the algebra. Whether the wider answer
-  becomes the default at once or only after a warned release is D19.
+  Backlinks, outlinks, the graph and orphans read only `link` today. Each
+  gains an `origin` option on the CLI, MCP and REST, not only on the algebra:
+  `origin=wikilink` gives today's answer, `origin=all` adds typed references
+  and relationship entries. **If D19 makes `all` the default, users see a
+  change:** those edges appear and some "orphans" stop being orphans. In
+  0.29, as D19 recommends, `all` is opt-in and `wikilink` stays the default.
+  Either way the edge table ships with a parity test that names every
+  difference between the two answers on this repository's KB, and a
+  changelog entry.
 - **`claimable` is the one table that is not a projection.** `status`,
   `assignee` and `assigned_at` stay in the file and the claim is still judged
   on the file's bytes (ADR-0055, recorded decision 11). Lease expiry and
@@ -498,13 +510,20 @@ extensions; the first draft counted 20 at `4c0f57c3`, before
   removed plugin takes none with it) remains the target for type packs; how a
   pack declares one is the type-pack ticket's question.
 - **An extension table changes shape through its own declaration.** A table
-  declared in `get_db_tables()` carries a version; on load the native engine
-  compares it and the extension migrates its own tables through `plugin_db`,
-  limited to its `<name>_` tables (D16). ADR-0060's conflict 2 read
-  `get_migrations` as this path; it is not.
+  declared in `get_db_tables()` carries a version and names its migration
+  steps. The migration runs at install or upgrade (or at the first open after
+  an upgrade), under the operator's session, as an explicit administrative
+  step, never inside a caller's request: the extension migrates its own
+  tables through `plugin_db`, limited to its `<name>_` tables (D16). Running
+  it at load would need the context stored at load that section 1, property
+  5, forbids.
+  ADR-0060's conflict 2 read `get_migrations` as this path; it is not.
 - **Extension tables may hold derived data** as well as state. That is part of
-  the escape hatch. Each table is declared `derived` or `state` in #1487's
-  registry, so a rebuild knows to refill or keep it.
+  the escape hatch. Each table is declared `derived` or `state` in its
+  `get_db_tables()` declaration, which feeds #1487's registry, so a rebuild
+  knows to refill or keep it. A `derived` declaration names its refill
+  callable (section 1, property 6). Both are keys on the existing
+  declaration; no method is added.
 - **`get_validators` and `get_rubric_checkers`** can learn the protocols a
   type satisfies, as a key in the context they already receive, so a linter
   can say "any `quantifiable` entry needs a unit" without naming types. No
@@ -538,10 +557,13 @@ the session the extension is handed.
 - **Every protocol table is declared `derived`** in #1487's registry of
   tables, and a rebuild drops and refills it. The claim queue and lease rows
   are declared `state`. An extension's own table is declared `derived` (a
-  rebuild refills it, above the engine line, as section 1 property 6 says) or
-  `state` (a rebuild keeps it; a restore of the index loses it unless it is
-  backed up with the index, D17). A table declared neither fails #1487's test, which is the guard for
-  this section.
+  rebuild calls the refill callable its `get_db_tables()` declaration names,
+  above the engine line, as section 1 property 6 says) or `state` (a rebuild
+  keeps it). What a restore does to a `state` table depends on D17: while it
+  lives in the index database, as today, a restore of the index loses it
+  unless it is backed up with the index; if D17 moves it to the
+  application-state store, it follows that store's backup. A table declared
+  neither fails #1487's test, which is the guard for this section.
 - **Derived values keep their label on reads** (ADR-0045 decision 3). An
   operator's result is returned under a derived key and is refused if sent
   back as a field.
@@ -634,9 +656,10 @@ Amended on acceptance (D11). "Not a protocol: Categorizable" and
    `get_protocols` withdrawn.
 2. **Section 2, "Context" row**: as ADR-0060 decision 2 has it; `index` gains
    `query` and `types_satisfying`, as reads on the narrowed session; the
-   unscoped reads (`UNSCOPED`, `search_semantic` over every KB, `config`'s KB
-   listing) answer within the caller's read set or leave with a warned
-   release; `kb_service` is bound to the session (section 1, D14).
+   unscoped reads (`UNSCOPED`, `search_semantic` with no KB on a context that
+   has none, `config`'s KB listing) answer within the caller's read set or
+   leave with a warned release; `kb_service` is bound to the session, not
+   withdrawn (section 1, D14).
 3. **Section 2, "Models" row**: the mixins stay on the façade as extension
    machinery; they no longer define protocols.
 4. **Section 2, "Schema" row**: the `TypedDict`s for types, field schemas,
@@ -645,8 +668,9 @@ Amended on acceptance (D11). "Not a protocol: Categorizable" and
 5. **Section 3, "Types"**: "A plugin registers types through
    `get_entry_types`, ..." gains "or declares them in a type pack".
 6. **Section 3, "Storage"**: as ADR-0060 decision 5 has it, plus: an
-   extension table is declared `derived` or `state`; `get_db_columns` is
-   native only.
+   extension table is declared `derived` (naming its refill callable) or
+   `state`, with a version and migration steps (D16), all in its
+   `get_db_tables()` declaration; `get_db_columns` is native only.
 7. **Section 3, "Plugin to plugin"**: "It should use ADR-0014 protocols where
    it can" stands, with "and names another plugin's types only when it must".
 8. **Section 6**: a check that every slot binding names a declared field of a
@@ -660,9 +684,23 @@ Amended on acceptance (D11). "Not a protocol: Categorizable" and
 
 ### kb/design.md
 
-Principle 6, "Extensions add types, protocols and tools", becomes
-"Extensions add types and tools, and may keep their own tables and queries;
-protocols are core's."
+Principle 6, "Types give structure; protocols give behaviour", keeps its
+title and its first and last sentences ("A type is a schema." and
+"Serialising a file is not a type's job."). Its two middle sentences change:
+
+- "A protocol is a set of fields plus the derived and explicit operations the
+  platform provides for them." becomes "A protocol is a query capability core
+  defines: slots a type's fields fill, one derived table in the index, and
+  typed operators over it; explicit operations may be bound to it. Fields
+  alone are not a protocol."
+- "Extensions add types, protocols and tools." becomes "Extensions add types
+  and tools, and may keep their own tables and queries where the protocols do
+  not reach; they do not add protocols."
+
+One tension stays open: an extension's `state` table is a record outside the
+files, sometimes the only copy, which principles 5 and 7 ("never the only
+copy of content") do not allow for content; where such tables live, and
+whether what they hold is content or machinery, is D17.
 
 ### Not amended, and why
 
@@ -732,8 +770,11 @@ in-tree code implements, warns in 0.29 naming its removal in 0.30 (D13).
 **0.29**
 
 - The algebra on MCP and REST, with their encoding decided.
-- One edge table for links, references and relationship entries, with the
-  visible change, its parity test and the `origin` filter.
+- One edge table for links, references and relationship entries, with its
+  parity test and the `origin` option (`wikilink` or `all`) on backlinks,
+  outlinks, the graph and orphans. As D19 recommends, `all` is opt-in in
+  0.29 and `wikilink` stays the default; the visible change ships only if
+  D19 makes `all` the default.
 - A type pack with no Python: zettelkasten as the proof.
 - `quantifiable`: fixed-point values and sums by unit and kind.
 - `locatable` as a table with a spatial index, and `identifiable`.
@@ -741,8 +782,8 @@ in-tree code implements, warns in 0.29 naming its removal in 0.30 (D13).
 - The extension contract written down: the method sort, the native
   capability, `get_protocols` warned (removal 0.30), and ADR-0040's
   amendment text.
-- The escape-hatch properties of section 1 and their kit test, before the
-  extension contract freezes.
+- The escape-hatch properties of section 1, the `plugin_db` mechanism D21
+  chooses, and their kit test, before the extension contract freezes.
 
 ## Consequences
 
@@ -770,6 +811,9 @@ in-tree code implements, warns in 0.29 naming its removal in 0.30 (D13).
   be stored in a row and has to be an operator.
 - Spatial and interval types differ between backends; the operators must
   give equal answers, and a conformance test has to say so.
+- Holding `plugin_db` to section 1 property 2 needs engine work that does not
+  exist today (D21), and an extension `state` table that is the only copy of
+  a record sits uneasily with principles 5 and 7 (D17).
 
 **Not changed**
 
@@ -848,30 +892,63 @@ in-tree code implements, warns in 0.29 naming its removal in 0.30 (D13).
 - **D13. `get_protocols`'s removal.** *Recommended:* warn in 0.29, remove in
   0.30.
 - **D14. The unscoped handles.** `ctx.kb_service`, `UNSCOPED`,
-  `search_semantic` over every KB and `config`'s KB listing. *Recommended:*
-  narrow each to the caller's session where it can be; where it cannot, warn
-  for one release and withdraw it from the extension contract.
+  `search_semantic` with no KB on a context that has none, and `config`'s KB
+  listing. *Recommended:* narrow each to the caller's session where it can
+  be; where it cannot, warn for one release and withdraw it from the
+  extension contract. `ctx.kb_service` is excluded from withdrawal during the
+  alpha: it is the alpha write path, so it is narrowed (section 1, property
+  3) and not warned, as ADR-0060 question 5 recommends (ADR-0042 decision
+  12).
 - **D15. How the per-call session reaches extension code.** Passed to each
   handler, hook, validator and tool call, or bound ambiently for the call as
   the write target is today. *Recommended: passed explicitly*, with the
   ambient form only as a shim for code written before it.
-- **D16. Extension tables' shape changes.** *Recommended:* a version on each
-  `get_db_tables()` declaration, and the extension migrates its own tables
-  through `plugin_db` on load, native only.
+- **D16. Extension tables' shape changes.** *Recommended:* a version and
+  named migration steps on each `get_db_tables()` declaration; the extension
+  migrates its own tables through `plugin_db` at install or upgrade (or the
+  first open after an upgrade), under the operator's session, as an explicit
+  administrative step and never inside a caller's request; native only. Not
+  "on load": that would need the context stored at load that section 1
+  property 5 forbids.
 - **D17. Where extension state tables live.** In the index database, as
   today, or in the application-state store of ADR-0058 decision 6.
   *Recommended:* the application-state store for `state` tables, so a rebuild
   or a lost index never takes them; `derived` tables stay with the index.
-  Portable state remains entries and meta (ADR-0060 decision 4).
+  Portable state remains entries and meta (ADR-0060 decision 4). Either way
+  a `state` table can be the only copy of a record, which principles 5 and 7
+  allow only for machinery, not content (the `kb/design.md` amendment). How
+  `plugin_db` reaches a moved table, and its change-set overlay, is D21.
 - **D18. Freezing unbuilt protocols.** *Recommended:* freeze in 0.29 only the
   protocols built and released by then; each later protocol joins the engine
   contract in the release that ships it.
-- **D19. The edge table's default.** *Recommended:* in 0.29 the wider answer
-  is opt-in (`origin=all`) with a warning that names the release in which it
-  becomes the default; wikilinks only stay the default until then.
+- **D19. The edge table's default.** The `origin` option on backlinks,
+  outlinks, the graph and orphans takes `wikilink` (today's answer) or `all`.
+  *Recommended:* in 0.29 `all` is opt-in, with a warning that names the
+  release in which it becomes the default; `wikilink` stays the default until
+  then.
 - **D20. The rule in force before acceptance.** `PyritePlugin` gains no
   method from now, and the 0.28 pin enforces it before this ADR is decided.
   *Recommended: yes.*
+- **D21. How `plugin_db` meets section 1 property 2.** Free SQL on a raw
+  handle cannot be scoped by the contract's wording, so one of:
+  (i) the native engine wraps `plugin_db`: every declared table has a `kb`
+  column the engine filters on reads, and writes under a change set land in a
+  shadow table the engine overlays on reads inside that change set;
+  (ii) `plugin_db` becomes a structured handle: named reads and writes on
+  declared tables, no free SQL;
+  (iii) property 2 binds only `derived` tables, and `state` tables are scoped
+  by the extension itself, checked by the kit test (property 7).
+  *Recommended: (i) for the alpha.* It keeps the SQL the three table-owning
+  extensions already have and puts the rule at one point, the engine's
+  wrapper (principle 8), where (ii) rewrites every extension and (iii) leaves
+  state tables to each author's care. Its cost: the engine must see every
+  statement to filter and overlay it (and refuse one that names an
+  undeclared table), each declared table needs a shadow table and overlay
+  logic, and it is one more native-engine mechanism to test. If D17 moves
+  `state` tables to ADR-0058 decision 6's application-state store, `plugin_db`
+  reaches them through that store's handle and property 2 binds that handle;
+  the change-set overlay for that store is undefined today and must be
+  defined by whichever ticket moves them.
 
 ## Checked versus assumed
 

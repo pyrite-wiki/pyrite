@@ -20,7 +20,7 @@ links:
   kb: pyrite
 ---
 
-> **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). This item no longer deprecates twelve methods. Under the rewrite, 18 methods stay supported as the extension API, `get_db_columns` is native only, and only `get_protocols` (no implementer) warns for one release before it is withdrawn. The acceptance below is superseded where it says otherwise: warn only for `get_protocols`; write the method sort and the "native" capability into ADR-0040's amendment and the plugin docs; the kit reports native use and entry-type names without failing.
+> **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). This item no longer deprecates twelve methods. Under the rewrite, 19 methods stay supported as the extension API, `get_db_columns` is native only, and only `get_protocols` (no implementer) warns for one release before it is withdrawn. The acceptance below was rewritten to that scope.
 
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 
@@ -29,18 +29,20 @@ Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maint
 
 ## Problem
 
-*(Superseded by the revision note above.)* The first draft sorted 20 methods into 8 that freeze and 12 that leave. The rewrite sorts 21: 19 supported (9 code, 10 data a pack can also declare), `get_db_columns` native only, `get_protocols` withdrawn. An out-of-tree plugin may implement `get_protocols`, so it warns for a release before it goes.
+The first draft sorted 20 methods into 8 that freeze and 12 that leave. The rewrite sorts 21: 19 supported (9 code, 10 data a pack can also declare), `get_db_columns` native only, `get_protocols` withdrawn. An out-of-tree plugin may implement `get_protocols`, so it warns for a release before it goes.
 
 ## Acceptance
 
-- [ ] Each of the twelve warns once per plugin at registration, naming the type-pack key that replaces it and the release that removes it. The release is the one the maintainer's decision names.
+- [ ] `get_protocols` warns once per plugin at registration, naming its removal in 0.30 (ADR-0056 D13). No other method warns.
 - [ ] A `DeprecationWarning` shim covers the window ADR-0040 section 4 sets; `docs/json-contracts.md` and a `changelog.d/` fragment record it.
-- [ ] No in-tree extension triggers a warning: a test loads all of them with warnings as errors.
-- [ ] ADR-0040 gains "Amendment (proposed): type packs and protocol-bound plugins", carrying the ten amendments ADR-0056 names, worded as proposed until the maintainer accepts the text.
+- [ ] ADR-0040 gains "Amendment (proposed): type packs and protocol-bound plugins", carrying the amendments ADR-0056 names, including the method sort (19 supported, `get_db_columns` native only, `get_protocols` withdrawn) and the "native" capability, worded as proposed until the maintainer accepts the text.
+- [ ] The plugin docs and the extension template state the same method sort and how an extension declares the "native" capability.
+- [ ] The kit reports an extension's native use and the count of entry-type names in its code, and fails on neither.
+- [ ] The in-tree extensions load with warnings as errors: a test loads all of them and none warns.
 - [ ] ADR-0014, ADR-0017 and ADR-0045 gain a dated note pointing at their amendments; `kb/maps/plugins-protocols-and-extensions.md`, `kb/design.md` principle 6 and the roadmap's 0.29 paragraph are updated.
 - [ ] Contributors with an open plugin or extension pull request are told on that pull request what changes for them and what does not.
-- [ ] The repository is searched for each method name (`docs/`, `kb/`, `README*`, `AGENTS.md`, `extensions/*/README*`, `.claude/`) and every mention is updated or dated.
+- [ ] The repository is searched for each method name and for "twelve methods" (`docs/`, `kb/`, `README*`, `AGENTS.md`, `extensions/*/README*`, `.claude/`), and every mention is updated or dated.
 
 ## Out of scope
 
-Removing any method. That is a later release and a separate item.
+Removing `get_protocols` in 0.30, or removing any other method. Each is a later release and a separate item.

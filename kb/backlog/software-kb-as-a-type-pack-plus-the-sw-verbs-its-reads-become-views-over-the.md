@@ -21,7 +21,7 @@ links:
   kb: pyrite
 ---
 
-> **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). software-kb is not required to stop implementing the data methods or to reach zero `_raw_conn`: it moves types into a pack and reads onto the algebra where that is simpler, and keeps its own tables and queries through `ctx.plugin_db` and the narrowed session where it is not (ADR-0056 section 1). Acceptance criteria below that require the data methods to be unimplemented, or `_raw_conn` at zero, are replaced by: no read or write goes through core's database handle, and every remaining custom read passes the escape-hatch kit test.
+> **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). software-kb is not required to stop implementing the data methods or to reach zero `_raw_conn`: it moves types into a pack and reads onto the algebra where that is simpler, and keeps its own tables and queries through `ctx.plugin_db` and the narrowed session where it is not (ADR-0056 section 1). The acceptance below was rewritten to that scope.
 
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 
@@ -34,9 +34,10 @@ software-kb's `plugin.py` is 3,454 lines. It defines 10 entry classes, none with
 
 ## Acceptance
 
-- [ ] The ten types, their fields, slots, the two state machines and the relationship types are a type pack. `get_entry_types`, `get_field_schemas`, `get_type_metadata`, `get_workflows`, `get_relationship_types`, `get_kb_types` and `get_kb_presets` return nothing the pack does not declare, and then are not implemented.
+- [ ] The ten types, their fields, slots, the two state machines and the relationship types move into a type pack where that is simpler than the code; the PR names each one that stays in code and why. The data methods may keep returning what the pack does not declare.
 - [ ] Each read tool is sorted in the PR: a saved view over the algebra, or code that stays, with the reason. `sw_board`, `sw_backlog`, `sw_epics`, `sw_adrs` and `sw_components` are expected to be views.
-- [ ] No `_raw_conn` remains in the extension's source (#384's ratchet reaches zero for it).
+- [ ] No read or write goes through core's database handle (`ctx.db`, `_raw_conn` on core's tables, `PyriteDB(`).
+- [ ] Every remaining custom read goes through the narrowed session (`ctx.kb`, `ctx.index`) or `ctx.plugin_db`. Once the escape-hatch kit test exists (defined over the fixture extension in ADR-0056 section 1, property 7), software-kb's custom reads are added to it as cases and pass.
 - [ ] The workflow verbs (`claim`, `submit`, `transition`, `review`, `log`) stay code, one implementation each for the CLI and MCP (#1288).
 - [ ] `get_orient_supplement` is decided here (ADR-0056 decision D12): what is static text in the pack, what is a view, what stays computed.
 - [ ] Every `sw` command and tool keeps its name and result shape; the legacy-command files under `tests/legacy_commands/` do not change.

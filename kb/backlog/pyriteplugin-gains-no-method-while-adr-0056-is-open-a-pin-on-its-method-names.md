@@ -38,4 +38,4 @@ Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maint
 
 ## Out of scope
 
-Removing or deprecating any method. That is the item "The twelve plugin methods outside the frozen contract warn".
+Removing or deprecating any method. That is the item "The extension contract is written down: the method sort, the native capability, get_protocols warned, ADR-0040 amended".

@@ -25,8 +25,9 @@ proposed.
 It adopts the two-tier model proposed on #2614, with thanks to its author.
 
 **It overlaps ADR-0056** (proposed on #2589). **Its rewrite of 2026-12-24
-settles the six conflicts below** (its section "Reconciled with ADR-0060"),
-following the maintainer's framing that extensions are the supported escape
+settles conflicts 1–5 below, and the protocol/workflow split of
+conflict 6** (its section "Reconciled with ADR-0060"); the ADR-0047 line in
+conflict 6 stays open. It follows the maintainer's framing that extensions are the supported escape
 hatch; the table below is kept as the record of what was open. Before that
 rewrite, **the two did not agree.** Both amend ADR-0040's sections 2 and 3.
 The section "Conflicts with ADR-0056" records each point as it stood; the
@@ -54,7 +55,7 @@ plugin reads and writes the KB through: a session on the engine interface,
 scoped to what its caller may do and narrowed to what the plugin declared.
 A plugin that keeps tables of its own reaches them through `plugin_db`, as
 ADR-0040 decided, now marked as a capability of the native engine only. Plugins come in two tiers: a
-type pack with no code, and thin plugin code that binds to protocols. The
+type pack with no code, and plugin code that prefers binding to protocols. The
 first real behaviour plugin is Pyrite's own verification workflow.
 
 ## Context
@@ -181,7 +182,7 @@ of this ADR.
 
 ## Conflicts with ADR-0056 (proposed, #2589), and with ADR-0047 (proposed)
 
-Each row was open; ADR-0056's rewrite of 2026-12-24 settles all six (its "Reconciled with ADR-0060" table). Row 2 below misreads `get_migrations`, which migrates entry-type schemas, not tables; see ADR-0056 section 6. "The ruling" is the maintainer's of 2026-12-23 (plugin-owned
+Each row was open. ADR-0056's rewrite of 2026-12-24 (its "Reconciled with ADR-0060" table) settles rows 1–5; row 6's protocol/workflow split is settled, the ADR-0047 line stays open. Row 2 below misreads `get_migrations`, which migrates entry-type schemas, not tables; see ADR-0056 section 6. "The ruling" is the maintainer's of 2026-12-23 (plugin-owned
 SQL tables stay, native-only, not deprecated).
 
 | # | ADR-0056 says | This ADR said or implies | Which way the ruling points | Recommendation |
@@ -193,12 +194,16 @@ SQL tables stay, native-only, not deprecated).
 | 5 | Its amendment 2 to ADR-0040 narrows `plugin_db` from "the tables the plugin declared in `get_db_tables()`" (ADR-0040 as accepted) to the plugin's **state** tables | Keeps `plugin_db` as ADR-0040 has it and adds native-only, present only if declared, absent elsewhere (decision 5). It does not say "state only" | Towards the handle existing. Silent on state-only | The two amendments stack without contradiction if row 3 (D8) is accepted: then every declared table is a state table and the two definitions name the same set. If D8 is not accepted, ADR-0056's wording would hide a declared table from its own plugin; decide row 3 first. "Never the database" in this ADR's title means never core's handle |
 | 6 | Freezes the 8 methods of its class (c), which includes `get_db_tables`, `get_hooks` and `get_rubric_checkers`; lists `verifiable` as first-party core; D7: no plugin-defined protocols | Decision 8 moves verification workflow to a plugin | Towards the plugin (maintainer, 2026-12-23: the workflows on meta are plugin territory) | Core keeps the `verifiable` protocol; the plugin supplies behaviour (decision 8). **The line with ADR-0047 is not settled:** ADR-0047 has Pyrite itself run the deterministic checks and apply verdicts, with verifiers as callers. Recommended reading: the deterministic check and the verdict write are core *primitives* (they are operations on the file and on meta), and the plugin is the caller that decides when to run them and what a review flow does. The inventory on #2724 is the evidence for where that line falls; the maintainer draws it |
 
-**Open question, named:** reconcile ADR-0060 with ADR-0056 (and ADR-0047)
-before any of the three is accepted. *Recommended:* ADR-0056 owns the
-protocol model, the method sort and the query algebra; ADR-0060 owns the
-handle a plugin is given, the declared verbs, the native-tables capability
-and the design test; each cites the other for the rest; and rows 1 to 6 are
-decided once, in whichever of the two the maintainer prefers.
+**Where this stands:** rows 1 to 5, and row 6's split between the
+`verifiable` protocol (core) and the verification workflow (a plugin), are
+settled in ADR-0056's rewrite of 2026-12-24, which is proposed; accepting
+ADR-0056 accepts the settlement (question 1). Ownership follows the
+recommendation both ADRs carry: ADR-0056 owns the protocol model, the method
+sort and the query algebra; ADR-0060 owns the handle a plugin is given, the
+declared verbs, the native-tables capability and the design test; each cites
+the other for the rest. **Still open:** the ADR-0047 line in row 6, where
+core's deterministic checks and verdict writes end and the plugin's
+workflow begins. The maintainer draws it, from the inventory on #2724.
 
 ## Alternatives considered
 
