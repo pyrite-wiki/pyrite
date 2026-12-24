@@ -18,7 +18,7 @@ from ..utils.metadata import parse_metadata
 logger = logging.getLogger(__name__)
 
 
-def split_csv(value: str) -> list[str]:
+def _split_csv(value: str) -> list[str]:
     """Split a comma-separated option, stripping items and dropping empties."""
     return [item.strip() for item in value.split(",") if item.strip()]
 
@@ -73,9 +73,9 @@ def parse_query(query_str: str) -> CollectionQuery:
             if key == "type":
                 query.entry_type = value
             elif key == "tags":
-                query.tags_any = split_csv(value)
+                query.tags_any = _split_csv(value)
             elif key == "tags_all":
-                query.tags_all = split_csv(value)
+                query.tags_all = _split_csv(value)
             elif key == "status":
                 query.status = value
             elif key == "date_from":
@@ -133,7 +133,7 @@ def query_from_dict(d: dict) -> CollectionQuery:
         query.tags_any = tags if isinstance(tags, list) else [tags]
     if "tags" in d:
         tags = d["tags"]
-        query.tags_any = tags if isinstance(tags, list) else split_csv(tags)
+        query.tags_any = tags if isinstance(tags, list) else _split_csv(tags)
     if "tags_all" in d:
         tags = d["tags_all"]
         query.tags_all = tags if isinstance(tags, list) else [tags]
