@@ -117,7 +117,7 @@ def test_the_rest_server_start_scrubs_the_workspace(registered_workspace):
     import asyncio
 
     w, ws = registered_workspace
-    [hook] = [h for h in w.app.router.on_startup if h.__name__ == "_scrub_workspace_remotes"]
+    [hook] = [h for h in w.app.state.pyrite_startup if h.__name__ == "_scrub_workspace_remotes"]
     asyncio.run(hook())
     assert _git(ws, "config", "--local", "remote.origin.url") == CLEAN
 
