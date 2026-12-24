@@ -52,6 +52,7 @@ from ..utils.kb_files import (
     location_for_caller,
 )
 from ..utils.metadata import parse_metadata
+from ..utils.parse import parse_utc
 from .importance_reading import row_importance_warning
 from .qa_records import content_only, is_qa_record, records_only
 
@@ -970,12 +971,11 @@ class QAService:
         if not rows or not rows[0]["assessed_at"]:
             return False
 
-        try:
-            assessed = datetime.fromisoformat(rows[0]["assessed_at"])
-            age_hours = (datetime.now(UTC) - assessed).total_seconds() / 3600
-            return age_hours < max_age_hours
-        except (ValueError, TypeError):
+        assessed = parse_utc(rows[0]["assessed_at"])
+        if assessed is None:
             return False
+        age_hours = (datetime.now(UTC) - assessed).total_seconds() / 3600
+        return age_hours < max_age_hours
 
     def _maybe_create_task(
         self, entry_id: str, kb_name: str, assessment_id: str, issues: list[dict]

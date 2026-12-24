@@ -320,6 +320,29 @@ class TestAssessKB:
         assert "good-note" not in target_entries
         assert result["skipped"] >= 1
 
+    def test_assess_kb_reads_a_naive_assessed_at_as_recent(self, qa_env):
+        """A naive assessed_at is UTC, not a TypeError that silently re-assesses (#2753)."""
+        qa_env["qa"].assess_entry("good-note", "test-kb", readable_kbs=UNSCOPED)
+
+        rows = qa_env["db"].execute_sql(
+            "SELECT id, metadata FROM entry WHERE kb_name = 'test-kb' "
+            "AND entry_type = 'qa_assessment'"
+        )
+        assert rows
+        for row in rows:
+            meta = json.loads(row["metadata"])
+            meta["assessed_at"] = meta["assessed_at"].split("+")[0]  # drop the UTC offset
+            qa_env["db"].execute_sql(
+                "UPDATE entry SET metadata = :metadata WHERE id = :id",
+                {"metadata": json.dumps(meta), "id": row["id"]},
+            )
+        qa_env["db"].session.commit()
+
+        result = qa_env["qa"].assess_kb("test-kb", max_age_hours=24, readable_kbs=UNSCOPED)
+        target_entries = [r["target_entry"] for r in result["results"]]
+        assert "good-note" not in target_entries
+        assert result["skipped"] >= 1
+
     def test_assess_kb_max_age_zero_reassesses_all(self, qa_env):
         """assess_kb with max_age_hours=0 re-assesses everything."""
         qa_env["qa"].assess_entry("good-note", "test-kb", readable_kbs=UNSCOPED)
