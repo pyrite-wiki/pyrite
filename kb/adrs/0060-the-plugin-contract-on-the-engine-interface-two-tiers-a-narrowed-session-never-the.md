@@ -24,9 +24,11 @@ proposed.
 
 It adopts the two-tier model proposed on #2614, with thanks to its author.
 
-**It overlaps ADR-0056** (proposed on #2589: a protocol is a query
-capability the index offers; plugins bind to protocols), **and the two do
-not yet agree.** Both amend ADR-0040's sections 2 and 3. The section
+**It overlaps ADR-0056** (proposed on #2589). **Its rewrite of 2026-12-24
+settles the six conflicts below** (its section "Reconciled with ADR-0060"),
+following the maintainer's framing that extensions are the supported escape
+hatch; the table below is kept as the record of what was open. Before that
+rewrite, **the two did not agree.** Both amend ADR-0040's sections 2 and 3. The section
 "Conflicts with ADR-0056" lists each point, says which way the maintainer's
 ruling of 2026-12-23 points, and gives a recommendation. None of them is
 resolved here. This ADR should not be accepted until that section is.

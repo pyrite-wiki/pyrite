@@ -1,11 +1,10 @@
 ---
 id: the-twelve-plugin-methods-outside-the-frozen-contract-warn-and-adr-0040-s
-title: The twelve plugin methods outside the frozen contract warn, and ADR-0040's amendment is written
+title: "The extension contract is written down: the method sort, the native capability, get_protocols warned, ADR-0040 amended"
 type: backlog_item
 tags:
 - plugins
 - contract
-- deprecation
 - docs
 importance: 5
 metadata:
@@ -20,6 +19,8 @@ links:
   relation: related
   kb: pyrite
 ---
+
+> **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). This item no longer deprecates twelve methods. Under the rewrite, 18 methods stay supported as the extension API, `get_db_columns` is native only, and only `get_protocols` (no implementer) warns for one release before it is withdrawn. The acceptance below is superseded where it says otherwise: warn only for `get_protocols`; write the method sort and the "native" capability into ADR-0040's amendment and the plugin docs; the kit reports native use and entry-type names without failing.
 
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 

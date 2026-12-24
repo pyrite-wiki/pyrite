@@ -23,6 +23,8 @@ links:
   kb: pyrite
 ---
 
+> **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). 0.28 is the CLI only, experimental. MCP and REST move to 0.29 with their encoding decided there (string or structured clauses, one clause tree, one error). `or` and `not` are reserved keywords, refused until added.
+
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 
 - **Milestone:** 0.28, marked experimental. **Depends on:** the protocol-table item; ADR-0056 decision D5.

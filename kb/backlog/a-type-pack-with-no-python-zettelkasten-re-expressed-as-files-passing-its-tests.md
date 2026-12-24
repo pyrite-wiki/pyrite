@@ -9,7 +9,7 @@ tags:
 - zettelkasten
 importance: 5
 metadata:
-  milestone: 0.28
+  milestone: 0.29
 kind: feature
 status: proposed
 priority: medium
@@ -20,6 +20,8 @@ links:
   relation: related
   kb: pyrite
 ---
+
+> **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). Moved to 0.29. The pack is the proof that the pack route works; it is not a requirement that other extensions convert.
 
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 
