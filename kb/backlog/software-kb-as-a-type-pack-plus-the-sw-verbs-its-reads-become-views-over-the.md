@@ -21,6 +21,8 @@ links:
   kb: pyrite
 ---
 
+> **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). software-kb is not required to stop implementing the data methods or to reach zero `_raw_conn`: it moves types into a pack and reads onto the algebra where that is simpler, and keeps its own tables and queries through `ctx.plugin_db` and the narrowed session where it is not (ADR-0056 section 1). Acceptance criteria below that require the data methods to be unimplemented, or `_raw_conn` at zero, are replaced by: no read or write goes through core's database handle, and every remaining custom read passes the escape-hatch kit test.
+
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 
 - **Milestone:** 0.29. **Depends on:** the type-pack proof; the context-query item; #1288 (one workflow rule for the CLI and MCP).

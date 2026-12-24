@@ -25,7 +25,7 @@ links:
 
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 
-- **Milestone:** 0.28. **Depends on:** the slot-map item; the edge-table item for `zettel_graph`.
+- **Milestone:** 0.29. **Depends on:** the slot-map item; the edge-table item for `zettel_graph`.
 - **Principles:** 6, 1.
 
 ## Problem

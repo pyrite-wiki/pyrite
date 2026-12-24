@@ -24,12 +24,12 @@ links:
 
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 
-- **Milestone:** 0.29. **Depends on:** ADR-0056 decision D6 (the sort and the removal release, both the maintainer's); the type-pack proof; every in-tree extension converted first.
+- **Milestone:** 0.29. **Depends on:** ADR-0056 decisions D6 and D13 (the sort; `get_protocols`'s removal release), D14 and D15 (the narrowed handles and the per-call session).
 - **Principles:** 9; CONTRIBUTING, "Removing or renaming a public option".
 
 ## Problem
 
-ADR-0056 sorts `PyritePlugin`'s 20 methods: 8 stay code and freeze in 0.29; 10 return data that a type pack declares; `get_db_columns` is replaced by projections and `get_protocols` is withdrawn. Four of the twelve have no implementer in tree (`get_db_columns`, `get_collection_types`, `get_migrations`, `get_protocols`); `get_rubric_checkers` has none either, and stays. An out-of-tree plugin may implement any of them, so none can leave in one step.
+*(Superseded by the revision note above.)* The first draft sorted 20 methods into 8 that freeze and 12 that leave. The rewrite sorts 21: 19 supported (9 code, 10 data a pack can also declare), `get_db_columns` native only, `get_protocols` withdrawn. An out-of-tree plugin may implement `get_protocols`, so it warns for a release before it goes.
 
 ## Acceptance
 

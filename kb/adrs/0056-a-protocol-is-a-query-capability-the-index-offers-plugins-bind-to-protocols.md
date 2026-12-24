@@ -99,8 +99,8 @@ A protocol is a **declared query capability** with three parts:
 An extension is everything else, and it is not second class: it is the escape
 hatch, kept on purpose. What it may not do is reach past the caller: whatever
 an extension reads or writes goes through the session ADR-0059 and ADR-0060
-give it, so read scope and the change-set overlay hold for the escape hatch
-too.
+give it. Section 1 lists the properties that make that hold, and the handles
+of today's façade that must change before it does. It is not a sandbox.
 
 It is not a cutover blocker. It settles what the engine promises and what the
 plugin contract freezes.
@@ -170,7 +170,7 @@ capability the direction describes exists only as six promoted columns.
   no method beyond `to_frontmatter` and `from_frontmatter`. The exception is
   journalism's `ClaimEntry` (`valid_transitions`, `can_transition_to`,
   `auto_confidence`), as ADR-0045 already noted.
-- **Half the plugin protocol is data.** Of `PyritePlugin`'s 20 methods, 10
+- **Half the plugin protocol is data.** Of `PyritePlugin`'s 20 methods at that ref (21 now, section 6), 10
   return static data about types, 5 have no implementer in tree
   (`get_db_columns`, `get_collection_types`, `get_migrations`,
   `get_protocols`, `get_rubric_checkers`), and 8 are code that data cannot
@@ -219,21 +219,54 @@ index port. They are the only query capabilities the engine promises, and an
 engine conforms only if it offers all of them with equal answers (ADR-0061).
 
 **Today's machinery stays, as extension machinery.** The protocol mixins, the
-20 `PyritePlugin` methods, plugin-declared tables and custom queries keep
+21 `PyritePlugin` methods, plugin-declared tables and custom queries keep
 working. They move out of *core's* contract into the *extension* contract: a
 supported, versioned API that is allowed to depend on Pyrite's native engine.
-Nothing is removed by this ADR. Where a type pack or a protocol does the same
-job with less code, the docs and the template say so, and that is the only
-pressure.
+Nothing in use is removed by this ADR. The one withdrawal is `get_protocols`,
+which no in-tree extension implements (section 6, D13). Where a type pack or a
+protocol does the same job with less code, the docs and the template say so,
+and that is the only pressure.
 
-**The escape hatch has one boundary it cannot cross: the caller.** An
-extension reads and writes through the narrowed engine session it is handed
-(`ctx.kb`, ADR-0060 decision 2), never core's database handle. Its own tables
-are reached through `ctx.plugin_db` (ADR-0040, ADR-0060 decision 5), which is
-limited to the tables it declared. So a custom query in an extension sees what
-its caller may see and the change set its caller is in, exactly as a protocol
-operator does. This is where the authorization design (ADR-0059) meets this
-ADR, and it is the one rule here that no extension may opt out of.
+**The escape hatch has one boundary it cannot cross: the caller.** This is
+where the authorization design (ADR-0059) meets this ADR. It is **not a
+sandbox** (ADR-0040 section 5, ADR-0059 decision 6): extensions are installed
+code, and the boundary holds because of the handles an extension is given and
+the kit's checks on what it imports, not because the process stops it. Today's
+façade does not yet meet it. The required properties, each a statement of what
+must be true, not of how:
+
+1. **Every handle is the caller's.** An extension reads and writes only
+   through the narrowed engine session for the current call (`ctx.kb`,
+   ADR-0060 decision 2), its index port (`ctx.index`) and `ctx.plugin_db`.
+   Core's database handle is not among them (ADR-0040 section 2).
+2. **`ctx.plugin_db` is scoped like the session.** Rows of an extension table
+   carry the KB they belong to; a read through `plugin_db` returns only rows of
+   KBs the caller may read; a write under a change set lands apart from the
+   canonical rows and is visible only inside that change set, as entry writes
+   are (#1315, #1840). A derived extension table, being a copy of entry data,
+   is held to this most strictly.
+3. **`ctx.kb_service` is narrowed too.** While it stays as the alpha write
+   path (ADR-0060 decision 2), its reads and writes are bound to the same
+   session: the caller's read set, the extension's declared verbs and the
+   caller's landing (D14).
+4. **The façade has no unscoped read.** The `UNSCOPED` value of `index`
+   reads, `search_semantic(kb_name=None)` meaning every KB, and `ctx.config`'s
+   KB listing and `get_kb` all answer within the caller's read set, or leave
+   the contract with a warned release (D14). ADR-0040's section 2 amendment
+   below carries this.
+5. **The session arrives per call.** `set_context` runs once, at load, and one
+   context serves every caller of a server process. The session for the
+   current caller reaches each handler, hook, validator and tool call by a
+   defined route (D15), never by a context stored at load.
+6. **Refilling a derived extension table runs above the engine line.** The
+   engine never calls up (ADR-0058 decision 4). After the engine rebuilds its
+   own tables, the service that ran the rebuild calls each extension's refill,
+   under the session of whoever asked for the rebuild, one KB at a time.
+7. **One test holds it.** The kit runs the fixture extension's reads through
+   `ctx.kb`, `ctx.index`, `plugin_db` and `kb_service` as two callers with
+   different read sets and in and out of a change set, and fails if any answer
+   differs from the protocol algebra's on the same data (principle 8). That
+   test, not this text, is the boundary.
 
 ### 2. The definition of a protocol
 
@@ -295,9 +328,10 @@ Notes that the table cannot carry:
   read only `link` today, so once they read the edge table, typed references
   and relationship entries appear in them and some "orphans" stop being
   orphans. The change ships with a parity test that names every difference
-  from today's answer on this repository's KB, a changelog entry, and a way to
-  ask for wikilinks only (`origin = wikilink`) so a caller can get today's
-  answer back.
+  from today's answer on this repository's KB, a changelog entry, and an
+  `origin` option on backlinks, outlinks, the graph and orphans themselves (on
+  the CLI, MCP and REST), not only on the algebra. Whether the wider answer
+  becomes the default at once or only after a warned release is D19.
 - **`claimable` is the one table that is not a projection.** `status`,
   `assignee` and `assigned_at` stay in the file and the claim is still judged
   on the file's bytes (ADR-0055, recorded decision 11). Lease expiry and
@@ -338,12 +372,14 @@ types:
   binds `date`, `start_date`, `end_date` and `due_date`, which is what the
   index already promotes. No existing KB has to change.
 - **A plugin declares slots for its own types as data**, in the type pack's
-  schema. During the transition it may return the same mapping from
-  `get_type_metadata()`, as `field_aliases` does (#697). No method is added.
+  schema. It may also return the same mapping from `get_type_metadata()`, as
+  `field_aliases` does (#697). No method is added.
 - **Satisfaction is structural, against the schema, through the slot map**
   (ADR-0045 decision 5). A type satisfies a protocol when each required slot is
-  bound to a declared field of a compatible field type. The nominal tier stops
-  being tried first, and then stops being a tier.
+  bound to a declared field of a compatible field type. The schema binding is
+  tried first. Inheriting a mixin (the nominal tier) still counts after it,
+  as an extension's way to satisfy a protocol, and the report names the
+  `kb.yaml` binding that would make the type portable.
 - **A constant may fill a slot** (`kind: payment` above), so one type can
   carry two quantities of different kinds by listing two bindings.
 - **What is not declared is not guessed**, with one exception that keeps
@@ -429,20 +465,21 @@ count, so an author can see how much of the extension is portable; it does not
 fail on them.
 
 **Engine-specific is declared.** An extension that uses a capability only
-Pyrite's native engine has (its own SQL tables through `ctx.plugin_db`, raw
-column promotion while it lasts) declares the capability "native", as ADR-0060
+Pyrite's native engine has (its own SQL tables through `ctx.plugin_db`, columns
+on core's tables through `get_db_columns`) declares the capability "native", as ADR-0060
 decision 5 has it. The kit reports it, the extension runs on the native
 engine, and on any other engine it is refused at load with the capability
 named. An extension that declares nothing native runs on any conforming
 engine.
 
-**The 20 methods, sorted by layer** (implementers out of the five in-tree
-extensions):
+**The 21 methods, sorted by layer** (implementers out of the five in-tree
+extensions; the first draft counted 20 at `4c0f57c3`, before
+`get_meta_field_defaults` arrived with #2620):
 
 | Where it lives | Methods | Count |
 |---|---|---|
-| Extension API, supported: code | `get_cli_commands` (5), `get_mcp_tools` (5), `get_validators` (5), `get_rubric_checkers` (0), `get_hooks` (2), `get_orient_supplement` (1), `get_db_tables` (3), `set_context` (5) | 8 |
-| Extension API, supported: data a type pack can also declare | `get_entry_types` (5), `get_type_mappings` (1), `get_kb_types` (5), `get_kb_presets` (5), `get_field_schemas` (1), `get_type_metadata` (2), `get_relationship_types` (3), `get_workflows` (2), `get_collection_types` (0), `get_migrations` (0) | 10 |
+| Extension API, supported: code | `get_cli_commands` (5), `get_mcp_tools` (5), `get_validators` (5), `get_rubric_checkers` (0), `get_hooks` (2), `get_orient_supplement` (1), `get_db_tables` (3), `set_context` (5), `get_migrations` (0) | 9 |
+| Extension API, supported: data a type pack can also declare | `get_entry_types` (5), `get_type_mappings` (1), `get_kb_types` (5), `get_kb_presets` (5), `get_field_schemas` (1), `get_type_metadata` (2), `get_relationship_types` (3), `get_workflows` (2), `get_collection_types` (0), `get_meta_field_defaults` (1) | 10 |
 | Extension API, native only | `get_db_columns` (0): it alters core's own tables, which the engine interface may not assume (ADR-0058 decision 7) | 1 |
 | Withdrawn | `get_protocols` (0): it returns mixin classes, which no longer define a protocol (section 2), and no extension implements it | 1 |
 
@@ -454,14 +491,24 @@ extensions):
   native. New code is pointed at a slot binding (if a protocol fits) or its
   own table (if not). Whether it is later deprecated is the maintainer's
   decision, not this ADR's (D6).
-- **`get_migrations`** stays, limited to the extension's own tables (ADR-0060
-  conflict 2, option i).
+- **`get_migrations`** is what its docstring says: migrations of an entry
+  type's *schema* (`entry_type`, `from_version`, `to_version`, a Python
+  `fn`), so it is code, not data, and has nothing to do with tables. It stays
+  supported. ADR-0045 decision 8 (a migration is declared by the schema, so a
+  removed plugin takes none with it) remains the target for type packs; how a
+  pack declares one is the type-pack ticket's question.
+- **An extension table changes shape through its own declaration.** A table
+  declared in `get_db_tables()` carries a version; on load the native engine
+  compares it and the extension migrates its own tables through `plugin_db`,
+  limited to its `<name>_` tables (D16). ADR-0060's conflict 2 read
+  `get_migrations` as this path; it is not.
 - **Extension tables may hold derived data** as well as state. That is part of
   the escape hatch. Each table is declared `derived` or `state` in #1487's
   registry, so a rebuild knows to refill or keep it.
-- **`get_validators` and `get_rubric_checkers`** receive the protocols a type
-  satisfies, so a linter can say "any `quantifiable` entry needs a unit"
-  without naming types.
+- **`get_validators` and `get_rubric_checkers`** can learn the protocols a
+  type satisfies, as a key in the context they already receive, so a linter
+  can say "any `quantifiable` entry needs a unit" without naming types. No
+  signature changes.
 - **Within the tools that stay:** the extensions serve 58 MCP tools (37 read,
   20 write, 1 admin). About 27 of the 37 read tools are a filter, an aggregate
   or a traversal over entry fields and could become saved views over the
@@ -491,8 +538,9 @@ the session the extension is handed.
 - **Every protocol table is declared `derived`** in #1487's registry of
   tables, and a rebuild drops and refills it. The claim queue and lease rows
   are declared `state`. An extension's own table is declared `derived` (a
-  rebuild refills it through the extension's hook) or `state` (a rebuild keeps
-  it). A table declared neither fails #1487's test, which is the guard for
+  rebuild refills it, above the engine line, as section 1 property 6 says) or
+  `state` (a rebuild keeps it; a restore of the index loses it unless it is
+  backed up with the index, D17). A table declared neither fails #1487's test, which is the guard for
   this section.
 - **Derived values keep their label on reads** (ADR-0045 decision 3). An
   operator's result is returned under a derived key and is refused if sent
@@ -502,16 +550,22 @@ the session the extension is handed.
 
 Two contracts, with different promises:
 
-- **The engine contract (frozen, every engine):** the protocol set; each
-  protocol's slots, operators and the attributes they expose; the slot-map
-  shape in `kb.yaml`; the where-clause clause tree and its error; the
-  derived-label rule. Conformance vectors grade it (ADR-0061).
+- **The engine contract (frozen, every engine):** the protocols built and
+  released by the freeze, each with its slots, operators and the attributes
+  they expose; the slot-map shape in `kb.yaml`; the where-clause clause tree
+  and its error; the derived-label rule. A protocol that lands later joins the
+  engine contract in the release that ships it, with its vectors (D18).
+  Conformance vectors grade it; ADR-0061 (proposed) has no protocol or query
+  level yet and needs one.
 - **The extension contract (frozen as an API, native engine assumed where
-  declared):** the 18 supported methods with the narrowings above; the façade
-  of ADR-0040 and the context services, with `ctx.index.query(text=, where=,
-  agg=)` and `ctx.index.types_satisfying(*protocols)` as reads on the
-  narrowed session `ctx.kb` (ADR-0060 decision 2); the type-pack file layout;
-  the "native" capability declaration.
+  declared):** the 19 supported methods with the narrowings above, including
+  `get_db_tables`, which needs the native capability; the façade of ADR-0040
+  and the context services as section 1 narrows them, with
+  `ctx.index.query(text=, where=, agg=)` and
+  `ctx.index.types_satisfying(*protocols)` as reads on the narrowed session
+  `ctx.kb` (ADR-0060 decision 2); the type-pack file layout; the "native"
+  capability declaration. `get_db_columns` is supported on the native engine
+  but not frozen: it may change, with a warned release.
 
 The physical tables are never part of either contract.
 
@@ -539,8 +593,8 @@ The physical tables are never part of either contract.
 
 ### ADR-0017
 
-Superseded on acceptance, except "Not a protocol: Categorizable" and
-"`TypeSchema` gains a `protocols: list[str]` field", which stand.
+Amended on acceptance (D11). "Not a protocol: Categorizable" and
+"`TypeSchema` gains a `protocols: list[str]` field" stand unchanged.
 
 1. **"Implement 5 protocol mixins as Python dataclass mixins"**: the mixins
    stop *defining* a protocol and become extension machinery: they stay
@@ -549,7 +603,7 @@ Superseded on acceptance, except "Not a protocol: Categorizable" and
 2. **"DB column promotion"**: promoted columns are one possible layout of a
    one-row protocol, not the mechanism. No new protocol adds a column to
    `entry` by this rule.
-3. **"Plugin protocol extension"** (`get_protocols`): withdrawn (D7).
+3. **"Plugin protocol extension"** (`get_protocols`): withdrawn (D6, D13).
 
 ### ADR-0045
 
@@ -575,11 +629,14 @@ Superseded on acceptance, except "Not a protocol: Categorizable" and
 
 ### ADR-0040
 
-1. **Section 2, "Protocol" row**: `PyritePlugin`'s 20 methods are sorted by
-   layer as in section 6: 18 supported, `get_db_columns` native only,
+1. **Section 2, "Protocol" row**: `PyritePlugin`'s 21 methods are sorted by
+   layer as in section 6: 19 supported, `get_db_columns` native only,
    `get_protocols` withdrawn.
 2. **Section 2, "Context" row**: as ADR-0060 decision 2 has it; `index` gains
-   `query` and `types_satisfying`, as reads on the narrowed session.
+   `query` and `types_satisfying`, as reads on the narrowed session; the
+   unscoped reads (`UNSCOPED`, `search_semantic` over every KB, `config`'s KB
+   listing) answer within the caller's read set or leave with a warned
+   release; `kb_service` is bound to the session (section 1, D14).
 3. **Section 2, "Models" row**: the mixins stay on the façade as extension
    machinery; they no longer define protocols.
 4. **Section 2, "Schema" row**: the `TypedDict`s for types, field schemas,
@@ -600,6 +657,12 @@ Superseded on acceptance, except "Not a protocol: Categorizable" and
 10. **The 2026-11-17 amendment** (`get_type_mappings`): the mapping may also
     be declared in the pack, by the `type_map:` key that amendment's point 5
     already names.
+
+### kb/design.md
+
+Principle 6, "Extensions add types, protocols and tools", becomes
+"Extensions add types and tools, and may keep their own tables and queries;
+protocols are core's."
 
 ### Not amended, and why
 
@@ -622,7 +685,7 @@ supported escape hatch):
 | ADR-0060 conflict | Settled as |
 |---|---|
 | 1. `get_db_columns` | Kept, native only, not deprecated by this ADR (section 6). It alters core's tables, so it can never be part of the engine contract |
-| 2. `get_migrations` | Stays, limited to the extension's own tables (option i) |
+| 2. `get_migrations` | Both ADRs misread it: it migrates entry-type schemas, not tables. It stays, as code (section 6). Extension tables change shape through a versioned `get_db_tables()` declaration and `plugin_db` (D16) |
 | 3. D8, state-only tables | Dropped. Extension tables may be derived or state, declared either way |
 | 4. `ctx.index` and `ctx.kb` | One object: `ctx.index` is the index port of the narrowed session `ctx.kb` |
 | 5. `plugin_db` narrowed to state | Not narrowed: `plugin_db` reaches every table the extension declared, as ADR-0040 and ADR-0060 have it |
@@ -635,8 +698,8 @@ given, the declared verbs, the native-tables capability and the design test.
 ## Migration
 
 Nothing public is removed in one step (CONTRIBUTING, "Removing or renaming a
-public option"), and this ADR removes nothing except `get_protocols`, which no
-in-tree code implements and which still warns for a full release first.
+public option"), and this ADR removes nothing in use. `get_protocols`, which no
+in-tree code implements, warns in 0.29 naming its removal in 0.30 (D13).
 
 1. **Additive first.** `slots:` is read; the projections are built beside the
    promoted columns; `--where` arrives on the CLI marked experimental. A
@@ -676,7 +739,10 @@ in-tree code implements and which still warns for a full release first.
 - `locatable` as a table with a spatial index, and `identifiable`.
 - `ctx.index.query` and `types_satisfying` on the narrowed session.
 - The extension contract written down: the method sort, the native
-  capability, `get_protocols` warned, and ADR-0040's amendment text.
+  capability, `get_protocols` warned (removal 0.30), and ADR-0040's
+  amendment text.
+- The escape-hatch properties of section 1 and their kit test, before the
+  extension contract freezes.
 
 ## Consequences
 
@@ -688,7 +754,7 @@ in-tree code implements and which still warns for a full release first.
 - A linter or exporter that binds to protocols works for every type that
   binds them, in any KB.
 - The engine contract is small and testable: a fixed protocol set with
-  vectors, not 20 methods.
+  vectors, not 21 methods.
 - Extension authors lose nothing they have today, and can see from the kit
   how portable their extension is.
 
@@ -710,7 +776,7 @@ in-tree code implements and which still warns for a full release first.
 - The files. No entry is rewritten and no key is added to one.
 - ADR-0045's rules for writes, hooks and derived labels.
 - What a rebuild loses: nothing a protocol table held.
-- Any extension that works today.
+- Any extension that works today, unless it implements `get_protocols`.
 
 ## Alternatives considered
 
@@ -764,7 +830,7 @@ in-tree code implements and which still warns for a full release first.
   the same clause tree with one error; `or` and `not` reserved; ADR-0028's
   fielded filters superseded by `where`, its literal handling of search text
   standing.
-- **D6. The method sort.** 18 supported, `get_db_columns` native only,
+- **D6. The method sort.** 19 supported, `get_db_columns` native only,
   `get_protocols` withdrawn. *Recommended: accept.* Whether any supported
   method is ever deprecated later is a separate decision, with its own warned
   release.
@@ -775,10 +841,37 @@ in-tree code implements and which still warns for a full release first.
 - **D9. Money.** *Recommended: integer minor units* with a per-unit scale.
 - **D10. Spatial support on Postgres.** *Recommended: built-in `point` and
   `box` with GiST;* polygons deferred.
-- **D11. ADR-0017's status** becomes `superseded` when this is accepted.
-  *Recommended: yes.*
+- **D11. ADR-0017** is amended, not superseded: its mixins stay as extension
+  machinery. *Recommended: amend.*
 - **D12. `get_orient_supplement`.** *Recommended:* it stays supported; static
   orient text may also live in a pack.
+- **D13. `get_protocols`'s removal.** *Recommended:* warn in 0.29, remove in
+  0.30.
+- **D14. The unscoped handles.** `ctx.kb_service`, `UNSCOPED`,
+  `search_semantic` over every KB and `config`'s KB listing. *Recommended:*
+  narrow each to the caller's session where it can be; where it cannot, warn
+  for one release and withdraw it from the extension contract.
+- **D15. How the per-call session reaches extension code.** Passed to each
+  handler, hook, validator and tool call, or bound ambiently for the call as
+  the write target is today. *Recommended: passed explicitly*, with the
+  ambient form only as a shim for code written before it.
+- **D16. Extension tables' shape changes.** *Recommended:* a version on each
+  `get_db_tables()` declaration, and the extension migrates its own tables
+  through `plugin_db` on load, native only.
+- **D17. Where extension state tables live.** In the index database, as
+  today, or in the application-state store of ADR-0058 decision 6.
+  *Recommended:* the application-state store for `state` tables, so a rebuild
+  or a lost index never takes them; `derived` tables stay with the index.
+  Portable state remains entries and meta (ADR-0060 decision 4).
+- **D18. Freezing unbuilt protocols.** *Recommended:* freeze in 0.29 only the
+  protocols built and released by then; each later protocol joins the engine
+  contract in the release that ships it.
+- **D19. The edge table's default.** *Recommended:* in 0.29 the wider answer
+  is opt-in (`origin=all`) with a warning that names the release in which it
+  becomes the default; wikilinks only stay the default until then.
+- **D20. The rule in force before acceptance.** `PyritePlugin` gains no
+  method from now, and the 0.28 pin enforces it before this ADR is decided.
+  *Recommended: yes.*
 
 ## Checked versus assumed
 

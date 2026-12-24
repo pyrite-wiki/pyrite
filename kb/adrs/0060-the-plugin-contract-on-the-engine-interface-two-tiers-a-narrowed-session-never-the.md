@@ -28,10 +28,9 @@ It adopts the two-tier model proposed on #2614, with thanks to its author.
 settles the six conflicts below** (its section "Reconciled with ADR-0060"),
 following the maintainer's framing that extensions are the supported escape
 hatch; the table below is kept as the record of what was open. Before that
-rewrite, **the two did not agree.** Both amend ADR-0040's sections 2 and 3. The section
-"Conflicts with ADR-0056" lists each point, says which way the maintainer's
-ruling of 2026-12-23 points, and gives a recommendation. None of them is
-resolved here. This ADR should not be accepted until that section is.
+rewrite, **the two did not agree.** Both amend ADR-0040's sections 2 and 3.
+The section "Conflicts with ADR-0056" records each point as it stood; the
+settlement is ADR-0056's, so this ADR is accepted with or after ADR-0056.
 
 Sections of ADR-0040 (accepted, unbuilt) this ADR would amend:
 
@@ -142,7 +141,7 @@ only, and are not deprecated** (the maintainer's ruling).
 | Tier | What it holds | Code |
 |---|---|---|
 | Type pack | Types, slot bindings to protocols, state machines, relationship types, orient profiles, saved views, a skill file | None. Readable by any tool that reads `kb.yaml` |
-| Plugin code | Importers and connectors, exporters, linters, CLI verbs, MCP tools, workflows | Thin, above `pyrite.plugin_api`; binds to protocols (any type that is temporal and verifiable, say), not to type names |
+| Plugin code | Importers and connectors, exporters, linters, CLI verbs, MCP tools, workflows, its own tables and queries | Above `pyrite.plugin_api`; prefers binding to protocols (any type that is temporal and verifiable, say) over naming types, which is allowed (ADR-0056 section 6) |
 
 #2614's open question (b), where protocol indexing lives, is answered by
 ADR-0058: in the index port, beneath the line.
@@ -182,7 +181,7 @@ of this ADR.
 
 ## Conflicts with ADR-0056 (proposed, #2589), and with ADR-0047 (proposed)
 
-Each row is open. "The ruling" is the maintainer's of 2026-12-23 (plugin-owned
+Each row was open; ADR-0056's rewrite of 2026-12-24 settles all six (its "Reconciled with ADR-0060" table). Row 2 below misreads `get_migrations`, which migrates entry-type schemas, not tables; see ADR-0056 section 6. "The ruling" is the maintainer's of 2026-12-23 (plugin-owned
 SQL tables stay, native-only, not deprecated).
 
 | # | ADR-0056 says | This ADR said or implies | Which way the ruling points | Recommendation |
@@ -236,7 +235,9 @@ should be said in the docs rather than discovered.
 
 ## Questions for the maintainer
 
-1. **Reconcile with ADR-0056 and ADR-0047:** rows 1 to 6 above.
+1. **Reconcile with ADR-0056 and ADR-0047:** rows 1 to 6 above are settled in
+   ADR-0056's rewrite of 2026-12-24 (proposed); accepting ADR-0056 accepts the
+   settlement. The ADR-0047 line (row 6) stays open.
 2. The release that removes `ctx.db` (decision 2).
 3. Are the three conditions decision 5 adds to ADR-0040's `plugin_db`
    (native-only, present only if declared, absent elsewhere) right?

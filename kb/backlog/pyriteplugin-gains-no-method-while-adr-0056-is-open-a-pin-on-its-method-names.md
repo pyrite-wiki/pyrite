@@ -28,12 +28,12 @@ Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maint
 
 ## Problem
 
-`PyritePlugin` (`pyrite/plugins/protocol.py:31`) has 20 methods. ADR-0056 proposes that 8 of them are the contract that freezes in 0.29 and that 12 leave it. Until that is decided, a method added to the protocol is a method that has to be sorted, documented and possibly deprecated again. Nothing fails today when one is added.
+`PyritePlugin` (`pyrite/plugins/protocol.py:31`) has 21 methods (20 at `4c0f57c3`; `get_meta_field_defaults` arrived with #2620). ADR-0056, as rewritten on 2026-12-24, keeps 19 supported, `get_db_columns` native only, and withdraws `get_protocols`. Until that is decided, a method added to the protocol is a method that has to be sorted, documented and possibly deprecated again. Nothing fails today when one is added.
 
 ## Acceptance
 
-- [ ] A test lists the 20 method names and fails when `PyritePlugin` has a method that is not on the list, with a message that points to ADR-0056.
-- [ ] The test is in `tests/pins_surface.py` under the kind that fits (a contract test that reads the source), with the edit it allows: removing a name is allowed only with the deprecation that ADR-0056's migration section describes.
+- [ ] A test lists the 21 method names and fails when `PyritePlugin` has a method that is not on the list, with a message that points to ADR-0056.
+- [ ] The test is in `tests/pins_surface.py` under the kind that fits (a contract test that reads the source), with the edit it allows: removing a name is allowed only with a warned release naming the removal, as ADR-0056's migration section describes (today only `get_protocols`, D13).
 - [ ] `kb/maps/plugins-protocols-and-extensions.md` names the test.
 
 ## Out of scope

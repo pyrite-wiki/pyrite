@@ -26,7 +26,7 @@ links:
 
 Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
 
-- **Milestone:** 0.28. **Depends on:** the protocol-table item; ADR-0056 decision D2 (including the protocol's name).
+- **Milestone:** 0.29. **Depends on:** the protocol-table item; ADR-0056 decision D2 (including the protocol's name).
 - **Principles:** 4, 8.
 
 ## Problem
