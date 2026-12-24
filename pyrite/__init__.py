@@ -35,4 +35,18 @@ def _read_version() -> str:
         return "0+unknown"
 
 
-__version__ = _read_version()
+_version_cache: str | None = None
+
+
+def __getattr__(name: str) -> str:
+    if name != "__version__":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    global _version_cache
+    if _version_cache is None:
+        _version_cache = _read_version()
+        globals()["__version__"] = _version_cache
+    return _version_cache
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), "__version__"})
