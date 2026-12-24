@@ -208,6 +208,12 @@ Source of truth: `pyrite/exceptions.py` (the codes), `pyrite/utils/errors.py`
 (REST's central handler), `pyrite/server/mcp_server.py` (`_refusal`). The CLI
 root's own codes, `USAGE_ERROR` and `ERROR`, are in `pyrite/utils/errors.py`.
 
+A new error code for a refusal the domain can name is a `PyriteError` subclass
+with its own `error_code`, raised where the refusal happens, so REST, MCP and the
+CLI all answer with it. `cli_error(..., error_code=...)` is for the CLI root's
+own codes, not a way to add one to the contract. A test for it builds the
+world with `build_world` rather than patching `load_config`.
+
 ## MCP tool annotations
 
 Each entry in `tools/list` includes `annotations.readOnlyHint`. Only tools

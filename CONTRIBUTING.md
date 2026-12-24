@@ -1138,7 +1138,9 @@ the ones that arrived on 2026-09-18 from four first-time contributors all did:
   Changelog: none
   ```
   A change that alters public output beyond what its issue asked for says so
-  in the pull-request description and in its changelog fragment.
+  in the pull-request description and in its changelog fragment. A fragment
+  and the pull-request description credit only people who worked on this issue:
+  the author, and anyone whose report or review shaped the change.
 - AI-assisted contributions are welcome here. If an AI coding agent wrote or
   co-wrote your change, declare it with a `Co-authored-by:` trailer on the
   commit (most agent tools add this automatically) — it is machine-readable,
