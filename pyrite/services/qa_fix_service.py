@@ -130,9 +130,8 @@ class QAFixService:
 
                 # Filter by fix_rules if specified
                 if active_fix_rules and rule not in active_fix_rules:
-                    if rule not in active_fix_rules and "tag_case" not in active_fix_rules:
-                        skipped.append({**issue, "reason": "filtered_by_fix_rule"})
-                        continue
+                    skipped.append({**issue, "reason": "filtered_by_fix_rule"})
+                    continue
 
                 if rule == "invalid_date":
                     fix = self._fix_invalid_date(issue)

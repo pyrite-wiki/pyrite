@@ -1,0 +1,1 @@
+- **`qa fix --fix-rule tag_case` now runs only that rule (#2926).** Other fixable findings, such as broken links, are reported as skipped instead of being changed.
