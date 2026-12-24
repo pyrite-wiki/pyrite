@@ -226,6 +226,7 @@ def test_bad_yaml_line_agrees_between_candidate_and_error(make_world):
     expected = f"line {candidate['line']}, column {candidate['column']}"
     assert expected in get_data["error"]
 
+
 def test_bad_yaml_answers_entry_unreadable_on_pyrite_read(make_world):
     world = make_world({"t": {"notes/bad-one.md": BAD_ONE_TEXT}})
 
