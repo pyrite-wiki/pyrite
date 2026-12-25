@@ -23,7 +23,7 @@ links:
 
 > **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). Moved to 0.29. The pack is the proof that the pack route works; it is not a requirement that other extensions convert.
 
-Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
+Part of the rollout of ADR-0056 (accepted 2026-12-25, with D1–D13 and D18–D20; its D14–D17 and D21 moved to ADR-0060, proposed). Evidence was read on `dev` at `4c0f57c3`.
 
 - **Milestone:** 0.29. **Depends on:** the slot-map item; the edge-table item for `zettel_graph`.
 - **Principles:** 6, 1.

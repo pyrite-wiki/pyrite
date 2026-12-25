@@ -21,7 +21,7 @@ links:
   kb: pyrite
 ---
 
-Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
+Part of the rollout of ADR-0056 (accepted 2026-12-25, with D1–D13 and D18–D20; its D14–D17 and D21 moved to ADR-0060, proposed). Evidence was read on `dev` at `4c0f57c3`.
 
 - **Milestone:** 0.29. **Depends on:** the protocol-table and where-clause items; ADR-0056 decisions D2 and D10.
 - **Principles:** 4, 6.

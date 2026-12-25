@@ -21,7 +21,7 @@ links:
   kb: pyrite
 ---
 
-Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
+Part of the rollout of ADR-0056 (accepted 2026-12-25, with D1–D13 and D18–D20; its D14–D17 and D21 moved to ADR-0060, proposed). Evidence was read on `dev` at `4c0f57c3`.
 
 - **Milestone:** 0.28. **Depends on:** ADR-0056 accepted (decisions D3 and D4).
 - **Principles:** 6 (types give structure; protocols give behaviour), 2 (the contract with the files is explicit).

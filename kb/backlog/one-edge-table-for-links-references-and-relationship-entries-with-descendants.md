@@ -24,7 +24,7 @@ links:
 
 > **Revised 2026-12-24** (ADR-0056 rewritten to two layers: protocols are the engine, extensions the supported escape hatch). Moved to 0.29. Backlinks, outlinks, the graph and orphans gain an `origin` option on the CLI, MCP and REST: `origin=wikilink` gives today's answer, `origin=all` adds references and relationship entries. Which is the default is ADR-0056 decision D19; as recommended, `all` is opt-in in 0.29 and `wikilink` stays the default, so the answer users see changes only if D19 makes `all` the default. Either way ship a parity test naming every difference between the two answers on this repository's KB, and a changelog entry.
 
-Part of the rollout of ADR-0056 (proposed). Nothing here starts before the maintainer accepts that ADR, except where the item says so. Evidence was read on `dev` at `4c0f57c3`.
+Part of the rollout of ADR-0056 (accepted 2026-12-25, with D1–D13 and D18–D20; its D14–D17 and D21 moved to ADR-0060, proposed). Evidence was read on `dev` at `4c0f57c3`.
 
 - **Milestone:** 0.29. **Depends on:** the protocol-table item; ADR-0056 decisions D2 (including the protocol's name) and D19 (the `origin` default).
 - **Principles:** 4, 8.
