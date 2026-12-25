@@ -1,0 +1,1 @@
+- A naive `assessed_at` timestamp is now read as UTC instead of being silently ignored, so `qa assess --max-age-hours` skips an entry assessed within the window. Timestamp parsing is shared as `parse_utc`, used by the QA assessment, QA analytics and journalism QA sites (#2753).

@@ -1,0 +1,1 @@
+- `sw migrate-standards` without `--apply` now really is a dry run: the imported `apply` helper shadowed the `--apply` option, so the command migrated files without the flag (#2750).

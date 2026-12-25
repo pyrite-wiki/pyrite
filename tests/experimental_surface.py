@@ -514,6 +514,7 @@ REVIEWED_EXPERIMENTAL: dict[str, str] = {
     "extensions/encyclopedia/tests/test_protect_assess_write.py::test_protect_writes_the_level_to_the_file_and_index": (
         "asserts a protect write lands on disk and in the index; readable_kbs scopes the read-back to the one test KB, an argument the call must pass, not an access decision"
     ),
+    "tests/test_repo_service.py::TestSync::test_sync_subpath_matches_whole_path_components": "the GitHub token is mocked to None so the sync runs offline; the test checks subpath matching, not credentials",
 }
 
 

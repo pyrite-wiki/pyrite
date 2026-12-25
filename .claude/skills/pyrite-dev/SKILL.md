@@ -174,6 +174,11 @@ expected value by hand or take it from a reference tool (YAML, git, the OS).
 (#732: an "independent" oracle copied the module's line scan character for
 character, and three comment-losing edits passed 2,602 cases.)
 
+**Compare paths after `.resolve()`.** On macOS the temp directory is a symlink
+(`/var` is `/private/var`), so a test that compares a resolved path to a raw
+`tempfile` or `tmp_path` string passes on Linux CI and fails on a Mac. Resolve
+both sides, or compare `Path.samefile`.
+
 ## Debugging
 
 Find the root cause before any fix: reproduce, trace the bad value to its

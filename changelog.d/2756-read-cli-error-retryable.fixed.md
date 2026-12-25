@@ -1,0 +1,1 @@
+- `pyrite-read` JSON errors now include the canonical `retryable` field: `_emit_error` builds the payload with `build_error` and the catch sites pass the exception's own `retryable` (#2756).
