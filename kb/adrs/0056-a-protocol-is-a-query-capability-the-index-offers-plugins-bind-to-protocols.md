@@ -14,7 +14,7 @@ importance: 5
 adr_number: 56
 status: accepted
 date: "2026-12-17"
-revised: "2026-12-24"
+revised: "2026-12-25"
 links:
 - target: adr-0014
   relation: amends
@@ -243,7 +243,7 @@ true, not of how:
    through the narrowed engine session for the current call (`ctx.kb`,
    ADR-0060 decision 2), its index port (`ctx.index`), `ctx.plugin_db` and,
    while it stays as the alpha write path, `ctx.kb_service` (ADR-0060
-   decision 11). Core's database handle is not among them (ADR-0040
+   decision 2; how it is narrowed is ADR-0060 decision 11, open). Core's database handle is not among them (ADR-0040
    section 2).
 2. **One test holds it.** The kit runs the fixture extension's reads through
    `ctx.kb`, `ctx.index`, `plugin_db` and `kb_service` as two callers with
@@ -253,7 +253,9 @@ true, not of how:
    test fails on any difference (principle 8). This works for state tables
    and custom tables as well as entry data. Where the protocol algebra can
    express the read, the answer is also compared with the algebra's, as an
-   extra check. That test, not this text, is the boundary.
+   extra check. That test, not this text, is the boundary. Whatever ADR-0060
+   decides for `plugin_db` and `kb_service` (its decisions 10 and 11, question
+   10) must pass this test as written.
 
 The escape hatch never reaches past the caller. How each handle is held to
 that (`ctx.plugin_db` scoped like the session, `ctx.kb_service` narrowed, no
