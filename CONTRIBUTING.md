@@ -900,9 +900,9 @@ Whether to remove a public option at all is the maintainer's decision. An issue 
   date. If `dev` is broken, nothing merges until it is fixed. A PR goes
   `BEHIND` the moment another one merges; bring it up to date with
   `gh pr update-branch <N> --rebase` (auto-merge does not do it for you).
-  Never rebase a branch that is already pushed by hand: `kb/*` branches refuse
-  force-push (repository rule GH013), and a rebased branch loses its reviewed
-  commits. Bring a pushed branch current by merging `origin/dev` into it
+  Do not rebase a pushed branch locally and force-push it: `kb/*` branches
+  refuse force-push (repository rule GH013), and a rewritten history no longer
+  matches the commits that were reviewed. Bring a pushed branch current by merging `origin/dev` into it
   (`git fetch origin && git merge origin/dev`, then a plain push).
 - **A PR is a unit a reviewer can hold in their head:** complete on one
   theme, as many commits as the idea needs, never a fragment of a larger
