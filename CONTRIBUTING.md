@@ -900,6 +900,10 @@ Whether to remove a public option at all is the maintainer's decision. An issue 
   date. If `dev` is broken, nothing merges until it is fixed. A PR goes
   `BEHIND` the moment another one merges; bring it up to date with
   `gh pr update-branch <N> --rebase` (auto-merge does not do it for you).
+  Do not rebase a pushed branch locally and force-push it: `kb/*` branches
+  refuse force-push (repository rule GH013), and a rewritten history no longer
+  matches the commits that were reviewed. Bring a pushed branch current by merging `origin/dev` into it
+  (`git fetch origin && git merge origin/dev`, then a plain push).
 - **A PR is a unit a reviewer can hold in their head:** complete on one
   theme, as many commits as the idea needs, never a fragment of a larger
   thing. A follow-up to work already in review goes onto that PR's branch,
@@ -1094,6 +1098,13 @@ Two places, one rule — an item lives in exactly one of them (ADR-0033):
   the amendment's text, so never write "accepted" in its heading, its status or
   a code comment before then.
 
+  When you draft or rewrite an ADR: before a rewrite, re-verify every count and
+  evidence reference (issue, PR, file, line) against current `dev`, because
+  both move between drafts. Read a method's docstring, not only its name,
+  before you classify it. When the ADR states a security property, list each
+  existing handle that reaches the thing and say how each one meets the
+  property; a property that names one handle leaves the others unstated.
+
 **Contributing a fix.** The PRs that merge fastest here look like this — and
 the ones that arrived on 2026-09-18 from four first-time contributors all did:
 
@@ -1126,6 +1137,12 @@ the ones that arrived on 2026-09-18 from four first-time contributors all did:
   and a fragment has a name nobody else picks, so two branches in flight cannot
   collide. `changelog.d/README.md` lists the sections and shows an example; the
   release script assembles the fragments when the release is cut.
+
+  A fragment for a server change names every public hook the change touches
+  (for example `add_event_handler` or `on_event`), so a downstream app can see
+  whether it is affected. An attribute on `app.state` that exists only as a test
+  seam is underscored or commented "not an extension point", so nobody builds
+  on it.
 
   If your change touches `pyrite/` or `extensions/` and adds no fragment, CI
   leaves a **warning** on the pull request. It is a reminder, not a gate —
