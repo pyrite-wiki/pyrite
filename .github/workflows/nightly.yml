@@ -15,6 +15,8 @@
 #   - Its run is the new workflow_dispatch run for that SHA by
 #     github-actions[bot], never "the newest dispatch".
 #   - A verdict is read only from a run whose status is `completed`.
+#   - Red means any test job failed, non-blocking ones (e2e) included, not
+#     ci.yml's overall conclusion. mypy (advisory) is only listed (#2954).
 #   - It never cancels anything.
 #
 # macOS is not in ci.yml's dispatch: #2934 moves it to macos-nightly.yml, which
@@ -179,20 +181,34 @@ jobs:
           SLOW_SHA: ${{ needs.slow.outputs.sha }}
           FULL_CI_RESULT: ${{ needs.full-ci.result }}
           SLOW_RESULT: ${{ needs.slow.result }}
+          # The ci.yml job listed but never counted as red. Every other job
+          # counts, non-blocking ones such as e2e too (decision on #2954).
+          ADVISORY: mypy (advisory)
         run: |
           failed=""
+          notes=""
           [ "$FULL_CI_RESULT" = "success" ] || failed="$failed
           - the dispatch of ci.yml ($FULL_CI_RESULT)"
           [ "$CI_CONCLUSION" = "success" ] || failed="$failed
           - ci.yml on dev: ${CI_CONCLUSION:-no conclusion (the run never completed, or never started)}"
           [ "$SLOW_RESULT" = "success" ] || failed="$failed
           - the slow tests ($SLOW_RESULT)"
-          if [ -n "$CI_RUN_ID" ] && [ "$CI_CONCLUSION" != "success" ]; then
-            jobs="$(gh api --paginate "repos/$REPO/actions/runs/$CI_RUN_ID/jobs?per_page=100" \
-              --jq '.jobs[] | select((.conclusion // "none") | IN("success","skipped","neutral") | not) | "  - \(.name) (\(.conclusion // "no conclusion")): \(.html_url)"' || true)"
-            [ -z "$jobs" ] || failed="$failed
+          # Read every job, whatever ci.yml concluded: a continue-on-error job
+          # that fails (e2e) leaves the run's conclusion at `success`.
+          if [ -n "$CI_RUN_ID" ]; then
+            if bad="$(gh api --paginate "repos/$REPO/actions/runs/$CI_RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select((.conclusion // "none") | IN("success","skipped","neutral") | not) | "  - \(.name) (\(.conclusion // "no conclusion")): \(.html_url)"')"; then
+              jobs="$(grep -vF -- "- $ADVISORY (" <<< "$bad" || true)"
+              advisory="$(grep -F -- "- $ADVISORY (" <<< "$bad" || true)"
+              [ -z "$jobs" ] || failed="$failed
           - ci.yml jobs that did not succeed:
           $jobs"
+              [ -z "$advisory" ] || notes="Advisory, not counted as red:
+          $advisory"
+            else
+              failed="$failed
+          - the jobs of the ci.yml run could not be read"
+            fi
           fi
           # macos-nightly.yml (#2934) is its own workflow on its own schedule;
           # read its latest run from the last 30 hours. Absent or unreadable is
@@ -203,7 +219,8 @@ jobs:
           if [ -n "$mac" ]; then
             read -r mac_status mac_conclusion mac_url <<< "$mac"
             if [ "$mac_status" != "completed" ]; then
-              notes="macos-nightly.yml is still $mac_status: $mac_url"
+              notes="$notes
+          macos-nightly.yml is still $mac_status: $mac_url"
             elif [ "$mac_conclusion" != "success" ] && [ "$mac_conclusion" != "skipped" ] && [ "$mac_conclusion" != "neutral" ]; then
               failed="$failed
           - macos-nightly.yml ($mac_conclusion): $mac_url"
@@ -228,7 +245,7 @@ jobs:
 
           ci.yml run: ${CI_RUN_ID:+$GITHUB_SERVER_URL/$REPO/actions/runs/$CI_RUN_ID} (dev at ${CI_SHA:-unknown})
           slow tests ran on dev at ${SLOW_SHA:-unknown}
-          ${notes:-}"
+          $notes"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --repo "$REPO" --body "$body"
           else

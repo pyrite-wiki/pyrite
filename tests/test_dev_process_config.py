@@ -10,6 +10,7 @@ suite at pre-push, CI as the authority.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,6 +20,8 @@ import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
+
+needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="runs a script that calls jq")
 
 
 @pytest.fixture(scope="module")
@@ -2122,6 +2125,99 @@ class TestNightlyFullRun:
         report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])
         assert '"success","skipped","neutral"' in report
         assert 'conclusion=="failure"' not in report
+
+    #: `gh` for the report script: canned job list and issues, writes logged.
+    FAKE_GH = """#!/usr/bin/env bash
+case "$*" in
+  *"/actions/runs/7/jobs"*)
+    [ -f "$FAKE/jobs.json" ] || exit 1
+    while [ "$1" != "--jq" ]; do shift; done
+    jq -r "$2" "$FAKE/jobs.json" ;;
+  *macos-nightly.yml*) echo '{"workflow_runs": []}' ;;
+  "issue list"*) cat "$FAKE/existing" ;;
+  *) printf '%s\\n' "$*" >> "$FAKE/writes" ;;
+esac
+"""
+
+    def _report(self, nightly, tmp_path, jobs, *, existing="", conclusion="success"):
+        """Run the report step's own script; return what it wrote to GitHub."""
+        (step,) = nightly["jobs"]["report"]["steps"]
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        # `date -d` is GNU only; the value does not matter here.
+        for name, text in {"gh": self.FAKE_GH, "date": "#!/bin/sh\necho 2026-12-24\n"}.items():
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+        if jobs is not None:
+            rows = [{"name": n, "conclusion": c, "html_url": f"url/{n}"} for n, c in jobs.items()]
+            (tmp_path / "jobs.json").write_text(json.dumps({"jobs": rows}))
+        (tmp_path / "existing").write_text(existing)
+        (tmp_path / "writes").touch()
+        fixed = {k: v for k, v in step["env"].items() if "${{" not in str(v)}
+        env = {
+            **fixed,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "FAKE": str(tmp_path),
+            "REPO": "o/r",
+            "RUN_URL": "run-url",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "CI_RUN_ID": "7",
+            "CI_CONCLUSION": conclusion,
+            "CI_SHA": "abc",
+            "SLOW_SHA": "abc",
+            "FULL_CI_RESULT": "success",
+            "SLOW_RESULT": "success",
+        }
+        # GitHub's default shell for `run:` is `bash -e`.
+        subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True, timeout=60)
+        return (tmp_path / "writes").read_text()
+
+    @needs_jq
+    def test_a_failed_non_blocking_test_job_is_red(self, nightly, tmp_path):
+        # e2e is continue-on-error: ci.yml concludes `success` without it (#2954).
+        jobs = {"test (3.12, 1)": "success", "e2e": "failure", "verify-red": "skipped"}
+        wrote = self._report(nightly, tmp_path, jobs)
+        assert wrote.startswith("issue create"), wrote
+        assert "e2e (failure): url/e2e" in wrote
+        assert "test (3.12, 1)" not in wrote and "verify-red" not in wrote
+
+    @needs_jq
+    def test_a_failed_non_blocking_test_job_keeps_the_issue_open(self, nightly, tmp_path):
+        wrote = self._report(nightly, tmp_path, {"e2e": "failure"}, existing="5")
+        assert wrote.startswith("issue comment 5"), wrote
+        assert "issue close" not in wrote
+
+    @needs_jq
+    @pytest.mark.control(reason="mypy alone was green before; it must stay so")
+    def test_a_failed_advisory_job_alone_is_green(self, nightly, tmp_path):
+        wrote = self._report(nightly, tmp_path, {"mypy (advisory)": "failure"}, existing="5")
+        assert wrote.startswith("issue close 5"), wrote
+
+    @needs_jq
+    def test_a_red_report_lists_the_advisory_job_apart(self, nightly, tmp_path):
+        jobs = {"e2e": "failure", "mypy (advisory)": "failure"}
+        wrote = self._report(nightly, tmp_path, jobs)
+        red, advisory = wrote.split("Advisory, not counted as red:")
+        assert "e2e (failure)" in red and "mypy" not in red
+        assert "mypy (advisory) (failure)" in advisory
+
+    @needs_jq
+    def test_an_unreadable_job_list_is_red(self, nightly, tmp_path):
+        wrote = self._report(nightly, tmp_path, None, existing="5")
+        assert wrote.startswith("issue comment 5"), wrote
+        assert "could not be read" in wrote
+
+    def test_every_non_blocking_ci_job_is_counted_or_advisory(self, nightly, ci):
+        # A job-level continue-on-error hides a failure from ci.yml's conclusion.
+        # Everything counts unless ADVISORY names it, so a new one is red by default.
+        non_blocking = {
+            str(job.get("name", key))
+            for key, job in ci["jobs"].items()
+            if job.get("continue-on-error")
+        }
+        assert non_blocking == {"e2e", "mypy (advisory)"}, non_blocking
+        (step,) = nightly["jobs"]["report"]["steps"]
+        assert step["env"]["ADVISORY"] == "mypy (advisory)"
 
     def test_report_reads_the_latest_macos_nightly_run(self, nightly, text):
         report = "\n".join(str(s.get("run", "")) for s in nightly["jobs"]["report"]["steps"])

@@ -291,7 +291,9 @@ macOS is not part of this dispatch: it has its own workflow, `macos-nightly.yml`
 (#2934), on its own schedule. The report reads that workflow's latest run from
 the last 30 hours and lists it if red, in the same issue. The nightly then opens,
 updates or closes one `ci`-labelled issue titled "Nightly full run failed
-`<date>`" (matched by that exact title): open means last night was red, and the
+`<date>`" (matched by that exact title): open means last night was red. Any
+failed test job counts, non-blocking ones such as e2e included, whatever
+`ci.yml` concluded overall; `mypy (advisory)` is listed but never red. The
 issue lists every `ci.yml` job that did not succeed and links the runs; the next
 green night closes it. It costs about 190 Linux runner-minutes a night.
 Look for that issue first when `dev` seems broken and no PR is to blame.
