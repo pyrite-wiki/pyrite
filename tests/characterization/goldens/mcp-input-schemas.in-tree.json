@@ -2680,6 +2680,7 @@
             "enum": [
               "proposed",
               "accepted",
+              "rejected",
               "deprecated",
               "superseded"
             ],
@@ -5782,6 +5783,7 @@
             "enum": [
               "proposed",
               "accepted",
+              "rejected",
               "deprecated",
               "superseded"
             ],
@@ -8775,6 +8777,7 @@
             "enum": [
               "proposed",
               "accepted",
+              "rejected",
               "deprecated",
               "superseded"
             ],
