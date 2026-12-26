@@ -95,6 +95,37 @@ _NEVER_FRONTMATTER_KEYS = frozenset({"body", "file_path", "kb_name", "extra_fron
 _ABSENT = object()
 
 
+# An explicit YAML null is a value to preserve, distinct from an absent key.
+_NO_RAW_METADATA = object()
+
+
+@dataclass(frozen=True)
+class _MetadataParts:
+    merged: dict[str, Any]
+    nested_keys: frozenset[str]
+    shadowed: dict[str, Any]
+    raw: Any
+
+
+def _split_metadata(meta: dict[str, Any], known_keys: set[str]) -> _MetadataParts:
+    """Read both spellings of a field without losing either on save."""
+    raw = meta.get("metadata", _NO_RAW_METADATA)
+    if isinstance(raw, Mapping):
+        explicit = raw
+        raw = _NO_RAW_METADATA
+    else:
+        explicit = {}
+    extra = {k: v for k, v in meta.items() if k not in known_keys}
+    # The top-level spelling wins (#994). Keep a conflicting nested value
+    # separately so each writer can restore it in its original place (#1001).
+    return _MetadataParts(
+        merged={**explicit, **extra},
+        nested_keys=frozenset(k for k in explicit if k not in extra),
+        shadowed={k: v for k, v in explicit.items() if k in extra},
+        raw=raw,
+    )
+
+
 def _default_valued_keys_absent_from(entry: "Entry", meta: dict[str, Any]) -> frozenset[str]:
     """Keys a pristine instance of ``entry``'s class writes, that ``meta`` lacks.
 
