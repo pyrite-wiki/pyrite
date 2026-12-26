@@ -4025,7 +4025,9 @@ class PyriteMCPServer:
         kb_name: str,
         readable_kbs: set[str] | None,
     ) -> dict:
-        # Only an unscoped kb_update used to reach its handler for a missing KB (#984).
+        # Only an unscoped kb_update reached its handler for a missing KB.
+        # kb_delete always stopped at the resolver, so it keeps NOT_FOUND
+        # for every caller, never the handler's DELETE_FAILED (#984).
         if name == "kb_update" and readable_kbs is None:
             return _with_old_kb_update_code(refusal)
         # A missing folder and an unlistable one share KB_UNREADABLE. Only the
@@ -4047,6 +4049,9 @@ class PyriteMCPServer:
         readable_kbs: set[str] | None,
     ) -> dict | None:
         # Resolve every KB named by the call, even when its primary KB is readable (#952).
+        # Keep _kb_refusal as the single resolver. test_plugin_mcp_tools_locate_ids.py
+        # records the names it sees and test_mcp_internal_error_shows_no_exception_text.py
+        # injects a failure there.
         for kb_name in named_kbs:
             refusal = _kb_refusal(self.svc, kb_name, readable_kbs)
             if refusal is not None:
@@ -4064,8 +4069,10 @@ class PyriteMCPServer:
         is_write: bool,
         writable_kbs: set[str] | None,
     ) -> dict | None:
-        # A scoped caller needs an explicit KB or a handler that filters by the
-        # readable set. This refusal takes precedence over the write check (#201).
+        """Check a scoped caller only. The dispatcher has ruled out readable_kbs=None."""
+        # Without an explicit KB or a handler that filters by the readable set,
+        # a cross-KB tool could return out-of-scope content. Fail closed with
+        # NOT_FOUND before considering write access (#201).
         if not named_kbs and not takes_readable and name not in NON_KB_CONTENT_TOOLS:
             return _error(
                 "NOT_FOUND",
@@ -4090,6 +4097,9 @@ class PyriteMCPServer:
         return None
 
     def _refuse_read_only_write(self, name: str, arguments: dict[str, Any]) -> dict | None:
+        """Check a call already classified as a write by its registered tier."""
+        # _READ_ONLY_KB_SAFE lists the admin actions that write no KB file.
+        # Fail closed if a written KB cannot be looked up.
         # A read-only KB accepts neither a direct write nor a change set. A
         # link writes its source and only references target_kb (ADR-0044).
         if _writes_no_kb_file(name, arguments):
