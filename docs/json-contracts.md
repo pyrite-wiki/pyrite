@@ -55,6 +55,8 @@ when they list `ignored_arguments`. An input schema violation returns
 `field` (for example, `entries[0].kb_name`) alongside `rule` (`"schema"`)
 and the validator's `message`.
 
+**`UNKNOWN_TEMPLATE`: an unknown `pyrite init --template` name (#2925).** The refusal answers code `UNKNOWN_TEMPLATE` with `retryable: false`, a message naming the template, and a `suggestion` listing the available templates — the same code in `--format json` and `--format rich` output.
+
 **`AMBIGUOUS`: an id in more than one KB (#528).** An entry or task id given
 without a KB (or with a blank one) that the index holds in more than one KB
 the caller can read is refused, never answered by config order. Every surface
