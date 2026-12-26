@@ -12,7 +12,6 @@ import itertools
 import json
 import logging
 import os
-import re
 import sqlite3
 import stat as stat_module
 from collections.abc import Callable, Iterable, Mapping
@@ -56,6 +55,7 @@ from ..schema.field_aliases import (
 )
 from ..schema.meta_fields import meta_spec_for
 from ..schema.meta_ledger import LiveIds, meta_inputs, read_kb_meta, verified_column
+from ..utils import wikilinks
 from ..utils.kb_files import (
     KB_YAML_REFUSALS,
     OUTSIDE_KB_REASON,
@@ -67,6 +67,12 @@ from ..utils.kb_files import (
     placed,
 )
 from ..utils.metadata import parse_metadata
+from ..utils.wikilinks import (
+    _TRANSCLUSION_RE,
+    _is_valid_link_target,
+    _strip_code_regions,
+)
+from ..utils.wikilinks import _WIKILINK_RE as _WIKILINK_RE
 from . import entry_paths
 from .database import PyriteDB
 from .errors import driver_error, storage_error_from
@@ -114,61 +120,6 @@ def _storage_error_for_write(exc: BaseException, rel: str, db: PyriteDB) -> Stor
     )
     err.args = ((str(err).splitlines() or [type(exc).__name__])[0],)
     return err
-
-
-# Matches wikilinks: [[target]], [[kb:target]], [[target#heading]], [[target^block-id]], [[target|display]]
-# Groups: (1) kb prefix, (2) target, (3) heading, (4) block-id, (5) display text
-_WIKILINK_RE = re.compile(
-    r"\[\[(?:([a-z0-9-]+):)?([^\]|#^]+?)(?:#([^\]|^]+?))?(?:\^([^\]|]+?))?(?:\|([^\]]+?))?\]\]"
-)
-
-# Matches transclusions: ![[target]], ![[target#heading]], ![[target^block-id]]
-# Same groups as _WIKILINK_RE: (1) kb prefix, (2) target, (3) heading, (4) block-id, (5) display text
-_TRANSCLUSION_RE = re.compile(
-    r"!\[\[(?:([a-z0-9-]+):)?([^\]|#^]+?)(?:#([^\]|^]+?))?(?:\^([^\]|]+?))?(?:\|([^\]]+?))?\]\]"
-)
-
-# Matches fenced code blocks (``` ... ```, ~~~ ... ~~~) including the fence lines.
-# Non-greedy so adjacent blocks don't collapse. DOTALL so . matches newlines.
-_FENCED_CODE_RE = re.compile(r"^(```|~~~).*?^\1\s*$", re.MULTILINE | re.DOTALL)
-
-# Matches inline code spans: `...` or ``...`` (spans that could contain a literal backtick).
-# Matches the shorter form only on a single line to avoid eating multi-paragraph text.
-_INLINE_CODE_RE = re.compile(r"``[^`\n]+?``|`[^`\n]+?`")
-
-
-# A `prefix:` naming another KB at the front of a reference value, the shape
-# the wikilink grammar (`_WIKILINK_RE` group 1) accepts.
-_REF_PREFIX_RE = re.compile(r"^([a-z0-9-]+):(.+)$", re.DOTALL)
-
-
-def _strip_wikilink_brackets(value: str) -> str:
-    """``[[target]]`` -> ``target``, once, trimming space inside and outside the
-    brackets; any other text is returned trimmed. Shared by every frontmatter
-    value that names an entry (object-ref fields, edge endpoints), so a value
-    spelled ``x`` and ``[[x]]`` is one id. An empty ``[[]]`` returns ``""``."""
-    text = value.strip()
-    if text.startswith("[[") and text.endswith("]]"):
-        text = text[2:-2].strip()
-    return text
-
-
-def _strip_code_regions(text: str) -> str:
-    """Blank out fenced code blocks and inline code spans before link extraction.
-
-    Wikilink/transclusion syntax appearing inside code is documentation (e.g.
-    "write `[[entry-id]]` to link"), not a real reference. Stripping code
-    regions before regex scans avoids false-positive broken-link reports.
-    Replaces matches with same-length whitespace so any future position-based
-    logic stays aligned.
-    """
-
-    def _blank(m: re.Match) -> str:
-        return re.sub(r"[^\n]", " ", m.group(0))
-
-    stripped = _FENCED_CODE_RE.sub(_blank, text)
-    stripped = _INLINE_CODE_RE.sub(_blank, stripped)
-    return stripped
 
 
 def content_hash(raw: bytes) -> str:
@@ -365,18 +316,6 @@ def _read_sources(
             shaped["id"] = indexed[i].get("id")
         out.append(shaped)
     return out
-
-
-def _is_valid_link_target(target: str) -> bool:
-    """Reject targets that can't be valid entry IDs.
-
-    Entry IDs are path-safe slugs — no slashes, whitespace, or backticks.
-    This filters extractor false positives like `[[jan6/witnesses]]` where
-    the `/` makes it structurally impossible to resolve to an entry.
-    """
-    if not target:
-        return False
-    return not any(ch in target for ch in "/\\`\n\r\t")
 
 
 def _parse_indexed_at(indexed_at: str) -> datetime:
@@ -668,25 +607,6 @@ class IndexManager:
         backlinks, the graph and the broken-link count agree with
         `resolve_entry` (#979)."""
         return self.config.link_kb(prefix, kb_name)
-
-    def _object_ref_target(self, value: str, kb_name: str) -> tuple[str, str]:
-        """The entry an object-ref value names, as ``(id, kb)``: brackets
-        stripped, and a ``prefix:`` read as a KB only when it names a registered
-        KB (by full name, then shortname: the check ``resolve_entry`` makes), so
-        ``x``, ``[[x]]``, ``other:x`` and ``[[other:x]]`` index as the id they
-        name (#1693). Any other value is the whole id in this KB, as it was
-        before and as ``resolve_entry`` reads it: a colon is legal in an entry
-        id, so ``doi:10.1000-x`` and ``https://ex.org/x`` name entries of those
-        ids, not the KBs ``doi`` and ``https``. The id is ``""`` when the value
-        names nothing (``[[]]``)."""
-        text = _strip_wikilink_brackets(value)
-        match = _REF_PREFIX_RE.match(text)
-        if match is not None:
-            kb = self.config.readable_kb_named(match.group(1), readable_kbs=None)
-            rest = match.group(2).strip()
-            if kb is not None and rest:
-                return rest, kb.name
-        return text, kb_name
 
     def _frontmatter_link(self, link: dict[str, Any], kb_name: str) -> dict[str, Any]:
         """A frontmatter ``links:`` item as the index stores it: its ``kb`` is
@@ -1007,7 +927,7 @@ class IndexManager:
         # `[[kb:x]]` after `[[ka:x]]`, a link to a different entry, and the
         # second prefix of one target, which health then never checked (#1009).
         if scannable_body:
-            for match in _WIKILINK_RE.finditer(scannable_body):
+            for match in wikilinks._WIKILINK_RE.finditer(scannable_body):
                 if match.start() and scannable_body[match.start() - 1] == "!":
                     # The `[[x]]` inside `![[x]]`: that link is a
                     # transclusion, extracted below, not a second link.
@@ -1069,15 +989,8 @@ class IndexManager:
                 )
         if isinstance(refs, list):
             for ref in refs:
-                ref_str = str(ref).strip()
-                if not ref_str:
-                    continue
-                ref_prefix: str | None = None
-                if ":" in ref_str and not ref_str.startswith("http"):
-                    ref_prefix, ref_id = ref_str.split(":", 1)
-                    ref_kb = self._link_kb(ref_prefix, kb_name)
-                else:
-                    ref_kb, ref_id = kb_name, ref_str
+                ref_prefix, ref_id = wikilinks.reference_parts(ref)
+                ref_kb = self._link_kb(ref_prefix, kb_name)
                 if ref_id and (ref_id, ref_kb) != (entry.id, kb_name):
                     data["links"].append(
                         {
@@ -1155,7 +1068,9 @@ class IndexManager:
                                 for v in value if isinstance(value, list) else [value]:
                                     if not isinstance(v, str):
                                         continue
-                                    target_id, target_kb = self._object_ref_target(v, kb_name)
+                                    target_id, target_kb = wikilinks.object_ref_target(
+                                        self.config, v, kb_name
+                                    )
                                     # `[x, "[[x]]"]` names one entry: one row.
                                     if not target_id or (target_id, target_kb) in named:
                                         continue
@@ -1189,7 +1104,9 @@ class IndexManager:
                             # rule: brackets stripped, and a registered
                             # ``prefix:`` puts the endpoint in that KB (the
                             # full name, ADR-0049), not the edge's own (#1733).
-                            endpoint_id, endpoint_kb = self._object_ref_target(value, kb_name)
+                            endpoint_id, endpoint_kb = wikilinks.object_ref_target(
+                                self.config, value, kb_name
+                            )
                             if endpoint_id:
                                 edge_endpoints.append(
                                     {
