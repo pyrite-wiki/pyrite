@@ -1,0 +1,1 @@
+- A load warning about a file's content now names that file, relative to the KB root: `bad-prov.md: Ignoring malformed provenance (expected mapping, got str)` and `_index.md: Entry frontmatter missing 'type:' ...` (#2498). Which files are indexed, and as what type, is unchanged, and no file is rewritten.

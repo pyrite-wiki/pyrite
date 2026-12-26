@@ -1,10 +1,34 @@
 """Provenance tracking and relationship types."""
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# The file an entry is being loaded from (KB-relative), set by the loader that
+# knows it so a warning raised deeper down -- where only the parsed frontmatter
+# is in hand -- can name the file (#2498). None outside a file load.
+_loading_file: ContextVar[str | None] = ContextVar("pyrite_loading_file", default=None)
+
+
+@contextmanager
+def loading_file(rel_path: str) -> Iterator[None]:
+    """Name ``rel_path`` (relative to the KB root) in load warnings raised inside."""
+    token = _loading_file.set(rel_path)
+    try:
+        yield
+    finally:
+        _loading_file.reset(token)
+
+
+def load_warning_prefix() -> str:
+    """``"<kb-relative path>: "`` while a file loads, else ``""``."""
+    path = _loading_file.get()
+    return f"{path}: " if path else ""
 
 
 @dataclass
@@ -264,7 +288,8 @@ class Provenance:
         """
         if not isinstance(data, dict):
             logger.warning(
-                "Ignoring malformed provenance (expected mapping, got %s)",
+                "%sIgnoring malformed provenance (expected mapping, got %s)",
+                load_warning_prefix(),
                 type(data).__name__,
             )
             return cls()
