@@ -543,7 +543,7 @@ site is gone, a count above the tree) is marked `@pytest.mark.ratchet_slack`
 and skipped. The weekly `.github/workflows/ratchet-tighten.yml` runs those
 tests with `PYRITE_RATCHET_TIGHTEN=<file>`, applies what they report with
 `scripts/tighten_ratchets.py <file>` (it deletes rows and lowers counts, nothing
-else), and opens one pull request. Converted so far:
+else), and uploads a patch artifact and notifies via one tracking issue. Converted so far:
 `tests/production_wiring_baseline.txt`, shapes 1-3 of
 `tests/failure_shapes_baseline.txt`, and `BASELINE` in
 `tests/test_kb_names_resolve_once.py`. The other guards are still exact: delete
