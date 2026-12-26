@@ -3813,6 +3813,16 @@ and `renamed: false`, and its rich output shows the retained path. When
 `new_id` is not a slug of itself, both the dry-run preview and the real
 rename include the `NON_SLUG_ID` warning above and still use the requested
 id.
+
+After a rename writes the files, `index_verified` is true when the new ID
+resolves and no local references that rename was asked to update still point
+to the old ID. With `--no-update-links`, only the new ID is checked. If a
+partial rename leaves stale references, `index_verified` is false. Inspect
+`files_partial` and `files_skipped` for files to repair. If the index is stale
+after a complete rewrite, the command reports `STORAGE_ERROR`. The files
+have already changed. Run `pyrite index sync` and `pyrite links check` before
+deciding what to repair.
+
 Updates preserve deliberate placement, including the KB root; a schema with
 a templated subdirectory may still move the file when its folder fields change.
 The `file_path` reported by writes (in create replies, index rows, and update

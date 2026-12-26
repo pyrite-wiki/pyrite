@@ -1,5 +1,6 @@
 """A rename follows the links this KB indexes, including the source's own text (#684)."""
 
+import inspect
 import re
 from pathlib import Path
 
@@ -116,7 +117,8 @@ def test_index_and_rename_share_the_code_filter(tmp_path, monkeypatch):
     folder.mkdir()
     kb = KBConfig(name="main", path=folder, kb_type="generic")
     # Change what the index sees as code. A second parser would still rewrite the example.
-    grammar = getattr(index, "wikilinks", index)
+    grammar = inspect.getmodule(index._strip_code_regions)
+    assert grammar is not None
     monkeypatch.setattr(grammar, "_INLINE_CODE_RE", re.compile(re.escape("[[alpha]]")))
     (kb.path / "a.md").write_bytes(_entry("alpha").encode())
     example = _entry("b", "[[alpha]]")
@@ -131,6 +133,53 @@ def test_index_and_rename_share_the_code_filter(tmp_path, monkeypatch):
         world.close()
     assert linker.read_bytes() == example.encode()
     assert result["links_rewritten"] == 0
+
+
+def test_index_and_rename_follow_the_same_link_pattern(tmp_path, monkeypatch):
+    folder = tmp_path / "main"
+    folder.mkdir()
+    kb = KBConfig(name="main", path=folder, kb_type="generic")
+    # Accept ((id)) instead of [[id]]. A copied pattern would read the other link.
+    pattern = re.compile(r"\(\((?:([a-z]+):)?(\w+)(#\w+)?(\^\w+)?\)\)")
+    grammar = inspect.getmodule(index._strip_code_regions)
+    assert grammar is not None
+    monkeypatch.setattr(grammar, "_WIKILINK_RE", pattern)
+    (folder / "a.md").write_bytes(_entry("alpha").encode())
+    linker = folder / "b.md"
+    linker.write_bytes(_entry("b", "((alpha)) [[other]]").encode())
+    world = build_world(tmp_path, kbs=[kb], rest=False, settings={"auto_embed": False})
+    try:
+        world.index()
+        assert world.db.get_backlinks("alpha", "main", readable_kbs=None)
+        assert not world.db.get_backlinks("other", "main", readable_kbs=None)
+        result = KBRepository(kb).rename("alpha", "gamma")
+        assert linker.read_bytes() == _entry("b", "((gamma)) [[other]]").encode()
+        assert result["links_rewritten"] == 1
+    finally:
+        world.close()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "color: [broken\n",
+        "color: red\ncolor: blue\n",
+        "color: red\ncolor: blue\nwhen: 2020-02-31\n",
+    ],
+)
+def test_unreadable_frontmatter_with_an_unrelated_id_is_left_alone(kb, fields):
+    (kb.path / "a.md").write_bytes(_entry("a").encode())
+    unrelated = kb.path / "bad.md"
+    before = _entry("bad", "plain text", fields).encode()
+    unrelated.write_bytes(before)
+    linker = kb.path / "b.md"
+    linker.write_bytes(_entry("b", "[[a#H]]").encode())
+    repo = KBRepository(kb)
+    for dry_run in (True, False):
+        result = repo.rename("a", "gamma", dry_run=dry_run)
+        assert not result["files_partial"] and not result["files_skipped"]
+        assert unrelated.read_bytes() == before
+        assert linker.read_bytes() == _entry("b", "[[a#H]]" if dry_run else "[[gamma#H]]").encode()
 
 
 def test_a_changed_linker_is_replanned_with_the_same_grammar(kb, monkeypatch):

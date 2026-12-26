@@ -68,7 +68,7 @@ from ..utils.kb_files import (
     location_for_caller,
     placed,
 )
-from ..utils.yaml import load_yaml, yaml_error_position
+from ..utils.yaml import duplicate_key_preview, load_yaml, yaml_error_position
 from . import entry_paths
 from .entry_writer import (
     FileChanged,
@@ -274,7 +274,13 @@ def _rewrite_wikilinks(text: str, rule: _RenameLinks) -> _Rewrite:
         # the same scalar more than once. Invalid YAML has no safe value paths.
         _, written = rule.substitute(split.text)
         partial = None
-        if written or left or rule.old_id in split.text:
+        if not written and not left and isinstance(e, FrontmatterError):
+            # Looking past a duplicate key can uncover another bad value
+            # (e.g. an invalid date). Only a known target justifies a warning.
+            with contextlib.suppress(ValueError, TypeError, OverflowError, RecursionError):
+                preview = duplicate_key_preview(split.text, e)
+                left = sum(n for _, _, n in rule.frontmatter(preview))
+        if written or left:
             remaining = (
                 f"{written} wikilink(s) there still name '{rule.old_id}'"
                 if written

@@ -69,10 +69,10 @@ from ..utils.kb_files import (
 from ..utils.metadata import parse_metadata
 from ..utils.wikilinks import (
     _TRANSCLUSION_RE,
-    _WIKILINK_RE,
     _is_valid_link_target,
     _strip_code_regions,
 )
+from ..utils.wikilinks import _WIKILINK_RE as _WIKILINK_RE
 from . import entry_paths
 from .database import PyriteDB
 from .errors import driver_error, storage_error_from
@@ -927,7 +927,7 @@ class IndexManager:
         # `[[kb:x]]` after `[[ka:x]]`, a link to a different entry, and the
         # second prefix of one target, which health then never checked (#1009).
         if scannable_body:
-            for match in _WIKILINK_RE.finditer(scannable_body):
+            for match in wikilinks._WIKILINK_RE.finditer(scannable_body):
                 if match.start() and scannable_body[match.start() - 1] == "!":
                     # The `[[x]]` inside `![[x]]`: that link is a
                     # transclusion, extracted below, not a second link.

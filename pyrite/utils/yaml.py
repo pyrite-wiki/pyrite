@@ -14,7 +14,7 @@ from typing import Any
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import merge_attrib
 from ruamel.yaml.composer import Composer
-from ruamel.yaml.constructor import RoundTripConstructor
+from ruamel.yaml.constructor import DuplicateKeyError, RoundTripConstructor
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.nodes import MappingNode, SequenceNode
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
@@ -492,6 +492,24 @@ def load_yaml(text: str, *, origin: TextOrigin = None) -> dict[str, Any]:
     if not isinstance(result, Mapping):
         raise FrontmatterError(f"Frontmatter must be a mapping, got {type(result).__name__}")
     return result
+
+
+def duplicate_key_preview(text: str, error: Exception) -> dict[str, Any]:
+    """Read first occurrences for diagnostics only, never for editing.
+
+    A duplicate key prevents a strict load. Rename still needs to know if
+    the refused document holds a target, as opposed to an unrelated word.
+    """
+    if not isinstance(error.__cause__, DuplicateKeyError):
+        return {}
+    check_yaml_limits(text)
+    reader = _get_yaml()
+    reader.allow_duplicate_keys = True
+    try:
+        values = reader.load(text)
+    except YAMLError:
+        return {}
+    return values if isinstance(values, dict) else {}
 
 
 def dump_yaml(data: Any) -> str:
