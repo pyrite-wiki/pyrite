@@ -1471,6 +1471,8 @@ class KBRepository:
             load_yaml(split.text)
         except FrontmatterError as exc:
             pos = yaml_error_position(split.text)
+            if pos is not None:
+                pos = (pos[0] + text.count("\n", 0, split.yaml_start), pos[1])
             cand = placed(
                 {
                     "path": None,
