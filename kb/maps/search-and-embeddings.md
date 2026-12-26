@@ -32,7 +32,7 @@ write wait for embedding?". Layer 2 under [[design]] (P4).
    `index embed`, `index sync`, `index build`, server startup, foreground MCP
    `kb_index_sync` with auto-embedding enabled, and `POST /api/index/sync?wait=true`.
    **decided** [[adr-0035]].
-4. Semantic search over a KB with no embeddings returns a warning that names
+4. Semantic and hybrid searches over a KB with no embeddings return a warning that names
    `pyrite index embed` and the MCP admin tool `kb_index_sync`. **decided** [[adr-0035]].
 5. Every agent-reachable list has `limit`, `offset` and `has_more`, pushed down
    to SQL; bodies are bounded and continuable. **decided** [[adr-0034]].

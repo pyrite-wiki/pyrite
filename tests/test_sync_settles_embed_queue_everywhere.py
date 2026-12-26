@@ -142,13 +142,12 @@ def test_embedding_failure_keeps_sync_success_and_reports_debt(mcp_world, monkey
     assert EmbeddingWorker(server.db).has_pending()
 
 
-def test_semantic_warning_names_cli_and_mcp_remedies(mcp_world):
+@pytest.mark.parametrize("options", [{}, {"mode": "semantic"}], ids=["default-hybrid", "semantic"])
+def test_no_embeddings_warning_names_cli_and_mcp_remedies(mcp_world, options):
     _, server = mcp_world
     _create(server)
 
-    result = server._dispatch_tool(
-        "kb_search", {"kb_name": "notes", "query": "birds of prey", "mode": "semantic"}
-    )
+    result = server._dispatch_tool("kb_search", {"kb_name": "notes", "query": "falcon", **options})
 
     warning = " ".join(result.get("warnings", []))
     assert "pyrite index embed" in warning, result

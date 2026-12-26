@@ -39,6 +39,11 @@ logger = logging.getLogger(__name__)
 #: The longest search query, in characters, that any surface accepts.
 MAX_SEARCH_QUERY_LENGTH = 1000
 
+_NO_EMBEDDINGS_REMEDY = (
+    "run `pyrite index embed` to build them, or call `kb_index_sync` (MCP admin tier). "
+    "Without admin access, ask the operator to run the CLI command."
+)
+
 #: How each surface lists the entries carrying a tag, ``(kb, tag) -> text``:
 #: the listing a tag hint names (#2055). Search does not read tags (#1776).
 TAG_LISTINGS: dict[str, Callable[[str, str], str]] = {
@@ -1409,15 +1414,9 @@ class SearchService:
             if warnings is not None and has_entries:
                 outcome = "only the keyword leg ran" if keyword_leg_ran else "it returned nothing"
                 where = "the KBs searched" if scoped else "this index"
-                remedy = "run `pyrite index embed` to build them"
-                if not keyword_leg_ran:
-                    remedy += (
-                        " or call `kb_index_sync` (MCP admin tier). Without admin access, "
-                        "ask the operator to run the CLI command."
-                    )
                 warnings.append(
                     f"semantic leg skipped: no embeddings exist for {where} yet, so "
-                    f"{outcome}; {remedy}"
+                    f"{outcome}; {_NO_EMBEDDINGS_REMEDY}"
                 )
             return []
 

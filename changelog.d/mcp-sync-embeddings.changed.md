@@ -1,1 +1,1 @@
-- MCP admins can now run `kb_index_sync` after writing entries to make them searchable by meaning. A foreground sync reports how many entries it embedded and how many remain queued. Background jobs still sync files only (#1277).
+- MCP admins can now run `kb_index_sync` after writing entries to make them searchable by meaning. A foreground sync reports how many entries it embedded and how many remain queued. Background jobs still sync files only. When embeddings are missing, hybrid and semantic searches name both `kb_index_sync` and `pyrite index embed` (#1277).

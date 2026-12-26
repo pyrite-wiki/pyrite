@@ -256,8 +256,9 @@ pyrite index embed                 # embed everything not yet embedded
 pyrite index sync                  # incremental index update, then embed
 ```
 
-An MCP admin can call `kb_index_sync` with `background` left false, then retry
-`kb_search` in semantic mode. With automatic embedding enabled, this handles
+When a default hybrid or semantic `kb_search` warns that no embeddings exist,
+an MCP admin can call `kb_index_sync` with `background` left false, then retry
+the search. With automatic embedding enabled, this handles
 both queued writes and files added by hand. Allow time for the first model
 download. If the model was unavailable when a file was first indexed by hand,
 or if your client lacks admin access, ask the operator to run
