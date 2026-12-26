@@ -11,71 +11,43 @@ tags: [server, realtime]
 
 # WebSocket Server
 
-The WebSocket server provides real-time push notifications to connected browser tabs so the web frontend can stay in sync when entries are created, updated, or deleted -- either by the same user in another tab or by an external process (CLI, MCP).
+The WebSocket server provides authenticated, KB-scoped real-time push notifications to connected browser tabs over `@application.websocket("/ws")` in `pyrite/server/api.py`. Every socket is authenticated at handshake, scoped to the KBs its credential may read, and closed when its credential expires or is revoked.
 
-## Key Files
+For the authorization and socket-lifetime rules, see [[adr-0036]] (ADR-0036) and [[map-who-can-do-what]] (`kb/maps/who-can-do-what.md`).
 
-| File | Purpose |
-|------|---------|
-| `pyrite/server/websocket.py` | `ConnectionManager` class and module-level `manager` singleton |
-| `pyrite/server/endpoints/entries.py` | Broadcasts events after entry mutations |
-| `pyrite/server/endpoints/admin.py` | Broadcasts `kb_synced` after index sync |
+## Key Symbols (`pyrite/server/websocket.py`)
 
-## `ConnectionManager` Class
+- **Handshake & websocket authentication**: `origin_allowed(conn, config)`, `resolve_socket_scope(conn, config, db) -> SocketScope`, `HandshakeRejectedError`.
+- **`ConnectionManager` & `manager` singleton**: stores `self._connections: dict[WebSocket, SocketScope]` (with `ScopeEpoch` and `ChangeEpochs` tracking).
+  - Methods: `connect`, `disconnect`, `revoke(change)`, `close_expired(now)`, `broadcast(event)`, `epoch()`, `anonymous_count()`, `connection_count()`.
+  - Anonymous socket caps and close codes: `MAX_ANONYMOUS_SOCKETS`, `MAX_ANONYMOUS_SOCKETS_PER_CLIENT`, `CAP_CLOSE_CODE`, `CREDENTIAL_CLOSE_CODE`, `EXPIRY_SWEEP_SECONDS`.
+- **Loop binding & event dispatch**: `bind_loop`, `unbind_loop`, `broadcast_event(event_type, **data)`, `on_credential_change(change)`.
 
-### Methods
+## Events and Scoping
 
-- **`connect(ws: WebSocket)`** -- Accepts the WebSocket handshake and adds the connection to the internal `_connections` set.
-- **`disconnect(ws: WebSocket)`** -- Removes a connection from the set (uses `discard` for idempotency).
-- **`broadcast(event: dict[str, Any])`** -- JSON-serializes the event dict and sends it to every connected client. Dead connections (those that raise on `send_text`) are automatically pruned.
+Event routing is governed by two constants in `pyrite/server/websocket.py` (grep `GLOBAL_EVENTS`, `UNSCOPED_ONLY_EVENTS`, and `broadcast_event(` for the live set):
 
-### Properties
+- `GLOBAL_EVENTS` (`{"kb_synced"}`) — delivered to every connected socket.
+- `UNSCOPED_ONLY_EVENTS` (`{"index_progress"}`) — delivered only to unscoped (full-access) sockets.
+- All other events are KB-scoped: `broadcast()` skips sockets whose `SocketScope` may not read the event's `kb_name`.
 
-- **`connection_count`** -- Number of currently active connections.
-
-### Singleton
-
-The module exports a `manager` instance (`ConnectionManager()`) imported directly by endpoint modules.
-
-## Event Types
-
-All events are JSON objects with a `type` field, `entry_id`, and `kb_name`:
-
-| Event | Trigger |
-|-------|---------|
-| `entry_created` | After `KBService.create_entry()` succeeds in the entries endpoint |
-| `entry_updated` | After `KBService.update_entry()` succeeds in the entries endpoint |
-| `entry_deleted` | After `KBService.delete_entry()` succeeds in the entries endpoint |
-| `kb_synced` | After `KBService.sync_index()` completes in the admin endpoint |
-
-## Broadcast Pattern
-
-```
-Client A (browser tab)  ──ws──>  ConnectionManager
-Client B (browser tab)  ──ws──>       |
-                                      |
-REST endpoint mutates entry ──> broadcast({type, entry_id, kb_name})
-                                      |
-                              sends JSON to A and B
-```
-
-Events are fire-and-forget: the broadcast is awaited but failures on individual connections are silently handled by removing the dead socket.
-
-## Design Notes
-
-- The connection store is a plain `set[WebSocket]`, not a dict keyed by user or session. All connected clients receive all events.
-- No authentication or subscription filtering is implemented; the frontend filters events client-side.
-- The `broadcast` method handles cleanup of dead connections inline rather than via a background heartbeat.
-- Event broadcasting is non-blocking from the endpoint's perspective -- it happens after the DB commit so the response is not delayed.
+Callers of `broadcast_event(...)`:
+- `pyrite/server/endpoints/entries.py` (`entry_created`, `entry_updated`, `entry_deleted`)
+- `pyrite/server/endpoints/clipper.py` (`entry_created`)
+- `pyrite/server/endpoints/admin.py` (`kb_synced`)
+- `pyrite/server/api.py` (index progress events from the background index worker, plus the `/ws` endpoint)
 
 ## Consumers
 
-- **Web frontend** (`web/`) -- connects on page load, listens for events to invalidate caches and refresh entry lists.
-- **REST API endpoints** -- import `manager` from `pyrite.server.websocket` and call `broadcast()` after mutations.
+- **Web frontend** (`web/`) — connects to `/ws` to refresh entry lists and caches.
+- **REST API endpoints & `api.py`** — call `broadcast_event(...)` after mutations or index progress.
+- **`AuthService`** — calls `on_credential_change(...)` on revocation or credential updates.
 
 ## Related
 
-- [[rest-api]] -- endpoints that trigger broadcasts
-- [[web-frontend]] -- WebSocket client consumer
-- [[kb-service]] -- the service whose operations trigger the events
-- [[websocket-multi-tab]] -- backlog item that delivered this component
+- [[adr-0036]] — socket authentication, KB scoping, and credential-lifetime contract
+- [[map-who-can-do-what]] — topic map for authentication and authorization
+- [[rest-api]] — endpoints that trigger broadcasts
+- [[web-frontend]] — WebSocket client consumer
+- [[kb-service]] — the service whose operations trigger the events
+- [[websocket-multi-tab]] — backlog item that delivered the initial component
