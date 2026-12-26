@@ -145,9 +145,12 @@ def test_embedding_failure_keeps_sync_success_and_reports_debt(mcp_world, monkey
 @pytest.mark.parametrize("options", [{}, {"mode": "semantic"}], ids=["default-hybrid", "semantic"])
 def test_no_embeddings_warning_names_cli_and_mcp_remedies(mcp_world, options):
     _, server = mcp_world
-    _create(server)
+    entry_id = _create(server)
 
+    # Match the note's body so the default hybrid search warns even with a keyword hit.
     result = server._dispatch_tool("kb_search", {"kb_name": "notes", "query": "falcon", **options})
+    if not options:
+        assert [hit["id"] for hit in result["results"]] == [entry_id], result
 
     warning = " ".join(result.get("warnings", []))
     assert "pyrite index embed" in warning, result
