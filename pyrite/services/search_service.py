@@ -42,6 +42,11 @@ MAX_SEARCH_QUERY_LENGTH = 1000
 #: Rank offset for reciprocal rank fusion of keyword and semantic results.
 RRF_K = 60
 
+_NO_EMBEDDINGS_REMEDY = (
+    "run `pyrite index embed` to build them, or call `kb_index_sync` (MCP admin tier). "
+    "Without admin access, ask the operator to run the CLI command."
+)
+
 #: How each surface lists the entries carrying a tag, ``(kb, tag) -> text``:
 #: the listing a tag hint names (#2055). Search does not read tags (#1776).
 TAG_LISTINGS: dict[str, Callable[[str, str], str]] = {
@@ -1415,7 +1420,7 @@ class SearchService:
                 where = "the KBs searched" if scoped else "this index"
                 warnings.append(
                     f"semantic leg skipped: no embeddings exist for {where} yet, so "
-                    f"{outcome}; run `pyrite index embed` to build them"
+                    f"{outcome}; {_NO_EMBEDDINGS_REMEDY}"
                 )
             return []
 

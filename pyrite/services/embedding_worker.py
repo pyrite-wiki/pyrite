@@ -7,11 +7,8 @@ loading a ~90 MB model inside the request (#13). Nothing in this module starts
 a thread; ``process_batch``/``drain`` are synchronous methods somebody with
 time to spare must call.
 
-``settle_embed_queue(db)`` is that single entry point, shared by every surface
-— ``pyrite-server`` on startup and at the end of ``POST /api/index/sync``, and
-``pyrite index embed``/``sync``/``build``. One implementation on purpose: two
-drains that differ in correctness is how a KB comes to mean different things
-depending on which command touched it last.
+``sync_and_settle`` runs the foreground CLI, MCP and REST syncs. They share
+the queue drain with server startup, ``pyrite index embed`` and ``index build``.
 
 The embed_queue table is app-state (not in SearchBackend) — it manages
 internal processing state, not knowledge-index data.
@@ -26,7 +23,14 @@ Usage:
 """
 
 import logging
+import sqlite3
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+from sqlalchemy.exc import SQLAlchemyError
+
+if TYPE_CHECKING:
+    from ..storage.index import IndexManager
 
 from ..storage.database import PyriteDB
 
@@ -73,7 +77,7 @@ def settle_embed_queue(db: PyriteDB, *, label: str = "", model_name: str | None 
 
 
 def settle_embed_queue_by_kb(
-    db: PyriteDB, *, label: str = "", model_name: str | None = None
+    db: PyriteDB, *, label: str = "", model_name: str | None = None, report: dict | None = None
 ) -> dict[str, int]:
     """`settle_embed_queue`, returning the entries embedded per KB (``{kb: n}``).
 
@@ -88,10 +92,12 @@ def settle_embed_queue_by_kb(
     edit is invisible to a before/after diff, and backends do not share a rowid
     space. `pyrite index embed` needs the per-KB split to credit the drain to
     the KB in scope (#584). Never raises.
+
+    When requested, report pending debt and the reason for a skipped drain.
     """
     try:
         worker = EmbeddingWorker(db, model_name=model_name)
-        if not worker.has_pending():
+        if report is None and not worker.has_pending():
             return {}
         embedded = worker.drain()
         by_kb = dict(worker.embedded_by_kb)
@@ -110,10 +116,74 @@ def settle_embed_queue_by_kb(
                 remaining["pending"],
                 remaining["failed"],
             )
+        if report is not None:
+            report["pending"] = remaining["pending"]
+            if worker.embedding_skipped:
+                report["embedding_skipped"] = worker.embedding_skipped
         return by_kb
     except Exception:
         logger.warning("Embed queue drain failed; entries stay queued", exc_info=True)
         return {}
+
+
+def sync_and_settle(
+    index_mgr: "IndexManager",
+    kb_name: str | None,
+    *,
+    verify: bool = False,
+    settle: bool = True,
+    embed_changed: bool = True,
+    embedding_report: dict | None = None,
+) -> dict:
+    """Keep CLI file counts separate from the optional MCP embedding totals."""
+    results = index_mgr.sync_incremental(kb_name, verify=verify)
+    if not settle and embedding_report is None:
+        return results
+
+    db = index_mgr.db
+    model_name = index_mgr.config.settings.embedding_model
+    report = embedding_report if embedding_report is not None else {}
+    report.update(embedded=0, pending=None)
+    try:
+        if not settle:
+            report["embedding_skipped"] = "disabled"
+            report["pending"] = EmbeddingWorker(db, model_name=model_name).get_status()["pending"]
+            return results
+
+        # A write is already indexed. Even a no-change sync can owe vectors,
+        # and only the drain replaces stale vectors before embed_all skips them.
+        counts = settle_embed_queue_by_kb(db, model_name=model_name, report=embedding_report)
+        report["embedded"] = counts.get(kb_name, 0) if kb_name else sum(counts.values())
+        if not embed_changed or not (results["added"] or results["updated"]):
+            return results
+
+        from .embedding_service import (
+            EmbeddingModelUnavailableError,
+            EmbeddingService,
+            is_available,
+        )
+
+        if not is_available() or not db.vec_available:
+            report["embedding_skipped"] = "dependency_missing"
+        elif "embedding_skipped" not in report:
+            service = EmbeddingService(db, model_name=model_name)
+            try:
+                stats = service.embed_all(kb_name=kb_name)
+            except EmbeddingModelUnavailableError:
+                report["embedding_skipped"] = "dependency_missing"
+                return results
+            if stats["embedded"]:
+                results["embedded"] = stats["embedded"]
+                report["embedded"] += stats["embedded"]
+            if (
+                embedding_report is not None
+                and stats["errors"]
+                and not service.prewarm(log_failure=False)
+            ):
+                report["embedding_skipped"] = "model_unreachable"
+    except (sqlite3.Error, SQLAlchemyError):
+        logger.warning("Embedding storage unavailable after sync", exc_info=True)
+    return results
 
 
 class EmbeddingWorker:
@@ -133,6 +203,7 @@ class EmbeddingWorker:
         self._embedding_svc = None
         #: Entries embedded by the last `drain`, per KB (see `settle_embed_queue_by_kb`).
         self.embedded_by_kb: dict[str, int] = {}
+        self.embedding_skipped: str | None = None
         self._ensure_table()
 
     def _ensure_table(self):
@@ -335,13 +406,16 @@ class EmbeddingWorker:
         offline runs would mark every queued entry failed (#594). The message
         names the model this worker embeds with (the configured one).
         """
+        self.embedding_skipped = None
         svc = self._get_embedding_svc()
         if svc is None:
+            self.embedding_skipped = "dependency_missing"
             return (
                 "The embedding service is unavailable. Check the semantic dependencies "
                 "and vector backend; queued entries remain pending without spending attempts."
             )
         if not svc.prewarm(log_failure=False):
+            self.embedding_skipped = "model_unreachable"
             return (
                 f"Could not load the embedding model {svc.model_name!r}. "
                 "Check the configured model and Hugging Face cache/network access. "
