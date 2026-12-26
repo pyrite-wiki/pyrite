@@ -451,10 +451,10 @@ def test_pagination_preserves_valid_offset_and_limit(cli_world):
 
 @pytest.mark.cli
 def test_search_error_json_is_clean_structured_error(cli_env):
-    """When the index search raises, -f json must emit a clean structured
-    error object (error + error_type) and exit non-zero — never a mix of
-    error line + fallback file-search results. Regression lock for
-    `search-fallback-error-obscured`."""
+    """When the index search raises, -f json must emit a clean error in the
+    standard shape (error, error_code, retryable, suggestion) and exit
+    non-zero — never a mix of error line + fallback file-search results.
+    Regression lock for `search-fallback-error-obscured` and #2928."""
     boom = RuntimeError("simulated index failure")
     with _patch_config("pyrite.cli.search_commands.load_config", cli_env):
         with patch(
@@ -464,10 +464,31 @@ def test_search_error_json_is_clean_structured_error(cli_env):
             result = runner.invoke(app, ["search", "Test", "--format", "json"])
     assert result.exit_code == 1, result.output
     data = json.loads(result.output)
-    assert data["error_type"] == "RuntimeError"
+    assert data["error_code"] == "INTERNAL_ERROR", data
+    assert data["retryable"] is False, data
     assert "simulated index failure" in data["error"]
-    # Must NOT leak fallback file-search results into the JSON payload.
-    assert data["results"] == []
+    assert data["suggestion"]
+    # Must NOT leak the ad-hoc keys or fallback file-search results.
+    for key in ("error_type", "query", "count", "results"):
+        assert key not in data, data
+
+
+@pytest.mark.cli
+def test_search_error_yaml_uses_the_same_error_shape(cli_env):
+    """--format yaml answers an index failure with the same shape, as YAML."""
+    import yaml
+
+    with _patch_config("pyrite.cli.search_commands.load_config", cli_env):
+        with patch(
+            "pyrite.services.search_service.SearchService.search",
+            side_effect=RuntimeError("simulated index failure"),
+        ):
+            result = runner.invoke(app, ["search", "Test", "--format", "yaml"])
+    assert result.exit_code == 1, result.output
+    data = yaml.safe_load(result.output)
+    assert data["error_code"] == "INTERNAL_ERROR", data
+    assert data["retryable"] is False, data
+    assert "error_type" not in data, data
 
 
 @pytest.mark.cli

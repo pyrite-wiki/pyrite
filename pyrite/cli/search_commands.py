@@ -514,20 +514,28 @@ def register_search_command(app: typer.Typer):
                     raise typer.Exit(1)
                 cli_error(str(e), output_format, error_code="VALIDATION_FAILED", retryable=False)
             if output_format != "rich":
-                import json
+                # An index failure on a machine format answers in the standard
+                # error shape (docs/json-contracts.md), as the refusals above
+                # do. YAML goes through the format's own serializer because
+                # cli_error prints JSON under --format yaml.
+                from ..utils.errors import build_error, cli_error
 
-                typer.echo(
-                    json.dumps(
-                        {
-                            "query": query,
-                            "count": 0,
-                            "results": [],
-                            "error": str(e),
-                            "error_type": type(e).__name__,
-                        }
+                suggestion = "Run `pyrite index sync`, or search the files directly with `--files`."
+                if output_format == "yaml":
+                    from ..formats import format_response
+
+                    payload = build_error(
+                        str(e), "INTERNAL_ERROR", suggestion=suggestion, retryable=False
                     )
+                    emit(format_response(payload, output_format)[0], output_format)
+                    raise typer.Exit(1)
+                cli_error(
+                    str(e),
+                    output_format,
+                    error_code="INTERNAL_ERROR",
+                    suggestion=suggestion,
+                    retryable=False,
                 )
-                raise typer.Exit(1)
             console.print(
                 markup_line("[red]Search error ({}):[/red]", type(e).__name__), literal(e)
             )
