@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 #: The longest search query, in characters, that any surface accepts.
 MAX_SEARCH_QUERY_LENGTH = 1000
 
+#: Rank offset for reciprocal rank fusion of keyword and semantic results.
+RRF_K = 60
+
 #: How each surface lists the entries carrying a tag, ``(kb, tag) -> text``:
 #: the listing a tag hint names (#2055). Search does not read tags (#1776).
 TAG_LISTINGS: dict[str, Callable[[str, str], str]] = {
@@ -212,6 +215,11 @@ def _has_explicit_syntax(query: str) -> bool:
     return any(marker in query for marker in _EXPLICIT_SYNTAX_MARKERS)
 
 
+def _quote_special_tokens(text: str) -> str:
+    """Quote whitespace-delimited tokens containing punctuation for FTS5."""
+    return re.sub(r"(\S*[^\w\s]\S*)", r'"\1"', text)
+
+
 def _last_word_start(text: str) -> int:
     """Index where the last whitespace-separated word of `text` begins."""
     i = len(text)
@@ -231,7 +239,7 @@ class SearchMode(StrEnum):
 #: The valid search modes. An unknown mode is refused with a
 #: ``ValidationError`` naming these, never silently answered as keyword
 #: (#917).
-VALID_SEARCH_MODES = ("keyword", "semantic", "hybrid")
+VALID_SEARCH_MODES = tuple(mode.value for mode in SearchMode)
 
 
 def _validate_search_mode(mode: str | SearchMode) -> None:
@@ -498,10 +506,7 @@ class SearchService:
         if _has_explicit_syntax(query):
             return query
 
-        # Quote any token containing FTS5-special characters
-        # Matches tokens with at least one non-alphanumeric, non-space, non-underscore char
-        sanitized = re.sub(r"(\S*[^\w\s]\S*)", r'"\1"', query)
-        return sanitized
+        return _quote_special_tokens(query)
 
     @staticmethod
     def _restrict(
@@ -644,8 +649,7 @@ class SearchService:
         terms = [term for term in terms if not (term.lower() in _STOP_WORDS and not term.isupper())]
         if not terms:
             return None
-        quoted_terms = [re.sub(r"(\S*[^\w\s]\S*)", r'"\1"', term) for term in terms]
-        return " OR ".join(quoted_terms)
+        return " OR ".join(_quote_special_tokens(term) for term in terms)
 
     # =========================================================================
     # Search Operations
@@ -1662,19 +1666,18 @@ class SearchService:
             trace["actual_mode"] = "hybrid"
 
         # Reciprocal Rank Fusion
-        k = 60  # RRF constant
         scores: dict[tuple[str, str], float] = {}
         entries: dict[tuple[str, str], dict[str, Any]] = {}
 
         for rank, result in enumerate(keyword_results):
             key = (result["id"], result["kb_name"])
-            scores[key] = scores.get(key, 0) + 1.0 / (k + rank)
+            scores[key] = scores.get(key, 0) + 1.0 / (RRF_K + rank)
             entries[key] = result
             result["legs"] = ["keyword"]
 
         for rank, result in enumerate(semantic_results):
             key = (result["id"], result["kb_name"])
-            scores[key] = scores.get(key, 0) + 1.0 / (k + rank)
+            scores[key] = scores.get(key, 0) + 1.0 / (RRF_K + rank)
             if key not in entries:
                 entries[key] = result
                 result["legs"] = ["semantic"]
