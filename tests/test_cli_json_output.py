@@ -450,24 +450,30 @@ def test_pagination_preserves_valid_offset_and_limit(cli_world):
 
 
 @pytest.mark.cli
-def test_search_error_json_is_clean_structured_error(cli_env):
-    """When the index search raises, -f json must emit a clean structured
-    error object (error + error_type) and exit non-zero — never a mix of
-    error line + fallback file-search results. Regression lock for
-    `search-fallback-error-obscured`."""
+@pytest.mark.parametrize("output_format", ["json", "yaml"])
+def test_search_error_json_is_clean_structured_error(cli_env, output_format):
+    """When the index search raises, machine formats must emit a clean error
+    in the standard shape (error, error_code, retryable, suggestion) and exit
+    non-zero — never a mix of error line + fallback file-search results.
+    Regression lock for `search-fallback-error-obscured` and #2928."""
+    import yaml
+
     boom = RuntimeError("simulated index failure")
     with _patch_config("pyrite.cli.search_commands.load_config", cli_env):
         with patch(
             "pyrite.services.search_service.SearchService.search",
             side_effect=boom,
         ):
-            result = runner.invoke(app, ["search", "Test", "--format", "json"])
+            result = runner.invoke(app, ["search", "Test", "--format", output_format])
     assert result.exit_code == 1, result.output
-    data = json.loads(result.output)
-    assert data["error_type"] == "RuntimeError"
+    data = json.loads(result.output) if output_format == "json" else yaml.safe_load(result.output)
+    assert data["error_code"] == "INTERNAL_ERROR", data
+    assert data["retryable"] is False, data
     assert "simulated index failure" in data["error"]
-    # Must NOT leak fallback file-search results into the JSON payload.
-    assert data["results"] == []
+    assert data["suggestion"]
+    # Must NOT leak the ad-hoc keys or fallback file-search results.
+    for key in ("error_type", "query", "count", "results"):
+        assert key not in data, data
 
 
 @pytest.mark.cli
