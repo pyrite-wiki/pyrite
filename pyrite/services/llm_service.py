@@ -19,6 +19,8 @@ from ..exceptions import MissingOptionalDependencyError
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_MAX_TOKENS = 1024
+
 
 # ---------------------------------------------------------------------------
 # Lazy SDK imports — return the module or None
@@ -84,7 +86,7 @@ class LLMService:
     ) -> None:
         self._settings = settings
         self._provider = settings.ai_provider or "stub"
-        if self._provider in ("none", ""):
+        if self._provider == "none":
             self._provider = "stub"
         # llm-usage-tracking-and-quotas: optional injected recorder, so
         # MCP/CLI callers that don't wire tracking keep working exactly
@@ -100,17 +102,15 @@ class LLMService:
 
     def _requires_api_key(self) -> bool:
         """Whether the current provider requires an API key."""
-        return self._provider not in ("stub", "none", "", "ollama")
+        return self._provider not in ("stub", "ollama")
 
     def status(self) -> dict[str, Any]:
         """Return a JSON-safe status dict for the /api/ai/status endpoint."""
-        if self._provider in ("stub", "none", ""):
-            configured = False
-        elif self._provider == "ollama":
-            # Ollama doesn't require an API key — just needs provider + model
-            configured = True
-        else:
-            configured = bool(self._settings.ai_api_key)
+        configured = (
+            bool(self._settings.ai_api_key)
+            if self._requires_api_key()
+            else self._provider == "ollama"
+        )
         return {
             "configured": configured,
             "provider": self._provider,
@@ -155,7 +155,7 @@ class LLMService:
         self,
         prompt: str,
         system: str | None = None,
-        max_tokens: int = 1024,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
         cache_system: bool = False,
         kind: str = "chat",
     ) -> str:
@@ -279,62 +279,30 @@ class LLMService:
                 cls._int_or_zero(getattr(usage, "output_tokens", 0)),
             )
 
-    def _record_anthropic_usage(
-        self, response, kind: str = "chat", *, record_when_missing: bool = False
-    ) -> None:
-        """Record token usage via the injected usage_service, if configured.
-        No-op when usage_service is unset (default) -- callers that don't
-        wire tracking keep working exactly as before."""
+    def _record(self, usage: Any, kind: str) -> None:
+        """Count the request even when the provider omits token usage."""
         if self._usage_service is None:
             return
-        usage = getattr(response, "usage", None) if response is not None else None
-        if usage is None and not record_when_missing:
-            return
+        if self._provider == "anthropic":
+            input_tokens = getattr(usage, "input_tokens", 0)
+            output_tokens = getattr(usage, "output_tokens", 0)
+            cache_read = getattr(usage, "cache_read_input_tokens", 0)
+            cache_creation = getattr(usage, "cache_creation_input_tokens", 0)
+        else:
+            input_tokens = getattr(usage, "prompt_tokens", 0)
+            output_tokens = getattr(usage, "completion_tokens", 0)
+            details = getattr(usage, "prompt_tokens_details", None)
+            cache_read = getattr(details, "cached_tokens", 0)
+            cache_creation = 0
         self._usage_service.record_usage(
             user_id=self._user_id,
             provider=self._provider,
             model=self._settings.ai_model,
             kind=kind,
-            input_tokens=self._int_or_zero(getattr(usage, "input_tokens", 0))
-            if usage is not None
-            else 0,
-            output_tokens=self._int_or_zero(getattr(usage, "output_tokens", 0))
-            if usage is not None
-            else 0,
-            cache_read_tokens=self._int_or_zero(getattr(usage, "cache_read_input_tokens", 0))
-            if usage is not None
-            else 0,
-            cache_creation_tokens=self._int_or_zero(
-                getattr(usage, "cache_creation_input_tokens", 0)
-            )
-            if usage is not None
-            else 0,
-        )
-
-    def _record_openai_usage(
-        self, usage: Any, kind: str = "chat", *, record_when_missing: bool = False
-    ) -> None:
-        """Record OpenAI-compatible token usage via the injected usage_service."""
-        if self._usage_service is None:
-            return
-        if usage is None and not record_when_missing:
-            return
-        details = getattr(usage, "prompt_tokens_details", None) if usage is not None else None
-        self._usage_service.record_usage(
-            user_id=self._user_id,
-            provider=self._provider,
-            model=self._settings.ai_model,
-            kind=kind,
-            input_tokens=self._int_or_zero(getattr(usage, "prompt_tokens", 0))
-            if usage is not None
-            else 0,
-            output_tokens=self._int_or_zero(getattr(usage, "completion_tokens", 0))
-            if usage is not None
-            else 0,
-            cache_read_tokens=self._int_or_zero(getattr(details, "cached_tokens", 0))
-            if details is not None
-            else 0,
-            cache_creation_tokens=0,
+            input_tokens=self._int_or_zero(input_tokens),
+            output_tokens=self._int_or_zero(output_tokens),
+            cache_read_tokens=self._int_or_zero(cache_read),
+            cache_creation_tokens=self._int_or_zero(cache_creation),
         )
 
     @staticmethod
@@ -352,6 +320,22 @@ class LLMService:
                     )
         return getattr(stream, "current_message_snapshot", None)
 
+    def _anthropic_kwargs(
+        self,
+        prompt: str,
+        system: str | None,
+        cache_system: bool,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "model": self._settings.ai_model,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if system:
+            kwargs["system"] = self._anthropic_system_arg(system, cache_system)
+        return kwargs
+
     def _anthropic_complete(
         self,
         prompt: str,
@@ -361,16 +345,10 @@ class LLMService:
         kind: str = "chat",
     ) -> str:
         client = self._get_anthropic_client()
-        kwargs: dict[str, Any] = {
-            "model": self._settings.ai_model,
-            "max_tokens": max_tokens,
-            "messages": [{"role": "user", "content": prompt}],
-        }
-        if system:
-            kwargs["system"] = self._anthropic_system_arg(system, cache_system)
+        kwargs = self._anthropic_kwargs(prompt, system, cache_system, max_tokens)
         response = client.messages.create(**kwargs)
         self._log_anthropic_cache_usage(response)
-        self._record_anthropic_usage(response, kind=kind, record_when_missing=True)
+        self._record(getattr(response, "usage", None), kind)
         return response.content[0].text
 
     def _anthropic_stream(
@@ -381,13 +359,7 @@ class LLMService:
         kind: str = "chat",
     ):
         client = self._get_anthropic_client()
-        kwargs: dict[str, Any] = {
-            "model": self._settings.ai_model,
-            "max_tokens": 1024,
-            "messages": [{"role": "user", "content": prompt}],
-        }
-        if system:
-            kwargs["system"] = self._anthropic_system_arg(system, cache_system)
+        kwargs = self._anthropic_kwargs(prompt, system, cache_system)
         with client.messages.stream(**kwargs) as stream:
             completed = False
             yielded = False
@@ -403,7 +375,7 @@ class LLMService:
                     )
                     if final_message is not None:
                         self._log_anthropic_cache_usage(final_message)
-                    self._record_anthropic_usage(final_message, kind=kind, record_when_missing=True)
+                    self._record(getattr(final_message, "usage", None), kind)
 
     def _resolve_base_url(self) -> str | None:
         """Resolve the effective base URL for the current provider."""
@@ -411,7 +383,7 @@ class LLMService:
             return self._settings.ai_api_base
         # Default base URLs for providers that need them
         if self._provider == "ollama":
-            return "http://localhost:11434/v1"
+            return self._PROVIDER_DEFAULT_BASE_URLS["ollama"]
         return None
 
     def test_connection(self) -> dict[str, Any]:
@@ -442,7 +414,7 @@ class LLMService:
                 client = self._get_openai_client()
                 if self._provider == "ollama":
                     # Ollama supports model listing — verify the model exists
-                    base = self._resolve_base_url() or "http://localhost:11434/v1"
+                    base = self._resolve_base_url() or self._PROVIDER_DEFAULT_BASE_URLS["ollama"]
                     # Strip /v1 to get the Ollama API root
                     ollama_root = base.rstrip("/")
                     if ollama_root.endswith("/v1"):
@@ -515,33 +487,31 @@ class LLMService:
             kwargs["base_url"] = base_url
         return mod.OpenAI(**kwargs)
 
+    @staticmethod
+    def _openai_messages(prompt: str, system: str | None) -> list[dict[str, str]]:
+        messages: list[dict[str, str]] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+        return messages
+
     def _openai_complete(
         self, prompt: str, system: str | None, max_tokens: int, kind: str = "chat"
     ) -> str:
         client = self._get_openai_client()
-        messages: list[dict[str, str]] = []
-        if system:
-            messages.append({"role": "system", "content": system})
-        messages.append({"role": "user", "content": prompt})
         response = client.chat.completions.create(
             model=self._settings.ai_model,
-            messages=messages,
+            messages=self._openai_messages(prompt, system),
             max_tokens=max_tokens,
         )
-        self._record_openai_usage(
-            getattr(response, "usage", None), kind=kind, record_when_missing=True
-        )
+        self._record(getattr(response, "usage", None), kind)
         return response.choices[0].message.content or ""
 
     def _openai_stream(self, prompt: str, system: str | None, kind: str = "chat"):
         client = self._get_openai_client()
-        messages: list[dict[str, str]] = []
-        if system:
-            messages.append({"role": "system", "content": system})
-        messages.append({"role": "user", "content": prompt})
         kwargs: dict[str, Any] = {
             "model": self._settings.ai_model,
-            "messages": messages,
+            "messages": self._openai_messages(prompt, system),
             "stream": True,
         }
         if self._usage_service is not None:
@@ -562,7 +532,7 @@ class LLMService:
                 completed = True
             finally:
                 if completed or yielded:
-                    self._record_openai_usage(last_usage, kind=kind, record_when_missing=True)
+                    self._record(last_usage, kind)
 
     def _openai_embed(self, texts: list[str]) -> list[list[float]]:
         client = self._get_openai_client()
