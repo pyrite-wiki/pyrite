@@ -114,6 +114,13 @@ class TestPluginRegistration:
         assert "sw_conventions" in tools
         assert "sw_backlog" in tools
 
+    def test_sw_adrs_status_enum_matches_adr_statuses(self):
+        """The MCP enum is ADR_STATUSES, `rejected` included (#2923)."""
+        tools = SoftwareKBPlugin().get_mcp_tools("read")
+        status = tools["sw_adrs"]["inputSchema"]["properties"]["status"]
+        assert status["enum"] == list(ADR_STATUSES)
+        assert "rejected" in status["enum"]
+
     def test_mcp_write_tools_registered(self):
         registry = PluginRegistry()
         registry.register(SoftwareKBPlugin())
