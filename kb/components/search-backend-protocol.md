@@ -12,7 +12,7 @@ tags:
 - protocol
 ---
 
-The pluggable index-layer abstraction. Defines 31 methods across entry CRUD, full-text search, semantic/vector search, graph traversal, tags, timeline, and folder queries. All index operations go through this protocol so backends can be swapped (SQLite ↔ Postgres).
+The pluggable index-layer abstraction. Covers entry CRUD, full-text search, semantic/vector search, graph traversal, tags, timeline, and folder queries. Callers use the same interface for the SQLite backend, the experimental Postgres backend, and worktree overlays.
 
 ## Key Methods
 
@@ -24,29 +24,31 @@ The pluggable index-layer abstraction. Defines 31 methods across entry CRUD, ful
 
 **Search**
 
-- `search(query, kb_name, ...)` — FTS5 full-text search with optional type/tag filters
-- `search_semantic(query_embedding, kb_name, ...)` — vector KNN search over stored embeddings
+- `search(query, ...)` — full-text search with optional type/tag filters
+- `search_semantic(embedding, ...)` — vector KNN search over stored embeddings
 
 **Graph**
 
-- `get_backlinks(entry_id, kb_name)` — entries linking TO this entry
-- `get_outlinks(entry_id, kb_name)` — entries this entry links TO
-- `get_graph_data(kb_name, ...)` — full graph nodes + edges for visualization
+- `get_backlinks(entry_id, kb_name, ..., readable_kbs=...)` — entries linking TO this entry
+- `get_outlinks(entry_id, kb_name, readable_kbs=...)` — entries this entry links TO
+- `get_graph_data(kb_name=..., readable_kbs=...)` — full graph nodes + edges for visualization
 
 **Aggregation**
 
 - `get_all_tags(kb_name)` — tag aggregation across the KB
-- `get_timeline(kb_name, ...)` — date-ordered event listing
+- `get_timeline(kb_name=..., ...)` — date-ordered event listing
 
 ## Implementors
 
+- `BaseBackend` (`pyrite/storage/backends/base_backend.py`) — abstract base for shared ORM and SQL operations
 - `SQLiteBackend` (`pyrite/storage/backends/sqlite_backend.py`) — default backend using FTS5 + sqlite-vec
-- `PostgresBackend` (`pyrite/storage/backends/postgres_backend.py`) — backend using pg_vector. **Experimental in 0.25.x**: an existing Postgres database may not upgrade between releases ([#718](https://github.com/pyrite-wiki/pyrite/issues/718)); it says so once per process at construction.
+- `PostgresBackend` (`pyrite/storage/backends/postgres_backend.py`) — experimental backend using pgvector. Its `ensure_schema()` runs the Alembic upgrade chain and adds Postgres-specific objects.
+- `OverlaySearchBackend` (`pyrite/storage/backends/overlay_backend.py`) — worktree view over the shared and diff indexes, with writes routed to the diff.
 
 ## Consumers
 
 - `PyriteDB` (`pyrite/storage/database.py`) — delegates all index reads/writes through this protocol
-- Embedding services — call `upsert_entry` to persist generated vectors
+- Embedding services — call `upsert_embedding` to persist generated vectors
 
 ## Related
 
