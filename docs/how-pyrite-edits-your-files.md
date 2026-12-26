@@ -15,6 +15,24 @@ of your files, it changes what it was asked to change and nothing else:
 
 The design behind this is [ADR-0042](../kb/adrs/0042-a-write-changes-what-was-asked-and-nothing-else.md).
 
+## Files Pyrite does not edit
+
+The entry scan skips paths with a dot-prefixed component, files under
+`_templates/`, files named `README.md` (regardless of case), and non-Markdown
+files (files without a `.md` extension). A tool can keep its own files in a
+dot-directory such as `.obsidian/`: they are not indexed as entries, and
+Pyrite leaves them in place when it updates, renames, or deletes an entry.
+Index health can still flag skipped Markdown that declares an entry ID; it
+does not index or repair it.
+
+Under [ADR-0055](../kb/adrs/0055-the-kb-file-format-is-a-versioned-contract-any-tool-can-read-and-write-a.md),
+`.kb/meta/` is the location for metadata records *about* entries, such as
+reviews or work logs. The entry file holds the content; a metadata record
+is never its only copy. The KB owner can commit `.kb/meta/` or add
+`.kb/meta/` to the KB's `.gitignore`. Pyrite works either way, including in
+a fresh clone with no `.kb/` directory. The rest of `.kb/` is reserved and
+preserved.
+
 ## Reading the examples
 
 Each example below is three blocks:
