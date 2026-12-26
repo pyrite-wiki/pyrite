@@ -25,7 +25,9 @@ relationship an entry?", "what formats does Pyrite emit?". Layer 2 under
 
 1. Entries link with `[[id]]`, `[[id#heading]]`, `[[id^block-id]]`, and embed
    with `![[...]]`; the syntax is Obsidian-compatible and cross-KB with a
-   `kb:` prefix. A derived `block` table indexes blocks per entry. **decided**
+   `kb:` prefix. A wikilink or embed in inline or fenced code is an example.
+   The index ignores it and `pyrite rename` leaves it alone.
+   A derived `block` table indexes blocks per entry. **decided**
    [[adr-0012]].
    An ordinary Markdown link to an entry file in the same KB
    (`[text](other.md)`, relative to the linking file, with or without a
