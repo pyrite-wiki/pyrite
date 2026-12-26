@@ -477,9 +477,9 @@ class TestInitCommand:
         )
         assert result.exit_code == 1, result.output
         payload = json.loads(result.output)
-        assert payload["code"] == "UNKNOWN_TEMPLATE"
+        assert payload["error_code"] == "UNKNOWN_TEMPLATE"
         assert payload["retryable"] is False
-        assert "nonexistent" in payload["message"]
+        assert "nonexistent" in payload["error"]
         assert "Available templates:" in payload["suggestion"]
         assert "software" in payload["suggestion"]
 

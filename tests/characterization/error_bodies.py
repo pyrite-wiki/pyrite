@@ -84,6 +84,11 @@ _BUILDERS: dict[str, Any] = {
     "EvaluationFailedError": lambda: exc_module.EvaluationFailedError(
         "characterization-entry", "the model's reply was not JSON"
     ),
+    # Takes the unknown template name and the available templates its
+    # suggestion lists (#2925).
+    "UnknownTemplateError": lambda: exc_module.UnknownTemplateError(
+        "characterization-template", ["software", "zettelkasten"]
+    ),
 }
 
 
