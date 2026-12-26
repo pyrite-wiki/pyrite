@@ -1418,7 +1418,9 @@ class PyriteMCPServer:
         count and `has_more` are over what is returned.
         """
         entry_id = args.get("entry_id")
-        kb_name = args.get("kb_name")
+        kb_name = named_kb(args.get("kb_name"))
+        if kb_name is None:
+            kb_name = self.svc.locate(entry_id, None, readable_kbs=readable_kbs)
         limit = args.get("limit", 100)
         backlinks = self.graph_svc.get_backlinks(
             entry_id, kb_name, limit=limit, offset=args.get("offset", 0), readable_kbs=readable_kbs
