@@ -31,7 +31,6 @@ from .queries import (
     query_sources,
     query_timeline,
 )
-from .utils import parse_meta
 from .validators import validate_investigation_entry
 
 logger = logging.getLogger(__name__)
@@ -1544,7 +1543,3 @@ class JournalismInvestigationPlugin:
             if should_close:
                 db.close()
 
-
-# Backward-compatible aliases for external code that imports private names
-_parse_meta = parse_meta
-_validate_investigation_entry = validate_investigation_entry
