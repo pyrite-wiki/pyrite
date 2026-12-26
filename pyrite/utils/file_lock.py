@@ -130,6 +130,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from ..exceptions import os_reason
+from .no_follow import DIR_FLAGS
 
 try:
     import fcntl
@@ -324,8 +325,6 @@ def check_timeout(timeout: object) -> float:
 # --------------------------------------------------------------------------
 
 _WRITE_BITS = stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH
-_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-
 
 def _stripe_mode(git_dir_mode: int) -> int:
     """Read and write for exactly the classes that can write the git dir."""
@@ -356,7 +355,7 @@ def _open_child_dir(parent_fd: int, parent: Path, name: str, git_dir_mode: int) 
     except OSError as e:
         raise _unsafe(path, f"cannot create it ({os_reason(e)})") from e
     try:
-        fd = os.open(name, _DIR_FLAGS, dir_fd=parent_fd)
+        fd = os.open(name, DIR_FLAGS, dir_fd=parent_fd)
     except OSError as e:
         raise _unsafe(path, f"cannot open it as a directory ({os_reason(e)})") from e
     try:
