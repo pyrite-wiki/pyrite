@@ -4004,6 +4004,107 @@ class PyriteMCPServer:
         with self._acting_bindings(principal, readable_kbs):
             return call()
 
+    def _refuse_unknown_write_arguments(self, name: str, arguments: dict[str, Any]) -> dict | None:
+        unknown = self._unknown_arguments(name, arguments)
+        if not unknown:
+            return None
+        return _refusal(
+            _unknown_arguments_refusal(
+                name,
+                unknown,
+                self._declared_arguments(name) or [],
+                _free_form_map(self.tools[name].get("inputSchema") or {}),
+            )
+        )
+
+    def _with_legacy_kb_refusal_code(
+        self,
+        refusal: dict,
+        name: str,
+        arguments: dict[str, Any],
+        kb_name: str,
+        readable_kbs: set[str] | None,
+    ) -> dict:
+        # Only an unscoped kb_update used to reach its handler for a missing KB (#984).
+        if name == "kb_update" and readable_kbs is None:
+            return _with_old_kb_update_code(refusal)
+        # A missing folder and an unlistable one share KB_UNREADABLE. Only the
+        # former had the schema write's old OPERATION_FAILED code (#2227).
+        if (
+            name == "kb_manage"
+            and arguments.get("action") in _KB_MANAGE_SCHEMA_WRITES
+            and refusal.get("error_code") == KBFolderMissingError.error_code
+            and isinstance(_kb_refused(self.svc, kb_name, readable_kbs), KBFolderMissingError)
+        ):
+            refusal["legacy_error_code"] = "OPERATION_FAILED"
+        return refusal
+
+    def _refuse_kb_arguments(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        named_kbs: list[str],
+        readable_kbs: set[str] | None,
+    ) -> dict | None:
+        # Resolve every KB named by the call, even when its primary KB is readable (#952).
+        for kb_name in named_kbs:
+            refusal = _kb_refusal(self.svc, kb_name, readable_kbs)
+            if refusal is not None:
+                return self._with_legacy_kb_refusal_code(
+                    refusal, name, arguments, kb_name, readable_kbs
+                )
+        return None
+
+    def _refuse_tool_scope(
+        self,
+        name: str,
+        named_kbs: list[str],
+        *,
+        takes_readable: bool,
+        is_write: bool,
+        writable_kbs: set[str] | None,
+    ) -> dict | None:
+        # A scoped caller needs an explicit KB or a handler that filters by the
+        # readable set. This refusal takes precedence over the write check (#201).
+        if not named_kbs and not takes_readable and name not in NON_KB_CONTENT_TOOLS:
+            return _error(
+                "NOT_FOUND",
+                f"Tool '{name}' is not available",
+                suggestion="Name a knowledge base you can read, or use kb_search",
+            )
+
+        if not is_write:
+            return None
+        writable = writable_kbs or set()
+        if not named_kbs:
+            return _error(
+                "FORBIDDEN",
+                f"Tool '{name}' writes to a knowledge base; name one you can write",
+            )
+        for kb_name in named_kbs:
+            if kb_name not in writable:
+                return _error(
+                    "FORBIDDEN",
+                    f"Insufficient permissions on KB '{kb_name}': requires 'write' tier",
+                )
+        return None
+
+    def _refuse_read_only_write(self, name: str, arguments: dict[str, Any]) -> dict | None:
+        # A read-only KB accepts neither a direct write nor a change set. A
+        # link writes its source and only references target_kb (ADR-0044).
+        if _writes_no_kb_file(name, arguments):
+            return None
+        written = {k: v for k, v in arguments.items() if k != "target_kb"}
+        for kb_name in _kbs_named_in(written):
+            # Already through the one resolver above, so the name is a
+            # KB's full name; KBService.require_kb also finds a KB
+            # registered after this config was loaded (#952).
+            try:
+                self.svc.require_kb(kb_name).refuse_writes()
+            except PyriteError as e:
+                return _refusal(e)
+        return None
+
     def _dispatch_tool_admitted(
         self,
         name: str,
@@ -4016,23 +4117,13 @@ class PyriteMCPServer:
         """`_dispatch_tool_checked` past the seam: the checks and the handler
         of a registered tool, for a client within its limit, under the call's
         acting bindings."""
-        # A write tool's argument key it does not declare is refused HERE,
-        # before any lookup, default KB or check that reads the arguments, and
-        # before the handler (#1758): the caller asked for something the tool
-        # would drop. Keyed off the registered tier, as the write checks below
-        # are. A read tool's unknown keys were taken out and are reported by
-        # `_dispatch_tool`.
-        if self._tool_tiers.get(name, "read") != "read":
-            unknown = self._unknown_arguments(name, arguments)
-            if unknown:
-                return _refusal(
-                    _unknown_arguments_refusal(
-                        name,
-                        unknown,
-                        self._declared_arguments(name) or [],
-                        _free_form_map(self.tools[name].get("inputSchema") or {}),
-                    )
-                )
+        is_write = self._tool_tiers.get(name, "read") != "read"
+        # Reject unknown write keys before any lookup or default. Read tools
+        # already reported their ignored arguments in _dispatch_tool (#1758).
+        if is_write:
+            refusal = self._refuse_unknown_write_arguments(name, arguments)
+            if refusal is not None:
+                return refusal
 
         # Declared booleans are normalised once, here, before any check
         # below reads the arguments and before the handler runs (#1744):
@@ -4052,20 +4143,9 @@ class PyriteMCPServer:
         if malformed is not None:
             return _refusal(ValidationError(malformed))
 
-        # A tool that takes an entry id declares `locates_entry` (#1310). The
-        # KB its handler works in is `kb_name`, so with `kb_name` not named
-        # the id is resolved to the KB that holds it HERE, before `named_kbs`
-        # is computed: the found KB is then a named KB like any other, and
-        # every check below (read, write, landing) runs on it by
-        # construction. Keyed on `kb_name` alone, never on `named_kbs`: a KB
-        # named under another argument does not choose the handler's KB, so
-        # it must not skip the lookup either. With `kb_name` named, the checks
-        # run first (a caller who may not write there is told so, not "not
-        # found") and the id is verified in that KB just before the handler.
-        #
-        # No handler is called with an id the dispatcher has not resolved: a
-        # call with no ids or a malformed list element is refused here,
-        # before any check, whatever KB it names.
+        # Resolve an omitted kb_name from the entry IDs before checking the
+        # resulting KB. With an explicit KB, check access first and verify the
+        # IDs just before invoking the handler (#1310). Validate ID shape in both.
         spec = self.tools[name].get("locates_entry")
         if spec:
             try:
@@ -4080,18 +4160,9 @@ class PyriteMCPServer:
             except PyriteError as e:
                 return _refusal(e)
 
-        # A plugin tool above the read tier works in `kb_name`, and only there.
-        # Its KB is settled HERE, before any check: with
-        # `kb_name` not named, the tool's declared `default_kb` names it, and
-        # the KB it names is then a named KB like any other, so the read,
-        # write, read-only and landing checks below all run on the KB the
-        # handler writes. A KB named under another argument (`kb`,
-        # `source_kb`, ...) is checked but never chooses the handler's KB; a
-        # call left with no `kb_name` is refused below, after the checks, so a
-        # caller who may not write anywhere is told that first.
-        works_in_kb_name = (
-            name not in CORE_TOOL_NAMES and self._tool_tiers.get(name, "read") != "read"
-        )
+        # A plugin write operates in kb_name. A KB supplied under another
+        # argument is checked too, but never chooses the handler's KB.
+        works_in_kb_name = is_write and name not in CORE_TOOL_NAMES
         if works_in_kb_name and named_kb(arguments.get("kb_name")) is None:
             default = self.tools[name].get(DEFAULT_KB)
             chosen = default(arguments, readable_kbs) if default is not None else None
@@ -4102,85 +4173,22 @@ class PyriteMCPServer:
             if named_kb(chosen) is not None and (readable_kbs is None or chosen in readable_kbs):
                 arguments = {**arguments, "kb_name": chosen}
 
-        # Every KB the call names goes through the one resolver (#952),
-        # for every caller: an unknown name, a KB outside a scoped caller's
-        # readable set and a shortname are refused before the handler runs,
-        # and for EVERY name -- naming a readable KB alongside a private one
-        # must buy nothing.
         named_kbs = _kbs_named_in(arguments)
-        for kb_name in named_kbs:
-            # Through `_kb_refusal`, the chokepoint every check here passes
-            # (tests/test_plugin_mcp_tools_locate_ids.py records the KBs it is
-            # asked about; tests/test_mcp_internal_error_shows_no_exception_text.py
-            # faults it): no call site goes round it.
-            refusal = _kb_refusal(self.svc, kb_name, readable_kbs)
-            if refusal is not None:
-                # The one refusal, with the code the old algorithm gave this
-                # caller: an unscoped kb_update reached its handler, which
-                # answered a missing KB with UPDATE_FAILED (retryable: true)
-                # before #761 typed it; a scoped caller was refused here, with
-                # NOT_FOUND, as every other tool still is. kb_delete answered
-                # NOT_FOUND here for every caller (#984), so its legacy code is
-                # the resolver's, not the handler's DELETE_FAILED.
-                if name == "kb_update" and readable_kbs is None:
-                    refusal["legacy_error_code"] = "UPDATE_FAILED"
-                # kb_manage's schema writes answered a gone folder KB_NOT_FOUND
-                # in 0.27.0, which promised (#2227) that a caller who used to
-                # see OPERATION_FAILED keeps it in legacy_error_code until 0.28.
-                # The resolver now answers first (#2403); the promise stands.
-                # Only a gone folder, not an unlistable one (both are
-                # KB_UNREADABLE in the envelope), so the class is read from the
-                # resolver, on this refusal path only.
-                if (
-                    name == "kb_manage"
-                    and arguments.get("action") in _KB_MANAGE_SCHEMA_WRITES
-                    and refusal.get("error_code") == KBFolderMissingError.error_code
-                    and isinstance(
-                        _kb_refused(self.svc, kb_name, readable_kbs), KBFolderMissingError
-                    )
-                ):
-                    refusal["legacy_error_code"] = "OPERATION_FAILED"
-                return refusal
+        refusal = self._refuse_kb_arguments(name, arguments, named_kbs, readable_kbs)
+        if refusal is not None:
+            return refusal
 
         takes_readable = readable_kbs is not None and self._handler_takes_readable_kbs(name)
-
-        # Fail closed. A scoped caller reaching a tool that names no KB, does
-        # not filter, and is not declared content-free would be served across
-        # every KB in the index -- which is exactly the leak this work closes.
-        # Today this is the journalism-investigation plugin's two cross-KB
-        # tools, whose handlers live outside this file's footprint; refusing
-        # is the honest answer until they take a readable set (#201: the
-        # alternative, letting them through, is the bug).
-        if (
-            readable_kbs is not None
-            and not named_kbs
-            and not takes_readable
-            and name not in NON_KB_CONTENT_TOOLS
-        ):
-            return _error(
-                "NOT_FOUND",
-                f"Tool '{name}' is not available",
-                suggestion="Name a knowledge base you can read, or use kb_search",
+        if readable_kbs is not None:
+            refusal = self._refuse_tool_scope(
+                name,
+                named_kbs,
+                takes_readable=takes_readable,
+                is_write=is_write,
+                writable_kbs=writable_kbs,
             )
-
-        # Per-KB write check: the REST `requires_kb_tier("write")` rule, over
-        # the set resolved from the same helper. Keyed off the tool's
-        # registered tier, so every write tool -- core or plugin -- is covered
-        # by construction rather than by enumeration. After the fail-closed
-        # read check above, so a scoped call naming no KB keeps that refusal.
-        if readable_kbs is not None and self._tool_tiers.get(name, "read") != "read":
-            writable = writable_kbs or set()
-            if not named_kbs:
-                return _error(
-                    "FORBIDDEN",
-                    f"Tool '{name}' writes to a knowledge base; name one you can write",
-                )
-            for kb_name in named_kbs:
-                if kb_name not in writable:
-                    return _error(
-                        "FORBIDDEN",
-                        f"Insufficient permissions on KB '{kb_name}': requires 'write' tier",
-                    )
+            if refusal is not None:
+                return refusal
 
         # The handler's KB was settled above or there is none: refused, never
         # left to the handler to choose one no check ran on.
@@ -4189,36 +4197,15 @@ class PyriteMCPServer:
                 ValidationError(f"Tool '{name}' writes to one knowledge base: name it in kb_name")
             )
 
-        # A KB the operator marked read-only takes no write, from any caller:
-        # roles say nothing about the flag, and a plugin tool writing its own
-        # tables never meets KBService's refusal. This covers every tool
-        # above the read tier -- write and admin, core and plugin -- and
-        # every KB a call names, except the admin actions declared in
-        # `_READ_ONLY_KB_SAFE` (indexing and reading a read-only KB). A
-        # `target_kb` is only referenced (a link is stored on its source), so
-        # linking to a read-only KB stays possible. Before the landing rule:
-        # a read-only KB takes no write in any place, a change set included
-        # (ADR-0044). Fails closed: a KB the check cannot look up is refused.
-        if self._tool_tiers.get(name, "read") != "read" and not _writes_no_kb_file(name, arguments):
-            written = {k: v for k, v in arguments.items() if k != "target_kb"}
-            for kb_name in _kbs_named_in(written):
-                # Already through the one resolver above, so the name is a
-                # KB's full name; KBService.require_kb also finds a KB
-                # registered after this config was loaded (#952).
-                try:
-                    self.svc.require_kb(kb_name).refuse_writes()
-                except PyriteError as e:
-                    return _refusal(e)
-
-        # Where the write lands: asked of the one rule, for every write tool --
-        # core or plugin -- by its registered tier. A change-set landing is
-        # bound for this call only (`binding`, below): the handler's
-        # `self.svc`/`self.db`/`self.config` and the plugin context read it.
         target = None
-        if self._tool_tiers.get(name, "read") != "read" and named_kbs:
-            target, refusal = self._landing_target(name, named_kbs, principal)
+        if is_write:
+            refusal = self._refuse_read_only_write(name, arguments)
             if refusal is not None:
                 return refusal
+            if named_kbs:
+                target, refusal = self._landing_target(name, named_kbs, principal)
+                if refusal is not None:
+                    return refusal
 
         # ADR-0034 rule 2: a truncated body is never valid input to a write.
         # kb_create, kb_update and kb_bulk_create get it from KBService's
