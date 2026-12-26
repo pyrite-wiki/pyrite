@@ -2,73 +2,36 @@
 Tests for starred/pinned entries feature (backlog item #9).
 """
 
-import tempfile
-from pathlib import Path
-
 import pytest
 
-fastapi = pytest.importorskip("fastapi", reason="fastapi not installed")
-from fastapi.testclient import TestClient
-
-from pyrite.config import KBConfig, KBType, PyriteConfig, Settings
+from pyrite.config import KBConfig, KBType
+from tests._world import build_world
 from pyrite.models import EventEntry
-from pyrite.server.api import create_app, get_config, get_db, get_index_mgr
-from pyrite.storage.database import PyriteDB
-from pyrite.storage.index import IndexManager
 from pyrite.storage.repository import KBRepository
 
 
 @pytest.fixture
-def starred_env():
+def starred_env(tmp_path):
     """Create test environment for starred entries tests."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmpdir = Path(tmpdir)
-        db_path = tmpdir / "index.db"
-
-        events_path = tmpdir / "events"
-        events_path.mkdir()
-
-        events_kb = KBConfig(
-            name="test-events",
-            path=events_path,
-            kb_type=KBType.EVENTS,
+    pytest.importorskip("fastapi", reason="fastapi not installed")
+    events_kb = KBConfig(name="test-events", path=tmp_path / "events", kb_type=KBType.EVENTS)
+    world = build_world(tmp_path / "world", kbs=[events_kb], rest=True)
+    events_repo = KBRepository(world.config.get_kb("test-events"))
+    for i in range(3):
+        event = EventEntry.create(
+            date=f"2025-01-{10 + i:02d}",
+            title=f"Test Event {i}",
+            body=f"Body for event {i}.",
+            importance=5,
         )
+        event.tags = ["test"]
+        events_repo.save(event)
 
-        config = PyriteConfig(
-            knowledge_bases=[events_kb],
-            settings=Settings(index_path=db_path),
-        )
-
-        # Create sample entries
-        events_repo = KBRepository(events_kb)
-        for i in range(3):
-            event = EventEntry.create(
-                date=f"2025-01-{10 + i:02d}",
-                title=f"Test Event {i}",
-                body=f"Body for event {i}.",
-                importance=5,
-            )
-            event.tags = ["test"]
-            events_repo.save(event)
-
-        db = PyriteDB(db_path)
-        index_mgr = IndexManager(db, config)
-        index_mgr.index_all()
-
-        app = create_app(config)
-        app.dependency_overrides[get_config] = lambda: config
-        app.dependency_overrides[get_db] = lambda: db
-        app.dependency_overrides[get_index_mgr] = lambda: index_mgr
-
-        client = TestClient(app)
-
-        yield {
-            "client": client,
-            "config": config,
-            "db": db,
-        }
-
-        db.close()
+    world.index("test-events")
+    try:
+        yield {"client": world.client, "config": world.config, "db": world.db}
+    finally:
+        world.close()
 
 
 class TestStarEntry:
