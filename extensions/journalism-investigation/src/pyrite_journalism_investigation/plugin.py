@@ -1542,4 +1542,3 @@ class JournalismInvestigationPlugin:
         finally:
             if should_close:
                 db.close()
-
