@@ -654,6 +654,24 @@ class RemoteNotAllowedError(ValidationError):
     error_code = "REMOTE_NOT_ALLOWED"
 
 
+class UnknownTemplateError(ValidationError):
+    """``pyrite init --template`` named a template that does not exist.
+
+    Carries ``error_code`` ``UNKNOWN_TEMPLATE`` and a ``suggestion`` listing
+    the available templates, so the CLI answers the same code in text and
+    JSON output. Never retryable.
+    """
+
+    error_code = "UNKNOWN_TEMPLATE"
+    retryable = False
+
+    def __init__(self, template: str, available: list[str]):
+        super().__init__(
+            f"Unknown template '{template}'.",
+            suggestion=f"Available templates: {', '.join(available)}",
+        )
+
+
 class RegistrationIncompleteError(PyriteError):
     """A subscribe or fork was refused or failed, and undoing what it had
     created did not finish: ``left_behind`` names what remains by repository,

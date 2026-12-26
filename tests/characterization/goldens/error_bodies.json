@@ -1393,6 +1393,33 @@
       "status": 422
     }
   },
+  "UnknownTemplateError": {
+    "cli": {
+      "error": "Unknown template 'characterization-template'.",
+      "error_code": "UNKNOWN_TEMPLATE",
+      "outcome": "error",
+      "retryable": false,
+      "suggestion": "Available templates: software, zettelkasten"
+    },
+    "mcp": {
+      "error": "Unknown template 'characterization-template'.",
+      "error_code": "UNKNOWN_TEMPLATE",
+      "legacy_error_code": "VALIDATION_FAILED",
+      "retryable": false,
+      "suggestion": "Available templates: software, zettelkasten"
+    },
+    "rest": {
+      "body": {
+        "detail": {
+          "code": "UNKNOWN_TEMPLATE",
+          "hint": "Available templates: software, zettelkasten",
+          "message": "Unknown template 'characterization-template'.",
+          "retryable": false
+        }
+      },
+      "status": 422
+    }
+  },
   "UnsafeDestinationError": {
     "cli": {
       "error": "characterization message for UnsafeDestinationError",

@@ -828,13 +828,13 @@ def init_kb(
         preset = resolve_template(template)
         kb_type = plugin_kb_type_for_template(template)
         if preset is None:
-            available = ", ".join(available_templates())
-            console.print(
-                markup_line(
-                    "[red]Error:[/red] Unknown template '{}'. Available: {}", template, available
-                )
+            from ..exceptions import UnknownTemplateError
+            from ..utils.errors import cli_error_from
+
+            cli_error_from(
+                UnknownTemplateError(template, available_templates()),
+                output_format,
             )
-            raise typer.Exit(1)
 
     # Create directory structure
     path.mkdir(parents=True, exist_ok=True)
