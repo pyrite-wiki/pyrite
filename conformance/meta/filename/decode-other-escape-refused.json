@@ -1,0 +1,9 @@
+{
+  "description": "Any % sequence other than %25 and %2F makes a name that is not a ledger name.",
+  "input": {
+    "name": "a%41.jsonl"
+  },
+  "expected": {
+    "refuse": "not_a_ledger_name"
+  }
+}

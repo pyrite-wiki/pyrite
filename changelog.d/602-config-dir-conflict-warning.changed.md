@@ -1,0 +1,1 @@
+- **Setting both `PYRITE_DATA_DIR` and `PYRITE_CONFIG_DIR` to different directories now prints a one-line warning on stderr once per process (#602).** `PYRITE_DATA_DIR` still wins for `config.yaml`, and the warning names the resolved directory read and states that `PYRITE_CONFIG_DIR` was ignored; stdout and JSON output are unchanged.

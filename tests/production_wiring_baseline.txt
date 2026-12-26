@@ -113,7 +113,6 @@ load_config 1 tests/test_reserved_kb_names.py
 load_config 3 tests/test_save_config_never_drops_unnamed_kbs.py
 load_config 1 tests/test_schema_validate_changed_scope.py
 load_config 1 tests/test_schema_validate_db_only_kb.py
-load_config 6 tests/test_search_contract.py
 load_config 2 tests/test_search_filters_across_modes.py
 load_config 2 tests/test_search_verdict_on_every_surface.py
 load_config 1 tests/test_shipped_schemas_accept_workflows.py

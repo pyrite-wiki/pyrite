@@ -556,7 +556,7 @@ def index_stats(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
 ):
     """Show index statistics."""
@@ -740,7 +740,7 @@ def index_health(
         "json",
         "--format",
         callback=validate_output_format,
-        help="Output format: json, rich, markdown, csv, yaml",
+        help="Output format: json, rich, markdown, csv, csv-safe, yaml",
     ),
     kb_name: str = typer.Option(
         None, "--kb", "-k", help="Only check this KB (default: every configured KB)"
@@ -756,6 +756,11 @@ def index_health(
     Exits 1 when the status is `unhealthy`, so a script, CI step or agent can
     gate on this command. `--no-fail` restores the old always-0 behaviour for
     callers that only want to read the report.
+
+    A KB that declares `meta_fields` also gets `checks.kb_meta`: the lists in
+    effect per type and what is wrong under `.kb/meta/` (stale, orphaned or
+    duplicate records, names that are not ledgers, ids that share one by
+    case, an unknown `meta_format_version`). Those rows never change the status.
     """
     from ..storage import IndexManager
 
@@ -823,6 +828,7 @@ def index_health(
             "type_name_drift_has_more": health.get("type_name_drift_has_more", False),
             "schema_errors": health.get("schema_errors", []),
             "unmodellable_frontmatter": unmodellable_frontmatter,
+            "undetermined_ids": health.get("undetermined_ids", []),
             "double_spellings": double_spellings,
             "checks": health,
         },
@@ -1163,6 +1169,18 @@ def _report_health(
             )
         if len(unreadable_folders) > 10:
             console.print(markup_line("  ... and {} more", len(unreadable_folders) - 10))
+    undetermined_ids = health.get("undetermined_ids", [])
+    if undetermined_ids:
+        console.print(
+            markup_line(
+                "[yellow]⚠ {} file(s) whose id: is a list or a mapping (no entry has such an id):[/yellow]",
+                len(undetermined_ids),
+            )
+        )
+        for item in undetermined_ids[:10]:
+            console.print(markup_line("  {}: {}", item["kb"], item["fix"]), markup=False)
+        if len(undetermined_ids) > 10:
+            console.print(markup_line("  ... and {} more", len(undetermined_ids) - 10))
     unreadable_files = health.get("unreadable_files", [])
     if unreadable_files:
         console.print(markup_line("[red]Unreadable files ({}):[/red]", len(unreadable_files)))

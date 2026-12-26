@@ -245,7 +245,7 @@ class TestPerformance:
         graph_svc = GraphService(db)
 
         start = time.perf_counter()
-        graph = graph_svc.get_graph(kb_name="perf-test", limit=1500)
+        graph = graph_svc.get_graph(kb_name="perf-test", limit=1500, readable_kbs=None)
         elapsed = time.perf_counter() - start
 
         assert elapsed < 5, f"get_graph() took {elapsed:.2f}s (limit: 5s)"
@@ -283,7 +283,7 @@ class TestPerformance:
         qa_svc = QAService(config, db)
 
         start = time.perf_counter()
-        result = qa_svc.validate_kb("perf-test")
+        result = qa_svc.validate_kb("perf-test", readable_kbs=None)
         elapsed = time.perf_counter() - start
 
         assert elapsed < 10, f"validate_kb() took {elapsed:.2f}s (limit: 10s)"

@@ -463,6 +463,17 @@ class Entry(ABC):
     # the service for every type and need not be listed.
     managed_fields: ClassVar[frozenset[str]] = frozenset()
 
+    # Where a key lives, not who may write it (ADR-0055 3a.11): the keys this
+    # type's automation writes that a KB's `meta_fields: defaults` takes as
+    # meta records under `.kb/meta/` (#2569). A menu, not a behaviour: they
+    # move, hide or write nothing until the KB author opts in. Every type:
+    # the timestamps and two of the writer names of 3a.1 (`reviews`,
+    # `qa_assessments`); a task adds its own (`TaskEntry`). A plugin type
+    # declares its own here or through `get_meta_field_defaults()`.
+    meta_field_defaults: ClassVar[frozenset[str]] = frozenset(
+        {"created_at", "updated_at", "reviews", "qa_assessments"}
+    )
+
     @property
     @abstractmethod
     def entry_type(self) -> str:

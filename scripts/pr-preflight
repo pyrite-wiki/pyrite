@@ -28,6 +28,9 @@ with ``origin/dev`` (committed, staged, unstaged and untracked):
              guards, ratchet tables, goldens, and source-reading structural
              contracts. Runs on backend/test/tooling branches (`--no-run` prints
              the command instead); skipped on docs-only branches.
+  affected   the tests the coverage map says the branch reaches
+             (``scripts/test-affected --run --map-only``, #2695); skipped when
+             there is no map to ask. ``--no-run`` prints the command.
   py311      a narrow static check that the floor, Python 3.11, still holds:
              stdlib keyword arguments added after 3.11 (``shutil.rmtree(
              onexc=)``) and PEP 695 syntax (``type X = ...``, ``def f[T]``,
@@ -422,6 +425,33 @@ def check_pins(paths: list[str], run: bool = True, cwd: Path | None = None) -> l
     return [Result("pins", "fail", tail, PINS_CMD)]
 
 
+# ------------------------------------------------------------------------- affected
+
+AFFECTED_CMD = "scripts/test-affected --run --map-only"
+
+
+def check_affected(
+    base: str, paths: list[str], run: bool = True, cwd: Path | None = None
+) -> list[Result]:
+    """The tests that run the changed code; its own line says what is left to CI."""
+    cwd = cwd or ROOT
+    if not _needs_pins(paths):
+        return [Result("affected", "skip", "no backend, test, or tooling path changed")]
+    if not run:
+        return [Result("affected", "todo", "run: " + AFFECTED_CMD)]
+    cmd = [sys.executable, *AFFECTED_CMD.split(), "--base", base]
+    # Not a push: the hook's variables would add the pins that check_pins runs.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PRE_COMMIT_")}
+    proc = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+    said = [x.removeprefix("test-affected: ") for x in proc.stderr.splitlines()]
+    said = [x for x in said if "map" in x or x.startswith("widen")]
+    if proc.returncode == 0:
+        nothing = not proc.stdout.strip()
+        return [Result("affected", "skip" if nothing else "pass", "; ".join(said) or "passed")]
+    tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-15:])
+    return [Result("affected", "fail", tail, AFFECTED_CMD)]
+
+
 # --------------------------------------------------------------------------- py311
 
 
@@ -543,6 +573,7 @@ def run_all(base: str, run_slow: bool = True, body: str = "") -> list[Result]:
     results += check_changelog(paths, body)
     results += check_goldens(paths, run=run_slow)
     results += check_pins(paths, run=run_slow)
+    results += check_affected(base, paths, run=run_slow)
     results += check_py311(files)
     return results
 

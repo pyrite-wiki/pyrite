@@ -1,0 +1,9 @@
+{
+  "description": "Non-ASCII characters are kept as they are (UTF-8 in the file name).",
+  "input": {
+    "id": "café/übersicht"
+  },
+  "expected": {
+    "name": "café%2Fübersicht.jsonl"
+  }
+}

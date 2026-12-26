@@ -92,9 +92,8 @@ Paths: `pyrite/services/access_policy.py`, `pyrite/server/authz.py`,
 
 ## Known gaps
 
-- [[adr-0037]] themes 3b to 5 have not landed; `Principal.local()` has no
-  caller; four actions are named and refused until decided; the CLI is
-  unscoped by assumption ([[adr-audit-2026-10]]).
+- [[adr-0037]] themes 3b to 5 have not landed; four actions are named and
+  refused until decided; the CLI is unscoped by assumption ([[adr-audit-2026-10]]).
 - [[adr-0004]]'s author check is inert: hooks are called with an empty user.
   ADR-0043 decision 7 addresses it (accepted; not yet in code).
 - [[adr-0024]] says every KB is readable by every authenticated user and has

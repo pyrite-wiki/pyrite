@@ -123,9 +123,6 @@ class World:
         async def _run():
             async with create_connected_server_and_client_session(sdk) as session:
                 result = await session.call_tool(tool, arguments or {})
-                if result.isError:
-                    # The SDK's own refusal (input-schema validation): not JSON.
-                    return {"sdk_error": result.content[0].text}
                 return json.loads(result.content[0].text)
 
         return asyncio.run(_run())
@@ -500,7 +497,9 @@ class TestOrientWithNoNameIsTheFirstCall:
         assert one_kb.dispatch("kb_orient", {"detail": "bogus"})["error_code"] == (
             "VALIDATION_FAILED"
         )
-        assert "sdk_error" in one_kb.mcp("kb_orient", {"detail": "bogus"})
+        refusal = one_kb.mcp("kb_orient", {"detail": "bogus"})
+        assert refusal["error_code"] == "VALIDATION_FAILED"
+        assert refusal["errors"][0]["field"] == "detail"
 
     def test_two_callers_on_one_server_instance_get_their_own_answers(self, scoped):
         """The readable set is per call; were it state on the shared, per-tier
@@ -573,17 +572,17 @@ class TestDetail:
 
     @pytest.mark.parametrize("bad", ["bogus", "", "BRIEF", 1, ["brief"]])
     def test_an_invalid_detail_is_a_validation_error_over_mcp(self, sw, bad):
-        """Two layers, both refusing. A real session is stopped by the SDK's
-        input-schema validation (the `enum`), in the SDK's own shape, as for
-        every enum argument of every tool. Behind it the service refuses in
-        the error contract, which is what the CLI and REST reach."""
+        """The session checks the input schema before the service runs.
+        Both layers report the same validation code."""
         out = sw.dispatch("kb_orient", {"kb_name": "sw", "detail": bad})
         assert out.get("error_code") == "VALIDATION_FAILED", out
         assert "brief" in out["error"] and "full" in out["error"]
         assert out["retryable"] is False
 
         session = sw.mcp("kb_orient", {"kb_name": "sw", "detail": bad})
-        assert "sdk_error" in session, session
+        assert session["error_code"] == "VALIDATION_FAILED", session
+        assert session["errors"][0]["field"] == "detail"
+        assert session["retryable"] is False
         assert "schema" not in session
 
     def test_an_invalid_detail_is_a_validation_error_on_the_cli(self, sw, monkeypatch):

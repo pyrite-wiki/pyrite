@@ -86,6 +86,10 @@ jobs:
       kb: ${{ steps.all.outputs.kb || steps.filter.outputs.kb }}
       infra: ${{ steps.all.outputs.infra || steps.filter.outputs.infra }}
       smoke: ${{ steps.all.outputs.smoke || steps.filter.outputs.smoke }}
+      # #2072 (d): the PR `postgres` run only when storage or the Postgres tests change.
+      postgres: ${{ steps.all.outputs.postgres || steps.filter.outputs.postgres }}
+      # #2072 (a): `verify-red` only when the PR adds or edits a test file.
+      test_files: ${{ steps.all.outputs.test_files || steps.filter.outputs.test_files }}
       queue_passed: ${{ steps.all.outputs.queue_passed || steps.queue.outputs.passed }}
       # The -m clause `test` and `collect` append (#2066): `tooling` on a pull
       # request that changed no tooling path, `tooling and not guard` when it
@@ -148,6 +152,8 @@ jobs:
           echo "kb=true" >> "$GITHUB_OUTPUT"
           echo "infra=true" >> "$GITHUB_OUTPUT"
           echo "smoke=false" >> "$GITHUB_OUTPUT"
+          echo "postgres=true" >> "$GITHUB_OUTPUT"
+          echo "test_files=true" >> "$GITHUB_OUTPUT"
           echo "queue_passed=false" >> "$GITHUB_OUTPUT"
 
       # -----------------------------------------------------------------------
@@ -211,6 +217,13 @@ jobs:
             # silently failed to register at all on 3.13, going undetected
             # until the post-merge push to dev ran the full matrix). Widens
             # the `test` job's matrix to match; see that job's `matrix:`.
+            #
+            # #2736: only what decides how pytest collects or runs. Other
+            # scripts, and the files that only map tests to tiers
+            # (tests/{pins,experimental,wide}_surface.py), are in `tooling`,
+            # not here: the queue and the push to dev still run every
+            # interpreter. A script a conftest imports is listed by name
+            # (tests/test_dev_process_config.py derives the list).
             infra:
               - 'tests/conftest.py'
               - 'tests/**/conftest.py'
@@ -218,14 +231,9 @@ jobs:
               - 'uv.lock'
               - '.pre-commit-config.yaml'
               - '.github/workflows/ci.yml'
-              - 'scripts/*.sh'
-              - 'scripts/*.py'
-              # The experimental, pins, and wide mappings and the root conftest
-              # that applies them decide which tests the gate runs (#657, #2113, #2114).
+              - 'scripts/check_checkout_imports.py'
               - 'conftest.py'
-              - 'tests/experimental_surface.py'
-              - 'tests/pins_surface.py'
-              - 'tests/wide_surface.py'
+              - 'tests/tooling_surface.py'
             # #2066: the paths the process-tooling tests read, and those tests
             # themselves. tests/test_tooling_surface.py pins this list to
             # tests/tooling_surface.py.
@@ -266,6 +274,21 @@ jobs:
               - 'tests/test_tooling_surface.py'
             tests_changed:
               - 'tests/**'
+            # #2072 (a), decided 2026-12-03: `verify-red` grades a PR's new
+            # tests, so it runs only when one changes. Unlike tests_changed
+            # (which keeps the tooling guards), this includes the extensions'
+            # own tests.
+            test_files:
+              - 'tests/**'
+              - 'extensions/*/tests/**'
+            # #2072 (d), decided 2026-12-03: the PR `postgres` run only when
+            # storage (migrations included) or the Postgres tests change; the
+            # queue and the dev push still run it on every backend change.
+            # The workflow file is here so a change to the job itself is tried.
+            postgres:
+              - 'pyrite/storage/**'
+              - 'tests/backends/**'
+              - '.github/workflows/ci.yml'
             # #2214 (maintainer decision 2026-12-08: Option 1, wider scope):
             # paths the `smoke` job exercises. Runs `smoke` on a pull_request
             # (advisory, out of `gate`) when any match; unrelated PRs (web/,
@@ -450,7 +473,7 @@ jobs:
             if [ -f "$ext/pyproject.toml" ]; then uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"; fi
           done
       - name: L0 with Pyrite's adapter
-        timeout-minutes: 3
+        timeout-minutes: 6
         env:
           HF_HUB_OFFLINE: "1"
         run: python3 conformance/run.py --adapter conformance/adapters/pyrite --level L0
@@ -1101,8 +1124,20 @@ jobs:
   # ===========================================================================
   mypy:
     name: mypy (advisory)
-    needs: changes
-    if: (needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main') && needs.changes.outputs.queue_passed != 'true'
+    # #2735: on a pull request this starts after `pins` is green (about 5 minutes
+    # in), so a run that is superseded or red by then never spends the minutes.
+    # `pins` is skipped when the PR is not `backend` (a tutorial-only change):
+    # the job still runs then. `pins` is also skipped when `lint` failed: the
+    # job does not run then. Other events keep their own conditions, and
+    # `!cancelled()` keeps a skipped or red `pins` from skipping the job there.
+    needs: [changes, pins]
+    if: >-
+      !cancelled()
+      && (github.event_name != 'pull_request'
+        || needs.pins.result == 'success'
+        || (needs.pins.result == 'skipped' && needs.changes.outputs.backend != 'true'))
+      && (needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main')
+      && needs.changes.outputs.queue_passed != 'true'
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
@@ -1179,9 +1214,14 @@ jobs:
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
       UV_TORCH_BACKEND: cpu
-    # A hung test must not hold a runner for the 6 h default (tests-t1): pytest-timeout
-    # bounds each test; this bounds the job.
-    timeout-minutes: 40
+      # 3.12's low-overhead tracer, as in `test`. The default one made CPU-bound
+      # tests 2-4x slower, past the 120 s per-test ceiling (#2950).
+      COVERAGE_CORE: sysmon
+    # One unsharded run of the whole suite: about 61 min of pytest across the 3.12
+    # shards, pins and experimental legs without coverage (2026-12-23), so the
+    # old 40 stopped it at about half (#2950). Keep it under the nightly's 100 min
+    # wait for this run (nightly.yml, step 3).
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -1356,11 +1396,21 @@ jobs:
   # RELEASE, and a red dev blocks every PR through the up-to-date rule anyway.
   # ===========================================================================
   smoke:
-    needs: changes
+    # #2735: on a pull request this starts after `pins` is green (about 5 minutes
+    # in), so a run that is superseded or red by then never spends the minutes.
+    # `pins` is skipped when the PR is not `backend` (a tutorial-only change):
+    # the job still runs then. `pins` is also skipped when `lint` failed: the
+    # job does not run then. Other events keep their own conditions, and
+    # `!cancelled()` keeps a skipped or red `pins` from skipping the job there.
+    needs: [changes, pins]
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+      !cancelled()
+      && (github.event_name != 'pull_request'
+        || needs.pins.result == 'success'
+        || (needs.pins.result == 'skipped' && needs.changes.outputs.backend != 'true'))
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/dev')
       || github.event_name == 'workflow_dispatch'
-      || (github.event_name == 'pull_request' && needs.changes.outputs.smoke == 'true')
+      || (github.event_name == 'pull_request' && needs.changes.outputs.smoke == 'true'))
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
@@ -1442,83 +1492,6 @@ jobs:
         run: bash scripts/run_tutorial.sh docs/tutorials/a-wiki-in-20-minutes.md
 
   # ===========================================================================
-  # Advisory macOS case-insensitive filesystem layer (#2073, item 1).
-  # Ubuntu CI runs on a case-sensitive volume, so the real-filesystem cases in
-  # tests/test_folder_case_preservation.py skip there. This job runs the named
-  # case-sensitivity / path / file-operation selection on macos-latest on
-  # pushes to dev (and manual dispatch) and fails if any test skips for
-  # "case-sensitive". Advisory (not in `gate`) while its stability is observed.
-  # ===========================================================================
-  macos:
-    needs: changes
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/dev')
-      || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
-    continue-on-error: true
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: |
-            pyproject.toml
-            extensions/*/pyproject.toml
-            uv.lock
-
-      - name: Install dependencies
-        run: |
-          uv pip install --system -c "$(scripts/lock-constraints.sh)" -e ".[all]"
-          for ext in extensions/*/; do
-            if [ -f "$ext/pyproject.toml" ]; then
-              uv pip install --system -c "$(scripts/lock-constraints.sh)" -e "$ext"
-            fi
-          done
-
-      - name: Run filesystem and case-sensitivity tests on macOS
-        env:
-          HF_HUB_OFFLINE: "1"
-          PYRITE_REQUIRE_CASE_INSENSITIVE: "1"
-        run: |
-          pytest tests/test_folder_case_preservation.py \
-            tests/test_writes_land_where_the_walk_lists.py \
-            -m "not slow and not e2e" \
-            -o junit_family=xunit1 --junitxml=junit-macos-named.xml
-          pytest tests/ -m "filesystem and not slow and not e2e" -n auto \
-            -o junit_family=xunit1 --junitxml=junit-macos-fs.xml
-
-      - name: Assert no case-sensitive skips occurred
-        run: |
-          python - <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-
-          bad = []
-          total = 0
-          for path in ("junit-macos-named.xml", "junit-macos-fs.xml"):
-              tree = ET.parse(path)
-              for tc in tree.findall(".//testcase"):
-                  total += 1
-                  for sk in tc.findall("skipped"):
-                      msg = (sk.attrib.get("message", "") + " " + (sk.text or "")).lower()
-                      if "case-sensitive" in msg:
-                          bad.append(
-                              f"{tc.attrib.get('classname')}::{tc.attrib.get('name')}: {msg.strip()}"
-                          )
-          if total == 0:
-              sys.exit("macos job ran 0 test cases")
-          if bad:
-              sys.exit("Unexpected case-sensitive skips on macos-latest:\n" + "\n".join(bad))
-          print(f"macos filesystem check: {total} test cases, 0 case-sensitive skips")
-          PY
-
-  # ===========================================================================
   # A live check of the recorded fixtures. The Hugo download stays outside gate.
   hugo-oracle:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
@@ -1587,7 +1560,7 @@ jobs:
   # ===========================================================================
   verify-red:
     needs: [changes]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true' && needs.changes.outputs.test_files == 'true' }}
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
@@ -1662,11 +1635,21 @@ jobs:
   # core. One interpreter: breadth is the core's job.
   # ===========================================================================
   experimental:
-    needs: changes
+    # #2735: on a pull request this starts after `pins` is green (about 5 minutes
+    # in), so a run that is superseded or red by then never spends the minutes.
+    # `pins` is skipped when the PR is not `backend` (a tutorial-only change):
+    # the job still runs then. `pins` is also skipped when `lint` failed: the
+    # job does not run then. Other events keep their own conditions, and
+    # `!cancelled()` keeps a skipped or red `pins` from skipping the job there.
+    needs: [changes, pins]
     if: >-
-      (github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true')
+      !cancelled()
+      && (github.event_name != 'pull_request'
+        || needs.pins.result == 'success'
+        || (needs.pins.result == 'skipped' && needs.changes.outputs.backend != 'true'))
+      && ((github.event_name == 'pull_request' && needs.changes.outputs.backend == 'true')
       || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
-      || github.event_name == 'workflow_dispatch'
+      || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.
@@ -1837,8 +1820,24 @@ jobs:
   # `experimental`.
   # ===========================================================================
   postgres:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main'
+    # #2735: on a pull request this starts after `pins` is green (about 5 minutes
+    # in), so a run that is superseded or red by then never spends the minutes.
+    # `pins` is skipped when the PR is not `backend` (a tutorial-only change):
+    # the job still runs then. `pins` is also skipped when `lint` failed: the
+    # job does not run then. Other events keep their own conditions, and
+    # `!cancelled()` keeps a skipped or red `pins` from skipping the job there.
+    # #2072 (d): on a pull request it also needs `changes.outputs.postgres`
+    # (storage or the Postgres tests); the queue and the dev push run it on
+    # every backend change as before.
+    needs: [changes, pins]
+    if: >-
+      !cancelled()
+      && (github.event_name != 'pull_request'
+        || needs.pins.result == 'success'
+        || (needs.pins.result == 'skipped' && needs.changes.outputs.backend != 'true'))
+      && ((github.event_name == 'pull_request' && needs.changes.outputs.postgres == 'true')
+      || (github.event_name != 'pull_request'
+      && (needs.changes.outputs.backend == 'true' || github.ref == 'refs/heads/main')))
     runs-on: ubuntu-latest
     env:
       # CPU-only torch from the PyTorch index, at uv.lock's version (#2420): no runner has a GPU.

@@ -1,0 +1,30 @@
+{
+  "description": "A field declared meta whole is rebuilt from its history records' data.value, in line order.",
+  "input": {
+    "entry": "---\nid: t1\ntype: task\ntitle: Task one\nstatus: open\n---\nDo it.\n",
+    "declared": [
+      "status_change_log"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"status_change_log\",\"value\":{\"to\":\"open\"}}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"data\":{\"source_key\":\"status_change_log\",\"value\":{\"from\":\"open\",\"to\":\"in_progress\"}}}\n"
+  },
+  "expected": {
+    "fields": {
+      "status_change_log": [
+        {
+          "to": "open"
+        },
+        {
+          "from": "open",
+          "to": "in_progress"
+        }
+      ]
+    },
+    "unknown": [],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": []
+  }
+}

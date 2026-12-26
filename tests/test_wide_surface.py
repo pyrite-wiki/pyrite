@@ -392,10 +392,11 @@ class TestWideCIWiring:
         assert "--exclude-wide" in cost_step["run"]
         assert "--wide-include" in cost_step["run"]
 
-    def test_wide_surface_widens_infra_and_tooling_filters(self, _ci_workflow):
+    def test_wide_surface_is_tooling_not_infra(self, _ci_workflow):
         (flt,) = [s for s in _ci_workflow["jobs"]["changes"]["steps"] if s.get("id") == "filter"]
         filters = yaml.safe_load(flt["with"]["filters"])
-        assert "tests/wide_surface.py" in filters["infra"]
+        # #2736: a map of tests to tiers runs a PR on one interpreter.
+        assert "tests/wide_surface.py" not in filters["infra"]
         assert "tests/wide_surface.py" in filters["tooling"]
 
     def test_docs_name_wide_tier_and_where_it_gates(self):

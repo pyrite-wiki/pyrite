@@ -1,0 +1,13 @@
+{
+  "description": "A blank or whitespace-only line is nothing: neither a record nor reported.",
+  "input": {
+    "text": "\n{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"\"}\n   \n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"comment\",\"target\":\"entry\",\"note\":\"\"}\n"
+  },
+  "expected": {
+    "records": [
+      "r-1",
+      "r-2"
+    ],
+    "skipped": []
+  }
+}

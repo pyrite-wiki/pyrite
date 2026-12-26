@@ -4,6 +4,7 @@
     pyrite-adapter list <kb-dir>
     pyrite-adapter read <kb-dir> <relative-path>
     pyrite-adapter declarations <kb-dir>
+    pyrite-adapter pin <kb-dir>
 
 It drives the ``pyrite`` command, never Pyrite's modules, in a throwaway home
 (``HOME`` and ``PYRITE_DATA_DIR`` under ``CONFORMANCE_SCRATCH``, or a temporary
@@ -20,7 +21,7 @@ without embeddings, then translates:
   non-empty key of the read at its top-level value (``split_derived`` gives a
   key the file writes the file's value there), less only the read's own
   bookkeeping (``kb_name``, ``file_path``, ``indexed_at``, ``content_hash``,
-  ``outlinks``, ``backlinks``, ``derived``) and the keys the read fills in
+  ``outlinks``, ``backlinks``, ``derived``, ``kb_meta``) and the keys the read fills in
   when the file has none (``ADDED_BY_THE_READ``: the default ``type``, the
   slug ``id``, the index times). Which keys the file holds is Pyrite's own
   frontmatter reader's answer (``pyrite.utils.frontmatter.load_frontmatter``,
@@ -31,6 +32,13 @@ without embeddings, then translates:
   read shows that the file does not hold (a default such as ``importance``)
   is the gap #2402 slice 2 / #2379 closes, listed in ``known-gaps/pyrite.txt``;
   the adapter does not repair it.
+* ``meta``: the read's ``kb_meta`` (declared meta rebuilt from ``.kb/meta/``,
+  #2569), its records named by id (``meta_of``; ``duplicates``, which Pyrite
+  answers as groups, flattened to the ids they hold, #2651). A read with no ``kb_meta``
+  (a type that has not opted in) answers no ``meta``.
+* ``defaults``, inside ``declarations``: for each type the KB's ``kb.yaml``
+  declares and gives ``meta_fields: defaults`` at the type level, the list
+  ``pyrite orient`` reports in effect for it (ADR-0055 3a.1).
 * ``declarations``: the ``meta_fields`` lists ``pyrite kb schema show``
   reports for each type, each answered by Pyrite's own check: ``pyrite schema
   validate -k <kb>``. A declaration is refused when that command prints an
@@ -40,6 +48,8 @@ without embeddings, then translates:
   it, such as the split list a refusal of ``sources[].url`` lists. An error
   that opens with none of the scope's declarations refuses them all. A warning is not a
   refusal. A Pyrite without that check refuses none.
+* ``pin``: ``pyrite ids pin`` writes the files and syncs the index. Report its
+  skipped files and refusals by path. The runner inspects the writes itself.
 
 ``PYRITE_CONFORMANCE_CLI`` names the ``pyrite`` executable (default: the one
 beside this interpreter, else the first on ``PATH``).
@@ -64,6 +74,9 @@ BOOKKEEPING = {
     "outlinks",
     "backlinks",
     "derived",
+    # Declared meta read from `.kb/meta/` (#2569): answered as `meta`, never
+    # as a frontmatter key.
+    "kb_meta",
 }
 NOT_FIELDS = {"id", "entry_type", "body", "metadata", "links"}
 # Keys Pyrite's read fills in when the file does not hold them (#2402, #2579).
@@ -255,6 +268,32 @@ def frontmatter_of(read, in_file):
     return fields
 
 
+def duplicate_ids(groups):
+    """The record ids in Pyrite's ``duplicates``: groups ``{field, key, records}``
+    whose ``records`` are ids (a record's mapping is read as its ``id``)."""
+    ids = []
+    for group in groups or []:
+        for record in group.get("records") or []:
+            ids.append(record["id"] if isinstance(record, dict) else record)
+    return ids
+
+
+def meta_of(kb_meta):
+    """Pyrite's ``kb_meta`` in the suite's ``meta`` shape (ADAPTER.md): the
+    rebuilt fields and unknown paths as they are, records by id."""
+    records = kb_meta.get("records") or []
+    return {
+        "fields": kb_meta.get("fields") or {},
+        "unknown": list(kb_meta.get("unknown") or []),
+        "current": [r["id"] for r in records if r.get("status") == "current"],
+        "history": [r["id"] for r in records if r.get("status") == "history"],
+        "stale": [r["id"] for r in kb_meta.get("stale") or []],
+        "orphaned": [r["id"] for r in kb_meta.get("orphaned") or []],
+        "duplicates": duplicate_ids(kb_meta.get("duplicates")),
+        "both": list(kb_meta.get("both") or []),
+    }
+
+
 def declarations(kb_dir):
     state = opened(kb_dir)
     schema = json.loads(run(state, "kb", "schema", "show", KB_NAME, "--format", "json"))
@@ -290,13 +329,52 @@ def declarations(kb_dir):
             hits = named[str(item)] or unnamed
             answer = {"refused": "; ".join(hits)} if hits else "accepted"
             out.append({"scope": scope, "declaration": item, "answer": answer})
-    return {"declarations": out}
+    answer = {"declarations": out}
+    expanded = defaults_expansion(kb_dir, schema)
+    if expanded:
+        answer["defaults"] = expanded
+    return answer
+
+
+def defaults_expansion(kb_dir, schema):
+    """``{type: names}`` for each declared type whose ``meta_fields`` is ``defaults``: what
+    ``pyrite orient`` reports in effect for it. Empty when none does."""
+    takers = [
+        name
+        for name, spec in sorted((schema.get("types") or {}).items())
+        if isinstance(spec, dict) and spec.get("meta_fields") == "defaults"
+    ]
+    if not takers:
+        return {}
+    orient = json.loads(run(opened(kb_dir), "orient", "-k", KB_NAME, "--format", "json"))
+    in_effect = orient.get("meta_fields") or {}
+    return {name: list(in_effect.get(name, {}).get("in_effect", [])) for name in takers}
+
+
+def pin(kb_dir):
+    state = opened(kb_dir)
+    # Exit 3 means some files were left alone. The other pins still took effect.
+    report = json.loads(run(state, "ids", "pin", "-k", KB_NAME, "--format", "json", ok=(0, 3)))
+    (state / "list.json").unlink(missing_ok=True)
+    refused = {}
+    for row in report["skipped"] + report["refused"]:
+        if "claimants" in row:
+            for path in row["unrenamed"]:
+                refused[path] = {"refuse": "collision"}
+            continue
+        reason = row["reason"]
+        if reason.startswith("has an empty id: line"):
+            reason = "empty_id"
+        elif reason == "no YAML frontmatter":
+            reason = "no_frontmatter"
+        refused[row["path"]] = {"refuse": reason}
+    return refused
 
 
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ("list", "read", "declarations"):
+    if len(argv) < 2 or argv[0] not in ("list", "read", "declarations", "pin"):
         print(
-            "usage: pyrite-adapter list|declarations <kb-dir> | read <kb-dir> <path>",
+            "usage: pyrite-adapter list|declarations|pin <kb-dir> | read <kb-dir> <path>",
             file=sys.stderr,
         )
         return 64
@@ -304,6 +382,8 @@ def main(argv):
     try:
         if command == "list":
             answer = {"paths": sorted(listing(kb_dir))}
+        elif command == "pin":
+            answer = pin(kb_dir)
         elif command == "read":
             rel = argv[2]
             entry_id = listing(kb_dir).get(rel)
@@ -320,6 +400,8 @@ def main(argv):
                     "body": read["body"],
                     "links": links_of(read),
                 }
+                if isinstance(read.get("kb_meta"), dict):
+                    answer["meta"] = meta_of(read["kb_meta"])
         else:
             answer = declarations(kb_dir)
     except (CliError, json.JSONDecodeError, KeyError, subprocess.TimeoutExpired) as exc:

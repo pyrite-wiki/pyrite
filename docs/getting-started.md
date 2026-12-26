@@ -286,6 +286,11 @@ pyrite search "algorithm machine" -k my-kb --mode hybrid
 
 ## Connect an AI via MCP
 
+Clients can use [tool annotations](json-contracts.md#mcp-tool-annotations)
+to distinguish reads such as `kb_search` from writes such as `kb_delete`.
+Only read-tier tools advertise `readOnlyHint: true`. Keep server permissions
+in place even when a client uses hints to decide when to prompt.
+
 Pyrite includes a built-in MCP server.
 
 **One-command setup for Claude Code and Claude Desktop:**

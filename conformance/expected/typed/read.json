@@ -54,7 +54,31 @@
           "kb": null,
           "relation": null
         }
-      ]
+      ],
+      "meta": {
+        "fields": {},
+        "unknown": [],
+        "current": [
+          "r-0002"
+        ],
+        "history": [
+          "r-0001"
+        ],
+        "stale": [],
+        "orphaned": [],
+        "duplicates": [],
+        "both": []
+      },
+      "meta_deleted": {
+        "fields": {},
+        "unknown": [],
+        "current": [],
+        "history": [],
+        "stale": [],
+        "orphaned": [],
+        "duplicates": [],
+        "both": []
+      }
     },
     {
       "path": "notes/second-survey.md",
@@ -84,7 +108,45 @@
           "kb": null,
           "relation": null
         }
-      ]
+      ],
+      "meta": {
+        "fields": {
+          "sources": [
+            {
+              "verified": true,
+              "verified_date": "2026-04-11"
+            },
+            {}
+          ]
+        },
+        "unknown": [
+          "sources[1].verified",
+          "sources[1].verified_date"
+        ],
+        "current": [],
+        "history": [],
+        "stale": [],
+        "orphaned": [
+          "s-0002"
+        ],
+        "duplicates": [],
+        "both": []
+      },
+      "meta_deleted": {
+        "fields": {},
+        "unknown": [
+          "sources[0].verified",
+          "sources[0].verified_date",
+          "sources[1].verified",
+          "sources[1].verified_date"
+        ],
+        "current": [],
+        "history": [],
+        "stale": [],
+        "orphaned": [],
+        "duplicates": [],
+        "both": []
+      }
     },
     {
       "path": "people/ada-example.md",
@@ -105,6 +167,7 @@
   ],
   "not_entries": [
     ".kb/meta/river-survey.jsonl",
+    ".kb/meta/second-survey.jsonl",
     "kb.yaml"
   ]
 }

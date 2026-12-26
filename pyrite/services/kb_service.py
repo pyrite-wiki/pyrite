@@ -59,10 +59,11 @@ from ..models.base import _is_blank_title, _timestamp_instant
 from ..models.core_types import as_stored_text, could_hold_id, id_text, read_entry_id
 from ..models.factory import build_entry
 from ..plugins.context import PluginContext
-from ..schema import Link, Source
+from ..schema import Link, Source, non_slug_id_warning
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.field_aliases import DERIVED_KEY
 from ..schema.meta_fields import MetaSpec, meta_spec_for
+from ..schema.meta_ledger import read_kb_meta
 from ..schema.provenance import relation_warning
 from ..schema.reserved import RESERVED_FIELD_NAMES
 from ..schema.validators import metadata_shape_warning
@@ -112,11 +113,33 @@ from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
 from .hook_runner import HookRunner
 from .importance_reading import attach_importance_warnings, refused_importance_message
-from .meta_reads import OMITTED_KEY, is_omitted_echo
+from .meta_reads import (
+    KB_META_KEY,
+    OMITTED_KEY,
+    is_kb_meta_echo,
+    is_omitted_echo,
+)
 from .read_shaping import ENTRY_WARNINGS_KEY
 from .wikilink_service import WikilinkService
 
 logger = logging.getLogger(__name__)
+
+
+def _with_non_slug_id_warning(
+    entry_id: str, warnings: list[dict[str, Any]], *, explicit: bool
+) -> list[dict[str, Any]]:
+    """Prepend NON_SLUG_ID when a caller-supplied ``entry_id`` is not a slug (#1271).
+
+    An id Pyrite derived itself (from a title, or ``<date>--<slug>`` for an
+    event) is never judged; only ``explicit`` ids are.
+    """
+    if not explicit:
+        return warnings
+    warning = non_slug_id_warning(entry_id)
+    if warning is None:
+        return warnings
+    return [warning, *warnings]
+
 
 #: The most files a lookup of an id the index lacks will read (see
 #: ``KBService._files_the_index_may_miss``).
@@ -1696,6 +1719,17 @@ class KBService:
                 # (left out above): the read names them rather than presenting
                 # a default or answering "not found" (ADR-0042 decision 8a).
                 result["load_problems"] = problems
+            # ADR-0055 3.6 (#2569): on a type the KB opted in, the meta rebuilt
+            # from `.kb/meta/` under a key of its own, never in the fields.
+            # Absent, not empty, on every other type (decision 29).
+            kb_meta = read_kb_meta(
+                kb_config.path,
+                kb_config.kb_schema,
+                entry,
+                ids_folding_like=lambda i: self.db.backend.entry_ids_folding_like(i, kb_name),
+            )
+            if kb_meta is not None:
+                result[KB_META_KEY] = kb_meta
             # A refused importance keeps its legacy reading above; say so (#1761).
             if (said := refused_importance_message(entry._importance_given)) is not None:
                 result[ENTRY_WARNINGS_KEY] = [said]
@@ -2066,6 +2100,7 @@ class KBService:
             else:
                 self._refuse_undeclared_type(named, kb_name, kb_config)
 
+        explicit_id = bool(fields.get("id"))
         entry_id = fields.pop("id", None) or generate_entry_id(title)
         body = fields.pop("body", "")
         if builder is None:
@@ -2096,7 +2131,9 @@ class KBService:
                     errors=getattr(e, "errors", None),
                     suggestion=getattr(e, "suggestion", None),
                 ) from None
-        warnings = self._validate_write(entry, kb_name, kb_config)
+        warnings = _with_non_slug_id_warning(
+            entry.id, self._validate_write(entry, kb_name, kb_config), explicit=explicit_id
+        )
         if must_be_declared and builder is None:
             # #1522, after the create's own refusals (two spellings, a managed
             # field, the status, the model's and the schema's validation), so a
@@ -2385,8 +2422,14 @@ class KBService:
                     "Use update to change it, or choose a different title/id."
                 )
         # Hooks return the entry that will be persisted, so validate their
-        # changes before the file is written.
-        warnings = self._validate_write(entry, kb_name, kb_config)
+        # changes before the file is written. Re-apply NON_SLUG_ID: prepare's
+        # warnings were discarded. Only the caller's own id is judged, so an id a
+        # hook rewrote is not (#1271).
+        warnings = _with_non_slug_id_warning(
+            entry.id,
+            self._validate_write(entry, kb_name, kb_config),
+            explicit=bool(spec.get("id")) and entry.id == prepared_id,
+        )
         try:
             self._doc_mgr.save_entry(
                 entry,
@@ -2990,6 +3033,10 @@ class KBService:
             # Any other value, and the key on every other type, is what it
             # was, a custom field (ADR-0055 recorded decision 29; N3, #2601).
             not_written = not_written | {OMITTED_KEY}
+        if spec is not None and is_kb_meta_echo(fields.get(KB_META_KEY)):
+            # The read's rebuilt meta (#2569) is read transport too: it lives
+            # under `.kb/meta/`, and an update never writes it into the file.
+            not_written = not_written | {KB_META_KEY}
         is_echo = not _READ_RESULT_MARKERS.isdisjoint(fields)
         reading = row if row and is_echo else {}
         updates: dict[str, Any] = {}
@@ -4595,7 +4642,7 @@ class KBService:
         (#1854, #777). Callers that do not pass ``unreadable`` keep the
         existing index-only behaviour.
         """
-        rows = self.db.get_entries(ids)
+        rows = self._without_split_verified(self.db.get_entries(ids))
         if unreadable is not None:
             found = {(r["id"], r["kb_name"]) for r in rows}
             seen_missing: set[tuple[str, str]] = set()
@@ -4611,6 +4658,68 @@ class KBService:
             # Read against the stored location, before it is shaped for the caller.
             rows = attach_importance_warnings(self.db, rows)
         return self._located_rows(rows)
+
+    def _without_split_verified(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """``rows`` with each source's ``verified`` the file's own, on every
+        row whose KB declares ``sources[].verified`` split for its type
+        (#2569): what the single read gives under ``sources``.
+
+        The index's ``verified`` column holds the rebuilt value, the ledger's
+        where the file has none (ADR-0055 3a.4), so that QA and counts see
+        it. A row read from it would carry the ledger's value inside
+        ``sources``, which is never meta, and the content answer would change
+        when ``.kb/meta/`` is deleted (3.6). The row's ``meta_state`` keeps
+        the file's own values (``IndexManager._meta_state``): each source
+        takes its own, and leaves ``verified`` out where the file gives none
+        (unknown). A row with no state (indexed before it was kept, until the
+        next sync) leaves ``verified`` out of every source. The ledger's value
+        is the single read's ``kb_meta``. Every other row is returned as it
+        was."""
+        split: dict[tuple[str, str], bool] = {}
+        wanted: list[dict[str, Any]] = []
+        for row in rows:
+            if not row.get("sources"):
+                continue
+            key = (row.get("kb_name") or "", row.get("entry_type") or "")
+            if key not in split:
+                split[key] = self._declares_split_verified(*key)
+            if split[key]:
+                wanted.append(row)
+        if not wanted:
+            return rows
+        states = self.db.backend.entry_meta_states(
+            [(row.get("id") or "", row.get("kb_name") or "") for row in wanted]
+        )
+        for row in wanted:
+            own: list[Any] | None = None
+            try:
+                state = json.loads(states[(row.get("id") or "", row.get("kb_name") or "")])
+                own = state["file"] if len(state["file"]) == len(row["sources"]) else None
+            except (KeyError, TypeError, ValueError):
+                own = None
+            shaped = []
+            for i, source in enumerate(row["sources"]):
+                source = {k: v for k, v in source.items() if k != "verified"}
+                if own is not None and own[i] is not None:
+                    source["verified"] = own[i]
+                shaped.append(source)
+            row["sources"] = shaped
+        return rows
+
+    def _declares_split_verified(self, kb_name: str, entry_type: str) -> bool:
+        try:
+            # The row's KB was resolved by the caller; this only finds its
+            # config (no folder check: the rows are the index's).
+            kb_config = self.config.require_kb(kb_name, require_folder=False)
+        except (KBNotFoundError, ValidationError):
+            return False
+        try:
+            spec = meta_spec_for(kb_config.kb_schema, entry_type)
+        except (KBUnreadableError, KBFileOutsideRootError):
+            # A kb.yaml that does not load: no split declared, as the index
+            # stored the sources (`IndexManager._split_verified_schema`).
+            return False
+        return spec is not None and "verified" in spec.item_subkeys.get("sources", ())
 
     def _unreadable_batch_item(self, entry_id: str, kb_name: str) -> dict[str, str] | None:
         """Report a missing batch-read id as unreadable when its file exists
@@ -5339,6 +5448,15 @@ class KBService:
             "schema": schema_info,
             "operational_contracts": self._operational_contracts(),
         }
+
+        # ADR-0055 3a.1 (#2569): on a KB that opted in to meta, the list in
+        # effect per type and the defaults each list leaves out, so taking one
+        # back is never silent. Absent on a KB that has not opted in.
+        from ..schema.meta_fields import meta_fields_summary
+
+        meta_summary = meta_fields_summary(kb_config.kb_schema, distinct_types)
+        if meta_summary is not None:
+            result["meta_fields"] = meta_summary
 
         # A KB type that belonged to an extension Pyrite has deleted (#953):
         # said here, the first call an agent makes in a KB, and nowhere else

@@ -9,7 +9,7 @@ dependencies: ["fastapi", "slowapi", "pydantic", "pyrite.storage", "pyrite.confi
 tags: [core, api, server, fastapi]
 ---
 
-FastAPI HTTP + WebSocket server structured as a factory (`create_app()`) with fully isolated app instances. All service state lives on `app.state` with DI providers wired via `dependency_overrides` for test isolation. Three-tier access model (read/write/admin) resolved from API keys, session cookies, or anonymous tier.
+FastAPI HTTP + WebSocket server structured as a factory (`create_app()`) with fully isolated app instances. All service state lives on `app.state`; the DI providers (`get_config`, `get_db`, `get_index_worker`) read it from the app serving the connection, and `dependency_overrides` stays empty for tests to use. The `/api` router is built once per process and shared by every app (#2695). Three-tier access model (read/write/admin) resolved from API keys, session cookies, or anonymous tier.
 
 ## Architecture
 

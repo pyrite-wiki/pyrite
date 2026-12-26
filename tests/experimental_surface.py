@@ -238,6 +238,9 @@ NEVER_EXPERIMENTAL: dict[str, str] = {
     "tests/characterization/*": ORACLE,
     # -- authorization --
     "tests/test_access_policy.py": AUTHZ,
+    "tests/test_task_dependency_tools.py::test_dependency_tools_do_not_read_other_kb_without_access": AUTHZ,
+    "tests/test_task_dependency_tools.py::test_blockers_match_dispatchable_scope[readable]": AUTHZ,
+    "tests/test_task_dependency_tools.py::test_blockers_match_dispatchable_scope[unreadable]": AUTHZ,
     "tests/test_anonymous_and_missing_kb_writes.py": AUTHZ,
     "tests/test_api_authorization_coverage.py": AUTHZ,
     "tests/test_api_key_role_with_auth_enabled.py": AUTHZ,
@@ -452,6 +455,28 @@ _WRITABLE_MOCK = (
 )
 
 REVIEWED_EXPERIMENTAL: dict[str, str] = {
+    "tests/test_task_dependency_tools.py::test_blockers_match_dispatchable_scope": (
+        "The missing, resolved and cycle cases check graph parity in one KB. "
+        "The readable and unreadable cases are individually gated under AUTHZ."
+    ),
+    "tests/test_task_dag.py::TestGetBlockedBy::test_returns_transitive_dependencies": (
+        "single-KB scope is required setup, child-2 includes direct blockers and transitive dep-c"
+    ),
+    "tests/test_task_dag.py::TestGetBlockedBy::test_no_dependencies": (
+        "single-KB scope is required setup, dep-c has no blockers"
+    ),
+    "tests/test_task_dag.py::TestGetBlockedBy::test_single_dependency": (
+        "single-KB scope is required setup, child-1 has only dep-a as a blocker"
+    ),
+    "tests/test_task_dag.py::TestCriticalPath::test_finds_longest_blocking_chain": (
+        "single-KB scope is required setup, the longer branch includes dep-b and dep-c"
+    ),
+    "tests/test_task_dag.py::TestCriticalPath::test_no_path_for_leaf": (
+        "single-KB scope is required setup, leaf dep-c has an empty critical path"
+    ),
+    "tests/test_task_dag.py::TestCriticalPath::test_handles_cycle_gracefully": (
+        "single-KB scope is required setup, the dep-b / dep-c cycle terminates and returns a list"
+    ),
     "tests/test_export_service.py::TestExportKBToDirectory::*": _WRITABLE_MOCK,
     "tests/test_export_service.py::TestCommitKB::*": _WRITABLE_MOCK,
     "tests/test_export_service.py::TestPushKB::*": _WRITABLE_MOCK,
@@ -489,6 +514,7 @@ REVIEWED_EXPERIMENTAL: dict[str, str] = {
     "extensions/encyclopedia/tests/test_protect_assess_write.py::test_protect_writes_the_level_to_the_file_and_index": (
         "asserts a protect write lands on disk and in the index; readable_kbs scopes the read-back to the one test KB, an argument the call must pass, not an access decision"
     ),
+    "tests/test_repo_service.py::TestSync::test_sync_subpath_matches_whole_path_components": "the GitHub token is mocked to None so the sync runs offline; the test checks subpath matching, not credentials",
 }
 
 
@@ -521,12 +547,23 @@ def matches(nodeid: str, pattern: str) -> bool:
     return _compile(pattern).match(subject) is not None
 
 
+@cache
+def _patterns_for(path: str, security: bool) -> tuple[str, ...]:
+    """The patterns of ``NEVER_EXPERIMENTAL`` or ``EXPERIMENTAL`` that can select a test of the file ``path``.
+
+    Asked once per file and not once per test: the root conftest classifies
+    every collected test in every worker, and trying every pattern on each took
+    2 s of each worker's start (#2695)."""
+    patterns = NEVER_EXPERIMENTAL if security else [p for s in EXPERIMENTAL for p in s.paths]
+    return tuple(p for p in patterns if matches(path, p.split("::", 1)[0]))
+
+
 def is_security(nodeid: str) -> bool:
-    return any(matches(nodeid, p) for p in NEVER_EXPERIMENTAL)
+    return any(matches(nodeid, p) for p in _patterns_for(nodeid.split("::", 1)[0], True))
 
 
 def is_experimental(nodeid: str) -> bool:
     """The one decision the root conftest applies to every collected test."""
     if is_security(nodeid):
         return False
-    return any(matches(nodeid, p) for s in EXPERIMENTAL for p in s.paths)
+    return any(matches(nodeid, p) for p in _patterns_for(nodeid.split("::", 1)[0], False))

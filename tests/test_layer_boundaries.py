@@ -101,15 +101,11 @@ _CLI_ROOT = "the CLI's provider module: opens the index and builds services from
 COMPOSITION_ROOTS: dict[tuple[str, str], tuple[int, str]] = {
     (f"{_API}::<module>", "PyriteDB"): (1, _PROVIDER),
     (f"{_API}::<module>", "storage"): (1, _PROVIDER + " (IndexManager)"),
-    (f"{_API}::get_db", "PyriteDB"): (1, _PROVIDER),
-    (f"{_API}::get_index_mgr", "PyriteDB"): (1, _PROVIDER),
     (f"{_API}::get_index_mgr", "storage"): (2, _PROVIDER),
-    (f"{_API}::get_index_worker", "PyriteDB"): (1, _PROVIDER),
     (f"{_API}::get_kb_registry", "storage"): (1, _PROVIDER),
     (f"{_API}::create_app._app_db", "PyriteDB"): (1, "the app's one PyriteDB, cached on app state"),
     (f"{_API}::create_app._app_db", "db."): (1, "merges DB-registered KBs into the app config"),
     (f"{_API}::create_app._app_get_db", "db."): (1, "the per-request session handle (#131)"),
-    (f"{_API}::create_app._app_get_index_mgr", "storage"): (2, _PROVIDER),
     ("pyrite/server/mcp_server.py::<module>", "PyriteDB"): (1, _MCP_ROOT),
     ("pyrite/server/mcp_server.py::<module>", "storage"): (1, _MCP_ROOT + " (IndexManager)"),
     (f"{_MCP}.__init__", "PyriteDB"): (1, _MCP_ROOT),
@@ -144,7 +140,7 @@ COMPOSITION_ROOTS: dict[tuple[str, str], tuple[int, str]] = {
         "the return annotation of _get_service, the task commands' get_config_and_db wrapper",
     ),
 }
-COMPOSITION_ROOTS_SIZE = 33  # a new root is a design decision: raise it only with one
+COMPOSITION_ROOTS_SIZE = 29  # a new root is a design decision: raise it only with one
 
 # -- Not yet moved: (function, rule) -> (count, why and where it moves) --------
 

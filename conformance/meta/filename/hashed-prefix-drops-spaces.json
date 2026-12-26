@@ -1,0 +1,9 @@
+{
+  "description": "Spaces and other characters off the prefix's list are dropped from the hashed prefix.",
+  "input": {
+    "id": "Field notes (2026): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  "expected": {
+    "name": "Fieldnotes2026xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx--h008f6f0a764dc6a18e6f4ff7eda1cd89.jsonl"
+  }
+}

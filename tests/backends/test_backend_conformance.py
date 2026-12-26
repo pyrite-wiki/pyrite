@@ -17,6 +17,7 @@ from pyrite.services.index_confirm import confirm_entries
 from pyrite.storage.backends import sqlite_backend
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.index import IndexManager
+from pyrite.storage.queries import QueryMixin
 
 from tests.search_verdict_seed import QUERY_VECTOR, install_fake_model
 
@@ -271,6 +272,22 @@ class TestTags:
         backend.upsert_entry(_make_entry("e3", tags=["other"]))
         results = backend.search_by_tag_prefix("topic", kb_name="test")
         assert len(results) == 2
+
+    def test_search_by_tag_prefix_treats_like_wildcards_as_literal(self, backend):
+        backend.upsert_entry(_make_entry("exact", tags=["a_b"]))
+        backend.upsert_entry(_make_entry("child", tags=["a_b/child"]))
+        backend.upsert_entry(_make_entry("sibling", tags=["axb/child"]))
+        backend.upsert_entry(_make_entry("pct", tags=["100%/done"]))
+        backend.upsert_entry(_make_entry("pct-sibling", tags=["1000/done"]))
+        backend.upsert_entry(_make_entry("bs", tags=[r"a\b/child"]))
+        backend.upsert_entry(_make_entry("bs-sibling", tags=["ab/child"]))
+
+        ids = {r["id"] for r in backend.search_by_tag_prefix("a_b", kb_name="test")}
+        assert ids == {"exact", "child"}
+        pct_ids = {r["id"] for r in backend.search_by_tag_prefix("100%", kb_name="test")}
+        assert pct_ids == {"pct"}
+        bs_ids = {r["id"] for r in backend.search_by_tag_prefix(r"a\b", kb_name="test")}
+        assert bs_ids == {"bs"}
 
     def test_empty_tags_ignored(self, backend):
         backend.upsert_entry(_make_entry("e1", tags=["alpha", "", "beta"]))
@@ -837,6 +854,63 @@ class TestFolderQueries:
         results = backend.list_entries_in_folder("test", "notes")
         assert len(results) == 1
 
+    def test_folder_queries_treat_like_wildcards_as_literal(self, backend):
+        backend.upsert_entry(_make_entry("c1", file_path="notes_1/c1.md"))
+        backend.upsert_entry(_make_entry("c2", file_path="notesX1/c2.md"))
+        backend.upsert_entry(_make_entry("p1", file_path="100%/p1.md"))
+        backend.upsert_entry(_make_entry("p2", file_path="1000/p2.md"))
+        backend.upsert_entry(_make_entry("b1", file_path=r"dir\sub/b1.md"))
+        backend.upsert_entry(_make_entry("b2", file_path="dirsub/b2.md"))
+
+        for folder in ("notes_1", "notes_1/"):
+            rows = backend.list_entries_in_folder("test", folder)
+            assert [r["id"] for r in rows] == ["c1"]
+            assert backend.count_entries_in_folder("test", folder) == 1
+
+        rows = backend.list_entries_in_folder("test", "100%")
+        assert [r["id"] for r in rows] == ["p1"]
+        assert backend.count_entries_in_folder("test", "100%") == 1
+
+        for folder in (r"dir\sub", r"dir\sub/"):
+            rows = backend.list_entries_in_folder("test", folder)
+            assert [r["id"] for r in rows] == ["b1"]
+            assert backend.count_entries_in_folder("test", folder) == 1
+
+
+# =========================================================================
+# Location queries
+# =========================================================================
+
+
+class _SessionQuery(QueryMixin):
+    """Minimal QueryMixin adapter for conformance backends without PyriteDB."""
+
+    def __init__(self, session):
+        self.session = session
+
+
+class TestLocationQueries:
+    def test_find_by_location_treats_like_wildcards_as_literal(self, backend_with_db):
+        backend, db = backend_with_db
+        query = db if db is not None else _SessionQuery(backend._session)
+        backend.upsert_entry(_make_entry("alpha", title="Alpha", location="100% Real"))
+        backend.upsert_entry(_make_entry("beta", title="Beta", location="Paris"))
+        backend.upsert_entry(_make_entry("gamma", title="Gamma", location=r"C:\vault\notes"))
+        backend.upsert_entry(_make_entry("delta", title="Delta", location="C:vaultnotes"))
+        backend.upsert_entry(_make_entry("under", title="Under", location="Bay_Area"))
+        backend.upsert_entry(_make_entry("under-x", title="Under X", location="BayXArea"))
+
+        pct_rows = query.find_by_location("%", kb_name="test")
+        assert [r["id"] for r in pct_rows] == ["alpha"]
+
+        assert query.find_by_location("P_ris", kb_name="test") == []
+
+        under_rows = query.find_by_location("Bay_Area", kb_name="test")
+        assert [r["id"] for r in under_rows] == ["under"]
+
+        bs_rows = query.find_by_location(r"C:\vault", kb_name="test")
+        assert [r["id"] for r in bs_rows] == ["gamma"]
+
 
 # =========================================================================
 # Global counts
@@ -898,6 +972,69 @@ class TestMultiKB:
         backend.delete_entry("e1", "test")
         assert backend.get_entry("e1", "test") is None
         assert backend.get_entry("e1", "other") is not None
+
+
+class TestIdsFoldingLike:
+    """``entry_ids_folding_like``: the live ids of one KB that equal an id
+    after Unicode case folding (ADR-0055 3.2, #2569). Expected sets are
+    written by hand from str.casefold's documented mappings."""
+
+    IDS = [
+        "river-survey",
+        "River-Survey",
+        "RIVER-SURVEY",
+        "ärzte",
+        "ÄRZTE",
+        "kelvin",
+        "\u212aelvin",
+        "strasse",
+        "STRAßE",
+        "river-surveys",
+        "other",
+    ]
+
+    @pytest.mark.parametrize(
+        ("asked", "expected"),
+        [
+            ("river-survey", ["RIVER-SURVEY", "River-Survey", "river-survey"]),
+            ("ÄRZTE", ["ÄRZTE", "ärzte"]),
+            ("kelvin", ["kelvin", "\u212aelvin"]),
+            ("\u212aelvin", ["kelvin", "\u212aelvin"]),
+            ("strasse", ["STRAßE", "strasse"]),
+            ("STRAßE", ["STRAßE", "strasse"]),
+            ("nobody", []),
+        ],
+    )
+    def test_live_ids_that_fold_equal_and_only_in_the_kb_asked(
+        self, backend_with_db, asked, expected
+    ):
+        backend, db = backend_with_db
+        for entry_id in self.IDS:
+            backend.upsert_entry(_make_entry(entry_id, kb_name="test"))
+        backend.upsert_entry(_make_entry("River-survey", kb_name="other"))
+        assert sorted(backend.entry_ids_folding_like(asked, "test")) == sorted(expected)
+
+
+class TestEntryMetaStates:
+    """``entry_meta_states``: each asked row's stored ``meta_state`` (#2569),
+    only rows that have one, keyed by ``(id, kb_name)``, never another KB's."""
+
+    def test_the_stored_state_of_each_asked_row(self, backend_with_db):
+        backend, _db = backend_with_db
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": '{"in": "a"}'})
+        backend.upsert_entry(_make_entry("b", kb_name="test"))
+        backend.upsert_entry({**_make_entry("a", kb_name="other"), "meta_state": "other"})
+        backend.upsert_entry({**_make_entry("c", kb_name="test"), "meta_state": "unasked"})
+        asked = [("a", "test"), ("b", "test"), ("missing", "test")]
+        assert backend.entry_meta_states(asked) == {("a", "test"): '{"in": "a"}'}
+
+    def test_a_rewrite_replaces_or_clears_the_state(self, backend_with_db):
+        backend, _db = backend_with_db
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": "first"})
+        backend.upsert_entry({**_make_entry("a", kb_name="test"), "meta_state": "second"})
+        assert backend.entry_meta_states([("a", "test")]) == {("a", "test"): "second"}
+        backend.upsert_entry(_make_entry("a", kb_name="test"))
+        assert backend.entry_meta_states([("a", "test")]) == {}
 
 
 class TestOneRowPerWrittenLink:

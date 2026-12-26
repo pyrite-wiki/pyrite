@@ -343,13 +343,32 @@ class TestPinsCIWiring:
         )
         assert "--with-pins" in check_step["run"]
 
-    def test_pins_surface_widens_the_matrix_like_experimental_surface(self, _ci_workflow):
+    def test_pins_surface_does_not_widen_the_matrix(self, _ci_workflow):
         ci = _ci_workflow
         filt = yaml.safe_load(
             next(s for s in ci["jobs"]["changes"]["steps"] if s.get("id") == "filter")["with"][
                 "filters"
             ]
         )
-        assert any(
+        # #2736: a map of tests to tiers runs a PR on one interpreter.
+        assert not any(
             fnmatch.fnmatch("tests/pins_surface.py", g.replace("**", "*")) for g in filt["infra"]
         )
+
+
+def test_the_per_file_shortlist_changes_no_answer():
+    """`is_pin` and `is_experimental` try only the patterns that fit a test's
+    file (#2695). The answer is the one every pattern would give."""
+    from tests import experimental_surface as experimental
+
+    security = experimental.NEVER_EXPERIMENTAL
+    surfaces = [p for s in experimental.EXPERIMENTAL for p in s.paths]
+    pins = pins_surface.all_test_patterns()
+    named = [p.replace("*", "x") for p in (*security, *surfaces, *pins)]
+    for node in [form for n in named for form in (n, f"{n}::C::t[a::b]", f"{n}[z]", f"x/{n}")]:
+        assert pins_surface.is_pin(node) == any(pins_surface.matches(node, p) for p in pins), node
+        secure = any(experimental.matches(node, p) for p in security)
+        assert experimental.is_security(node) == secure, node
+        assert experimental.is_experimental(node) == (
+            not secure and any(experimental.matches(node, p) for p in surfaces)
+        ), node

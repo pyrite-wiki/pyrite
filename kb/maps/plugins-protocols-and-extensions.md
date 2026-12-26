@@ -61,7 +61,7 @@ a protocol?". Layer 2 under [[design]] (P6). For `kb.yaml`-only types see
     ADR-0045 decisions 2, 3, 6, 9.
 11. Rollup, unblock and evidence aggregation are derived, not written.
     **decided** ADR-0045 decision 7 (maintainer, 2026-10-02).
-12. The contract is alpha; it freezes later than [[adr-0040]] says (0.28 in the
+12. The contract is alpha; it freezes later than [[adr-0040]] says (0.29 in the
     release line). ADR-0045 decision 10 (accepted).
 
 ## Invariants a test could check

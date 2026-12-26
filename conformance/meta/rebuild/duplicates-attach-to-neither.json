@@ -1,0 +1,25 @@
+{
+  "description": "Two items equal in key and in hash cannot be told apart: a record for them attaches to neither and is reported.",
+  "input": {
+    "entry": "---\nid: dup\ntype: source_note\ntitle: Dup\nsources:\n  - url: https://example.org/a\n    title: A\n  - url: https://example.org/a\n    title: A\n---\nBody.\n",
+    "declared": [
+      "sources[].verified"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"checker\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"source_ref\":\"https://example.org/a\",\"value_hash\":\"sha256:8ea30ffe3561e26b7a39e861b311858a9163ec40c823b5209e28be1d4d176de2\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":true}}\n"
+  },
+  "expected": {
+    "fields": {},
+    "unknown": [
+      "sources[0].verified",
+      "sources[1].verified"
+    ],
+    "current": [],
+    "history": [],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [
+      "r-1"
+    ],
+    "both": []
+  }
+}

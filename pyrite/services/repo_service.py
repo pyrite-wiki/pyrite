@@ -10,7 +10,7 @@ import logging
 import os
 import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from pyrite.utils.yaml import read_kb_yaml
 
@@ -321,9 +321,18 @@ class RepoService:
                 if not kb_config:
                     continue
 
-                # Filter changed files that belong to this KB's subpath
-                subpath = kb_row["repo_subpath"] or ""
-                kb_changed = [f for f in changed if f.startswith(subpath)] if subpath else changed
+                # Filter changed files that belong to this KB's subpath.
+                # Match whole path components: subpath "kb" owns "kb/x"
+                # but not "kb2/x" (#2927).
+                subpath_parts = PurePosixPath(kb_row["repo_subpath"] or "").parts
+                if subpath_parts:
+                    kb_changed = [
+                        f
+                        for f in changed
+                        if PurePosixPath(f).parts[: len(subpath_parts)] == subpath_parts
+                    ]
+                else:
+                    kb_changed = changed
 
                 if kb_changed:
                     count = index_mgr.index_with_attribution(

@@ -3,6 +3,8 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from pyrite.utils.parse import parse_utc
+
 from .utils import parse_meta
 
 
@@ -120,10 +122,7 @@ def compute_qa_metrics(db: Any, kb_name: str, stale_days: int = 30) -> dict[str,
 
 def _updated_before(updated_at: Any, cutoff: datetime) -> bool:
     """True when *updated_at* is before *cutoff*, or is missing or unparseable."""
-    try:
-        updated = datetime.fromisoformat(str(updated_at))
-    except (ValueError, TypeError):
+    updated = parse_utc(updated_at)
+    if updated is None:
         return True
-    if updated.tzinfo is None:
-        updated = updated.replace(tzinfo=UTC)
     return updated < cutoff

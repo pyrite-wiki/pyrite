@@ -1,0 +1,9 @@
+{
+  "description": "A writer spells the escapes only %25 and %2F: a name with %2f is not a ledger name, reported and not read.",
+  "input": {
+    "name": "notes%2fintro.jsonl"
+  },
+  "expected": {
+    "refuse": "not_a_ledger_name"
+  }
+}

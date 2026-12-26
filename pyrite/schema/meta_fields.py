@@ -14,9 +14,19 @@ A KB opts in by declaring them in its own ``kb.yaml``::
 **A KB that declares no ``meta_fields`` behaves exactly as today** (ADR-0055
 recorded decision 29): :func:`meta_spec_for` answers ``None`` and every caller
 takes today's path. ``[]`` takes a type back out. ``meta_fields: defaults``
-(top-level, or on a type) takes core's and the plugins' defaults; they are
-defined in 0.28 (#2569), so this release ignores it, opts in to nothing, and
-says so once (:func:`meta_fields_findings`, ``pyrite schema validate``).
+(top-level, or on a type) takes the type's merged defaults (#2569,
+:func:`merged_defaults`): core's, declared on the model beside
+``managed_fields`` (``Entry.meta_field_defaults``, ADR-0055 3a.11), and every
+plugin's ``get_meta_field_defaults()`` for that type name. The defaults are a
+menu, not a behaviour: on their own they move, hide or write nothing. A
+type's own list replaces them, and :func:`defaults_left_out` names what it
+leaves out, so taking one back is never silent.
+
+**The three writer names** (:data:`WRITER_NAMES`) name a writer's output, not
+a frontmatter key. A type that declares a field of one of those names and
+also lists the name has the declaration refused as ambiguous. An accepted
+writer name goes to :attr:`MetaSpec.writers`, never ``whole`` (N6, #2653): a
+file key of that name is content to every reader.
 
 **Never-meta keys and closed split lists** (3a.2, 3a.3). A key on
 :data:`NEVER_META` is content in every KB and is refused if declared whole; a
@@ -91,8 +101,13 @@ SPLIT_LISTS: dict[str, tuple[str, ...]] = {
     "claims": ("outcome", "checked", "read", "found_by", "verified_by"),
 }
 
-#: The spelling that opts in to core and plugin defaults (0.28, #2569).
+#: The spelling that opts in to core and plugin defaults (#2569).
 DEFAULTS = "defaults"
+
+#: ADR-0055 3a.1: defaults that name a writer whose output is not a
+#: frontmatter field today (the checkpoint section a task's body gains, review
+#: records, QA assessments).
+WRITER_NAMES: tuple[str, ...] = ("checkpoints", "reviews", "qa_assessments")
 
 _EACH = object()  # a `[]` segment: every item of a list
 #: Any index as written: `[0]`, `[-1]`, `[ 0 ]` (the path parser reads each as
@@ -110,6 +125,10 @@ class MetaSpec:
     item_subkeys: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: ``{field: sub-keys}`` declared on a mapping (``provenance.agent_confidence``).
     map_subkeys: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Writer names declared (:data:`WRITER_NAMES`): a writer's records, never
+    #: a frontmatter key (N6, #2653). Kept apart from ``whole``, so a file's
+    #: own ``reviews:`` key is content to ``move``, a bounded read and a rebuild.
+    writers: frozenset[str] = frozenset()
 
     def item_match_keys(self, field_name: str) -> tuple[str, ...]:
         """The keys :func:`item_match_hash` leaves out of an item of
@@ -238,6 +257,16 @@ def _emit(value: Any) -> str:
         keys = sorted(value, key=lambda k: k.encode("utf-16-be"))
         return "{" + ",".join(f"{_emit(k)}:{_emit(value[k])}" for k in keys) + "}"
     return "[" + ",".join(_emit(item) for item in value) + "]"
+
+
+def json_value(value: Any) -> Any:
+    """``value`` (as the YAML 1.2 core loader read it) as the JSON data a
+    ledger record holds in ``data`` (ADR-0055 3.2, N4 of #2653): the YAML
+    number kind kept, an int as an int and a float as a float (``1.0`` stays
+    ``1.0``), where :func:`canonical_json` writes both as ``1``. Raises
+    :class:`UnhashableValueError` for what has no canonical JSON, as the
+    hash does, so a value a record can hold is always one it can hash."""
+    return _to_json(value)
 
 
 def canonical_json(value: Any) -> str:
@@ -436,19 +465,16 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
     if raw is None or raw == []:
         return _Resolved(None, findings)
     if raw == DEFAULTS:
-        add(
-            "`defaults` is defined from 0.28 (#2569); this release ignores it, so the "
-            "type opts in to nothing",
-            "warning",
-        )
-        return _Resolved(None, findings)
+        raw = merged_defaults(kb_schema, type_name)
     if not isinstance(raw, list):
         add(f"must be a list of field paths or `defaults`, got {type(raw).__name__}; ignored")
         return _Resolved(None, findings)
     aliases = _aliases(kb_schema, type_name)
     lists = _list_fields(kb_schema, type_name)
     known: set[str] | None = None
+    declared_fields: set[str] | None = None
     whole: list[str] = []
+    writers: list[str] = []
     items: dict[str, list[str]] = {}
     maps: dict[str, list[str]] = {}
     for declaration in raw:
@@ -458,6 +484,20 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
             continue
         assert parsed is not None
         name, kind = parsed
+        if kind is None and name in WRITER_NAMES:
+            if declared_fields is None:
+                declared_fields = _known_fields(kb_schema, type_name)
+            if name in declared_fields:
+                add(
+                    f"`{declaration}` is ambiguous: `{name}` names a writer's records "
+                    f"(ADR-0055 3a.1) and a field this type declares; rename the field; "
+                    "ignored"
+                )
+                continue
+            # N6 (#2653): a writer name never matches a frontmatter key.
+            if name not in writers:
+                writers.append(name)
+            continue
         if kind is None:
             if name not in whole:
                 whole.append(name)
@@ -484,22 +524,22 @@ def _resolve(kb_schema: KBSchema, type_name: str, raw: Any) -> _Resolved:
     for name in whole:
         items.pop(name, None)
         maps.pop(name, None)
-    if not (whole or items or maps):
+    if not (whole or items or maps or writers):
         return _Resolved(None, findings)
     return _Resolved(
         MetaSpec(
             whole=frozenset(whole),
             item_subkeys={k: tuple(v) for k, v in items.items()},
             map_subkeys={k: tuple(v) for k, v in maps.items()},
+            writers=frozenset(writers),
         ),
         findings,
     )
 
 
-_SAID_ONCE: set[tuple[int, str]] = set()
-
-
-def _opted_in_at_all(kb_schema: KBSchema | None) -> bool:
+def opted_in_at_all(kb_schema: KBSchema | None) -> bool:
+    """Whether the KB declares ``meta_fields`` anywhere: at its top level or
+    under any type. A KB that does not has no meta (ADR-0055 3a.8)."""
     if kb_schema is None:
         return False
     if getattr(kb_schema, "meta_fields", None) is not None:
@@ -507,27 +547,58 @@ def _opted_in_at_all(kb_schema: KBSchema | None) -> bool:
     return any(getattr(ts, "meta_fields", None) is not None for ts in kb_schema.types.values())
 
 
-def meta_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | None:
-    """The effective declaration for ``entry_type``, or ``None``: not opted in.
+def merged_defaults(kb_schema: KBSchema | None, entry_type: str) -> list[str]:
+    """The names ``meta_fields: defaults`` takes for ``entry_type``, sorted:
+    core's (the type's model, ``meta_field_defaults``) and every plugin's
+    ``get_meta_field_defaults()`` for that type name (#2569, ADR-0055 3a.1)."""
+    from ..exceptions import PluginError
+    from ..models.core_types import get_entry_class
+    from ..plugins import get_registry
 
-    ``None`` is today's behaviour, every surface (decision 29). Only the
-    type's own list counts in this release; refused declarations are left
-    out (and reported by :func:`meta_fields_findings`)."""
-    if not _opted_in_at_all(kb_schema):
-        return None
-    assert kb_schema is not None
+    names = set(getattr(get_entry_class(entry_type), "meta_field_defaults", frozenset()))
+    try:
+        names |= get_registry().get_all_meta_field_defaults().get(entry_type, frozenset())
+    except PluginError:
+        pass
+    return sorted(names)
+
+
+def _raw_for(kb_schema: KBSchema, entry_type: str) -> Any:
+    """The type's declaration as written, the KB-wide ``defaults`` standing in
+    for a type that writes none."""
     ts = kb_schema.types.get(entry_type)
     raw = getattr(ts, "meta_fields", None) if ts is not None else None
     if raw is None and kb_schema.meta_fields == DEFAULTS:
-        key = (id(kb_schema), entry_type)
-        if key not in _SAID_ONCE:
-            _SAID_ONCE.add(key)
-            logger.info(
-                "kb.yaml `meta_fields: defaults` is defined from 0.28 (#2569); "
-                "ignored, so type %r opts in to nothing",
-                entry_type,
-            )
+        return DEFAULTS
+    return raw
+
+
+def defaults_left_out(kb_schema: KBSchema | None, entry_type: str) -> list[str]:
+    """The merged defaults a type's own list leaves out, sorted: what
+    ``orient``, ``kb_orient`` and ``index health`` name so that taking one
+    back is never silent (ADR-0055 3a.1). Empty for a type that takes
+    ``defaults``, and for a KB that has not opted in."""
+    if not opted_in_at_all(kb_schema):
+        return []
+    assert kb_schema is not None
+    raw = _raw_for(kb_schema, entry_type)
+    if raw is None or raw == DEFAULTS:
+        return []
+    spec = meta_spec_for(kb_schema, entry_type)
+    kept = set(spec.whole) | set(spec.writers) if spec is not None else set()
+    return [name for name in merged_defaults(kb_schema, entry_type) if name not in kept]
+
+
+def meta_spec_for(kb_schema: KBSchema | None, entry_type: str) -> MetaSpec | None:
+    """The effective declaration for ``entry_type``, or ``None``: not opted in.
+
+    ``None`` is today's behaviour, every surface (decision 29). The type's
+    own list or ``defaults``, else the KB-wide ``defaults``; refused
+    declarations are left out (and reported by :func:`meta_fields_findings`)."""
+    if not opted_in_at_all(kb_schema):
         return None
+    assert kb_schema is not None
+    raw = _raw_for(kb_schema, entry_type)
     # N7 (#2601): a read across many rows asks once per type, not per row.
     # The cache lives on the schema object, so a re-read kb.yaml (a new
     # KBSchema) starts afresh; it is keyed on the registered plugins too,
@@ -557,21 +628,15 @@ def meta_fields_findings(kb_schema: KBSchema) -> list[dict[str, str]]:
 
     Each finding is ``{where, message, severity}``: ``error`` for a refused
     declaration (a never-meta key, a sub-key off a split list, an index or a
-    missing ``[]``), ``warning`` for ``defaults``, which this release ignores.
+    missing ``[]``, a writer name a field of the type also has).
+    ``defaults`` is a declaration like any other: the KB-wide one is checked
+    on every type it reaches (the types ``kb.yaml`` declares without a list
+    of their own).
     """
     out: list[dict[str, str]] = []
     top = getattr(kb_schema, "meta_fields", None)
     if top is not None:
-        if top == DEFAULTS:
-            out.append(
-                {
-                    "where": "<kb.yaml>",
-                    "message": "meta_fields: `defaults` is defined from 0.28 (#2569); this "
-                    "release ignores it, so the KB opts in to nothing",
-                    "severity": "warning",
-                }
-            )
-        else:
+        if top != DEFAULTS:
             out.append(
                 {
                     "where": "<kb.yaml>",
@@ -580,8 +645,38 @@ def meta_fields_findings(kb_schema: KBSchema) -> list[dict[str, str]]:
                     "severity": "error",
                 }
             )
-    for type_name, ts in kb_schema.types.items():
-        raw = getattr(ts, "meta_fields", None)
+    for type_name in kb_schema.types:
+        raw = _raw_for(kb_schema, type_name)
         if raw is not None:
             out.extend(_resolve(kb_schema, type_name, raw).findings)
+    return out
+
+
+def declared_paths(spec: MetaSpec) -> list[str]:
+    """A resolved declaration as the paths it declares, sorted: whole fields,
+    ``field[].key`` and ``field.key``."""
+    paths = set(spec.whole) | set(spec.writers)
+    paths |= {f"{f}[].{s}" for f, subs in spec.item_subkeys.items() for s in subs}
+    paths |= {f"{f}.{s}" for f, subs in spec.map_subkeys.items() for s in subs}
+    return sorted(paths)
+
+
+def meta_fields_summary(kb_schema: KBSchema | None, types: list[str]) -> dict[str, Any] | None:
+    """What ``orient``, ``kb_orient`` and ``index health`` show (ADR-0055
+    3a.1, #2569): per type the KB has opted in, or has taken back out with its
+    own list, ``{"in_effect": [...], "defaults_left_out": [...]}``. ``None``
+    for a KB that has not opted in: those surfaces show nothing new."""
+    if not opted_in_at_all(kb_schema):
+        return None
+    assert kb_schema is not None
+    out: dict[str, Any] = {}
+    for type_name in sorted(set(types) | set(kb_schema.types)):
+        spec = meta_spec_for(kb_schema, type_name)
+        left_out = defaults_left_out(kb_schema, type_name)
+        if spec is None and not left_out:
+            continue
+        out[type_name] = {
+            "in_effect": declared_paths(spec) if spec is not None else [],
+            "defaults_left_out": left_out,
+        }
     return out

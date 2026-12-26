@@ -114,7 +114,7 @@ def rest_operations(app=None) -> list[EntryPoint]:
 
 
 @contextmanager
-def mcp_server() -> Iterator:
+def mcp_server(*, read_only: bool = False) -> Iterator:
     """An admin-tier ``PyriteMCPServer`` over a throwaway KB and index."""
     from pyrite.config import KBConfig, PyriteConfig, Settings
     from pyrite.server.mcp_server import PyriteMCPServer
@@ -124,7 +124,12 @@ def mcp_server() -> Iterator:
         (tmp / "inventory-kb").mkdir()
         config = PyriteConfig(
             knowledge_bases=[
-                KBConfig(name="inventory-kb", path=tmp / "inventory-kb", kb_type="generic")
+                KBConfig(
+                    name="inventory-kb",
+                    path=tmp / "inventory-kb",
+                    kb_type="generic",
+                    read_only=read_only,
+                )
             ],
             settings=Settings(index_path=tmp / "index.db"),
         )

@@ -136,6 +136,7 @@ class SocialPlugin:
                 PERSON_ARGUMENTS: {"user_id": CALLER},
             }
             tools["social_post"] = {
+                "annotations": {"destructiveHint": False},
                 "description": "Create a new writeup in a social KB",
                 "inputSchema": {
                     "type": "object",

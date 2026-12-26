@@ -32,7 +32,7 @@ from fastapi.testclient import TestClient
 
 from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings
 from pyrite.server import websocket as ws_module
-from pyrite.server.api import create_app, get_index_worker
+from pyrite.server.api import create_app
 from pyrite.server.websocket import broadcast_event, manager
 from pyrite.services.auth_service import AuthService
 from pyrite.storage.database import PyriteDB
@@ -209,7 +209,7 @@ class TestScopingHoldsOnTheSyncPath:
 
 
 def _worker(app):
-    return app.dependency_overrides[get_index_worker]()
+    return app.state.pyrite_start_index_worker()
 
 
 class TestIndexProgress:

@@ -1,0 +1,9 @@
+{
+  "description": "A / in the id is written %2F: an id with / is one file, never a subdirectory.",
+  "input": {
+    "id": "notes/intro"
+  },
+  "expected": {
+    "name": "notes%2Fintro.jsonl"
+  }
+}

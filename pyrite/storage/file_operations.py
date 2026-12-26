@@ -380,6 +380,40 @@ def apply(
     return current.text, report
 
 
+def mapping_layout(
+    text: str, span: FrontmatterSpan, path: Any = ()
+) -> tuple[list[tuple[Any, int]], int] | None:
+    """Where the pairs of the block mapping at ``path`` (``()`` the root) sit
+    in ``text``: ``([(loaded key, offset of the key's first character)],
+    offset where a new pair would go at its end)``, the end being where
+    ``Set`` (the root) or ``AddSubkey`` (a nested mapping) adds one. None
+    when there is no such block mapping (absent, a list, a flow mapping) or
+    the frontmatter cannot be parsed. Read only: ``pyrite kb meta inline``
+    (#2571) uses it to put a key back where ``move`` took it from, and then
+    checks the result parses to exactly what it meant."""
+    try:
+        doc = _parse(text, span)
+        segs = _segments(path) if path not in ((), "", None) else []
+    except OperationRefusedError:
+        return None
+    node: Any = doc.root
+    if segs:
+        trail, found = _walk(doc, segs)
+        if found < len(segs):
+            return None
+        node = trail[-1][2]
+    if not isinstance(node, MappingNode) or node.flow_style:
+        return None
+    keys = [(loaded, doc.s(k)) for k, _v in node.value if (loaded := _node_key(k)) is not _MISSING]
+    if node is doc.root:
+        end = doc.span.end
+    elif node.value:
+        end = _own_end(doc, _pair_end(doc, *node.value[-1]))
+    else:
+        return None
+    return keys, end
+
+
 # --- decision 3: equality ---------------------------------------------------
 
 
@@ -525,10 +559,20 @@ _LOCAL = threading.local()
 
 def _yaml() -> YAML:
     """One YAML instance per thread, reused: building one per parse was a
-    third of the cost of 500 operations (#732 round 1)."""
+    third of the cost of 500 operations (#732 round 1).
+
+    ruamel appends a ``DocInfo`` to ``doc_infos`` on every ``load`` and
+    ``compose`` and never removes one, and reads only the last (the current
+    document's). Emptying the list each time the instance is handed out keeps
+    one record per thread instead of one per parse (#2939). The list arrived
+    in ruamel.yaml 0.18.4; the versions before it that ``pyproject.toml``
+    still allows have nothing to empty."""
     y = getattr(_LOCAL, "yaml", None)
     if y is None:
         y = _LOCAL.yaml = YAML()
+    doc_infos = getattr(y, "doc_infos", None)
+    if doc_infos:
+        doc_infos.clear()
     return y
 
 

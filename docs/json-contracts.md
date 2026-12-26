@@ -48,6 +48,13 @@ JSON, not a promise that every command gives you the option.
   succeed on retry (e.g. a transient lock); `false` means the request
   itself needs to change first (e.g. a malformed query).
 
+For MCP `tools/call`, a top-level `error_code` in the JSON text sets the
+result's `isError` flag to `true`. Successful reads keep `isError` false even
+when they list `ignored_arguments`. An input schema violation returns
+`VALIDATION_FAILED`. Its `errors` array names the offending or missing
+`field` (for example, `entries[0].kb_name`) alongside `rule` (`"schema"`)
+and the validator's `message`.
+
 **`AMBIGUOUS`: an id in more than one KB (#528).** An entry or task id given
 without a KB (or with a blank one) that the index holds in more than one KB
 the caller can read is refused, never answered by config order. Every surface
@@ -92,9 +99,8 @@ continue it with `kb_read_body`. The listings (`tools/list`,
 The charge comes before any refusal. A `tools/call` naming an unknown tool, a
 tool above the server's tier, an undeclared argument to a write tool, or
 arguments its input schema refuses is charged, then refused; over the limit
-it answers `RATE_LIMITED` instead. The input-schema refusal keeps the SDK's
-own shape (an error result whose text starts `Input validation error:`). An
-unknown prompt name answers the refusal above, `data.error_code`
+it answers `RATE_LIMITED` instead. An unknown prompt name answers the
+refusal above, `data.error_code`
 `OPERATION_FAILED` and `message` `Unknown prompt: <name>`; before 0.27 it was
 a JSON-RPC error carrying the text alone. The checks that run before a tool,
 prompt or resource handler (KB resolution, the write and landing checks) run
@@ -201,6 +207,27 @@ Source of truth: `pyrite/exceptions.py` (the codes), `pyrite/utils/errors.py`
 (`build_error`, `cli_error`, `cli_error_from`), `pyrite/server/errors.py`
 (REST's central handler), `pyrite/server/mcp_server.py` (`_refusal`). The CLI
 root's own codes, `USAGE_ERROR` and `ERROR`, are in `pyrite/utils/errors.py`.
+
+A new error code for a refusal the domain can name is a `PyriteError` subclass
+with its own `error_code`, raised where the refusal happens, so REST, MCP and the
+CLI all answer with it. `cli_error(..., error_code=...)` is for the CLI root's
+own codes, not a way to add one to the contract. A test for it builds the
+world with `build_world` rather than patching `load_config`.
+
+## MCP tool annotations
+
+Each entry in `tools/list` includes `annotations.readOnlyHint`. Only tools
+registered at the read tier set it to true. Write, admin and unknown tiers
+set it to false. These entries also include `destructiveHint` (defaults to
+true) and `idempotentHint` (defaults to false). For example, `kb_link` adds a
+relationship and repeating it has no additional effect. `kb_delete` is
+destructive. These hints do not grant permissions.
+
+Plugins declare a tool's tier through `get_mcp_tools(tier)`. Return the tool
+first at the lowest tier allowed to call it. For an additive write, set
+`"annotations": {"destructiveHint": false}` on the tool definition. Only set
+`idempotentHint` to true if repeating the call is safe. Plugins cannot
+override the tier by supplying `readOnlyHint`.
 
 ## Unknown MCP arguments
 
@@ -534,10 +561,10 @@ is reproduced by a command in "Reproduce the codes" below, which CI runs.
 | `META_ITEM_UNMATCHED` | only on a type whose `kb.yaml` `meta_fields` declares sub-keys (`claims[].outcome`, `review.agent_note`; #2568, ADR-0055 3a.12): a write that replaces a value the file carries a declared sub-key in (a whole-field set of the list or the mapping, or a set of one item by path, `claims[0]`) would lose it, so the whole update is refused and nothing is written. Each `errors` row is `{field, rule: "meta_item_unmatched", reason, key, index, sub_keys, message, suggestion}`, plus `remove` (the MCP/REST `remove` argument that takes that item out, with the keys that single it out) or `unset` (its `field[i]` path, where no remove singles it out); `index` and `key` are `null` for a mapping. `reason` is `key_not_in_update` (no item of the update has that item's record key; `suggestion` is the CLI command), `key_ambiguous` (several items share the key and the update's `item_match_hash` singles out none, or a `remove` matched several items that differ: one row per item) or `value_changed` (the value changed, and the file carries the sub-keys on it, which were given on the old value). REST answers `422`. See [Declared meta](#declared-meta-omitted-and-writing-it-back). | Follow the row's `suggestion`: `remove` (or `unset`) the item, then send the update again; for `value_changed`, send the sub-keys cleared (`"outcome": null`), or take the item out and append the edited one. |
 | `VALIDATION_FAILED` | anything else the entry model refuses (an event without a date, a missing title), a `managed_fields` key in an update, a field Pyrite or the type manages on a create at any spelling (`status_change_log`, `adr_number`, `file_path`, ...: top level, dotted `metadata.k`, under `metadata`, or an alias of the field; REST `POST` refuses only the `metadata` spelling, see above; #1010), an `entry` key holding a whole `kb_get` envelope sent to `kb_update` or REST `PUT` (send `result["entry"]`'s fields at the top level; the file is left untouched; #1024), the ADR-0034 truncated-body refusal below, and a create whose path, chosen by `kb.yaml` (a static `subdirectory`, a `file_pattern`) or by a field value (a templated `subdirectory`), is one the index walk does not list: a dot-prefixed folder or file, a folder named `_templates` in any letter case, a file named `README.md` in any case, or a name not ending in `.md` (#1552; a field value adds an `errors` row `{field, rule: "entry_path", got, message}`; nothing is written; a dry run, `validate_only` and bulk validate answer the same, counting the paths earlier items of the batch would take; the answer, not the path: no dry run reports the file name the write will use; batch taken paths are compared ignoring letter case and Unicode normalisation on every disk, so two such paths that differ only in case step the second to `-2` or refuse a colliding `file_pattern`; #1623), and an invalid `content_hash` precondition (`format`, non-echo `null`, or `managed` when updating literal `content_hash` frontmatter; see Update conflict guard below). Unchanged by ADR-0037 theme 2 (2026-09-25): REST, MCP and the CLI already agreed on this code, so no `legacy_error_code`. | Fix the named field. For a truncated body, reassemble it with `kb_read_body` and retry without the marker. |
 | `CONFLICT` | the file changed since the read whose `content_hash` the update carried (#1900), or the file kept changing between the update's read and its replace, five tries in a row; nothing was written. REST answers `409`; MCP and the CLI use the shape above. | Re-read the entry, then repeat the update. |
-| `STORAGE_ERROR` | a storage fault on the write (REST `500`). The message is fixed text; the cause is in the server log. One exception: an index Pyrite cannot bring to its schema when it opens it (a column that cannot be added in place, a migration that failed) is refused with a message naming only schema versions and `table.column`, plus a `suggestion` (#1260); a lock met while opening, upgrading or writing the index is the retryable one. | Read `retryable`: `true` only for a locked database, so wait and repeat; `false` needs an administrator. |
+| `STORAGE_ERROR` | a storage fault on the write (REST `500`). The message is fixed text; the cause is in the server log. One exception: an index Pyrite cannot bring to its schema when it opens it (a column that cannot be added in place, a migration that failed) is refused with a message naming only schema versions and `table.column`, plus a `suggestion` (#1260); a lock met while opening, upgrading or writing the index is the retryable one. A write whose index row another process deleted or changed at the same moment, and that did not land, is this code with `retryable: false` and a `suggestion` to run `pyrite index sync`: the entry's file may already be written, so repeating a create is not the way back (#2729). | Read `retryable`: `true` only for a locked database, so wait and repeat; `false` needs an administrator. |
 | `OUTSIDE_KB_ROOT` | a commit's caller `paths` entry that leaves the KB ([KB commit answer](#kb-commit-answer)); a write to a KB entry whose path leaves the KB root: the entry file, or a folder on its path, is a symbolic link to somewhere outside the KB's folder, or a configured path (a type's `subdirectory`, a `file_pattern`) leads outside it. The writer opens each folder beneath the KB root without following a link, so a folder swapped for a link while the write runs is refused the same way. Every write refuses it before anything is written: `create`, `update` (including `qa fix`'s), `rename`, `delete`, `schema migrate`, the reconcile move, software-kb's `migrate-standards`. A write **by id** (`update`, `rename`, `delete`) never reaches such a file: a file that is a link out of the KB, or has a second hard link, is not the KB's, so an id it holds matches nothing and the answer is `NOT_FOUND`, the same as for an id nothing holds, whatever that file holds. `OUTSIDE_KB_ROOT` is the answer where the path itself is the KB's name for the file (a `create` at that path, a folder on the way swapped for a link while the write runs). An update used to write through such a link to its target. A link whose target is inside the KB is still written through, and stays a link. The message names no path; the server log does. One neighbour keeps its code: a write whose own path is a file with more than one hard link (a write that does not look the file up by id) is `STORAGE_ERROR` (its other name may be outside the KB; the message names the KB-relative path only), in a KB under git or not; and `migrate-standards`, which moves the file, refuses an entry whose file is a symbolic link with `VALIDATION_FAILED` and the reason (the link's target is never removed). A `rename` moves nothing, so it is written through a link whose target is inside the KB, as an update is. | Replace the link with the file or folder it points to, inside the KB, then retry. |
 | `LANDING_REFUSED` | a write with no place to land under the KB's `landing` (ADR-0044 §1): the KB is `landing: review` and the writer's change set cannot be made (no git repository, no user to own it), a write that names several KBs one of which lands in a change set, or a database-only record asked of a change set (a review verdict: `sw_review`, `POST`/`DELETE /api/reviews` on a `landing: review` KB), which the change set could not carry through its merge; that one is available to the operator, or after the merge. Nothing is written to the KB's files or its index, and a write never falls back to them. The refusals above come before the working copy is made, so none leaves a worktree or branch behind. Two refusals after it is made are possible in principle (its config or its index cannot be opened); they leave the new working copy, unused, at main's commit. | Write to one KB at a time, or ask the operator about the KB's landing. |
-| `UNSAFE_DESTINATION` | export to a repository: a directory or file the export would create or write in its temporary clone does not resolve inside that clone (a link in the cloned repository, or a name leading out of it). Nothing is committed or pushed. | Remove the link from the target repository, or export to another one. |
+| `UNSAFE_DESTINATION` | export to a repository: a directory or file the export would create or write in its temporary clone does not resolve inside that clone (a link in the cloned repository, or a name leading out of it). Nothing is committed or pushed. `skill install` also refuses a symlink at any component of the project skill path. | For export, remove the link from the target repository or export to another one. For `skill install`, inspect the link before retrying. |
 | `QUERY_SYNTAX` | An indexed search query is empty or whitespace-only, or the search parser rejects it. A common parse error is an unquoted token containing `-`, `:` or `.` used with `AND`/`OR`/`NOT` or a phrase quote. | Provide at least one search term for a blank query. For an unquoted token, quote it as in `"bar-baz"`. |
 
 All are `retryable: false` except `CONFLICT` (always `true`) and `STORAGE_ERROR`
@@ -692,6 +719,15 @@ duplicate). Appending to `links` through MCP `kb_update`, CLI
 writes the link without this warning yet. Matching is exact and case-sensitive: `Implements` is not
 `implements`. The `related` alias resolves to `related_to` and draws no
 warning, and neither does a relation left out (the `related_to` default).
+A caller-supplied entry id that is not a slug of itself (spaces, capitals,
+underscores, non-ASCII, longer than 80 characters after slugging) is still
+written as asked, on `create` (explicit `id`), `add` / `bulk-create` (an `id`
+the file or item names) and `rename` (`new_id`), and reported as `{"code": "NON_SLUG_ID", "id": "<as written>", "slug":
+"<generate_entry_id(id)>"}` in that write's `warnings` (#1271). A derived
+create id never warns, including the
+`<date>--<slug>` form an event derives. Path-unsafe ids (`a/b`, leading `.`) stay refused.
+`pyrite rename` prints the same `Warning:` lines in rich output; JSON omits
+`warnings` when empty.
 
 **`index health` → `off_list_values`.** One row per off-list value of a
 declared enum: `{kb, id, type, field, value, allowed, origin, severity}`.
@@ -720,10 +756,10 @@ a row here (a test compares this table with the command's output).
 | `undeclared_types` | Entries whose `type` is not declared in the KB's `kb.yaml`, core types included. | Warning | Hand edit the `type`, or declare it in `kb.yaml`, then `pyrite index sync`. |
 | `missing_required_fields` | Entries missing a field the type's `required:` list declares. | Warning | `pyrite update <id> -f <field>=<value>`. |
 | `subdirectory_mismatches` | Entries whose file is outside the type's declared `subdirectory:`. | Warning | `pyrite index reconcile <kb> --apply`. |
-| `malformed_frontmatter` | Files that read but whose frontmatter does not parse. | Warning | Hand edit the YAML, then `pyrite index sync`. |
-| `unreadable_files` | Files that exist but whose bytes cannot be read or decoded. | Failure | Fix permissions or encoding, then `pyrite index sync`. |
+| `malformed_frontmatter` | Files that read but whose frontmatter does not parse. Rows carry `ids` and `fix` (see "`ids unreadable`"). | Warning | Hand edit the YAML, then `pyrite index sync`. |
+| `unreadable_files` | Files that exist but whose bytes cannot be read or decoded. Rows carry `ids` and `fix` (see "`ids unreadable`"). | Failure | Fix permissions or encoding, then `pyrite index sync`. |
 | `unreadable_kbs` | KBs whose `kb.yaml` Pyrite could not check or read (for example, a KB folder it may not search), as `{kb, error}`; every other KB is still checked. | Failure | Fix the folder's permissions, then `pyrite index sync`. |
-| `unreadable_folders` | Folders below a KB's root that the index walk could not list (for example, mode `000` or `100`), as `{kb, path, error}`: `path` KB-relative, `error` the fixed `KB_UNREADABLE` message, never the OS's words. The index rows of the entries under such a folder are kept as they are (#1546). Only the outermost of nested folders is named; a folder under a dot-prefixed folder or `_templates/` is never named (the walk lists nothing there). A symbolic link the OS reports as one is never named, whatever its target. REST `GET /api/kbs/{name}/health`, MCP `kb_registry_health` and `pyrite kb health` carry it as a count. See "A folder or file Pyrite cannot reach". | Failure | Fix the folder's permissions, then `pyrite index sync`. |
+| `unreadable_folders` | Folders below a KB's root that the index walk could not list (for example, mode `000` or `100`), as `{kb, path, error, ids, fix}`: `path` KB-relative, `error` the fixed `KB_UNREADABLE` message, never the OS's words, `ids` null (see "`ids unreadable`"). The index rows of the entries under such a folder are kept as they are (#1546). Only the outermost of nested folders is named; a folder under a dot-prefixed folder or `_templates/` is never named (the walk lists nothing there). A symbolic link the OS reports as one is never named, whatever its target. REST `GET /api/kbs/{name}/health`, MCP `kb_registry_health` and `pyrite kb health` carry it as a count. See "A folder or file Pyrite cannot reach". | Failure | Fix the folder's permissions, then `pyrite index sync`. |
 | `orphaned_entries` | Indexed IDs absent from the readable files although the recorded path exists. | Failure | `pyrite index sync` (or hand edit the ID). |
 | `invalid_statuses` | Entries whose `status` a plugin validator's enum rejects. | Warning | `pyrite update <id> -f status=<allowed>`. |
 | `off_list_values` | Off-list values of declared enums, with their `origin` and `severity`. | Failure for `severity: error`; warning for `warning`; `info` changes nothing | `pyrite update <id> -f <field>=<allowed>`. |
@@ -736,7 +772,8 @@ a row here (a test compares this table with the command's output).
 | `type_name_drift_total` | Number of drift groups before the report's cap. | Metadata, not a finding | Fix the groups listed there. |
 | `type_name_drift_has_more` | Whether more drift groups exist beyond the 100-group cap. | Metadata, not a finding | Narrow with `-k <kb>`; fix the groups listed. |
 | `schema_errors` | KBs whose `kb.yaml` failed to load. A row with `error_code: KB_CONFIG_INVALID` (the file does not load as a mapping, #1547) is Unhealthy; a row with no `error_code` (a key with the wrong shape, such as `types: null`) is a Warning. | Unhealthy / Warning | Hand edit `kb.yaml`, then `pyrite index sync`. |
-| `unmodellable_frontmatter` | Files whose frontmatter Pyrite cannot model (a non-string key, a set, a duplicate key). | Warning | Hand edit the unsupported frontmatter, then `pyrite index sync`. |
+| `unmodellable_frontmatter` | Files whose frontmatter Pyrite cannot model (a non-string key, a set, a duplicate key). Rows carry `ids` and `fix` (see "`ids unreadable`"). | Warning | Hand edit the unsupported frontmatter, then `pyrite index sync`. |
+| `undetermined_ids` | Files that load but whose `id:` is a list or a mapping, which names no entry, as `{kb, path, line, ids, fix}`: `path` KB-relative, `ids` null (#2688). `pyrite kb meta move` converts nothing while there is one. Not carried by REST or MCP. | Warning | Give the file one text value for `id:`, then `pyrite index sync`. |
 | `double_spellings` | Fields one file spells twice (`k:` and `metadata.k`, or a field and its alias). | Warning | `pyrite qa fix <kb>` when both values are identical; otherwise hand edit both spellings. |
 | `checks` | The detailed arrays behind the counts above, under the same key names. | Not a finding | Fix the rows above; this key repeats them for callers that want paths and ids. |
 
@@ -744,7 +781,7 @@ a row here (a test compares this table with the command's output).
 `unreadable_files` and `orphaned_entries` arrays both at the top level and in
 `checks`:
 
-- `unreadable_files` rows are `{kb, path, error}`. They represent files that
+- `unreadable_files` rows are `{kb, path, error, ids, fix}`. They represent files that
   exist but whose bytes cannot be read or decoded (an `OSError` or a
   `UnicodeError`, for a Markdown file and a `__collection.yaml` alike);
   `error` includes the exception type and message. Any such row makes status
@@ -907,14 +944,17 @@ One rule decides both and the refusal
 non-mapping or one flow-style `{...}` root) gets no write through Pyrite,
 body included; an update is refused with `VALIDATION_FAILED` and the reason
 (#760 (b)). `index health` lists each such file once under
-`unmodellable_frontmatter`: `{kb, id, path, line, reason}`, where `line` is
+`unmodellable_frontmatter`: `{kb, id, path, line, reason, ids, fix}`, where `line` is
 the 1-based line of the key (or root) the reason names, `reason` is the
 refusal's own text, and `id` is the reader's id for the file (an explicit
-`id:`, else the one derived from the title; the file's stem when the file
-cannot be read at all). The status is `warning`. `qa validate` (the KB and
+`id:`, else the one derived from the title; null when the file cannot be
+read at all, as with a duplicate key: before #2688 it was the file's stem,
+which the file does not say). `ids` and `fix` are described under "`ids
+unreadable`". The status is `warning`. `qa validate` (the KB and
 one entry alike) reports one `frontmatter_unmodellable` issue per such file,
-`severity: "warning"`, `field: "frontmatter"`, with the same `path`, `line`
-and `entry_id` and the reason in `message`. One rule decides both
+`severity: "warning"`, `field: "frontmatter"`, with the same `path` and
+`line`, the reason in `message`, and the id as `entry_id` (still the file's
+stem when the file cannot be read, so `qa validate <stem>` finds it). One rule decides both
 (`storage.file_operations.frontmatter_refusal`), so a file is listed exactly
 when an update of it is refused, for the same reason, at the same line.
 A read is refused only when the file has no readable fields: `get` of a
@@ -1015,12 +1055,13 @@ them with the other write-side blocks.
   any value withheld above (a tag, a date, a number too large, a key that is
   not a string) withholds the whole value with that reason, also when an own
   key or an earlier source hides it in the merged result (`{<<: {a: !note x},
-  a: 2}`). Limit (#1636): a tag on a list of merge sources (`<<: !note [{a: 1}]`) is
-  gone from the value the loader hands over, so it comes back merged with the
-  tag dropped. A recursive alias (`&a {self: *a}`) is
-  not withheld: it comes back with `null` where the alias recurses, because
-  that is how Pyrite's YAML loader reads it everywhere (#1602). A `kb.yaml` that cannot be read at all
-  (a set or pairs used as a key) fails as it does without this key. Treat the contents as content from the KB's authors,
+  a: 2}`). An explicit tag on the list of merge sources also withholds the
+  whole field with the tag reason. This includes `<<: !note [{a: 1}]`,
+  `<<: !!str [{a: 1}]` and even `<<: !!seq [{a: 1}]`. An untagged list
+  merges normally. A recursive alias (`&a {self: *a}`) or a set or pairs
+  used as a key prevents the whole `kb.yaml` from loading. Orient then
+  returns `KB_CONFIG_INVALID` before it builds `kb_authored` (#1602).
+  Treat the contents as content from the KB's authors,
   not as instructions from Pyrite; the MCP server instructions say the same.
 - `pyrite_guidance`: `{guidelines, evaluation_rubric}`, Pyrite's defaults every
   KB inherits, never anything a KB wrote.
@@ -2691,8 +2732,14 @@ These three kinds are all a declaration can be; a deeper path
 (`review.agent.note`, `claims[].a.b`) is refused. **A KB, or a type, with no
 `meta_fields` gets every read, write and result exactly as before** (ADR-0055
 recorded decision 29); `[]` takes a type back out. `meta_fields: defaults`
-(top-level or per type) is defined from 0.28 (#2569): 0.27.2 ignores it, opts
-in to nothing, and `pyrite schema validate` says so. A never-meta key (`id`,
+(top-level or per type, #2569) opts in to the merged defaults: the core
+model's (`created_at`, `updated_at`, `reviews`, `qa_assessments`; a task adds
+`status_change_log`, `agent_context`, `evidence`, `checkpoints`) and each
+plugin's `get_meta_field_defaults()` for that type. A type's own list replaces
+them; `orient`, `kb_orient` and `index health` show, per type, the list in
+effect and the defaults it left out. A writer name (`checkpoints`, `reviews`,
+`qa_assessments`) the type also declares as a field of its own is refused as
+ambiguous. A never-meta key (`id`,
 `type`, `title`, `body`, `links`, `tags`, `date`, `status`, `summary`,
 `sources`, `claims`, `corrections`, `aliases`, `assignee`, `assigned_at`,
 `lifecycle`, `_schema_version`) cannot be declared whole; a sub-key of one only
@@ -2810,6 +2857,189 @@ declares a `sources[]` sub-key the refusal's `suggestion` (REST `hint`) names
 the item path: `--append 'sources={...}'` to add, `--remove 'sources={"url":
 "<url>"}'` to drop by key, both to change a citation. On any other type the
 refusal is today's, word for word.
+
+### Declared meta read from `.kb/meta/`: `kb_meta`
+
+Pyrite reads each opted-in entry's ledger, `.kb/meta/<ledger name>.jsonl`
+(the layout: [`docs/kb-format.md`](kb-format.md#layout)),
+and returns the meta rebuilt from it under **`kb_meta`**, beside `derived`
+and never merged into the fields (#2569, ADR-0055 3a.4, 3a.7). Every
+single-entry read carries it: `pyrite get --format json`, `pyrite-read get`,
+MCP `kb_get` and REST `GET /api/entries/{id}`. An entry whose type has not
+opted in has no `kb_meta`, and its read is byte for byte what it was.
+
+```json
+"kb_meta": {
+  "ledger": {"name": "river-survey.jsonl", "read": true},
+  "fields": {"sources": [{"verified": true, "verified_date": "2026-02-01"}, {}, {}]},
+  "unknown": ["sources[1].verified", "sources[1].verified_date", "claims[0].outcome"],
+  "records": [{"id": "r-0001", "ts": "...", "author": "...", "kind": "work_log",
+               "target": "entry", "note": "...", "status": "history"}],
+  "stale": [], "orphaned": [], "duplicates": [], "both": [], "skipped": []
+}
+```
+
+- `ledger`: the file's name and whether it was read. When it was not,
+  `reason` says why, and the rest is an empty rebuild: `absent` (normal: no
+  ledger, or `.kb/meta/` deleted or ignored), `unknown_meta_format_version`
+  (with the value), `shared_by_case` (another live entry's ledger name is equal
+  after case folding, decided from the live ids, not the names on disk; `with`
+  names it, and records attach to neither) or
+  `unreadable`. A single read takes the live ids from the index, so a twin
+  file added by hand is seen once `index sync` has indexed it: an id is
+  written in a file's frontmatter, not its name, so seeing twins without the
+  index would mean reading every file of the KB on every read.
+- `fields`: values read from records only, never the file's. A list field is
+  a list in the file's item order, each item the sub-keys attached to it (`{}`
+  where none did); a mapping field the sub-keys attached to it. A whole field
+  made of records (a task's `status_change_log`) is its records' `data.value`
+  in line order, or, from a record with `data.shape: "value"`, that record's
+  `data.value` whole (what `pyrite kb meta move` writes). One home per field per entry: a value the file carries wins,
+  and the record is listed under `both`.
+- `unknown`: each declared split sub-key the entry has an item for and no
+  one has a value for, as a path (`sources[1].verified`). A null in the file
+  is the file's own value (not verified, or cleared) and wins: it is not
+  unknown, a record for that sub-key is listed under `both` and supplies
+  nothing, and the index column is `NULL`. Unknown is never
+  false: the item in the read's `sources` leaves `verified` out, the rich
+  read prints `verified: unknown`, and the index's source `verified` column is
+  `NULL`. A KB that does not declare the sub-key keeps `0`.
+- `records`: the records about the entry or a field as a whole, each
+  `status: current` (a `review`, `verification` or `challenge` of the entry,
+  or a record about a field, whose `value_hash` is the content's) or `history`
+  (no hash; an entry-level `work_log`, `comment`, `sweep` or other record that
+  judges nothing, hash or not; a record anchored to a block, a heading or a
+  quote; or a record that makes up a whole field). A record written back by
+  `pyrite kb meta inline` is `history` with `inlined_by` (the id of the
+  `work_log` record with `verdict: "inlined"` that names it), and gives no
+  value; one whose sub-keys `inline --field` wrote back only in part still
+  gives the others, and is `history` once every one is back. A record a
+  later record's `supersedes` names is `history` with `superseded_by` (that
+  record's id), gives no value and is never stale. An item or mapping
+  record that gives a sub-key the file also carries, and a whole-field
+  record whose field the file carries, is `history` with `overridden` (those
+  paths, also under `both`): it reads as history, never current, while an
+  item record's other sub-keys still attach.
+  Other item
+  records that attach are not listed here: their values are under `fields`,
+  and nothing in the read says which record gave a value. `stale` (key matches, hash does not), `orphaned`
+  (no item has the key) and `duplicates` (equal key and hash: attached to
+  neither) are each kept and listed, never presented as current; `skipped`
+  lists lines that are not records (`{line, reason}`). Records before the
+  last `work_log` with `verdict: "deleted"` are not read.
+
+**Batch reads carry the file's own `verified`, never the rebuilt one.**
+`kb_batch_read`, REST `POST /api/entries/batch` and `pyrite batch-read` answer
+from the index, whose source `verified` column holds the rebuilt value (the
+ledger's where the file has none). On a type that declares
+`sources[].verified`, each source in a batch row carries the file's own
+`verified`, and leaves it out where the file gives none, as the single read's
+`sources` do; the answer is the same with `.kb/meta/` present or deleted, and
+the ledger's value is the single read's `kb_meta`. A row indexed before this
+release leaves `verified` out of every source until the next `index sync`.
+Every other type's batch rows are as before.
+
+**`index sync` re-derives the rebuilt column without the entry file
+changing.** The column is computed from the entry file and from its ledger,
+the live ids that share that ledger by case, and `kb.yaml`'s declaration and
+`meta_format_version`. An incremental sync re-derives a row when any of those
+changed since the row was written (a ledger edited, added, deleted or
+renamed; a case twin added or removed; the type opting in or out), so it
+gives what `index build` gives. Such a row is rewritten and not counted as
+`updated`: the entry did not change.
+
+Bounded reads leave `kb_meta.fields` out as they leave the file's declared
+meta out, naming what they left under `omitted`; a field named in `fields`
+keeps its rebuilt value. `kb_update` sets an echoed `kb_meta` aside (listed in
+`ignored`): no read or update writes under `.kb/meta/`; only `pyrite kb meta
+move` and `inline` do, when run ([below](#kb-meta-conversion-answer)).
+`index health` reports, per opted-in KB, under `checks.kb_meta`: the lists in
+effect, an unknown `meta_format_version`, ids that share a ledger by case,
+names that are not ledger names, ledgers with no entry, and stale, orphaned,
+duplicate and doubled records; a KB that has not opted in gets one
+`not_opted_in` row only when `.kb/meta/` exists. None of these rows changes the
+health status or the exit code.
+
+### KB meta conversion answer
+
+`pyrite kb meta move` and `pyrite kb meta inline` (#2571; the format:
+[`docs/kb-format.md`](kb-format.md#moving-meta-out-of-the-files-and-back))
+answer, with `--dry-run` or not:
+
+```json
+{
+  "kb": "my-kb", "action": "move", "dry_run": false,
+  "fields": {"sources[].verified": {"entries": 1, "values": 2},
+             "review_note": {"entries": 1, "values": 1}},
+  "entries": [{"id": "river-survey", "path": "river-survey.md",
+               "ledger": ".kb/meta/river-survey.jsonl",
+               "fields": ["review_note", "sources[0].verified", "sources[1].verified"],
+               "records": ["r-5f0c..."]}],
+  "skipped": [{"id": "river-survey", "path": "river-survey.md", "field": "sources[2]",
+               "reason": "no_key", "message": "...", "suggestion": "..."}],
+  "kept": [{"id": "river-survey", "path": "river-survey.md", "field": "created_at",
+            "reason": "timestamp", "message": "..."}],
+  "stale": [], "orphaned": [], "uncommitted": [],
+  "files": [".kb/meta/river-survey.jsonl", "river-survey.md"],
+  "committed": {"commit": "3f2a...", "files": ["..."]},
+  "not_committed": []
+}
+```
+
+- `fields`: per declaration (`kb.yaml`'s spelling), the entries and values
+  converted. `entries[].fields`: the paths converted in that entry.
+  `entries[].records`: under `move`, the ids appended (on a dry run, how many
+  would be); under `inline`, `records_inlined`, the ids written back.
+- `skipped`: each value left where it was, with `reason`: `no_key`,
+  `duplicate`, `both`, `unhashable`, `spelled_otherwise`, `spelled_twice`
+  (a declared field the file spells twice; the row adds `spellings` and a
+  `suggestion` naming `pyrite qa fix`), `empties_mapping`,
+  `shared_by_case`, `undetermined_id`, `ledger_unreadable` or `unreadable`
+  (`field` is absent for a whole entry; an `unreadable` row has no `id`). A
+  file that does not load is skipped as `unreadable` and left as it is, but
+  its id still counts: the entry whose ledger it shares by letter case is
+  `shared_by_case`. If its YAML parses, that is the id it states, or the one
+  Pyrite derives. An entry file whose frontmatter does not parse, or does
+  not decode as UTF-8, never has a determined id, even with an `id:` line
+  that reads plainly (ADR-0057);
+  nor does one that cannot be opened, or a folder that cannot be listed. It
+  could share any ledger, so nothing is converted: the file is reported as
+  `unreadable`, and each entry that would have been converted is
+  `undetermined_id`, its `message` naming the file to fix and
+  `pyrite ids unreadable`, which lists every such file. A
+  `__collection.yaml` counts the same way. A file with no frontmatter holds no id
+  and holds nothing back, whether or not it decodes; a UTF-16 file still
+  reads that way (#2700). `kept`: what `move` leaves in place by design, with
+  `reason` `timestamp` (`created_at`, `updated_at`), `explicit_null` (a
+  value the file writes as null is the file's own statement and is never
+  moved) or `empty_list` (a list field with no items: a list is recorded one
+  record per item, so there is nothing to record); none counts as a failure.
+  `stale` and `orphaned` (`inline` only): the records not written back, as
+  `kb_meta` lists them, with the entry's `id` and `path`.
+- `files`: the KB-relative files the run writes (on a dry run, would write).
+  `committed`: the run's one commit, or null (`--dry-run`, `--no-commit`, or
+  nothing to write). `not_committed`: the files written but left out of the
+  commit because git ignores them (a KB that lists `.kb/meta/` in
+  `.gitignore`, ADR-0055 3.3); the commit holds the rest.
+- **Exit codes** ([below](#exit-codes-cli)): 0 when every selected value was
+  converted, or there was nothing to convert; 3 (partial) when some were and
+  some are listed under `skipped`, `stale` or `orphaned`; 1 when nothing was
+  converted and something was listed.
+- **Refusals**, before anything is written, a dry run refusing as the real
+  run would: a read-only KB (`KB_READ_ONLY`); a KB whose `kb.yaml` declares no
+  `meta_fields`, or an unknown `meta_format_version` (`VALIDATION_FAILED`, the
+  suggestion naming `meta_fields: defaults`); a file the run would rewrite
+  with uncommitted changes (`VALIDATION_FAILED`, naming them); a commit asked
+  of a KB outside git (`NOT_A_GIT_REPO`, the suggestion naming
+  `--no-commit`); a commit git would refuse (a merge, rebase, cherry-pick or
+  revert in progress, a path it cannot commit: `VALIDATION_FAILED`).
+- **A run that stops partway** (the disk fails, a file changed after the
+  plan read it, the commit fails) answers `INTERNAL_ERROR`, its message
+  naming every file written so far. Each was clean before the run, so either
+  commit them and run the same command again, which finishes what is left
+  (a value already in the ledger leaves the file with no new record; one
+  already back in the file is named by the inline record, and what that
+  record still gives is restated), or restore them with git to undo.
 
 ### `body_chunk_size: 0` in a multi-entry read
 
@@ -2990,7 +3220,8 @@ migrates; until then `kb validate` drift exits `2` and `ids missing` `3`.
   - `pyrite init` that created the KB but could not index it, and
     `pyrite extension install --verify` that installed a plugin that would not
     load (always `3`: the install happened);
-  - `pyrite ids missing` (a file has no `id:`, an empty one, or cannot be
+  - `pyrite ids missing` (not `ids unreadable`, which is a check: `0` or `1`;
+    a file has no `id:`, an empty one, or cannot be
     read) and `pyrite ids pin` (a file or collision group was left, and the
     output says which and why). See `docs/pinning-entry-ids.md`.
 
@@ -3074,7 +3305,12 @@ nothing (no `--format`, no `PYRITE_FORMAT`), it answers as it did before it
 joined the contract: its result as text, a refusal as one `ERROR [CODE]` line,
 and a storage fault (`STORAGE_ERROR`) as the JSON error shape. An asked-for
 format applies to the whole answer. For `kb commit`, the default is JSON;
-`--format text` is an alias for `--format rich` on that command.
+`--format text` is an alias for `--format rich` on that command. For `kb meta
+propose`, the default is also JSON and `--format text` is an alias for
+`--format rich`; on success, `--format yaml` (or `PYRITE_FORMAT=yaml`) prints
+only the bare `types:` snippet (no shared `outcome` envelope, and any unknown
+`meta_format_version` message goes to stderr), while refusals stay the shared
+YAML document with `outcome`.
 
 A command with no `--format` prints its refusals as Rich text too, so branch
 on the exit code, not on JSON, until its module takes the shared option.
@@ -3153,6 +3389,33 @@ Every format a person reads (rich, markdown, plain text, warning and error
 lines) shows a control character from KB content as a visible escape such as
 `\x1b` and Rich markup in it as written. `json`, `yaml` and `csv` are for
 programs and stay byte for byte: `csv` carries content as it is, by design.
+
+#### Spreadsheet-safe CSV (opt-in)
+
+CSV stays raw by default because scripts depend on the original cell values.
+When opening a file in a spreadsheet, choose the spreadsheet-safe form.
+
+| Surface | Raw CSV (default) | Spreadsheet-safe CSV |
+| --- | --- | --- |
+| CSV-capable `pyrite` and `pyrite-read` commands | `--format csv` | `--format csv-safe` |
+| REST routes that negotiate the response format | `Accept: text/csv` | `Accept: text/csv` with the query parameter `csv_safe=true` |
+| `GET /api/entries/export` | `format=csv` | `format=csv-safe` or `format=csv&csv_safe=true` |
+
+Spreadsheet-safe CSV puts a single quote (`'`) before cells beginning with
+`=`, `+`, `-`, `@`, tab (`\t`) or carriage return (`\r`), including column names.
+The quote marks the value as text for the spreadsheet. A CSV parser sees the
+quote as part of the value, so `=1+1` becomes `'=1+1` and signed numbers like
+`-2` and `+1` become `'-2` and `'+1`. Empty cells and JSON cells beginning with
+`[` or `{` stay unchanged. The media type stays `text/csv` and downloads keep
+the `.csv` extension.
+
+For negotiated CSV, `csv_safe` accepts `true`/`1`/`yes`/`on` and
+`false`/`0`/`no`/`off`. Other values return HTTP 400 with `VALIDATION_FAILED`.
+The export route uses standard Boolean query validation (HTTP 422 on invalid input).
+On the export route, `csv_safe` applies only to `format=csv`: it is ignored for
+other formats (such as `format=json&csv_safe=true`), and
+`format=csv-safe&csv_safe=false` still returns spreadsheet-safe CSV.
+Commands using the shared format option and `search --batch` refuse both CSV formats.
 
 Empty projected CSV responses retain their column header and contain no data
 records. Rich retains each command's existing no-results message. JSON and
@@ -3323,6 +3586,87 @@ not parse still loses its row, as before.
   and `unreadable_files` as integer counts in its job result (never server
   paths); `pyrite index health` names each folder and file locally.
 
+## `ids unreadable`: every file Pyrite cannot load
+
+`pyrite ids unreadable -k <kb>` lists each file of the KB that Pyrite cannot
+load as an entry, and each folder it cannot list, exactly once (#2688). It
+reads the files, not the index, so it works before the first `index sync`, and
+it writes nothing. CLI only: REST and MCP health stay counts. It exits `0` when the
+list is empty and `1` when it is not; an error (an unknown KB, a `kb.yaml`
+that does not load) also exits `1`, with the [error shape](#error-shape) and
+no `unreadable` key. For a KB named `notes` whose `people/ada.md` is
+
+```markdown
+---
+id: ada
+title: Ada: a life
+---
+```
+
+`pyrite ids unreadable -k notes` prints
+
+```json
+{
+  "kb": "notes",
+  "unreadable": [
+    {
+      "path": "people/ada.md",
+      "reason": "invalid_yaml",
+      "line": 3,
+      "column": 11,
+      "ids": null,
+      "fix": "Fix the YAML at line 3, column 11 of people/ada.md, then run `pyrite index sync`."
+    }
+  ],
+  "count": 1,
+  "outcome": "nothing"
+}
+```
+
+`--format rich` prints the same rows as text. `outcome` is `"done"` for an empty
+list and `"nothing"` for any other, the kind whose exit code is `1`.
+
+| Field | Value |
+|---|---|
+| `path` | The file or folder, relative to the KB. Rows are sorted by it. |
+| `reason` | A code from the table below. |
+| `line` | 1-based, in the file (its opening `---` is line 1), or null when no line is known. |
+| `column` | 1-based, or null. |
+| `ids` | The ids the file may hold: a list, or null when they cannot be determined, so it may be any id. Text that does not parse never proves an id, however plainly its `id:` line reads (ADR-0057). `[]`: the file holds no entry. Never a filename. |
+| `fix` | What to do, on one line. It may name fields or the loader's own words; do not parse it. |
+
+| The file | Reason | `ids` |
+|---|---|---|
+| A folder that cannot be listed. Its files are not guessed at. | `folder_unreadable` | null |
+| The operating system refused the read. | `file_unreadable` | null |
+| A symbolic link out of the KB or to itself, or a file with a second hard link. Nothing it leads to is read. | `outside_kb` | null |
+| A folder, pipe or device with an entry file's name. | `not_a_file` | null |
+| Bytes that are not UTF-8. | `not_utf8` | null; `[]` with no frontmatter |
+| A UTF-16 file. | `utf_16` | `[]`, whatever it states (#2700) |
+| No opening `---` line. | `no_frontmatter` | `[]` |
+| No closing `---` line. | `unclosed_frontmatter` | null |
+| A line that starts with `---` and is not a `---` line on its own. | `bad_delimiter` | null |
+| TOML or JSON frontmatter. | `unsupported_frontmatter` | null |
+| YAML that does not parse. | `invalid_yaml` | null |
+| YAML past Pyrite's size or nesting limits, or with a recursive alias. | `yaml_over_limit` | null |
+| A key written twice. | `duplicate_key` | null |
+| YAML that is not `key: value` at its root. | `not_a_mapping` | null |
+| A tagged or complex key the type's loader fails on. | `unmodellable_key` | a list |
+| It parses, and its type does not accept a value. | `refused_by_type` | a list; null when no id can be derived |
+| It loads, but its `id:` is a list or a mapping. | `id_not_text` | null |
+
+Not listed: a file that loads, with or without an `id:` (`pyrite ids missing`
+lists those without); an in-KB link to another entry file (it is that file's),
+or to nothing (`index health`'s `dangling_links`); a file the walk skips, such
+as a README. A file that loads but that no update reaches (a tagged key) is
+`index health`'s `unmodellable_frontmatter`.
+
+`index health`'s rows under `unreadable_files`, `unreadable_folders`,
+`malformed_frontmatter`, `unmodellable_frontmatter` and `undetermined_ids`
+carry `ids` and `fix` from the same reading, as do `kb validate`'s
+`malformed_frontmatter` rows. There, one file can be under two keys: a
+duplicate key is both `malformed_frontmatter` and `unmodellable_frontmatter`.
+
 ## Embeddings after MCP `kb_index_sync`
 
 A foreground sync reports `embedded` for the requested KB or all KBs if
@@ -3476,7 +3820,10 @@ Renaming an entry changes its id while preserving its filename and folder.
 A subsequent update or delete resolves the new id in the existing file.
 A `pyrite rename --dry-run` preview reports the requested `new_id` and the
 retained `file_path` relative to the KB. Its JSON result has `dry_run: true`
-and `renamed: false`, and its rich output shows the retained path.
+and `renamed: false`, and its rich output shows the retained path. When
+`new_id` is not a slug of itself, both the dry-run preview and the real
+rename include the `NON_SLUG_ID` warning above and still use the requested
+id.
 Updates preserve deliberate placement, including the KB root; a schema with
 a templated subdirectory may still move the file when its folder fields change.
 The `file_path` reported by writes (in create replies, index rows, and update
@@ -3540,7 +3887,8 @@ lists beside `results`:
 
 With `--create-tasks`, a single-entry result carries `task_failed: {entry_id,
 reason}` when its task could not be created. On a KB run, these are listed in
-`tasks_failed`. `--format csv` and `--format markdown` render only `results`,
+`tasks_failed`. `--format csv`, `--format csv-safe` and `--format markdown`
+render only `results`,
 so each entry not assessed (`not assessed: <id>: <code>: <reason>`) and each
 task not created (`task not created: <id>: <reason>`) is also written to
 stderr. The default (json) output carries both lists; `--format rich` prints them as tables. The exit code is still 0 when only some entries failed; ADR-0046
@@ -3722,3 +4070,33 @@ already holds `kb.yaml`, it returns `status: "exists"` with `name`, `path`, and
   Under `--agents-md`, a rerun over a `kb.yaml` that does not load exits `1` with
   that file's error code and writes no `AGENTS.md`; without the flag the
   existing `kb.yaml` is not read.
+
+## `skill install` result
+
+`pyrite skill install --target pi` installs the skill in the current project.
+The JSON result includes the target, the absolute path and the installation status.
+
+```json
+{
+  "target": "pi",
+  "path": "/abs/path/to/project/.pi/skills/pyrite/SKILL.md",
+  "status": "created"
+}
+```
+
+Both `"created"` and `"unchanged"` exit `0`. The latter means the file already
+had identical contents and was left untouched.
+
+A missing or unknown `--target` exits `2` with `error_code` set to
+`USAGE_ERROR`.
+
+Installation refusals exit `1` and leave existing files untouched. The JSON
+`error_code` tells the caller why the command stopped.
+
+- `VALIDATION_FAILED` for local edits, a file in place of a directory, a
+  non-regular destination, or an I/O error reading or creating the file.
+  This includes another writer creating the file during installation.
+- `UNSAFE_DESTINATION` if the initial path check finds a symlink at the
+  destination or in a parent directory, including `.pi` itself.
+- `OUTSIDE_KB_ROOT` if the subsequent file read or write detects a path
+  outside the project root, for example after a link changes.

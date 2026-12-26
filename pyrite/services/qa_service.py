@@ -38,6 +38,7 @@ from ..models.base import _is_blank_title, lifecycle_validation_error
 from ..plugins.registry import get_registry
 from ..schema import validate_date, validate_importance
 from ..schema.core_types import SYSTEM_INTENT, resolve_type_metadata, settled_statuses
+from ..schema.schema_version import schema_version_problem
 from ..schema.validators import metadata_shape_warning
 from ..storage import effective_status
 from ..storage.backends.base_backend import kb_names_clause
@@ -51,6 +52,7 @@ from ..utils.kb_files import (
     location_for_caller,
 )
 from ..utils.metadata import parse_metadata
+from ..utils.parse import parse_utc
 from .importance_reading import row_importance_warning
 from .qa_records import content_only, is_qa_record, records_only
 
@@ -969,12 +971,11 @@ class QAService:
         if not rows or not rows[0]["assessed_at"]:
             return False
 
-        try:
-            assessed = datetime.fromisoformat(rows[0]["assessed_at"])
-            age_hours = (datetime.now(UTC) - assessed).total_seconds() / 3600
-            return age_hours < max_age_hours
-        except (ValueError, TypeError):
+        assessed = parse_utc(rows[0]["assessed_at"])
+        if assessed is None:
             return False
+        age_hours = (datetime.now(UTC) - assessed).total_seconds() / 3600
+        return age_hours < max_age_hours
 
     def _maybe_create_task(
         self, entry_id: str, kb_name: str, assessment_id: str, issues: list[dict]
@@ -1564,7 +1565,9 @@ class QAService:
         schema = kb_config.kb_schema
         entry_type = entry.get("entry_type", "")
 
-        fields, schema_version = _validation_fields(entry, source)
+        fields, schema_version, version_problem = _validation_fields(entry, source)
+        if version_problem:
+            issues.append(_schema_version_issue(entry["id"], kb_name, version_problem))
 
         result = schema.validate_entry(
             entry_type,
@@ -1605,6 +1608,11 @@ class QAService:
         from ..storage.repository import KBRepository
         from .kb_service import files_the_index_may_miss
 
+        def named(row: dict[str, Any]) -> str:
+            """The name an issue goes under: a file with no readable id is
+            asked for by its stem here (``index health`` gives it no id)."""
+            return row["id"] or Path(row["path"]).stem
+
         kb_config = self.config.get_kb(kb_name)
         if kb_config is None:
             return
@@ -1618,11 +1626,11 @@ class QAService:
             else:
                 repo = KBRepository(kb_config)
                 may_miss = sorted(files_the_index_may_miss(self.db, repo))
-                rows = [r for r in unmodellable_files(kb_config, may_miss) if r["id"] == entry_id]
+                rows = [r for r in unmodellable_files(kb_config, may_miss) if named(r) == entry_id]
         for row in rows:
             issues.append(
                 {
-                    "entry_id": row["id"],
+                    "entry_id": named(row),
                     "kb_name": kb_name,
                     "rule": "frontmatter_unmodellable",
                     "severity": "warning",
@@ -2147,7 +2155,11 @@ class QAService:
         for row in rows:
             entry = dict(row)
             entry_type = entry.get("entry_type", "")
-            fields, schema_version = _validation_fields(entry, sources.get(entry["id"]))
+            fields, schema_version, version_problem = _validation_fields(
+                entry, sources.get(entry["id"])
+            )
+            if version_problem:
+                issues.append(_schema_version_issue(entry["id"], kb_name, version_problem))
 
             result = schema.validate_entry(
                 entry_type,
@@ -2897,10 +2909,27 @@ def _schema_violation_issue(
     return issue
 
 
+def _schema_version_issue(entry_id: str, kb_name: str, problem: str) -> dict[str, Any]:
+    """One QA ``schema_violation`` error for an entry whose ``_schema_version`` is not an int."""
+    return _schema_violation_issue(
+        entry_id,
+        kb_name,
+        "error",
+        {
+            "field": "_schema_version",
+            "rule": "schema_version",
+            "message": f"{problem} (it must be an integer)",
+        },
+    )
+
+
 def _validation_fields(
     entry: dict[str, Any], source: dict[str, Any] | None = None
-) -> tuple[dict[str, Any], int]:
-    """The fields a schema validates for an index row, and its schema version.
+) -> tuple[dict[str, Any], int, str | None]:
+    """The fields a schema validates for an index row, its schema version, and
+    the problem with that version, if the file's ``_schema_version`` is not an int
+    (the version is then 0; see ``schema_version_problem``). Without ``source``
+    there is no problem to report.
 
     The row's own columns, then the custom fields kept in the metadata JSON
     (writing_type, source_type...), which the validator needs to check
@@ -2920,11 +2949,22 @@ def _validation_fields(
     for k in _TYPED_COLUMNS:
         if source is not None and source.get(k) is not None:
             fields[k] = source[k]
-    schema_version = int(meta_dict.get("_schema_version", 0))
+    version_problem: str | None = None
+    if source is None:
+        # The file did not load: only the index's reading is left, and that is
+        # already an int, so this rule has nothing to report.
+        indexed_version = meta_dict.get("_schema_version", 0)
+        schema_version = indexed_version if schema_version_problem(indexed_version) is None else 0
+    else:
+        # The index coerces the value ("2" -> 2, "abc" -> 0), so the check reads
+        # the file's own frontmatter, as `schema migrate` does.
+        raw_version = source.get("_schema_version", 0)
+        version_problem = schema_version_problem(raw_version)
+        schema_version = 0 if version_problem else raw_version
     for k, v in meta_dict.items():
         if k not in fields and k != "_schema_version" and v is not None:
             fields[k] = v
-    return fields, schema_version
+    return fields, schema_version, version_problem
 
 
 def _leaves(value: Any) -> set[str]:

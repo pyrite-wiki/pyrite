@@ -22,6 +22,9 @@ What "production wiring" means here, property by property (each pinned in
 - **The lifespan runs.** The `TestClient` is entered as a context manager, so
   the startup hooks (embed-queue drain, websocket loop bind, credential sweep)
   and the shutdown hooks run.
+- **The index is opened by production code.** A new world's index file starts
+  as a copy of an empty one the same code made (`tests/_caches.py`), and is
+  then opened, checked and migrated as any existing index is.
 - **The world owns its teardown**, including `app.state.pyrite_db`, which
   nothing in `pyrite/` closes: index workers are joined, the app is shut down,
   then every database is closed. `close()` is idempotent.
@@ -50,6 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
+from tests import _caches
 
 #: `Settings` fields `PyriteConfig.to_dict()` / `from_dict()` do not carry,
 #: so a world cannot put them in `config.yaml`. Compared field by field
@@ -78,6 +82,8 @@ class World:
         self._mcp_servers: list[Any] = []
         self._extra_dbs: list[Any] = []
         self._closed = False
+        if config.settings.search_backend == "sqlite":
+            _caches.place_empty_index(config.settings.index_path)
         if rest:
             self._start_app()
         else:

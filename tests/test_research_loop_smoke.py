@@ -187,7 +187,7 @@ def test_stub_loop_stops_at_tick_cap_never_works_a_ticket_twice_and_opens_follow
         ):
             follow_ups.append(meta)
 
-    assert len(done_tasks) == 6
+    assert len(done_tasks) == 6, (done_tasks, records, result.stdout, result.stderr)
     assert follow_ups, "expected stub workers to open follow-up tickets"
     for follow in follow_ups:
         assert follow["status"] == "open"
@@ -264,6 +264,99 @@ def test_stub_loop_failing_worker_leaves_ticket_in_progress_and_loop_continues(l
     assert failing_meta["status"] == "in_progress"
     assert len(records[0]["closed"]) == 1
     assert len(records[1]["closed"]) == 2
+
+
+_STUB_RUNNER_PROBE = """
+import importlib.util, json, os, subprocess, sys
+
+spec = importlib.util.spec_from_file_location("stub", sys.argv[1])
+stub = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(stub)
+
+def _no_new_interpreter(*args, **kwargs):
+    raise AssertionError(f"the stub started a new interpreter: {args!r}")
+
+subprocess.Popen = _no_new_interpreter
+subprocess.run = _no_new_interpreter
+forks = []
+real_fork = os.fork
+def _counting_fork():
+    pid = real_fork()
+    if pid:
+        forks.append(pid)
+    return pid
+os.fork = _counting_fork
+
+runs = [stub._run_pyrite(["pyrite", "--version"]) for _ in range(2)]
+print(json.dumps({
+    "codes": [r.returncode for r in runs],
+    "stdout": [r.stdout.strip() for r in runs],
+    "stderr": [r.stderr for r in runs],
+    "forks": len(set(forks)),
+    "parent": os.getpid(),
+}))
+"""
+
+
+def test_stub_forks_one_fresh_process_per_pyrite_command_without_reimporting():
+    """Each stub command runs in its own forked process; none execs a new interpreter.
+
+    A cold `pyrite` process costs about 0.9 CPU-seconds, mostly imports, so
+    one exec per command made the 3-tick smoke about 100 CPU-seconds and its
+    wall time a function of the shard's load: it crossed the 120 s ceiling on
+    CI (#2605). Forking from an interpreter that has imported `pyrite` pays
+    the import once; a process per command keeps commands from sharing state,
+    as they would not under an agent. Bounded by process count, not a clock
+    (#1649). Run in a child interpreter: the pytest worker has threads and
+    must not fork.
+    """
+    probe = subprocess.run(
+        [sys.executable, "-c", _STUB_RUNNER_PROBE, str(STUB)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert probe.returncode == 0, (probe.stdout, probe.stderr)
+    seen = json.loads(probe.stdout.splitlines()[-1])
+    assert seen["codes"] == [0, 0], seen
+    assert all(seen["stdout"]), seen
+    assert seen["forks"] == 2, seen
+
+
+def _load_stub():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("research_loop_stub", STUB)
+    stub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stub)
+    return stub
+
+
+def test_stub_worker_fails_its_verify_only_on_an_issue_for_its_own_ids():
+    """Step 6 of the worker skill: `qa validate` "must show no issue for your
+    ids". With two workers in one KB, the other one's write in flight shows as
+    a KB-wide `index_out_of_date` (no entry id), and that is not this worker's
+    to fail on (#2729). An issue on one of its own ids, or output that is not
+    the JSON report, still fails it."""
+    stub = _load_stub()
+    mine = {"source-for-t", "finding-for-t"}
+    kb_wide = json.dumps(
+        {
+            "issues": [
+                {"entry_id": "", "kb_name": "k", "rule": "index_out_of_date", "severity": "error"}
+            ],
+            "count": 1,
+        }
+    )
+    others = json.dumps(
+        {"issues": [{"entry_id": "finding-for-other", "rule": "x", "severity": "error"}]}
+    )
+    own = json.dumps({"issues": [{"entry_id": "finding-for-t", "rule": "x", "severity": "error"}]})
+    assert stub.qa_blocks_worker(kb_wide, mine) is False
+    assert stub.qa_blocks_worker(others, mine) is False
+    assert stub.qa_blocks_worker(own, mine) is True
+    assert stub.qa_blocks_worker("Traceback (most recent call last):", mine) is True
+    assert stub.qa_blocks_worker(json.dumps({"error": "boom"}), mine) is True
 
 
 # --- loop.sh stop-file permission rule fix ----------------------------------

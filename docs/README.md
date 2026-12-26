@@ -31,6 +31,7 @@ guides solve a task; references describe contracts; explanations describe why.
 
 - [Agent instructions](agent-instructions.md) — how-to: what do I put in `AGENTS.md`, and how do I install the developer skills?
 - [JSON contracts](json-contracts.md) — reference: what result and error shapes do CLI, MCP, and REST return?
+- [KB format: `.kb/meta/`](kb-format.md) — reference: how does a KB keep meta beside its entries, and how is it read back?
 - [REST API](rest-api.md) — how-to: how do I authenticate to the REST API and find its reference?
 - [Agent write path](agent-write-path.md) — how-to: how does an agent request a safe entry change?
 - [OpenAI / Codex MCP integration](openai-mcp-integration.md) — how-to: how do I connect an OpenAI-compatible client?
@@ -43,6 +44,7 @@ guides solve a task; references describe contracts; explanations describe why.
 
 ## Contributors
 
+- [Architecture tour](architecture-tour.md) — explanation: how does a note get from a command to a file and into search results?
 - [How Pyrite edits your files](how-pyrite-edits-your-files.md) — explanation: what does Pyrite promise when it writes an entry?
 - [Testing](testing.md) — reference: which tests should I run for a change?
 - [Design principles](../kb/design.md) — explanation: which principles should guide a contribution?

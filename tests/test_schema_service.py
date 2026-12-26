@@ -83,6 +83,17 @@ class TestShowSchema:
         assert result["types"] == {}
         assert result["policies"] == {}
         assert result["validation"] == {}
+        assert "meta_fields" not in result
+
+    def test_show_kb_meta_fields_alongside_type_declaration(self, tmp_kb):
+        config, kb = tmp_kb
+        types = {"note": {"meta_fields": ["evidence"]}}
+        dump_yaml_file({"meta_fields": "defaults", "types": types}, kb.kb_yaml_path)
+
+        result = SchemaService(config).show_schema("test")
+
+        assert result["meta_fields"] == "defaults"
+        assert result["types"] == types
 
     def test_show_with_types(self, tmp_kb):
         config, kb = tmp_kb

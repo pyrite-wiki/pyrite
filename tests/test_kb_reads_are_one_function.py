@@ -87,6 +87,10 @@ WHOLE_MODULES = frozenset(
 )
 
 DECIDED_INSIDE: dict[Site, Entry] = {
+    ("pyrite/schema/meta_ledger.py", "open_ledger"): (
+        {"KBFiles.read_bytes": 1},
+        "a ledger's records reach a caller under kb_meta (#2569): KBFiles.read_bytes within .kb/meta, a link out or a second hard link refused; looked up by its one name, never by a listing",
+    ),
     ("pyrite/services/git_service.py", "GitService._kb_commit_candidates"): (
         {"KBFiles.resolved": 1, "path.is_symlink": 1, "os.path.lexists": 1},
         "a commit's caller paths, refused unless KBFiles.resolved lands inside; the kind (link, file, gone) of a name _kb_commit_reason already accepted, under the root",
@@ -122,6 +126,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
     ("pyrite/services/export_service.py", "ExportService.export_kb_to_directory"): (
         {"KBFiles.read_bytes": 1},
         "kb.yaml read through KBFiles; the export's writes go through NoFollowWriter",
+    ),
+    ("pyrite/services/kb_meta_convert.py", "_scan"): (
+        {"KBFiles.read_bytes": 1},
+        "kb meta move/inline (#2571): each entry file once through KBFiles, its bytes kept so the rewrite is refused if they changed (write_bytes expect=)",
     ),
     ("pyrite/services/file_search.py", "search_kb_files"): (
         {"path.exists": 1, "repo._read_inside": 1},
@@ -168,6 +176,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         "KBFiles.present, bound once",
     ),
     ("pyrite/services/kb_service.py", "_read_kb_file"): (
+        {"KBFiles.read_bytes": 1},
+        "KBFiles.read_bytes",
+    ),
+    ("pyrite/services/meta_propose.py", "_read_entry_bytes"): (
         {"KBFiles.read_bytes": 1},
         "KBFiles.read_bytes",
     ),
@@ -354,6 +366,10 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"KBFiles.read_bytes": 1, "open": 1},
         "with kb_root, KBFiles.read_bytes; the raw `open` branch is operator config, and every raw caller is counted as load_yaml_file(raw) at its own site",
     ),
+    ("pyrite/storage/meta_append.py", "_append_bytes"): (
+        {"path.lstat": 1, "os.open": 1},
+        "the one ledger append (#2571): the folder opened beneath the root by KBFiles.folder (no link followed, a link out refused), then the ledger opened in it O_RDWR|O_APPEND|O_NOFOLLOW relative to that folder's descriptor and refused unless a regular file with one name; its one-byte look at the end (pread on that descriptor) decides only whether a newline is written first; it writes, and returns nothing read to a caller",
+    ),
     ("pyrite/utils/yaml.py", "read_kb_yaml"): (
         {"KBFiles.present": 2, "load_yaml_file(kb_root)": 1},
         "the one kb.yaml loader (#1547): KBFiles.present, then load_yaml_file(kb_root=); present again when the read finds no regular file (a directory, a FIFO, or gone)",
@@ -361,6 +377,22 @@ DECIDED_INSIDE: dict[Site, Entry] = {
 }
 
 SAME_ANSWER: dict[Site, Entry] = {
+    ("pyrite/schema/meta_ledger.py", "named_exactly"): (
+        {"os.stat": 2},
+        "asked only after open_ledger read the ledger through KBFiles (#2569): two stats and, on a case-insensitive disk only, the names under .kb/meta/ (names_as_stored), to tell a file named in another case from this id's; it reads no bytes and can only turn a read into absent, never add to what reaches a caller",
+    ),
+    ("pyrite/schema/meta_ledger.py", "names_as_stored"): (
+        {"os.stat": 1, "os.listdir": 1},
+        "named_exactly's listing of .kb/meta/, kept while the directory's stat is unchanged (#2569): it answers only whether a name is stored in that exact case, which can only turn a ledger read through KBFiles into absent",
+    ),
+    ("pyrite/schema/meta_ledger.py", "ledger_state"): (
+        {"os.stat": 1, "os.path.islink": 3},
+        "a ledger's stat, and whether it, .kb or .kb/meta is a link, stored in the index's meta_state to tell whether a row's rebuilt value must be derived again (#2569, #2571); no read returns it, and the value it leads to is read through KBFiles (open_ledger), whose answer, a link out refused, is the same either way",
+    ),
+    ("pyrite/schema/meta_ledger.py", "ledger_names_in"): (
+        {"path.is_dir": 1, "os.listdir": 1},
+        "the names under .kb/meta/, resolved and kept only inside the root: each ledger is then read by open_ledger (KBFiles), whose answer, a link out refused, is the same either way",
+    ),
     ("pyrite/config.py", "KBConfig._kb_yaml_stamp"): (
         {"os.stat": 1},
         "the schema cache's key only (#1547): any change reads kb.yaml again through read_kb_yaml (KBFiles), whose answer, a link out refused, is the same either way",
@@ -453,8 +485,12 @@ SAME_ANSWER: dict[Site, Entry] = {
 
 NOT_A_KB_FILE: dict[Site, Entry] = {
     ("pyrite/services/git_service.py", "GitService.commit"): (
-        {"os.path.lexists": 1, "open": 1},
-        "the repository's in-progress markers in its git directory, and the commit's own temporary list of names",
+        {"open": 1},
+        "the commit's own temporary list of names",
+    ),
+    ("pyrite/services/git_service.py", "GitService._operation_in_progress"): (
+        {"os.path.lexists": 1},
+        "the repository's in-progress markers in its git directory (moved out of GitService.commit, #2571, so a caller can ask before it writes)",
     ),
     ("pyrite/__init__.py", "_read_version"): (
         {"path.is_file": 1, "path.read_text": 1},
@@ -780,9 +816,9 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 64,
-    "SAME_ANSWER": 22,
-    "NOT_A_KB_FILE": 71,
+    "DECIDED_INSIDE": 68,
+    "SAME_ANSWER": 26,
+    "NOT_A_KB_FILE": 72,
     "LOCAL_ONLY": 7,
 }
 

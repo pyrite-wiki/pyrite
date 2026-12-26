@@ -2310,3 +2310,26 @@ def test_unsetting_a_lists_last_item_keeps_the_comment_lines_between_its_items(b
     got, report = run(text, Unset(path))
     assert got == f"---\n{after}---\nx\n" and report.widened == ()
     check_contract(text, [Unset(path)], got)
+
+
+def test_the_shared_yaml_instance_keeps_no_record_of_past_parses():
+    """ruamel appends to ``doc_infos`` on every parse (#2939)."""
+    from pyrite.storage import file_operations
+
+    text = "---\ntitle: Old\ntags: [a, b]\n---\n\nBody.\n"
+    span = span_of(text)
+    for _ in range(10_000):
+        file_operations.unmodellable_reason(text, span)
+    # Read the list off the thread's instance: ``_yaml()`` would empty it first.
+    assert len(file_operations._LOCAL.yaml.doc_infos) <= 1
+
+
+@pytest.mark.control(reason="a %TAG directive parses on a reused instance, before and after")
+def test_a_frontmatter_tag_directive_parses_after_an_earlier_parse():
+    from pyrite.storage import file_operations
+
+    for _ in range(2):
+        loaded = file_operations._yaml().load(
+            "%TAG !e! tag:example.com,2026:\n---\nk: !e!thing v\n"
+        )
+        assert loaded["k"].tag.value == "tag:example.com,2026:thing"

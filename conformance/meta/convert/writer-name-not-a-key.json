@@ -1,0 +1,16 @@
+{
+  "description": "A writer name (reviews) in meta_fields names that writer's records, never a frontmatter key (ADR-0055 3.2, rule 7; #2653 N6). The file's own reviews: list is content: no record, nothing skipped, the file byte-identical.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreviews:\n  - other-piece-a\n  - other-piece-b\nsummary: kept here\n---\nThe river rose.\n",
+    "declared": [
+      "reviews"
+    ],
+    "ledger": ""
+  },
+  "expected": {
+    "file": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nreviews:\n  - other-piece-a\n  - other-piece-b\nsummary: kept here\n---\nThe river rose.\n",
+    "records": [],
+    "skipped": [],
+    "kept": []
+  }
+}

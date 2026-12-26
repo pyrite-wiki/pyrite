@@ -1,0 +1,1 @@
+- **Literal `LIKE` matching for location, folder, and tag-prefix queries (#2440).** Escaped `%`, `_`, and `\` with explicit `ESCAPE '\'` in `find_by_location`, `list_entries_in_folder`, `count_entries_in_folder`, and `search_by_tag_prefix` so SQL `LIKE` metacharacters in caller values no longer match unrelated entries across SQLite and PostgreSQL.

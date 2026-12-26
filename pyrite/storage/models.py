@@ -101,6 +101,13 @@ class Entry(Base):
     file_mtime_ns = Column(BigInteger)
     file_size = Column(BigInteger)
 
+    # What the row's meta-derived columns (the source `verified`, rebuilt from
+    # `.kb/meta/` on a type that declares it split) were computed from, as
+    # JSON, and the file's own values: `IndexManager._meta_state` (#2569).
+    # Null on every other row. A sync re-derives a row whose file did not
+    # change when these inputs did (v31).
+    meta_state = Column(Text)
+
     # Attribution
     created_by = Column(String, nullable=True)
     modified_by = Column(String, nullable=True)

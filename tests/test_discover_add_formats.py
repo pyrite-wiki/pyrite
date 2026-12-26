@@ -18,6 +18,10 @@ ADD_FORMATS = [
     *FORMATS[:-1],
     pytest.param("rich", marks=pytest.mark.control(reason="Rich already performed registration")),
 ]
+EMPTY_FORMATS = [
+    *FORMATS[:-1],
+    pytest.param("rich", marks=pytest.mark.control(reason="Rich keeps the empty-state sentence")),
+]
 runner = CliRunner()
 
 
@@ -140,12 +144,22 @@ def test_duplicate_discovered_names_register_once(discovery_env, fmt):
         assert "Added 1 KB(s)" in result.output
 
 
-@pytest.mark.control(reason="No discovered KBs keep the existing no-results behavior")
-@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("fmt", EMPTY_FORMATS)
 def test_no_discovered_kbs_does_not_register(discovery_env, fmt):
     result = discover(discovery_env, fmt)
     assert result.exit_code == 0, result.output
-    assert "No KB configurations found." in result.output
+    if fmt in (None, "json"):
+        assert json.loads(result.output) == {"discovered": []}
+    elif fmt == "yaml":
+        assert yaml.safe_load(result.output) == {"discovered": []}
+    elif fmt == "csv":
+        rows = [row for row in csv.reader(io.StringIO(result.output)) if row]
+        assert rows == [["discovered"], ["[]"]]
+    elif fmt == "rich":
+        assert "No KB configurations found." in result.output
+    else:
+        assert "discovered" in result.output
+        assert "No KB configurations found." not in result.output
     assert registrations() == []
 
 

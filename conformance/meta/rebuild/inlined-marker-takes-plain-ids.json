@@ -1,0 +1,32 @@
+{
+  "description": "data.inlined takes plain record ids only (ADR-0055 3.2, ruling 2): an entry of any other shape, such as {\"id\", \"keys\"}, is ignored, so r-1 is not inlined. It attaches; the file's verified wins (both, and r-1 is history with overridden) and verified_date still reads from it.",
+  "input": {
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsources:\n  - url: https://example.org/report\n    verified: true\n---\nThe river rose.\n",
+    "declared": [
+      "sources[].verified",
+      "sources[].verified_date"
+    ],
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:sources\",\"note\":\"\",\"value_hash\":\"sha256:45c459bbfb1aff863b683ecf0eba002a8ef526895db2f14f9ce783f4778b7cbf\",\"source_ref\":\"https://example.org/report\",\"data\":{\"source_key\":\"sources\",\"source_index\":0,\"verified\":true,\"verified_date\":\"2026-02-01\"}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"work_log\",\"target\":\"entry\",\"note\":\"\",\"verdict\":\"inlined\",\"data\":{\"inlined\":[{\"id\":\"r-1\",\"keys\":[\"verified\"]},7,null]}}\n"
+  },
+  "expected": {
+    "fields": {
+      "sources": [
+        {
+          "verified_date": "2026-02-01"
+        }
+      ]
+    },
+    "unknown": [],
+    "current": [],
+    "history": [
+      "r-1",
+      "r-2"
+    ],
+    "stale": [],
+    "orphaned": [],
+    "duplicates": [],
+    "both": [
+      "sources[0].verified"
+    ]
+  }
+}
