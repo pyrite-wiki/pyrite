@@ -234,6 +234,14 @@ the only version there is. For any other value (`2`, or `"1"`, `1.0`,
 `true`), Pyrite reads content as usual, reads and writes no meta, and
 `pyrite index health` reports it. Content is never refused because of meta.
 
+### `read_only`
+
+A top-level boolean in `kb.yaml` (`read_only: true`). It can only add a
+restriction to the operator's registry (`knowledge_bases[].read_only` in
+[Configuration](configuration.md#a-read-only-kb-read_only-true)): a KB is
+read-only if either the registry or `kb.yaml` sets `read_only: true`, and
+`read_only: false` in `kb.yaml` never lifts `read_only: true` in the registry.
+
 ## Absent is normal
 
 With `.kb/meta/` missing (deleted, or never cloned because `.gitignore` lists

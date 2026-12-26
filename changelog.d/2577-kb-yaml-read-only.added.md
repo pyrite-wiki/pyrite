@@ -1,0 +1,1 @@
+- **KBs can now declare `read_only: true` in `kb.yaml` (#2577).** Setting `read_only: true` in a KB's `kb.yaml` refuses all writes across CLI, MCP, and REST with `KB_READ_ONLY` while still allowing reads and `index sync`. `kb.yaml` can only add the restriction: `read_only: false` in `kb.yaml` never lifts `read_only: true` in the operator registry.
