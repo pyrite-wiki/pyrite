@@ -300,15 +300,12 @@ class QAService:
         self._check_task_references(issues, kb_name, readable_kbs=readable_kbs)
         self._check_orphans(issues, kb_name, readable_kbs=readable_kbs)
 
-        # Rubric evaluation pass (index only)
-        self._check_rubric_all(issues, kb_name)
-
-        # Everything below reads the KB's folder: its files, its kb.yaml. A
-        # folder that is missing or unreadable is one error for the KB, and
-        # those checks are skipped, never passed or crashed (#950 round 2).
+        # Even the bulk rubric checks need the current kb.yaml to know
+        # which rules apply. Keep only the structural checks above the gate.
         if not self._report_unreadable_kb(issues, kb_name, tier=tier):
             from ..storage.index import IndexManager
 
+            self._check_rubric_all(issues, kb_name)
             health = IndexManager(self.db, self.config).check_health(kb_name)
             self._report_index_out_of_date(issues, kb_name, health=health)
             kb = self.config.get_kb(kb_name)
