@@ -1217,13 +1217,13 @@ class KBRepository:
         return None if found is None else (found,)
 
     @staticmethod
-    def _without_parser_position(exc: BaseException) -> str:
+    def _without_parser_position(exc_text: str) -> str:
         # Drop ruamel's block-relative position; the caller states the
         # one position counted from the start of the file (#2706).
         text = re.sub(
             r'\s*in "[^"]*", line \d+, column \d+',
             "",
-            str(exc),
+            exc_text,
         )
         # ruamel writes the line a second time after the caret under the
         # quoted snippet: ``^ (line: 4)``. Strip only that suffix on a
@@ -1471,7 +1471,7 @@ class KBRepository:
                     return (
                         cand,
                         f"{rel} (line {pos[0]}, column {pos[1]}): "
-                        f"{self._without_parser_position(exc)}",
+                        f"{self._without_parser_position(outside_text(exc))}",
                     )
                 # A collection file has no opening `---`, so the parser's
                 # own lines already count from the top of the file.
@@ -1547,9 +1547,10 @@ class KBRepository:
                 cand["line"], cand["column"] = pos
                 return (
                     cand,
-                    f"{rel} (line {pos[0]}, column {pos[1]}): {self._without_parser_position(exc)}",
+                    f"{rel} (line {pos[0]}, column {pos[1]}): "
+                    f"{self._without_parser_position(outside_text(exc))}",
                 )
-            return cand, f"{rel}: {self._without_parser_position(exc)}"
+            return cand, f"{rel}: {self._without_parser_position(outside_text(exc))}"
         except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
             cand = placed(
                 {
