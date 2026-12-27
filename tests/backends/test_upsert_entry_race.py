@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from pyrite.exceptions import StorageError
 from pyrite.storage.database import PyriteDB
+from pyrite.storage.models import Entry
 
 _INSERT_INTO_ENTRY = re.compile(r"^\s*INSERT INTO entry\s*\(", re.IGNORECASE)
 
@@ -86,6 +87,74 @@ def test_a_new_entry_indexed_by_another_writer_first_is_updated_not_refused(back
     entry = backend.get_entry("raced-entry", "test")
     assert entry is not None
     assert sorted(entry.get("tags") or []) == ["from-create"]
+
+
+@pytest.mark.control(reason="an ORM update already refreshed a loaded entry and kept attribution")
+def test_an_update_refreshes_a_loaded_entry_without_losing_attribution(backend):
+    backend.upsert_entry(dict(_row("old", []), created_by="", modified_by="editor"))
+    loaded = backend._session.get(Entry, ("raced-entry", "test"))
+    backend.upsert_entry(dict(_row("new", []), created_by="author"))
+
+    assert (loaded.title, loaded.created_by, loaded.modified_by) == ("new", "author", "editor")
+
+
+@pytest.mark.parametrize(
+    "concurrent",
+    [
+        True,
+        pytest.param(
+            False, marks=pytest.mark.control(reason="a serial update already writes the whole row")
+        ),
+    ],
+)
+def test_last_update_writes_one_version_of_the_entry(backend, concurrent):
+    """Indexing a body edit must not leave another version's title or summary (#2948)."""
+    backend.upsert_entry(dict(_row("original", []), modified_by="editor"))
+    engine = backend._session.get_bind()
+    other, close_other = _other_writer(backend)
+    competing = dict(
+        _row("other", ["other"]), summary="other", created_by="first", modified_by="other"
+    )
+    mine = dict(
+        _row("original", ["mine"]), body="new body", created_by="second", modified_by="editor"
+    )
+    raced = []
+
+    def write_other_version():
+        other.upsert_entry(competing)
+        # Both writers use upsert_entry. If both omit a column, the final
+        # value alone can look right even though it never changed.
+        between = other.get_entry("raced-entry", "test")
+        assert between is not None
+        assert (between["title"], between["summary"], between["modified_by"]) == (
+            "other",
+            "other",
+            "other",
+        )
+
+    def update_it_first(conn, cursor, statement, parameters, context, executemany):
+        if not raced and re.match(r"\s*UPDATE entry\b", statement, re.IGNORECASE):
+            raced.append(statement)
+            write_other_version()
+
+    try:
+        if concurrent:
+            event.listen(engine, "before_cursor_execute", update_it_first)
+        else:
+            write_other_version()
+        backend.upsert_entry(mine)
+    finally:
+        if concurrent:
+            event.remove(engine, "before_cursor_execute", update_it_first)
+        close_other()
+
+    if concurrent:
+        assert raced, "no UPDATE entry was issued"
+    entry = backend.get_entry("raced-entry", "test")
+    assert entry is not None
+    assert (entry["title"], entry["body"], entry["summary"]) == ("original", "new body", None)
+    assert (entry["created_by"], entry["modified_by"]) == ("first", "editor")
+    assert entry["tags"] == ["mine"]
 
 
 # ---------------------------------------------------------------------------
