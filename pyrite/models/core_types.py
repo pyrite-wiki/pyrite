@@ -21,6 +21,7 @@ from ..schema import (
     generate_event_id,
     validate_date,
 )
+from ..schema.provenance import load_warning_prefix
 from ..utils.frontmatter import load_frontmatter, yaml_start
 from ..utils.parse import safe_int
 from .base import Entry, capture_extra_frontmatter
@@ -441,12 +442,13 @@ def entry_from_frontmatter(meta: dict[str, Any], body: str) -> Entry:
     if not meta.get("type"):
         # Silent fallback historically hid misclassifications (see
         # epic-normalization-and-data-cleanup). Surface it as a structured
-        # warning so loaders can spot missing `type:` fields. File path is
-        # not available at this layer; callers that know the path should
-        # log additional context themselves.
+        # warning so loaders can spot missing `type:` fields. The path is not
+        # known at this layer: the loader that reads the file sets it with
+        # `loading_file`, and the prefix names it (#2498).
         logger.warning(
-            "Entry frontmatter missing 'type:' — falling back to 'note' "
+            "%sEntry frontmatter missing 'type:' — falling back to 'note' "
             "(id=%s, title=%s, available_keys=%s)",
+            load_warning_prefix(),
             meta.get("id", "?"),
             meta.get("title", "?"),
             sorted(meta.keys()),
