@@ -417,35 +417,9 @@ def index_sync(
     # `-k` named a KB whose files cannot be read (#1542), or whose kb.yaml
     # does not load (#1547): `KB_YAML_REFUSALS` is raised, nothing synced, its
     # rows kept, and the root renders the refusal.
-    if verify:
-        results = index_mgr.sync_incremental(kb_name, verify=True)
-    else:
-        results = index_mgr.sync_incremental(kb_name)
+    from ..services.embedding_worker import sync_and_settle
 
-    # Auto-embed new/updated entries if embeddings are available.
-    #
-    # The queue is settled FIRST and outside the `changed > 0` gate, for two
-    # separate reasons. (a) `changed > 0` gates the *file*-driven embed only:
-    # under ADR-0035 a write indexes its own entry and leaves a queue row, so
-    # a sync can find nothing changed on disk and still owe embeddings --
-    # which is the whole point of `pyrite index sync` as a drain point. (b) a
-    # queued row means "this entry changed", and only draining re-embeds it;
-    # `embed_all(force=False)` would skip it because a (stale) vector exists.
-    changed = results["added"] + results["updated"]
-    if not no_embed:
-        _settle_embed_queue(db, model_name=config.settings.embedding_model)
-
-    if changed > 0 and not no_embed:
-        try:
-            from ..services.embedding_service import EmbeddingService, is_available
-
-            if is_available() and db.vec_available:
-                svc = EmbeddingService(db, model_name=config.settings.embedding_model)
-                stats = svc.embed_all(kb_name=kb_name)
-                if stats["embedded"] > 0:
-                    results["embedded"] = stats["embedded"]
-        except Exception:
-            logger.debug("Embedding not available, skipping")
+    results = sync_and_settle(index_mgr, kb_name, verify=verify, settle=not no_embed)
 
     if confirm:
         # After the embed, so each row's embedding state is what it now is.

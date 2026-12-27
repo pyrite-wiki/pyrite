@@ -104,7 +104,6 @@ broad_except | pyrite/cli/export_commands.py | export_collection | boundary-back
 broad_except | pyrite/cli/extension_commands.py | extension_install | swallow-to-default | 1 |
 broad_except | pyrite/cli/extension_commands.py | extension_list | swallow-to-default | 3 |
 broad_except | pyrite/cli/index_commands.py | index_build | swallow-to-default | 1 |
-broad_except | pyrite/cli/index_commands.py | index_sync | swallow-to-default | 1 |
 broad_except | pyrite/cli/init_command.py | available_templates | swallow-to-default | 1 |
 broad_except | pyrite/cli/init_command.py | init_kb | swallow-to-default | 1 |
 broad_except | pyrite/cli/init_command.py | resolve_template | swallow-to-default | 1 |

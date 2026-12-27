@@ -256,7 +256,20 @@ pyrite index embed                 # embed everything not yet embedded
 pyrite index sync                  # incremental index update, then embed
 ```
 
-`pyrite-server` also drains what is owed on every startup and at the end of `POST /api/index/sync`. `GET /api/index/embed-status` reports how much is outstanding across the KBs the caller can read, and a semantic search against a KB with no embeddings yet says so in its `warnings` instead of returning a bare empty list. Set `PYRITE_AUTO_EMBED=0` to opt out of embedding entirely and keep keyword search only. Now search by meaning:
+When a default hybrid or semantic `kb_search` warns that no embeddings exist,
+an MCP admin can call `kb_index_sync` with `background` left false, then retry
+the search. With automatic embedding enabled, this handles
+both queued writes and files added by hand. Allow time for the first model
+download. If the model was unavailable when a file was first indexed by hand,
+or if your client lacks admin access, ask the operator to run
+`pyrite index embed`. A background sync only updates the file index.
+
+`pyrite-server` also drains queued writes on startup and at the end of
+`POST /api/index/sync?wait=true`. That request only embeds queued entries.
+`GET /api/index/embed-status` reports outstanding work across the
+KBs the caller can read. A semantic search against a KB without embeddings
+explains the missing results in `warnings`. Set `PYRITE_AUTO_EMBED=0` to disable
+automatic embedding. Now search by meaning:
 
 ```bash
 pyrite search "early computer science pioneers" -k my-kb --mode semantic

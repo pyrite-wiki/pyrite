@@ -751,6 +751,29 @@ class TestTheFindersReturnAFullPage:
         assert out["count"] == 2
         assert PRIVATE not in json.dumps(out)
 
+    @pytest.mark.parametrize(
+        ("tool", "args"),
+        [
+            ("kb_find_by_assignee", {"assignee": "agent:x", "status": "open"}),
+            ("kb_find_overdue", {"as_of": "2026-02-01"}),
+            ("kb_find_by_status", {"status": "open", "entry_type": "note"}),
+            ("kb_find_by_location", {"location": "field"}),
+        ],
+    )
+    def test_finders_share_page_limits(self, finders_env, monkeypatch, tool, args):
+        """Make both limits smaller than the matching rows so a local copy fails."""
+        from pyrite.server import mcp_server
+
+        monkeypatch.setattr(mcp_server, "DEFAULT_FINDER_LIMIT", 1, raising=False)
+        monkeypatch.setattr(mcp_server, "MAX_FINDER_LIMIT", 2, raising=False)
+        server = finders_env["server"]
+        first = server._dispatch_tool(tool, args, client_id="peer", readable_kbs={PUBLIC})
+        assert first["count"] == len(first["entries"]) == 1
+        assert first["entries"][0]["kb_name"] == PUBLIC
+
+        capped = server._dispatch_tool(tool, {**args, "limit": 10}, client_id="operator")
+        assert capped["count"] == len(capped["entries"]) == 2
+
 
 class TestIndexJobStatusScoping:
     """`kb_index_job_status` must not reveal private KB names or unscoped jobs

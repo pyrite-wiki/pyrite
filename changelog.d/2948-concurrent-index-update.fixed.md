@@ -1,0 +1,1 @@
+- When two processes index different versions of the same entry at once, the last update now writes one complete version. Search could previously show the title or summary from one version alongside the body of the other (#2948).

@@ -1370,7 +1370,7 @@ WRITE_TOOLS = {
 
 ADMIN_TOOLS = {
     "kb_index_sync": {
-        "description": "Sync the search index with file changes. Use after editing files directly. Set background=true for async execution.",
+        "description": "Sync the search index with file changes. With auto_embed enabled, embed queued writes and newly indexed files missing vectors for semantic search. The first call may download the model. Set background=true to sync files without embedding.",
         "inputSchema": {
             "type": "object",
             "properties": {

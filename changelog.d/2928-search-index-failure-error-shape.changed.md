@@ -1,0 +1,1 @@
+- `pyrite search` answers an index failure on `--format json`, `yaml` and the other machine formats in the standard error shape (`error`, `error_code: INTERNAL_ERROR`, `retryable`, `suggestion`) instead of the ad-hoc `{query, count, results, error, error_type}` object, and `--format yaml` now prints YAML instead of JSON (#2928). Match on `error_code`.

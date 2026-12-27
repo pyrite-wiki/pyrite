@@ -1308,11 +1308,10 @@ class KBService:
         ``POST /api/entries`` on a fresh install block for over a minute while
         it downloaded ~90 MB (#13).
 
-        The debt is drained by callers who can afford to wait and who already
-        exist: the server's startup prewarm hook, ``POST /api/index/sync``,
-        and ``pyrite index embed`` / ``sync`` / ``build``. ``auto_embed:
-        false`` still means *nothing happens at all* -- no queue row, no
-        embedding stack touched (ADR-0035 §4).
+        Server startup drains pending rows even when prewarming is off.
+        Foreground syncs, ``pyrite index embed`` and ``pyrite index build`` can
+        also drain the queue. With ``auto_embed: false`` a write skips the
+        queue entirely (ADR-0035 §4).
         """
         if not getattr(self.config.settings, "auto_embed", True):
             return
@@ -4233,8 +4232,7 @@ class KBService:
         dry_run: bool = False,
     ) -> dict:
         """Rename an entry at its existing file path: rewrite frontmatter
-        id, rewrite ``[[old_id]]`` and ``[[old_id|alias]]`` wikilinks
-        across this KB. Tier A r1700.
+        id, update links to this entry throughout the same KB. Tier A r1700.
 
         Cross-KB wikilink rewrite, redirect-stub creation, and the
         ``move`` (subdir-change) variant are filed as r1700 follow-ups.
@@ -4256,7 +4254,9 @@ class KBService:
 
         repo = KBRepository(kb_config)
         try:
-            result = repo.rename(old_id, new_id, update_links=update_links, dry_run=dry_run)
+            result = repo.rename(
+                old_id, new_id, update_links=update_links, dry_run=dry_run, config=self.config
+            )
         except LockTimeout as e:
             raise StorageBusyError(f"Cannot rename '{old_id}': {e}") from e
         except OSError as e:
@@ -4278,6 +4278,17 @@ class KBService:
         if not dry_run and result.get("renamed"):
             try:
                 self._index_mgr.sync_incremental(kb_name)
+                # Renaming does not edit other KBs, even when they link into this one.
+                stale = update_links and (
+                    bool(self.db.get_backlinks(old_id, kb_name, limit=1, readable_kbs={kb_name}))
+                    or any(
+                        row["kb_name"] == kb_name for row in self.db.get_refs_to(old_id, kb_name)
+                    )
+                    or any(
+                        row["kb_name"] == kb_name
+                        for row in self.db.get_edges_by_endpoint(old_id, kb_name)
+                    )
+                )
             except Exception as e:
                 # `e` itself is NOT interpolated into the message: it can be
                 # an OSError carrying a real filesystem path, or a driver's
@@ -4305,7 +4316,15 @@ class KBService:
                     f"did not resolve in the index after sync. Run "
                     f"`pyrite index sync` to recover."
                 )
-            result["index_verified"] = True
+            if not stale:
+                result["index_verified"] = True
+            elif result["files_skipped"] or result["files_partial"]:
+                result["index_verified"] = False
+            else:
+                raise IndexSyncRecoveryHintError(
+                    f"Renamed {old_id!r} -> {new_id!r} on disk, but the index still has links "
+                    f"to {old_id!r} in this KB. Run `pyrite index sync` and `pyrite links check`."
+                )
 
         return result
 

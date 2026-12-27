@@ -3667,6 +3667,22 @@ carry `ids` and `fix` from the same reading, as do `kb validate`'s
 `malformed_frontmatter` rows. There, one file can be under two keys: a
 duplicate key is both `malformed_frontmatter` and `unmodellable_frontmatter`.
 
+## Embeddings after MCP `kb_index_sync`
+
+A foreground sync reports `embedded` for the requested KB or all KBs if
+unspecified. It counts both queued writes and newly embedded files.
+`pending` counts pending rows across the shared queue after sync, or is
+`null` if the queue could not be read. It excludes rows marked `failed`
+after three unsuccessful attempts, so `pending: 0` does not guarantee that
+every entry has a vector.
+
+The file sync can succeed even if the embedding model could not load.
+When present, `embedding_skipped` explains why embedding was skipped
+(`disabled`, `dependency_missing`, or `model_unreachable`).
+For `disabled` (`auto_embed: false`), run `pyrite index embed -k KB` to
+generate missing vectors explicitly.
+With `background: true`, the tool submits a file sync job without embedding.
+
 ## `index sync --confirm`: is each named entry indexed and searchable?
 
 After writing entry files directly, an agent can ask the sync to confirm its
@@ -3813,6 +3829,16 @@ and `renamed: false`, and its rich output shows the retained path. When
 `new_id` is not a slug of itself, both the dry-run preview and the real
 rename include the `NON_SLUG_ID` warning above and still use the requested
 id.
+
+After a rename writes the files, `index_verified` is true when the new ID
+resolves and no local references that rename was asked to update still point
+to the old ID. With `--no-update-links`, only the new ID is checked. If a
+partial rename leaves stale references, `index_verified` is false. Inspect
+`files_partial` and `files_skipped` for files to repair. If the index is stale
+after a complete rewrite, the command reports `STORAGE_ERROR`. The files
+have already changed. Run `pyrite index sync` and `pyrite links check` before
+deciding what to repair.
+
 Updates preserve deliberate placement, including the KB root; a schema with
 a templated subdirectory may still move the file when its folder fields change.
 The `file_path` reported by writes (in create replies, index rows, and update

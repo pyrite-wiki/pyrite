@@ -1052,7 +1052,10 @@ def register_entry_commands(app: typer.Typer) -> None:
         update_links: bool = typer.Option(
             True,
             "--update-links/--no-update-links",
-            help=r"Rewrite \[\[old_id]] / \[\[old_id|alias]] wikilinks in this KB",
+            help=(
+                r"Update \[\[old_id]], \[\[old_id|alias]], other wikilinks, embeds "
+                "and structured references in this KB"
+            ),
         ),
         dry_run: bool = typer.Option(
             False,
@@ -1061,7 +1064,7 @@ def register_entry_commands(app: typer.Typer) -> None:
         ),
         output_format: str = OUTPUT_FORMAT,
     ) -> Outcome:
-        """Rename an entry, rewrite frontmatter id, and update wikilinks.
+        """Rename an entry, rewrite its frontmatter id, and update links.
 
         Same-KB scope only in this release. Cross-KB wikilink rewrite
         and redirect-stub creation are tracked as r1700 follow-ups.
@@ -1084,7 +1087,7 @@ def register_entry_commands(app: typer.Typer) -> None:
             if update_links:
                 console.print(
                     markup_line(
-                        "  Wikilink rewrites: {} link(s) in {} file(s)",
+                        "  Rewrites: {} link(s) in {} file(s)",
                         result["links_rewritten"],
                         result["files_rewritten"],
                     )
