@@ -3945,8 +3945,9 @@ under `malformed_frontmatter` for each KB and sets `has_drift`, exiting 2.
 folder, or cannot be read (its `kb.yaml` included), `ci` and `qa validate`
 (KB, entry or all) report one `kb_unreadable` **error** for that KB. The
 message gives the reason and says the file and schema checks did not run.
-Those checks are skipped, the index-only checks still run, and the other KBs
-are still validated. `qa assess` and `kb_qa_assess` refuse such a KB with
+QA also skips that KB's rubric checks. Structural checks that use only the
+index still run, and other KBs are still validated. `qa assess` and
+`kb_qa_assess` refuse such a KB with
 `KB_UNREADABLE` and write nothing; a missing folder is not recreated to hold a
 record. In `--format text`
 an entry the model did not answer for is printed as an `ERROR` line and the
