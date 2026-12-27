@@ -195,6 +195,16 @@ ruff check --fix pyrite/
 ruff format pyrite/
 ```
 
+Run `ruff check --fix` and `ruff format` on the files you touched before every
+push, a fix round included. CI's `lint` job runs before any test, so one
+trailing space on a blank line means no test runs on that head.
+
+**When you move or share code:**
+- A helper that another module now imports gets a public name (no leading
+  underscore) in the module that owns it.
+- Keep the comments that point at a test or give the reason for a security
+  check when you move the check. They tell the next reader what pins it.
+
 ### Type Hints
 
 - Use modern Python type hints (3.11+ syntax)
@@ -1000,6 +1010,10 @@ and "it's in a local commit" has cost a round trip more than once.
 2. Write the failing test, then the fix. Commit each passing step.
 3. Push; the pre-push hook runs the bounded set — core, pins, and changed tests (PR CI runs the suite minus untouched wide walks, and the merge queue runs the full suite; `--affected` runs import-affected tests locally)
 4. Open the PR against `dev` and fill in the template (`Fixes #N` for bugs).
+   The template's lines are prompts: replace each with your answer. If your
+   change removes or renames a key in JSON or YAML output, or changes an error's
+   shape, say so in the body and add an entry to `docs/upgrading.md`: callers
+   match on those keys.
    Open it as a **draft** right after your first push so CI starts; mark it
    ready when you think it is done. In the body, name any open PR that edits
    the same files, so the reviewer can order the two. For a bug that is a pattern
@@ -1016,7 +1030,9 @@ and "it's in a local commit" has cost a round trip more than once.
    so is doing us a favour.
 7. Answer every review note, a non-blocking one too ("deferred, filed #N" is an
    answer). When you point at other work, give its number and say whether it has
-   merged.
+   merged. When a review states a required property, add a test that fails
+   without it, in the same push as the fix. If GitHub shows the branch
+   conflicting, merge `dev` before you push the round.
 
 **From a fork:** `scripts/new-worktree.sh`, `scripts/test-affected` and
 `scripts/verify-red.sh` all read `origin/dev`, so `origin` must be the upstream
