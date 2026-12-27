@@ -85,6 +85,7 @@ from ..exceptions import KBUnreadableError, ValidationError
 from .atomic_write import ABSENT, FileChanged, HardLinked
 from .containment import inside_or_warn
 from .file_lock import LOCK_TIMEOUT, NotInGitRepository, check_timeout, file_lock
+from .no_follow import DIR_FLAGS
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,6 @@ _HAS_DIR_FD = (
     and hasattr(os, "O_DIRECTORY")
     and hasattr(os, "O_NOFOLLOW")
 )
-_DIR_FLAGS = getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 # The ``os.stat`` errors ``KBFiles.present`` answers "absent" for: nothing is
 # there (ENOENT), a file stands where a folder would (ENOTDIR), the name
@@ -844,7 +844,7 @@ class KBFiles:
         try:
             for i, name in enumerate(parts):
                 try:
-                    nfd = os.open(name, os.O_RDONLY | _DIR_FLAGS, dir_fd=fd)
+                    nfd = os.open(name, DIR_FLAGS, dir_fd=fd)
                 except FileNotFoundError:
                     if not create:
                         raise
@@ -855,7 +855,7 @@ class KBFiles:
                     else:
                         if on_create is not None:
                             on_create(self.root.joinpath(*parts[: i + 1]), "folder")
-                    nfd = os.open(name, os.O_RDONLY | _DIR_FLAGS, dir_fd=fd)
+                    nfd = os.open(name, DIR_FLAGS, dir_fd=fd)
                 except OSError as e:
                     if e.errno in (errno.ELOOP, errno.ENOTDIR):
                         logger.warning("Refusing a path under %s: a folder changed", self.root)

@@ -40,7 +40,7 @@ from pathlib import Path, PurePath
 
 from ..exceptions import UnsafeDestinationError
 
-__all__ = ["NoFollowWriter", "no_link"]
+__all__ = ["DIR_FLAGS", "NoFollowWriter", "no_link"]
 
 _HAS_DIR_FD = (
     os.open in os.supports_dir_fd
@@ -49,7 +49,7 @@ _HAS_DIR_FD = (
     and hasattr(os, "O_DIRECTORY")
     and hasattr(os, "O_NOFOLLOW")
 )
-_DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 _FILE_FLAGS = (
     os.O_WRONLY
     | os.O_CREAT
@@ -155,7 +155,7 @@ class NoFollowWriter:
                 except FileExistsError:
                     pass  # an existing name (a link included) is judged by the open
                 try:
-                    nfd = os.open(name, _DIR_FLAGS, dir_fd=fd)
+                    nfd = os.open(name, DIR_FLAGS, dir_fd=fd)
                 except OSError as e:
                     if e.errno in _LINK_ERRNOS or _is_link_at(fd, name):
                         raise _refuse() from None

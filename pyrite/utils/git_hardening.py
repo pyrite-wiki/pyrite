@@ -30,6 +30,8 @@ import subprocess
 import tempfile
 from collections.abc import Iterable, Mapping
 
+from .egress import network_reach
+
 #: Config git reads from the command line, above repository-local config.
 HARDENED_GIT_CONFIG: tuple[tuple[str, str], ...] = (
     ("core.fsmonitor", "false"),
@@ -274,12 +276,6 @@ def _network_base_env(identity: object = None) -> dict[str, str]:
     return env
 
 
-def _is_network_reach() -> bool:
-    from ..services.acting import is_local_process
-
-    return not is_local_process()
-
-
 def compose_git_env(
     extra: Mapping[str, str] | None = None,
     config: Iterable[tuple[str, str]] = (),
@@ -291,7 +287,7 @@ def compose_git_env(
     network-git constructor (``GitService._network_git_env``), which alone
     adds the transport guards and the credential. Not an ``env=`` value
     anywhere else (``tests/test_kb_repo_git_commands_are_hardened.py``)."""
-    if _is_network_reach():
+    if network_reach():
         env = _network_base_env(identity)
         settings = [*_NETWORK_CONFIG, *config]
     else:
