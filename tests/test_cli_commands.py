@@ -843,7 +843,8 @@ class TestMcpCommandTier:
 
 @pytest.mark.cli
 @pytest.mark.core
-def test_index_sync_reports_a_lost_write_with_retry_advice(cli_env):
+@pytest.mark.parametrize("lose_insert", [False, True], ids=["control", "lost-write"])
+def test_index_sync_reports_a_lost_write_with_retry_advice(cli_env, lose_insert):
     """A lost index row is a storage failure, even when the file is valid."""
     import sqlite3
     from contextlib import closing
@@ -852,16 +853,27 @@ def test_index_sync_reports_a_lost_write_with_retry_advice(cli_env):
     event = EventEntry.create(date="2025-01-15", title="New event", body="Ready to index.")
     KBRepository(kb).save(event)
 
-    # Like a conflict followed by a concurrent delete, each insert affects
-    # zero rows and the reread finds nothing, on both attempts.
-    with closing(sqlite3.connect(cli_env["config"].settings.index_path)) as conn:
-        conn.execute(
-            "CREATE TRIGGER lose_insert BEFORE INSERT ON entry BEGIN SELECT RAISE(IGNORE); END"
-        )
+    index_path = cli_env["config"].settings.index_path
+    if lose_insert:
+        # Like a conflict followed by a concurrent delete, each insert affects
+        # zero rows and the reread finds nothing, on both attempts.
+        with closing(sqlite3.connect(index_path)) as conn:
+            conn.execute(
+                "CREATE TRIGGER lose_insert BEFORE INSERT ON entry BEGIN SELECT RAISE(IGNORE); END"
+            )
+
     with _patch_config(cli_env):
         result = runner.invoke(
             app, ["index", "sync", "-k", kb.name, "--no-embed", "--format", "json"]
         )
+
+    if not lose_insert:
+        assert result.exit_code == 0, result.output
+        with closing(PyriteDB(index_path)) as db:
+            row = db.get_entry(event.id, kb.name)
+            assert row is not None
+            assert row["title"] == event.title
+        return
 
     assert result.exit_code == 1, result.output
     payload = json.loads(result.stdout)
