@@ -20,9 +20,9 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import CursorResult, null
+from sqlalchemy import CursorResult, Table, func, null
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
@@ -501,89 +501,73 @@ class BaseBackend(ABC):
         aliases = entry_data.get("aliases") or []
         aliases_json = json.dumps(list(aliases), cls=_SafeEncoder) if aliases else None
 
+        # Keyed by column name (`metadata` is the `extra_data` attribute).
+        values = {
+            "entry_type": entry_data.get("entry_type"),
+            "title": entry_data.get("title"),
+            "body": entry_data.get("body"),
+            "summary": entry_data.get("summary"),
+            "file_path": entry_data.get("file_path"),
+            "content_hash": entry_data.get("content_hash"),
+            "file_mtime_ns": entry_data.get("file_mtime_ns"),
+            "file_size": entry_data.get("file_size"),
+            "meta_state": entry_data.get("meta_state"),
+            "date": entry_data.get("date"),
+            "importance": entry_data.get("importance"),
+            "status": entry_data.get("status"),
+            "location": entry_data.get("location"),
+            # Protocol columns (ADR-0017)
+            "assignee": entry_data.get("assignee"),
+            "assigned_at": entry_data.get("assigned_at"),
+            "priority": entry_data.get("priority"),
+            "due_date": entry_data.get("due_date"),
+            "start_date": entry_data.get("start_date"),
+            "end_date": entry_data.get("end_date"),
+            "coordinates": entry_data.get("coordinates"),
+            "fips": entry_data.get("fips"),
+            "state": entry_data.get("state"),
+            "lifecycle": entry_data.get("lifecycle", "active"),
+            "metadata": metadata_json,
+            "aliases": aliases_json,
+            "updated_at": entry_data.get("updated_at"),
+            # Always set indexed_at explicitly — the Column's
+            # server_default="CURRENT_TIMESTAMP" stores the literal
+            # string under some SQLAlchemy/SQLite combinations, which
+            # breaks `_is_stale` on every subsequent sync.
+            # Microsecond precision + explicit UTC offset so
+            # `_is_stale` comparisons against sub-second file mtimes
+            # don't produce false positives immediately after index.
+            "indexed_at": datetime.now(UTC).isoformat(timespec="microseconds"),
+        }
         key = (entry_id, kb_name)
         existing = self._session.get(Entry, key)
         if existing is None:
-            # Keyed by column name (`metadata` is the `extra_data` attribute).
             row = {
                 "id": entry_id,
                 "kb_name": kb_name,
-                "entry_type": entry_data.get("entry_type"),
-                "title": entry_data.get("title"),
-                "body": entry_data.get("body"),
-                "summary": entry_data.get("summary"),
-                "file_path": entry_data.get("file_path"),
-                "content_hash": entry_data.get("content_hash"),
-                "file_mtime_ns": entry_data.get("file_mtime_ns"),
-                "file_size": entry_data.get("file_size"),
-                "meta_state": entry_data.get("meta_state"),
-                "date": entry_data.get("date"),
-                "importance": entry_data.get("importance"),
-                "status": entry_data.get("status"),
-                "location": entry_data.get("location"),
-                # Protocol columns (ADR-0017)
-                "assignee": entry_data.get("assignee"),
-                "assigned_at": entry_data.get("assigned_at"),
-                "priority": entry_data.get("priority"),
-                "due_date": entry_data.get("due_date"),
-                "start_date": entry_data.get("start_date"),
-                "end_date": entry_data.get("end_date"),
-                "coordinates": entry_data.get("coordinates"),
-                "fips": entry_data.get("fips"),
-                "state": entry_data.get("state"),
-                "lifecycle": entry_data.get("lifecycle", "active"),
-                "metadata": metadata_json,
-                "aliases": aliases_json,
+                **values,
                 "created_at": entry_data.get("created_at"),
-                "updated_at": entry_data.get("updated_at"),
-                # Always set indexed_at explicitly — the Column's
-                # server_default="CURRENT_TIMESTAMP" stores the literal
-                # string under some SQLAlchemy/SQLite combinations, which
-                # breaks `_is_stale` on every subsequent sync.
-                # Microsecond precision + explicit UTC offset so
-                # `_is_stale` comparisons against sub-second file mtimes
-                # don't produce false positives immediately after index.
-                "indexed_at": datetime.now(UTC).isoformat(timespec="microseconds"),
                 "created_by": entry_data.get("created_by"),
                 "modified_by": entry_data.get("modified_by"),
             }
             existing = self._insert_or_reread(row, key)
         if existing is not None:
-            existing.entry_type = entry_data.get("entry_type")
-            existing.title = entry_data.get("title")
-            existing.body = entry_data.get("body")
-            existing.summary = entry_data.get("summary")
-            existing.file_path = entry_data.get("file_path")
-            existing.content_hash = entry_data.get("content_hash")
-            existing.file_mtime_ns = entry_data.get("file_mtime_ns")
-            existing.file_size = entry_data.get("file_size")
-            existing.meta_state = entry_data.get("meta_state")  # type: ignore[assignment]
-            existing.date = entry_data.get("date")
-            existing.importance = entry_data.get("importance")
-            existing.status = entry_data.get("status")
-            existing.location = entry_data.get("location")
-            # Protocol columns (ADR-0017)
-            existing.assignee = entry_data.get("assignee")
-            existing.assigned_at = entry_data.get("assigned_at")
-            existing.priority = entry_data.get("priority")
-            existing.due_date = entry_data.get("due_date")
-            existing.start_date = entry_data.get("start_date")
-            existing.end_date = entry_data.get("end_date")
-            existing.coordinates = entry_data.get("coordinates")
-            existing.fips = entry_data.get("fips")
-            existing.state = entry_data.get("state")
-            existing.lifecycle = entry_data.get("lifecycle", "active")
-            existing.extra_data = metadata_json
-            existing.aliases = aliases_json  # type: ignore[assignment]
-            existing.updated_at = entry_data.get("updated_at")
-            # Microsecond precision + explicit UTC offset — second-level
-            # truncation caused `_is_stale` to fire immediately after
-            # indexing when file mtimes have sub-second precision.
-            existing.indexed_at = datetime.now(UTC).isoformat(timespec="microseconds")
-            if entry_data.get("created_by") and not existing.created_by:
-                existing.created_by = entry_data.get("created_by")
-            if entry_data.get("modified_by"):
-                existing.modified_by = entry_data.get("modified_by")
+            # ORM dirty tracking omits fields equal to our earlier read. A
+            # concurrent indexer can have changed those too (#2948). Write
+            # one whole version and test first authorship at UPDATE time.
+            if creator := entry_data.get("created_by"):
+                values["created_by"] = func.coalesce(func.nullif(Entry.created_by, ""), creator)
+            if modifier := entry_data.get("modified_by"):
+                values["modified_by"] = modifier
+            table = cast(Table, Entry.__table__)
+            stmt = (
+                table.update().where(Entry.id == entry_id, Entry.kb_name == kb_name).values(values)
+            )
+            result = self._session.connection().execute(stmt)
+            if result.rowcount != 1:
+                raise StaleDataError(_lost_write(*key))
+            # The table-level UPDATE bypassed the session's cached Entry.
+            self._session.expire(existing)
         self._session.flush()
 
     def _insert_or_reread(self, row: dict[str, Any], key: tuple[str, str]) -> Entry | None:
