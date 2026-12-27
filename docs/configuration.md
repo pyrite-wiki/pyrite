@@ -775,8 +775,8 @@ Limits on what the setting can do:
 | Variable | Default | Meaning |
 |---|---|---|
 | `PYRITE_SEARCH_MODE` | `keyword` | Default search mode: `keyword`, `semantic`, `hybrid` |
-| `PYRITE_AUTO_EMBED` | `true` | Embed entries when they are written. `0`/`false` turns it off: keyword search only, no torch import and no model download on the write path. `pyrite index embed` backfills later. |
-| `PYRITE_PREWARM_EMBEDDINGS` | `false` | Load the embedding model at server start instead of on the first write or semantic search |
+| `PYRITE_AUTO_EMBED` | `true` | Queue entries for embedding on write. Writes return without loading the model or waiting for vectors. Set `0` or `false` to stop adding new work. Run `pyrite index embed` to backfill later. |
+| `PYRITE_PREWARM_EMBEDDINGS` | `false` | Load the embedding model at server startup even when the queue is empty. The server checks for pending entries and drains the queue at startup with either setting. |
 | `PYRITE_POSTGRES_EXPERIMENTAL_ACK` | unset | `1`/`true`/`yes` silences the once-per-process notice that the Postgres backend is experimental (#718). Shown by default. |
 | `PYRITE_POSTGRES_ALLOW_NEW_INSTANCE` | unset | `1`/`true`/`yes` lets Postgres startup create a new, empty instance in the connection's own schema although a schema later on its `search_path` already holds one. Without it that startup is refused with `POSTGRES_SCHEMA_SHADOWED` (#718). |
 
