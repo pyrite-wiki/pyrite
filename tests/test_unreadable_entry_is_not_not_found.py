@@ -63,6 +63,8 @@ MISMATCHED_ID_TEXT = (
 
 BAD_COLLECTION_YAML = "title: [unclosed\ndescription: broken\n"
 
+BAD_ALIAS_TEXT = "---\nid: alias-one\ntitle: *missing\ntype: note\n---\nbody\n"
+
 
 @pytest.fixture
 def make_world(tmp_path: Path):
@@ -228,7 +230,23 @@ def test_bad_yaml_line_agrees_between_candidate_and_error(make_world):
     # One position only: the parser's block-relative line 4 must not
     # ride along next to the file-coordinate line 5.
     assert "line 4" not in get_data["error"], get_data
+    assert "(line: " not in get_data["error"], get_data
     assert get_data["error"].count("column 27") == 1, get_data
+
+
+def test_bad_yaml_without_position_keeps_no_parser_relative_line(make_world):
+    world = make_world({"t": {"notes/alias-one.md": BAD_ALIAS_TEXT}})
+    exit_code, data, _ = _cli_json(world, "get", "alias-one", "-k", "t")
+    assert exit_code == 1, data
+    assert data["error_code"] == "ENTRY_UNREADABLE", data
+    assert "notes/alias-one.md" in data["error"], data
+    assert "undefined alias" in data["error"], data
+    assert "line" not in data["candidates"][0], data
+    # The parser stops at block-relative line 2, column 8 (file line 3);
+    # with no file coordinate stated, neither form of its position may ride along.
+    assert "line 2" not in data["error"], data
+    assert "column 8" not in data["error"], data
+    assert "(line: " not in data["error"], data
 
 
 def test_bad_yaml_answers_entry_unreadable_on_pyrite_read(make_world):

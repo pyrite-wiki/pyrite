@@ -1179,11 +1179,15 @@ class KBRepository:
     def _without_parser_position(exc: BaseException) -> str:
         # Drop ruamel's block-relative position; the caller states the
         # one position counted from the start of the file (#2706).
-        return re.sub(
+        text = re.sub(
             r'\s*in "[^"]*", line \d+, column \d+',
             "",
             str(exc),
         )
+        # ruamel writes the line a second time after the caret under the
+        # quoted snippet: ``^ (line: 4)``. Strip only that suffix on a
+        # caret-only line, leaving YAML text in the snippet untouched.
+        return re.sub(r"(?m)^([ \t]*\^+) \(line: \d+\)$", r"\1", text)
 
     def unloadable_file(self, file_path: Path) -> dict[str, Any] | None:
         """The listing's row for one walked file that cannot be loaded as an
@@ -1428,6 +1432,8 @@ class KBRepository:
                         f"{rel} (line {pos[0]}, column {pos[1]}): "
                         f"{self._without_parser_position(exc)}",
                     )
+                # A collection file has no opening `---`, so the parser's
+                # own lines already count from the top of the file.
                 return cand, f"{rel}: {exc}"
             except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
                 cand = placed(
@@ -1502,7 +1508,7 @@ class KBRepository:
                     cand,
                     f"{rel} (line {pos[0]}, column {pos[1]}): {self._without_parser_position(exc)}",
                 )
-            return cand, f"{rel}: {exc}"
+            return cand, f"{rel}: {self._without_parser_position(exc)}"
         except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
             cand = placed(
                 {
