@@ -481,8 +481,8 @@ def test_search_query_syntax_error_uses_canonical_error_shape(cli_env):
     """A QuerySyntaxError (mixed literal+operator query that the FTS5
     sanitizer bypass lets through unquoted, e.g. `"phrase" cross-link`)
     must emit the canonical error contract (error_code=QUERY_SYNTAX,
-    retryable=False via cli_error/build_error) — not the ad-hoc
-    {error, error_type} shape genuinely-internal errors still use.
+    retryable=False via cli_error/build_error) — without the removed
+    ad-hoc error_type field.
     search-query-syntax-error-contract."""
     from pyrite.exceptions import QuerySyntaxError
 

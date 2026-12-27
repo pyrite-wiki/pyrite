@@ -473,8 +473,7 @@ def register_search_command(app: typer.Typer):
         except QuerySyntaxError as e:
             # Deterministic, not retryable — falling back to file search
             # would not help (the query itself is the problem) and the
-            # generic {error, error_type} shape below is off-contract for
-            # a classified error. Use the canonical shape via cli_error.
+            # Use the canonical error shape via cli_error.
             logger.debug("Query syntax error for query %r", query, exc_info=True)
             from ..utils.errors import cli_error
 
@@ -499,8 +498,7 @@ def register_search_command(app: typer.Typer):
                 # failure: falling back to file search answered a question
                 # the caller did not ask, with exit 0 (#1006). Refuse on
                 # every format in the standard error shape (#1969): the
-                # ad-hoc object below is off-contract for a classified
-                # error. cli_error carries the shape for the other formats;
+                # cli_error carries the canonical shape for the other formats;
                 # YAML goes through the format's own serializer, as this
                 # command's results do, because cli_error prints JSON
                 # under --format yaml.
@@ -520,7 +518,7 @@ def register_search_command(app: typer.Typer):
                 # cli_error prints JSON under --format yaml.
                 from ..utils.errors import build_error, cli_error
 
-                suggestion = "Run `pyrite index sync`, or search the files directly with `--files`."
+                suggestion = "Run `pyrite index sync`."
                 if output_format == "yaml":
                     from ..formats import format_response
 
