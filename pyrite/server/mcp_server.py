@@ -16,6 +16,7 @@ import functools
 import json
 import logging
 import threading
+from collections.abc import Callable
 from typing import Any, cast
 
 from pydantic import AnyUrl
@@ -472,6 +473,8 @@ def _protocol_refusal(err: dict) -> Exception:
 MAX_TIMELINE_EVENTS = 50
 MAX_BULK_CREATE_ENTRIES = 50
 MAX_RESOURCE_LIST_ENTRIES = 200
+DEFAULT_FINDER_LIMIT = 50
+MAX_FINDER_LIMIT = 200
 
 #: The request kinds the dispatch seam (`PyriteMCPServer._run_in_seam`) does
 #: not charge to the rate limiter: the registry listings, answered from this
@@ -760,21 +763,28 @@ def _unknown_arguments_refusal(
 
 
 def _only_readable(rows: list[dict], readable_kbs: set[str] | None) -> list[dict]:
-    """Drop rows from KBs the caller may not read.
-
-    For the handlers whose storage call takes no `kb_names` (the
-    `find_by_*` finders on `PyriteDB`): every row carries `kb_name`, so the
-    filter is exact. Widening the storage signatures would be the tidier fix
-    and belongs with them, not here.
-
-    **Known imprecision, deliberate:** those queries apply `LIMIT` in SQL,
-    so filtering afterwards can return fewer than `limit` rows for a scoped
-    caller -- a short page, never a leak. Counts below are computed from the
-    filtered list, so they stay truthful about what was returned.
-    """
+    """Drop rows from KBs the caller may not read."""
     if readable_kbs is None:
         return rows
     return [r for r in rows if r.get("kb_name") in readable_kbs]
+
+
+def _paged_finder(
+    finder: Callable[..., list[dict[str, Any]]],
+    args: dict[str, Any],
+    readable_kbs: set[str] | None,
+    **filters: str | None,
+) -> list[dict[str, Any]]:
+    """Scope the query before paging, then check the rows before the handler counts them."""
+    kb_name = args.get("kb_name")
+    rows = finder(
+        kb_name=kb_name,
+        kb_names=None if kb_name else readable_kbs,
+        limit=min(args.get("limit", DEFAULT_FINDER_LIMIT), MAX_FINDER_LIMIT),
+        offset=args.get("offset", 0),
+        **filters,
+    )
+    return _only_readable(rows, readable_kbs)
 
 
 def _entry_not_found(exc: EntryNotFoundError) -> dict:
@@ -1857,29 +1867,22 @@ class PyriteMCPServer:
         assignee = args.get("assignee", "")
         if not assignee:
             return _error("VALIDATION_FAILED", "assignee is required")
-        rows = self.task_svc.find_by_assignee(
+        rows = _paged_finder(
+            self.task_svc.find_by_assignee,
+            args,
+            readable_kbs,
             assignee=assignee,
-            kb_name=args.get("kb_name"),
             status=args.get("status"),
-            limit=min(args.get("limit", 50), 200),
-            offset=args.get("offset", 0),
-            kb_names=None if args.get("kb_name") else readable_kbs,
         )
-        rows = _only_readable(rows, readable_kbs)
         return {"entries": rows, "count": len(rows), "assignee": assignee}
 
     def _kb_find_overdue(
         self, args: dict[str, Any], *, readable_kbs: set[str] | None = None
     ) -> dict[str, Any]:
         """Find entries with overdue due_date."""
-        rows = self.task_svc.find_overdue(
-            as_of=args.get("as_of"),
-            kb_name=args.get("kb_name"),
-            limit=min(args.get("limit", 50), 200),
-            offset=args.get("offset", 0),
-            kb_names=None if args.get("kb_name") else readable_kbs,
+        rows = _paged_finder(
+            self.task_svc.find_overdue, args, readable_kbs, as_of=args.get("as_of")
         )
-        rows = _only_readable(rows, readable_kbs)
         return {"entries": rows, "count": len(rows)}
 
     def _kb_find_by_status(
@@ -1889,15 +1892,13 @@ class PyriteMCPServer:
         status = args.get("status", "")
         if not status:
             return _error("VALIDATION_FAILED", "status is required")
-        rows = self.task_svc.find_by_status(
+        rows = _paged_finder(
+            self.task_svc.find_by_status,
+            args,
+            readable_kbs,
             status=status,
-            kb_name=args.get("kb_name"),
             entry_type=args.get("entry_type"),
-            limit=min(args.get("limit", 50), 200),
-            offset=args.get("offset", 0),
-            kb_names=None if args.get("kb_name") else readable_kbs,
         )
-        rows = _only_readable(rows, readable_kbs)
         return {"entries": rows, "count": len(rows), "status": status}
 
     def _kb_find_by_location(
@@ -1907,14 +1908,7 @@ class PyriteMCPServer:
         location = args.get("location", "")
         if not location:
             return _error("VALIDATION_FAILED", "location is required")
-        rows = self.task_svc.find_by_location(
-            location=location,
-            kb_name=args.get("kb_name"),
-            limit=min(args.get("limit", 50), 200),
-            offset=args.get("offset", 0),
-            kb_names=None if args.get("kb_name") else readable_kbs,
-        )
-        rows = _only_readable(rows, readable_kbs)
+        rows = _paged_finder(self.task_svc.find_by_location, args, readable_kbs, location=location)
         return {"entries": rows, "count": len(rows), "location": location}
 
     def _list_edge_types(
