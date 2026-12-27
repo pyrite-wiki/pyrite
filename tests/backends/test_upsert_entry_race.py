@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import event, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from pyrite.exceptions import StorageError
@@ -28,6 +28,7 @@ from pyrite.storage.database import PyriteDB
 from pyrite.storage.models import Entry
 
 _INSERT_INTO_ENTRY = re.compile(r"^\s*INSERT INTO entry\s*\(", re.IGNORECASE)
+_UPDATE_ENTRY = re.compile(r"^\s*UPDATE entry\b", re.IGNORECASE)
 
 
 def _row(title: str, tags: list[str]) -> dict:
@@ -113,10 +114,18 @@ def test_last_update_writes_one_version_of_the_entry(backend, concurrent):
     engine = backend._session.get_bind()
     other, close_other = _other_writer(backend)
     competing = dict(
-        _row("other", ["other"]), summary="other", created_by="first", modified_by="other"
+        _row("other", ["other"]),
+        summary="other",
+        content_hash="other-hash",
+        created_by="first",
+        modified_by="other",
     )
     mine = dict(
-        _row("original", ["mine"]), body="new body", created_by="second", modified_by="editor"
+        _row("original", ["mine"]),
+        body="new body",
+        content_hash="mine-hash",
+        created_by="second",
+        modified_by="editor",
     )
     raced = []
 
@@ -126,6 +135,7 @@ def test_last_update_writes_one_version_of_the_entry(backend, concurrent):
         # value alone can look right even though it never changed.
         between = other.get_entry("raced-entry", "test")
         assert between is not None
+        assert other.get_entries_for_indexing("test")[0]["content_hash"] == "other-hash"
         assert (between["title"], between["summary"], between["modified_by"]) == (
             "other",
             "other",
@@ -133,7 +143,7 @@ def test_last_update_writes_one_version_of_the_entry(backend, concurrent):
         )
 
     def update_it_first(conn, cursor, statement, parameters, context, executemany):
-        if not raced and re.match(r"\s*UPDATE entry\b", statement, re.IGNORECASE):
+        if not raced and _UPDATE_ENTRY.match(statement):
             raced.append(statement)
             write_other_version()
 
@@ -155,6 +165,7 @@ def test_last_update_writes_one_version_of_the_entry(backend, concurrent):
     assert (entry["title"], entry["body"], entry["summary"]) == ("original", "new body", None)
     assert (entry["created_by"], entry["modified_by"]) == ("first", "editor")
     assert entry["tags"] == ["mine"]
+    assert backend.get_entries_for_indexing("test")[0]["content_hash"] == "mine-hash"
 
 
 # ---------------------------------------------------------------------------
@@ -292,18 +303,22 @@ def test_a_row_deleted_before_the_update_raises_a_storage_error(backend):
     assert _stored(engine) == ([], 0)
 
 
+@pytest.mark.control(reason="both snapshot conflicts already raise a storage error on Postgres")
+@pytest.mark.parametrize("existing", [False, True], ids=["insert", "update"])
 @pytest.mark.parametrize("level", ["REPEATABLE READ", "SERIALIZABLE"])
 @pytest.mark.parametrize("backend", ["postgres"], indirect=True)
-def test_a_snapshot_session_that_loses_the_race_raises_a_storage_error(backend, level):
-    """A session whose snapshot predates the other writer's commit cannot see
-    its row. Postgres refuses the INSERT (40001); the write says so."""
+def test_a_snapshot_session_that_loses_the_race_raises_a_storage_error(backend, level, existing):
+    """Postgres refuses a write to a row that changed after the snapshot (40001)."""
+    if existing:
+        backend.upsert_entry(_row("original", ["original"]))
+    write = _UPDATE_ENTRY if existing else _INSERT_INTO_ENTRY
     engine = backend._session.get_bind()
     session = Session(bind=engine.execution_options(isolation_level=level))
     snapshot = type(backend)(session, engine)
     raced = []
 
     def index_it_first(conn, cursor, statement, parameters, context, executemany):
-        if raced or not _INSERT_INTO_ENTRY.match(statement):
+        if raced or not write.match(statement):
             return
         raced.append(statement)
         backend.upsert_entry(_row("written by the sync", ["from-sync"]))
@@ -317,6 +332,8 @@ def test_a_snapshot_session_that_loses_the_race_raises_a_storage_error(backend, 
         session.close()
 
     assert raced
+    assert isinstance(info.value.__cause__, OperationalError)
+    assert info.value.__cause__.orig.pgcode == "40001"
     assert "raced-entry" in str(info.value)
     assert _stored(engine) == (["written by the sync"], 1)
 
