@@ -12,6 +12,14 @@ repeat.
 
 ## Upgrading from 0.27.0 to 0.27.1
 
+- **`pyrite search` index failures answer in the standard error shape (#2928):**
+  an index failure on `--format json`, `yaml` or the other machine formats now
+  returns `error`, `error_code: INTERNAL_ERROR`, `retryable: false` and a
+  `suggestion`, still with exit 1. The ad-hoc `error_type`, `query`, `count` and
+  `results` keys are gone from that object, and `--format yaml` now prints YAML
+  where it printed JSON. Match on `error_code`, as
+  [json-contracts.md](json-contracts.md) advises.
+
 - **MCP clients can detect refused tool calls (#1508).** A `tools/call`
   result with a top-level `error_code` now sets `isError: true` and keeps
   its JSON body. Input schema refusals used to return plain text starting
