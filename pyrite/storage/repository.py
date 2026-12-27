@@ -1180,7 +1180,7 @@ class KBRepository:
         # Drop ruamel's block-relative position; the caller states the
         # one position counted from the start of the file (#2706).
         return re.sub(
-            r'\s*in "[^"]*", line \d+, column \d+|line \d+, column \d+',
+            r'\s*in "[^"]*", line \d+, column \d+',
             "",
             str(exc),
         )
@@ -1423,7 +1423,11 @@ class KBRepository:
                 )
                 if pos is not None:
                     cand["line"], cand["column"] = pos
-                    return cand, f"{rel} (line {pos[0]}, column {pos[1]}): {self._without_parser_position(exc)}"
+                    return (
+                        cand,
+                        f"{rel} (line {pos[0]}, column {pos[1]}): "
+                        f"{self._without_parser_position(exc)}",
+                    )
                 return cand, f"{rel}: {exc}"
             except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
                 cand = placed(
@@ -1494,7 +1498,11 @@ class KBRepository:
             )
             if pos is not None:
                 cand["line"], cand["column"] = pos
-                return cand, f"{rel} (line {pos[0]}, column {pos[1]}): {self._without_parser_position(exc)}"
+                return (
+                    cand,
+                    f"{rel} (line {pos[0]}, column {pos[1]}): "
+                    f"{self._without_parser_position(exc)}",
+                )
             return cand, f"{rel}: {exc}"
         except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
             cand = placed(
