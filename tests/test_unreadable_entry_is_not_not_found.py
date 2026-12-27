@@ -225,6 +225,10 @@ def test_bad_yaml_line_agrees_between_candidate_and_error(make_world):
     assert candidate["line"] == 5, get_data
     expected = f"line {candidate['line']}, column {candidate['column']}"
     assert expected in get_data["error"]
+    # One position only: the parser's block-relative line 4 must not
+    # ride along next to the file-coordinate line 5.
+    assert "line 4" not in get_data["error"], get_data
+    assert get_data["error"].count("column 27") == 1, get_data
 
 
 def test_bad_yaml_answers_entry_unreadable_on_pyrite_read(make_world):
