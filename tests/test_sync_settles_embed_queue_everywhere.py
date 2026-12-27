@@ -1,5 +1,6 @@
 """MCP synchronous sync settles embedding debt without requiring a CLI (#1277)."""
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -93,6 +94,24 @@ def test_mcp_sync_makes_written_entries_semantically_searchable(mcp_world, sourc
     )
     assert ids <= {row["id"] for row in found["results"]}, found
     assert all("similarity" in row for row in found["results"]), found
+
+
+@pytest.mark.control(reason="CLI sync already drained queued writes even when no file changed")
+def test_cli_sync_embeds_a_queued_write_without_a_file_change(mcp_world):
+    world, server = mcp_world
+    if not server.db.vec_available:
+        pytest.skip("sqlite-vec unavailable; the vector leg cannot run")
+    entry_id = _create(server)
+    queue = EmbeddingWorker(server.db)
+    assert queue.get_status()["pending"] == 1
+
+    result = world.cli("index", "sync", "-k", "notes", "--format", "json", "--confirm", entry_id)
+
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert (report["added"], report["updated"], report["removed"]) == (0, 0, 0)
+    assert report["confirm"]["entries"][0]["embedding"] == "embedded"
+    assert queue.get_status()["pending"] == 0
 
 
 @pytest.mark.parametrize("auto_embed", [False])

@@ -3672,10 +3672,15 @@ duplicate key is both `malformed_frontmatter` and `unmodellable_frontmatter`.
 A foreground sync reports `embedded` for the requested KB or all KBs if
 unspecified. It counts both queued writes and newly embedded files.
 `pending` counts pending rows across the shared queue after sync, or is
-`null` if the queue could not be read.
+`null` if the queue could not be read. It excludes rows marked `failed`
+after three unsuccessful attempts, so `pending: 0` does not guarantee that
+every entry has a vector.
+
 The file sync can succeed even if the embedding model could not load.
 When present, `embedding_skipped` explains why embedding was skipped
 (`disabled`, `dependency_missing`, or `model_unreachable`).
+For `disabled` (`auto_embed: false`), run `pyrite index embed -k KB` to
+generate missing vectors explicitly.
 With `background: true`, the tool submits a file sync job without embedding.
 
 ## `index sync --confirm`: is each named entry indexed and searchable?
