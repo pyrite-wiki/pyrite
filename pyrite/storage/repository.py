@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, overload
 
-from ..config import KBConfig
+from ..config import KBConfig, PyriteConfig
 from ..exceptions import (
     ConflictError,
     EntryExistsError,
@@ -39,6 +39,7 @@ from ..models.core_types import (
     _loader_refuses,
     _refused_fields,
     _without,
+    as_stored_text,
     could_hold_id,
     entry_from_frontmatter,
     explicit_entry_id,
@@ -47,7 +48,8 @@ from ..models.core_types import (
     raw_yaml_ids,
     read_entry_id,
 )
-from ..schema import CORE_TYPES, expand_subdirectory_template, non_slug_id_warning
+from ..schema import CORE_TYPES, Link, expand_subdirectory_template, non_slug_id_warning
+from ..utils import wikilinks
 from ..utils.atomic_write import HardLinked
 from ..utils.file_lock import LOCK_TIMEOUT
 from ..utils.frontmatter import (
@@ -66,7 +68,7 @@ from ..utils.kb_files import (
     location_for_caller,
     placed,
 )
-from ..utils.yaml import load_yaml, yaml_error_position
+from ..utils.yaml import duplicate_key_preview, load_yaml, yaml_error_position
 from . import entry_paths
 from .entry_writer import (
     FileChanged,
@@ -144,10 +146,7 @@ def _is_duplicate_or_non_mapping(reason: str) -> bool:
 
 @dataclass(frozen=True)
 class _Rewrite:
-    """A linking file's wikilink rewrite: the new text, how many wikilinks it
-    renames, and ``partial``, the reason when the frontmatter could not be
-    patched as values and wikilinks there still name the old id (None when
-    every wikilink in the file is rewritten)."""
+    """One file's proposed text, number of links changed and any refused edits."""
 
     text: str
     count: int
@@ -156,7 +155,7 @@ class _Rewrite:
 
 @dataclass(frozen=True)
 class _Published:
-    """What publishing one linking file's rewrite did: the wikilinks written,
+    """What publishing one linking file's rewrite did: the links written,
     the ``partial`` reason carried over (or found on a re-read), or the
     reason the file was skipped."""
 
@@ -165,52 +164,133 @@ class _Published:
     skipped: str | None
 
 
-def _rewrite_wikilinks(text: str, old_id: str, new_id: str) -> _Rewrite:
-    """``text`` with every ``[[old_id]]`` and ``[[old_id|alias]]`` naming
-    ``new_id``, and how many were rewritten, as operations on the file's own
-    bytes (#955, B6 P4): a ``ReplaceBody`` where the body holds one, a ``Set``
-    of each frontmatter value that holds one; every other byte, a comment
-    included, stays. A file with no frontmatter is rewritten as text. A
-    frontmatter that cannot be patched as values (it does not parse, or
-    ``apply`` refuses it) keeps its bytes while the body is rewritten, and the
-    result says so when a wikilink there stays (#978 delta review, round 1:
-    a partly rewritten file is reported, never counted as done)."""
-    import re
+@dataclass(frozen=True)
+class _RenameLinks:
+    """Resolve links in one KB using the same name and shortname lookup as the index."""
 
-    bare = re.compile(rf"\[\[{re.escape(old_id)}\]\]")
-    aliased = re.compile(rf"\[\[{re.escape(old_id)}\|([^\]]*)\]\]")
+    old_id: str
+    new_id: str
+    kb_name: str
+    config: PyriteConfig
+    types: dict[str, Any]
 
-    def substitute(value: str) -> tuple[str, int]:
-        count = len(bare.findall(value)) + len(aliased.findall(value))
-        if not count:
-            return value, 0
-        value = bare.sub(f"[[{new_id}]]", value)
-        value = aliased.sub(lambda m: f"[[{new_id}|{m.group(1)}]]", value)
-        return value, count
+    def substitute(self, text: str) -> tuple[str, int]:
+        return wikilinks.rewrite_targets(text, self.old_id, self.new_id, self.kb_name, self.config)
+
+    def frontmatter(self, values: dict) -> Iterator[tuple[tuple, str, int]]:
+        """Yield a Set path, its replacement value and the number of links changed."""
+        schema = self.types.get(values.get("type") or "note")
+        refs = set()
+        if schema:
+            refs = {k for k, field in schema.fields.items() if field.field_type == "object-ref"}
+            if schema.edge_type:
+                refs.update(endpoint.field for endpoint in schema.endpoints.values())
+
+        def walk(value: object, path: tuple) -> Iterator[tuple[tuple, str, int]]:
+            if isinstance(value, str):
+                written, count = self.substitute(value)
+                if count:
+                    yield path, written, count
+            elif isinstance(value, dict):
+                for key, item in value.items():
+                    yield from walk(item, (*path, key))
+            elif isinstance(value, list):
+                for i, item in enumerate(value):
+                    yield from walk(item, (*path, i))
+
+        # A field can also be spelled metadata.<field>. Keep the file's spelling.
+        for parent, mapping in [((), values), (("metadata",), values.get("metadata"))]:
+            if not isinstance(mapping, dict):
+                continue
+            for key, value in mapping.items():
+                path = (*parent, key)
+                if key == "links" and isinstance(value, list):
+                    for i, link in enumerate(value):
+                        if not isinstance(link, dict):
+                            if str(link) == self.old_id:
+                                yield (*path, i), _id_value(self.new_id), 1
+                            continue
+                        # Legacy "to" links are local in Link.from_dict.
+                        parsed = Link.from_dict(link)
+                        if (
+                            as_stored_text(parsed.target) == self.old_id
+                            and self.config.link_kb(parsed.kb, self.kb_name) == self.kb_name
+                        ):
+                            target = "to" if "to" in link else "target"
+                            yield (*path, i, target), _id_value(self.new_id), 1
+                        for name, item in link.items():
+                            if name not in ("target", "to", "kb"):
+                                yield from walk(item, (*path, i, name))
+                elif key == "references" and isinstance(value, list):
+                    for i, ref in enumerate(value):
+                        prefix, target_id = wikilinks.reference_parts(ref)
+                        if (
+                            target_id == self.old_id
+                            and self.config.link_kb(prefix, self.kb_name) == self.kb_name
+                        ):
+                            yield (*path, i), self._replace_id(str(ref)), 1
+                elif key in refs:
+                    for i, item in enumerate(value if isinstance(value, list) else [value]):
+                        if isinstance(item, str) and wikilinks.object_ref_target(
+                            self.config, item, self.kb_name
+                        ) == (self.old_id, self.kb_name):
+                            location = (*path, i) if isinstance(value, list) else path
+                            yield location, self._replace_id(item), 1
+                elif key not in ("id", "metadata"):
+                    yield from walk(value, path)
+
+    def _replace_id(self, value: str) -> str:
+        # A resolved reference ends in its id, apart from brackets and whitespace.
+        # The prefix can itself have the same spelling as the id.
+        before, _, after = value.rpartition(self.old_id)
+        return _id_value(before + self.new_id + after)
+
+
+def _rewrite_wikilinks(text: str, rule: _RenameLinks) -> _Rewrite:
+    """Apply the link edits together. If YAML cannot be patched, keep its bytes
+    and report any targets left there while still updating the Markdown body."""
+    from .file_operations import FrontmatterSpan, ReplaceBody, Set, apply
 
     split = split_frontmatter(text)
     if not isinstance(split, Frontmatter):
-        new_text, count = substitute(text)
-        return _Rewrite(new_text, count)
+        return _Rewrite(*rule.substitute(text))
+
+    body, count = rule.substitute(text[split.close_end :])
+    left = 0
     try:
-        new_text, count = _rewrite_as_values(text, split, substitute)
-        return _Rewrite(new_text, count)
-    except Exception as e:  # noqa: BLE001 - the fallback below is the point
-        # The frontmatter cannot be patched as values: the wikilinks in the
-        # body alone are rewritten, as text after the closing fence, and the
-        # frontmatter's bytes stay. A linking file never fails the rename of
-        # the entry it links to (#978 review, item 1); one whose frontmatter
-        # still names the old id is reported as partial.
-        tail, count = substitute(text[split.close_end :])
-        _same, left = substitute(split.text)
+        values = load_yaml(split.text)
+        changes = list(rule.frontmatter(values))
+        left = sum(n for _, _, n in changes)
+        ops: list[object] = [Set(path, value) for path, value, _ in changes]
+        if count:
+            ops.append(ReplaceBody(body))
+        if not ops:
+            return _Rewrite(text, 0)
+        span = FrontmatterSpan(split.yaml_start, split.close_start, split.close_end)
+        new_text, _report = apply(text, ops, span)
+        return _Rewrite(new_text, count + left)
+    except Exception as e:  # noqa: BLE001 - a refused linker must not abort the rename
+        # Count typed wikilinks as written: a YAML alias may have exposed
+        # the same scalar more than once. Invalid YAML has no safe value paths.
+        _, written = rule.substitute(split.text)
         partial = None
-        if left:
+        if not written and not left and isinstance(e, FrontmatterError):
+            # Looking past a duplicate key can uncover another bad value
+            # (e.g. an invalid date). Only a known target justifies a warning.
+            with contextlib.suppress(ValueError, TypeError, OverflowError, RecursionError):
+                preview = duplicate_key_preview(split.text, e)
+                left = sum(n for _, _, n in rule.frontmatter(preview))
+        if written or left:
+            remaining = (
+                f"{written} wikilink(s) there still name '{rule.old_id}'"
+                if written
+                else f"check the frontmatter for references to '{rule.old_id}'"
+            )
             partial = (
                 "the frontmatter could not be patched as values "
-                f"({type(e).__name__}: {outside_text(e)}); "
-                f"{left} wikilink(s) there still name '{old_id}'"
+                f"({type(e).__name__}: {outside_text(e)}); {remaining}"
             )
-        return _Rewrite(text[: split.close_end] + tail, count, partial)
+        return _Rewrite(text[: split.close_end] + body, count, partial)
 
 
 def _hard_link_fault(path: Path) -> str | None:
@@ -257,45 +337,6 @@ def _read_fault_reason(path: Path, e: BaseException) -> str:
     if isinstance(e, KBFileOutsideRootError):
         return _hard_link_fault(path) or _fault_reason(e)
     return _fault_reason(e)
-
-
-def _rewrite_as_values(
-    text: str, split: Frontmatter, substitute: Callable[[str], tuple[str, int]]
-) -> tuple[str, int]:
-    """The wikilink rewrite as operations: a ``ReplaceBody`` where the body
-    holds one, a ``Set`` of each frontmatter value that holds one."""
-    from .file_operations import FrontmatterSpan, ReplaceBody, Set, apply
-
-    ops: list[object] = []
-    total = 0
-    new_body, count = substitute(split.body)
-    if count:
-        ops.append(ReplaceBody(new_body))
-        total += count
-
-    def walk(value: object, path: tuple[object, ...]) -> None:
-        nonlocal total
-        if isinstance(value, str):
-            new_value, n = substitute(value)
-            if n:
-                ops.append(Set(path, new_value))
-                total += n
-        elif isinstance(value, dict):
-            for k, v in value.items():
-                walk(v, (*path, k))
-        elif isinstance(value, list):
-            for i, v in enumerate(value):
-                walk(v, (*path, i))
-
-    values = load_yaml(split.text)
-    if isinstance(values, dict):
-        for key, value in values.items():
-            walk(value, (key,))
-    if not ops:
-        return text, 0
-    span = FrontmatterSpan(split.yaml_start, split.close_start, split.close_end)
-    new_text, _report = apply(text, ops, span)
-    return new_text, total
 
 
 def _type_unknown(item: os.DirEntry) -> bool:
@@ -2043,18 +2084,19 @@ class KBRepository:
         *,
         update_links: bool = True,
         dry_run: bool = False,
+        config: PyriteConfig | None = None,
     ) -> dict:
         """Rename an entry at its existing path: rewrite frontmatter id and
-        all in-KB wikilinks.
+        all links to that id written in this KB.
 
         Args:
             old_id: Current entry id.
             new_id: Target entry id. Must not already exist.
-            update_links: When True (default), rewrite ``[[<old_id>]]``
-                and ``[[<old_id>|alias]]`` wikilinks in every entry
-                body in this KB. When False, only the renamed file
+            update_links: When True (default), rewrite Markdown wikilinks,
+                embeds and structured references in this KB. When False, only the renamed file
                 changes — references stay dangling (rarely useful,
                 kept for parity with the ticket spec).
+            config: The index’s KB registry for resolving shortnames.
             dry_run: When True, return what would happen without
                 touching the filesystem.
 
@@ -2115,22 +2157,25 @@ class KBRepository:
         raw = self._read_inside(src)
         self._load_entry(src, _text_of(raw))
 
-        # Plan the link rewrite. We scan every body once and substitute
-        # `[[<old_id>]]` and `[[<old_id>|...]]`. Substring matches at
-        # arbitrary positions are NOT touched (the spec calls for exact
-        # wikilink-id match only). Every linker's rewrite is computed, and
-        # its hard links checked, before anything is written: a linking file
-        # the rename cannot read or patch is listed, never fatal (#978 review,
-        # item 1; the delta review: no linker is written before every
-        # linker's fault is known, and a partly rewritten one is reported).
+        # Plan every edit before publishing anything. Self-links share the
+        # source's one compare-and-replace, never a second linking-file write.
+        source = _Rewrite(raw.decode("utf-8"), 0)
         rewrites: list[tuple[Path, bytes, _Rewrite]] = []  # (path, bytes read, rewrite)
         skipped: dict[str, str] = {}  # relative path -> reason
         partial: dict[str, str] = {}
 
         if update_links:
+            rule = _RenameLinks(
+                old_id,
+                new_id,
+                self.name,
+                config or PyriteConfig(knowledge_bases=[self.config]),
+                self.config.kb_schema.types,
+            )
+            source = _rewrite_wikilinks(source.text, rule)
+            if source.partial:
+                partial[self._rel(src)] = source.partial
             for md_file in self.list_files():
-                # The source file itself gets its own write below; don't
-                # pre-count its body or double-write.
                 if md_file.resolve() == src.resolve():
                     continue
                 rel = self._rel(md_file)
@@ -2140,7 +2185,7 @@ class KBRepository:
                     linker = self._inside_bytes(md_file)
                     if linker is None:
                         continue
-                    rewrite = _rewrite_wikilinks(linker.decode("utf-8"), old_id, new_id)
+                    rewrite = _rewrite_wikilinks(linker.decode("utf-8"), rule)
                 except Exception as e:  # noqa: BLE001 - listed, not fatal
                     skipped[rel] = _read_fault_reason(md_file, e)
                     continue
@@ -2159,8 +2204,8 @@ class KBRepository:
             plan = self._rename_result(
                 old_id,
                 new_id,
-                files_rewritten=len(rewrites),
-                links_rewritten=sum(r.count for _p, _raw, r in rewrites),
+                files_rewritten=len(rewrites) + int(bool(source.count)),
+                links_rewritten=source.count + sum(r.count for _p, _raw, r in rewrites),
                 skipped=skipped,
                 partial=partial,
                 dry_run=True,
@@ -2176,7 +2221,7 @@ class KBRepository:
         # published in place against the bytes read.
         # The bytes read inside the KB above: no answer (not even "no
         # frontmatter") depends on a file outside it.
-        text = raw.decode("utf-8")
+        text = source.text
         split = split_frontmatter(text)
         if not isinstance(split, Frontmatter):
             raise ValidationError(f"Cannot rename '{old_id}': the file has no frontmatter")
@@ -2198,11 +2243,11 @@ class KBRepository:
         # on; one that changed meanwhile is re-read and rewritten again, one
         # whose publish is refused is listed with the reason (#955, B6 P4;
         # #978 delta review: any per-linker fault is caught the same way).
-        files_rewritten = 0
-        links_rewritten = 0
+        files_rewritten = int(bool(source.count))
+        links_rewritten = source.count
         for path, raw, rewrite in rewrites:
             rel = self._rel(path)
-            done = self._publish_rewrite(path, raw, rewrite, old_id, new_id)
+            done = self._publish_rewrite(path, raw, rewrite, rule)
             if done.skipped is not None:
                 skipped[rel] = done.skipped
                 partial.pop(rel, None)
@@ -2274,7 +2319,7 @@ class KBRepository:
         return None
 
     def _publish_rewrite(
-        self, path: Path, raw: bytes, rewrite: _Rewrite, old_id: str, new_id: str
+        self, path: Path, raw: bytes, rewrite: _Rewrite, rule: _RenameLinks
     ) -> _Published:
         """Publish a linking file's rewrite against the bytes it was computed
         on; if the file changed meanwhile, re-read and rewrite again, up to
@@ -2289,7 +2334,7 @@ class KBRepository:
             except FileChanged:
                 try:
                     raw = self._read_inside(path)
-                    rewrite = _rewrite_wikilinks(raw.decode("utf-8"), old_id, new_id)
+                    rewrite = _rewrite_wikilinks(raw.decode("utf-8"), rule)
                 except Exception as e:  # noqa: BLE001 - listed, not fatal
                     return _Published(0, None, _read_fault_reason(path, e))
                 if rewrite.count == 0:
@@ -2302,7 +2347,7 @@ class KBRepository:
         return _Published(
             0,
             None,
-            f"it kept changing while the rename of '{old_id}' rewrote its links "
+            f"it kept changing while the rename of '{rule.old_id}' rewrote its links "
             f"({_REWRITE_ATTEMPTS} attempts); nothing more was written to it",
         )
 
