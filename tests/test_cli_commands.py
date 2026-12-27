@@ -842,7 +842,6 @@ class TestMcpCommandTier:
 
 
 @pytest.mark.cli
-@pytest.mark.core
 @pytest.mark.parametrize("lose_insert", [False, True], ids=["control", "lost-write"])
 def test_index_sync_reports_a_lost_write_with_retry_advice(cli_env, lose_insert):
     """A lost index row is a storage failure, even when the file is valid."""
