@@ -57,12 +57,9 @@ class EmbedRefusedError(Exception):
 def settle_embed_queue(db: PyriteDB, *, label: str = "", model_name: str | None = None) -> int:
     """Pay off whatever ADR-0035 writes left in `embed_queue`. Never raises.
 
-    **The one drain implementation.** The server (startup, `POST
-    /api/index/sync`) and the CLI (`pyrite index embed`/`sync`/`build`) both
-    call this, because two drain paths that differ in correctness is how a KB
-    comes to mean different things depending on which command touched it last
-    -- which is exactly what the cold read found: the server drained correctly
-    while the CLI retired rows against stale vectors.
+    Server startup and ``pyrite index build`` use this total. Foreground CLI,
+    MCP and REST syncs call ``settle_embed_queue_by_kb`` through ``sync_and_settle``.
+    ``pyrite index embed`` uses the per-KB counts directly.
 
     Cheap when there is nothing owed: ``has_pending`` is one indexed COUNT, so
     the common case never constructs an ``EmbeddingService`` and never imports
@@ -342,12 +339,10 @@ class EmbeddingWorker:
     def drain(self, batch_size: int = 10, max_batches: int = 1000) -> int:
         """Process pending rows until the queue stops making progress.
 
-        Under ADR-0035 a write only *enqueues*; draining is what turns that
-        debt back into embeddings, and it happens on paths that already have a
-        caller willing to wait -- server startup prewarm, ``POST
-        /api/index/sync``, ``pyrite index embed``/``sync``/``build``. No thread
-        is started here, on purpose: #102's unjoined daemon thread holding its
-        own index.db connection is the hazard this design exists not to copy.
+        ADR-0035 writes enqueue work. Server startup drains pending rows
+        independently of model prewarming. Foreground syncs, ``pyrite index
+        embed`` and ``pyrite index build`` share this drain. Run it in the
+        caller to avoid an unjoined thread holding an index.db connection (#102).
 
         Terminates on the first batch that embeds nothing, so the offline case
         (no model, every row failing) costs one batch rather than spinning --

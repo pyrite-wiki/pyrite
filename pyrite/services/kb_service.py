@@ -1308,11 +1308,10 @@ class KBService:
         ``POST /api/entries`` on a fresh install block for over a minute while
         it downloaded ~90 MB (#13).
 
-        The debt is drained by callers who can afford to wait and who already
-        exist: the server's startup prewarm hook, ``POST /api/index/sync``,
-        and ``pyrite index embed`` / ``sync`` / ``build``. ``auto_embed:
-        false`` still means *nothing happens at all* -- no queue row, no
-        embedding stack touched (ADR-0035 §4).
+        Server startup drains pending rows even when prewarming is off.
+        Foreground syncs, ``pyrite index embed`` and ``pyrite index build`` can
+        also drain the queue. With ``auto_embed: false`` a write skips the
+        queue entirely (ADR-0035 §4).
         """
         if not getattr(self.config.settings, "auto_embed", True):
             return
