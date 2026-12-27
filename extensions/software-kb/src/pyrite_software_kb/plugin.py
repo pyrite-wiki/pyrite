@@ -15,6 +15,7 @@ from pyrite.services.body_bounds import MARKER_SCHEMAS
 from .adr_listing import adr_relations, adr_sort_key
 from .entry_types import (
     ADR_SETTLED_STATUSES,
+    ADR_STATUSES,
     BACKLOG_KINDS,
     BACKLOG_SETTLED_STATUSES,
     DESIGN_DOC_SETTLED_STATUSES,
@@ -170,7 +171,7 @@ class SoftwareKBPlugin:
                         "kb_name": {"type": "string", "description": "KB name (optional)"},
                         "status": {
                             "type": "string",
-                            "enum": ["proposed", "accepted", "deprecated", "superseded"],
+                            "enum": list(ADR_STATUSES),
                             "description": "Filter by ADR status",
                         },
                         "limit": {
