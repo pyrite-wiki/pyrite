@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..exceptions import PostgresSchemaShadowedError, StorageError
+from .migrations import ASSET_EMBED_REFRESH as ASSET_EMBED_REFRESH
 
 if TYPE_CHECKING:  # alembic is imported only when the chain runs
     from alembic.config import Config
