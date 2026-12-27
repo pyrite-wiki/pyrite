@@ -1184,7 +1184,7 @@ class KBRepository:
             "",
             str(exc),
         )
-        
+
     def unloadable_file(self, file_path: Path) -> dict[str, Any] | None:
         """The listing's row for one walked file that cannot be loaded as an
         entry (``storage.unloadable``: path, reason, line, column, ids, fix), or
@@ -1500,8 +1500,7 @@ class KBRepository:
                 cand["line"], cand["column"] = pos
                 return (
                     cand,
-                    f"{rel} (line {pos[0]}, column {pos[1]}): "
-                    f"{self._without_parser_position(exc)}",
+                    f"{rel} (line {pos[0]}, column {pos[1]}): {self._without_parser_position(exc)}",
                 )
             return cand, f"{rel}: {exc}"
         except (YamlLimitError, RecursionError, ValueError, TypeError, KeyError) as exc:
