@@ -843,6 +843,34 @@ class TestMcpCommandTier:
 
 @pytest.mark.cli
 @pytest.mark.core
+def test_index_sync_reports_a_lost_write_with_retry_advice(cli_env):
+    """A lost index row is a storage failure, even when the file is valid."""
+    import sqlite3
+    from contextlib import closing
+
+    kb = cli_env["events_kb"]
+    event = EventEntry.create(date="2025-01-15", title="New event", body="Ready to index.")
+    KBRepository(kb).save(event)
+
+    # Like a conflict followed by a concurrent delete, each insert affects
+    # zero rows and the reread finds nothing, on both attempts.
+    with closing(sqlite3.connect(cli_env["config"].settings.index_path)) as conn:
+        conn.execute(
+            "CREATE TRIGGER lose_insert BEFORE INSERT ON entry BEGIN SELECT RAISE(IGNORE); END"
+        )
+    with _patch_config(cli_env):
+        result = runner.invoke(
+            app, ["index", "sync", "-k", kb.name, "--no-embed", "--format", "json"]
+        )
+
+    assert result.exit_code == 1, result.output
+    payload = json.loads(result.stdout)
+    assert payload["error_code"] == "STORAGE_ERROR"
+    assert "pyrite index sync" in payload["suggestion"]
+
+
+@pytest.mark.cli
+@pytest.mark.core
 def test_index_sync_verify_finds_same_size_edit_with_restored_mtime(cli_env):
     """A same-size edit with its mtime restored is invisible to a plain sync;
     `--verify` reads the bytes and finds it. Real KB, real index, real command."""
