@@ -259,6 +259,8 @@ test.describe('Entry Detail Page', () => {
 			await page.goto('/entries/new');
 			await page.getByLabel('Title').fill(title);
 			await page.getByTestId('template-blank').click();
+			// Create stays disabled until a type is chosen (#473, #2502).
+			await page.locator('#entry-type-select-edit').selectOption('note');
 			await page.getByRole('button', { name: 'Create' }).click();
 			await expect(page).toHaveURL(new RegExp(`/entries/${id}\\?kb=${E2E_KB}$`), {
 				timeout: COLD_ROUTE_TIMEOUT

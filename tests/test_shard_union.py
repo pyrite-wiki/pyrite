@@ -137,6 +137,17 @@ class TestGzippedDurations:
         bad.write_bytes(b"not gzip")
         assert durations._load(bad) == {}
 
+    def test_read_durations_is_gzip_aware(self, tmp_path):
+        gz = tmp_path / "d.gz"
+        durations.write(gz, {"a": 1.5})
+        plain = tmp_path / "d.json"
+        plain.write_text('{"a": 1.5}')
+        assert durations.read_durations(gz) == durations.read_durations(plain) == {"a": 1.5}
+
+    def test_read_durations_leaves_failure_handling_to_its_caller(self, tmp_path):
+        with pytest.raises(OSError):
+            durations.read_durations(tmp_path / "missing.json")
+
 
 class TestCost:
     def test_cost_reports_added_removed_seconds_and_net_change(self, tmp_path):

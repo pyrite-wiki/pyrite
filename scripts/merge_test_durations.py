@@ -34,10 +34,17 @@ def merge(old: dict[str, float], shards: list[dict[str, float]]) -> dict[str, fl
     return dict(sorted(merged.items()))
 
 
+def read_durations(path: Path) -> dict[str, float]:
+    """Read a durations JSON, gzip-aware; the caller owns failure handling."""
+    if path.suffix == ".gz":
+        with gzip.open(path, "rt", encoding="utf-8") as source:
+            return json.load(source)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def _load(path: Path) -> dict[str, float]:
     try:
-        raw = gzip.open(path, "rt").read() if path.suffix == ".gz" else path.read_text()
-        data = json.loads(raw)
+        data = read_durations(path)
     except (OSError, ValueError, EOFError):
         return {}
     return data if isinstance(data, dict) else {}

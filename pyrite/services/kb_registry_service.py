@@ -659,19 +659,19 @@ class KBRegistryService:
     @staticmethod
     def _generate_template(type_name: str, type_info: dict[str, Any]) -> str:
         """Generate an entry template markdown file for a type."""
-        lines = ["---"]
-        lines.append(f"template_name: {type_name}")
-        lines.append(
-            f"template_description: Create a new {type_info.get('description', type_name)}"
-        )
-        lines.append(f"entry_type: {type_name}")
+        from ..utils.yaml import dump_yaml
+
+        frontmatter: dict[str, Any] = {
+            "template_name": type_name,
+            "template_description": f"Create a new {type_info.get('description', type_name)}",
+            "entry_type": type_name,
+        }
         # Add optional fields as empty frontmatter values
         for field_name in type_info.get("optional", []):
             if field_name in ("importance", "tags"):
                 continue
-            lines.append(f"{field_name}: ")
-        lines.append("---")
-        lines.append("")
+            frontmatter[field_name] = None
+        lines = ["---", dump_yaml(frontmatter), "---", ""]
         # Body with guidance
         desc = type_info.get("description", type_name)
         lines.append(f"<!-- {desc} -->")

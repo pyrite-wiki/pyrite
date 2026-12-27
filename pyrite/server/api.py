@@ -9,7 +9,8 @@ limiter, and the application factory.
 """
 
 import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -1290,13 +1291,39 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
     Args:
         config: Optional config to use. If None, loads from default config file.
     """
+    # What the lifespan runs, filled below in the order it runs them. Held on
+    # app.state so a test can reach one step.
+    startup: list[Callable[[], Awaitable[None]]] = []
+    shutdown: list[Callable[[], Awaitable[None]]] = []
+
+    def _at_startup(step: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
+        startup.append(step)
+        return step
+
+    def _at_shutdown(step: Callable[[], Awaitable[None]]) -> Callable[[], Awaitable[None]]:
+        shutdown.append(step)
+        return step
+
+    @asynccontextmanager
+    async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+        for step in startup:
+            await step()
+        try:
+            yield
+        finally:
+            for step in shutdown:
+                await step()
+
     application = FastAPI(
         title="pyrite API",
         description="REST API for pyrite knowledge management",
         version=__version__,
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=_lifespan,
     )
+    application.state.pyrite_startup = startup
+    application.state.pyrite_shutdown = shutdown
 
     # Resolve config for CORS setup
     if config is None:
@@ -1409,7 +1436,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
             _app_db(), model_name=config.settings.embedding_model
         )
 
-        @application.on_event("startup")
+        @_at_startup
         async def _prewarm_embedding_model() -> None:
             from starlette.concurrency import run_in_threadpool
 
@@ -1439,7 +1466,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
     #
     # Still no background thread (#102): this runs in the startup threadpool,
     # which the server already waits on before serving.
-    @application.on_event("startup")
+    @_at_startup
     async def _drain_embed_queue_on_startup() -> None:
         from starlette.concurrency import run_in_threadpool
 
@@ -1459,7 +1486,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
 
     # A workspace cloned by an earlier version carries its clone token in the
     # remote URL; every registered workspace is cleaned once, at start.
-    @application.on_event("startup")
+    @_at_startup
     async def _scrub_workspace_remotes() -> None:
         from starlette.concurrency import run_in_threadpool
 
@@ -1477,7 +1504,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
     # starts; released at shutdown so a later app in the same process (the
     # manager is module-global) never hands events to a dead loop.
     # Pinned by tests/test_websocket_delivery.py (TestLoopLifetime, TestBindUnbind).
-    @application.on_event("startup")
+    @_at_startup
     async def _bind_websocket_loop() -> None:
         import asyncio
 
@@ -1493,7 +1520,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
     # manager, and does nothing while no live loop is bound. The expiry sweep
     # lives exactly as long as this app's loop.
     # Pinned by tests/test_websocket_credential_lifetime.py.
-    @application.on_event("startup")
+    @_at_startup
     async def _start_socket_credential_lifetime() -> None:
         import asyncio
 
@@ -1505,7 +1532,7 @@ def create_app(config: PyriteConfig | None = None) -> FastAPI:
             expiry_sweep()
         )
 
-    @application.on_event("shutdown")
+    @_at_shutdown
     async def _unbind_websocket_loop() -> None:
         import asyncio
 

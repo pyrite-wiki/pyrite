@@ -104,6 +104,12 @@ pwd                           # your checkout; a worktree under ../pyrite-wt/ if
 11. **A value read from `kb.yaml` goes through `read_kb_yaml`**
    (`pyrite/utils/yaml.py`); a guard refuses other parse sites, sometimes only in
    the merge queue.
+12. **Every write path ends in a row or an error.** For a change under
+   `pyrite/storage/` (an upsert, an `ON CONFLICT` fallback, a retry), list each
+   branch and show it either writes the row or raises. A branch that can finish
+   with nothing written and no error (a re-read that returns `None` after a
+   conflict, a concurrent delete) is a silent data loss: make it raise, and test
+   that branch by forcing it.
 
 Bugs and user requests live in GitHub Issues, the roadmap (epics, backlog
 items, ADRs) in `kb/`, never both (ADR-0033). A bug you fix here needs no
@@ -167,6 +173,11 @@ directly, before against after. Where it is about behaviour, write the
 expected value by hand or take it from a reference tool (YAML, git, the OS).
 (#732: an "independent" oracle copied the module's line scan character for
 character, and three comment-losing edits passed 2,602 cases.)
+
+**Compare paths after `.resolve()`.** On macOS the temp directory is a symlink
+(`/var` is `/private/var`), so a test that compares a resolved path to a raw
+`tempfile` or `tmp_path` string passes on Linux CI and fails on a Mac. Resolve
+both sides, or compare `Path.samefile`.
 
 ## Debugging
 

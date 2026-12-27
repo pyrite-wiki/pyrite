@@ -155,6 +155,21 @@ class TestQueryFromDict:
         q = query_from_dict({"tags": "core,backend"})
         assert q.tags_any == ["core", "backend"]
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("a,,b", ["a", "b"]),
+            ("a, b", ["a", "b"]),
+            (" a ,b,", ["a", "b"]),
+            ("core,", ["core"]),
+            (",,", []),
+        ],
+    )
+    def test_tags_string_drops_empty_items_like_parse_query(self, raw, expected):
+        assert query_from_dict({"tags": raw}).tags_any == expected
+        assert parse_query(f"tags:{raw.replace(' ', '')}").tags_any == expected
+        assert parse_query(f"tags_all:{raw.replace(' ', '')}").tags_all == expected
+
     def test_tags_all(self):
         q = query_from_dict({"tags_all": ["core", "backend"]})
         assert q.tags_all == ["core", "backend"]
@@ -510,6 +525,23 @@ class TestVirtualCollectionService:
             )
             repo.save(collection)
 
+            # Notes/collections for the entry_filter tags test (#2930): the
+            # trailing-comma spelling must select exactly what "core" does.
+            repo.save(NoteEntry(id="note-core", title="Core Note", body="Core", tags=["core"]))
+            repo.save(NoteEntry(id="note-other", title="Other Note", body="Other", tags=["other"]))
+            for collection_id, tags in (
+                ("core-trailing-comma", "core,"),
+                ("core-plain", "core"),
+            ):
+                repo.save(
+                    CollectionEntry(
+                        id=collection_id,
+                        title=collection_id,
+                        source_type="query",
+                        entry_filter={"tags": tags},
+                    )
+                )
+
             config = PyriteConfig(
                 knowledge_bases=[kb_config],
                 settings=Settings(index_path=db_path),
@@ -536,6 +568,18 @@ class TestVirtualCollectionService:
         assert total == 4
         titles = [e["title"] for e in entries]
         assert titles == sorted(titles, reverse=True)
+
+    def test_entry_filter_trailing_comma_tags_match_plain(self, virtual_collection_env):
+        """entry_filter tags "core," selects the same entries as "core" (#2930)."""
+        svc, _ = virtual_collection_env
+        trailing, trailing_total = svc.get_collection_entries(
+            "core-trailing-comma", "test-kb", readable_kbs=UNSCOPED
+        )
+        plain, plain_total = svc.get_collection_entries(
+            "core-plain", "test-kb", readable_kbs=UNSCOPED
+        )
+        assert [e["id"] for e in trailing] == [e["id"] for e in plain] == ["note-core"]
+        assert trailing_total == plain_total == 1
 
 
 # =============================================================================

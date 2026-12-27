@@ -1183,8 +1183,8 @@ WRITERS = {
     "pyrite/cli/entry_commands.py": (1, "prints a template's fences"),
     "pyrite/renderers/notebooklm.py": (2, "writes a fence"),
     "pyrite/renderers/quartz.py": (5, "writes fences"),
-    "pyrite/services/export_service.py": (2, "writes a fence"),
-    "pyrite/services/kb_registry_service.py": (2, "writes a fence"),
+    "pyrite/services/export_service.py": (1, "writes a fence"),
+    "pyrite/services/kb_registry_service.py": (1, "writes a fence"),
     "pyrite/services/kb_service.py": (1, "writes a fence"),
     "pyrite/server/endpoints/ai_ep.py": (1, "a horizontal rule in prompt text"),
     "pyrite/storage/file_operations.py": (

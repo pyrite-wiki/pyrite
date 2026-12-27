@@ -52,6 +52,7 @@ from ..utils.kb_files import (
     location_for_caller,
 )
 from ..utils.metadata import parse_metadata
+from ..utils.parse import parse_utc
 from .importance_reading import row_importance_warning
 from .qa_records import content_only, is_qa_record, records_only
 
@@ -970,12 +971,11 @@ class QAService:
         if not rows or not rows[0]["assessed_at"]:
             return False
 
-        try:
-            assessed = datetime.fromisoformat(rows[0]["assessed_at"])
-            age_hours = (datetime.now(UTC) - assessed).total_seconds() / 3600
-            return age_hours < max_age_hours
-        except (ValueError, TypeError):
+        assessed = parse_utc(rows[0]["assessed_at"])
+        if assessed is None:
             return False
+        age_hours = (datetime.now(UTC) - assessed).total_seconds() / 3600
+        return age_hours < max_age_hours
 
     def _maybe_create_task(
         self, entry_id: str, kb_name: str, assessment_id: str, issues: list[dict]
@@ -1608,6 +1608,11 @@ class QAService:
         from ..storage.repository import KBRepository
         from .kb_service import files_the_index_may_miss
 
+        def named(row: dict[str, Any]) -> str:
+            """The name an issue goes under: a file with no readable id is
+            asked for by its stem here (``index health`` gives it no id)."""
+            return row["id"] or Path(row["path"]).stem
+
         kb_config = self.config.get_kb(kb_name)
         if kb_config is None:
             return
@@ -1621,11 +1626,11 @@ class QAService:
             else:
                 repo = KBRepository(kb_config)
                 may_miss = sorted(files_the_index_may_miss(self.db, repo))
-                rows = [r for r in unmodellable_files(kb_config, may_miss) if r["id"] == entry_id]
+                rows = [r for r in unmodellable_files(kb_config, may_miss) if named(r) == entry_id]
         for row in rows:
             issues.append(
                 {
-                    "entry_id": row["id"],
+                    "entry_id": named(row),
                     "kb_name": kb_name,
                     "rule": "frontmatter_unmodellable",
                     "severity": "warning",

@@ -1265,6 +1265,11 @@ CALL_SITES: dict[str, tuple[str, object]] = {
         "propagates ENTRY_UNREADABLE",
     ),
     "pyrite/storage/index.py::IndexManager.plan_reconcile": (READER, "lists it as malformed"),
+    "pyrite/storage/repository.py::KBRepository.unloadable_bytes": (
+        READER,
+        "`pyrite ids unreadable` and index health: names why a file does not load, writes nothing "
+        "(test_ids_unreadable.py::test_it_needs_no_index_and_writes_nothing)",
+    ),
     "pyrite/storage/repository.py::KBRepository.list_entries": (READER, "skips it"),
     "pyrite/storage/repository.py::KBRepository.search_files": (READER, "skips it"),
     "pyrite/storage/repository.py::KBRepository.load": (READER, "the strict seam itself"),

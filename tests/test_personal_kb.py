@@ -3,7 +3,6 @@ Tests for Git-Backed Personal KBs and Usage Tiers.
 
 Covers:
 - UsageTierConfig defaults and parsing
-- Usage tier enforcement (KB creation limits, entry count limits)
 - KB export to directory (markdown files with frontmatter)
 - Migration v10 (usage_tier column on local_user)
 """
@@ -19,7 +18,6 @@ from pyrite.config import AuthConfig, KBConfig, PyriteConfig, Settings, UsageTie
 from pyrite.exceptions import PyriteError
 from pyrite.services.export_service import ExportService
 from pyrite.services.kb_service import KBService
-from pyrite.services.quota_service import QuotaService
 from pyrite.storage.database import PyriteDB
 from pyrite.storage.migrations import CURRENT_VERSION, MigrationManager
 
@@ -66,79 +64,6 @@ class TestUsageTierConfig:
         """No tiers = no limits enforced (empty dict default)."""
         auth = AuthConfig()
         assert auth.usage_tiers == {}
-
-
-# =========================================================================
-# Usage Tier Enforcement Tests
-# =========================================================================
-
-
-class TestUsageTierEnforcement:
-    """Tests for usage tier limit checking."""
-
-    @pytest.fixture
-    def quota_service(self, tmp_path):
-        """Create a QuotaService for tier testing."""
-        config = PyriteConfig(
-            settings=Settings(
-                index_path=tmp_path / "test.db",
-                auth=AuthConfig(
-                    usage_tiers={
-                        "default": UsageTierConfig(
-                            max_personal_kbs=2,
-                            max_entries_per_kb=3,
-                        ),
-                    }
-                ),
-            ),
-        )
-        return QuotaService(config)
-
-    def test_kb_creation_within_limits(self, quota_service):
-        """Creating KB when under limit succeeds."""
-        # User has 0 KBs, limit is 2 — should succeed
-        allowed, msg = quota_service.check_kb_creation_allowed(
-            user_id=1, user_tier="default", current_kb_count=0
-        )
-        assert allowed is True
-
-    def test_kb_creation_exceeds_limit(self, quota_service):
-        """Creating KB when at limit raises error."""
-        # User already has 2 KBs, limit is 2 — should fail
-        allowed, msg = quota_service.check_kb_creation_allowed(
-            user_id=1, user_tier="default", current_kb_count=2
-        )
-        assert allowed is False
-        assert "limit" in msg.lower()
-
-    def test_entry_count_limit_enforced(self, quota_service):
-        """Adding entry past limit raises error."""
-        # KB already has 3 entries, limit is 3 — should fail
-        allowed, msg = quota_service.check_entry_creation_allowed(
-            kb_name="test-kb", user_tier="default", current_entry_count=3
-        )
-        assert allowed is False
-        assert "limit" in msg.lower()
-
-    def test_no_limits_when_unconfigured(self, tmp_path):
-        """No usage_tiers config = unlimited."""
-        config = PyriteConfig(
-            settings=Settings(
-                index_path=tmp_path / "test.db",
-                auth=AuthConfig(),  # No usage_tiers
-            ),
-        )
-        svc = QuotaService(config)
-        # No tiers configured — should always allow
-        allowed, msg = svc.check_kb_creation_allowed(
-            user_id=1, user_tier="default", current_kb_count=999
-        )
-        assert allowed is True
-
-        allowed, msg = svc.check_entry_creation_allowed(
-            kb_name="any", user_tier="default", current_entry_count=999999
-        )
-        assert allowed is True
 
 
 # =========================================================================

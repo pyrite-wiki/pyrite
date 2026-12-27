@@ -1196,6 +1196,18 @@ class _Module:
 _MODULES: dict[str, _Module | None] = {}
 
 
+@pytest.fixture(autouse=True, scope="module")
+def _free_parsed_modules():
+    """Empty ``_MODULES`` when this file's tests are done (#2695).
+
+    It holds the AST of every pyrite module the conversion-site scan parsed:
+    about 880,000 objects, 110 MB, which a module global kept alive in the
+    xdist worker for the rest of the run. The tests here still parse each
+    module once."""
+    yield
+    _MODULES.clear()
+
+
 def _module(name: str) -> _Module | None:
     if name not in _MODULES:
         base = _PYRITE_ROOT.parent.joinpath(*name.split("."))

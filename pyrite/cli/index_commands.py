@@ -854,6 +854,7 @@ def index_health(
             "type_name_drift_has_more": health.get("type_name_drift_has_more", False),
             "schema_errors": health.get("schema_errors", []),
             "unmodellable_frontmatter": unmodellable_frontmatter,
+            "undetermined_ids": health.get("undetermined_ids", []),
             "double_spellings": double_spellings,
             "checks": health,
         },
@@ -1194,6 +1195,18 @@ def _report_health(
             )
         if len(unreadable_folders) > 10:
             console.print(markup_line("  ... and {} more", len(unreadable_folders) - 10))
+    undetermined_ids = health.get("undetermined_ids", [])
+    if undetermined_ids:
+        console.print(
+            markup_line(
+                "[yellow]⚠ {} file(s) whose id: is a list or a mapping (no entry has such an id):[/yellow]",
+                len(undetermined_ids),
+            )
+        )
+        for item in undetermined_ids[:10]:
+            console.print(markup_line("  {}: {}", item["kb"], item["fix"]), markup=False)
+        if len(undetermined_ids) > 10:
+            console.print(markup_line("  ... and {} more", len(undetermined_ids) - 10))
     unreadable_files = health.get("unreadable_files", [])
     if unreadable_files:
         console.print(markup_line("[red]Unreadable files ({}):[/red]", len(unreadable_files)))

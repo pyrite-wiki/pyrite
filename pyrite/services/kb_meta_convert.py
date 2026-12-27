@@ -276,7 +276,8 @@ def _refuse_undetermined(plan: Plan) -> None:
         named += f" and {len(plan.undetermined) - 3} more"
     message = (
         f"the id of {named} cannot be determined, so it may share this entry's ledger by letter "
-        "case, and no reader would then read that ledger (ADR-0055 3.2): fix or remove it first"
+        "case, and no reader would then read that ledger (ADR-0055 3.2): fix or remove it first. "
+        f"`pyrite ids unreadable -k {plan.kb}` lists every such file, with its fix"
     )
     for e in plan.entries:
         _skip(plan, e.file, "undetermined_id", message)

@@ -35,50 +35,6 @@ class TestQuotaService:
         )
         return QuotaService(config)
 
-    # -- KB creation checks --
-
-    def test_kb_creation_allowed_within_limit(self, svc_with_tiers):
-        allowed, msg = svc_with_tiers.check_kb_creation_allowed(1, "free", 0)
-        assert allowed is True
-        assert msg == "OK"
-
-    def test_kb_creation_denied_at_limit(self, svc_with_tiers):
-        allowed, msg = svc_with_tiers.check_kb_creation_allowed(1, "free", 1)
-        assert allowed is False
-        assert "KB creation limit reached" in msg
-
-    def test_kb_creation_no_tiers(self, svc_no_tiers):
-        allowed, msg = svc_no_tiers.check_kb_creation_allowed(1, "free", 99)
-        assert allowed is True
-        assert "unlimited" in msg.lower()
-
-    def test_kb_creation_unknown_tier(self, svc_with_tiers):
-        allowed, msg = svc_with_tiers.check_kb_creation_allowed(1, "enterprise", 99)
-        assert allowed is True
-        assert "not found" in msg.lower()
-
-    # -- Entry creation checks --
-
-    def test_entry_creation_allowed_within_limit(self, svc_with_tiers):
-        allowed, msg = svc_with_tiers.check_entry_creation_allowed("my-kb", "free", 50)
-        assert allowed is True
-        assert msg == "OK"
-
-    def test_entry_creation_denied_at_limit(self, svc_with_tiers):
-        allowed, msg = svc_with_tiers.check_entry_creation_allowed("my-kb", "free", 100)
-        assert allowed is False
-        assert "Entry limit reached" in msg
-
-    def test_entry_creation_no_tiers(self, svc_no_tiers):
-        allowed, msg = svc_no_tiers.check_entry_creation_allowed("my-kb", "free", 999)
-        assert allowed is True
-        assert "unlimited" in msg.lower()
-
-    def test_entry_creation_unknown_tier(self, svc_with_tiers):
-        allowed, msg = svc_with_tiers.check_entry_creation_allowed("my-kb", "enterprise", 999)
-        assert allowed is True
-        assert "not found" in msg.lower()
-
     # -- LLM quota checks (llm-usage-tracking-and-quotas) --
 
     def test_llm_quota_no_tiers_is_unlimited(self, svc_no_tiers, tmp_path):

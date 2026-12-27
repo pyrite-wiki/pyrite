@@ -146,5 +146,5 @@ class TestAppStateIsolation:
                 opened(HTTPConnection({"type": "http", "app": app1})) as db1,
                 opened(HTTPConnection({"type": "http", "app": app2})) as db2,
             ):
-                assert Path(db1.db_path) == d1 / "index.db"
-                assert Path(db2.db_path) == d2 / "index.db"
+                assert Path(db1.db_path) == (d1 / "index.db").resolve()
+                assert Path(db2.db_path) == (d2 / "index.db").resolve()

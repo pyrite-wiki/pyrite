@@ -239,6 +239,70 @@ class TestFixRuleFiltering:
         # broken_link should not be in fixed
         assert not any(f["rule"] == "broken_link" for f in result["fixed"])
 
+    def test_filter_to_tag_case_only(self, fix_setup):
+        """tag_case must not let other fix rules run (#2926)."""
+        db = fix_setup["db"]
+        db.execute_sql("INSERT OR IGNORE INTO tag (name) VALUES (:name)", {"name": "Foo"})
+        db.session.commit()
+        tag_id = db.execute_sql("SELECT id FROM tag WHERE name = :name", {"name": "Foo"})[0]["id"]
+        db.execute_sql(
+            "INSERT OR IGNORE INTO entry_tag (entry_id, kb_name, tag_id) VALUES (:eid, :kb, :tid)",
+            {"eid": fix_setup["good_id"], "kb": "test-kb", "tid": tag_id},
+        )
+        db.session.commit()
+
+        result = fix_setup["qa"].fix_kb(
+            "test-kb", dry_run=True, fix_rules=["tag_case"], readable_kbs=UNSCOPED
+        )
+
+        assert {f["rule"] for f in result["fixed"]} == {"tag_case"}
+        skipped = {(i["rule"], i["reason"]) for i in result["skipped"]}
+        assert ("broken_link", "filtered_by_fix_rule") in skipped
+        assert ("invalid_date", "filtered_by_fix_rule") in skipped
+
+    def test_filter_to_tag_case_only_writes_only_tag(self, fix_setup):
+        """Real write: only the tag changes on disk (#2926).
+
+        A new entry's file carries the mixed-case tag, so tag_case has
+        something to write; the bad-date and linker files must come through
+        byte-identical, their fixes reported as skipped/filtered.
+        """
+        repo = fix_setup["repo"]
+        tagged = _make_note(
+            "Tagged Entry", body="Carries a mixed-case tag.", date="2025-01-01", tags=["Foo"]
+        )
+        repo.save(tagged)
+        fix_setup["index_mgr"].index_all()
+
+        def file_text(entry_id):
+            return repo.find_file(entry_id).read_text(encoding="utf-8")
+
+        assert "Foo" in file_text(tagged.id)
+        bad_date_before = file_text(fix_setup["bad_date_id"])
+        linker_before = file_text(fix_setup["linker_id"])
+        assert "2006" in bad_date_before
+        assert fix_setup["misspelled_target"] in linker_before
+
+        result = fix_setup["qa"].fix_kb(
+            "test-kb", dry_run=False, fix_rules=["tag_case"], readable_kbs=UNSCOPED
+        )
+
+        assert {f["rule"] for f in result["fixed"]} == {"tag_case"}
+        assert result["failed"] == []
+        skipped = {(i["rule"], i["reason"]) for i in result["skipped"]}
+        assert ("broken_link", "filtered_by_fix_rule") in skipped
+        assert ("invalid_date", "filtered_by_fix_rule") in skipped
+
+        # The tag was written lowercased in the file...
+        assert "Foo" not in file_text(tagged.id)
+        assert "foo" in repo.load(tagged.id).tags
+        # ...and the filtered rules wrote nothing: the bad date is still
+        # 2006 and the linker still points at the misspelled target.
+        assert file_text(fix_setup["bad_date_id"]) == bad_date_before
+        assert "2006-01-01" not in file_text(fix_setup["bad_date_id"])
+        assert file_text(fix_setup["linker_id"]) == linker_before
+        assert fix_setup["misspelled_target"] in file_text(fix_setup["linker_id"])
+
     def test_filter_to_broken_link(self, fix_setup):
         """Only broken_link fixes when filtered to that rule."""
         result = fix_setup["qa"].fix_kb(

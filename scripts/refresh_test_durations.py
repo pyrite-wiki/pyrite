@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import gzip
 import json
 import math
 import os
@@ -16,7 +15,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.check_shard_union import SPREAD_WARN, load
-from scripts.merge_test_durations import merge, write
+from scripts.merge_test_durations import merge, read_durations, write
 
 
 def dev_run(rows: list[dict]) -> int | None:
@@ -52,8 +51,7 @@ def latest_run(repo: str) -> int | None:
 
 
 def timings(path: Path) -> dict[str, float]:
-    with gzip.open(path, "rt", encoding="utf-8") as source:
-        values = json.load(source)
+    values = read_durations(path)
     if not isinstance(values, dict) or not values:
         raise ValueError("empty or non-object duration artifact")
     if any(

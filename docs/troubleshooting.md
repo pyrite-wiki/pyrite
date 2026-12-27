@@ -48,6 +48,22 @@ this page does not promise one uniform update-refusal code for those shapes.
 If health reports `double_spellings`, retain the intended spelling; equal pairs
 may be merged by QA fix, while differing values need an operator decision.
 
+## A refusal named a file Pyrite cannot read: list them all
+
+`pyrite kb meta move` answers `undetermined_id` while any file's id cannot be
+determined, and names at most three. List every file Pyrite cannot load, with
+the ids it may hold and a one-line fix for each:
+
+```text
+pyrite ids unreadable -k test-kb --format rich
+```
+
+Fix the files by hand, run it again until it exits `0`, then `pyrite index
+sync`. `ids: cannot be determined` means the file may hold any id, even when
+its `id:` line looks plain: text that does not parse proves nothing. The
+[reasons and fields](json-contracts.md#ids-unreadable-every-file-pyrite-cannot-load)
+are in the contract.
+
 ## STORAGE_ERROR hides the detailed cause
 
 The public message is intentionally generic. The cause is logged to stderr;

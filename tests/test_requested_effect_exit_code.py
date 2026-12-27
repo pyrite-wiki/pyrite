@@ -1066,6 +1066,7 @@ SAFE = {
     "pyrite extension uninstall": "one pip call; failure exits 1 (cli_error)",
     "pyrite ids missing": "exits 3 when files are left (ids_commands.OUTSIDE_CONTRACT)",
     "pyrite ids pin": "exits 3 when files are left (ids_commands.OUTSIDE_CONTRACT)",
+    "pyrite ids unreadable": "reads only; exits 1 when it lists a file",
     "pyrite index health": "exits 1 when unhealthy",
     "pyrite investigation dedup": "--link writes same_as links; no per-item failure is reported or "
     "swallowed",

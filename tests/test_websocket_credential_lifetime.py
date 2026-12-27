@@ -503,7 +503,7 @@ class TestSweepLifetime:
         async def later_hook():
             seen["done"] = app.state.pyrite_ws_expiry_sweep.done()
 
-        app.router.on_shutdown.append(later_hook)
+        app.state.pyrite_shutdown.append(later_hook)
         with TestClient(app):
             assert not app.state.pyrite_ws_expiry_sweep.done()
         assert seen == {"done": True}

@@ -222,6 +222,51 @@ class TestSync:
         assert result["success"] is True
         assert result["repos"]["org/kb"]["message"] == "Already up to date"
 
+    @pytest.mark.parametrize(
+        ("changed", "expected_reindexes"),
+        [
+            (["kb/note.md"], 1),
+            (["kb2/note.md"], 0),
+            (["kb2/note.md", "kb/note.md"], 1),
+        ],
+    )
+    def test_sync_subpath_matches_whole_path_components(
+        self, changed, expected_reindexes, repo_service, db, temp_dir, config
+    ):
+        """Subpath ``kb`` must not claim files under ``kb2/`` (#2927)."""
+        repo_path = temp_dir / "test-repo"
+        (repo_path / "kb").mkdir(parents=True)
+        (repo_path / "kb2").mkdir()
+        repo = db.register_repo("org/repo", str(repo_path))
+        db.update_repo_synced("org/repo", "old123")
+        db.register_kb("kb", KBType.RESEARCH, str(repo_path / "kb"))
+        db.link_kb_to_repo("kb", repo["id"], "kb")
+        config.add_kb(
+            KBConfig(
+                name="kb",
+                path=repo_path / "kb",
+                kb_type=KBType.RESEARCH,
+                repo="org/repo",
+                repo_subpath="kb",
+            )
+        )
+
+        with (
+            patch("pyrite.services.repo_service.get_github_token", return_value=None),
+            patch.object(GitService, "pull", return_value=GitOutcome(True, "PULLED", "Pulled")),
+            patch.object(GitService, "get_head_commit", return_value="new456"),
+            patch.object(GitService, "get_changed_files", return_value=changed),
+            patch("pyrite.services.repo_service.IndexManager") as mock_index_manager,
+        ):
+            mock_index_manager.return_value.index_with_attribution.return_value = 1
+            result = repo_service.sync("org/repo")
+
+        assert result["success"] is True
+        assert (
+            mock_index_manager.return_value.index_with_attribution.call_count == expected_reindexes
+        )
+        assert result["repos"]["org/repo"]["reindexed"] == expected_reindexes
+
 
 class TestRepoLookups:
     """Lookups the surfaces used to make on the DB themselves (#380)."""

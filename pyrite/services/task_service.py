@@ -1613,9 +1613,7 @@ class TaskService:
             child["priority"] = coerce_task_priority(child.get("priority"), cid)
             result.append(child)
             stack.extend(reversed(_children(cid)))
-        derived = self.derived_completion(kb_name) if result else {}
-        for node in result:
-            node["derived"] = derived.get(node["id"]) or no_derived()
+        self._attach_derived(result, kb_name)
         return result
 
     def get_ancestors(self, task_id: str, kb_name: str) -> list[dict[str, Any]]:
@@ -1652,23 +1650,36 @@ class TaskService:
             )
             current_id = parent_id
 
-        derived = self.derived_completion(kb_name) if result else {}
-        for node in result:
-            node["derived"] = derived.get(node["id"]) or no_derived()
+        self._attach_derived(result, kb_name)
         return result
+
+    def _attach_derived(self, nodes: list[dict[str, Any]], kb_name: str) -> None:
+        if not nodes:
+            return
+        derived = self.derived_completion(kb_name)
+        for node in nodes:
+            node["derived"] = derived.get(node["id"]) or no_derived()
+
+    def _dependency_root(
+        self, task_id: str, kb_name: str, *, readable_kbs: set[str] | None
+    ) -> tuple[dict[str, Any], dict[str, dict[str, dict[str, Any]]], dict[str, str | None]] | None:
+        """Return an unresolved root and seed the walk's completion and prefix caches."""
+        if readable_kbs is not None and kb_name not in readable_kbs:
+            return None
+        derived = self.derived_completion(kb_name)
+        root = self.get_task(task_id, kb_name, readable_kbs=readable_kbs)
+        if not root or _effective_status(task_id, derived) in TASK_RESOLVED_STATUSES:
+            return None
+        return root, {kb_name: derived}, {kb_name: kb_name}
 
     def get_blocked_by(
         self, task_id: str, kb_name: str, *, readable_kbs: set[str] | None
     ) -> list[dict[str, Any]]:
         """Get unresolved tasks in the transitive dependency chain."""
-        if readable_kbs is not None and kb_name not in readable_kbs:
+        start = self._dependency_root(task_id, kb_name, readable_kbs=readable_kbs)
+        if start is None:
             return []
-        derived = self.derived_completion(kb_name)
-        derived_by_kb = {kb_name: derived}
-        prefixes: dict[str, str | None] = {kb_name: kb_name}
-        root = self.get_task(task_id, kb_name, readable_kbs=readable_kbs)
-        if not root or _effective_status(task_id, derived) in TASK_RESOLVED_STATUSES:
-            return []
+        root, derived_by_kb, prefixes = start
 
         result: list[dict[str, Any]] = []
         visited = {(kb_name, task_id)}
@@ -1717,14 +1728,10 @@ class TaskService:
         post-order DFS with memoization preserves the longest path through a
         shared DAG, while active-path detection bounds cycles.
         """
-        if readable_kbs is not None and kb_name not in readable_kbs:
+        start = self._dependency_root(task_id, kb_name, readable_kbs=readable_kbs)
+        if start is None:
             return []
-        derived = self.derived_completion(kb_name)
-        derived_by_kb = {kb_name: derived}
-        prefixes: dict[str, str | None] = {kb_name: kb_name}
-        root = self.get_task(task_id, kb_name, readable_kbs=readable_kbs)
-        if not root or _effective_status(task_id, derived) in TASK_RESOLVED_STATUSES:
-            return []
+        root, derived_by_kb, prefixes = start
 
         root_key = (kb_name, task_id)
         tasks = {root_key: root}

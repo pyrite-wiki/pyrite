@@ -910,7 +910,8 @@ def sw_migrate_standards(
     from pyrite.exceptions import EntryLoadError, KBReadOnlyError, ValidationError
     from pyrite.storage.database import PyriteDB
     from pyrite.storage.entry_writer import FileChanged, move_entry_text, publish_entry_text
-    from pyrite.storage.file_operations import FrontmatterSpan, Set, Unset, apply
+    from pyrite.storage.file_operations import FrontmatterSpan, Set, Unset
+    from pyrite.storage.file_operations import apply as apply_ops
     from pyrite.storage.repository import KBRepository
     from pyrite.utils.atomic_write import HardLinked
     from pyrite.utils.frontmatter import Frontmatter, describe, split_frontmatter
@@ -1030,7 +1031,7 @@ def sw_migrate_standards(
             if isinstance(values, dict) and "enforced" in values:
                 ops.append(Unset("enforced"))
             span = FrontmatterSpan(split.yaml_start, split.close_start, split.close_end)
-            new_text, _report = apply(text, ops, span)
+            new_text, _report = apply_ops(text, ops, span)
 
             # Move file to new subdirectory if parent is standards/: one move
             # under one lock for both paths, the new file published (never

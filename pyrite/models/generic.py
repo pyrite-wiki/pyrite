@@ -6,11 +6,10 @@ Custom fields live in self.metadata and round-trip through frontmatter.
 """
 
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .base import Entry
+from .base import _NO_RAW_METADATA, Entry, _split_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +33,6 @@ _KNOWN_KEYS = {
     "importance",
     "lifecycle",
 }
-
-# Sentinel for `GenericEntry._raw_metadata`: distinguishes "the source file had
-# no `metadata:` key" from "it had one whose value was `null`".
-_NO_RAW_METADATA = object()
 
 
 @dataclass
@@ -124,46 +119,21 @@ class GenericEntry(Entry):
     def from_frontmatter(cls, meta: dict[str, Any], body: str) -> "GenericEntry":
         kw = cls._base_kwargs(meta, body)
 
-        # `metadata:` is optional, but when the file carries it, it must be a
-        # mapping. A null or non-mapping value used to raise out of the merge
-        # below, which made the loader fall back to another entry class and save
-        # the file back as `type: event`; it is now treated as empty for
-        # `self.metadata` and kept verbatim in `_raw_metadata` so the save can
-        # write the author's value back.
-        raw_metadata = meta.get("metadata")
-        if "metadata" in meta and not isinstance(raw_metadata, Mapping):
+        parts = _split_metadata(meta, _KNOWN_KEYS)
+        if parts.raw is not _NO_RAW_METADATA:
             logger.warning(
                 "%s %r: `metadata` frontmatter is %s, not a mapping; ignoring it for"
                 " `metadata` and writing the value back verbatim",
                 cls.__name__,
                 meta.get("id", ""),
-                type(raw_metadata).__name__,
+                type(parts.raw).__name__,
             )
-        explicit_metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
-
-        # Collect unknown frontmatter keys into metadata
-        extra_metadata = {k: v for k, v in meta.items() if k not in _KNOWN_KEYS}
-        # Merge: `metadata.k` is a second spelling of field `k` (Andon #994,
-        # decision A), so on a collision the field's own name wins, as it does
-        # for a declared field. The double spelling is reported by `index
-        # health` and `qa validate`; an update of that field is refused.
-        kw["metadata"] = {**explicit_metadata, **extra_metadata}
-
+        kw["metadata"] = parts.merged
         kw["lifecycle"] = meta.get("lifecycle", "active")
         kw["_entry_type"] = meta.get("type", "note")
         entry = cls(**kw)
-        # Remember which of those keys were nested in the source, so
-        # to_frontmatter puts exactly them back nested and promotes the rest
-        # (#149). Set after construction: it is private bookkeeping, not a field
-        # the YAML layer should fill (mirrors Entry's `_absent_default_keys`).
-        entry._nested_metadata_keys = frozenset(
-            k for k in explicit_metadata if k not in extra_metadata
-        )
-        entry._shadowed_nested = {k: v for k, v in explicit_metadata.items() if k in extra_metadata}
-        if "metadata" in meta and not isinstance(raw_metadata, Mapping):
-            # Not modelling it as `self.metadata` must not mean losing it:
-            # `metadata` is in `_BASE_CONSUMED_KEYS`, so
-            # `capture_extra_frontmatter` will not carry it either. The save
-            # path writes this back unchanged.
-            entry._raw_metadata = raw_metadata
+        entry._nested_metadata_keys = parts.nested_keys
+        entry._shadowed_nested = parts.shadowed
+        if parts.raw is not _NO_RAW_METADATA:
+            entry._raw_metadata = parts.raw
         return entry

@@ -4,7 +4,10 @@ The upgrade steps (docs/pinning-entry-ids.md, ADR-0042 decision 5): with
 the old version installed, ``ids missing``, then ``ids pin --dry-run``, then
 ``ids pin``. Each id-less file gains one line, ``id: <the id it has today>``.
 
-Exit codes (also in docs/json-contracts.md):
+``ids unreadable`` lists the files Pyrite cannot load at all, each with the
+ids it may hold and its fix (#2688): exit ``0`` for none, ``1`` otherwise.
+
+Exit codes of the other two (also in docs/json-contracts.md):
 
 - ``0``: every walked file states an id (``missing``), or every planned pin
   was written (``pin``);
@@ -14,11 +17,12 @@ Exit codes (also in docs/json-contracts.md):
   error;
 - ``1``: an error (unknown KB, an invalid ``--rename``); nothing written.
 
-``ids missing`` and ``ids pin --dry-run`` write nothing anywhere: no file,
+``ids missing``, ``ids unreadable`` and ``ids pin --dry-run`` write nothing anywhere: no file,
 no index, no config directory. They find the KB with
 ``id_pin_service.find_kb_without_writes``, not ``cli_context`` (which opens,
 and so creates, the index). Output is JSON by default, as for the other read
-commands (docs/json-contracts.md); ``--format text`` is for reading.
+commands (docs/json-contracts.md); ``--format text`` is for reading, and
+``--format rich`` for ``ids unreadable``, which is on the outcome contract (ADR-0046).
 """
 
 from __future__ import annotations
@@ -28,17 +32,20 @@ from typing import TYPE_CHECKING
 
 import typer
 
-from ..exceptions import KBReadOnlyError, PyriteError, ValidationError
+from ..exceptions import KBNotFoundError, KBReadOnlyError, PyriteError, ValidationError
 from ..utils.errors import cli_error, cli_error_from
 from .context import cli_context
-from .output import emit, output_format_choice
+from .outcome import Outcome
+from .output import OUTPUT_FORMAT, emit, output_format_choice
 
 if TYPE_CHECKING:
     from ..services.id_pin_service import IdScan
 
 OUTSIDE_CONTRACT = 3
 
-ids_app = typer.Typer(help="Entry ids: list the files with no id, and pin them")
+ids_app = typer.Typer(
+    help="Entry ids: list the files with no id or that cannot be loaded, and pin ids"
+)
 
 _FORMAT_HELP = "Output format: json (default) or text"
 
@@ -110,8 +117,57 @@ def ids_missing(
             emit(f"  skipped {row['path']}: {row['reason']}")
         if found.missing:
             emit(f"Next: pyrite ids pin -k {kb_name} --dry-run")
+        if found.skipped:
+            emit(
+                f"Files Pyrite cannot load, with a fix for each: pyrite ids unreadable -k {kb_name}"
+            )
     if found.outside_contract:
         raise typer.Exit(OUTSIDE_CONTRACT)
+
+
+def _print_unreadable(_console, data: dict) -> None:
+    rows, kb_name = data["unreadable"], data["kb"]
+    if not rows:
+        emit(f"Pyrite can load every entry file in '{kb_name}'.")
+        return
+    emit(f"{len(rows)} file(s) in '{kb_name}' cannot be loaded:")
+    for row in rows:
+        place = "".join(f":{n}" for n in (row["line"], row["column"]) if n is not None)
+        ids = row["ids"]
+        held = "cannot be determined" if ids is None else ", ".join(ids) or "none"
+        emit(f"  {row['path']}{place}  {row['reason']}")
+        emit(f"      ids: {held}")
+        emit(f"      fix: {row['fix']}")
+
+
+@ids_app.command("unreadable")
+def ids_unreadable(
+    kb_name: str = typer.Option(..., "--kb", "-k", help="Knowledge base name"),
+    output_format: str = OUTPUT_FORMAT,
+) -> Outcome:
+    """List every file Pyrite cannot load, with the ids it may hold and a fix.
+
+    Reads the files, not the index, and writes nothing. `ids` is null when the
+    file's id cannot be determined. Exits 0 when every file loads, 1 when some
+    do not.
+
+    \b
+    Examples:
+        pyrite ids unreadable -k notes
+        pyrite ids unreadable -k notes --format rich
+    """
+    from ..services import id_pin_service
+
+    kb_config = id_pin_service.find_kb_without_writes(kb_name)
+    if kb_config is None:  # a blank name
+        raise KBNotFoundError(
+            f"KB '{kb_name}' not found", suggestion="Run `pyrite kb list` for the KB names"
+        )
+    rows = id_pin_service.unreadable(kb_config)
+    data = {"kb": kb_name, "unreadable": rows, "count": len(rows)}
+    # A check exits 1 when it finds something (ADR-0046, "Check commands"), and
+    # `nothing` is the kind whose exit is 1, as for `links check`.
+    return (Outcome.nothing if rows else Outcome.done)(data, rich=_print_unreadable)
 
 
 def _pin(kb_config, kb_name: str, rename: list[str], output_format: str, *, write=False) -> dict:

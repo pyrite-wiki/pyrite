@@ -72,6 +72,7 @@ from .database import PyriteDB
 from .errors import driver_error, storage_error_from
 from .markdown_links import markdown_link_targets
 from .repository import KBRepository
+from .unloadable import reread_fix, uneditable_fix
 
 logger = logging.getLogger(__name__)
 
@@ -562,7 +563,7 @@ def unmodellable_files(kb: KBConfig, paths: Iterable[Path] | None = None) -> lis
     """Every file of ``kb`` whose frontmatter Pyrite cannot model (or of
     ``paths``, the files a caller already narrowed it to, in that order),
     with the 1-based line of the key and ``apply()``'s reason (#760 (b)):
-    ``{kb, id, path, line, reason}``.
+    ``{kb, id, path, line, reason, ids, fix}``.
 
     ``index health`` and ``qa validate`` share this one walk, so the two
     reports name the same files for the same reason. A file that does not
@@ -573,8 +574,10 @@ def unmodellable_files(kb: KBConfig, paths: Iterable[Path] | None = None) -> lis
     line, never a crash of the health or validate surface (#972 round 1).
 
     ``id`` is the reader's id for the file (``KBRepository.read_id``: an
-    explicit ``id:``, else the one derived from the title), or the file's
-    stem when the file cannot be read at all (a duplicate key).
+    explicit ``id:``, else the one derived from the title), or None when
+    the file cannot be read at all (a duplicate key): the file decides its id,
+    never its name (#2688). ``ids`` and ``fix`` are
+    ``KBRepository.unloadable_file``'s for such a file.
     """
     from .file_operations import unmodellable_in_text
 
@@ -587,7 +590,8 @@ def unmodellable_files(kb: KBConfig, paths: Iterable[Path] | None = None) -> lis
         try:
             if not stat_module.S_ISREG(path.stat().st_mode):
                 continue
-            text = repo._read_inside(path).decode("utf-8")
+            raw = repo._read_inside(path)
+            text = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError, KBFileOutsideRootError):
             continue
         try:
@@ -600,10 +604,16 @@ def unmodellable_files(kb: KBConfig, paths: Iterable[Path] | None = None) -> lis
         reason, line = why
         # From the text read inside above, never a second (raw) read of the
         # path, which may name something else by now.
-        entry_id = repo.read_id(path, text)[0] or path.stem
-        found.append(
-            {"kb": kb.name, "id": entry_id, "path": str(path), "line": line, "reason": reason}
-        )
+        entry_id, unread = repo.read_id(path, text)
+        unloadable = repo.unloadable_bytes(path, raw, unread)
+        if unloadable is not None:
+            ids, fix = unloadable["ids"], unloadable["fix"]
+        else:
+            held = repo.ids_file_may_hold(path, raw)
+            ids = None if held is None else list(held)
+            fix = uneditable_fix(path.relative_to(kb.path).as_posix(), line)
+        row = {"kb": kb.name, "id": entry_id, "path": str(path), "line": line, "reason": reason}
+        found.append({**row, "ids": ids, "fix": fix})
     return found
 
 
@@ -2258,6 +2268,9 @@ class IndexManager:
           ``{"kb", "path", "reason"}``: an entry an earlier version wrote where
           the walk does not list it. A warning; never indexed or repaired
           (#1552).
+        - undetermined_ids: files that load but whose ``id:`` is a list or a
+          mapping, which names no entry: ``{"kb", "path", "line", "ids",
+          "fix"}``, ``ids`` None. A warning (#2688).
         - unreadable_folders: folders the walk could not list, ``{"kb",
           "path", "error"}`` with ``path`` KB-relative and the fixed
           ``KB_UNREADABLE`` text: the rows under them are kept, so unhealthy
@@ -2291,6 +2304,9 @@ class IndexManager:
             # tagged, complex or duplicate key. No write reaches them, so
             # they are listed with the line, never left invisible.
             "unmodellable_frontmatter": [],
+            # Files that load but whose `id:` is a list or a mapping (#2688):
+            # no entry has such an id, and `kb meta move` stops on one.
+            "undetermined_ids": [],
             # A field one file spells twice (`k:` and `metadata.k`, or a field
             # and its alias): the reader believes one spelling, no update
             # reaches the field until the file is fixed (Andon #994).
@@ -2385,16 +2401,28 @@ class IndexManager:
             # the same winner per id, the same duplicates, the same staleness
             # rule as `pyrite index sync` (ADR-0038 step 2).
             plan = self.plan_reconcile(kb, force=True, indexed=indexed)
+            repo = KBRepository(kb)
+
+            def ids_and_fix(path_text: str, repo: KBRepository = repo) -> dict[str, Any]:
+                """The ids the file may hold and its fix, as `pyrite ids
+                unreadable` gives them (#2688)."""
+                row = repo.unloadable_file(Path(path_text))
+                if row is None:
+                    return {"ids": None, "fix": reread_fix(repo._rel(Path(path_text)))}
+                return {"ids": row["ids"], "fix": row["fix"]}
+
             health["duplicates"].extend(plan.duplicates)
             # Reported, not a problem: a hand-made shape the index models (#1262).
             health["aliases"].extend(plan.aliases)
             # A warning, not unreadable: no entry is there to miss (#1262).
             health["dangling_links"].extend(plan.dangling)
-            health["unreadable_folders"].extend(_folder_rows(kb.name, plan.unreadable_folders))
+            for folder_row in _folder_rows(kb.name, plan.unreadable_folders):
+                known = repo.unloadable_folder(folder_row["path"])
+                health["unreadable_folders"].append(
+                    {**folder_row, "ids": known["ids"], "fix": known["fix"]}
+                )
             # Read now, and only these: the walk skipped them unread (#1552).
-            health["unlisted_entry_files"].extend(
-                KBRepository(kb).unlisted_entry_rows(plan.unlisted)
-            )
+            health["unlisted_entry_files"].extend(repo.unlisted_entry_rows(plan.unlisted))
             # A path sync lists and skips because it is not a regular file
             # (a directory named `x.md`, a FIFO) used to vanish from health
             # while sync reported it in `skipped` (#1119).
@@ -2404,6 +2432,7 @@ class IndexManager:
                         "kb": kb.name,
                         "path": skipped_file["path"],
                         "error": skipped_file["reason"],
+                        **ids_and_fix(skipped_file["path"]),
                     }
                 )
             for bad in plan.malformed:
@@ -2412,10 +2441,31 @@ class IndexManager:
                     # missing nor malformed frontmatter: report its actual
                     # failure so health cannot silently pass (#593).
                     health["unreadable_files"].append(
-                        {"kb": kb.name, "path": bad["path"], "error": plan.unreadable[bad["path"]]}
+                        {
+                            "kb": kb.name,
+                            "path": bad["path"],
+                            "error": plan.unreadable[bad["path"]],
+                            **ids_and_fix(bad["path"]),
+                        }
                     )
                 else:
-                    health["malformed_frontmatter"].append({"kb": kb.name, **bad})
+                    health["malformed_frontmatter"].append(
+                        {"kb": kb.name, **bad, **ids_and_fix(bad["path"])}
+                    )
+            # A list or a mapping for an id loads, so no family above has it.
+            for claim in sorted(
+                (c for claims in plan.holders.values() for c in claims), key=lambda c: c.rel
+            ):
+                if isinstance(getattr(claim.entry, "id", None), str):
+                    continue
+                odd = repo.unloadable_file(claim.path)
+                if odd is not None and odd["reason"] == "id_not_text":
+                    health["undetermined_ids"].append(
+                        {
+                            "kb": kb.name,
+                            **{key: odd[key] for key in ("path", "line", "ids", "fix")},
+                        }
+                    )
             # The #760 listing, from the reconcile's own read (#990): only a
             # file whose loaded frontmatter could be refused (a non-string
             # key, a set, a flow-style root: `may_be_unmodellable`), or that
@@ -2523,6 +2573,7 @@ class IndexManager:
                                 "kb": kb.name,
                                 "path": str(indexed_path),
                                 "error": f"{type(cause).__name__}: {outside_text(cause)}",
+                                **ids_and_fix(str(indexed_path)),
                             }
                         )
                     continue

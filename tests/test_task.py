@@ -250,6 +250,25 @@ class TestTaskEntryUnknownFrontmatterKeys:
         assert fm["assignee"] == "agent:test"
         assert fm["parked_awaiting"] == "waiting-on-rfp-deadline"
 
+    def test_null_metadata_is_distinct_from_missing_on_save(self):
+        meta = {"id": "task-null", "title": "Claim me", "type": "task"}
+        missing = TaskEntry.from_frontmatter(meta, "")
+        explicit = TaskEntry.from_frontmatter({**meta, "metadata": None}, "")
+        explicit.assignee = "agent:test"
+
+        assert "metadata" not in missing.to_frontmatter()
+        assert explicit.metadata == {}
+        assert explicit.to_frontmatter()["metadata"] is None
+
+    @pytest.mark.control(reason="Non-null values already round-trip on dev")
+    @pytest.mark.parametrize("value", ["owner", ["owner"], 7, True])
+    def test_other_non_mapping_metadata_is_kept_verbatim(self, value):
+        meta = {"id": "task-raw", "title": "Task", "type": "task", "metadata": value}
+        entry = TaskEntry.from_frontmatter(meta, "")
+
+        assert entry.metadata == {}
+        assert entry.to_frontmatter()["metadata"] == value
+
     def test_explicit_nested_metadata_block_still_round_trips(self):
         """Legacy nested `metadata:` block (rare but present in some KB
         files) should still load correctly; its keys get promoted to

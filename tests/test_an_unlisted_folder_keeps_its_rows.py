@@ -55,6 +55,12 @@ FIXED = (
 
 COLLECTION = "title: C\n"
 
+
+def _fix(folder: str) -> str:
+    """The fix ``index health`` gives for a folder it could not list (#2688)."""
+    return f"Give your user permission to list the folder {folder}, then run `pyrite index sync`."
+
+
 #: The permission each mode takes away, as ``os.access`` asks it.
 _TAKES = {0o000: os.R_OK, 0o100: os.R_OK, 0o600: os.X_OK}
 
@@ -543,7 +549,9 @@ def test_health_after_a_sync_is_unhealthy_and_names_the_folder(world, shape):
         return
     assert result.exit_code == 1, result.output
     assert body["status"] == "unhealthy"
-    assert body["unreadable_folders"] == [{"kb": KB, "path": "sub", "error": FIXED}]
+    assert body["unreadable_folders"] == [
+        {"kb": KB, "path": "sub", "error": FIXED, "ids": None, "fix": _fix("sub")}
+    ]
 
 
 def test_mcp_and_rest_get_a_count_never_a_path(world):
@@ -645,7 +653,9 @@ def test_an_alias_into_a_shut_folder_is_unreadable_not_dangling(tmp_path):
         body = body.get("data", body)
         assert body["status"] == "unhealthy"
         assert body["dangling_links"] == []
-        assert body["unreadable_folders"] == [{"kb": KB, "path": "locked", "error": FIXED}]
+        assert body["unreadable_folders"] == [
+            {"kb": KB, "path": "locked", "error": FIXED, "ids": None, "fix": _fix("locked")}
+        ]
         assert str(root / "a.md") in {row["path"] for row in body["unreadable_files"]}
     finally:
         _restore(shut)

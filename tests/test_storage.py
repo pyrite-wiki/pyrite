@@ -872,10 +872,10 @@ class TestIndexManager:
         target = next(setup["kb_path"].rglob("*.md"))
         load_entry = KBRepository._load_entry
 
-        def fail_to_load(self, file_path):
+        def fail_to_load(self, file_path, text=None):
             if file_path == target:
                 raise OSError("test read failure")
-            return load_entry(self, file_path)
+            return load_entry(self, file_path, text)
 
         monkeypatch.setattr(KBRepository, "_load_entry", fail_to_load)
 

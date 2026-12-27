@@ -15,6 +15,7 @@ from typing import Any
 from ..config import PyriteConfig
 from ..exceptions import KBNotFoundError
 from ..storage.database import PyriteDB
+from ..utils.parse import parse_utc
 from .qa_records import QA_RECORD_TYPES, content_only
 
 logger = logging.getLogger(__name__)
@@ -83,13 +84,11 @@ class QAAnalyticsService:
                 continue
 
             updated_str = row.get("updated_at", "")
-            try:
-                updated = datetime.fromisoformat(updated_str)
-                if updated.tzinfo is None:
-                    updated = updated.replace(tzinfo=UTC)
-                days_stale = (now - updated).days
-            except (ValueError, TypeError):
+            updated = parse_utc(updated_str)
+            if updated is None:
                 days_stale = max_age_days  # Treat unparseable as stale
+            else:
+                days_stale = (now - updated).days
 
             results.append(
                 {
@@ -360,13 +359,10 @@ class QAAnalyticsService:
     @staticmethod
     def _days_since(iso_str: str, now: datetime) -> int:
         """Parse ISO timestamp and return days elapsed."""
-        try:
-            dt = datetime.fromisoformat(iso_str)
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=UTC)
-            return (now - dt).days
-        except (ValueError, TypeError):
+        dt = parse_utc(iso_str)
+        if dt is None:
             return 0
+        return (now - dt).days
 
     # =========================================================================
     # Coverage stats — Tier A r2300
