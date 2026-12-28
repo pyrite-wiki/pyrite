@@ -214,10 +214,9 @@ class TestFixDryRun:
         result = fix_setup["qa"].fix_kb("test-kb", dry_run=True, readable_kbs=UNSCOPED)
 
         link_fixes = [f for f in result["fixed"] if f["rule"] == "broken_link"]
-        # Should find the broken link and propose fixing to the good entry
-        if link_fixes:
-            assert link_fixes[0]["new_value"] == fix_setup["good_id"]
-            assert link_fixes[0]["old_value"] == fix_setup["misspelled_target"]
+        assert [f["entry_id"] for f in link_fixes] == [fix_setup["linker_id"]]
+        assert link_fixes[0]["old_value"] == fix_setup["misspelled_target"]
+        assert link_fixes[0]["new_value"] == fix_setup["good_id"]
 
 
 # =========================================================================
@@ -416,14 +415,16 @@ class TestFixApplied:
         result = fix_setup["qa"].fix_kb("test-kb", dry_run=False, readable_kbs=UNSCOPED)
 
         date_fixes = [f for f in result["fixed"] if f["rule"] == "invalid_date"]
-        if date_fixes:
-            # Re-index and verify
-            fix_setup["index_mgr"].index_all()
-            rows = fix_setup["db"].execute_sql(
-                "SELECT date FROM entry WHERE id = :eid AND kb_name = :kb",
-                {"eid": fix_setup["bad_date_id"], "kb": "test-kb"},
-            )
-            assert rows[0]["date"] == "2006-01-01"
+        assert [f["entry_id"] for f in date_fixes] == [fix_setup["bad_date_id"]]
+        assert date_fixes[0]["old_value"] == "2006"
+        assert date_fixes[0]["new_value"] == "2006-01-01"
+
+        fix_setup["index_mgr"].index_all()
+        rows = fix_setup["db"].execute_sql(
+            "SELECT date FROM entry WHERE id = :eid AND kb_name = :kb",
+            {"eid": fix_setup["bad_date_id"], "kb": "test-kb"},
+        )
+        assert rows[0]["date"] == "2006-01-01"
 
     def test_fix_result_structure(self, fix_setup):
         """fix_kb result should have the expected structure."""

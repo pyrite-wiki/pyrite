@@ -490,13 +490,18 @@ class TestEntryEndpoints:
         client = test_env["client"]
         # First search to find an entry
         search_response = client.get("/api/search?q=Stephen+Miller&kb=test-research")
-        if search_response.json()["count"] > 0:
-            entry_id = search_response.json()["results"][0]["id"]
-            response = client.get(f"/api/entries/{entry_id}?kb=test-research")
-            assert response.status_code == 200
-            data = response.json()
-            assert "title" in data
-            assert "body" in data
+        assert search_response.status_code == 200
+        search = search_response.json()
+        assert search["count"] == 1
+        assert [row["id"] for row in search["results"]] == ["miller-stephen"]
+        entry_id = search["results"][0]["id"]
+
+        response = client.get(f"/api/entries/{entry_id}?kb=test-research")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["id"] == entry_id
+        assert data["title"] == "Stephen Miller"
+        assert "Stephen Miller biography." in data["body"]
 
     def test_get_entry_with_fields_keeps_identity_fields(self, test_env):
         client = test_env["client"]

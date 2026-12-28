@@ -119,7 +119,7 @@ The plugin registers ten types; the template also adds the core `task` type.
 |---|---|---|
 | `adr` | `adr_number` (assigned), `status`, `deciders`, `superseded_by` | An architecture decision. Statuses: `proposed`, `accepted`, `rejected`, `deprecated`, `superseded`. |
 | `design_doc` | `status`, `reviewers` | A design or specification. Statuses: `draft`, `review`, `approved`, `implemented`, `obsolete`, `active`. |
-| `component` | `kind`, `path`, `owner`, `dependencies` | A module, service, library, CLI and so on. `kind` is one of `module`, `service`, `package`, `library`, `cli`, `api`, `database`, `application`, `utility`, `endpoint`, `docs`. |
+| `component` | `kind`, `path`, `owner`, `dependencies` | A module, service, library, CLI and so on. `kind` is one of `module`, `service`, `package`, `library`, `cli`, `api`, `database`, `application`, `utility`, `endpoint`, `docs`, `protocol`. |
 | `backlog_item` | `kind`, `status`, `priority`, `effort`, `rank`, `assignee` | A unit of work; see [the lifecycle](#the-backlog-lifecycle). |
 | `standard` | `category`, `enforced` | A rule the project follows. |
 | `programmatic_validation` | `category`, `check_command`, `pass_criteria` | A rule a command can check. |
