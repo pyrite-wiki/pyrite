@@ -962,6 +962,36 @@ class KBFiles:
         except KBFileOutsideRootError as e:
             raise KBFileReadOutsideRootError() from e
 
+    def asset_exists(self, relative: Path) -> bool:
+        """Check a regular file through the KB's usual containment and folder rules."""
+        if relative.anchor or ".." in relative.parts:
+            raise KBFileOutsideRootError()
+        try:
+            if not _HAS_DIR_FD:
+                # Inspect the original names before contains() resolves them.
+                # Windows junctions and other reparse points are never assets.
+                candidate = Path(self.real_root)
+                for part in relative.parts:
+                    candidate /= part
+                    info = os.lstat(candidate)
+                    if getattr(info, "st_file_attributes", 0) & getattr(
+                        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
+                    ):
+                        raise KBFileOutsideRootError()
+                    if not stat.S_ISDIR(info.st_mode):
+                        break
+
+            if not self.contains(relative):
+                raise KBFileOutsideRootError()
+            with self.folder(relative) as (folder, name):
+                found = folder.lstat(name)
+                if found is not None and stat.S_ISLNK(found.st_mode):
+                    # A loop or a name replaced after folder() resolved it.
+                    raise KBFileOutsideRootError()
+                return found is not None and stat.S_ISREG(found.st_mode)
+        except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+            return False
+
     def present(self, path: str | os.PathLike[str]) -> bool:
         """Whether ``path`` is taken, as this KB answers it: the probe for a
         caller that then reads, writes or lists through ``KBFiles``

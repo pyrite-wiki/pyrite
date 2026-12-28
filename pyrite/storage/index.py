@@ -122,6 +122,18 @@ def _storage_error_for_write(exc: BaseException, rel: str, db: PyriteDB) -> Stor
     return err
 
 
+def _is_asset(target: str) -> bool:
+    return Path(target).suffix.lower() not in ("", ".md")
+
+
+def asset_embeds(body: str) -> Iterable[str]:
+    """Asset paths as written, excluding code, fragments and display text."""
+    for match in _TRANSCLUSION_RE.finditer(_strip_code_regions(body)):
+        if _is_asset(match.group(2).strip()):
+            # Keep a drive letter that the entry syntax parsed as a KB prefix.
+            yield match.string[match.start() + 3 : match.end(2)].strip()
+
+
 def content_hash(raw: bytes) -> str:
     """THE ``content_hash``: SHA-256 of a file's raw bytes (ADR-0042 decision 9).
 
@@ -1007,6 +1019,8 @@ class IndexManager:
             for match in _TRANSCLUSION_RE.finditer(scannable_body):
                 kb_prefix = match.group(1)
                 target = match.group(2).strip()
+                if _is_asset(target):
+                    continue
                 heading = match.group(3)
                 block_id = match.group(4)
                 note = ""
