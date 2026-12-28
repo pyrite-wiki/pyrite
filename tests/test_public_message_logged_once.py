@@ -54,10 +54,12 @@ def _pyrite_logger_state():
     return (package_logger.handlers[:], package_logger.level, package_logger.propagate)
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _pyrite_logger_at_module_start():
-    """What the ``pyrite`` logger was before this file's first test."""
-    return _pyrite_logger_state()
+@pytest.fixture(autouse=True)
+def _pyrite_logger_unchanged():
+    """Run after each test's fixtures have restored the logger, on the same worker."""
+    before = _pyrite_logger_state()
+    yield
+    assert _pyrite_logger_state() == before
 
 
 CLASSES = [
@@ -493,12 +495,3 @@ def test_a_failed_bulk_link_save_logs_its_cause_once(tmp_path, caplog):
     assert all("lock directory" in r["error"] and DETAIL not in r["error"] for r in results)
     assert all(r["error"] != StorageError.public_message for r in results)
     assert len(_causes(caplog)) == 1, [(r.name, r.levelname) for r in _causes(caplog)]
-
-
-@pytest.mark.control(reason="Runs last: no test above leaves global logging state changed")
-def test_zz_no_test_in_this_file_leaves_the_pyrite_logger_changed(_pyrite_logger_at_module_start):
-    """``configure_logging`` replaces the handlers, sets the level and
-    ``propagate=False``; left behind it hides ``pyrite.*`` from ``caplog`` in
-    every later test on the xdist worker (the pattern in
-    tests/test_logging_configuration.py)."""
-    assert _pyrite_logger_state() == _pyrite_logger_at_module_start
