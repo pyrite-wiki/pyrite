@@ -1,6 +1,7 @@
 #!/bin/bash
 # Bootstrap a fresh Ubuntu 24.04 VPS for self-hosted Pyrite
 # Run as root: curl -sL <raw-url> | bash
+# Deploy the newest vX.Y.Z tag unless PYRITE_REF names a different ref.
 set -e
 
 DOMAIN="${1:-}"
@@ -18,17 +19,30 @@ echo "=== Creating deploy user ==="
 useradd -m -s /bin/bash -G docker deploy
 
 echo "=== Cloning repo and starting services ==="
-su - deploy -c "
-  git clone https://github.com/pyrite-wiki/pyrite.git ~/pyrite
+su - deploy -c '
+  set -e
+  git clone --no-checkout https://github.com/pyrite-wiki/pyrite.git ~/pyrite
   cd ~/pyrite
-  PYRITE_DOMAIN=$DOMAIN docker compose -f deploy/selfhost/docker-compose.yml up -d --build
+  ref=${1:-$(git tag --list "v*" --sort=-v:refname | grep -E "^v[0-9]+\.[0-9]+\.[0-9]+$" | head -n1)}
+  if [ -z "$ref" ]; then
+    echo "No release tag (vX.Y.Z) found. Set PYRITE_REF to select a ref." >&2
+    exit 1
+  fi
+  if ! target=$(git rev-parse -q --verify --end-of-options "$ref^{commit}" ||
+                git rev-parse -q --verify "refs/remotes/origin/$ref^{commit}"); then
+    echo "Unknown Pyrite ref $ref" >&2
+    exit 1
+  fi
+  git checkout --detach "$target"
+  printf "Deploying Pyrite %s (%s)\n" "$ref" "$(git rev-parse --short HEAD)"
+  PYRITE_DOMAIN="$2" docker compose -f deploy/selfhost/docker-compose.yml up -d --build
 
-  echo 'Waiting for Pyrite to become healthy...'
-  timeout 120 bash -c \"until docker compose -f deploy/selfhost/docker-compose.yml exec -T pyrite python -c \\\"import urllib.request; urllib.request.urlopen(\\\\\\\"http://localhost:8088/health\\\\\\\")\\\" 2>/dev/null; do sleep 5; done\"
+  echo "Waiting for Pyrite to become healthy..."
+  timeout 120 bash -c "until docker compose -f deploy/selfhost/docker-compose.yml exec -T pyrite python -c \"import urllib.request; urllib.request.urlopen(\\\"http://localhost:8088/health\\\")\" 2>/dev/null; do sleep 5; done"
 
-  echo 'Seeding Pyrite KB...'
+  echo "Seeding Pyrite KB..."
   docker compose -f deploy/selfhost/docker-compose.yml exec -T pyrite bash /app/deploy/selfhost/seed.sh
-"
+' -- bash "${PYRITE_REF:-}" "$DOMAIN"
 
 echo ""
 echo "=== Setup complete ==="
