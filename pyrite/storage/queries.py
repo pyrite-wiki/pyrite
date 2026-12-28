@@ -8,18 +8,53 @@ Settings methods use ORM directly (app-state, not in SearchBackend).
 
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
+from sqlalchemy.orm import Session
 
 from . import effective_status
 from .backends.base_backend import escape_like, kb_names_clause, shape_entry_rows
 from .models import Setting
 
 
+def _scoped_entries(
+    session: Session,
+    sql: str,
+    params: dict[str, Any],
+    *,
+    kb_name: str | None,
+    kb_names: set[str] | list[str] | None,
+    limit: int,
+    offset: int,
+    order_by: Literal["updated_at DESC", "due_date ASC"] = "updated_at DESC",
+) -> Sequence[RowMapping]:
+    """Scope the finders in SQL before pagination (#223).
+
+    Filtering after LIMIT would drop unreadable rows from an already
+    sliced page. Bind all caller values in params, including the scope.
+    """
+    if kb_name:
+        sql += " AND kb_name = :kb_name"
+        params["kb_name"] = kb_name
+    scope = kb_names_clause("kb_name", kb_names, params)
+    if scope:
+        sql += f" AND {scope}"
+    sql += f" ORDER BY {order_by} LIMIT :limit OFFSET :offset"
+    params["limit"] = limit
+    params["offset"] = offset
+
+    return session.execute(text(sql), params).mappings().all()
+
+
 class QueryMixin:
     """Search, graph traversal, analytics, and timeline queries — delegates to backend."""
+
+    if TYPE_CHECKING:
+        # ConnectionMixin supplies the session on PyriteDB.
+        @property
+        def session(self) -> Session: ...
 
     # =========================================================================
     # Full-text and filtered search
@@ -363,34 +398,6 @@ class QueryMixin:
     # Protocol-aware cross-type queries (ADR-0017)
     # =========================================================================
 
-    def _scoped_entries(
-        self,
-        sql: str,
-        params: dict[str, Any],
-        *,
-        kb_name: str | None,
-        kb_names: set[str] | list[str] | None,
-        limit: int,
-        offset: int,
-        order_by: Literal["updated_at DESC", "due_date ASC"] = "updated_at DESC",
-    ) -> Sequence[RowMapping]:
-        """Scope the finders in SQL before pagination (#223).
-
-        Filtering after LIMIT would drop unreadable rows from an already
-        sliced page. Bind all caller values in params, including the scope.
-        """
-        if kb_name:
-            sql += " AND kb_name = :kb_name"
-            params["kb_name"] = kb_name
-        scope = kb_names_clause("kb_name", kb_names, params)
-        if scope:
-            sql += f" AND {scope}"
-        sql += f" ORDER BY {order_by} LIMIT :limit OFFSET :offset"
-        params["limit"] = limit
-        params["offset"] = offset
-
-        return self.session.execute(text(sql), params).mappings().all()
-
     def find_by_assignee(
         self,
         assignee: str,
@@ -407,7 +414,8 @@ class QueryMixin:
             keys = effective_status.derived_done_keys(self.session, kb_name, kb_names)
             sql += f" AND {effective_status.status_sql('', keys, params)} = :status"
             params["status"] = status
-        rows = self._scoped_entries(
+        rows = _scoped_entries(
+            self.session,
             sql,
             params,
             kb_name=kb_name,
@@ -441,7 +449,8 @@ class QueryMixin:
             "AND due_date < :as_of "
             f"AND ({eff} IS NULL OR {eff} NOT IN ('done', 'failed'))"
         )
-        rows = self._scoped_entries(
+        rows = _scoped_entries(
+            self.session,
             sql,
             params,
             kb_name=kb_name,
@@ -470,7 +479,8 @@ class QueryMixin:
         if entry_type:
             sql += " AND entry_type = :entry_type"
             params["entry_type"] = entry_type
-        rows = self._scoped_entries(
+        rows = _scoped_entries(
+            self.session,
             sql,
             params,
             kb_name=kb_name,
@@ -491,7 +501,8 @@ class QueryMixin:
         """Find entries by location (substring match), across all entry types."""
         sql = "SELECT * FROM entry WHERE location LIKE :location ESCAPE '\\'"
         params: dict[str, Any] = {"location": f"%{escape_like(location)}%"}
-        rows = self._scoped_entries(
+        rows = _scoped_entries(
+            self.session,
             sql,
             params,
             kb_name=kb_name,
