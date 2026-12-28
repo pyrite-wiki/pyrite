@@ -54,6 +54,16 @@ repeat.
   unchanged (`healthy: false`, `path_exists: false`); a script that read the
   report and expected exit 0 should check the exit code. See
   [Check commands](json-contracts.md).
+- **A relative path in `config.yaml` starts at the directory that holds the
+  file (#2495).** It started at the working directory, so a hand-written
+  `.pyrite/config.yaml` with `path: ./kb` found the KB only from the repository
+  root. That line now names `.pyrite/kb`: write `../kb`, or an absolute path.
+  The same holds for `settings.index_path`, a repository's `path` and a
+  subscription's `local_path`. Configs that Pyrite wrote hold absolute paths and
+  need no change. `pyrite kb list` shows the folder each KB resolves to. If
+  your `index_path` is relative, write its absolute path, or stop Pyrite and
+  move the index file: it also holds the KBs `pyrite kb add` registered and a
+  server's accounts, which `pyrite index sync` cannot rebuild.
 - **Unreadable and unparseable entry files report `ENTRY_UNREADABLE` (#777).**
   Across CLI (`get`, `update`, `delete`, `rename`, `link`, `backlinks`),
   `pyrite-read`, REST (HTTP 422), MCP, and batch reads:
