@@ -39,7 +39,6 @@ def _fresh_process_state(monkeypatch):
     package_logger.setLevel(level)
     package_logger.propagate = propagate
     assert (package_logger.handlers, package_logger.level, package_logger.propagate) == saved
-    assert any(isinstance(h, logging.NullHandler) for h in package_logger.handlers)
 
 
 def test_notice_on_stderr_once_nothing_on_stdout(capfd):
@@ -146,6 +145,7 @@ def test_these_tests_leave_the_pyrite_logger_as_they_found_it():
     from pyrite.logging import configure_logging
 
     package_logger = logging.getLogger("pyrite")
+    assert any(isinstance(h, logging.NullHandler) for h in package_logger.handlers)
     configure_logging(level="ERROR")
     assert package_logger.propagate is False  # the leak the fixture must undo
 
