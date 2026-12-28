@@ -8,14 +8,28 @@ And structured queries from collection metadata (entry_filter field).
 
 import hashlib
 import logging
+import re
 import time
 from dataclasses import asdict, dataclass
+from typing import Any
 from weakref import WeakKeyDictionary
 
 from ..storage.database import PyriteDB
 from ..utils.metadata import parse_metadata
 
 logger = logging.getLogger(__name__)
+
+_SORT_COLUMNS = frozenset({"title", "entry_type", "updated_at", "created_at", "date", "id"})
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _int_or_keep(value: Any, current: int) -> int:
+    """Keep the previous value or default if a query parameter is malformed."""
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        logger.debug("Could not parse query parameter as number: %s", value)
+        return current
 
 
 def _split_csv(value: str) -> list[str]:
@@ -92,15 +106,9 @@ def parse_query(query_str: str) -> CollectionQuery:
                     query.sort_by = value
                     query.sort_order = "asc"
             elif key == "limit":
-                try:
-                    query.limit = int(value)
-                except ValueError:
-                    logger.debug("Could not parse query parameter as number: %s", value)
+                query.limit = _int_or_keep(value, query.limit)
             elif key == "offset":
-                try:
-                    query.offset = int(value)
-                except ValueError:
-                    logger.debug("Could not parse query parameter as number: %s", value)
+                query.offset = _int_or_keep(value, query.offset)
             else:
                 # Treat as field comparison
                 if query.fields is None:
@@ -152,15 +160,9 @@ def query_from_dict(d: dict) -> CollectionQuery:
     if "sort_order" in d:
         query.sort_order = d["sort_order"]
     if "limit" in d:
-        try:
-            query.limit = int(d["limit"])
-        except (ValueError, TypeError):
-            logger.debug("Could not parse query parameter as number: %s", d["limit"])
+        query.limit = _int_or_keep(d["limit"], query.limit)
     if "offset" in d:
-        try:
-            query.offset = int(d["offset"])
-        except (ValueError, TypeError):
-            logger.debug("Could not parse query parameter as number: %s", d["offset"])
+        query.offset = _int_or_keep(d["offset"], query.offset)
 
     return query
 
@@ -172,10 +174,9 @@ def validate_query(query: CollectionQuery) -> list[str]:
     if query.sort_order not in ("asc", "desc"):
         errors.append(f"Invalid sort_order: {query.sort_order!r} (must be 'asc' or 'desc')")
 
-    allowed_sorts = {"title", "entry_type", "updated_at", "created_at", "date", "id"}
-    if query.sort_by not in allowed_sorts:
+    if query.sort_by not in _SORT_COLUMNS:
         errors.append(
-            f"Invalid sort_by: {query.sort_by!r} (allowed: {', '.join(sorted(allowed_sorts))})"
+            f"Invalid sort_by: {query.sort_by!r} (allowed: {', '.join(sorted(_SORT_COLUMNS))})"
         )
 
     if query.limit < 1:
@@ -186,13 +187,9 @@ def validate_query(query: CollectionQuery) -> list[str]:
     if query.offset < 0:
         errors.append(f"offset must be >= 0, got {query.offset}")
 
-    # Validate date formats
-    import re
-
-    date_pattern = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-    if query.date_from and not date_pattern.match(query.date_from):
+    if query.date_from and not _DATE_RE.match(query.date_from):
         errors.append(f"Invalid date_from format: {query.date_from!r} (expected YYYY-MM-DD)")
-    if query.date_to and not date_pattern.match(query.date_to):
+    if query.date_to and not _DATE_RE.match(query.date_to):
         errors.append(f"Invalid date_to format: {query.date_to!r} (expected YYYY-MM-DD)")
 
     return errors
@@ -231,9 +228,7 @@ def evaluate_query(
         kb_names=None if query.kb_name else readable_kbs,
         entry_type=query.entry_type,
         tag=db_tag,
-        sort_by=query.sort_by
-        if query.sort_by in {"title", "entry_type", "updated_at", "created_at", "date", "id"}
-        else "title",
+        sort_by=query.sort_by if query.sort_by in _SORT_COLUMNS else "title",
         sort_order=query.sort_order,
         limit=fetch_limit,
         offset=0,
