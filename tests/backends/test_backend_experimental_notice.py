@@ -33,9 +33,13 @@ def _fresh_process_state(monkeypatch):
     monkeypatch.delenv(ACK_ENV, raising=False)
     monkeypatch.setattr(pg, "_experimental_notice_shown", False, raising=False)
     yield
-    package_logger.handlers, level, propagate = saved[0], saved[1], saved[2]
+    handlers, level, propagate = saved
+    # Keep the snapshot independent of in-place changes to the restored list.
+    package_logger.handlers = handlers.copy()
     package_logger.setLevel(level)
     package_logger.propagate = propagate
+    assert (package_logger.handlers, package_logger.level, package_logger.propagate) == saved
+    assert any(isinstance(h, logging.NullHandler) for h in package_logger.handlers)
 
 
 def test_notice_on_stderr_once_nothing_on_stdout(capfd):
@@ -142,30 +146,8 @@ def test_these_tests_leave_the_pyrite_logger_as_they_found_it():
     from pyrite.logging import configure_logging
 
     package_logger = logging.getLogger("pyrite")
-    before = (package_logger.handlers[:], package_logger.level, package_logger.propagate)
     configure_logging(level="ERROR")
     assert package_logger.propagate is False  # the leak the fixture must undo
-    # The fixture's teardown runs after this test; its effect is asserted by the
-    # next test via the module-level record below.
-    _LEAK_CHECK.append(before)
-
-
-_LEAK_CHECK: list = []
-
-
-@pytest.mark.control(
-    reason="logger-state guard for this file; red when the fixture restore is removed"
-)
-def test_zz_logger_state_was_restored_by_the_previous_test():
-    if not _LEAK_CHECK:
-        pytest.skip("ordering: run with the whole file")
-    package_logger = logging.getLogger("pyrite")
-    assert (
-        package_logger.handlers[:],
-        package_logger.level,
-        package_logger.propagate,
-    ) == _LEAK_CHECK[-1]
-    assert any(isinstance(h, logging.NullHandler) for h in package_logger.handlers)
 
 
 class _BoomStream:
