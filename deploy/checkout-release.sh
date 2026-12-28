@@ -4,12 +4,13 @@ set -e
 cd ~/pyrite
 
 git fetch --tags origin
-ref=${1:-${PYRITE_REF:-}}
+updater=$1
+ref=${2:-${PYRITE_REF:-}}
 if [ -z "$ref" ]; then
     tags=$(git tag --list 'v*' --sort=-v:refname)
-    ref=${tags%%$'\n'*}
+    ref=$(grep -Em1 '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" || true)
     if [ -z "$ref" ]; then
-        echo "No release tag (v*) found. Set PYRITE_REF to select a ref." >&2
+        echo "No release tag (vX.Y.Z) found. Set PYRITE_REF to select a ref." >&2
         exit 1
     fi
 fi
@@ -33,5 +34,11 @@ else
     exit 0
 fi
 
+if git merge-base --is-ancestor "$target" HEAD && [ "$target" != "$(git rev-parse HEAD)" ]; then
+    echo "The checkout below would move this server back to an older release." >&2
+    if git merge-base --is-ancestor HEAD refs/remotes/origin/dev 2>/dev/null; then
+        printf 'To keep following dev, run this on every update: PYRITE_REF=dev bash %q\n' "$updater" >&2
+    fi
+fi
 printf 'To switch deliberately after review, run cd ~/pyrite && git checkout --detach --no-overwrite-ignore %s\n' "$target" >&2
 exit 1

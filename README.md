@@ -314,7 +314,7 @@ git clone https://github.com/pyrite-wiki/pyrite.git && cd pyrite
 bash deploy/selfhost/setup.sh kb.example.com
 ```
 
-Setup and updates use the newest `v*` tag unless you set `PYRITE_REF`. Updates stop if the checkout has local changes or switching would leave commits behind.
+Setup and updates use the newest `vX.Y.Z` release tag by default. `PYRITE_REF` applies to one invocation. If your server follows `dev`, run `PYRITE_REF=dev bash ~/pyrite/deploy/selfhost/update.sh` on every update. Updates stop if the checkout has local changes or switching would leave commits behind.
 
 This installs Docker, starts Pyrite + Caddy (auto TLS), and seeds Pyrite's own KB so you have content to explore immediately. Then create your admin user:
 

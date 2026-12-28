@@ -9,10 +9,10 @@ repo=https://github.com/pyrite-wiki/pyrite.git
 ref=${PYRITE_REF:-}
 if [ -z "$ref" ]; then
     tags=$(git ls-remote --tags --refs --sort=-v:refname "$repo" 'v*')
-    read -r _ tag <<< "$tags"
-    ref=${tag#refs/tags/}
+    tag=$(grep -Em1 '[[:space:]]refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" || true)
+    ref=${tag##*/}
     if [ -z "$ref" ]; then
-        echo "No release tag (v*) found. Set PYRITE_REF to select a ref." >&2
+        echo "No release tag (vX.Y.Z) found. Set PYRITE_REF to select a ref." >&2
         exit 1
     fi
 fi

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Bootstrap a fresh Ubuntu 24.04 VPS for self-hosted Pyrite
 # Run as root: curl -sL <raw-url> | bash
-# Deploy the newest v* tag unless PYRITE_REF names a different ref.
+# Deploy the newest vX.Y.Z tag unless PYRITE_REF names a different ref.
 set -e
 
 DOMAIN="${1:-}"
@@ -23,9 +23,9 @@ su - deploy -c '
   set -e
   git clone --no-checkout https://github.com/pyrite-wiki/pyrite.git ~/pyrite
   cd ~/pyrite
-  ref=${1:-$(git tag --list "v*" --sort=-v:refname | head -n1)}
+  ref=${1:-$(git tag --list "v*" --sort=-v:refname | grep -E "^v[0-9]+\.[0-9]+\.[0-9]+$" | head -n1)}
   if [ -z "$ref" ]; then
-    echo "No release tag (v*) found. Set PYRITE_REF to select a ref." >&2
+    echo "No release tag (vX.Y.Z) found. Set PYRITE_REF to select a ref." >&2
     exit 1
   fi
   if ! target=$(git rev-parse -q --verify --end-of-options "$ref^{commit}" ||

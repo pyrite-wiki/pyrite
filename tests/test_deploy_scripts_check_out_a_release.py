@@ -1,6 +1,7 @@
 """Run the deployment scripts against local Git repos, without host or service access."""
 
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -23,7 +24,7 @@ def git(repo, *args):
 
 @pytest.fixture
 def releases():
-    return ("v1.9", "pin$HOME", "v1.10")
+    return ("v1.9.0", "pin$HOME", "v1.10.0", "v1.10.0rc1", "v1.10.0-rc2", "v2.0")
 
 
 @pytest.fixture
@@ -31,7 +32,7 @@ def host(tmp_path, monkeypatch, releases):
     # Only these tools are on PATH. Never run a real installer or switch users.
     tools = tmp_path / "bin"
     tools.mkdir()
-    for name in ("git", "bash", "dirname", "head"):
+    for name in ("git", "bash", "dirname", "grep", "head"):
         (tools / name).symlink_to(shutil.which(name))
     for name in ("useradd", "curl", "timeout", "sh", "id"):
         (tools / name).symlink_to("/usr/bin/true")
@@ -77,7 +78,7 @@ def host(tmp_path, monkeypatch, releases):
             "-m",
             version,
         )
-        if version == "v1.9":
+        if version == "v1.9.0":
             git(src, "branch", "main")
         if version in releases:
             git(src, "tag", version)
@@ -103,7 +104,7 @@ def test_setup_selects_and_prints_the_release(host, site, ref, monkeypatch):
     monkeypatch.setenv("PYRITE_REF", ref)
     result = run_script(host, site, "setup", "kb.example.com")
     assert result.returncode == 0, result.stderr
-    target = ref or "v1.10"
+    target = ref or "v1.10.0"
     if site == "journalists":
         line = next(line for line in result.stdout.splitlines() if "git clone" in line)
         # Run the printed instruction, including the shell quoting of pin$HOME.
@@ -132,23 +133,23 @@ def test_setup_stops_when_the_clone_already_exists(host, site):
 
 
 @pytest.mark.parametrize("site", SITES)
-@pytest.mark.parametrize("ref", ["", "pin$HOME"])
+@pytest.mark.parametrize("ref", ["", "pin$HOME", "dev"])
 def test_update_from_detached_release(host, site, ref, monkeypatch):
     git(host, "clone", "--no-hardlinks", "--no-tags", "pyrite.git", "pyrite")
-    git(host / "pyrite", "checkout", "--detach", "HEAD~3")
+    git(host / "pyrite", "checkout", "--detach", git(host / "source", "rev-parse", "v1.9.0"))
     git(host, "clone", "--no-hardlinks", "pyrite-kb-demo.git", "pyrite-kb-demo")
     monkeypatch.setenv("PYRITE_REF", ref)
     result = run_script(host, site, "update")
     assert result.returncode == 0, result.stderr
     clone = host / "pyrite"
-    target = ref or "v1.10"
+    target = ref or "v1.10.0"
     assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", target)
     assert target in result.stdout and git(clone, "rev-parse", "--short", "HEAD") in result.stdout
     assert f"deploy/{site}/docker-compose.yml up -d --build" in (host / "docker.log").read_text()
 
 
 def test_journalists_update_keeps_local_kbs(host):
-    git(host, "clone", "--no-hardlinks", "--branch", "v1.9", "pyrite.git", "pyrite")
+    git(host, "clone", "--no-hardlinks", "--branch", "v1.9.0", "pyrite.git", "pyrite")
     clone = host / "pyrite"
     note = clone / "deploy/journalists/kbs/news/story.md"
     note.parent.mkdir(parents=True)
@@ -157,7 +158,7 @@ def test_journalists_update_keeps_local_kbs(host):
     result = run_script(host, "journalists", "update")
 
     assert result.returncode == 0, result.stderr
-    assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", "v1.10")
+    assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", "v1.10.0")
     assert note.read_text() == "local story"
     assert (
         "deploy/journalists/docker-compose.yml up -d --build" in (host / "docker.log").read_text()
@@ -170,7 +171,7 @@ def test_update_refuses_before_deploying(host, site, reason):
     git(host, "clone", "--no-hardlinks", "pyrite.git", "pyrite")
     clone = host / "pyrite"
     if reason != "ahead":
-        git(clone, "checkout", "--detach", "v1.9")
+        git(clone, "checkout", "--detach", "v1.9.0")
         (clone / ("version" if reason == "tracked" else "local")).write_text("keep")
     before = git(clone, "rev-parse", "HEAD")
     result = run_script(host, site, "update")
@@ -179,15 +180,21 @@ def test_update_refuses_before_deploying(host, site, reason):
     assert not (host / "docker.log").exists()
     if reason == "ahead":
         assert "dev" in result.stderr and "ancestor" in result.stderr
+        assert "back to an older release" in result.stderr
+        prefix = "PYRITE_REF=dev bash "
+        assert prefix in result.stderr
+        argument = result.stderr.split(prefix, 1)[1].splitlines()[0]
+        assert shlex.split(argument) == [str(DEPLOY / site / "update.sh")]
     else:
         assert (clone / ("version" if reason == "tracked" else "local")).read_text() == "keep"
-        assert "v1.9" in result.stderr and "local changes" in result.stderr
+        assert "v1.9.0" in result.stderr and "local changes" in result.stderr
+        assert "PYRITE_REF=dev" not in result.stderr
     assert "git checkout" in result.stderr
 
 
 @pytest.mark.parametrize("site", SITES)
 @pytest.mark.parametrize("action", ["setup", "update"])
-@pytest.mark.parametrize("releases", [()])
+@pytest.mark.parametrize("releases", [(), ("v2.0.0rc1", "v2.0.0-rc2", "v1.2", "v1.2.3.4")])
 def test_no_release_refuses_without_deploying(host, site, action):
     if action == "update":
         git(host, "clone", "--no-hardlinks", "pyrite.git", "pyrite")
@@ -213,15 +220,15 @@ def test_update_from_an_old_branch_leaves_the_branch_alone(host):
     clone = host / "pyrite"
     result = run_script(host, "selfhost", "update")
     assert result.returncode == 0, result.stderr
-    assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", "v1.10")
-    assert git(clone, "rev-parse", "main") == git(clone, "rev-parse", "v1.9")
+    assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", "v1.10.0")
+    assert git(clone, "rev-parse", "main") == git(clone, "rev-parse", "v1.9.0")
 
 
 def test_demo_positional_tag_takes_precedence(host, monkeypatch):
-    git(host, "clone", "--no-hardlinks", "--branch", "v1.9", "pyrite.git", "pyrite")
+    git(host, "clone", "--no-hardlinks", "--branch", "v1.9.0", "pyrite.git", "pyrite")
     git(host, "clone", "--no-hardlinks", "pyrite-kb-demo.git", "pyrite-kb-demo")
-    monkeypatch.setenv("PYRITE_REF", "v1.10")
-    result = run_script(host, "demo", "update", "v1.9")
+    monkeypatch.setenv("PYRITE_REF", "v1.10.0")
+    result = run_script(host, "demo", "update", "v1.9.0")
     assert result.returncode == 0, result.stderr
-    assert (host / "pyrite" / "version").read_text() == "v1.9"
+    assert (host / "pyrite" / "version").read_text() == "v1.9.0"
     assert git(host / "pyrite", "rev-parse", "--short", "HEAD") in result.stdout
