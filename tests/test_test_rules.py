@@ -334,6 +334,40 @@ def test_pytest_config_bounds_every_test_and_dumps_stacks():
     assert 0 < opts["faulthandler_timeout"] < opts["timeout"]
 
 
+def test_pytest_config_rejects_empty_parameter_sets_and_unexpected_passes(pytestconfig):
+    assert pytestconfig.getini("empty_parameter_set_mark") == "fail_at_collect"
+    assert pytestconfig.getini("xfail_strict") is True
+
+
+def test_empty_parameter_set_fails_collection(tmp_path):
+    (tmp_path / "test_walk.py").write_text(
+        "import pytest\n\n"
+        "@pytest.mark.parametrize('item', [])\n"
+        "def test_walk(item):\n"
+        "    assert item\n"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(ROOT / "pyproject.toml"),
+            "-p",
+            "no:cacheprovider",
+            "--collect-only",
+            "test_walk.py",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode == pytest.ExitCode.INTERRUPTED, out
+    assert "Empty parameter set in 'test_walk'" in out, out
+
+
 def test_ci_jobs_have_a_job_timeout():
     import yaml
 
