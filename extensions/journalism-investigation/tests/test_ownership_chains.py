@@ -1,6 +1,9 @@
 """Tests for beneficial ownership chain traversal."""
 
+import json
+
 import pytest
+from pyrite_journalism_investigation.cli import investigation_app
 from pyrite_journalism_investigation.ownership import (
     aggregate_ownership,
     trace_ownership_chain,
@@ -8,6 +11,7 @@ from pyrite_journalism_investigation.ownership import (
 
 from pyrite.config import KBConfig, PyriteConfig, Settings
 from pyrite.storage.database import PyriteDB
+from tests._world import build_world
 
 KB_NAME = "test-ownership"
 
@@ -320,3 +324,65 @@ class TestAggregateOwnership:
 
         assert len(result["beneficial_owners"]) == 2
         assert result["total_identified_ownership"] == pytest.approx(81.0)
+
+
+_TEXT_FORM = pytest.mark.control(reason="a percentage stored as text was already read")
+
+
+class TestPercentageForms:
+    """A stored percentage may be text, a number or empty (#2493)."""
+
+    @pytest.mark.parametrize(
+        ("stored", "expected"),
+        [
+            pytest.param(None, 0.0, id="null"),
+            pytest.param(51, 51.0, id="int"),
+            pytest.param(50.5, 50.5, id="float"),
+            pytest.param("", 0.0, id="empty-text", marks=_TEXT_FORM),
+            pytest.param("51", 51.0, id="text", marks=_TEXT_FORM),
+            pytest.param("51%", 51.0, id="text-with-sign", marks=_TEXT_FORM),
+        ],
+    )
+    def test_each_form_is_read(self, db, stored, expected):
+        db.upsert_entry(
+            {
+                "id": "own-a-b",
+                "kb_name": KB_NAME,
+                "title": "own-a-b",
+                "entry_type": "ownership",
+                "metadata": {
+                    "owner": "[[person-a]]",
+                    "asset": "[[company-b]]",
+                    "percentage": stored,
+                },
+            }
+        )
+
+        result = trace_ownership_chain(db, KB_NAME, "company-b")
+
+        (chain,) = result["chains"]
+        assert chain["path"][0]["id"] == "person-a"
+        assert chain["path"][0]["percentage"] == expected
+        assert chain["effective_percentage"] == pytest.approx(expected)
+
+    def test_cli_traces_past_a_file_with_a_blank_percentage(self, tmp_path):
+        kb = KBConfig(name="inv", path=tmp_path / "inv", kb_type="journalism-investigation")
+        world = build_world(tmp_path / "world", kbs=[kb], rest=False)
+        try:
+            for owner, percentage in (("a", ""), ("b", "40")):
+                world.add_entry(
+                    "inv",
+                    f"---\nid: own-{owner}\ntitle: {owner} owns c\ntype: ownership\n"
+                    f'owner: "[[{owner}]]"\nasset: "[[c]]"\npercentage: {percentage}\n---\n',
+                )
+
+            result = world.cli("ownership", "c", "-k", "inv", "--json", app=investigation_app)
+        finally:
+            world.close()
+
+        assert result.exit_code == 0, result.output
+        chains = json.loads(result.stdout)["chains"]
+        assert {c["path"][0]["id"]: c["effective_percentage"] for c in chains} == {
+            "a": 0.0,
+            "b": pytest.approx(40.0),
+        }

@@ -16,9 +16,8 @@ def _find_owners(all_ownership: list[dict[str, Any]], asset_id: str) -> list[dic
         meta = parse_meta(entry)
         asset_ref = meta.get("asset", "")
         if strip_wikilink(asset_ref) == asset_id:
-            pct_str = meta.get("percentage", "0")
-            # Handle "51%" or "51" formats
-            pct_str = pct_str.rstrip("%")
+            # Handle "51%", "51", a number, or an empty value (None or "")
+            pct_str = str(meta.get("percentage") or "0").rstrip("%")
             try:
                 pct = float(pct_str)
             except (ValueError, TypeError):
