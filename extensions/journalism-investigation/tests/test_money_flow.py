@@ -119,11 +119,8 @@ class TestDirectionFilter:
 
         result = trace_money_flow(db, "test", "entity-a", direction="outbound")
 
-        # Should only have outbound flows (A->B), not inbound (C->A)
-        for flow in result["flows"]:
-            first_txn = flow["path"][0]
-            # The first transaction's sender should be entity-a or downstream
-            assert first_txn["id"] == "txn-1"
+        assert len(result["flows"]) == 1
+        assert [txn["id"] for txn in result["flows"][0]["path"]] == ["txn-1"]
 
     def test_inbound_only(self, db):
         _create_entity(db, "entity-a", "Entity A")
@@ -134,10 +131,8 @@ class TestDirectionFilter:
 
         result = trace_money_flow(db, "test", "entity-a", direction="inbound")
 
-        # Should only have inbound flows (C->A), not outbound (A->B)
-        for flow in result["flows"]:
-            first_txn = flow["path"][0]
-            assert first_txn["id"] == "txn-2"
+        assert len(result["flows"]) == 1
+        assert [txn["id"] for txn in result["flows"][0]["path"]] == ["txn-2"]
 
     def test_both_direction(self, db):
         _create_entity(db, "entity-a", "Entity A")
