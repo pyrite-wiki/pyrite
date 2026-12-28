@@ -49,6 +49,19 @@ def normalise_tool_name(name: str) -> str:
     return name.strip().casefold()
 
 
+def _merge_type_meta(previous: Any, value: Any) -> Any:
+    """Return one non-empty metadata contribution, or None for a shape conflict.
+
+    Copy lists so a caller can edit the result without changing the plugin.
+    The registry updates its own maps in place.
+    """
+    if previous is not None and type(previous) is not type(value):
+        return None
+    if isinstance(value, list):
+        return list(value)
+    return value
+
+
 # Probe arguments used only to check that a callable's signature *binds* the
 # plugin contract's arity (inspect.signature(...).bind never calls the
 # callable). Validators bind (entry_type, fields, ctx); hooks bind
@@ -832,45 +845,36 @@ class PluginRegistry:
         self.discover()
         metadata: dict[str, dict] = {}
         for plugin in self._plugins.values():
-            if hasattr(plugin, "get_type_metadata"):
-                try:
-                    plugin_meta = plugin.get_type_metadata()
-                    if plugin_meta:
-                        for type_name, meta in plugin_meta.items():
-                            merged = metadata.setdefault(type_name, {})
-                            # Generic: a key a plugin supplies is never dropped
-                            # (the old merge named three keys and silently lost
-                            # protocols, guidelines, goals, evaluation_rubric
-                            # and, from #697, field_aliases). Maps merge per
-                            # key; any other non-empty value replaces.
-                            for key, value in meta.items():
-                                if not value:
-                                    continue
-                                if key in merged and type(merged[key]) is not type(value):
-                                    # Two plugins disagree on the shape of a
-                                    # key (a map vs a string): keep the first,
-                                    # say so, never drop the rest of the
-                                    # second plugin's metadata.
-                                    logger.warning(
-                                        "Plugin %s type metadata '%s.%s' is a %s but another "
-                                        "plugin gave a %s; keeping the first",
-                                        plugin.name,
-                                        type_name,
-                                        key,
-                                        type(value).__name__,
-                                        type(merged[key]).__name__,
-                                    )
-                                    continue
-                                if isinstance(value, dict):
-                                    merged.setdefault(key, {}).update(value)
-                                elif isinstance(value, list):
-                                    # A copy: the caller may mutate the result,
-                                    # and the plugin's own list must not change.
-                                    merged[key] = list(value)
-                                else:
-                                    merged[key] = value
-                except Exception as e:
-                    logger.warning("Plugin %s get_type_metadata failed: %s", plugin.name, e)
+            if not hasattr(plugin, "get_type_metadata"):
+                continue
+            try:
+                plugin_meta = plugin.get_type_metadata()
+                if not plugin_meta:
+                    continue
+                for type_name, meta in plugin_meta.items():
+                    merged = metadata.setdefault(type_name, {})
+                    # Keep every key a plugin supplies, including field_aliases (#697).
+                    for key, value in meta.items():
+                        if not value:
+                            continue
+                        previous = merged.get(key)
+                        result = _merge_type_meta(previous, value)
+                        if result is None:
+                            logger.warning(
+                                "Plugin %s type metadata '%s.%s' is a %s but another "
+                                "plugin gave a %s; keeping the first",
+                                plugin.name,
+                                type_name,
+                                key,
+                                type(value).__name__,
+                                type(previous).__name__,
+                            )
+                        elif isinstance(result, dict):
+                            merged.setdefault(key, {}).update(result)
+                        else:
+                            merged[key] = result
+            except Exception as e:
+                logger.warning("Plugin %s get_type_metadata failed: %s", plugin.name, e)
         return metadata
 
     def get_all_collection_types(self) -> dict[str, dict]:
