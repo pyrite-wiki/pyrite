@@ -247,6 +247,11 @@ the migrated CLI surfaces are covered by
 [test_cli_surfaces_through_services.py](tests/test_cli_surfaces_through_services.py).
 For public error text, follow the [API standard](kb/standards/api-design.md#error-handling),
 enforced by [test_public_message_logged_once.py](tests/test_public_message_logged_once.py).
+Text from a caught exception reaches a caller only through `outside_text` or
+`public_text` (`pyrite/exceptions.py`), or as a typed `PyriteError`. A helper
+that builds a message from `str(exc)` itself is refused by the pins guard
+[test_response_text_is_pyrites.py](tests/test_response_text_is_pyrites.py)
+(ADR-0052). Run `scripts/test-affected --run --pins` before pushing a storage change.
 
 | Command | Module | Purpose |
 |---------|--------|---------|
@@ -763,6 +768,10 @@ Use [`build_world`](tests/_world.py) (or its fixture wrappers `make_client`, `re
   `fix:` commit passes because pull requests are squashed when merged to `dev`.
 - Use pytest fixtures for common setup (`tmp_kb`, isolated plugin registry);
   close any `PyriteDB` you open
+- Do not add `@pytest.mark.core` to a new test. Core is a closed, named smoke
+  set (`TestThisRepository.CORE` in `tests/test_test_affected.py`). The PR gate
+  does not check it, but the merge queue's full suite does, so a green PR that adds
+  the marker is removed from the queue.
 - Use `in` not `len` for registry assertions (see [testing standards](kb/standards/testing-standards.md))
 - Assert the exact shape a read returns. A test that accepts either of two shapes
   (`a or b`) passes when the code drifts to the other one.
@@ -813,6 +822,11 @@ along with the edit each kind allows (#2120, #2113). Root `conftest.py` applies
 `pins` plus the 3 `test` shards cover the full collection once. Adding a pin:
 add its path (or node-id pattern for a mixed file) to the right `PinKind` in
 `tests/pins_surface.py`.
+
+Replacing a check in a protected file with a stricter one is not weakening it.
+For example, a check that ran once can move into a fixture that runs after every
+test. Say in the PR body which protected test changed and where each removed
+assertion now lives, so the reviewer does not have to work it out.
 
 ### Regenerating goldens
 
