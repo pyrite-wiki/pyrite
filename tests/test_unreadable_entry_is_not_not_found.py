@@ -63,6 +63,8 @@ MISMATCHED_ID_TEXT = (
 
 BAD_COLLECTION_YAML = "title: [unclosed\ndescription: broken\n"
 
+BAD_ALIAS_TEXT = "---\nid: alias-one\ntitle: *missing\ntype: note\n---\nbody\n"
+
 
 @pytest.fixture
 def make_world(tmp_path: Path):
@@ -196,7 +198,7 @@ def test_bad_yaml_answers_entry_unreadable_across_cli_commands(make_world, cli_a
     assert exit_code == 1, data
     assert data["error_code"] == "ENTRY_UNREADABLE", data
     assert "notes/bad-one.md" in data["error"], data
-    assert "line 4, column 27" in data["error"], data
+    assert "line 5, column 27" in data["error"], data
     assert "Skipping unreadable file during id lookup" not in stderr
     assert not any(
         "Skipping unreadable file during id lookup" in r.message for r in caplog.records
@@ -205,8 +207,46 @@ def test_bad_yaml_answers_entry_unreadable_across_cli_commands(make_world, cli_a
     assert "candidates" in data, data
     assert data["candidates"][0]["path"] == "notes/bad-one.md"
     assert data["candidates"][0]["reason"] == "malformed_frontmatter"
-    assert data["candidates"][0]["line"] == 4
+    assert data["candidates"][0]["line"] == 5
     assert data["candidates"][0]["column"] == 27
+
+
+def test_bad_yaml_line_counts_bom_and_blank_lines_before_frontmatter(make_world):
+    text = ("\ufeff\n\n" + BAD_ONE_TEXT).encode()
+    world = make_world({"t": {"notes/bad-one.md": text}})
+    exit_code, data, _ = _cli_json(world, "get", "bad-one", "-k", "t")
+    assert exit_code == 1, data
+    assert data["candidates"][0]["line"] == 7, data
+    assert data["candidates"][0]["column"] == 27, data
+
+
+def test_bad_yaml_line_agrees_between_candidate_and_error(make_world):
+    world = make_world({"t": {"notes/bad-one.md": BAD_ONE_TEXT}})
+    _, get_data, _ = _cli_json(world, "get", "bad-one", "-k", "t")
+    candidate = get_data["candidates"][0]
+    assert candidate["line"] == 5, get_data
+    expected = f"line {candidate['line']}, column {candidate['column']}"
+    assert expected in get_data["error"]
+    # One position only: the parser's block-relative line 4 must not
+    # ride along next to the file-coordinate line 5.
+    assert "line 4" not in get_data["error"], get_data
+    assert "(line: " not in get_data["error"], get_data
+    assert get_data["error"].count("column 27") == 1, get_data
+
+
+def test_bad_yaml_without_position_keeps_no_parser_relative_line(make_world):
+    world = make_world({"t": {"notes/alias-one.md": BAD_ALIAS_TEXT}})
+    exit_code, data, _ = _cli_json(world, "get", "alias-one", "-k", "t")
+    assert exit_code == 1, data
+    assert data["error_code"] == "ENTRY_UNREADABLE", data
+    assert "notes/alias-one.md" in data["error"], data
+    assert "undefined alias" in data["error"], data
+    assert "line" not in data["candidates"][0], data
+    # The parser stops at block-relative line 2, column 8 (file line 3);
+    # with no file coordinate stated, neither form of its position may ride along.
+    assert "line 2" not in data["error"], data
+    assert "column 8" not in data["error"], data
+    assert "(line: " not in data["error"], data
 
 
 def test_bad_yaml_answers_entry_unreadable_on_pyrite_read(make_world):
@@ -217,7 +257,7 @@ def test_bad_yaml_answers_entry_unreadable_on_pyrite_read(make_world):
         assert exit_code == 1, (args, data)
         assert data["error_code"] == "ENTRY_UNREADABLE", (args, data)
         assert "notes/bad-one.md" in data["error"], (args, data)
-        assert "line 4, column 27" in data["error"], (args, data)
+        assert "line 5, column 27" in data["error"], (args, data)
 
 
 @pytest.mark.parametrize(
@@ -238,7 +278,7 @@ def test_bad_yaml_rest_422_withholds_parser_text_and_abs_path(make_world, method
     assert status == 422, (status, detail)
     assert code == "ENTRY_UNREADABLE", detail
     assert "notes/bad-one.md" in message, message
-    assert "line 4, column 27" in message, message
+    assert "line 5, column 27" in message, message
     # ADR-0052 N3: no parser text and no absolute path over REST.
     assert "mapping values are not allowed" not in message, message
     assert OUTSIDE_TEXT_WITHHELD in message, message
@@ -271,7 +311,7 @@ def test_bad_yaml_mcp_answers_entry_unreadable(make_world, tool, args):
 
     assert res.get("error_code") == "ENTRY_UNREADABLE", res
     assert "notes/bad-one.md" in res["error"], res
-    assert "line 4, column 27" in res["error"], res
+    assert "line 5, column 27" in res["error"], res
     assert str(world.kb_path("t")) not in res["error"], res
 
 
