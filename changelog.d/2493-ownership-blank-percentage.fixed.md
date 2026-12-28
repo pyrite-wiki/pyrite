@@ -1,0 +1,1 @@
+- **`pyrite investigation ownership` no longer stops on a blank `percentage:` (#2493).** An `ownership` entry in the traced chain with an empty `percentage:` ended the command in a traceback, and the MCP tool `investigation_ownership_chain` answered `INTERNAL`. The link is now read as 0%, the same as an entry with no `percentage` key.
