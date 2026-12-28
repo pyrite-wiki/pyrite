@@ -150,11 +150,20 @@ class TestCrossKBSearch:
 
     def test_results_include_snippet(self, multi_kb_db):
         result = cross_kb_search(multi_kb_db, "ACME")
-        for group in result["groups"]:
-            for r in group["results"]:
-                # snippet may or may not be present depending on FTS match
-                assert "id" in r
-                assert "title" in r
+        rows = {
+            (group["kb_name"], row["id"]): row
+            for group in result["groups"]
+            for row in group["results"]
+        }
+        assert {key: row["title"] for key, row in rows.items()} == {
+            ("investigation-a", "acme-corp"): "ACME Corporation",
+            ("investigation-a", "event-wire"): "Suspicious wire transfer from ACME",
+            ("investigation-a", "john-smith"): "John Smith",
+            ("known-entities", "known-john-smith"): "John Smith",
+        }
+        # Both people mention ACME in the body, so the snippet includes the match.
+        assert "ACME" in rows["investigation-a", "john-smith"]["snippet"]
+        assert "ACME" in rows["known-entities", "known-john-smith"]["snippet"]
 
 
 class TestCorrelateResults:

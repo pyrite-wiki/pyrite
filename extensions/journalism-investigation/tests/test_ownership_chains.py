@@ -232,9 +232,8 @@ class TestMaxDepthLimit:
 
         result = trace_ownership_chain(db, KB_NAME, "ent-0", max_depth=3)
 
-        # Should not traverse beyond depth 3
-        for chain in result["chains"]:
-            assert len(chain["path"]) <= 3
+        assert len(result["chains"]) == 1
+        assert [node["id"] for node in result["chains"][0]["path"]] == ["ent-1", "ent-2", "ent-3"]
 
     def test_default_depth_is_five(self, db):
         # Create chain of length 7: e0 <- e1 <- ... <- e7
@@ -245,8 +244,14 @@ class TestMaxDepthLimit:
 
         result = trace_ownership_chain(db, KB_NAME, "ent-0")
 
-        for chain in result["chains"]:
-            assert len(chain["path"]) <= 5
+        assert len(result["chains"]) == 1
+        assert [node["id"] for node in result["chains"][0]["path"]] == [
+            "ent-1",
+            "ent-2",
+            "ent-3",
+            "ent-4",
+            "ent-5",
+        ]
 
 
 class TestNoOwnership:

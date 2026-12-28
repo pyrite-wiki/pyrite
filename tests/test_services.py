@@ -55,6 +55,34 @@ def test_db(test_config):
     db.close()
 
 
+@pytest.fixture
+def search_db(test_db, test_config):
+    """One match in each KB and a non-match to distinguish search from listing."""
+    for kb in test_config.knowledge_bases:
+        test_db.register_kb(kb.name, kb.kb_type, str(kb.path))
+    for kb_name, entry_id, title in [
+        ("test-research", "atlas-note", "Atlas notes"),
+        ("test-timeline", "atlas-event", "Atlas meeting"),
+        ("test-research", "unrelated", "Other topic"),
+    ]:
+        test_db.upsert_entry(
+            {
+                "id": entry_id,
+                "kb_name": kb_name,
+                "entry_type": "note",
+                "title": title,
+                "body": "",
+                "tags": [],
+            }
+        )
+    return test_db
+
+
+def _assert_atlas_hits(results):
+    assert isinstance(results, list)
+    assert sorted(row["id"] for row in results) == ["atlas-event", "atlas-note"]
+
+
 class TestSearchService:
     """Tests for SearchService."""
 
@@ -159,12 +187,11 @@ class TestSearchService:
         """
         assert SearchService._relax_to_or(input_query) == expected
 
-    def test_search_normalizes_all_kbs(self, test_db, test_config):
+    def test_search_normalizes_all_kbs(self, search_db):
         """'All KBs' is normalized to None."""
-        service = SearchService(test_db)
-        # This should not raise - it normalizes the kb_name
-        results = service.search("test", kb_name="All KBs")
-        assert isinstance(results, list)
+        service = SearchService(search_db)
+        results = service.search("atlas", kb_name="All KBs")
+        _assert_atlas_hits(results)
 
     @pytest.mark.parametrize(
         "query",
@@ -310,17 +337,17 @@ class TestSearchService:
         assert SearchMode("semantic") == SearchMode.SEMANTIC
         assert SearchMode("hybrid") == SearchMode.HYBRID
 
-    def test_search_with_mode_keyword(self, test_db, test_config):
+    def test_search_with_mode_keyword(self, search_db):
         """Search with keyword mode works (default path)."""
-        service = SearchService(test_db)
-        results = service.search("test", mode=SearchMode.KEYWORD)
-        assert isinstance(results, list)
+        service = SearchService(search_db)
+        results = service.search("atlas", mode=SearchMode.KEYWORD)
+        _assert_atlas_hits(results)
 
-    def test_search_with_mode_string(self, test_db, test_config):
+    def test_search_with_mode_string(self, search_db):
         """Search accepts mode as string."""
-        service = SearchService(test_db)
-        results = service.search("test", mode="keyword")
-        assert isinstance(results, list)
+        service = SearchService(search_db)
+        results = service.search("atlas", mode="keyword")
+        _assert_atlas_hits(results)
 
     def test_search_status_filter_keyword(self, test_db, test_config):
         """SearchService.search(status=...) scopes keyword results by status.
@@ -415,19 +442,24 @@ class TestSearchService:
         results = service.search("alpha specific", mode="keyword")
         assert [r["id"] for r in results] == ["alpha-doc"]
 
-    def test_search_hybrid_fallback_no_embeddings(self, test_db, test_config):
+    def test_search_hybrid_fallback_no_embeddings(self, search_db):
         """Hybrid search falls back to keyword when no embeddings exist."""
-        service = SearchService(test_db)
-        # Hybrid should not raise, just fall back to keyword
-        results = service.search("test", mode=SearchMode.HYBRID)
-        assert isinstance(results, list)
+        service = SearchService(search_db)
+        trace = {}
+        results = service.search("atlas", mode=SearchMode.HYBRID, trace=trace)
+        _assert_atlas_hits(results)
+        assert trace["actual_mode"] == "keyword"
 
-    def test_search_semantic_no_deps(self, test_db, test_config):
-        """Semantic search returns empty when embeddings unavailable."""
-        service = SearchService(test_db)
-        # Without embeddings, semantic returns empty
-        results = service.search("test", mode=SearchMode.SEMANTIC)
-        assert isinstance(results, list)
+    def test_search_semantic_no_deps(self, search_db):
+        """Pure semantic search reports the skipped leg instead of falling back."""
+        service = SearchService(search_db)
+        _assert_atlas_hits(service.search("atlas", mode=SearchMode.KEYWORD))
+
+        trace = {}
+        results = service.search("atlas", mode=SearchMode.SEMANTIC, trace=trace)
+        assert results == []
+        assert trace["actual_mode"] == "none"
+        assert trace["reason"]
 
     def test_search_invalid_mode_is_refused(self, test_db, test_config):
         """An invalid mode string is refused, not silently run as keyword (#917)."""
@@ -530,10 +562,10 @@ class TestKBService:
 
         kbs = service.list_kbs()
 
-        for kb in kbs:
-            assert "entries" in kb
-            assert "indexed" in kb
-            assert "type" in kb
+        assert {kb["name"]: (kb["entries"], kb["indexed"], kb["type"]) for kb in kbs} == {
+            "test-research": (0, False, KBType.RESEARCH),
+            "test-timeline": (0, False, KBType.EVENTS),
+        }
 
     def test_list_kbs_includes_db_only_kb_when_no_registry(self, test_db, test_config, temp_dir):
         """A KB registered only via `pyrite kb add` (DB-only, not in
@@ -786,14 +818,14 @@ class TestQueryExpansionService:
         terms = QueryExpansionService._parse_terms("short\n" + "x" * 100)
         assert terms == ["short"]
 
-    def test_search_with_expand_stub_works(self, test_db, test_config):
+    def test_search_with_expand_stub_works(self, search_db, test_config):
         """SearchService with expand=True + stub provider works (no-op expansion)."""
-        service = SearchService(test_db, settings=test_config.settings)
-        results = service.search("test", expand=True)
-        assert isinstance(results, list)
+        service = SearchService(search_db, settings=test_config.settings)
+        results = service.search("atlas", expand=True)
+        _assert_atlas_hits(results)
 
-    def test_search_expand_without_settings(self, test_db):
+    def test_search_expand_without_settings(self, search_db):
         """SearchService with expand=True but no settings returns normal results."""
-        service = SearchService(test_db)
-        results = service.search("test", expand=True)
-        assert isinstance(results, list)
+        service = SearchService(search_db)
+        results = service.search("atlas", expand=True)
+        _assert_atlas_hits(results)

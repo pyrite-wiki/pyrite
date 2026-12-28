@@ -266,8 +266,8 @@ class TestListUsers:
         auth, db = setup
         seed_user(db, "alice", "secret12345", display_name="Alice")
         users = auth.list_users()
-        for u in users:
-            assert "password_hash" not in u
+        assert [u["username"] for u in users] == ["alice"]
+        assert "password_hash" not in users[0]
 
     def test_list_users_includes_expected_fields(self, setup):
         """list_users returns expected field set."""

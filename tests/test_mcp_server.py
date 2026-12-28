@@ -225,16 +225,16 @@ class TestPyriteMCPServer:
         search_result = mcp_admin_server["server"]._dispatch_tool(
             "kb_search", {"query": "Stephen Miller", "kb_name": "test-research"}
         )
+        assert search_result["count"] == 1
+        assert [row["id"] for row in search_result["results"]] == ["miller-stephen"]
+        entry_id = search_result["results"][0]["id"]
 
-        if search_result["count"] > 0:
-            entry_id = search_result["results"][0]["id"]
+        result = mcp_admin_server["server"]._dispatch_tool(
+            "kb_get", {"entry_id": entry_id, "kb_name": "test-research"}
+        )
 
-            result = mcp_admin_server["server"]._dispatch_tool(
-                "kb_get", {"entry_id": entry_id, "kb_name": "test-research"}
-            )
-
-            assert "entry" in result
-            assert result["entry"]["title"] == "Stephen Miller"
+        assert result["entry"]["id"] == entry_id
+        assert result["entry"]["title"] == "Stephen Miller"
 
     def test_kb_get_not_found(self, mcp_admin_server):
         """Test getting non-existent entry."""
