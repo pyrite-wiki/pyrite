@@ -197,6 +197,14 @@ class TestFindersNarrowToKbNames:
     (the tests above cover that case).
     """
 
+    def test_scope_is_applied_before_pagination(self, db):
+        # The earliest overdue entry belongs to kb-b. It must not take the
+        # only place on kb-a's first page or count towards its offset.
+        page = {"as_of": "2026-04-01", "kb_names": {"kb-a"}, "limit": 1}
+        assert [row["id"] for row in db.find_overdue(**page)] == ["task-1"]
+        assert db.find_overdue(**page, offset=1) == []
+        assert db.find_overdue(**page, kb_name="kb-b") == []
+
     @pytest.mark.parametrize(
         ("finder", "args"),
         [
