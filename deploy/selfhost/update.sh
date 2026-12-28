@@ -1,9 +1,9 @@
 #!/bin/bash
-# Pull latest code and redeploy
+# Deploy the newest v* tag, or set PYRITE_REF to choose a ref.
 # Run as the deploy user: bash ~/pyrite/deploy/selfhost/update.sh
 set -e
 
+bash "$(dirname "$0")/../checkout-release.sh"
 cd ~/pyrite
-git pull
 docker compose -f deploy/selfhost/docker-compose.yml up -d --build
 echo "Updated and restarted."

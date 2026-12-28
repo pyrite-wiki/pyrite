@@ -5,6 +5,18 @@ set -e
 
 echo "=== Setting up journalists.pyrite.wiki ==="
 
+repo=https://github.com/pyrite-wiki/pyrite.git
+ref=${PYRITE_REF:-}
+if [ -z "$ref" ]; then
+    tags=$(git ls-remote --tags --refs --sort=-v:refname "$repo" 'v*')
+    read -r _ tag <<< "$tags"
+    ref=${tag#refs/tags/}
+    if [ -z "$ref" ]; then
+        echo "No release tag (v*) found. Set PYRITE_REF to select a ref." >&2
+        exit 1
+    fi
+fi
+
 # Install Docker if needed
 if ! command -v docker &>/dev/null; then
     echo "Installing Docker..."
@@ -21,9 +33,10 @@ echo ""
 echo "=== Setup complete ==="
 echo ""
 echo "Next steps (as deploy user):"
-echo "  1. git clone https://github.com/pyrite-wiki/pyrite.git ~/pyrite"
+printf '  1. git clone --branch %q %s ~/pyrite\n' "$ref" "$repo"
 echo "  2. mkdir -p ~/pyrite/deploy/journalists/kbs"
 echo "  3. Copy KB data into ~/pyrite/deploy/journalists/kbs/"
+echo "     Updates require a clean checkout. Review and back up untracked KB files first."
 echo "  4. cd ~/pyrite && docker compose -f deploy/journalists/docker-compose.yml up -d --build"
 echo "  5. Wait for health, then seed:"
 echo "     docker compose -f deploy/journalists/docker-compose.yml exec pyrite bash /app/deploy/journalists/seed.sh"
