@@ -572,6 +572,27 @@ class TestGraph:
         assert len(graph["nodes"]) >= 2
         assert len(graph["edges"]) >= 1
 
+    @pytest.mark.control(reason="a self-loop already counts once in the returned graph")
+    @pytest.mark.parametrize("centered", [False, True], ids=["whole-index", "centered"])
+    def test_get_graph_data_counts_self_loop_once(self, backend_with_db, centered):
+        backend, _ = backend_with_db
+        backend.upsert_entry(_make_entry("a", kb_name="other"))
+        links = [
+            {"target": "a", "kb": "test", "relation": "related_to"},
+            {"target": "a", "kb": "other", "relation": "related_to"},
+        ]
+        backend.upsert_entry(_make_entry("a", links=links))
+
+        kwargs = {"center": "a", "center_kb": "test"} if centered else {}
+        graph = backend.get_graph_data(readable_kbs=UNSCOPED, **kwargs)
+
+        # The same id in a different KB is a distinct endpoint, not another self-loop.
+        assert len(graph["edges"]) == 2
+        assert {(n["id"], n["kb_name"]): n["link_count"] for n in graph["nodes"]} == {
+            ("a", "test"): 2,
+            ("a", "other"): 1,
+        }
+
     def test_get_graph_data_filters_by_kb(self, backend):
         """Graph with kb_name filter should only return nodes from that KB."""
         # Setup: entries in default 'test' KB

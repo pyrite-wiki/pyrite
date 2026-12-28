@@ -1430,6 +1430,41 @@ class BaseBackend(ABC):
         nodes: dict[tuple[str, str], dict[str, Any]] = {}
         edges: list[dict[str, Any]] = []
         edge_set: set[tuple[str, str, str, str]] = set()
+        link_counts: dict[tuple[str, str], int] = defaultdict(int)
+
+        def _add_edge(src: tuple[str, str], tgt: tuple[str, str], relation: str) -> None:
+            # One edge per directed pair, even for multiple written links (#1009)
+            # or when the walk encounters the same edge from both endpoints.
+            key = (*src, *tgt)
+            if key in edge_set:
+                return
+            edge_set.add(key)
+            edges.append(
+                {
+                    "source_id": src[0],
+                    "source_kb": src[1],
+                    "target_id": tgt[0],
+                    "target_kb": tgt[1],
+                    "relation": relation,
+                }
+            )
+            link_counts[src] += 1
+            if tgt != src:  # A self-loop touches only one node.
+                link_counts[tgt] += 1
+
+        def _add_node(
+            key: tuple[str, str], row: dict[str, Any], frontier: list[tuple[str, str]]
+        ) -> None:
+            if key in nodes:
+                return
+            eid, ekb = key
+            nodes[key] = {
+                "id": eid,
+                "kb_name": ekb,
+                "title": row["title"] or eid,
+                "entry_type": row["entry_type"] or "unknown",
+            }
+            frontier.append(key)
 
         if center and center_kb:
             row = self._exec_one(
@@ -1469,26 +1504,8 @@ class BaseBackend(ABC):
                             continue
                         if entry_type and r["entry_type"] and r["entry_type"] != entry_type:
                             continue
-                        edge_key = (eid, ekb, tid, tkb)
-                        if edge_key not in edge_set:
-                            edge_set.add(edge_key)
-                            edges.append(
-                                {
-                                    "source_id": eid,
-                                    "source_kb": ekb,
-                                    "target_id": tid,
-                                    "target_kb": tkb,
-                                    "relation": r["relation"],
-                                }
-                            )
-                        if (tid, tkb) not in nodes:
-                            nodes[(tid, tkb)] = {
-                                "id": tid,
-                                "kb_name": tkb,
-                                "title": r["title"] or tid,
-                                "entry_type": r["entry_type"] or "unknown",
-                            }
-                            next_frontier.append((tid, tkb))
+                        _add_edge((eid, ekb), (tid, tkb), r["relation"])
+                        _add_node((tid, tkb), r, next_frontier)
 
                     in_rows = self._exec(
                         f"""SELECT l.source_id, l.source_kb, l.relation,
@@ -1508,26 +1525,8 @@ class BaseBackend(ABC):
                             continue
                         if entry_type and r["entry_type"] != entry_type:
                             continue
-                        edge_key = (sid, skb, eid, ekb)
-                        if edge_key not in edge_set:
-                            edge_set.add(edge_key)
-                            edges.append(
-                                {
-                                    "source_id": sid,
-                                    "source_kb": skb,
-                                    "target_id": eid,
-                                    "target_kb": ekb,
-                                    "relation": r["relation"],
-                                }
-                            )
-                        if (sid, skb) not in nodes:
-                            nodes[(sid, skb)] = {
-                                "id": sid,
-                                "kb_name": skb,
-                                "title": r["title"] or sid,
-                                "entry_type": r["entry_type"] or "unknown",
-                            }
-                            next_frontier.append((sid, skb))
+                        _add_edge((sid, skb), (eid, ekb), r["relation"])
+                        _add_node((sid, skb), r, next_frontier)
 
                 frontier = next_frontier
         else:
@@ -1569,24 +1568,12 @@ class BaseBackend(ABC):
                 for r in link_rows:
                     src = (r["source_id"], r["source_kb"])
                     tgt = (r["target_id"], r["target_kb"])
-                    # One edge per pair of entries, as the centred walk draws
-                    # it: a source writes one link row per link (#1009), and
-                    # two links between one pair are not two edges.
-                    if src in nodes and tgt in nodes and (*src, *tgt) not in edge_set:
-                        edge_set.add((*src, *tgt))
-                        edges.append(r)
+                    if src in nodes and tgt in nodes:
+                        _add_edge(src, tgt, r["relation"])
 
-        node_list = []
-        for node in nodes.values():
-            count = 0
-            for e in edges:
-                if (e["source_id"] == node["id"] and e["source_kb"] == node["kb_name"]) or (
-                    e["target_id"] == node["id"] and e["target_kb"] == node["kb_name"]
-                ):
-                    count += 1
-            node["link_count"] = count
-            node_list.append(node)
-        return {"nodes": node_list, "edges": edges}
+        for key, node in nodes.items():
+            node["link_count"] = link_counts[key]
+        return {"nodes": list(nodes.values()), "edges": edges}
 
     def get_most_linked(self, kb_name: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         sql = """
