@@ -228,6 +228,53 @@ def _plain_sqlite_calls_it_healthy(index: Path, workdir: Path) -> None:
 class TestHealthyIndexIsNeverRefused:
     """A refusal tells the user to rebuild; it must not fire on a healthy index."""
 
+    @pytest.mark.parametrize(
+        "checkpoint",
+        [
+            "before",
+            "after",
+            pytest.param(
+                "shrink",
+                marks=pytest.mark.control(
+                    reason="dev reads the size before a shrinking checkpoint, so it already succeeds"
+                ),
+            ),
+        ],
+    )
+    def test_last_writer_closes_during_wal_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checkpoint: str
+    ):
+        from pyrite.storage.connection import index_file_problem
+
+        index = _wal_ahead_index(tmp_path)
+        wal = Path(f"{index}-wal")
+        writer = sqlite3.connect(index)
+        try:
+            writer.execute("SELECT count(*) FROM filler").fetchone()
+            if checkpoint == "shrink":
+                # The old header must not be compared with the smaller file after close.
+                writer.execute("PRAGMA wal_autocheckpoint=0")
+                writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                writer.execute("DROP TABLE filler")
+                writer.execute("VACUUM")
+            exists = Path.exists
+
+            def exists_during_close(path, *args, **kwargs):
+                if path == wal and checkpoint in ("before", "shrink"):
+                    writer.close()
+                result = exists(path, *args, **kwargs)
+                if path == wal and checkpoint == "after":
+                    writer.close()
+                return result
+
+            with monkeypatch.context() as patch:
+                patch.setattr(Path, "exists", exists_during_close)
+                assert index_file_problem(index) is None
+            assert not wal.exists()
+            _plain_sqlite_calls_it_healthy(index, tmp_path)
+        finally:
+            writer.close()
+
     @pytest.fixture(params=["wal-ahead", "stale-header-count"])
     def healthy_state(self, request, tmp_path: Path) -> Path:
         directory = tmp_path / "state"

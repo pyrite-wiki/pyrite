@@ -108,26 +108,33 @@ def index_file_problem(db_path: Path) -> str | None:
     """
     if not db_path.exists():
         return None
-    size = db_path.stat().st_size
-    if size == 0:
-        return None
-    with db_path.open("rb") as fh:
-        header = fh.read(100)
-    if len(header) < 100 or not header.startswith(b"SQLite format 3\x00"):
-        return "file is not a database"
-    raw_page_size = int.from_bytes(header[16:18], "big")
-    page_size = 65536 if raw_page_size == 1 else raw_page_size
-    if page_size < 512:
-        return "database disk image is malformed"
     wal = db_path.with_name(db_path.name + "-wal")
-    if wal.exists() and wal.stat().st_size > 0:
-        return None
-    if header[92:96] != header[24:28]:
-        return None
-    in_header_pages = int.from_bytes(header[28:32], "big")
-    if size % page_size != 0 or (in_header_pages > 0 and size < page_size * in_header_pages):
-        return "database disk image is malformed"
-    return None
+    # A checkpoint can change both the size and header between reads.
+    # Only refuse a size mismatch if a fresh observation agrees.
+    for _ in range(2):
+        size = db_path.stat().st_size
+        if size == 0:
+            return None
+        with db_path.open("rb") as fh:
+            header = fh.read(100)
+        if len(header) < 100 or not header.startswith(b"SQLite format 3\x00"):
+            return "file is not a database"
+        raw_page_size = int.from_bytes(header[16:18], "big")
+        page_size = 65536 if raw_page_size == 1 else raw_page_size
+        if page_size < 512:
+            return "database disk image is malformed"
+        try:
+            if wal.exists() and wal.stat().st_size > 0:
+                return None
+        except FileNotFoundError:
+            # Closing the last connection can remove the WAL between probes.
+            pass
+        if header[92:96] != header[24:28]:
+            return None
+        in_header_pages = int.from_bytes(header[28:32], "big")
+        if size % page_size == 0 and size >= page_size * in_header_pages:
+            return None
+    return "database disk image is malformed"
 
 
 class _CorruptionAsStorageError:
