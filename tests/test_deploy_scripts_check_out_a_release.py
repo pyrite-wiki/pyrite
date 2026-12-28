@@ -62,6 +62,8 @@ def host(tmp_path, monkeypatch, releases):
     src = tmp_path / "source"
     src.mkdir()
     git(src, "init", "-b", "dev")
+    shutil.copy(DEPLOY.parent / ".gitignore", src)
+    git(src, "add", ".gitignore")
     for version in (*releases, "dev"):
         (src / "version").write_text(version)
         git(src, "add", "version")
@@ -143,6 +145,23 @@ def test_update_from_detached_release(host, site, ref, monkeypatch):
     assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", target)
     assert target in result.stdout and git(clone, "rev-parse", "--short", "HEAD") in result.stdout
     assert f"deploy/{site}/docker-compose.yml up -d --build" in (host / "docker.log").read_text()
+
+
+def test_journalists_update_keeps_local_kbs(host):
+    git(host, "clone", "--no-hardlinks", "--branch", "v1.9", "pyrite.git", "pyrite")
+    clone = host / "pyrite"
+    note = clone / "deploy/journalists/kbs/news/story.md"
+    note.parent.mkdir(parents=True)
+    note.write_text("local story")
+
+    result = run_script(host, "journalists", "update")
+
+    assert result.returncode == 0, result.stderr
+    assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", "v1.10")
+    assert note.read_text() == "local story"
+    assert (
+        "deploy/journalists/docker-compose.yml up -d --build" in (host / "docker.log").read_text()
+    )
 
 
 @pytest.mark.parametrize("site", SITES)
