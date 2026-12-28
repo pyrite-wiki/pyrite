@@ -14,6 +14,9 @@ pytestmark = pytest.mark.skipif(
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 SITES = ("selfhost", "demo", "journalists")
+# What each site deploys when neither PYRITE_REF nor an argument names a ref.
+DEFAULT_REF = {"selfhost": "v1.10.0", "demo": "main", "journalists": "v1.10.0"}
+_CONTROL = "#3014 moved only the demo's default ref; the other cases held before it"
 
 
 def git(repo, *args):
@@ -98,13 +101,14 @@ def run_script(host, site, action, *args):
     )
 
 
+@pytest.mark.control(reason=_CONTROL)
 @pytest.mark.parametrize("site", SITES)
 @pytest.mark.parametrize("ref", ["", "pin$HOME"])
 def test_setup_selects_and_prints_the_release(host, site, ref, monkeypatch):
     monkeypatch.setenv("PYRITE_REF", ref)
     result = run_script(host, site, "setup", "kb.example.com")
     assert result.returncode == 0, result.stderr
-    target = ref or "v1.10.0"
+    target = ref or DEFAULT_REF[site]
     if site == "journalists":
         line = next(line for line in result.stdout.splitlines() if "git clone" in line)
         # Run the printed instruction, including the shell quoting of pin$HOME.
@@ -112,7 +116,7 @@ def test_setup_selects_and_prints_the_release(host, site, ref, monkeypatch):
         assert command.startswith("git clone --branch ")
         subprocess.run(["bash", "-c", command], cwd=host, check=True, timeout=10)
     clone = host / "pyrite"
-    assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", target)
+    assert git(clone, "rev-parse", "HEAD") == git(host / "pyrite.git", "rev-parse", target)
     if site == "journalists":
         return
     assert target in result.stdout and git(clone, "rev-parse", "--short", "HEAD") in result.stdout
@@ -132,18 +136,21 @@ def test_setup_stops_when_the_clone_already_exists(host, site):
     assert (host / "pyrite" / "version").read_text() == "dev"
 
 
+@pytest.mark.control(reason=_CONTROL)
 @pytest.mark.parametrize("site", SITES)
 @pytest.mark.parametrize("ref", ["", "pin$HOME", "dev"])
 def test_update_from_detached_release(host, site, ref, monkeypatch):
     git(host, "clone", "--no-hardlinks", "--no-tags", "pyrite.git", "pyrite")
     git(host / "pyrite", "checkout", "--detach", git(host / "source", "rev-parse", "v1.9.0"))
     git(host, "clone", "--no-hardlinks", "pyrite-kb-demo.git", "pyrite-kb-demo")
+    # Release merged, tag not cut yet: main moves past v1.10.0 (v2.0 is not a release tag).
+    git(host / "pyrite.git", "branch", "-f", "main", "v2.0")
     monkeypatch.setenv("PYRITE_REF", ref)
     result = run_script(host, site, "update")
     assert result.returncode == 0, result.stderr
     clone = host / "pyrite"
-    target = ref or "v1.10.0"
-    assert git(clone, "rev-parse", "HEAD") == git(clone, "rev-parse", target)
+    target = ref or DEFAULT_REF[site]
+    assert git(clone, "rev-parse", "HEAD") == git(host / "pyrite.git", "rev-parse", target)
     assert target in result.stdout and git(clone, "rev-parse", "--short", "HEAD") in result.stdout
     assert f"deploy/{site}/docker-compose.yml up -d --build" in (host / "docker.log").read_text()
 
@@ -192,6 +199,38 @@ def test_update_refuses_before_deploying(host, site, reason):
     assert "git checkout" in result.stderr
 
 
+def test_demo_update_follows_the_fetched_main_not_the_local_branch(host):
+    # The v0.27.0 updater left demo servers on a local main branch.
+    git(host, "clone", "--no-hardlinks", "--branch", "main", "pyrite.git", "pyrite")
+    git(host, "clone", "--no-hardlinks", "pyrite-kb-demo.git", "pyrite-kb-demo")
+    git(host / "pyrite.git", "branch", "-f", "main", "v2.0")
+    result = run_script(host, "demo", "update")
+    assert result.returncode == 0, result.stderr
+    assert (host / "pyrite" / "version").read_text() == "v2.0"
+
+
+def test_demo_set_up_from_dev_moves_to_main_with_the_printed_checkout(host):
+    git(host, "clone", "--no-hardlinks", "pyrite.git", "pyrite")
+    git(host, "clone", "--no-hardlinks", "pyrite-kb-demo.git", "pyrite-kb-demo")
+    clone = host / "pyrite"
+    refused = run_script(host, "demo", "update")
+    assert refused.returncode != 0
+    assert "Refusing to update dev. HEAD is not an ancestor of main." in refused.stderr
+    assert (clone / "version").read_text() == "dev"
+    assert not (host / "docker.log").exists()
+
+    command = refused.stderr.split("after review, run ", 1)[1]
+    subprocess.run(["bash", "-c", command], cwd=host, check=True, timeout=10)
+    main = git(host / "pyrite.git", "rev-parse", "main")
+    assert git(clone, "rev-parse", "HEAD") == main
+
+    result = run_script(host, "demo", "update")
+    assert result.returncode == 0, result.stderr
+    assert git(clone, "rev-parse", "HEAD") == main
+    assert "deploy/demo/docker-compose.yml up -d --build" in (host / "docker.log").read_text()
+
+
+@pytest.mark.control(reason=_CONTROL)
 @pytest.mark.parametrize("site", SITES)
 @pytest.mark.parametrize("action", ["setup", "update"])
 @pytest.mark.parametrize("releases", [(), ("v2.0.0rc1", "v2.0.0-rc2", "v1.2", "v1.2.3.4")])
@@ -201,7 +240,9 @@ def test_no_release_refuses_without_deploying(host, site, action):
     args = ["kb.example.com"] if action == "setup" else []
     result = run_script(host, site, action, *args)
     assert result.returncode != 0
-    assert "no release" in result.stderr.lower()
+    # The demo needs no tag. It stops here because these repositories have no main either.
+    refusal = "unknown pyrite ref main" if site == "demo" else "no release"
+    assert refusal in result.stderr.lower()
     assert not (host / "docker.log").exists()
 
 
