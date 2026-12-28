@@ -1,11 +1,11 @@
 #!/bin/bash
-# Pull latest release and redeploy the demo site.
+# Update the demo site to main, the latest release, and redeploy it.
 # Run as the deploy user: bash ~/pyrite/deploy/demo/update.sh [tag]
-# Without a tag, use PYRITE_REF or the newest vX.Y.Z tag.
-# For a rollback, review the printed checkout command and redeploy manually.
+# Without a tag, use PYRITE_REF or main. A tag older than the checkout is refused:
+# for a rollback, review the printed checkout command and redeploy manually.
 set -e
 
-bash "$(dirname "$0")/../checkout-release.sh" "$0" "${1:-}"
+bash "$(dirname "$0")/../checkout-release.sh" "$0" "${1:-${PYRITE_REF:-main}}"
 
 cd ~/pyrite-kb-demo
 git pull

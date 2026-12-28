@@ -1,4 +1,4 @@
-- The self-hosted, demo and journalists deployment scripts select the latest
+- The self-hosted and journalists deployment scripts select the latest
   `vX.Y.Z` release tag by default. Updates stop before redeploying if the
   checkout has local changes or the target would leave commits behind (#2141).
   If you set up from `dev`, set `PYRITE_REF=dev` on every update to keep
