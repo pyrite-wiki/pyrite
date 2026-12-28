@@ -24,6 +24,7 @@ COMPONENT_KINDS = (
     "utility",
     "endpoint",
     "docs",
+    "protocol",
 )
 BACKLOG_KINDS = (
     "feature",

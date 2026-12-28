@@ -142,6 +142,7 @@ BUILTIN_TEMPLATES = {
                             "utility",
                             "endpoint",
                             "docs",
+                            "protocol",
                         ],
                     }
                 },
