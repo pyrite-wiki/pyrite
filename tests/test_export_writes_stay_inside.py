@@ -347,9 +347,9 @@ GOLDEN_SITE = {
     "quartz.config.ts": "063f3cf461e09b58",
     "quartz.layout.ts": "00bb81d0ee1cf469",
 }
-# #1861: init now writes `kb_type: software` into kb.yaml; the bytes are the
-# base's with that one line added after `name:` (base hash 1572cd5af6c6370b).
-GOLDEN_INIT = {"kb.yaml": "72c252ed79cc26c8"}
+# #1861 added `kb_type: software` after `name:` (base hash 1572cd5af6c6370b).
+# #669 adds `protocol` after `docs` in component kinds (previous hash 72c252ed79cc26c8).
+GOLDEN_INIT = {"kb.yaml": "edc61c85b3dd1933"}
 
 
 # ---------------------------------------------------------------------------
