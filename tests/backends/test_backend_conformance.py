@@ -360,6 +360,17 @@ class TestNonEmptyFilter:
 
 
 class TestFullTextSearch:
+    @pytest.mark.control(reason="an explicit lifecycle already overrides the archive default")
+    def test_archived_search_binds_the_lifecycle_before_other_filters(self, backend):
+        backend.upsert_entry(_make_entry("live", tags=["reader's", "guide"]))
+        backend.upsert_entry(_make_entry("old", lifecycle="archived", tags=["reader's", "guide"]))
+        backend.upsert_entry(_make_entry("other", lifecycle="archived", tags=["guide"]))
+
+        rows = backend.search(
+            "Title", lifecycle="archived", kb_name="test", tags=["reader's", "guide"], limit=1
+        )
+        assert [row["id"] for row in rows] == ["old"]
+
     def test_search_basic(self, backend):
         backend.upsert_entry(_make_entry("e1", title="quantum computing advances"))
         backend.upsert_entry(_make_entry("e2", title="classical music review"))
@@ -2373,6 +2384,43 @@ class TestEveryFilterIsScopedToTheRowsKB:
     def two_kbs(self, backend_with_db):
         backend, _ = backend_with_db
         return backend
+
+    @pytest.mark.parametrize("kb_names", [["test"], []], ids=["one-readable", "none-readable"])
+    def test_both_legs_derive_completion_only_in_readable_kbs(self, two_kbs, monkeypatch, kb_names):
+        """The final WHERE can hide an out-of-scope task read during status derivation."""
+        from pyrite.storage import effective_status
+
+        backend = two_kbs
+        for kb in ("test", "other"):
+            backend.upsert_entry(_make_entry("parent", kb, entry_type="task", status="open"))
+            backend.upsert_entry(
+                _make_entry(
+                    f"child-{kb}",
+                    kb,
+                    entry_type="task",
+                    status="done",
+                    metadata={"parent": "parent"},
+                )
+            )
+            if not backend.upsert_embedding("parent", kb, _near_vector()):
+                pytest.skip("backend cannot store embeddings (no vector support)")
+
+        seen = set()
+        derive = effective_status.derive_completion
+
+        def record_tasks(rows):
+            seen.update(row["id"] for row in rows)
+            return derive(rows)
+
+        monkeypatch.setattr(effective_status, "derive_completion", record_tasks)
+        for search, query in (
+            (backend.search, "parent"),
+            (backend.search_semantic, _near_vector()),
+        ):
+            seen.clear()
+            rows = search(query, kb_names=kb_names, status="done")
+            assert [(r["kb_name"], r["id"]) for r in rows] == [(kb, "parent") for kb in kb_names]
+            assert seen == ({"parent", "child-test"} if kb_names else set())
 
     @pytest.mark.parametrize("scope", ["kb_name", "kb_names"])
     @pytest.mark.parametrize("leg", ["keyword", "semantic"])
