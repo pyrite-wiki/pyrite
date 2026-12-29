@@ -301,7 +301,9 @@ class NativeEngine:
                 sort_order=p["order"],
                 limit=p["limit"],
                 offset=p["offset"],
-                include_warnings=True,
+                # These warnings re-read every listed file; only a surface
+                # that prints them asks (`native`).
+                include_warnings="native" in include,
                 **filters,
             )
             total: int | None = self._svc.count_entries(**filters)

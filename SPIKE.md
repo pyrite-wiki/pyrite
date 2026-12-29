@@ -25,13 +25,15 @@ checkout. They are installed now and stay on.
 | 2 | Engine interface, native engine behind it | done, first version | `pyrite/engine/`, `tests/engine/` |
 | 3 | fes2 behind the same interface | to do | `python -m pyrite.engine --engine fes` |
 | 4 | Conformance: writes, protocol queries, refusals, authorization | to do | |
-| 5 | Core surfaces and an extension on the interface alone | to do | |
-| 6 | ADR-0060 questions 6 to 10 | to do | |
+| 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
+| 5b | Core surfaces on the interface alone | to do | |
+| 6 | ADR-0060 questions 6 to 10 | 7 to 10 built; 6 in progress | S13, S14, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
 | - | Measurements, invariant tests, reviews, report | to do | |
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
 
-**Next:** the fes engine, the conformance levels, and hooks above the line.
+**In progress:** the fes engine and the conformance levels (each with its own files).
+**Next:** 1d, 1e, 1f, then 5b.
 
 ## Baselines (before any change)
 
@@ -118,7 +120,8 @@ and slots, so `kb.list` and `kb.schema` are operations.
 
 **S10. Hooks above the line, through a dry run.** The write service asks for `entry.edit` with
 `dry_run`, runs the hooks on the entry it returns, then commits under `if_hash`. The native engine
-runs with `hooks=False`. fes2 has `dry_run` and `--expect-hash` already, so it works for both.
+runs with `plugins=False`: plugin hooks and validators run in `pyrite/engine/host.py`; core's own
+rule (a task's state machine) stays in the engine. fes2 has `dry_run` and `--expect-hash` already, so it works for both.
 
 **S11. An edge counts when the caller can read the entry that asserts it**, as well as both ends
 (LESSONS L3).
@@ -128,6 +131,23 @@ agree, later). A clause has one error code. An aggregate over a search is keywor
 counts as a name in `identifiable.resolves`. A sum over a plain field is refused: only a quantity
 has a unit. `statusable` compares the effective status (an archived entry is `archived`). A request
 to an engine with no `caller` is refused, not read as the operator.
+
+**S13. What a plugin is handed is a `Call`** (`host.py`): the caller's session narrowed to the
+plugin's declared verbs, an index port over it, its own tables, who is acting, the KB and the
+operation. No `db`, no `config`, no service. It is passed to each hook and handler, never kept and
+never ambient (ADR-0060 question 7: explicit). Reversal: medium, it is the extension contract.
+
+**S14. A plugin's own tables: option (i) of ADR-0060 question 10, in a file of their own.**
+Per call, the plugin's names are temporary views filtered to the caller's KBs, `INSTEAD OF`
+triggers check writes, a change set writes to shadow rows, and SQLite's authorizer refuses
+everything else. The plugin writes plain SQL and nothing parses it. Because the tables sit above
+the line, in a file and not in the index, they work with either engine: ADR-0060 calls them native
+only. Price: no SQL join to entries (LESSONS L13) and no `ON CONFLICT` (L12). Reversal: cheap for
+the engine, medium for a plugin.
+
+**S15. `social` is ported beside the original, not over it.** Its tests drive a fake database
+connection, so replacing it would mean rewriting them. The two are held to the same answers
+instead (`extensions/social/tests/test_on_engine.py`).
 
 ## Open questions for Mark
 
@@ -146,7 +166,7 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 | Test | Added | Why |
 |---|---|---|
 | `test_layer_boundaries.py` | `pyrite/engine/native.py` below the surfaces | it is the engine; the rest of the package may not (`tests/engine/test_the_line.py`) |
-| `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 69 |
+| `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 71, with the two places a KB is opened by folder alone |
 | `test_server_paths_are_placed_by_one_constructor.py` | 9 sites named `path` | clause paths and KB-relative paths; size 85 to 94 |
 | `characterization/goldens`, MCP schema snapshots | new options, one new code each | additions only |
 

@@ -90,3 +90,37 @@ own frame.
 Parity on this repository's KB (1,034 entries): `origin=wikilink` loses nothing, and `origin=all`
 adds nothing, because software-kb declares no reference field and no slots. The value is all in the
 extensions' declarations. Shipping the table first shows no user any change.
+
+## L12. SQLite can hold a plugin's SQL to its caller without parsing it, with three catches
+
+Temporary views, `INSTEAD OF` triggers and the authorizer callback do it; opening the handle costs
+half a millisecond. The catches: (1) the authorizer reports *who* is reading a table by a name the
+statement can choose (a common table expression called like the view), so the view that may read
+the real table needs a random name; my first version leaked core tables this way until a test
+tried it. (2) A view takes no `ON CONFLICT`, so upsert has to be a method. (3) Postgres would do
+this with row security instead: the plugin sees the same thing, the engine code is different.
+It is a scope, not a sandbox: a plugin is Python in the same process.
+
+## L13. What an extension loses is the join, and that is the real cost
+
+`social` works on the interface alone, but "top writeups" joined votes to entries in one 7 ms SQL
+statement. On the interface it reads every writeup and joins in Python: 1.5 s for 5,000. Two things
+are missing from the interface: a lookup by a set of ids, and a filter on a type's own field
+(`author_id`), which no protocol slot holds. An extension author's way round is to keep in the
+plugin's own table whatever it groups by.
+
+## L14. A listing re-reads every file it lists
+
+The first version of the same tool took 5 s. Two thirds was `attach_importance_warnings`, which
+parses the YAML of every listed file to say when `importance` is not a whole number; every
+`kb_list` and `pyrite list-entries` on `dev` pays it, about 3 ms an entry. The warning could be a
+column written at index time. Most of the rest is working out a type's field aliases again for
+each field of each row.
+
+## L15. Hooks above the line cost a second and third request
+
+An edit with hooks is get, dry run, dry run under the hash, write: 44 ms against 15 ms for
+`KBService` on 5,000 entries. The first dry run is there only to skip hooks when nothing changes.
+What it buys: the engine never calls up, a hook judges exactly the bytes that are written, and the
+same code runs on both engines. One operation, "prepare", returning the result and a token, would
+bring it back to two requests.
