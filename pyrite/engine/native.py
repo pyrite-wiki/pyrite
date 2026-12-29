@@ -70,6 +70,11 @@ class NativeEngine:
             register_task_hooks(self._svc.hook_runner)
 
     @classmethod
+    def under(cls, service: KBService) -> NativeEngine:
+        """The engine below a service a surface has already: its KBs, its index."""
+        return cls(service.config, service.db, plugins=False)
+
+    @classmethod
     def over(cls, kbs: Mapping[str, Path], scratch: Path, *, plugins: bool = True) -> NativeEngine:
         """An engine over KB folders alone: no config file, its index in ``scratch``."""
         from ..config import KBConfig, PyriteConfig, Settings

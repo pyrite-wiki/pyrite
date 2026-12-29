@@ -61,7 +61,11 @@ def open_engine(config: Any, db: Any = None, name: str | None = None) -> Any:
 
 def engine_over(service: Any) -> Any:
     """The engine ``PYRITE_ENGINE`` names, over the KBs and index of ``service``."""
-    return open_engine(service.config, service.db)
+    if os.environ.get(VARIABLE) == "native":
+        from .native import NativeEngine
+
+        return NativeEngine.under(service)
+    return open_engine(service.config)
 
 
 def absent(name: str) -> EngineUnsupportedError:

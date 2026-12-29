@@ -162,6 +162,12 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
     # -- extensions -----------------------------------------------------------------
     (
         "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "_is",
+        "path",
+    ): (1, _NOT_A_FILE),
+    ("pyrite/engine/native.py", "_clauses", "path"): (3, _NOT_A_FILE),
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
         "_between",
         "path",
     ): (1, _NOT_A_FILE),
@@ -170,11 +176,6 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
         "_one_of",
         "path",
     ): (1, _NOT_A_FILE),
-    (
-        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
-        "_totals",
-        "path",
-    ): (2, _NOT_A_FILE),
     (
         "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
         "entities",
@@ -423,7 +424,7 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
 }
 
 #: Pinned: a site is added by classifying it with a reason, never silently.
-CLASSIFIED_SIZE = 115
+CLASSIFIED_SIZE = 116
 
 _FRONTMATTER_OP = (
     "a frontmatter edit operation (storage/file_operations.py): its path is a "
