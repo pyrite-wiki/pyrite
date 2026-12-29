@@ -265,6 +265,25 @@ class EngineService:
         query.notes = answer.pop("notes")
         return answer
 
+    def aggregate_search(
+        self, query: Any, text: str, *, mode: str = "keyword", **asked: Any
+    ) -> dict[str, Any]:
+        for name in ("date_from", "date_to", "fips", "state"):
+            if asked.pop(name, None):
+                raise absent(f"a total of a search with `{name}`")
+        lists = {"types": asked.pop("entry_types", None)}
+        lists["exclude_types"] = asked.pop("exclude_types", None)
+        answer = self.session.call(
+            "index.aggregate",
+            agg=query.agg,
+            text=text,
+            mode=mode,
+            **self._filters(where=query, **asked),
+            **{k: v for k, v in lists.items() if v},
+        )
+        query.notes = answer.pop("notes")
+        return answer
+
     def get_timeline(
         self,
         date_from: str | None = None,

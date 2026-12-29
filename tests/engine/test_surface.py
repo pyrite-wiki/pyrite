@@ -44,6 +44,8 @@ SCRIPT = [
     "list-entries -k k --sort-by title --sort-order asc",
     "list-entries -k k --where pages>5 --fields id,title",
     "list-entries -k k --agg count(*)",
+    "search gardens -k k --agg count(*)",
+    "search gardens -k k --agg count(*) --type paper --mode keyword",
     "list-entries -k k --where stage~x",
     "search gardens -k k --mode keyword",
     "search gardens -k k --mode keyword --where pages>5",
