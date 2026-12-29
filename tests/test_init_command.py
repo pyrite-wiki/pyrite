@@ -462,6 +462,38 @@ class TestInitCommand:
         assert result.exit_code == 1
         assert "Unknown template" in result.output
 
+    def test_init_unknown_template_json_error(self, cli_world, tmp_path):
+        """Unknown template with --format json answers a JSON error payload (#2925)."""
+        world = cli_world(kbs=[])
+        kb_path = tmp_path / "bad-template-json"
+        result = world.cli(
+            "init",
+            "--template",
+            "nonexistent",
+            "--path",
+            str(kb_path),
+            "--format",
+            "json",
+        )
+        assert result.exit_code == 1, result.output
+        payload = json.loads(result.output)
+        assert payload["error_code"] == "UNKNOWN_TEMPLATE"
+        assert payload["retryable"] is False
+        assert "nonexistent" in payload["error"]
+        assert "Available templates:" in payload["suggestion"]
+        assert "software" in payload["suggestion"]
+
+    def test_init_unknown_template_rich_error(self, cli_world, tmp_path):
+        """Unknown template in rich format names the template and the choices (#2925)."""
+        world = cli_world(kbs=[])
+        kb_path = tmp_path / "bad-template-rich"
+        result = world.cli(
+            "init", "--template", "nonexistent", "--path", str(kb_path), "--format", "rich"
+        )
+        assert result.exit_code == 1, result.output
+        assert "Unknown template 'nonexistent'." in plain(result.output)
+        assert "Available templates:" in plain(result.output)
+
 
 # --- #1405: a template a plugin supplies registers with the plugin's KB type ---
 

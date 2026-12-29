@@ -47,8 +47,8 @@ Full gitflow is unnecessary — there are only a handful of users and no formal 
 
 **Two long-lived branches:**
 
-- **`main`** — stable releases only. Every commit on `main` is a tagged release (or a merge preparing one). Early adopters and any deployment pinning a tag track this.
-- **`dev`** — daily development. All feature work, bug fixes, and experiments land here. CI runs on every push. demo.pyrite.wiki tracks this (dogfooding).
+- **`main`** — stable releases only. Every commit on `main` is a tagged release (or a merge preparing one). demo.pyrite.wiki, early adopters and any deployment pinning a tag track this (amended 2026-12-28; the demo tracked `dev` before).
+- **`dev`** — daily development. All feature work, bug fixes, and experiments land here. CI runs on every push.
 
 **Short-lived feature branches** (optional): for large multi-day changes that would destabilize `dev`. Branch from `dev`, merge back to `dev`. Named `feature/<slug>` or `fix/<slug>`.
 
@@ -56,8 +56,8 @@ Full gitflow is unnecessary — there are only a handful of users and no formal 
 
 | Tier | Branch | Who | Stability | Updates |
 |------|--------|-----|-----------|---------|
-| **Development** | `dev` | demo.pyrite.wiki | Latest, may break | Auto-deploy on CI pass |
-| **Stable** | `main` (tags) | early adopters, pinned deployments | Tested, release-gated | Manual deploy of tagged release |
+| **Development** | `dev` | contributors, CI | Latest, may break | Every merge |
+| **Stable** | `main` (tags) | demo.pyrite.wiki, early adopters, pinned deployments | Tested, release-gated | Manual deploy of tagged release |
 | **Published** | Tags → GitHub release | source installers | Formally released | Manual release creation |
 
 > **Amended 2026-09-17 — PyPI is not reachable.** The `pyrite` name on PyPI
@@ -86,7 +86,6 @@ Full gitflow is unnecessary — there are only a handful of users and no formal 
 **On push to `dev`:**
 - Run full test suite (backend + frontend + extensions)
 - Run linting (ruff)
-- On pass: auto-deploy demo.pyrite.wiki (optional, can be triggered manually)
 
 **Merge `dev` → `main` gated on:**
 - All CI checks passing on `dev`
@@ -134,9 +133,18 @@ RUN git clone --branch $PYRITE_VERSION --depth=1 https://github.com/markramm/pyr
 ```
 
 ```bash
-# Demo tracks dev branch:
-git checkout dev && git pull
+# Demo tracks main (amended 2026-12-28):
+PYRITE_REF=main bash ~/pyrite/deploy/demo/update.sh
 ```
+
+### Amendment 2026-12-28: the demo tracks `main`
+
+Decided by the maintainer on #3008. demo.pyrite.wiki follows `main`, the
+latest release, instead of `dev`. A visitor sees what they would install, and
+a `dev` regression never reaches the public demo. Dogfooding `dev` moves to
+contributors' own checkouts and CI. Rolling back means checking out an older
+tag by hand: the update script refuses to move a server back to an older
+commit, and prints the checkout command instead.
 
 ### What This Does NOT Include
 
@@ -148,7 +156,7 @@ git checkout dev && git pull
 
 ### Positive
 - Live stable sites no longer break from untested development pushes
-- Demo site dogfoods latest development for fast feedback
+- The demo shows the latest release, the version a new visitor would install
 - Users and stable deployments can pin to a known-good version
 - GitHub releases align with git tags (PyPI does not — see the amendment above)
 - Rollback is trivial: deploy the previous tag
@@ -171,7 +179,7 @@ git checkout dev && git pull
 8. Branch protection on `main` — ✓ present, verified 2026-09-17, but requires
    only `test (3.12)` of six jobs and does not enforce against admins (see
    the gap note under CI and Gating)
-9. Auto-deploy demo on dev CI pass — pending
+9. Auto-deploy demo on dev CI pass — dropped 2026-12-28: the demo tracks `main`
 
 ### First application of this process (2026-09-17)
 
