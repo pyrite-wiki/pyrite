@@ -114,7 +114,7 @@ def test_an_append_that_waits_while_the_ledger_goes_is_refused_not_lost(tmp_path
         writer.start()
         time.sleep(0.3)
         ledger(tmp_path, "old").unlink()
-    writer.join()
+    writer.join(timeout=30)
     assert len(refused) == 1 and not ledger(tmp_path, "old").exists()
 
 

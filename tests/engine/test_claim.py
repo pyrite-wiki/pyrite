@@ -133,7 +133,7 @@ def test_a_claim_the_schema_refuses_says_so(either, kbs):
 @pytest.mark.parametrize("in_git", [True, False])
 def test_the_answer_says_whether_it_was_under_a_lock(kbs, tmp_path, in_git):
     if in_git:
-        subprocess.run(["git", "init", "-q", str(kbs["open"])], check=True)
+        subprocess.run(["git", "init", "-q", str(kbs["open"])], check=True, timeout=30)
     engine = NativeEngine.over(kbs, tmp_path / "scratch")
     ops = [{"op": "set", "field": "title", "value": "New"}]
     asked = {"op": "entry.edit", "params": {"kb": "open", "id": "t1", "ops": ops}}
