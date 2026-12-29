@@ -4,12 +4,16 @@ do under ``.kb/meta/``, cut short anywhere."""
 from __future__ import annotations
 
 import fcntl
+import json
 import threading
 import time
 from types import SimpleNamespace
 
 import pytest
 
+from pyrite.engine import native
+from pyrite.engine.contract import MAX_ID
+from pyrite.exceptions import ValidationError
 from pyrite.schema.meta_ledger import after_boundary, parse_ledger
 from pyrite.storage.meta_append import (
     MetaWriteRefusedError,
@@ -133,3 +137,138 @@ def test_two_ids_of_one_ledger_name_are_refused(tmp_path, new):
     with pytest.raises(MetaWriteRefusedError):
         copy_ledger(tmp_path, "old", new)
     assert notes(tmp_path, "old") == (["one"], 0)
+
+
+# -- the engine's verbs -------------------------------------------------------
+
+
+class Cut(BaseException):
+    """The process dies here."""
+
+
+@pytest.fixture
+def root(operator, kbs):
+    for note in ("one", "two"):
+        operator.call("meta.append", kb="open", id="o1", record=said(note))
+    return kbs["open"]
+
+
+def opt_in(root):
+    with (root / "kb.yaml").open("a") as f:
+        f.write("\nmeta_format_version: 1\nmeta_fields: defaults\n")
+
+
+def shown(operator, entry_id):
+    return [r["note"] for r in operator.call("meta.read", kb="open", id=entry_id)["records"]]
+
+
+def test_a_rename_takes_the_ledger_along(operator, root):
+    before = ledger(root, "o1").read_bytes()
+    operator.call("entry.rename", kb="open", id="o1", to="acme")
+    assert shown(operator, "acme") == ["one", "two"]
+    assert ledger(root, "acme").read_bytes() == before
+    assert not ledger(root, "o1").exists()
+
+
+def test_a_rename_cut_after_the_copy_is_done_again_and_doubles_nothing(
+    operator, engine, root, monkeypatch
+):
+    rename = engine._svc.rename_entry
+
+    def dies(*args, dry_run=False, **more):
+        if not dry_run:
+            raise Cut
+        return rename(*args, dry_run=dry_run, **more)
+
+    monkeypatch.setattr(engine._svc, "rename_entry", dies)
+    with pytest.raises(Cut):
+        operator.call("entry.rename", kb="open", id="o1", to="acme")
+    assert shown(operator, "o1") == ["one", "two"]
+    assert ledger(root, "acme").read_bytes() == ledger(root, "o1").read_bytes()
+    monkeypatch.undo()
+    operator.call("entry.rename", kb="open", id="o1", to="acme")
+    assert shown(operator, "acme") == ["one", "two"]
+    assert not ledger(root, "o1").exists()
+
+
+def test_a_rename_cut_before_the_old_ledger_goes_leaves_both(operator, root, monkeypatch):
+    def dies(*args, **more):
+        raise Cut
+
+    monkeypatch.setattr(native, "drop_ledger", dies)
+    with pytest.raises(Cut):
+        operator.call("entry.rename", kb="open", id="o1", to="acme")
+    assert shown(operator, "acme") == ["one", "two"]
+    assert ledger(root, "o1").read_bytes() == ledger(root, "acme").read_bytes()
+
+
+def test_health_names_a_ledger_that_no_entry_has(operator, root):
+    opt_in(root)
+    operator.call("meta.append", kb="open", id="o2", record=said("three"))
+    operator.call("entry.delete", kb="open", id="o2")  # closed: nothing to say
+    ledger(root, "o1").rename(ledger(root, "gone"))
+    health = operator.call("index.health", kb="open")
+    assert health["ok"] and health["stale"] == ["open: ledger_without_entry: gone.jsonl"]
+
+
+def test_a_rename_that_is_refused_copies_nothing(operator, root):
+    for to in ("o2", "../x", "O1"):
+        with pytest.raises(ValidationError):
+            operator.call("entry.rename", kb="open", id="o1", to=to)
+    assert [p.name for p in ledger(root, "o1").parent.iterdir()] == ["o1.jsonl"]
+    assert shown(operator, "o1") == ["one", "two"]
+    long = "x" * MAX_ID
+    operator.call("entry.rename", kb="open", id="o1", to=long)
+    assert shown(operator, long) == ["one", "two"]
+
+
+def test_a_delete_closes_the_ledger_and_keeps_it(operator, root):
+    before = ledger(root, "o1").read_bytes()
+    operator.call("entry.delete", kb="open", id="o1")
+    after = ledger(root, "o1").read_bytes()
+    assert after.startswith(before)
+    [end] = [json.loads(line) for line in after[len(before) :].splitlines()]
+    assert (end["kind"], end["verdict"], end["target"]) == ("work_log", "deleted", "entry")
+    assert operator.call("index.health", kb="open")["ok"]
+    operator.call("entry.create", kb="open", type="org", id="o1", fields={"title": "Another"})
+    assert shown(operator, "o1") == []
+    operator.call("meta.append", kb="open", id="o1", record=said("of the new one"))
+    assert shown(operator, "o1") == ["of the new one"]
+
+
+def test_a_delete_makes_a_ledger_only_where_the_kb_keeps_meta(operator, kbs):
+    """Decision 1: a KB that has not opted in gets no file it had not before."""
+    root = kbs["open"]
+    operator.call("entry.delete", kb="open", id="o1")
+    assert not (root / ".kb" / "meta").exists()
+    opt_in(root)
+    operator.call("entry.delete", kb="open", id="o2")
+    [end] = [json.loads(line) for line in ledger(root, "o2").read_text().splitlines()]
+    assert end["verdict"] == "deleted"
+
+
+def test_who_takes_the_id_of_a_file_removed_by_hand_inherits_nothing(operator, root):
+    (root / "o1.md").unlink()
+    operator.call("index.sync")
+    new = {"type": "org", "id": "o1", "fields": {"title": "Another"}}
+    before = ledger(root, "o1").read_bytes()
+    operator.call("entry.create", kb="open", **new, dry_run=True)
+    assert ledger(root, "o1").read_bytes() == before
+    made = operator.call("entry.create", kb="open", **new)
+    assert made["warnings"] == [] and shown(operator, "o1") == []
+    end = json.loads(ledger(root, "o1").read_bytes()[len(before) :])
+    assert (end["verdict"], end["note"]) == ("deleted", "entry absent when re-created")
+
+
+def test_a_create_that_is_refused_closes_nothing(operator, root):
+    before = ledger(root, "o1").read_bytes()
+    with pytest.raises(ValidationError):
+        operator.call("entry.create", kb="open", type="org", id="o1", fields={"title": "Taken"})
+    assert ledger(root, "o1").read_bytes() == before
+
+
+def test_a_renamed_entry_does_not_inherit_from_a_deleted_one(operator, root):
+    operator.call("entry.delete", kb="open", id="o1")
+    operator.call("meta.append", kb="open", id="o2", record=said("three"))
+    operator.call("entry.rename", kb="open", id="o2", to="o1")
+    assert shown(operator, "o1") == ["three"]

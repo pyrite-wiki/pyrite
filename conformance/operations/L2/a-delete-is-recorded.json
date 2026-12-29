@@ -1,0 +1,36 @@
+{
+  "why": "In a KB that has opted in to meta, a delete is recorded in the entry's ledger, which it starts if there was none (ADR-0055 4.3). One that has not gets no such file: L2/delete-leaves-the-links.",
+  "fixture": "writes",
+  "alone": true,
+  "files": {
+    "notes/kb.yaml": [
+      "name: notes\n",
+      "kb_type: generic\n",
+      "meta_format_version: 1\n",
+      "meta_fields: defaults\n",
+      "types:\n",
+      "  note:\n",
+      "    fields:\n",
+      "      summary: {type: text}\n"
+    ],
+    "notes/a-delete-is-recorded.md": [
+      "---\n",
+      "id: a-delete-is-recorded\n",
+      "type: note\n",
+      "title: Going\n",
+      "---\n",
+      "Text.\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "entry.delete",
+      "params": {"kb": "notes", "id": "a-delete-is-recorded"},
+      "expect": {"result": {"id": "a-delete-is-recorded", "changed": true}},
+      "after": {
+        "notes/a-delete-is-recorded.md": null,
+        "notes/.kb/meta/a-delete-is-recorded.jsonl": {"$changed": true}
+      }
+    }
+  ]
+}

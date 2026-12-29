@@ -1,0 +1,50 @@
+{
+  "why": "A rename carries the entry's ledger with it, line for line, and leaves none under the old id (ADR-0055 4.3).",
+  "fixture": "writes",
+  "files": {
+    "notes/a-ledger-follows.md": [
+      "---\n",
+      "id: a-ledger-follows\n",
+      "type: note\n",
+      "title: Moves\n",
+      "---\n",
+      "Text.\n"
+    ],
+    "notes/.kb/meta/a-ledger-follows.jsonl": [
+      "{\"id\": \"r-000000000000000000000001\", \"ts\": \"2026-01-01T00:00:00Z\", \"author\": \"ann\", \"kind\": \"comment\", \"target\": \"entry\", \"note\": \"looked at it\"}\n",
+      "{\"id\": \"r-000000000000000000000002\", \"ts\": \"2026-01-02T00:00:00Z\", \"author\": \"bob\", \"kind\": \"comment\", \"target\": \"entry\", \"note\": \"looked again\"}\n"
+    ]
+  },
+  "requests": [
+    {
+      "op": "meta.read",
+      "params": {"kb": "notes", "id": "a-ledger-follows"},
+      "expect": {"result": {"records": {"$ordered": [{"note": "looked at it"}, {"note": "looked again"}]}}}
+    },
+    {
+      "op": "entry.rename",
+      "params": {"kb": "notes", "id": "a-ledger-follows", "to": "a-ledger-followed"},
+      "expect": {"result": {"id": "a-ledger-followed", "changed": true}},
+      "after": {
+        "notes/a-ledger-follows.md": [
+          "---\n",
+          "id: a-ledger-followed\n",
+          "type: note\n",
+          "title: Moves\n",
+          "---\n",
+          "Text.\n"
+        ],
+        "notes/.kb/meta/a-ledger-follows.jsonl": null,
+        "notes/.kb/meta/a-ledger-followed.jsonl": [
+          "{\"id\": \"r-000000000000000000000001\", \"ts\": \"2026-01-01T00:00:00Z\", \"author\": \"ann\", \"kind\": \"comment\", \"target\": \"entry\", \"note\": \"looked at it\"}\n",
+          "{\"id\": \"r-000000000000000000000002\", \"ts\": \"2026-01-02T00:00:00Z\", \"author\": \"bob\", \"kind\": \"comment\", \"target\": \"entry\", \"note\": \"looked again\"}\n"
+        ]
+      }
+    },
+    {
+      "op": "meta.read",
+      "params": {"kb": "notes", "id": "a-ledger-followed"},
+      "expect": {"result": {"records": {"$ordered": [{"note": "looked at it"}, {"note": "looked again"}]}}}
+    }
+  ]
+}

@@ -22,10 +22,22 @@ from ..exceptions import (
     EntryUnreadableError,
     PyriteError,
     QuerySyntaxError,
+    ValidationError,
+    public_text,
 )
 from ..schema.kb_schema import plugin_validators
+from ..schema.meta_ledger import (
+    KB_META_KEY,
+    after_boundary,
+    ledger_name,
+    ledger_names_in,
+    meta_format_known,
+    opted_in_at_all,
+    parse_ledger,
+    read_ledger,
+)
 from ..services import protocol_queries
-from ..services.acting import acting_as, local_process, read_grant
+from ..services.acting import acting_account, acting_as, local_process, read_grant
 from ..services.hook_runner import HookRunner
 from ..services.kb_service import KBService
 from ..services.search_service import SearchService
@@ -33,6 +45,7 @@ from ..services.task_service import register_task_hooks
 from ..storage.errors import storage_error_from
 from ..storage.file_operations import Append, Remove, ReplaceBody, Set, Unset
 from ..storage.index import content_hash
+from ..storage.meta_append import append_records, copy_ledger, deleted_record, drop_ledger
 from ..storage.repository import KBRepository
 from ..utils.file_lock import NotInGitRepository, lock_dir_for
 from ..utils.frontmatter import Frontmatter, split_frontmatter
@@ -249,14 +262,25 @@ class NativeEngine:
         if p["id"]:
             spec["id"] = p["id"]
         config = self._svc._writable_kb(p["kb"])
-        result = self._svc._prepare_and_save(
-            p["kb"],
-            config,
-            spec,
-            allow_undeclared=bool(p.get("allow_undeclared")),
-            dry_run=p["dry_run"],
-        )
-        return self._written(result, p["kb"], p["dry_run"])
+
+        def save(dry_run: bool) -> Any:
+            return self._svc._prepare_and_save(
+                p["kb"],
+                config,
+                dict(spec),
+                allow_undeclared=bool(p.get("allow_undeclared")),
+                dry_run=dry_run,
+            )
+
+        warned: list[str] = []
+        if not p["dry_run"] and ledger_names_in(config.path):
+            # Records of an entry whose file somebody removed by hand are not
+            # the new one's (ADR-0055 3a.4).
+            entry_id = save(dry_run=True).entry.id
+            if self._records(config, entry_id):
+                warned = self._ended(config, entry_id, "entry absent when re-created")
+        out = self._written(save(p["dry_run"]), p["kb"], p["dry_run"])
+        return {**out, "warnings": [*out["warnings"], *warned]}
 
     def _entry_edit(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
         config = self._svc.require_kb(p["kb"])
@@ -286,19 +310,65 @@ class NativeEngine:
                 self._svc._refuse_ungoverned_task_removal(entry)
             return {"id": p["id"], "changed": True, "warnings": []}
         result = self._svc.delete_entry(p["id"], p["kb"], readable_kbs=readable)
-        return {"id": p["id"], "changed": result.deleted, **result.as_dict()}
+        out = {"id": p["id"], "changed": result.deleted, **result.as_dict()}
+        kept = self._has_ledger(config, p["id"])
+        if result.deleted and (kept or opted_in_at_all(config.kb_schema)):
+            # Its ledger stays, closed: who has the id next reads none of it
+            # (ADR-0055 4.3). A KB that keeps no meta gets no file (decision 1).
+            out["warnings"] = [*out["warnings"], *self._ended(config, p["id"], "entry deleted")]
+        return out
+
+    @staticmethod
+    def _has_ledger(config: Any, *ids: str) -> bool:
+        return not {ledger_name(i) for i in ids}.isdisjoint(ledger_names_in(config.path) or ())
+
+    def _records(self, config: Any, entry_id: str) -> list[dict[str, Any]]:
+        """The ledger's records about the entry that has this id now."""
+        text = read_ledger(config.path, ledger_name(entry_id))
+        return after_boundary(parse_ledger(text or "")[0])
+
+    def _append(self, config: Any, entry_id: str, record: dict[str, Any]) -> dict[str, Any]:
+        live = self._db.backend.entry_ids_folding_like(entry_id, config.name)
+        root, schema = config.path, config.kb_schema
+        return append_records(root, schema, entry_id, [record], live_ids=live)[0]
+
+    def _ended(self, config: Any, entry_id: str, note: str) -> list[str]:
+        """Append the deletion boundary. One that is refused is a warning: the
+        entry is gone by now."""
+        try:
+            self._append(config, entry_id, deleted_record(acting_account() or "pyrite", note))
+        except (PyriteError, OSError) as exc:
+            return [
+                f"The ledger of '{entry_id}' does not say that it was deleted: {public_text(exc)}"
+            ]
+        return []
 
     def _entry_rename(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
-        self._get(p["id"], p["kb"])
-        if p["to"] != p["id"] and self._svc._read_entry(p["to"], p["kb"]) is not None:
-            raise EntryExistsError(f"Entry '{p['to']}' already exists in KB '{p['kb']}'")
-        result = self._svc.rename_entry(p["id"], p["to"], p["kb"])
+        config, old, new = self._svc.require_kb(p["kb"]), p["id"], p["to"]
+        config.refuse_writes()
+        self._get(old, p["kb"])
+        if new != old and self._svc._read_entry(new, p["kb"]) is not None:
+            raise EntryExistsError(f"Entry '{new}' already exists in KB '{p['kb']}'")
+        # The ledger under the new id, then the entry, then the old ledger
+        # (ADR-0055 4.3): cut short, no record is lost.
+        carries = new != old and self._has_ledger(config, old, new)
+        if carries:
+            if not meta_format_known(config.kb_schema):
+                raise ValidationError("This KB's ledgers are of a format this Pyrite cannot move")
+            self._svc.rename_entry(old, new, p["kb"], dry_run=True)
+            copy_ledger(config.path, old, new)
+        result = self._svc.rename_entry(old, new, p["kb"])
         skipped = [
             f"{f['path']} still names the old id: {f['reason']}"
             for f in [*result.get("files_skipped", []), *result.get("files_partial", [])]
         ]
+        if carries:
+            try:
+                drop_ledger(config.path, old, copied_to=new)
+            except (PyriteError, OSError) as exc:
+                skipped.append(f"The ledger of '{old}' is still there: {public_text(exc)}")
         return {
-            "id": p["to"],
+            "id": new,
             "changed": bool(result["renamed"]),
             "warnings": skipped,
             "native": result,
@@ -463,6 +533,7 @@ class NativeEngine:
     def _index_health(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
         files: list[tuple[str, str]] = []
         stale: list[str] = []
+        left: list[str] = []  # no fault of the index: said, and still ok (ADR-0055)
         for kb in p["kb"]:
             if self.fault(kb) is not None:
                 files.append((kb, "kb.yaml"))
@@ -473,32 +544,25 @@ class NativeEngine:
                 files.append((kb, str(file["path"]).removeprefix(root)))
             for key in ("missing_files", "unindexed_files", "stale_entries", "content_changed"):
                 stale += [f"{kb}: {key}: {len(health[key])}"] if health[key] else []
+            for row in health.get("kb_meta", []):
+                if row["finding"] == "ledger_without_entry":
+                    left.append(f"{kb}: {row['finding']}: {row['name']}")
         unreadable = [{"kb": kb, "path": path} for kb, path in files]
-        return {"ok": not unreadable and not stale, "unreadable": unreadable, "stale": stale}
+        ok = not files and not stale
+        return {"ok": ok, "unreadable": unreadable, "stale": [*stale, *left]}
 
     # -- meta -------------------------------------------------------------
 
     def _meta_read(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
-        from ..schema.meta_ledger import KB_META_KEY, ledger_name, parse_ledger, read_ledger
-
         row = self._get(p["id"], p["kb"])
-        text = read_ledger(self._config.require_kb(p["kb"]).path, ledger_name(p["id"]))
-        return {"records": parse_ledger(text or "")[0], "meta": row.get(KB_META_KEY)}
+        records = self._records(self._config.require_kb(p["kb"]), p["id"])
+        return {"records": records, "meta": row.get(KB_META_KEY)}
 
     def _meta_append(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
-        from ..storage.meta_append import append_records
-
-        kb = self._svc.require_kb(p["kb"])
-        kb.refuse_writes()
+        config = self._svc.require_kb(p["kb"])
+        config.refuse_writes()
         self._get(p["id"], p["kb"])
-        written = append_records(
-            kb.path,
-            kb.kb_schema,
-            p["id"],
-            [p["record"]],
-            live_ids=self._db.backend.entry_ids_folding_like(p["id"], p["kb"]),
-        )
-        return {"record": written[0], "warnings": []}
+        return {"record": self._append(config, p["id"], p["record"]), "warnings": []}
 
 
 def _kind_of(root: Path) -> str:

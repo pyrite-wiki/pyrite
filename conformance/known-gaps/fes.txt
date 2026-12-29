@@ -6,8 +6,10 @@
 # when a listed case passes (remove its line).
 
 # Writes.
+L2/a-deletion-is-a-boundary  #2581 engine: the ledger moves to `.kb/meta/.archive/` when its id is used again
+L2/a-ledger-nobody-closed  #2581 engine: the same, and no deletion record is appended
 L2/append-copies-quoting  #2581 engine: a new item is plain beside quoted ones
-L2/delete-leaves-the-links  #2581 engine or contract: a delete writes a record to `.kb/meta/<id>.jsonl` that nobody asked for
+L2/delete-leaves-the-links  #2581 engine: a delete starts a ledger in a KB that has not opted in to meta (ADR-0055 decision 1)
 L2/items-of-a-flow-list  #2581 engine: a one-line list is rewritten as a block list
 L2/nothing-of-the-tools-own-is-left  #2581 engine: `.kb/.write.lock` and `.kb/.tmp/` stay in the KB
 L2/set-keeps-the-gap-before-a-comment  #2581 engine: the spaces before a comment become one
