@@ -405,9 +405,12 @@ def _taken_under_a_reserved_name(record: Mapping[str, Any], name: str) -> set[st
         return set()
     restore = data.get(RESTORE)
     hints = restore if isinstance(restore, list) else []
-    hinted = {h.get("key") for h in hints if isinstance(h, dict)}
+    # A flow-style `restore` of the file's own may hold any value here, a list too.
+    keys = [h.get("key") for h in hints if isinstance(h, dict)]
+    hinted = {k for k in keys if isinstance(k, str)}
     # `move` wrote a hint for each key it took, but none for a mapping in flow
     # style: there the value itself is in the place of the record's own key.
+    # A flow-style `moved: true` is the marker's own bytes, so it is not named.
     taken = {k for k in RESERVED_SUB_KEYS if k in hinted}
     if data.get(SOURCE_KEY) != name:
         taken.add(SOURCE_KEY)

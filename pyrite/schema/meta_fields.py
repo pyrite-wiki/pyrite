@@ -408,7 +408,8 @@ def _reserved_sub_key(declaration: Any, sub: str) -> str:
         f"`{str(declaration).strip()}` cannot be declared meta: `{sub}` is reserved, a key a "
         f"ledger record keeps for itself ({names}; ADR-0055 3.2), so the value stays in the "
         "file. If `pyrite kb meta move` already took one out, `pyrite index health` names its "
-        "record: put the value back before you remove this declaration"
+        "record: run `pyrite kb meta inline` first, then put the value back by hand, then "
+        "remove this declaration"
     )
 
 

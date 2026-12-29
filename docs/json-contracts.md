@@ -2941,7 +2941,8 @@ opted in has no `kb_meta`, and its read is byte for byte what it was.
   lists lines that are not records (`{line, reason}`), records with no key
   (`{record, reason}`), and values an earlier version moved under a name that
   is reserved now (`{record, field, reason: "reserved_name"}`, for example
-  `review.moved`; ADR-0055 3.2, rule 9), until the key is back in the file or
+  `review.moved`; ADR-0055 3.2, rule 9; not `moved: true` from a flow-style
+  mapping, whose record is the same as a marked one), until the key is back in the file or
   its refused declaration leaves `kb.yaml`. Records before the
   last `work_log` with `verdict: "deleted"` are not read.
 

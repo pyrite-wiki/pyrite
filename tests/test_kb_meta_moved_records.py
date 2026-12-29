@@ -498,6 +498,24 @@ def test_a_record_with_no_restore_hint_is_named_by_its_value(tmp_path, name, dat
     assert _held(_run(kb, "inline")["skipped"]) == [(f"review.{name}", "r-dev")]
 
 
+def test_a_flow_style_restore_of_the_files_own_is_named_whatever_it_holds(tmp_path):
+    """The value stands where the hints would: a `key` in it that is not text
+    once ended `index health` for the whole KB."""
+    old = _record("r-dev", MOVER, BOTH_OUT, {"agent": "glm", "restore": [{"key": ["a"]}]})
+    kb = _kb(tmp_path, ("review.agent", "review.restore"), BARE, [old])
+    read = _read(tmp_path, kb)
+    assert _held(read["kb_meta"]["skipped"]) == [("review.restore", "r-dev")]
+    (row,) = [r for r in read["health"] if r["finding"] == "skipped"]
+    assert _held(row["items"]) == [("review.restore", "r-dev")]
+
+
+@pytest.mark.control(reason="a documented limit: the record is the same as a marked one")
+def test_a_flow_style_moved_true_cannot_be_told_from_the_marker(tmp_path):
+    old = _record("r-dev", MOVER, BOTH_OUT, {"agent": "glm", "moved": True})
+    kb = _kb(tmp_path, ("review.agent", "review.moved"), BARE, [old])
+    assert _run(kb, "inline")["skipped"] == []
+
+
 def test_a_sub_key_a_later_record_gives_is_not_named_as_lost(tmp_path):
     """The dev record names another field, so its `agent` is unread; a check
     recorded since gives `agent`, and only `source_key` is still missing."""

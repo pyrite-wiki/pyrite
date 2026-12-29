@@ -73,7 +73,9 @@ types:
   its value stays in the file. The names are exact (`Moved` is another key),
   and a field declared whole may have one. The list is `reserved_sub_keys` in
   `conformance/meta-lists.json`. If an earlier version moved such a value,
-  `pyrite index health` names the record that holds it.
+  `pyrite index health` names the record that holds it, except `moved: true`
+  from a flow-style mapping (`{by: ana, moved: true}`), whose record is the
+  same as a marked one.
 - A refused declaration is an error in `pyrite schema validate`
   (`schema_meta_fields`) and is ignored everywhere else. A writer name
   (`checkpoints`, `reviews`, `qa_assessments`) that the type also declares as
