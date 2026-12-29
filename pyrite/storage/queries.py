@@ -14,10 +14,12 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 
-from ..protocols.query import ProtocolQuery
 from . import effective_status
 from .backends.base_backend import escape_like, kb_names_clause, shape_entry_rows
 from .models import Setting
+
+if TYPE_CHECKING:
+    from ..protocols.query import ProtocolQuery
 
 
 def _scoped_entries(
@@ -80,7 +82,7 @@ class QueryMixin:
         state: str | None = None,
         status: str | None = None,
         non_empty: bool = False,
-        where: ProtocolQuery | None = None,
+        where: "ProtocolQuery | None" = None,
     ) -> list[dict[str, Any]]:
         """Full-text search across entries using FTS5."""
         return self._backend.search(

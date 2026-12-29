@@ -518,4 +518,5 @@ about the name of the test: compare what each side says before calling a failure
 A third fault was waiting behind the job that stopped early. Every start of `pyrite` loaded 19 more
 modules, the engine among them, because one plugin imported it for a table of plain data. The
 start-up budget passed on the Python here and failed on the one CI uses. A count has a margin that
-differs by machine; the test added names what must not be loaded.
+differs by machine; the tests added name what must not be loaded. I fixed the commands that failed here
+and not the ones just under the line, so CI failed once more on three of those.

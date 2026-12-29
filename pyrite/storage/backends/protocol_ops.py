@@ -8,16 +8,18 @@ import json
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
 from ...protocols import tables
-from ...protocols.compile import MAX_GROUPS, Compiler, Context, merge_groups
-from ...protocols.graph import Key
-from ...protocols.query import ProtocolQuery
 from ...protocols.registry import REPORTS
-from ...protocols.relations import Relation
+
+if TYPE_CHECKING:
+    from ...protocols.compile import Context
+    from ...protocols.graph import Key
+    from ...protocols.query import ProtocolQuery
+    from ...protocols.relations import Relation
 
 
 class ProtocolOps:
@@ -190,6 +192,8 @@ class ProtocolOps:
         return {(r["scheme"], r["norm"]) for r in rows}
 
     def protocol_waiting(self, relations: list[Relation], context: Context) -> set[Key]:
+        from ...protocols.compile import Compiler
+
         compiler = Compiler(replace(context, prefix="w"))
         rows = self._exec(compiler.waiting(relations), dict(compiler.params))
         return {tuple(r.values()) for r in rows}  # type: ignore[misc]
@@ -267,6 +271,8 @@ class ProtocolOps:
 
     def aggregate(self, query: ProtocolQuery, **filters: Any) -> dict[str, Any]:
         """The aggregate over the entries ``list_entries(**filters)`` would give."""
+        from ...protocols.compile import MAX_GROUPS, merge_groups
+
         resolved = self.resolve_protocols(query, filters.get("kb_name"), filters.get("kb_names"))
         rows, shape = self.aggregate_rows(resolved, limit=MAX_GROUPS + 1, **filters)
         return merge_groups([rows], shape)

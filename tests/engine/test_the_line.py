@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts import startup_profile
+
 ENGINE = Path(__file__).resolve().parents[2] / "pyrite" / "engine"
 #: Below the line, or a way round it.
 BELOW = ("storage", "sqlite3", "sqlalchemy", "services", "server", "cli")
@@ -51,3 +53,25 @@ def test_a_start_of_the_cli_loads_no_engine_and_no_query_compiler(asked):
         [sys.executable, "-c", script, asked], capture_output=True, text=True, timeout=60
     )
     assert done.stdout.splitlines()[-1].split() == ["LOADED"], done.stderr
+
+
+@pytest.mark.parametrize("name", ["get", "search", "create"])
+def test_a_command_with_no_clause_loads_no_query_compiler(name, tmp_path):
+    spec = next(s for s in startup_profile.COMMANDS if s.name == name)
+    home, state = startup_profile.prepare_temp_kb(tmp_path, timeout=60.0)
+    command = startup_profile.build_command(
+        spec, startup_profile.render_args(spec, run_id=0), importtime=True
+    )
+    done = subprocess.run(
+        command,
+        cwd=home,
+        env=startup_profile.isolated_env(home, state),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    loaded = startup_profile.imported_modules(startup_profile.parse_importtime(done.stderr))
+    asked = {"compile", "query", "where", "graph"}
+    assert not {f"pyrite.protocols.{m}" for m in asked} & loaded
+    assert not {m for m in loaded if m.startswith("pyrite.engine")}

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast, overload
 if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
 
+    from ..protocols.query import ProtocolQuery
     from .kb_registry_service import KBRegistryService
 
 from ..config import KBConfig, PyriteConfig
@@ -60,7 +61,6 @@ from ..models.base import _is_blank_title, _timestamp_instant
 from ..models.core_types import as_stored_text, could_hold_id, id_text, read_entry_id
 from ..models.factory import build_entry
 from ..plugins.context import PluginContext
-from ..protocols.query import ProtocolQuery
 from ..schema import Link, Source, non_slug_id_warning
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.field_aliases import DERIVED_KEY
@@ -115,7 +115,6 @@ from ..utils.kb_files import (
 )
 from ..utils.metadata import declared_over_bag, parse_metadata
 from ..utils.yaml import load_yaml
-from . import protocol_queries
 from .access_policy import named_kb
 from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
@@ -5156,11 +5155,18 @@ class KBService:
         return self.aggregate(query, text=text, **filters)
 
     def protocol_query(self, where: Any = None, agg: Any = None, **scope: Any) -> Any:
-        """``where``/``agg`` as a query over the KBs in ``scope`` (ADR-0056)."""
+        """``where``/``agg`` as a query over the KBs in ``scope`` (ADR-0056), or
+        None when both are empty: a plain search loads no compiler."""
+        if not where and not agg:
+            return None
+        from . import protocol_queries
+
         return protocol_queries.protocol_query(self.config, where, agg, **scope)
 
     def protocol_notices(self, query: Any, **scope: Any) -> list[str]:
         """What the answer to ``query`` leaves out, or why it can hold nothing."""
+        from . import protocol_queries
+
         return protocol_queries.notices(self.config, self.db, query, **scope)
 
     def aggregate(self, query: Any, *, text: str | None = None, **filters: Any) -> dict[str, Any]:

@@ -44,7 +44,6 @@ from ..models.protocols import (
     Temporal,
 )
 from ..protocols.bindings import TypeBindings, bindings_for_type
-from ..protocols.project import project
 from ..schema.field_aliases import (
     DERIVED_KEY,
     NotAFieldError,
@@ -1806,6 +1805,8 @@ class IndexManager:
             "title": data["title"],
             "aliases": data["aliases"],
         }
+        from ..protocols.project import project
+
         projected = project(
             values,
             bindings,

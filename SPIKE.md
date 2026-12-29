@@ -48,7 +48,9 @@ lacks; in CI it failed for the `bindings` this branch adds to `orient`.
 tests, at a list that may only shrink: `ALLOWED` of `test_response_text_is_pyrites.py` has a new
 row for fes2's refusals, now with its reason in a commit, as the check asks. Its tests, run here on
 CI's versions, failed eight times on what a start of `pyrite` loads; the engine and the query
-compiler are loaded when used now, and the ceiling is as it was. CodeQL reports nine
+compiler are loaded when used now, and the ceiling is as it was. CI's second run (`4555019`) failed on the
+same count for `get`, `search` and `create`, by 2 to 4 modules: it has packages this container
+lacks, so its margin is smaller. Those three load no query compiler now unless a clause is given. CodeQL reports nine
 alerts: eight on lines this branch does not change, and one on the pattern for a quoted value in
 `pyrite/protocols/where.py`, which it calls slow. It is not: it is tried at one place only, and its
 time grew about in step with the length, up to a million characters (75 ms).

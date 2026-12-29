@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import copy
 import struct
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from ...protocols.query import ProtocolQuery
 from ..models import Link
 from ..virtual_tables import FTS_COLUMNS, fts_columns_read
 from .base_backend import (
@@ -29,6 +28,9 @@ from .base_backend import (
 )
 from .capabilities import BackendCapability
 from .protocol import DEFAULT_MIN_SIMILARITY, SemanticRows, similarity_from
+
+if TYPE_CHECKING:
+    from ...protocols.query import ProtocolQuery
 
 #: sqlite-vec's hard ceiling on ``k`` in a KNN query. Asking for more is not a
 #: slow query but an error — sqlite-vec 0.1.9 raises

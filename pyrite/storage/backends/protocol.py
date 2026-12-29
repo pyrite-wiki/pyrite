@@ -9,9 +9,11 @@ protocol.  App-state tables (kb, user, repo, etc.) stay in PyriteDB/ORM.
 from __future__ import annotations
 
 import math
-from typing import Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from ...protocols.query import ProtocolQuery
+if TYPE_CHECKING:
+    from ...protocols.query import ProtocolQuery
+
 
 #: The vector leg returns no row less similar to the query than this (cosine).
 #: 0.155 is where the cutoff has always sat on SQLite: it was written as an L2

@@ -14,7 +14,7 @@ import logging
 import os
 import sys
 import threading
-from typing import Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from sqlalchemy import Engine, create_engine, event, text
 from sqlalchemy.engine import URL, make_url
@@ -22,12 +22,14 @@ from sqlalchemy.orm import Session
 
 from ...exceptions import StorageError
 from ...protocols import tables as protocol_tables
-from ...protocols.query import ProtocolQuery
 from ..models import Base, Link
 from ..virtual_tables import KEYWORD_SEARCHED_PARTS, postgres_fts_vector_expression
 from .base_backend import BaseBackend, _link_rows, escape_like, shape_entry_rows
 from .capabilities import BackendCapability
 from .protocol import DEFAULT_MIN_SIMILARITY, similarity_from
+
+if TYPE_CHECKING:
+    from ...protocols.query import ProtocolQuery
 
 logger = logging.getLogger(__name__)
 

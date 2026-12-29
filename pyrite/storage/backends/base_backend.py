@@ -20,7 +20,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy import CursorResult, Table, func, null
 from sqlalchemy.exc import OperationalError
@@ -28,7 +28,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
 from ...exceptions import StorageError
-from ...protocols.query import ProtocolQuery
 from ...protocols.tables import link_source
 from ...schema.meta_ledger import verified_column
 from ...utils.json_utils import SafeEncoder as _SafeEncoder
@@ -37,6 +36,9 @@ from ..errors import storage_error_from
 from ..models import Block, EdgeEndpoint, Entry, EntryRef, EntryTag, Link, Source, Tag
 from .protocol import DEFAULT_MIN_SIMILARITY, EmbeddedRowIds
 from .protocol_ops import ProtocolOps
+
+if TYPE_CHECKING:
+    from ...protocols.query import ProtocolQuery
 
 
 def kb_names_clause(
