@@ -36,10 +36,10 @@ sources:
 provenance:
   by: ana
   agent_confidence: 0.8
-steps:
-  - id: s1
-    text: Measure
-    done: true
+claims:
+  - id: k1
+    value: high
+    outcome: verified
 summary: kept here
 ---
 The river rose.
@@ -53,7 +53,7 @@ MOVED = [
     "sources[0].verified_date",
     "sources[1].verified",
     "provenance.agent_confidence",
-    "steps[0].done",
+    "claims[0].outcome",
 ]
 
 DECLARING = """name: kb
@@ -66,7 +66,7 @@ types:
       - sources[].verified
       - sources[].verified_date
       - provenance.agent_confidence
-      - steps[].done
+      - claims[].outcome
 """
 
 #: The file after a move, by hand: every declared key gone but created_at.
@@ -81,9 +81,9 @@ sources:
   - title: Notebook
 provenance:
   by: ana
-steps:
-  - id: s1
-    text: Measure
+claims:
+  - id: k1
+    value: high
 summary: kept here
 ---
 The river rose.
@@ -206,7 +206,7 @@ def test_after_a_move_a_read_gives_the_moved_values(kb_world):
         {"verified": False},
     ]
     assert fields["provenance"] == {"agent_confidence": 0.8}
-    assert fields["steps"] == [{"done": True}]
+    assert fields["claims"] == [{"outcome": "verified"}]
     assert meta["stale"] == [] and meta["orphaned"] == [] and meta["both"] == []
 
 
@@ -453,10 +453,10 @@ def test_inline_after_an_edit_puts_the_values_back_by_value(kb_world):
 def test_stale_and_orphaned_records_are_reported_not_inlined(kb_world):
     world, kb = kb_world()
     _run(world, "move")
-    # The first source's text changes (its record goes stale); the step goes
+    # The first source's text changes (its record goes stale); the claim goes
     # (its record is orphaned).
     edited = AFTER_MOVE.replace("title: Field report", "title: Field report, v2").replace(
-        "steps:\n  - id: s1\n    text: Measure\n", ""
+        "claims:\n  - id: k1\n    value: high\n", ""
     )
     (kb / "river-survey.md").write_text(edited)
     _git(kb, "commit", "-qam", "edit")
@@ -465,13 +465,13 @@ def test_stale_and_orphaned_records_are_reported_not_inlined(kb_world):
     assert [(s["field"], s["key"]) for s in data["stale"]] == [
         ("sources", "https://example.org/report")
     ]
-    assert [(o["field"], o["key"]) for o in data["orphaned"]] == [("steps", "s1")]
+    assert [(o["field"], o["key"]) for o in data["orphaned"]] == [("claims", "k1")]
     text = (kb / "river-survey.md").read_text()
     assert "verified: true" not in text and "verified: false" in text
     retired = set(_ledger(kb)[-1]["data"]["inlined"])
     by_ref = {r.get("source_ref") or r["data"].get("item_id"): r["id"] for r in _ledger(kb)}
     assert by_ref["https://example.org/report"] not in retired
-    assert by_ref["s1"] not in retired
+    assert by_ref["k1"] not in retired
 
 
 def test_an_explicit_null_in_the_file_stays_under_inline(kb_world):
@@ -522,14 +522,14 @@ def test_an_id_that_shares_its_ledger_by_case_is_skipped(kb_world):
 def test_a_field_filter_narrows_what_inline_reports(kb_world):
     world, kb = kb_world()
     _run(world, "move")
-    edited = AFTER_MOVE.replace("steps:\n  - id: s1\n    text: Measure\n", "")
+    edited = AFTER_MOVE.replace("claims:\n  - id: k1\n    value: high\n", "")
     (kb / "river-survey.md").write_text(edited)
     _git(kb, "commit", "-qam", "edit")
     _result, data = _run(world, "inline", "--field", "review_note", "--dry-run")
     assert data["entries"][0]["fields"] == ["review_note"]
     assert data["orphaned"] == []
-    _result, data = _run(world, "inline", "--field", "steps[].done", "--dry-run")
-    assert [o["key"] for o in data["orphaned"]] == ["s1"]
+    _result, data = _run(world, "inline", "--field", "claims[].outcome", "--dry-run")
+    assert [o["key"] for o in data["orphaned"]] == ["k1"]
 
 
 # --- round 2: an ignored ledger, partial inlines, repeated moves, nulls ----
@@ -621,17 +621,17 @@ def test_a_partial_inline_keeps_the_other_sub_keys_and_a_full_inline_restores_th
     assert meta["fields"] == {} and meta["both"] == [] and meta["stale"] == []
 
 
-STEPS_KB = """name: kb
+SUB_KEYS_KB = """name: kb
 types:
   source_note:
     meta_fields:
-      - steps[].done
-      - steps[].owner
+      - claims[].outcome
+      - claims[].found_by
       - provenance.agent_confidence
       - provenance.reviewer
 """
 
-STEPS_ENTRY = """---
+SUB_KEYS_ENTRY = """---
 id: river-survey
 type: source_note
 title: River survey
@@ -639,64 +639,86 @@ provenance:
   by: ana
   agent_confidence: 0.8
   reviewer: bo
-steps:
-  - id: s1
-    text: Measure
-    done: true
-    owner: ana
+claims:
+  - id: k1
+    value: high
+    outcome: verified
+    found_by: ana
 ---
 The river rose.
 """
 
 
 def test_a_second_move_of_other_sub_keys_keeps_the_first_moves_records_current(kb_world):
-    """On fields with no closed split list the item's hash changes when a
-    second sub-key moves; the second move re-appends the first move's values
-    with the new hash, superseding the old records, so nothing goes stale and
-    inline restores every value (B3, maintainer option (b))."""
-    world, kb = kb_world(kb_yaml=STEPS_KB, entry=STEPS_ENTRY)
+    """A mapping has no split list, so its hash changes when a second sub-key
+    moves; the second move re-appends the first move's values with the new
+    hash, superseding the old record, so nothing goes stale and inline
+    restores every value (B3, maintainer option (b)). A claim's hash leaves
+    its split list out, so nothing about it is restated (#3021)."""
+    world, kb = kb_world(kb_yaml=SUB_KEYS_KB, entry=SUB_KEYS_ENTRY)
     result, _data = _run(
-        world, "move", "--field", "steps[].done", "--field", "provenance.agent_confidence"
+        world, "move", "--field", "claims[].outcome", "--field", "provenance.agent_confidence"
     )
     assert result.exit_code == 0, result.output
     result, _data = _run(
-        world, "move", "--field", "steps[].owner", "--field", "provenance.reviewer"
+        world, "move", "--field", "claims[].found_by", "--field", "provenance.reviewer"
     )
     assert result.exit_code == 0, result.output
     fm = _frontmatter(kb)
-    assert fm["steps"] == [{"id": "s1", "text": "Measure"}]
+    assert fm["claims"] == [{"id": "k1", "value": "high"}]
     assert fm["provenance"] == {"by": "ana"}
     meta = _read_meta(world)
     assert meta["stale"] == [], meta["stale"]
-    assert meta["fields"]["steps"] == [{"done": True, "owner": "ana"}]
+    assert meta["fields"]["claims"] == [{"outcome": "verified", "found_by": "ana"}]
     assert meta["fields"]["provenance"] == {"agent_confidence": 0.8, "reviewer": "bo"}
-    superseded = [r for r in meta["records"] if r.get("superseded_by")]
-    assert len(superseded) == 2  # the first move's step and mapping records
+    superseded = {r["id"] for r in meta["records"] if r.get("superseded_by")}
+    # The first move's mapping record, and not its claim record.
+    assert [r["target"] for r in _ledger(kb) if r["id"] in superseded] == ["field:provenance"]
     result, data = _run(world, "inline")
     assert result.exit_code == 0, result.output
     assert data["stale"] == [] and data["skipped"] == []
-    assert (kb / "river-survey.md").read_text() == STEPS_ENTRY
+    assert (kb / "river-survey.md").read_text() == SUB_KEYS_ENTRY
     meta = _read_meta(world)
     assert meta["fields"] == {} and meta["stale"] == []
 
 
-def test_a_third_move_after_two_keeps_every_record_current(kb_world):
+@pytest.mark.parametrize(
+    ("declared", "values", "restated"),
+    [
+        # A mapping's hash covers every key: each later move restates.
+        ("provenance.", {"agent_confidence": 0.8, "reviewer": "bo", "method": "wet"}, True),
+        # A claim's leaves its split list out: no move restates (#3021).
+        ("claims[].", {"outcome": "verified", "found_by": "ana", "read": "wet"}, False),
+    ],
+    ids=["mapping", "claim"],
+)
+def test_a_third_move_after_two_keeps_every_record_current(kb_world, declared, values, restated):
     """Moving one sub-key at a time, three times over, never stales."""
-    kb_yaml = STEPS_KB + "      - steps[].note\n"
-    entry = STEPS_ENTRY.replace("    owner: ana\n", "    owner: ana\n    note: wet\n")
+    first, second, third = values
+    kb_yaml = SUB_KEYS_KB + "      - provenance.method\n      - claims[].read\n"
+    entry = SUB_KEYS_ENTRY.replace("  reviewer: bo\n", "  reviewer: bo\n  method: wet\n").replace(
+        "    found_by: ana\n", "    found_by: ana\n    read: wet\n"
+    )
+    name = declared.rstrip("[].")
+
+    def given(meta: dict):
+        got = meta["fields"][name]
+        return got[0] if isinstance(got, list) else got
+
     world, kb = kb_world(kb_yaml=kb_yaml, entry=entry)
-    for sub in ("done", "owner", "note"):
-        result, _data = _run(world, "move", "--field", f"steps[].{sub}")
+    for sub in values:
+        result, _data = _run(world, "move", "--field", f"{declared}{sub}")
         assert result.exit_code == 0, result.output
     meta = _read_meta(world)
     assert meta["stale"] == []
-    assert meta["fields"]["steps"] == [{"done": True, "owner": "ana", "note": "wet"}]
-    result, data = _run(world, "inline", "--field", "steps[].done")
+    assert given(meta) == values
+    assert any(r.get("supersedes") for r in _ledger(kb)) is restated
+    result, data = _run(world, "inline", "--field", f"{declared}{first}")
     assert result.exit_code == 0, result.output
     assert data["stale"] == [] and data["skipped"] == []
     meta = _read_meta(world)
     assert meta["stale"] == []
-    assert meta["fields"]["steps"] == [{"owner": "ana", "note": "wet"}]
+    assert given(meta) == {second: values[second], third: values[third]}
     result, data = _run(world, "inline")
     assert result.exit_code == 0, result.output
     assert data["stale"] == [] and data["skipped"] == []
@@ -704,12 +726,70 @@ def test_a_third_move_after_two_keeps_every_record_current(kb_world):
     assert _read_meta(world)["fields"] == {}
 
 
+STEPS_KB = """name: kb
+types:
+  source_note:
+    meta_fields:
+      - steps[].done
+      - review_note
+"""
+
+STEPS_ENTRY = """---
+id: river-survey
+type: source_note
+title: River survey
+review_note: checked twice
+steps:
+  - id: s1
+    text: Measure
+    done: true
+---
+The river rose.
+"""
+
+
+def test_a_sub_key_of_a_list_without_a_split_list_reads_and_converts_as_undeclared(kb_world):
+    """#3021: `steps[].done` is refused, so it is content: the read names it
+    neither unknown nor meta, `move` leaves it in the file, and nothing fails.
+    The type's other declaration stands."""
+    world, kb = kb_world(kb_yaml=STEPS_KB, entry=STEPS_ENTRY)
+    meta = _read_meta(world)
+    assert meta["unknown"] == [] and meta["fields"] == {}
+    result, data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    assert data["entries"][0]["fields"] == ["review_note"]
+    assert (kb / "river-survey.md").read_text() == STEPS_ENTRY.replace(
+        "review_note: checked twice\n", ""
+    )
+    wrote = world.cli("update", "river-survey", "-k", "kb", "-f", "steps[0].done=false")
+    assert wrote.exit_code == 0, wrote.output
+    assert _frontmatter(kb)["steps"] == [{"id": "s1", "text": "Measure", "done": False}]
+
+
+@pytest.mark.control(reason="a plugin's split list is accepted before and after #3021")
+def test_a_plugins_split_list_converts_and_comes_back(kb_world, monkeypatch):
+    """A list a plugin adds a split list for keeps its declared sub-keys
+    (ADR-0055 3a.3), keyed by `id:` and placed by `data.item_index` (3a.4)."""
+    from pyrite.schema.meta_fields import SPLIT_LISTS
+
+    monkeypatch.setitem(SPLIT_LISTS, "steps", ("done",))
+    world, kb = kb_world(kb_yaml=STEPS_KB, entry=STEPS_ENTRY)
+    result, _data = _run(world, "move")
+    assert result.exit_code == 0, result.output
+    assert _read_meta(world)["fields"]["steps"] == [{"done": True}]
+    (record,) = [r for r in _ledger(kb) if r["target"] == "field:steps"]
+    assert (record["data"]["item_id"], record["data"]["item_index"]) == ("s1", 0)
+    result, _data = _run(world, "inline")
+    assert result.exit_code == 0, result.output
+    assert (kb / "river-survey.md").read_text() == STEPS_ENTRY
+
+
 def test_a_partial_inline_of_a_mapping_restates_the_other_sub_key(kb_world):
     """`inline --field provenance.reviewer` puts `reviewer` back: the mapping's
     hash changes, so the record that still gives `agent_confidence` is
     restated under it, superseding the one it copies, and nothing is stale
     (ruling 2; review N5)."""
-    world, kb = kb_world(kb_yaml=STEPS_KB, entry=STEPS_ENTRY)
+    world, kb = kb_world(kb_yaml=SUB_KEYS_KB, entry=SUB_KEYS_ENTRY)
     result, _data = _run(world, "move", "--field", "provenance.agent_confidence")
     assert result.exit_code == 0, result.output
     result, _data = _run(world, "move", "--field", "provenance.reviewer")
@@ -724,7 +804,7 @@ def test_a_partial_inline_of_a_mapping_restates_the_other_sub_key(kb_world):
     assert meta["fields"]["provenance"] == {"agent_confidence": 0.8}
     result, data = _run(world, "inline")
     assert result.exit_code == 0, result.output
-    assert (kb / "river-survey.md").read_text() == STEPS_ENTRY
+    assert (kb / "river-survey.md").read_text() == SUB_KEYS_ENTRY
     assert _read_meta(world)["fields"] == {}
 
 
@@ -744,13 +824,13 @@ def _kill_the_append(monkeypatch):
 @pytest.mark.parametrize(
     ("kb_yaml", "entry", "fields", "left", "bytes_back"),
     [
-        # A field with no closed split list: writing `owner` back changes the
-        # item's hash, so the record that gave it reads as stale on the re-run.
+        # A mapping (no split list): writing `reviewer` back changes its
+        # hash, so the record that gave it reads as stale on the re-run.
         (
-            STEPS_KB,
-            STEPS_ENTRY,
-            ("steps[].owner", "provenance.reviewer"),
-            {"steps": [{"done": True}], "provenance": {"agent_confidence": 0.8}},
+            SUB_KEYS_KB,
+            SUB_KEYS_ENTRY,
+            ("claims[].found_by", "provenance.reviewer"),
+            {"claims": [{"outcome": "verified"}], "provenance": {"agent_confidence": 0.8}},
             True,
         ),
         # A closed split list: the hash leaves `verified` out, so the record
@@ -766,7 +846,7 @@ def _kill_the_append(monkeypatch):
             False,
         ),
     ],
-    ids=["no-split-list", "split-list"],
+    ids=["mapping-and-claim", "split-list"],
 )
 def test_a_partial_inline_killed_before_its_record_is_finished_by_a_rerun(
     kb_world, monkeypatch, kb_yaml, entry, fields, left, bytes_back

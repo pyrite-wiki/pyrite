@@ -322,8 +322,9 @@ triggers a new finding, is still refused (ADR-0042 decision 8).
 
 ## 6. Declared meta (`meta_fields`)
 
-A KB can declare which fields, which keys of a list's items, and which keys of
-a mapping are meta: a record of how the content was checked, not the content.
+A KB can declare which fields, which keys of a list's items (only the check
+keys of `sources` and `claims`), and which keys of a mapping are meta: a
+record of how the content was checked, not the content.
 A bounded MCP read (`kb_get`, `kb_batch_read`, `kb_list_entries`, `kb_recent`,
 `kb_search` and the entry resources) leaves them out and names each under
 `omitted`. Write the list as a block list; `[]` inside a flow list
@@ -348,8 +349,8 @@ a record key that matches twice is refused with `META_ITEM_UNMATCHED`, whose
 one). Setting one key by path (`-f 'claims[0].value=8'`, `-f 'review.score=4'`)
 and `--unset` are not judged: the first keeps the declared keys, the second is
 your explicit removal. The rule, the keys of `remove`'s result and the hash
-an item is matched by (`item_match_hash`, which also leaves out the declared
-keys; it is not ADR-0055's `value_hash`) are in
+an item is matched by (`item_match_hash`, which also leaves out a mapping's
+declared keys; it is not ADR-0055's `value_hash`) are in
 [Declared meta](json-contracts.md#declared-meta-omitted-and-writing-it-back).
 
 ## Not covered here

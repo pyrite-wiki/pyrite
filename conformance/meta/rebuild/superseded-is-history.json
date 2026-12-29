@@ -1,19 +1,19 @@
 {
-  "description": "A record named by a later record's supersedes is history (ADR-0055 3.2: a correction is a new record whose supersedes names the old one): it attaches to nothing, gives no value and is never stale, though its value_hash no longer matches the item. The superseding record and the record after it attach (#2571 B3).",
+  "description": "A record named by a later record's supersedes is history (ADR-0055 3.2: a correction is a new record whose supersedes names the old one): it attaches to nothing, gives no value and is never stale, though its value_hash no longer matches the item (the claim's value was edited after r-1). The superseding record and the record after it attach (#2571 B3).",
   "input": {
-    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nsteps:\n  - id: s1\n    text: Measure\n---\nThe river rose.\n",
+    "entry": "---\nid: river-survey\ntype: source_note\ntitle: River survey\nclaims:\n  - id: k1\n    value: high\n---\nThe river rose.\n",
     "declared": [
-      "steps[].done",
-      "steps[].owner"
+      "claims[].outcome",
+      "claims[].checked"
     ],
-    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:steps\",\"note\":\"\",\"value_hash\":\"sha256:e6a357f8e9d6f481cb6588adcd66361eb6c1b193ed80feda9a53f0267f0ebabb\",\"data\":{\"source_key\":\"steps\",\"item_id\":\"s1\",\"done\":true}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:steps\",\"note\":\"\",\"value_hash\":\"sha256:d3c72cb38974f9dec21ae9adcfae78dfac9a7adec4d1f55cb8325d5a9f6eb7ba\",\"supersedes\":\"r-1\",\"data\":{\"source_key\":\"steps\",\"item_id\":\"s1\",\"done\":true}}\n{\"id\":\"r-3\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:steps\",\"note\":\"\",\"value_hash\":\"sha256:d3c72cb38974f9dec21ae9adcfae78dfac9a7adec4d1f55cb8325d5a9f6eb7ba\",\"data\":{\"source_key\":\"steps\",\"item_id\":\"s1\",\"owner\":\"ana\"}}\n"
+    "ledger": "{\"id\":\"r-1\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"sha256:e7e93deb1693f6816a0c40ac912655ba88ee54a8995904649fdf9c5f0fb42780\",\"data\":{\"source_key\":\"claims\",\"item_id\":\"k1\",\"outcome\":\"verified\"}}\n{\"id\":\"r-2\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"sha256:a268246c7a51aee59e13fcb3d9a7664939006b97a42192e541f93189a40406bb\",\"supersedes\":\"r-1\",\"data\":{\"source_key\":\"claims\",\"item_id\":\"k1\",\"outcome\":\"verified\"}}\n{\"id\":\"r-3\",\"ts\":\"2026-02-01T09:00:00Z\",\"author\":\"pyrite kb meta\",\"kind\":\"verification\",\"target\":\"field:claims\",\"note\":\"\",\"value_hash\":\"sha256:a268246c7a51aee59e13fcb3d9a7664939006b97a42192e541f93189a40406bb\",\"data\":{\"source_key\":\"claims\",\"item_id\":\"k1\",\"checked\":\"2026-02-01\"}}\n"
   },
   "expected": {
     "fields": {
-      "steps": [
+      "claims": [
         {
-          "done": true,
-          "owner": "ana"
+          "outcome": "verified",
+          "checked": "2026-02-01"
         }
       ]
     },

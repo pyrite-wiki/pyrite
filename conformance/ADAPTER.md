@@ -144,8 +144,10 @@ tool's answer to it:
   class>"}`. Ask the tool's check; do not answer for it. The runner compares
   accepted against refused; the reason class is reported, not graded. Classes
   the runner itself uses: `never_meta`, `not_on_split_list`, `indexed_path`,
-  `needs_brackets`, `unparsable`. Pyrite's adapter answers from `pyrite schema
-  validate` and reports Pyrite's message as the class.
+  `needs_brackets`, `not_a_declaration` (`steps[]`, `review.agent.note`,
+  `metadata`: not a field, `field[].key` or `field.key`), `unparsable`.
+  Pyrite's adapter answers from `pyrite schema validate` and reports Pyrite's
+  message as the class.
 
 The adapter reports every declaration the file makes, so a manifest whose JSON
 copy has drifted from its `kb.yaml` fails `<fixture>/declarations`.
