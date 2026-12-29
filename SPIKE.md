@@ -30,11 +30,19 @@ checkout. They are installed now and stay on.
 | 5b | Core surfaces on the interface alone | CLI: 13 commands; MCP: 10 core read tools (`orient` among them) for every caller; REST: 17 read requests, in a test only. Bodies unchanged, on either engine | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`, `test_mcp_on_the_line.py`, `test_rest_on_the_line.py`; L19, L30 |
 | 6 | ADR-0060 questions 6 to 10 | evidence for all five | S13, S14, S16, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
 | - | Measurements; invariant tests; two fresh reviews (32 findings: fixed, in "Known limits", or withheld) | done | "Measurements" and "What fails when ..." below; L34 to L42 |
-| - | Report | `SPIKE-REPORT.md`; the last numbers are being taken | |
+| - | Report | done | `SPIKE-REPORT.md`; its commands were run from a clean clone |
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
 
-**Next:** the full suite once, the try-it commands from a clean clone, the last numbers of the report.
+**The full suite on the final code** (`7459c21`, 41 min, 4 workers, Postgres and `sqlite-vec`):
+46,535 passed, 3 failed, 400 skipped. All three fail on untouched `dev` too:
+`test_doc_agentic_teammate_clone.py` (wants `pyrite` on the PATH), `test_kb_meta_read_invariant.py::`
+`test_a_kb_with_no_meta_fields_and_a_ledger_reads_as_dev`, and
+`test_git_service.py::TestClone::test_clone_success`, which passes only when an earlier call has
+filled a cache of the process. The run before it, the first on this branch, had failed 64 tests
+that pass on `dev` (L42).
+
+**Next:** nothing is under way.
 
 ## What fails when code goes round an invariant
 
