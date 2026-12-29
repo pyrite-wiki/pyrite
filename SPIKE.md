@@ -25,16 +25,28 @@ checkout. They are installed now and stay on.
 | 1g | journalism and software-kb reads through protocols | done: software-kb 15 of 15 read tools; journalism 7 (sources, claims and evidence have no protocol that fits) | `extensions/{software-kb,journalism-investigation}/.../on_engine.py`, each compared with today's tools; L25, L27 |
 | 2 | Engine interface, native engine behind it | done, first version | `pyrite/engine/`, `tests/engine/` |
 | 3 | fes2 behind the same interface | done: 16 of 17 operations | `pyrite/engine/fes.py`, `tests/engine/test_fes.py`, `spike/fes-notes.md`; set `PYRITE_FES` to a fes2 binary; L26 |
-| 4 | Conformance: writes, protocol queries, refusals, authorization | done, 148 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
+| 4 | Conformance: writes, protocol queries, refusals, authorization | done, 150 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
 | 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
-| 5b | Core surfaces on the interface alone | CLI done: 12 commands, bodies unchanged, on either engine; MCP and REST not tried | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`; L19 |
+| 5b | Core surfaces on the interface alone | CLI: 12 commands; MCP: the 9 core read tools for every caller; bodies unchanged, on either engine. REST not tried | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`, `test_mcp_on_the_line.py`; L19, L30 |
 | 6 | ADR-0060 questions 6 to 10 | evidence for all five | S13, S14, S16, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
 | - | Measurements, invariant tests, reviews, report | to do | |
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
 
-**Next:** ADR-0060 question 6, the measurements, the
-review by a fresh agent, the report.
+**Next:** the measurements, the review by a fresh agent, the report.
+
+## What fails when code goes round an invariant
+
+| North-star rule | The test that fails |
+|---|---|
+| 1. Nothing above the line touches a KB file or the index | `tests/engine/test_invariants.py` `test_1_*` watches every file open and every SQL statement while core commands and plugin tools run; the same test without the line is caught, and so are three ways round it. `test_the_line.py` holds the imports |
+| 2. The suite is the definition; gaps are listed | `conformance/run.py`: a case that fails and is not in the engine's gap file fails the run, and so does a gap that passes |
+| 3. A write is a value-level operation with no unasked bytes | `conformance/operations/L2/` (whole file bytes after each edit), `test_session.py::test_an_edit_changes_only_what_it_names` |
+| 4. Derived state is derived | `test_invariants.py::test_4_after_writes_the_index_is_what_a_rebuild_makes`; `tests/protocols/` for the stamp and the fingerprint |
+| 5. Protocols are the query capabilities | `test_invariants.py::test_5_*` (only `pyrite/protocols` and the store name the tables), `conformance/operations/Q/` |
+| 6. A plugin sees a narrowed session | `test_host.py::test_a_call_carries_no_database_config_or_path`, `test_a_plugin_never_sees_past_the_caller`; `tests/test_plugin_contract_is_closed.py`; `test_1_a_plugin_that_goes_round_the_line_is_caught` |
+| 7. One point decides who may | `conformance/operations/O4/`, `test_session.py::test_a_kb_out_of_reach_answers_like_one_that_is_not_there` for every operation |
+| 8. One envelope, one set of exit codes | `conformance/operations/O3/` on both engines, `test_session.py::test_a_fault_of_the_engines_own_is_one_failed_request` |
 
 ## Baselines (before any change)
 
@@ -182,13 +194,16 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 | Test | Added | Why |
 |---|---|---|
 | `test_layer_boundaries.py` | `pyrite/engine/native.py` below the surfaces | it is the engine; the rest of the package may not (`tests/engine/test_the_line.py`) |
-| `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 71, with the two places a KB is opened by folder alone |
+| `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 74, with the two places a KB is opened by folder alone, one whole entry, and the other engine's own scratch files |
 | `test_server_paths_are_placed_by_one_constructor.py` | sites named `path` | clause paths and KB-relative paths; size 85 to 115. A clause's key is called `path`: a poor name in this repository |
 | `test_every_entry_point_passes_the_policy.py` | `Host.tool` reads a tool's handler | reached by no surface; access is asked of the caller's grants below the plugin (ADR-0059). ADR-0060 would make this the one chokepoint |
 | `experimental_surface.py` | `extensions/*/tests/test_*_on_engine.py` are security tests | they hold what each grant set may see |
 | `test_create_refuses_managed_fields.py` | the native engine's create | the same pipeline |
+| `test_entry_file_writers_are_one_function.py` | the other engine's configuration file | not an entry |
+| `test_response_text_is_pyrites.py` | fes2's refusals passed on, with folders cut out; two calls with `origin=` | the second is a name clash: `origin` already means whose text an error quotes (ADR-0052 N3), and ADR-0056 D19 uses it for which links count |
+| `test_cli_numeric_options_declare_a_range.py` | `backlinks --origin` is text | a choice |
 | `test_requested_effect_exit_code.py` | `protocol show`, `collections entries` are read-only | new commands |
-| `characterization/goldens`, MCP schema snapshots | new options, one new code each | additions only |
+| `characterization/goldens`, MCP schema snapshots | new options, one new code each; `bindings` in `kb_schema` and `kb_orient` | additions only |
 
 ## Access
 

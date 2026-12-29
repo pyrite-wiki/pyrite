@@ -21,7 +21,10 @@ from ..exceptions import (
     AmbiguousEntryError,
     EngineUnsupportedError,
     EntryNotFoundError,
+    EntryUnreadableError,
+    KBNotFoundError,
     ValidationError,
+    public_text,
 )
 from ..plugins import get_registry
 from ..schema.provenance import known_inverse_relation
@@ -56,7 +59,12 @@ def open_engine(config: Any, db: Any = None, name: str | None = None) -> Any:
     raise ValidationError(f"{VARIABLE} is '{name}': use native or fes")
 
 
-def _absent(name: str) -> EngineUnsupportedError:
+def engine_over(service: Any) -> Any:
+    """The engine ``PYRITE_ENGINE`` names, over the KBs and index of ``service``."""
+    return open_engine(service.config, service.db)
+
+
+def absent(name: str) -> EngineUnsupportedError:
     return EngineUnsupportedError(f"the engine interface has no operation for `{name}`")
 
 
@@ -69,19 +77,21 @@ class NoDatabase:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)
-        raise _absent(f"db.{name}")
+        raise absent(f"db.{name}")
 
 
 class EngineService:
     def __init__(self, engine: Any, config: Any, caller: Caller | None = None):
         self.config, self.engine = config, engine
-        self.session = Host(engine, get_registry()).session(caller or Caller.operator())
-        self._roots = {kb.name: str(kb.path) for kb in config.all_kbs()}
+        who = caller or Caller.operator()
+        self.session = Host(engine, get_registry()).session(who)
+        local = who.reach == "local"  # else no path of the machine leaves
+        self._roots = {kb.name: str(kb.path) for kb in config.all_kbs()} if local else {}
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)
-        raise _absent(f"svc.{name}")
+        raise absent(f"svc.{name}")
 
     def close(self) -> None:
         close = getattr(self.engine, "close", None)
@@ -137,6 +147,26 @@ class EngineService:
         row["backlinks"] = [self._backlink_row(link) for link in answer["links"]["in"]]
         return row
 
+    def get_entries(
+        self, ids: Iterable[tuple[str, str]], *, unreadable: Any = None, **_: Any
+    ) -> list[dict[str, Any]]:
+        rows = []
+        for entry_id, kb in dict.fromkeys(ids):
+            try:
+                row = self._row(self.session.call("entry.get", kb=kb, id=entry_id)["entry"])
+                # A batch says what a listing does, less than one read says.
+                rows.append({k: v for k, v in row.items() if k not in ("content_hash", "derived")})
+            except (EntryNotFoundError, KBNotFoundError):
+                continue
+            except EntryUnreadableError as exc:
+                if unreadable is not None:
+                    told = {"code": exc.error_code, "message": public_text(exc)}
+                    unreadable.append({"entry_id": entry_id, "kb_name": kb, **told})
+        return rows
+
+    def split_gone_kb_pairs(self, ids: list[tuple[str, str]], **_: Any) -> Any:
+        return ids, []
+
     def get_entry(self, entry_id: str, kb_name: str | None = None, **_: Any) -> Any:
         try:
             return self.read_entry(entry_id, kb_name)
@@ -152,15 +182,20 @@ class EngineService:
         links = self.session.call(
             "index.links", kb=kb_name, id=entry_id, direction="in", origin=link_origin
         )
-        return [self._backlink_row(link) for link in links["in"]]
+        said = ("origin",) if link_origin == "all" else ()
+        return [{**self._backlink_row(k), **{n: k[n] for n in said}} for k in links["in"]]
 
     def protocol_query(self, where: Any = None, agg: Any = None, **_: Any) -> Any:
         """The clauses as sent: the engine reads them."""
         if not where and not agg:
             return None
-        return SimpleNamespace(where=where, agg=agg, notes=[])
+        return SimpleNamespace(where=where, agg=agg, notes=None)
 
-    def protocol_notices(self, query: Any, **_: Any) -> list[str]:
+    def protocol_notices(self, query: Any, kb_name: str | None = None, **_: Any) -> list[str]:
+        """What the engine said with its answer, or would say if asked first."""
+        if query.notes is None:
+            asked = self._filters(kb_name, where=query)
+            query.notes = self.session.call("index.query", limit=0, **asked)["notes"]
         return list(query.notes)
 
     def _filters(
@@ -199,7 +234,7 @@ class EngineService:
         **filters: Any,
     ) -> list[dict[str, Any]]:
         if sort_by not in _SORTS:
-            raise _absent(f"a listing sorted by `{sort_by}`")
+            raise absent(f"a listing sorted by `{sort_by}`")
         answer = self.session.call(
             "index.query",
             sort=_SORTS[sort_by],
@@ -237,7 +272,7 @@ class EngineService:
     ) -> list[dict[str, Any]]:
         """Dated entries by the `date` field as text, as `pyrite timeline` has
         always compared it; `temporal` would find spans and months too."""
-        bounds = [(">=", date_from or "0000"), ("<=", date_to)]
+        bounds = [(">=", date_from or "0000-01-01"), ("<=", date_to)]
         clauses = [{"path": "date", "op": op, "value": v} for op, v in bounds if v]
         if min_importance > 1:
             clauses.append({"path": "importance", "op": ">=", "value": min_importance})
@@ -251,7 +286,9 @@ class EngineService:
             where=clauses,
             **({"kb": kb_name} if kb_name else {}),
         )
-        return [self._row(hit) for hit in answer["hits"]]
+        said = ("id", "kb_name", "title", "date", "importance", "location", "summary")
+        rows = [self._row(hit) for hit in answer["hits"]]
+        return [{k: row.get(k) for k in (*said, "entry_type", "status")} for row in rows]
 
     def recent(
         self,
@@ -264,7 +301,7 @@ class EngineService:
         **_: Any,
     ) -> tuple[list[dict[str, Any]], int]:
         if since is not None:
-            raise _absent("entries changed since a time")
+            raise absent("entries changed since a time")
         rows = self.list_entries(kb_name, limit=limit, offset=offset, entry_type=entry_type)
         return rows, self.count_entries(kb_name, entry_type=entry_type)
 
@@ -273,13 +310,13 @@ class EngineService:
     ) -> list[dict[str, Any]]:
         given = {"kb": kb_name} if kb_name else {}
         if prefix:
-            raise _absent("tags by prefix")
+            raise absent("tags by prefix")
         return self.session.call("index.tags", limit=limit, **given)["tags"]
 
     def search_response(self, query: str, **asked: Any) -> dict[str, Any]:
         for name in ("expand", "date_from", "date_to", "fips", "state"):
             if asked.get(name):
-                raise _absent(f"a search with `{name}`")
+                raise absent(f"a search with `{name}`")
         filters = {
             "kb": asked.get("kb_name"),
             "types": asked.get("entry_types"),
@@ -308,8 +345,11 @@ class EngineService:
             "match_basis": "the engine does not say how good its matches are",
             "legs_run": [asked.get("mode") or "keyword"],
         }
-        asked.get("warnings", []).extend(answer["notes"])
-        return {"results": results, "has_more": answer["more"], **worth}
+        said = asked.get("warnings")
+        said = [] if said is None else said
+        said += [note for note in answer["notes"] if note not in said]
+        notes = {"warnings": said} if said else {}
+        return {"results": results, "has_more": answer["more"], **worth, **notes}
 
     # -- writing --------------------------------------------------------------
 
@@ -320,7 +360,7 @@ class EngineService:
         if str(fields.get("importance")).isdecimal():
             fields["importance"] = int(fields["importance"])  # a command line has only text
         if allow_undeclared:
-            raise _absent("a create of a type the KB does not declare")
+            raise absent("a create of a type the KB does not declare")
         given = {"id": spec["id"]} if spec.get("id") else {}
         return self._written(
             self.session.call(
@@ -384,7 +424,7 @@ class EngineService:
 
     def rename_entry(self, old_id: str, new_id: str, kb_name: str, **asked: Any) -> dict[str, Any]:
         if asked.get("dry_run") or not asked.get("update_links", True):
-            raise _absent("a rename that is a dry run or leaves the links")
+            raise absent("a rename that is a dry run or leaves the links")
         return dict(self.session.call("entry.rename", kb=kb_name, id=old_id, to=new_id))
 
     def add_link(

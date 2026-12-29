@@ -17,7 +17,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..exceptions import (
     ConflictError,
-    EngineUnsupportedError,
     EntryExistsError,
     EntryNotFoundError,
     EntryUnreadableError,
@@ -298,20 +297,11 @@ class NativeEngine:
 
     def _index_query(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
         view = self._view(p)
-        where = self._svc.protocol_query(p["where"], None, **view)
+        where = self._svc.protocol_query(self._clauses(p), None, **view)
         include = set(p["include"] or ("fields",))
         out: dict[str, Any] = {}
         if p["text"] is None:
-            filters = {
-                "entry_type": _only(p, "types"),
-                "tag": _only(p, "tags"),
-                "where": where,
-                **view,
-            }
-            if p["exclude_types"]:
-                raise EngineUnsupportedError("A listing takes `types`, not `exclude_types`")
-            if p["archived"]:
-                raise EngineUnsupportedError("A listing does not take `archived`")
+            filters = {"where": where, "include_archived": p["archived"], **view}
             rows = self._svc.list_entries(
                 sort_by=_SORT.get(p["sort"] or "updated", p["sort"]),
                 sort_order=p["order"],
@@ -335,18 +325,33 @@ class NativeEngine:
                 tags=p["tags"],
                 include_archived=p["archived"],
                 mode=p["mode"],
-                limit=p["limit"],
+                limit=p["limit"] or 1,
                 offset=p["offset"],
                 where=where,
                 warnings=notes,
                 **view,
             )
             rows = answer.pop("results")
+            if not p["limit"]:  # asked only for what goes with the hits
+                answer["has_more"], rows = bool(rows), []
             total, more = None, answer.pop("has_more")
             notes = answer.pop("warnings", [])
             out["search"] = answer
         hits = [self._hit(row, include) for row in rows]
         return {"hits": hits, "total": total, "more": more, "notes": notes, **out}
+
+    @staticmethod
+    def _clauses(p: dict[str, Any]) -> list[Any] | None:
+        """The clauses asked. A listing's filters are clauses too: the services'
+        listing takes one type and one tag, and no type to leave out."""
+        where = p["where"]
+        clauses = [where] if isinstance(where, str | dict) else list(where or [])
+        if p["text"] is None:
+            if p["types"]:
+                clauses.append({"path": "type", "op": "in", "args": p["types"]})
+            clauses += [{"path": "type", "op": "!=", "value": t} for t in p["exclude_types"] or ()]
+            clauses += [{"path": "tags", "op": "=", "value": t} for t in p["tags"] or ()]
+        return clauses or None
 
     def _hit(self, row: dict[str, Any], include: set[str]) -> dict[str, Any]:
         found = {k: row.pop(k) for k in _FOUND if k in row}
@@ -475,13 +480,6 @@ def _record_of_text(kb: str, text: str) -> dict[str, Any]:
         "body": body.strip(),
         "content_hash": content_hash(text.encode()),
     }
-
-
-def _only(p: Mapping[str, Any], name: str) -> str | None:
-    values = p[name]
-    if values and len(values) > 1:
-        raise EngineUnsupportedError(f"A listing takes one of `{name}`; use `where` for more")
-    return values[0] if values else None
 
 
 def _operation(op: dict[str, Any]) -> Any:

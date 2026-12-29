@@ -91,6 +91,19 @@ DECIDED_INSIDE: dict[Site, Entry] = {
         {"path.exists": 2, "path.iterdir": 1},
         "the operator's own command line names the folder; which of its folders are KBs",
     ),
+    ("pyrite/engine/fes.py", "Library._await"): (
+        {"path.read_text": 1, "os.path.exists": 1},
+        "the other engine's own log and socket, in Pyrite's scratch folder; no KB file",
+    ),
+    ("pyrite/engine/fes.py", "_own_folder"): (
+        {"path.mkdir": 1, "open": 1},
+        "the scratch folder and lock of one library of the other engine; no KB file",
+    ),
+    ("pyrite/engine/native.py", "NativeEngine._read"): (
+        {"KBFiles.read_bytes": 2},
+        "one entry whole: the path the repository found, before and after it is parsed, so "
+        "record and hash are of the same bytes; read through KBFiles.read_bytes",
+    ),
     ("pyrite/engine/native.py", "_kind_of"): (
         {"KBFiles.read_bytes": 1},
         "the `kb_type` of a KB opened by folder alone, read through KBFiles.read_bytes",
@@ -828,7 +841,7 @@ LOCAL_ONLY: dict[Site, Entry] = {
 }
 
 SIZES = {
-    "DECIDED_INSIDE": 71,
+    "DECIDED_INSIDE": 74,
     "SAME_ANSWER": 26,
     "NOT_A_KB_FILE": 72,
     "LOCAL_ONLY": 7,

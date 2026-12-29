@@ -358,6 +358,7 @@ def test_the_new_scripts_need_only_the_standard_library(tmp_path):
             capture_output=True,
             text=True,
             cwd=tmp_path,
+            timeout=30,
         )
         assert "usage" in proc.stdout + proc.stderr
         assert "Traceback" not in proc.stderr

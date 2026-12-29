@@ -4820,6 +4820,7 @@ class KBService:
         min_importance: int | None = None,
         *,
         include_warnings: bool = False,
+        include_archived: bool = False,
         where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """List entries with pagination."""
@@ -4834,6 +4835,7 @@ class KBService:
             offset=offset,
             status=status,
             min_importance=min_importance,
+            include_archived=include_archived,
             where=where,
         )
         if include_warnings:

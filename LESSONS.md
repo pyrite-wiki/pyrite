@@ -310,3 +310,24 @@ It needed a rule ADR-0056 does not state: **the group keys of one protocol are r
 and from the row the clauses on that protocol chose**. Before, `count(*) by quantifiable.unit where
 quantifiable.unit = USD` also counted the entry's EUR amount, because the clause picked entries and
 the group read all their rows. `by from, to` gave every pair of a payer with a payee.
+
+## L30. A server says who is asking on every call, so one place can turn that into a session
+
+Pyrite's MCP tools pass `readable_kbs=` (or `kb_names=`) to a service on each call. An object that
+reads that argument, makes a `Caller` of it and opens a session per call puts the nine core read
+tools on the interface with no change to a tool: 18 requests, three callers, 54 of 54 answers
+equal. The same server then ran on fes2. What differs there is all storage detail: the hash
+algorithm, index times fes2 does not keep, whether `pages` stands in `metadata` or beside it, how
+good a search match is.
+
+What it showed:
+- the engine needed `limit: 0` ("what goes with the hits, but none"), and a listing had to take
+  `exclude_types`, several `types` and `archived`, as a search already did. Both are vectors now
+  (`Q/no-hits-asked`, `Q/listing-filters`); fes2 passed both unchanged. The cheap way to give a
+  listing those filters was to make them clauses;
+- three tools say less per row than an entry read says, each its own subset. The line returns one
+  record, so the subsets live in the surface: that is where they belong;
+- only a caller in the operator's own process is told a path of the machine. The engine is told
+  the reach and never says a path outside the KB, so the rule moved up to the surface, in one line;
+- `orient`, stats, tasks, QA and the KB registry have no operation. An `orient` can be built from
+  `kb.schema`, `index.tags` and `index.query`; the registry belongs to the surface.

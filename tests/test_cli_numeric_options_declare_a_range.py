@@ -343,6 +343,11 @@ _SEVERITY_TEXT = (
     "``typer_bounds(QA_SEVERITY)``, returns error, warning or info unchanged and "
     "refuses any other at parse time (usage error, exit 2, #2301)"
 )
+_ORIGIN_TEXT = (
+    "which links count, text, never a number; its ``parser=`` function, from "
+    "``typer_bounds(LINK_ORIGIN)``, returns a declared choice unchanged and refuses any "
+    "other at parse time (usage error, exit 2)"
+)
 UNCLASSIFIED: dict[tuple[str, str], str] = {
     ("pyrite qa duplicates", "threshold"): (
         "a click float range accepts NaN; its ``parser=`` function refuses a non-finite or "
@@ -397,6 +402,7 @@ UNCLASSIFIED: dict[tuple[str, str], str] = {
     ),
     ("pyrite qa validate", "severity"): _SEVERITY_TEXT,
     ("pyrite ci", "severity"): _SEVERITY_TEXT,
+    ("pyrite backlinks", "origin"): _ORIGIN_TEXT,
 }
 
 #: #1541: unbounded on ``dev`` today, grouped by the module that declares them.

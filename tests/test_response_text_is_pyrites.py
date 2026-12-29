@@ -217,6 +217,12 @@ def _classes() -> _Classes:
 #: A site lands here only when the derived text is provably Pyrite's own or
 #: never reaches a network caller. Shrinks only.
 ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
+    ("pyrite/engine/fes.py", "FesEngine._translated"): (
+        5,
+        "the other engine's own refusal, passed on as Pyrite's: that library holds only "
+        "KBs this caller reads, and every folder of the machine is cut from the text "
+        "before (test_nothing_a_caller_may_not_read_is_in_an_answer)",
+    ),
     ("pyrite/server/mcp_routes.py", "mount_mcp_routes.handle_sse"): (
         1,
         "re-answers an HTTPException's own detail: every HTTPException is built by "
@@ -884,6 +890,21 @@ def test_the_cli_only_modules_are_imported_by_clis_only() -> None:
 #: Any other way to set an origin is banned (``_mark_scan``), and a held
 #: exception (``HeldFault``) honours no caller-request mark.
 MARKS: dict[tuple[str, str], tuple[int, str, str]] = {
+    # Two calls with another `origin=`: which links count (ADR-0056 D19), an
+    # argument of the engine's `index.links`. No text is marked.
+    ("pyrite/engine/surface.py", "EngineService.get_backlinks"): (
+        1,
+        "plumbing: the option `origin` of index.links, no mark of text",
+        "test_a_tool_answers_the_same",
+    ),
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "network",
+    ): (
+        1,
+        "plumbing: the option `origin` of index.links, no mark of text",
+        "test_a_network_can_show_what_other_entries_assert",
+    ),
     ("pyrite/formats/importers/csv_importer.py", "import_csv"): (
         2,
         "caller bytes: decoding and csv parsing of the upload; neither is given a file name",

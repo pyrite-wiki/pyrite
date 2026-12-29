@@ -3201,11 +3201,11 @@
           "organization": {
             "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
             "bindings": {
+              "identifiable": {
+                "aliases": "aliases"
+              },
               "locatable": {
-                "jurisdiction": [
-                  "fips",
-                  "state"
-                ],
+                "jurisdiction": "jurisdiction",
                 "place": "location",
                 "point": "coordinates"
               }
@@ -3230,6 +3230,9 @@
           "person": {
             "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
             "bindings": {
+              "identifiable": {
+                "aliases": "aliases"
+              },
               "locatable": {
                 "jurisdiction": [
                   "fips",
@@ -3632,11 +3635,11 @@
           "organization": {
             "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
             "bindings": {
+              "identifiable": {
+                "aliases": "aliases"
+              },
               "locatable": {
-                "jurisdiction": [
-                  "fips",
-                  "state"
-                ],
+                "jurisdiction": "jurisdiction",
                 "place": "location",
                 "point": "coordinates"
               }
@@ -3661,6 +3664,9 @@
           "person": {
             "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
             "bindings": {
+              "identifiable": {
+                "aliases": "aliases"
+              },
               "locatable": {
                 "jurisdiction": [
                   "fips",
@@ -4013,11 +4019,11 @@
         "organization": {
           "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
           "bindings": {
+            "identifiable": {
+              "aliases": "aliases"
+            },
             "locatable": {
-              "jurisdiction": [
-                "fips",
-                "state"
-              ],
+              "jurisdiction": "jurisdiction",
               "place": "location",
               "point": "coordinates"
             }
@@ -4042,6 +4048,9 @@
         "person": {
           "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
           "bindings": {
+            "identifiable": {
+              "aliases": "aliases"
+            },
             "locatable": {
               "jurisdiction": [
                 "fips",
@@ -4390,11 +4399,11 @@
         "organization": {
           "ai_instructions": "A group, company, government body, or institution. Specify org_type (gov, ngo, corp, media, political, military, etc.) and jurisdiction where relevant.",
           "bindings": {
+            "identifiable": {
+              "aliases": "aliases"
+            },
             "locatable": {
-              "jurisdiction": [
-                "fips",
-                "state"
-              ],
+              "jurisdiction": "jurisdiction",
               "place": "location",
               "point": "coordinates"
             }
@@ -4419,6 +4428,9 @@
         "person": {
           "ai_instructions": "An individual person. Use role to describe their primary function or position. List organizational affiliations. Set importance based on relevance to research.",
           "bindings": {
+            "identifiable": {
+              "aliases": "aliases"
+            },
             "locatable": {
               "jurisdiction": [
                 "fips",

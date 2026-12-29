@@ -15,6 +15,7 @@ import difflib
 import functools
 import json
 import logging
+import os
 import threading
 from collections.abc import Callable
 from typing import Any, cast
@@ -885,6 +886,12 @@ class PyriteMCPServer:
             logger.warning("Could not clean the workspace remotes at start", exc_info=True)
         self.svc = KBService(self.config, self.db, registry=self.registry)
         self.graph_svc = GraphService(self.db)
+        self._on_engine: Any = None
+        if os.environ.get("PYRITE_ENGINE"):  # experimental spike: the tools on the engine line
+            from .on_engine import ServiceForEach
+
+            self._on_engine = ServiceForEach.over(self._svc)
+            self._svc = self.graph_svc = self._on_engine
         self.export_svc = ExportService(self.config, self.db)
         self._index_worker = None  # Lazy-init
 
@@ -1118,6 +1125,8 @@ class PyriteMCPServer:
     def search_svc(self):
         from ..services.search_service import SearchService
 
+        if self._on_engine is not None:
+            return self._on_engine
         return self._per_target("search", lambda c, d: SearchService(d, settings=c.settings))
 
     # =========================================================================
