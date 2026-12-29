@@ -47,13 +47,24 @@ this branch's code; put `kb.list`, `kb.schema`, `entry.*` and `index.*` behind t
 extensions first, not for surfaces; keep fes2 as a second reader of the vectors and not as a
 supported engine until the gaps in section 4 are decided one by one.
 
+**Decisions that are yours**, each with what the spike assumed:
+
+| Question | Assumed here | Where |
+|---|---|---|
+| The interface: four ports, or one table of whole operations? | the table | section 3, ADR-0058 |
+| `overlaps(2024-01-01, 2024-12-31)`: is 31 December inside? | no, as the ADR says; I recommend yes | section 3, ADR-0056 no. 6 |
+| An amount with no unit: no row and a report, or a unit called `UNIT`, as fes2 has it? | no row, and a total says so | `SPIKE.md`, open questions |
+| Is `content_hash` SHA-256 for every engine, or named with its algorithm? | as each engine has it; a listed gap | section 3, ADR-0061 |
+| The option `origin`, or `edges`? | `origin`, as D19 has it; I recommend `edges` | section 3, ADR-0056 no. 8 |
+| Is fes2 a supported engine, or the contract's second reader? | the second reader | section 8 |
+
 ## 1. What works, what doesn't, and how to try it
 
 | | State | Held by |
 |---|---|---|
 | Slot maps, protocol tables, one clause syntax; SQLite and Postgres | works | `tests/protocols/`, `tests/backends/test_protocol_tables.py` |
 | `--where`, `--agg` on CLI, MCP, REST | works | `tests/protocols/test_surfaces.py` |
-| One edge table; `origin` on backlinks, graph, orphans | works; outlinks as a listing of its own does not have it | `tests/protocols/test_link_origin.py` |
+| One edge table; `origin` on CLI and MCP backlinks and the REST graph | works; orphans and outlinks have it in the service only | `tests/protocols/test_link_origin.py` |
 | zettelkasten as files | works, one report short (orphans) | `tests/packs/` |
 | software-kb and journalism reads through protocols | work: 15 of 15 and 7 tools, beside the originals | `extensions/*/tests/test_*_on_engine.py` |
 | The interface with the Python engine | works, 17 operations | `tests/engine/` |
@@ -61,7 +72,7 @@ supported engine until the gaps in section 4 are decided one by one.
 | Core on the interface alone | 13 CLI commands, 10 MCP read tools; 17 REST reads, in a test only | `test_surface.py`, `test_mcp_on_the_line.py`, `test_rest_on_the_line.py` |
 | An extension on the interface alone | `social`, with its own tables in a file of their own | `test_social_on_engine.py` |
 | Plugin tables held to the caller | works on SQLite; Postgres designed, not built | `test_plugin_state.py` |
-| Conformance at four new levels | 150 vectors, both engines | `conformance/operations/` |
+| Conformance at four new levels | 172 vectors, both engines | `conformance/operations/` |
 
 **Not done:** REST writes, tasks, QA, stats and the KB registry on the interface; semantic search on fes2
 (its model runtime could not be downloaded here); `verifiable` and `claimable`; plugin tables on
@@ -270,15 +281,15 @@ rule that `content_hash` is SHA-256 for every engine.
 
 ## 4. Conformance: both engines on the same vectors
 
-150 vectors at four levels, one adapter, `conformance/run.py`, the same day and commit:
+172 vectors at four levels, one adapter, `conformance/run.py`, the same day and commit:
 
 | Level | native | fes2 |
 |---|---|---|
-| L2 writes, byte by byte | **36** of 40, 4 gaps | **28** of 40, 7 gaps, 5 not supported |
-| Q protocol queries | **49** of 52, 3 gaps | **21** of 52, 2 gaps, 29 not supported |
-| O3 refusals and error shape | **23** of 24, 1 gap | **18** of 24, 2 gaps, 4 not supported |
-| O4 who may do what | **34** of 34 | **25** of 34, 9 not supported |
-| All | **142**, 8 gaps, 0 failed | **92**, 11 gaps, 47 not supported, 0 failed |
+| L2 writes, byte by byte | **46** of 50, 4 gaps | **34** of 50, 9 gaps, 7 not supported |
+| Q protocol queries | **59** of 61, 2 gaps | **23** of 61, 4 gaps, 34 not supported |
+| O3 refusals and error shape | **25** of 26, 1 gap | **20** of 26, 2 gaps, 4 not supported |
+| O4 who may do what | **35** of 35 | **25** of 35, 10 not supported |
+| All | **165** of 172, 7 gaps, 0 failed | **102** of 172, 15 gaps, 55 not supported, 0 failed |
 
 A *gap* is a wrong answer that is listed with its issue; *not supported* is a refusal by name, and
 never counts as a pass. `conformance/side_by_side.py` prints this and each case's words. The issue
@@ -293,7 +304,6 @@ is the one the level belongs to; no issue was opened.
 | `L2/set-a-key-of-a-link` | engine: `links` is refused as a field Pyrite maintains; ADR-0042 lists `links[2].relation` among the sets (#2581) |
 | `L2/set-keeps-the-gap-before-a-comment` | engine or ADR: a comment keeps its column when the new value is shorter, so spaces are added (#2581) |
 | `Q/a-hit-shows-the-files-fields` | engine: a hit's `fields` hold `importance: 5` and `lifecycle: active`, which the file does not (#2725) |
-| `Q/locatable-area-in-the-whole-band` | engine: an area across the date line is inside no box that does not cross it, a band round the world included (#2725) |
 | `Q/sum-beyond-a-double` | engine: a YAML number is read as a double before it is made exact, so a cent is lost above 2^53 hundredths (#2725) |
 | `O3/clause-position-of-a-wrong-name` | shared code: a wrong name is always at character 0, of its own clause (#2725) |
 
@@ -301,8 +311,10 @@ is the one the level belongs to; no issue was opened.
 
 | Case | What is wrong, and whose fault |
 |---|---|
+| `L2/a-deletion-is-a-boundary` | engine: the ledger moves to `.kb/meta/.archive/` when its id is used again (#2581) |
+| `L2/a-ledger-nobody-closed` | engine: the same, and no deletion record is appended (#2581) |
 | `L2/append-copies-quoting` | engine: a new item is plain beside quoted ones (#2581) |
-| `L2/delete-leaves-the-links` | engine or contract: a delete writes a record to `.kb/meta/<id>.jsonl` that nobody asked for (#2581) |
+| `L2/delete-leaves-the-links` | engine: a delete starts a ledger in a KB that has not opted in to meta (ADR-0055 decision 1) (#2581) |
 | `L2/items-of-a-flow-list` | engine: a one-line list is rewritten as a block list (#2581) |
 | `L2/nothing-of-the-tools-own-is-left` | engine: `.kb/.write.lock` and `.kb/.tmp/` stay in the KB (#2581) |
 | `L2/set-keeps-the-gap-before-a-comment` | engine: the spaces before a comment become one (#2581) |
@@ -310,23 +322,25 @@ is the one the level belongs to; no issue was opened.
 | `L2/the-hash-is-of-the-bytes` | engine: `content_hash` is BLAKE3, `blake3:...` (#2581) |
 | `Q/a-protocol-nothing-satisfies` | engine: the answer is empty and `notes` does not say why (#2725) |
 | `Q/a-type-may-name-its-protocols` | engine: a kb.yaml with `protocols: [assignable]` is not opened at all (#2725) |
+| `Q/what-is-left-out-is-said` | engine: an amount without a unit is left out of a sum and `notes` does not say so (#2725) |
+| `Q/whole-numbers-are-exact` | engine: a whole number is compared as a double, so an id of 19 digits finds its neighbours (#2725) |
 | `O3/an-anchor-is-not-edited` | engine: a file with a YAML anchor is ENTRY_UNREADABLE, to a read too (#2725) |
 | `O3/clause-position-of-a-wrong-name` | shared code: a wrong name is always at character 0, of its own clause (#2725) |
 
-**Not supported by fes2, 47 cases, by reason**
+**Not supported by fes2, 55 cases, by reason**
 
 | Reason | Cases |
 |---|---|
-| No `entry.rename` | L2 `rename-follows-links-from-another-kb`, `rename-follows-the-links`; O3 `an-id-is-not-a-path`, `id-already-taken`, `no-such-entry`, `unreadable-file` (each asks every write); O4 `a-rename-beyond-the-callers-reach`, `matrix/entry.rename` |
+| No `entry.rename` | L2 `a-ledger-follows-a-rename`, `rename-follows-links-from-another-kb`, `rename-follows-the-links`; O3 `an-id-is-not-a-path`, `id-already-taken`, `no-such-entry`, `unreadable-file`; O4 `a-rename-beyond-the-callers-reach`, `matrix/entry.rename` (the four of O3 ask every write) |
 | No path into a value (`visits[1].place`) | L2 `set-a-nested-key`, `set-a-key-of-a-link` |
-| A dry run shows changed lines, not the entry | L2 `a-dry-run` |
-| No `statusable`, `assignable`, `prioritizable` or `parentable` | Q `assignable-holder`, `prioritizable-ranks-in-declared-order`, `statusable-open-and-settled`, `statusable-reads-the-bound-field`, `graph-tree`, `blocked-and-ready`; O4 `blocked-by-something-out-of-reach` |
-| It has a `locatable` (a radius over two number fields) and an `identifiable`; the adapter does not map them | Q `locatable-*` (5), `identifiable-*` (2); O4 `an-identifier-out-of-reach`, `a-note-about-types-in-reach` |
-| No `due`; a backward span, a missing start, an offset read in another way | Q `temporal-due-is-not-when`, `temporal-a-backward-span`, `temporal-an-unknown-start`, `temporal-offset-is-the-same-instant`, `temporal-no-row-no-match` |
+| A dry run shows changed lines, not the entry | L2 `a-dry-run`, `a-guarded-claim` |
+| No `statusable`, `assignable`, `prioritizable` or `parentable`, so no walk down a tree | Q `assignable-holder`, `prioritizable-ranks-in-declared-order`, `statusable-open-and-settled`, `statusable-reads-the-bound-field`, `graph-tree`, `graph-by-the-inverse`, `blocked-and-ready`; O4 `blocked-by-something-out-of-reach` |
+| It has a `locatable` (a radius over two number fields) and an `identifiable`; the adapter does not map them | Q `locatable-across-the-antimeridian`, `locatable-area-in-the-whole-band`, `locatable-jurisdiction`, `locatable-near-across-the-antimeridian`, `locatable-on-the-date-line`, `locatable-within-a-box`, `identifiable-resolves-a-name`, `identifiable-shares-an-identifier`; O4 `an-identifier-out-of-reach`, `a-note-about-types-in-reach` |
+| No `due`; a backward span, a missing start, an offset or a time of day read in another way | Q `temporal-due-is-not-when`, `a-plain-field-has-no-clock`, `temporal-a-backward-span`, `temporal-an-unknown-start`, `temporal-offset-is-the-same-instant`, `temporal-no-row-no-match`, `temporal-ends-at-midnight` |
 | A walk with no relation leaves out links in a body, or starts only at an entry that is there | Q `graph-any-relation`, `graph-from-nowhere`; O4 `a-link-from-out-of-reach`, `a-start-out-of-reach`, `a-walk-does-not-pass-through`, `an-edge-asserted-out-of-reach` |
-| Edges cannot be asked for by their ends; another relation on a relationship entry | Q `the-ends-of-an-asserted-edge`, `graph-relationship-entry` |
+| Edges cannot be asked for by their ends; another relation on a relationship entry | Q `the-ends-of-an-asserted-edge`, `graph-relationship-entry`; O4 `a-reference-out-of-reach` |
 | Amounts: a float in millionths; under a cent; kinds that do not add up are left out silently | Q `sum-beyond-a-double`, `what-is-no-quantity`, `sum-of-a-balance-is-refused` |
-| Binds a protocol only when `protocols:` lists it with all the others, or in its own way | Q `satisfying-needs-no-declaration`, `clauses-on-one-protocol-are-about-one-row`, `text-with-where`, `two-protocols-in-one-query` |
+| Binds a protocol only when `protocols:` lists it with all the others, or in its own way | Q `satisfying-needs-no-declaration`, `clauses-on-one-protocol-are-about-one-row`, `text-with-where`, `two-protocols-in-one-query`, `one-unit-is-one-total` |
 
 **The existing suite (L0+), unchanged:** Pyrite's own CLI passes 235 with 12 known gaps before and
 @@L0@@ after. fes2 through its own adapter: 222 passed, 10 failed (3 `pin`, 7 `rebuild/*:meta`).
