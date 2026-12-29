@@ -206,6 +206,7 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
         1,
         _NOT_A_FILE,
     ),
+    ("pyrite/engine/fes.py", "__init__", "path"): (1, _CONFIG),
     ("pyrite/engine/fes.py", "_entry_create", "path"): (1, _ENGINE_RELATIVE),
     ("pyrite/engine/fes.py", "_entry_scan", "path"): (2, _ENGINE_RELATIVE),
     ("pyrite/engine/fes.py", "_index_aggregate", "path"): (1, _NOT_A_FILE),
@@ -424,7 +425,7 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
 }
 
 #: Pinned: a site is added by classifying it with a reason, never silently.
-CLASSIFIED_SIZE = 116
+CLASSIFIED_SIZE = 117
 
 _FRONTMATTER_OP = (
     "a frontmatter edit operation (storage/file_operations.py): its path is a "

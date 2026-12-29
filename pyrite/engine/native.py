@@ -461,19 +461,19 @@ class NativeEngine:
         return counts
 
     def _index_health(self, p: dict[str, Any], _: Any) -> dict[str, Any]:
-        unreadable: list[dict[str, Any]] = []
+        files: list[tuple[str, str]] = []
         stale: list[str] = []
         for kb in p["kb"]:
             if self.fault(kb) is not None:
-                unreadable.append({"kb": kb, "path": "kb.yaml"})
+                files.append((kb, "kb.yaml"))
                 continue
             root = self._root(kb).rstrip("/") + "/"
             health = self._svc.check_index_health(kb)
             for file in [*health["unreadable_files"], *health["malformed_frontmatter"]]:
-                path = str(file["path"]).removeprefix(root)
-                unreadable.append({"kb": kb, "path": path})
+                files.append((kb, str(file["path"]).removeprefix(root)))
             for key in ("missing_files", "unindexed_files", "stale_entries", "content_changed"):
                 stale += [f"{kb}: {key}: {len(health[key])}"] if health[key] else []
+        unreadable = [{"kb": kb, "path": path} for kb, path in files]
         return {"ok": not unreadable and not stale, "unreadable": unreadable, "stale": stale}
 
     # -- meta -------------------------------------------------------------

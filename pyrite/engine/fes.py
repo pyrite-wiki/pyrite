@@ -1039,14 +1039,11 @@ class FesEngine:
         kbs = [kb for kb in p["kb"] if kb not in broken]
         for kb in kbs:
             self._library(caller).ask("sync", {"kb": kb})
-        unreadable = [{"kb": kb, "path": "kb.yaml"} for kb in broken] + [
-            {"kb": kb, "path": path}
-            for kb in kbs
-            for path in sorted(
-                [*self._skipped(caller, kb)]
-                + [row["path"] for row in self._bare_files(caller, [kb])]
-            )
-        ]
+        files = [(kb, "kb.yaml") for kb in broken]
+        for kb in kbs:
+            bare = [row["path"] for row in self._bare_files(caller, [kb])]
+            files += [(kb, path) for path in sorted([*self._skipped(caller, kb), *bare])]
+        unreadable = [{"kb": kb, "path": path} for kb, path in files]
         return {"ok": not unreadable, "unreadable": unreadable, "stale": []}
 
     # -- meta ---------------------------------------------------------------
