@@ -26,6 +26,7 @@ from ..exceptions import (
     caller_owned,
     outside_text,
 )
+from ..protocols.query import ProtocolQuery
 from ..storage.errors import storage_error_from
 from ..storage.virtual_tables import EMBEDDED_PARTS, KEYWORD_SEARCHED_PARTS
 from ..utils.kb_files import entries_for_caller
@@ -685,6 +686,7 @@ class SearchService:
         semantic_query: str | None = None,
         non_empty: bool = False,
         caller_wrote_query: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """
         Search across entries.
@@ -937,6 +939,7 @@ class SearchService:
                         status=status,
                         include_archived=include_archived,
                         non_empty=non_empty,
+                        where=where,
                     ),
                     warnings=warnings,
                     trace=skip,
@@ -971,6 +974,7 @@ class SearchService:
                     kb_names=kb_names,
                     signal=signal,
                     non_empty=non_empty,
+                    where=where,
                     caller_query=query if caller_wrote_query else None,
                 )
                 results = self._restrict(results, kb_names, limit)
@@ -998,6 +1002,7 @@ class SearchService:
                         state=state,
                         status=status,
                         non_empty=non_empty,
+                        where=where,
                     )
 
                 def _hits(q: str, page: list[dict[str, Any]] | None = None) -> bool:
@@ -1148,6 +1153,9 @@ class SearchService:
             response["keyword_match"] = signal["keyword_match"]
         if not results and legs_run == ["keyword"] and not kwargs.get("tags"):
             self._add_tag_hint(response, query, kwargs, listing)
+        if (where := kwargs.get("where")) is not None:
+            # What a graph clause's walk left out, known once it has run.
+            warnings += [note for note in where.notes if note not in warnings]
         if warnings:
             response["warnings"] = warnings
         return response
@@ -1485,6 +1493,7 @@ class SearchService:
         status: str | None = None,
         include_archived: bool = False,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> dict[str, Any]:
         """The one filter set every leg receives (#56).
 
@@ -1504,6 +1513,7 @@ class SearchService:
             "status": status,
             "include_archived": include_archived,
             "non_empty": non_empty,
+            "where": where,
         }
 
     def _index_has_entries(
@@ -1566,6 +1576,7 @@ class SearchService:
         kb_names: set[str] | list[str] | None = None,
         signal: dict[str, Any] | None = None,
         non_empty: bool = False,
+        where: ProtocolQuery | None = None,
         caller_query: str | None = None,
     ) -> list[dict[str, Any]]:
         """
@@ -1604,6 +1615,7 @@ class SearchService:
                 status=status,
                 include_archived=include_archived,
                 non_empty=non_empty,
+                where=where,
             )
 
         keyword_results = _keyword(kw_query, fetch_size)
@@ -1634,6 +1646,7 @@ class SearchService:
                 status=status,
                 include_archived=include_archived,
                 non_empty=non_empty,
+                where=where,
             ),
             warnings=warnings,
             keyword_leg_ran=True,

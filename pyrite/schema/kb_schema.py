@@ -131,6 +131,9 @@ class KBSchema:
     #: ``version:``. ``None`` when absent, which means 1. Read only on a KB
     #: that opted in; an unknown one skips meta and never refuses content.
     meta_format_version: Any = None
+    #: ``{relation: {inverse, topology, points, description}}`` as written
+    #: (ADR-0056 section 6: a type pack declares relations without Python).
+    relationship_types: dict[str, Any] = field(default_factory=dict)
     #: ``meta_fields.meta_spec_for``'s answers, keyed by type and the
     #: registered plugins (#2568): runtime state, not kb.yaml.
     _meta_spec_cache: dict[Any, Any] = field(
@@ -242,6 +245,7 @@ class KBSchema:
             ignored_declarations=ignored_declarations,
             meta_fields=data.get("meta_fields"),
             meta_format_version=data.get("meta_format_version"),
+            relationship_types=data.get("relationship_types") or {},
         )
 
     def get_type_schema(self, entry_type: str) -> TypeSchema | None:

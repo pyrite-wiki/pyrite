@@ -243,6 +243,12 @@ class ProtocolOps:
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        text: str | None = None,
+        entry_types: list[str] | None = None,
+        exclude_types: list[str] | None = None,
+        tags: list[str] | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """``list_entries``'s filters on ``e``, for a statement that is not a listing."""
         params: dict[str, Any] = {}
@@ -252,12 +258,22 @@ class ProtocolOps:
         if entry_type:
             sql += " AND e.entry_type = :l_type"
             params["l_type"] = entry_type
-        if tag:
+        sql += self._in("e.entry_type", "l_types", entry_types or None, params)
+        if exclude_types:
+            sql += (
+                " AND NOT (1 = 1" + self._in("e.entry_type", "l_not", exclude_types, params) + ")"
+            )
+        for bound, op in ((date_from, ">="), (date_to, "<=")):
+            if bound:
+                name = "l_from" if op == ">=" else "l_to"
+                sql += f" AND e.date {op} :{name}"
+                params[name] = bound
+        for number, name in enumerate([*([tag] if tag else []), *(tags or [])]):
             sql += (
                 " AND EXISTS (SELECT 1 FROM entry_tag let JOIN tag lt ON lt.id = let.tag_id WHERE "
-                "let.entry_id = e.id AND let.kb_name = e.kb_name AND lt.name = :l_tag)"
+                f"let.entry_id = e.id AND let.kb_name = e.kb_name AND lt.name = :l_tag{number})"
             )
-            params["l_tag"] = tag
+            params[f"l_tag{number}"] = name
         if status:
             from .. import effective_status
 
@@ -267,6 +283,13 @@ class ProtocolOps:
         if min_importance is not None:
             sql += " AND e.importance >= :l_importance"
             params["l_importance"] = min_importance
+        if text is not None:
+            sql += (
+                " AND e.fts_vector @@ plainto_tsquery('english', :l_text)"
+                if self.protocol_dialect == "postgresql"
+                else " AND e.rowid IN (SELECT rowid FROM entry_fts WHERE entry_fts MATCH :l_text)"
+            )
+            params["l_text"] = text
         return sql, params
 
 

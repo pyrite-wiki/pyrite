@@ -41,12 +41,14 @@ class ProtocolQuery:
             grouping(one)
         return cls(tree, one, now, relations or Relations())
 
+    def paths(self) -> list[str]:
+        """Every path it names, protocols' and plain fields'."""
+        paths = [c["path"] for c in self.tree]
+        return paths + ([self.agg["path"], *self.agg["by"]] if self.agg else [])
+
     def protocols(self) -> set[str]:
         """The protocols it names."""
-        paths = [c["path"] for c in self.tree]
-        if self.agg:
-            paths += [self.agg["path"], *self.agg["by"]]
-        return {p.name for path in paths if (p := protocol_of(path)[0]) is not None}
+        return {p.name for path in self.paths() if (p := protocol_of(path)[0]) is not None}
 
     def reads_status(self) -> bool:
         paths = [c["path"] for c in self.tree] + (self.agg["by"] if self.agg else [])

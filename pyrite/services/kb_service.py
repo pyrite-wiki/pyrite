@@ -41,6 +41,7 @@ from ..exceptions import (
     KBUnreadableError,
     NotAGitRepoError,
     PyriteError,
+    QueryClauseError,
     SchemaViolationError,
     StorageBusyError,
     StorageError,
@@ -59,6 +60,7 @@ from ..models.base import _is_blank_title, _timestamp_instant
 from ..models.core_types import as_stored_text, could_hold_id, id_text, read_entry_id
 from ..models.factory import build_entry
 from ..plugins.context import PluginContext
+from ..protocols.query import ProtocolQuery
 from ..schema import Link, Source, non_slug_id_warning
 from ..schema.enum_check import is_off_list, is_per_element
 from ..schema.field_aliases import DERIVED_KEY
@@ -108,6 +110,7 @@ from ..utils.kb_files import (
 )
 from ..utils.metadata import declared_over_bag, parse_metadata
 from ..utils.yaml import load_yaml
+from . import protocol_queries
 from .access_policy import named_kb
 from .body_bounds import MARKER_KEYS, ensure_not_truncated
 from .export_service import ExportService
@@ -4803,6 +4806,7 @@ class KBService:
         min_importance: int | None = None,
         *,
         include_warnings: bool = False,
+        where: ProtocolQuery | None = None,
     ) -> list[dict[str, Any]]:
         """List entries with pagination."""
         rows = self.db.list_entries(
@@ -4816,6 +4820,7 @@ class KBService:
             offset=offset,
             status=status,
             min_importance=min_importance,
+            where=where,
         )
         if include_warnings:
             rows = attach_importance_warnings(self.db, rows)
@@ -5064,6 +5069,7 @@ class KBService:
         include_archived: bool = False,
         status: str | None = None,
         min_importance: int | None = None,
+        where: ProtocolQuery | None = None,
     ) -> int:
         """Count entries, optionally filtered.
 
@@ -5078,7 +5084,37 @@ class KBService:
             include_archived=include_archived,
             status=status,
             min_importance=min_importance,
+            where=where,
         )
+
+    def aggregate_search(
+        self, query: Any, text: str, *, mode: str = "keyword", **filters: Any
+    ) -> dict[str, Any]:
+        """The aggregate over a keyword search's matches. The other modes rank
+        every entry by nearness and have no set of matches to count."""
+        if mode != "keyword":
+            raise QueryClauseError(
+                f"`agg` counts the matches of a keyword search; a {mode} search ranks entries "
+                "and has no set of matches. Use mode=keyword",
+            )
+        return self.aggregate(query, text=text, **filters)
+
+    def protocol_query(self, where: Any = None, agg: Any = None, **scope: Any) -> Any:
+        """``where``/``agg`` as a query over the KBs in ``scope`` (ADR-0056)."""
+        return protocol_queries.protocol_query(self.config, where, agg, **scope)
+
+    def protocol_notices(self, query: Any, **scope: Any) -> list[str]:
+        """What the answer to ``query`` leaves out, or why it can hold nothing."""
+        return protocol_queries.notices(self.config, self.db, query, **scope)
+
+    def aggregate(self, query: Any, *, text: str | None = None, **filters: Any) -> dict[str, Any]:
+        """``query.agg`` over the entries ``query`` and ``filters`` choose, and,
+        with ``text``, of those a keyword search for it matches."""
+        if text is not None:
+            from .search_service import SearchService
+
+            filters["text"] = SearchService.sanitize_fts_query(text)
+        return self.db.backend.aggregate(query, **filters)
 
     def get_distinct_types(
         self,

@@ -19,6 +19,13 @@ from ..services.read_shaping import (
     project_fields,
     unmatched_fields,
 )
+from .clauses import (
+    AGG_OPTION,
+    WHERE_OPTION,
+    note_warnings,
+    print_aggregate,
+    refuses_bad_clause,
+)
 from .context import ROW_COUNT_MAX, cli_context, require_kb
 from .output import (
     _iso_date,
@@ -97,6 +104,8 @@ def register_browse_commands(app: typer.Typer) -> None:
         offset: int = typer.Option(
             0, "--offset", min=0, max=ROW_COUNT_MAX, help="Pagination offset"
         ),
+        where: list[str] | None = WHERE_OPTION,
+        agg: str | None = AGG_OPTION,
         fields: str = typer.Option(None, "--fields", help="Comma-separated fields to return"),
         output_format: str = typer.Option(
             "json",
@@ -107,7 +116,16 @@ def register_browse_commands(app: typer.Typer) -> None:
     ):
         """Browse entries with filters and pagination."""
         limit = min(limit, 200)
-        with cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc):
+        with (
+            refuses_bad_clause(output_format),
+            cli_context(kbs=(kb_name,), output_format=output_format) as (config, db, svc),
+        ):
+            query = svc.protocol_query(where, agg, kb_name=kb_name)
+            if query is not None and query.agg:
+                answer = svc.aggregate(query, kb_name=kb_name, entry_type=entry_type, tag=tag)
+                notes = svc.protocol_notices(query, kb_name=kb_name)
+                print_aggregate(answer, notes, output_format)
+                return
             entries = svc.list_entries(
                 kb_name=kb_name,
                 entry_type=entry_type,
@@ -117,8 +135,10 @@ def register_browse_commands(app: typer.Typer) -> None:
                 limit=limit,
                 offset=offset,
                 include_warnings=True,
+                where=query,
             )
-            total = svc.count_entries(kb_name=kb_name, entry_type=entry_type, tag=tag)
+            total = svc.count_entries(kb_name=kb_name, entry_type=entry_type, tag=tag, where=query)
+            notes = svc.protocol_notices(query, kb_name=kb_name) if query else []
 
             # Apply field projection. One rule for every read surface (#193).
             fields_list = parse_cli_fields(fields)
@@ -135,6 +155,9 @@ def register_browse_commands(app: typer.Typer) -> None:
                 "offset": offset,
                 "has_more": offset + limit < total,
             }
+            if notes:
+                resp_data["warnings"] = notes
+                note_warnings(notes)
 
             formatted = _format_output(resp_data, output_format, fields=fields_list)
             if formatted is not None:

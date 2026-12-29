@@ -46,6 +46,24 @@ def render_tool_schemas(schemas: dict[str, Any], **values: int) -> dict[str, Any
     return render(schemas)
 
 
+#: ``where`` and ``agg`` on the search and listing tools (ADR-0056 section 5).
+CLAUSE_ARGS: dict[str, Any] = {
+    "where": {
+        "anyOf": [
+            {"type": "string"},
+            {
+                "type": "array",
+                "items": {"anyOf": [{"type": "string"}, {"type": "object"}]},
+            },
+        ],
+        "description": "Keep entries that match every clause. A clause compares a field or a protocol attribute (`status = open`, `quantifiable.value >= 10000`) or calls an operator (`temporal.overlaps(2024-01, 2024-04)`, `temporal.due(now)`, `connective.reachable(acme, relation=owns)`). Join with `and` in one string, or pass a list. Clauses on one protocol must hold for the same value of an entry. A clause that cannot be read is refused with error_code QUERY_CLAUSE and the position.",
+    },
+    "agg": {
+        "type": "string",
+        "description": "Answer one aggregate over the matching entries instead of the rows: `count(*) by status`, `sum(quantifiable.value) by temporal.year`. Amounts are decimal strings and are never added across units or kinds; `truncated` says that more groups exist.",
+    },
+}
+
 READ_TOOLS = {
     "kb_list": {
         "description": "List all mounted knowledge bases with their types and entry counts",
@@ -114,6 +132,7 @@ READ_TOOLS = {
                     "type": "string",
                     "description": "Filter by the indexed 'status' frontmatter field (e.g. 'unprocessed', 'draft', 'done'). Works across all KBs and entry types. Other metadata fields (e.g. 'readiness') are NOT reachable via this parameter.",
                 },
+                **CLAUSE_ARGS,
                 "include_body": {
                     "type": "boolean",
                     "description": "Include body text in results, bounded to {body_chunk_default} chars per body within a {body_response_budget}-char response budget. Default: false (returns snippet instead, saving tokens). Truncated bodies carry body_truncated; continue them with kb_read_body.",
@@ -424,6 +443,7 @@ READ_TOOLS = {
                 },
                 "entry_type": {"type": "string", "description": "Filter by entry type"},
                 "tag": {"type": "string", "description": "Filter by tag"},
+                **CLAUSE_ARGS,
                 "sort_by": {
                     "type": "string",
                     "enum": ["title", "updated_at", "created_at", "entry_type"],

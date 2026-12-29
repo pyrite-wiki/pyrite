@@ -1,5 +1,7 @@
 """Search endpoint."""
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
@@ -17,8 +19,9 @@ from ..api import (
 )
 from ..arguments import query_bounds
 from ..authz import authorize
+from ..clauses import AGG_HELP, WHERE_HELP, aggregate_response
 from ..errors import error_response
-from ..schemas import SearchResponse, SearchResult
+from ..schemas import AggregateResponse, SearchResponse, SearchResult
 
 router = APIRouter(tags=["Search"])
 
@@ -30,7 +33,11 @@ router = APIRouter(tags=["Search"])
 # for what a search response owes its caller (#56). The web client already
 # declares the nullable result fields optional (web/src/lib/api/types.ts), so
 # omitting them rather than nulling them matches the contract it was written to.
-@router.get("/search", response_model=SearchResponse, response_model_exclude_none=True)
+@router.get(
+    "/search",
+    response_model=SearchResponse | AggregateResponse,
+    response_model_exclude_none=True,
+)
 @limiter.limit("100/minute")
 def search(
     request: Request,
@@ -63,6 +70,8 @@ def search(
             "projection of the stored entry, not EntryResponse."
         ),
     ),
+    where: list[str] | None = Query(None, description=WHERE_HELP),
+    agg: str | None = Query(None, description=AGG_HELP),
     group_by_kb: bool = Query(
         False, description="Return top results per KB instead of global ranking"
     ),
@@ -108,6 +117,23 @@ def search(
     # route decorator above and SearchService.search's docstring (#56).
     warnings: list[str] = []
 
+    in_view: dict[str, Any] = {"kb_name": kb, "kb_names": None if kb else scope.as_set()}
+    clauses = svc.protocol_query(where, agg, **in_view)
+    if clauses is not None and clauses.agg:
+        answer = svc.aggregate_search(
+            clauses,
+            q,
+            mode=mode,
+            **in_view,
+            entry_types=[type] if type else None,
+            tags=tag_list,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        return aggregate_response(request, answer, svc.protocol_notices(clauses, **in_view))
+    if clauses is not None:
+        warnings += svc.protocol_notices(clauses, **in_view)
+
     try:
         # When grouping by KB, fetch more results to ensure coverage across KBs
         fetch_limit = limit * 5 if group_by_kb else limit
@@ -133,6 +159,7 @@ def search(
             mode=mode,
             expand=expand,
             warnings=warnings,
+            where=clauses,
         )
         results = response.pop("results")
 

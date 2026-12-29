@@ -6,7 +6,14 @@ Extracted from api.py to reduce file size and improve organization.
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_serializer,
+)
 
 # =============================================================================
 # Knowledge Bases
@@ -643,6 +650,38 @@ class EntryListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+    #: Why a ``where`` may have matched nothing; absent when there is nothing to say.
+    warnings: list[str] | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_null_warnings(self, handler: Any) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        if out.get("warnings") is None:
+            out.pop("warnings", None)
+        return out
+
+
+class AggregateResponse(BaseModel):
+    """The answer to ``agg`` on the search and list routes (ADR-0056)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fn: str
+    path: str
+    by: list[str]
+    #: ``{"key": {by-path: value}, "count", "value"}``, and for an amount the
+    #: ``unit`` and ``kind`` it is in; ``refused`` says why ``value`` is null.
+    groups: list[dict[str, Any]]
+    #: More groups exist than are listed.
+    truncated: bool
+    warnings: list[str] | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_null_warnings(self, handler: Any) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        if out.get("warnings") is None:
+            out.pop("warnings", None)
+        return out
 
 
 class EntryTypesResponse(BaseModel):

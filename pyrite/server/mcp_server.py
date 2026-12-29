@@ -1175,6 +1175,25 @@ class PyriteMCPServer:
         # an agent can test for the key's presence. See SearchService.search's
         # docstring, "what a search response owes its caller" (#56).
         warnings: list[str] = []
+        scope = {
+            "kb_name": args.get("kb_name"),
+            "kb_names": None if args.get("kb_name") else readable_kbs,
+        }
+        clauses = self.svc.protocol_query(args.get("where"), args.get("agg"), **scope)
+        if clauses is not None and clauses.agg:
+            return self._aggregate_answer(
+                clauses,
+                scope,
+                text=query,
+                mode=args.get("mode", "keyword"),
+                entry_types=[args["entry_type"]] if args.get("entry_type") else None,
+                tags=args.get("tags"),
+                status=args.get("status"),
+                date_from=args.get("date_from"),
+                date_to=args.get("date_to"),
+            )
+        if clauses is not None:
+            warnings += self.svc.protocol_notices(clauses, **scope)
         try:
             # The one assembler (#668): rows, verdict and warnings. Every key
             # but `results` goes into the payload as it is.
@@ -1196,6 +1215,7 @@ class PyriteMCPServer:
                 state=args.get("state"),
                 status=args.get("status"),
                 warnings=warnings,
+                where=clauses,
             )
         except QuerySyntaxError as e:
             # Deterministic, not retryable — _dispatch_tool's catch-all
@@ -1234,6 +1254,17 @@ class PyriteMCPServer:
             **response,  # `has_more` among them: decided once, in the assembler (#1986)
         }
         return payload
+
+    def _aggregate_answer(
+        self, clauses: Any, scope: dict[str, Any], *, text: str | None = None, **filters: Any
+    ) -> dict[str, Any]:
+        """One ``agg`` over the entries in ``scope``, with what it left out."""
+        if text is None:
+            answer = self.svc.aggregate(clauses, **scope, **filters)
+        else:
+            answer = self.svc.aggregate_search(clauses, text, **scope, **filters)
+        notes = self.svc.protocol_notices(clauses, **scope)
+        return {**answer, "warnings": notes} if notes else answer
 
     def _kb_schema_of(self, kb_name: str) -> Any:
         # The record's KB was resolved by the read that returned it. A KB whose
@@ -1692,6 +1723,10 @@ class PyriteMCPServer:
         fields = args.get("fields")
 
         kb_names = None if kb_name else readable_kbs
+        scope = {"kb_name": kb_name, "kb_names": kb_names}
+        clauses = self.svc.protocol_query(args.get("where"), args.get("agg"), **scope)
+        if clauses is not None and clauses.agg:
+            return self._aggregate_answer(clauses, scope, entry_type=entry_type, tag=tag)
         entries = self.svc.list_entries(
             kb_name=kb_name,
             kb_names=kb_names,
@@ -1702,10 +1737,12 @@ class PyriteMCPServer:
             limit=limit,
             offset=offset,
             include_warnings=True,
+            where=clauses,
         )
         total = self.svc.count_entries(
-            kb_name=kb_name, kb_names=kb_names, entry_type=entry_type, tag=tag
+            kb_name=kb_name, kb_names=kb_names, entry_type=entry_type, tag=tag, where=clauses
         )
+        notes = self.svc.protocol_notices(clauses, **scope) if clauses else []
 
         # list_entries returns whole bodies from the index; up to 200 of them
         # was an unbounded response on a browse tool (ADR-0034 rule 3).
@@ -1719,6 +1756,7 @@ class PyriteMCPServer:
             "limit": limit,
             "offset": offset,
             "has_more": offset + limit < total,
+            **({"warnings": notes} if notes else {}),
         }
 
     def _kb_orient(

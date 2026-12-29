@@ -16,6 +16,7 @@ from ..arguments import SEARCH_LIMIT, SEARCH_OFFSET
 from ..config import load_config
 from ..exceptions import (
     PyriteError,
+    QueryClauseError,
     QuerySyntaxError,
     QueryTooLongError,
     StorageError,
@@ -31,6 +32,7 @@ from ..services.read_shaping import (
 )
 from ..utils.errors import exit_unless_whole
 from .arguments import typer_bounds
+from .clauses import AGG_OPTION, WHERE_OPTION, print_aggregate
 from .context import get_config_with_registered_kbs, require_kb
 from .output import (
     _iso_date,
@@ -152,6 +154,8 @@ def register_search_command(app: typer.Typer):
                 "the score. Overrides PYRITE_SEARCH_FIELDS."
             ),
         ),
+        where: list[str] | None = WHERE_OPTION,
+        agg: str | None = AGG_OPTION,
         batch: str | None = typer.Option(
             None,
             "--batch",
@@ -327,10 +331,28 @@ def register_search_command(app: typer.Typer):
 
             search_svc = SearchService(db, settings=config.settings)
             search_mode = mode or config.settings.search_mode or "keyword"
+            clause_query = kb_svc.protocol_query(where, agg, kb_name=kb_name)
+            if clause_query is not None and clause_query.agg:
+                answer = kb_svc.aggregate_search(
+                    clause_query,
+                    query,
+                    kb_name=kb_name,
+                    mode=search_mode if mode else "keyword",
+                    entry_types=entry_types or None,
+                    exclude_types=exclude_types or None,
+                    tag=tag,
+                    status=status,
+                    include_archived=include_archived,
+                )
+                notes = kb_svc.protocol_notices(clause_query, kb_name=kb_name)
+                print_aggregate(answer, notes, output_format)
+                return
             search_trace: dict = {} if debug else None
             # Anything the search could not do as asked — today, a filter a
             # backend's vector leg cannot honour (#56).
             search_warnings: list[str] = []
+            if clause_query is not None:
+                search_warnings += kb_svc.protocol_notices(clause_query, kb_name=kb_name)
             # The one assembler (#668): the rows, the verdict (`match`,
             # `match_basis`, `keyword_match`) and any `warnings`. Every key but
             # `results` goes into the JSON payload as it is.
@@ -353,6 +375,7 @@ def register_search_command(app: typer.Typer):
                 status=status,
                 trace=search_trace,
                 warnings=search_warnings,
+                where=clause_query,
             )
             results = response.pop("results")
 
@@ -484,7 +507,7 @@ def register_search_command(app: typer.Typer):
                 suggestion=e.suggestion or e.quoting_suggestion,
                 retryable=False,
             )
-        except StorageError as e:
+        except (StorageError, QueryClauseError) as e:
             from ..utils.errors import cli_error_from
 
             cli_error_from(e, output_format)
