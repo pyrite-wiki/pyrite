@@ -935,7 +935,13 @@ MARKS: dict[tuple[str, str], tuple[int, str, str]] = {
         "caller bytes: the YAML parser over an uploaded entry's frontmatter",
         "test_rest_import_names_where_the_callers_markdown_yaml_does_not_parse",
     ),
-    ("pyrite/services/search_service.py", "SearchService._db_search"): (
+    # The same name again: a slot of the edge protocol. No text is marked.
+    ("pyrite/protocols/registry.py", "<module>"): (
+        1,
+        "plumbing: the attribute `connective.origin`, no mark of text",
+        "test_a_value_nothing_can_have_is_refused",
+    ),
+    ("pyrite/services/search_service.py", "SearchService._classified"): (
         1,
         "caller bytes: only when the query is the caller's own words (caller_wrote_query) "
         "and the FTS message is one of the parser's templates whose quoted part is a "

@@ -1814,6 +1814,7 @@ class IndexManager:
             references=data.get("_refs"),
         )
         data["_protocol_rows"] = projected.rows
+        data["_protocol_stamp"] = bindings.fingerprint()
 
     def _bindings(self, kb_config: KBConfig | None, entry_type: str) -> TypeBindings:
         """A type's slot bindings, read once per schema object and type."""
@@ -2003,23 +2004,19 @@ class IndexManager:
         """Index a single entry."""
         data = self._entry_to_dict(entry, kb_name, file_path)
         self.db.upsert_entry(data)
-        self._stamp_written(kb_name, data["entry_type"])
+        self._stamp_written(data)
 
-    def _stamp_written(self, kb_name: str, entry_type: str) -> None:
+    def _stamp_written(self, data: dict[str, Any]) -> None:
         """A KB's first entry of a type has its rows under today's slots; with
         others there, only a sync can say so (``_protocol_stale_paths``)."""
+        kb_name, entry_type = data["kb_name"], data["entry_type"]
         backend = self.db.backend
         stamp = backend.protocol_stamp(kb_name)
-        if (
-            entry_type in stamp
-            or self.db.count_entries(kb_name=kb_name, entry_type=entry_type, include_archived=True)
-            > 1
-        ):
+        if entry_type in stamp:
             return
-        kb_config = self.config.get_kb(kb_name)
-        backend.set_protocol_stamp(
-            kb_name, {**stamp, entry_type: self._bindings(kb_config, entry_type).fingerprint()}
-        )
+        held = self.db.count_entries(kb_name=kb_name, entry_type=entry_type, include_archived=True)
+        if held == 1:
+            backend.set_protocol_stamp(kb_name, {**stamp, entry_type: data["_protocol_stamp"]})
 
     def row_for(
         self, entry: Entry, kb_name: str, file_path: Path, *, content_hash: str
@@ -2079,7 +2076,7 @@ class IndexManager:
         data["file_mtime_ns"] = stat.st_mtime_ns if stat else None
         data["file_size"] = stat.st_size if stat else None
         self.db.upsert_entry(data)
-        self._stamp_written(data["kb_name"], data["entry_type"])
+        self._stamp_written(data)
 
     def remove_entry(self, entry_id: str, kb_name: str) -> bool:
         """Remove an entry from the index."""

@@ -239,8 +239,9 @@ Payments by payer on Postgres is the one outlier: 15 times SQLite's.
 ## Known limits
 
 - **A parent task whose children are partly in a change set.** Main and the change set each say which
-  parents all their children settle, and the two lists are joined. A parent stays done though the
-  change set reopens a child, and is not done though the change set settles the last one.
+  parents all their children settle, and the two lists are joined, as `status=` does on `dev`. A
+  parent stays done though the change set reopens a child, and is not done though the change set
+  settles the last one.
 - **`get_orphans` is quadratic** (0.45 s on 1,250 entries, 7.7 s on 5,000). Its SQL is `dev`'s,
   unchanged; not measured there.
 - **`locatable` on Postgres** uses a GiST index on `box`, without PostGIS: distances are computed on

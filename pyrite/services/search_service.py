@@ -28,6 +28,7 @@ from ..exceptions import (
     outside_text,
 )
 from ..protocols.query import ProtocolQuery
+from ..protocols.where import aggregate
 from ..storage.errors import storage_error_from
 from ..storage.virtual_tables import EMBEDDED_PARTS, KEYWORD_SEARCHED_PARTS
 from ..utils.kb_files import entries_for_caller
@@ -573,7 +574,7 @@ class SearchService:
         words = self.sanitize_fts_query(text)
         relaxed = self._relax_to_or(text)
         if relaxed:
-            count = replace(clauses, agg={"fn": "count", "path": "*", "by": []}, notes=[])
+            count = replace(clauses, agg=aggregate("count(*)"), notes=[])
             if not any(group["count"] for group in over(words, count)["groups"]):
                 words = relaxed
                 clauses.notes.append("No entry has every word, so this is over those with any")
