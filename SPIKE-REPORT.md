@@ -74,7 +74,8 @@ supported engine until the gaps in section 4 are decided one by one.
 | Plugin tables held to the caller | works on SQLite; Postgres designed, not built | `test_plugin_state.py` |
 | Conformance at four new levels | 172 vectors, both engines | `conformance/operations/` |
 
-**Not done:** REST writes, tasks, QA, stats and the KB registry on the interface; semantic search on fes2
+**Not done:** REST writes, tasks, QA, stats, `ids pin`, `kb meta move` and the KB registry on the
+interface; semantic search on fes2
 (its model runtime could not be downloaded here); `verifiable` and `claimable`; plugin tables on
 Postgres; a Rust change (none was needed to compare, so fes2 is untouched and has no branch).
 
@@ -342,9 +343,12 @@ is the one the level belongs to; no issue was opened.
 | Amounts: a float in millionths; under a cent; kinds that do not add up are left out silently | Q `sum-beyond-a-double`, `what-is-no-quantity`, `sum-of-a-balance-is-refused` |
 | Binds a protocol only when `protocols:` lists it with all the others, or in its own way | Q `satisfying-needs-no-declaration`, `clauses-on-one-protocol-are-about-one-row`, `text-with-where`, `two-protocols-in-one-query`, `one-unit-is-one-total` |
 
-**The existing suite (L0+), unchanged:** Pyrite's own CLI passes 235 with 12 known gaps before and
-@@L0@@ after. fes2 through its own adapter: 222 passed, 10 failed (3 `pin`, 7 `rebuild/*:meta`).
-Pyrite's CLI adapter with `PYRITE_ENGINE=native`: @@L0N@@.
+**The existing suite (L0+), unchanged:** Pyrite's own CLI passes 235 with 12 known gaps, before the
+spike and after it. fes2 through its own adapter: 222 passed, 10 failed (3 `pin`, 7
+`rebuild/*:meta`). Pyrite's CLI with `PYRITE_ENGINE=native`: 224 passed, 9 gaps, the same answers,
+but no `pin` cases (4 lines fail for that one reason): `ids pin` writes the files itself and is not on
+the interface. It and `kb meta move|inline` are the two commands that write past it; with the
+variable set, both are refused before a file changes.
 
 ## 5. The Rust adapter
 
@@ -397,15 +401,17 @@ All are additions but the four marked. None is decided here.
 | MCP | `where`, `agg` on `kb_search` and `kb_list_entries`; `origin` on `kb_backlinks`; `bindings` in `kb_schema` and `kb_orient` |
 | REST | `where`, `agg` on search and entries; `origin` on the graph |
 | Error codes | `QUERY_CLAUSE` (422; `QUERY_SYNTAX` is 400: they should agree), `ENGINE_UNSUPPORTED` |
-| Output | search and list answer `warnings` when a clause names a protocol no type satisfies |
+| Output | search and list answer `warnings`: a clause names a protocol no type satisfies, a total left values out, or a KB's slots changed since its rows were made |
 | Environment | `PYRITE_ENGINE`, `PYRITE_FES` (spike only) |
 | **Changes an answer** | `backlinks`, graph and orphans when `all` becomes the default (0.30). A warning is said only where it would add rows |
 | **Changes an answer** | `content_hash` with its algorithm's name, if ADR-0058 question 6 (b) is taken |
 | **Removes** | `ctx.db`, `ctx.kb_service.db` and `.config`, `UNSCOPED` from the plugin contract, each after a release that warned |
 | **Removes** | `get_protocols` (warned in 0.29, gone in 0.30, D13) |
 
-Which shapes survived the move unchanged: every CLI and MCP answer compared, but for two facts the
-interface has no word for: whether a git lock was held, and symbolic links left by a delete.
+Which shapes survived the move unchanged: every CLI and MCP answer compared. Two facts Pyrite's
+answers carry had no word in the interface at first, whether a git lock was held and which links a
+delete could not remove; both are in the write's answer now. One thing is said more on the line: a
+link row has the word its source wrote.
 
 ## 7. What to turn into tickets, ranked
 

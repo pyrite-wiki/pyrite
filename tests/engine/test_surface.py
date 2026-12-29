@@ -122,11 +122,21 @@ def test_every_core_command_says_the_same_and_writes_the_same_bytes(tmp_path, mo
     assert {"id": "one", "kb_name": "j", "relation": "wikilink"} in services[-2][2]["inbound_links"]
 
 
-@pytest.mark.parametrize("args", [["tags", "-k", "k", "--prefix", "a"]])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["tags", "-k", "k", "--prefix", "a"],
+        # These two write files themselves and are not on the line: refused before they do.
+        ["ids", "pin", "-k", "k"],
+        ["kb", "meta", "move", "-k", "k", "--no-commit"],
+    ],
+)
 def test_what_the_interface_has_no_word_for_is_refused_by_name(tmp_path, monkeypatch, args):
     root = tmp_path / "k"
     root.mkdir()
     (root / "kb.yaml").write_text(KB)
+    note = b"---\ntype: note\ntitle: A\nupdated_at: '2026-01-02'\n---\n\nx\n"
+    (root / "a.md").write_bytes(note)
     kbs = [KBConfig(name="k", path=root, kb_type="generic")]
     world = build_world(tmp_path, kbs=kbs, settings={"auto_embed": False}, rest=False)
     monkeypatch.setenv(VARIABLE, "native")
@@ -136,5 +146,6 @@ def test_what_the_interface_has_no_word_for_is_refused_by_name(tmp_path, monkeyp
         assert "engine interface has no operation" in " ".join(
             (done.output + str(done.exception)).split()
         )
+        assert (root / "a.md").read_bytes() == note
     finally:
         world.close()

@@ -223,6 +223,7 @@ def ids_pin(
             _db,
             svc,
         ):
+            sync = svc.sync_index  # a service without it refuses here, before a file changes
             result = _pin(config.get_kb(kb_name), kb_name, rename, output_format, write=True)
             result["dry_run"] = False
             result["synced"] = False
@@ -230,7 +231,7 @@ def ids_pin(
                 # A pin changes no id the index holds, except that a resolved
                 # collision makes shadowed files reachable: sync so the next
                 # command agrees with the files.
-                svc.sync_index(kb_name)
+                sync(kb_name)
                 result["synced"] = True
 
     if output_format != "text":
