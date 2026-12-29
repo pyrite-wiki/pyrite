@@ -1,0 +1,16 @@
+{
+  "why": "`sort: date` orders by the entry's `date`, either way. An order an engine cannot give is refused, not replaced by another.",
+  "fixture": "times",
+  "requests": [
+    {
+      "op": "index.query",
+      "params": {"where": "id in (january, first-of-march, leap-day)", "sort": "date", "order": "asc"},
+      "expect": {"result": {"hits": {"$ordered": ["january", "leap-day", "first-of-march"], "$by": "id"}}}
+    },
+    {
+      "op": "index.query",
+      "params": {"where": "id in (january, first-of-march, leap-day)", "sort": "date", "order": "desc"},
+      "expect": {"result": {"hits": {"$ordered": ["first-of-march", "leap-day", "january"], "$by": "id"}}}
+    }
+  ]
+}

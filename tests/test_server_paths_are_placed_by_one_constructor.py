@@ -160,6 +160,41 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
     ("pyrite/protocols/where.py", "_clause", "path"): (4, _NOT_A_FILE),
     ("pyrite/protocols/where.py", "parse_agg", "path"): (1, _NOT_A_FILE),
     # -- extensions -----------------------------------------------------------------
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "_between",
+        "path",
+    ): (1, _NOT_A_FILE),
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "_one_of",
+        "path",
+    ): (1, _NOT_A_FILE),
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "_totals",
+        "path",
+    ): (2, _NOT_A_FILE),
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "entities",
+        "path",
+    ): (1, _NOT_A_FILE),
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "money_flow.walk",
+        "path",
+    ): (1, _NOT_A_FILE),
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "ownership_chain",
+        "path",
+    ): (1, _NOT_A_FILE),
+    (
+        "extensions/journalism-investigation/src/pyrite_journalism_investigation/on_engine.py",
+        "timeline",
+        "path",
+    ): (1, _NOT_A_FILE),
     ("extensions/software-kb/src/pyrite_software_kb/on_engine.py", "<module>", "path"): (
         1,
         _NOT_A_FILE,
@@ -388,7 +423,7 @@ CLASSIFIED: dict[Site, tuple[int, str]] = {
 }
 
 #: Pinned: a site is added by classifying it with a reason, never silently.
-CLASSIFIED_SIZE = 108
+CLASSIFIED_SIZE = 115
 
 _FRONTMATTER_OP = (
     "a frontmatter edit operation (storage/file_operations.py): its path is a "

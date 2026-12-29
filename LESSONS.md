@@ -264,3 +264,37 @@ Holes in the contract that native could not show, being its own definition: whic
 counts may be null; who applies `validation:` rules, `subdirectory` and the id made from a title
 (only native knew, and the second engine ignored all three at first); what files an engine may
 leave in a KB; what a dry run returns. The last is the most expensive thing to ask of fes2.
+
+## L27. The journalism reads: better answers, and what a clause cannot ask
+
+Five investigation tools, the entity list and duplicates run on the interface
+(`extensions/journalism-investigation/.../on_engine.py`, 735 lines, 49 tests). The ten entry-type
+names now live in one place, the slots `get_type_metadata` declares; a type that only `kb.yaml`
+knows joins every tool by binding the same slots.
+
+Where the answers differ, the new ones are mostly right and today's wrong: money is summed exactly
+and per currency (today dollars, yen and amounts with no currency go into one float, and a path's
+"total" is the smaller number of two currencies); an event dated `2024-03` is in a search from 15
+March; an unknown `event_type` finds nothing instead of being dropped from the question. By
+counterparty: 10,350 ms to 59 on 1,200 payments; duplicates 6.5 s to 1.1.
+
+What it had to do in Python because no clause can ask it:
+
+- **the ends of the edge an entry asserts** ("payments whose sender is acme"): `connective` lacks
+  `from` and `to`. The most wanted addition, by two extensions;
+- `contains`, "has a value", "more than one", grouping by a normalized name;
+- order by `temporal.start`, and a protocol's value in a hit;
+- **what a date means**: a source, an ownership and an event all satisfy `temporal`. `quantifiable`
+  has a `kind` slot for exactly this; `temporal` needs one;
+- an inclusive end for `overlaps`: the obvious full-year query loses 31 December.
+
+## L28. A listing merged every plugin's metadata 26 times per row
+
+Slots in a plugin's metadata made a listing of 1,200 entries go from 508 to 750 ms. The cause is
+not slots: today's code re-merges all plugin metadata for each row's alias maps. Kept while the
+plugins are the same (`PluginRegistry.get_all_type_metadata`): 312 ms, faster than before the
+spike. Worth taking to `dev` by itself.
+
+The same agent found that `sort: date` and `sort: importance` were ordered by update time, with no
+word of it. A saved view on `dev` that says `sort: date` has the same fault: `collection_query`
+allows the column and the backend's own list does not. Fixed here, with a vector.

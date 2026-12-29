@@ -1,0 +1,16 @@
+{
+  "why": "An entry's id, type and body are parameters of a create. Sent among the fields they are refused: dropping one would answer as if it had been obeyed.",
+  "fixture": "writes",
+  "requests": [
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "fields": {"title": "Two types", "type": "paper"}},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["type"]}
+    },
+    {
+      "op": "entry.create",
+      "params": {"kb": "notes", "type": "note", "fields": {"title": "Two bodies", "body": "x"}},
+      "expect": {"refused": "INVALID_PARAMETER", "exit": 2, "retryable": false, "mentions": ["body"]}
+    }
+  ]
+}

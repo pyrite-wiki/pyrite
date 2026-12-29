@@ -420,7 +420,10 @@ class BaseBackend(ProtocolOps, ABC):
 
     _session: Session
 
-    _SORT_COLUMNS = {"title", "updated_at", "created_at", "entry_type"}
+    _SORT_COLUMNS = {
+        *("title", "updated_at", "created_at", "entry_type"),
+        *("date", "importance", "id"),
+    }
 
     # =====================================================================
     # Raw SQL helpers — subclasses must provide these

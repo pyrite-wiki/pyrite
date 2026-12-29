@@ -287,6 +287,7 @@ class PluginRegistry:
     def __init__(self):
         self._plugins: dict[str, PyritePlugin] = {}
         self._discovered = False
+        self._type_metadata: tuple[tuple[Any, ...], dict[str, dict]] | None = None
         # (plugin name, method, exception) for every aggregate call a plugin
         # raised from. The "pyrite" logger has a NullHandler, so the logger.error
         # alone is invisible in the CLI (#900); callers that can show the user
@@ -858,6 +859,13 @@ class PluginRegistry:
     def get_all_type_metadata(self) -> dict[str, dict]:
         """Get type metadata from all plugins (deep-merged per type)."""
         self.discover()
+        # A listing asks once per row (#1090's alias maps), and merging is most of
+        # its time. The answer depends on the plugins' methods alone, so it is kept
+        # while they are the same ones; a caller reads it and does not change it.
+        methods = tuple(getattr(p, "get_type_metadata", None) for p in self._plugins.values())
+        if self._type_metadata is not None and self._type_metadata[0] == methods:
+            return self._type_metadata[1]
+        whole = True
         metadata: dict[str, dict] = {}
         for plugin in self._plugins.values():
             if not hasattr(plugin, "get_type_metadata"):
@@ -890,6 +898,9 @@ class PluginRegistry:
                             merged[key] = result
             except Exception as e:
                 logger.warning("Plugin %s get_type_metadata failed: %s", plugin.name, e)
+                whole = False
+        if whole:
+            self._type_metadata = (methods, metadata)
         return metadata
 
     def get_all_collection_types(self) -> dict[str, dict]:

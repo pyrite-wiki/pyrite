@@ -367,6 +367,11 @@ def checked(operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
             raise InvalidParameterError(f"`{name}` of `{operation.name}`: {why}")
         if param.kind == "int" and value < 0:
             raise InvalidParameterError(f"`{name}` of `{operation.name}` must not be negative")
+        if name == "fields" and param.kind == "map":
+            if own := sorted({"id", "type", "entry_type", "body"} & set(value)):
+                raise InvalidParameterError(
+                    f"`{own[0]}` is no field of `{operation.name}`: give it as its own parameter"
+                )
         if param.choices and not set(value if isinstance(value, list) else [value]) <= set(
             param.choices
         ):

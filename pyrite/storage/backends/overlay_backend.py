@@ -1003,7 +1003,15 @@ class OverlaySearchBackend:
         # Re-sort if requested
         if sort_by:
             reverse = sort_order == "desc"
-            merged.sort(key=lambda e: e.get(sort_by) or "", reverse=reverse)
+            # A missing value sorts first going up and last going down, as in SQLite.
+            merged.sort(
+                key=lambda e: (
+                    (e.get(sort_by) is not None, e.get(sort_by) or 0)
+                    if sort_by == "importance"
+                    else (e.get(sort_by) is not None, e.get(sort_by) or "")
+                ),
+                reverse=reverse,
+            )
 
         return merged
 

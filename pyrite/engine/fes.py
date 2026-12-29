@@ -565,14 +565,11 @@ class FesEngine:
     def _entry_create(self, p: dict[str, Any], caller: Caller) -> dict[str, Any]:
         fields = dict(p["fields"])
         title, body = fields.pop("title", None), p["body"].strip("\n")
-        given = fields.pop("id", None)
         if not isinstance(title, str) or not title.strip():
             raise ValidationError("An entry needs a `title`")
-        entry_id = p["id"] or given or generate_entry_id(title)  # fes2 would make another
+        entry_id = p["id"] or generate_entry_id(title)  # fes2 would make another
         if kept := sorted((_MANAGED - {"links", "sources"}) & set(fields)):
             raise ValidationError(f"Cannot set {', '.join(kept)}: Pyrite maintains these fields")
-        if named := sorted({"type", "body"} & set(fields)):
-            raise ValidationError(f"`{named[0]}` is a parameter of its own, not a field")
         if re.match(r"\.|.*[/\\]", str(entry_id)):
             raise ValidationError(f"'{entry_id}' is no id: it would name a file elsewhere")
         if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", str(entry_id)):

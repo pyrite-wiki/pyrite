@@ -22,10 +22,10 @@ checkout. They are installed now and stay on.
 | 1d | `protocol check`, `orient`, `schema validate` read slots; parity of `find_overdue`, `get_timeline` | done | `tests/protocols/test_satisfaction.py`, `test_parity.py` (each difference named) |
 | 1e | Pin on plugin method names; `get_protocols` warning; extension contract | done | `tests/test_plugin_contract_is_closed.py`; `pyrite/plugin_api.py` |
 | 1f | zettelkasten as a pack | done | `packs/`, `tests/packs/`: same stored rows, records, refusals and reports as the classes |
-| 1g | journalism and software-kb reads through protocols | software-kb done (15 of 15 read tools); journalism in progress | `extensions/software-kb/.../on_engine.py`, 453 cases against today's tools; L25 |
+| 1g | journalism and software-kb reads through protocols | done: software-kb 15 of 15 read tools; journalism 7 (sources, claims and evidence have no protocol that fits) | `extensions/{software-kb,journalism-investigation}/.../on_engine.py`, each compared with today's tools; L25, L27 |
 | 2 | Engine interface, native engine behind it | done, first version | `pyrite/engine/`, `tests/engine/` |
 | 3 | fes2 behind the same interface | done: 16 of 17 operations | `pyrite/engine/fes.py`, `tests/engine/test_fes.py`, `spike/fes-notes.md`; set `PYRITE_FES` to a fes2 binary; L26 |
-| 4 | Conformance: writes, protocol queries, refusals, authorization | done, 145 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
+| 4 | Conformance: writes, protocol queries, refusals, authorization | done, 147 cases, both engines | `conformance/operations/`, `conformance/adapters/engine`, `side_by_side.py`; L24 |
 | 5a | An extension on the interface alone | done: `social`, the one most tied to the database | `extensions/social/.../on_engine.py`, equal to the original over 4 grant sets |
 | 5b | Core surfaces on the interface alone | CLI done: 12 commands, bodies unchanged, on either engine; MCP and REST not tried | `PYRITE_ENGINE=native` or `fes`; `pyrite/engine/surface.py`, `tests/engine/test_surface.py`; L19 |
 | 6 | ADR-0060 questions 6 to 10 | 7 to 10 built; 6 in progress | S13, S14, `tests/engine/test_host.py`, `test_plugin_state.py`, L12, L13 |
@@ -33,7 +33,7 @@ checkout. They are installed now and stay on.
 
 **Try it:** `echo '{"op":"kb.list","caller":{"grants":null}}' | .venv/bin/python -m pyrite.engine <folder of KBs>`
 
-**In progress:** journalism (sub-agent). **Next:** ADR-0060 question 6, the measurements, the
+**Next:** ADR-0060 question 6, the measurements, the
 review by a fresh agent, the report.
 
 ## Baselines (before any change)
@@ -168,9 +168,10 @@ No behaviour a test pins has been replaced. Classifications added, as those test
 |---|---|---|
 | `test_layer_boundaries.py` | `pyrite/engine/native.py` below the surfaces | it is the engine; the rest of the package may not (`tests/engine/test_the_line.py`) |
 | `test_kb_reads_are_one_function.py` | the engine's scan, read through `KBFiles` | a new reader; list size 68 to 71, with the two places a KB is opened by folder alone |
-| `test_server_paths_are_placed_by_one_constructor.py` | sites named `path` | clause paths and KB-relative paths; size 85 to 108, more with journalism. A clause's key is called `path`: a poor name in this repository |
+| `test_server_paths_are_placed_by_one_constructor.py` | sites named `path` | clause paths and KB-relative paths; size 85 to 115. A clause's key is called `path`: a poor name in this repository |
 | `test_every_entry_point_passes_the_policy.py` | `Host.tool` reads a tool's handler | reached by no surface; access is asked of the caller's grants below the plugin (ADR-0059). ADR-0060 would make this the one chokepoint |
 | `experimental_surface.py` | `extensions/*/tests/test_on_engine.py` are security tests | they hold what each grant set may see |
+| `test_create_refuses_managed_fields.py` | the native engine's create | the same pipeline |
 | `test_requested_effect_exit_code.py` | `protocol show`, `collections entries` are read-only | new commands |
 | `characterization/goldens`, MCP schema snapshots | new options, one new code each | additions only |
 
