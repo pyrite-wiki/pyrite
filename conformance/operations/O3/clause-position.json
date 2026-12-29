@@ -5,22 +5,22 @@
     {
       "op": "index.query",
       "params": {"where": "title ="},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["7"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["7"]}
     },
     {
       "op": "index.query",
       "params": {"where": "title = bystander and temporal.overlaps(2024"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["44"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["44"]}
     },
     {
       "op": "index.query",
       "params": {"where": "title = a or title = b"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["10"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["10"]}
     },
     {
       "op": "index.aggregate",
       "params": {"agg": "sum(quantifiable.value"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "mentions": ["22"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "mentions": ["22"]}
     }
   ]
 }

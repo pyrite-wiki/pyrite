@@ -180,4 +180,4 @@ def test_a_fault_of_the_engines_own_is_one_failed_request():
             raise ZeroDivisionError("a fault of its own")
 
     said = answer(Broken(), {"op": "kb.list", "params": {}, "caller": {"grants": None}})
-    assert (said["ok"], said["exit"], said["error_code"]) == (False, 3, "INTERNAL_ERROR"), said
+    assert (said["ok"], said["exit"], said["error_code"]) == (False, 1, "INTERNAL_ERROR"), said

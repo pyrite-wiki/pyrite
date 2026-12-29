@@ -24,15 +24,12 @@ from .session import Session
 
 logger = logging.getLogger(__name__)
 
-#: Exit codes: 1 refused, 2 the request itself is wrong, 3 the engine failed.
-_USAGE = {"INVALID_PARAMETER", "QUERY_CLAUSE", "QUERY_SYNTAX"}
-_FAILED = {"STORAGE_ERROR", "PLUGIN_ERROR", "INTERNAL_ERROR"}
-
 
 def exit_code(error_code: str) -> int:
-    if error_code in _USAGE:
-        return 2
-    return 3 if error_code in _FAILED else 1
+    """ADR-0046's codes: 2 for a request that is not one, 1 for every other
+    refusal, an engine's own fault included. 3 is "partial", which one
+    operation never is; the error code and ``retryable`` say the rest."""
+    return 2 if error_code == "INVALID_PARAMETER" else 1
 
 
 def refusal(exc: Exception) -> dict[str, Any]:

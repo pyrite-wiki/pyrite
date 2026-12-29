@@ -5,17 +5,17 @@
     {
       "op": "index.query",
       "params": {"where": "locatable.near(95, 10, 5)"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
     },
     {
       "op": "index.query",
       "params": {"where": "locatable.within(55, 5, 65)"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
     },
     {
       "op": "index.query",
       "params": {"where": "locatable.near(59, 10, far)"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
     }
   ]
 }

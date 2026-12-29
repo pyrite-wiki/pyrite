@@ -27,12 +27,12 @@
     {
       "op": "index.query",
       "params": {"where": "connective.reachable(holding, hops=0)"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
     },
     {
       "op": "index.query",
       "params": {"where": "connective.reachable(holding, hops=many)"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
     }
   ]
 }

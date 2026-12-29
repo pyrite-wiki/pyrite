@@ -5,7 +5,7 @@
     {
       "op": "index.query",
       "params": {"where": "title = bystander and statusable.colour = red"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["22"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["22"]}
     }
   ]
 }

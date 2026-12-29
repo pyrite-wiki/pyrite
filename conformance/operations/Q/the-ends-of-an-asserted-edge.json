@@ -79,7 +79,7 @@
     {
       "op": "index.query",
       "params": {"where": "connective.from > mill"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["connective.from"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["connective.from"]}
     },
     {
       "op": "index.aggregate",

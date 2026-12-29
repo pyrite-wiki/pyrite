@@ -5,7 +5,7 @@
     {
       "op": "index.aggregate",
       "params": {"agg": "sum(amount)"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
     },
     {
       "op": "index.aggregate",

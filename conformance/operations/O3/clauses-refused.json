@@ -5,52 +5,52 @@
     {
       "op": "index.query",
       "params": {"where": "gravity.pull > 3"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["gravity"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["gravity"]}
     },
     {
       "op": "index.query",
       "params": {"where": "quantifiable.colour = red"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["colour"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["colour"]}
     },
     {
       "op": "index.query",
       "params": {"where": "temporal.sideways(2024)"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["sideways"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["sideways"]}
     },
     {
       "op": "index.query",
       "params": {"where": "title ~~ x"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false}
     },
     {
       "op": "index.aggregate",
       "params": {"agg": "median(quantifiable.value)"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1}
     },
     {
       "op": "index.query",
       "params": {"where": "title = a or title = b"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["or"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["or"]}
     },
     {
       "op": "index.query",
       "params": {"where": "not title = a"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false, "mentions": ["not"]}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false, "mentions": ["not"]}
     },
     {
       "op": "index.query",
       "params": {"where": "quantifiable.value > plenty"},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false}
     },
     {
       "op": "index.query",
       "params": {"where": {"path": "title"}},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false}
     },
     {
       "op": "index.query",
       "params": {"where": [5]},
-      "expect": {"refused": "QUERY_CLAUSE", "exit": 2, "retryable": false}
+      "expect": {"refused": "QUERY_CLAUSE", "exit": 1, "retryable": false}
     }
   ]
 }
